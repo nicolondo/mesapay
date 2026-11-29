@@ -3,9 +3,11 @@
 import { MoneyInput } from "@/components/MoneyInput";
 
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
 import { useRouter } from "next/navigation";
+import { BackToListLink } from "@/components/BackToListLink";
+import type { LeadDetailPayload } from "@/lib/crm/leadDetail";
 import { useTranslations, useFormatter } from "next-intl";
 import { CALLING_CODES } from "@/lib/crm/phone";
 import { openWhatsApp } from "@/lib/crm/openWhatsApp";
@@ -1561,18 +1563,35 @@ export function CrmLeadDetailClient({
   const [, startTransition] = useTransition();
   const router = useRouter();
 
-  // El <main> del layout es un scroller compartido que persiste entre el
-  // pipeline y el detalle. Al entrar a un lead conservaba el scroll del
-  // pipeline (el lead aparecía "más abajo"). Forzamos arriba al montar y al
-  // cambiar de lead (navegación con ← →).
-  useLayoutEffect(() => {
-    document.querySelector("main")?.scrollTo({ top: 0 });
-  }, [initialLead.id]);
+  // El scroll del <main> compartido (pipeline ↔ detalle) lo maneja
+  // ScrollerNavigationReset desde el layout: un enlace a otro lead abre arriba
+  // y un atrás restaura la posición de esa entrada del historial. Acá no se
+  // toca, para no tener dos cosas moviendo el mismo scroller.
 
   const [lead, setLead] = useState<LeadData>(initialLead);
   const [contacts, setContacts] = useState<ContactData[]>(initialContacts);
   const [activities, setActivities] = useState<ActivityData[]>(initialActivities);
   const [appointments, setAppointments] = useState<AppointmentData[]>(initialAppointments);
+
+  // El estado local arranca en las props del server, pero esas props pueden
+  // llegar DE NUEVO sin que el componente se desmonte: router.refresh() repinta
+  // el server component con datos frescos. Si el estado no se vuelve a sembrar,
+  // la ficha se queda con lo viejo (era por esto que una edición de contacto no
+  // se veía al reentrar: Next replica el payload guardado de la navegación
+  // atrás/adelante y nada volvía a leer el del server). Sembrar en el render
+  // —no en un efecto— evita pintar un fotograma con los datos caducos.
+  const serverPayload = useMemo(
+    () => JSON.stringify([initialLead, initialContacts, initialActivities, initialAppointments]),
+    [initialLead, initialContacts, initialActivities, initialAppointments],
+  );
+  const [seededPayload, setSeededPayload] = useState(serverPayload);
+  if (seededPayload !== serverPayload) {
+    setSeededPayload(serverPayload);
+    setLead(initialLead);
+    setContacts(initialContacts);
+    setActivities(initialActivities);
+    setAppointments(initialAppointments);
+  }
 
   type SheetType = "stage" | "nextAction" | "addContact" | "editContact" | "editBiz" | "addActivity" | "reassign" | "addAppointment" | "email" | "whatsapp" | "convert" | null;
   const [sheet, setSheet] = useState<SheetType>(null);
@@ -1582,6 +1601,71 @@ export function CrmLeadDetailClient({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   // Confirmación in-app: window.confirm() congela la PWA en iOS standalone.
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  // ── Datos frescos ────────────────────────────────────────────────────────
+  // El router del cliente guarda el payload de cada entrada del historial y en
+  // una navegación atrás/adelante lo reproduce SIN mirar la caducidad: la ficha
+  // puede abrirse con lo que había antes de la última edición. Y el cambio
+  // puede venir de fuera de esta pestaña (otro comercial, el servidor MCP del
+  // CRM), con lo que ni refrescando el server component se arregla solo.
+  // Por eso la ficha se vuelve a pedir por la API —igual que el pipeline
+  // revalida su lista— y cambia el estado sin tocar el scroll.
+  const leadId = initialLead.id;
+  const lastRevalidateRef = useRef(0);
+  // Cada guardado local incrementa esto; una respuesta que salió ANTES se
+  // descarta, para no pisar la edición que el comercial acaba de hacer.
+  const writeSeqRef = useRef(0);
+  const revalidate = useCallback(async (force = false) => {
+    const now = Date.now();
+    if (!force && now - lastRevalidateRef.current < 1500) return;
+    lastRevalidateRef.current = now;
+    const seq = writeSeqRef.current;
+    try {
+      const res = await fetch(`/api/crm/leads/${leadId}`);
+      if (!res.ok) return;
+      const fresh: LeadDetailPayload = await res.json();
+      // Otro lead (← →) o un guardado posterior: la respuesta ya no sirve.
+      if (fresh.lead.id !== leadId || seq !== writeSeqRef.current) return;
+      startTransition(() => {
+        setLead(fresh.lead);
+        setContacts(fresh.contacts);
+        setActivities(fresh.activities);
+        setAppointments(fresh.appointments);
+      });
+    } catch {
+      // Sin red: se queda lo que hay en pantalla.
+    }
+  }, [leadId]);
+
+  // Después de guardar, el estado local ya tiene el cambio: acá sólo se marca
+  // la escritura (una revalidación en vuelo no puede pisarla) y se invalida el
+  // cache del router del cliente — es el que reproduce payloads viejos al ir
+  // atrás/adelante y el que alimenta al listado cuando se vuelve a él.
+  const saved = useCallback(() => {
+    writeSeqRef.current++;
+    router.refresh();
+  }, [router]);
+
+  // Al abrir la ficha, y al cambiar de lead con ← →, SIN throttle: es el único
+  // momento en que se puede estar pintando un payload reproducido del historial.
+  useEffect(() => { void revalidate(true); }, [revalidate]);
+
+  // Al recuperar el foco (volver a la pestaña o a la PWA), con throttle.
+  useEffect(() => {
+    // Un formulario abierto se sembró con los datos de ahora: no le cambiamos
+    // el suelo mientras el comercial escribe.
+    if (sheet !== null) return;
+    function onFocus() { void revalidate(); }
+    function onVisible() { if (!document.hidden) void revalidate(); }
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", onFocus); // bfcache del navegador (Safari)
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", onFocus);
+    };
+  }, [revalidate, sheet]);
 
   // ← / → : ir al lead anterior/siguiente de la misma etapa. Se ignora si hay
   // un sheet abierto o si el foco está en un campo de texto.
@@ -1866,12 +1950,15 @@ export function CrmLeadDetailClient({
     <div className="flex-1 flex flex-col lg:max-w-6xl lg:mx-auto lg:w-full">
       {/* ── Header (shared mobile + desktop) ── */}
       <div className="px-4 pt-4 pb-3 border-b border-op-border">
-        <Link href="/comercial/crm" className="inline-flex items-center gap-1.5 text-xs text-op-muted hover:text-op-text mb-3">
+        {/* Si entramos desde el pipeline, «volver» es un atrás de verdad: así
+            el listado reaparece en su posición exacta (ScrollerNavigationReset)
+            en vez de abrirse arriba. Desde otra pantalla, enlace normal. */}
+        <BackToListLink href="/comercial/crm" className="inline-flex items-center gap-1.5 text-xs text-op-muted hover:text-op-text mb-3">
           <svg viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
             <path fillRule="evenodd" d="M9.707 16.707a1 1 0 01-1.414 0l-6-6a1 1 0 010-1.414l6-6a1 1 0 011.414 1.414L5.414 9H17a1 1 0 110 2H5.414l4.293 4.293a1 1 0 010 1.414z" clipRule="evenodd" />
           </svg>
           {t("backToPipeline")}
-        </Link>
+        </BackToListLink>
         <div className="flex items-start gap-3">
           <span className={"w-2.5 h-2.5 rounded-full shrink-0 mt-1.5 " + priorityDot(lead.priority)} aria-hidden />
           <div className="flex-1 min-w-0">
@@ -1991,7 +2078,7 @@ export function CrmLeadDetailClient({
                 setSheet(null);
               }
             });
-            router.refresh();
+            saved();
           }} />
       )}
       {sheet === "nextAction" && (
@@ -2002,6 +2089,7 @@ export function CrmLeadDetailClient({
               setLead((prev) => ({ ...prev, nextActionAt: iso }));
               setSheet(null);
             });
+            saved();
           }} />
       )}
       {(sheet === "addContact" || sheet === "editContact") && (
@@ -2013,6 +2101,7 @@ export function CrmLeadDetailClient({
               setSheet(null);
               setEditingContact(null);
             });
+            saved();
           }} />
       )}
       {sheet === "editBiz" && (
@@ -2023,6 +2112,7 @@ export function CrmLeadDetailClient({
               setLead((prev) => ({ ...prev, ...patch }));
               setSheet(null);
             });
+            saved();
           }} />
       )}
       {sheet === "addActivity" && (
@@ -2035,6 +2125,7 @@ export function CrmLeadDetailClient({
               setLead((prev) => ({ ...prev, lastActivityAt: new Date().toISOString() }));
               setSheet(null);
             });
+            saved();
           }} />
       )}
       {sheet === "reassign" && (
@@ -2045,7 +2136,7 @@ export function CrmLeadDetailClient({
               setLead((prev) => ({ ...prev, assignedTo: { id: member.id, name: member.name, email: member.email } }));
               setSheet(null);
             });
-            router.refresh();
+            saved();
           }} />
       )}
       {sheet === "addAppointment" && (
@@ -2058,6 +2149,7 @@ export function CrmLeadDetailClient({
               ));
               setSheet(null);
             });
+            saved();
           }} />
       )}
       {sheet === "email" && (
@@ -2076,6 +2168,7 @@ export function CrmLeadDetailClient({
               }));
               setSheet(null);
             });
+            saved();
           }}
         />
       )}
@@ -2093,6 +2186,7 @@ export function CrmLeadDetailClient({
               setSheet(null);
               setWaContact(null);
             });
+            saved();
           }}
         />
       )}
@@ -2106,7 +2200,7 @@ export function CrmLeadDetailClient({
               setLead((prev) => ({ ...prev, restaurantId, stage: "ganado" }));
               // Keep sheet open to show success + admin link — sheet closes itself.
             });
-            router.refresh();
+            saved();
           }}
         />
       )}

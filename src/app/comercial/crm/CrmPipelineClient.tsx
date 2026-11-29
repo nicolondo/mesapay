@@ -6,10 +6,11 @@ import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useTranslations, useFormatter } from "next-intl";
 import { openWhatsApp } from "@/lib/crm/openWhatsApp";
 import { applyDrop, applyDropCounts } from "@/lib/crm/kanbanDnd";
+import { navigateToLead } from "@/lib/crm/leadNavigation";
 import { CrmNewLeadSheet } from "./CrmNewLeadSheet";
 import { InstallCrmApp } from "../InstallCrmApp";
 
@@ -67,6 +68,14 @@ function readStoredFilters(): StoredFilters {
 // al navegar lead ↔ pipeline, así que al volver el primer pintado ya muestra
 // la lista final (sin el parpadeo SSR → kanban completo → filtros del
 // remount). La revalidación llega en silencio justo después.
+//
+// La POSICIÓN de scroll no se guarda acá: la restaura ScrollerNavigationReset
+// (src/components/ScrollerNavigationReset.tsx) por entrada del historial, ANTES
+// del primer pintado. Tener dos restauradores sobre el mismo <main> era el
+// motivo de la "animación" al volver de un lead: la lista aparecía arriba y
+// después viajaba hasta su sitio. Lo único que este cache tiene que garantizar
+// es que la lista esté completa en ese primer pintado, para que la posición
+// guardada sea alcanzable.
 let pipelineCache: {
   leads: LeadCard[];
   counts: StageCounts;
@@ -75,26 +84,7 @@ let pipelineCache: {
   stage: Stage | "all";
   q: string;
   assignedTo: string;
-  scrollTop: number;
 } | null = null;
-
-// Al entrar a un lead, el detalle hace main.scrollTop = 0 mientras el listener
-// de scroll del pipeline TODAVÍA está montado (la limpieza de efectos pasivos
-// corre después de los efectos de layout). Ese scroll-a-0 disparaba un evento
-// que el listener guardaba como nueva posición → al volver "restauraba" a 0.
-// Congelamos la captura desde que se toca un lead hasta que el pipeline vuelve
-// a montarse y lee la posición guardada.
-let pipelineScrollFrozen = false;
-
-// Captura la posición de scroll actual y congela la captura. Se llama justo
-// antes de navegar a un lead, así la posición guardada es la real (el listener
-// solo refresca en cambios de estado, no en cada scroll) y queda blindada
-// contra el scroll-a-0 del detalle.
-function freezePipelineScroll() {
-  const m = document.querySelector("main");
-  if (m && pipelineCache) pipelineCache.scrollTop = m.scrollTop;
-  pipelineScrollFrozen = true;
-}
 
 /** Une páginas de leads sin duplicar ids. Cargas concurrentes (mount +
  *  clear + búsqueda) pueden traer la misma página dos veces, y las keys
@@ -472,17 +462,27 @@ export function CrmPipelineClient({
   const t = useTranslations("crm");
   const relTime = useRelTime();
 
+  // Si volvemos de un lead, el cache del módulo ya tiene la lista final: se usa
+  // como estado INICIAL para que el primer pintado tenga ya su altura
+  // definitiva. Así ScrollerNavigationReset deja el scroll donde estaba de una
+  // sola vez; sembrándolo en un efecto, la lista se pintaba corta y el scroll
+  // quedaba recortado y después saltaba.
+  // En el server NO se lee: es una variable de módulo compartida entre
+  // peticiones (y en una carga completa de la página siempre arranca vacía,
+  // así que no hay desajuste de hidratación).
+  const restored = typeof window === "undefined" ? null : pipelineCache;
+
   // ── Filters state
-  const [activeStage, setActiveStage] = useState<Stage | "all">("all");
-  const [q, setQ] = useState("");
+  const [activeStage, setActiveStage] = useState<Stage | "all">(restored?.stage ?? "all");
+  const [q, setQ] = useState(restored?.q ?? "");
   // "" = full visible scope (used for "Todo mi equipo")
   // userId = only current user's leads (used for "Yo")
   // specific member id = only that member's leads
-  const [assignedTo, setAssignedTo] = useState<string>(initialAssignedTo ?? "");
-  const [leads, setLeads] = useState<LeadCard[]>(initialLeads);
-  const [counts, setCounts] = useState<StageCounts>(initialStageCounts);
-  const [cursor, setCursor] = useState<string | undefined>(initialCursor);
-  const [hasMore, setHasMore] = useState(!!initialCursor);
+  const [assignedTo, setAssignedTo] = useState<string>(restored ? restored.assignedTo : initialAssignedTo ?? "");
+  const [leads, setLeads] = useState<LeadCard[]>(restored?.leads ?? initialLeads);
+  const [counts, setCounts] = useState<StageCounts>(restored?.counts ?? initialStageCounts);
+  const [cursor, setCursor] = useState<string | undefined>(restored ? restored.cursor : initialCursor);
+  const [hasMore, setHasMore] = useState(restored ? !!restored.cursor && restored.hasMore : !!initialCursor);
   const [loading, setLoading] = useState(false);
   const [showNewLead, setShowNewLead] = useState(false);
 
@@ -511,19 +511,9 @@ export function CrmPipelineClient({
   // y descartan su resultado si cambió — evita que una carga vieja (mount o
   // refresh silencioso sin filtro) pise la lista ya filtrada al llegar tarde.
   const filterGenRef = useRef(0);
-  // true cuando el pre-paint aplicó pipelineCache: los efectos de mount y de
-  // restauración se saltan (el cache ya trae datos + filtros correctos).
-  const cacheAppliedRef = useRef(false);
-  // Raíz del pipeline — desde aquí encontramos el contenedor de scroll real
-  // (<main> del layout) para guardar/restaurar la posición al volver de un lead.
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const scrollElRef = useRef<HTMLElement | null>(null);
-  const getScrollEl = useCallback((): HTMLElement | null => {
-    if (scrollElRef.current) return scrollElRef.current;
-    const el = rootRef.current?.closest("main") as HTMLElement | null;
-    scrollElRef.current = el;
-    return el;
-  }, []);
+  // true cuando el estado inicial salió de pipelineCache: los efectos de mount
+  // y de restauración se saltan (el cache ya trae datos + filtros correctos).
+  const cacheAppliedRef = useRef(restored !== null);
 
   function showDndToast(msg: string, ok: boolean) {
     setDndToast({ msg, ok });
@@ -769,90 +759,23 @@ export function CrmPipelineClient({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeStage, q, assignedTo, dndSheet, loadAllKanbanPages]);
 
+  // Escribe el cache en cada cambio — asignación barata a una variable de módulo.
+  useEffect(() => {
+    pipelineCache = { leads, counts, cursor, hasMore, stage: activeStage, q, assignedTo };
+  }, [leads, counts, cursor, hasMore, activeStage, q, assignedTo]);
+
   // On mount: refreshAll fires (throttle gate is open at t=0) — it fetches
   // page 1 + full kanban silently. The fallback loadAllKanbanPages call below
   // covers the edge case where refreshAll is somehow skipped (gate closed),
   // using the SSR cursor so the initial kanban still loads.
-  // Pre-paint: si hay cache (volvemos de un lead), pinta YA el estado final —
-  // useLayoutEffect corre ANTES de que el navegador pinte, así el usuario
-  // nunca ve la transición SSR → kanban → filtros (el parpadeo del remount).
-  // La revalidación silenciosa sale en un timeout inmediatamente después.
-  useLayoutEffect(() => {
-    // El pipeline vuelve a estar montado: la captura de scroll se descongela
-    // (se había congelado al tocar un lead para que el scroll-a-0 del detalle
-    // no pisara la posición guardada).
-    pipelineScrollFrozen = false;
-    const c = pipelineCache;
-    if (!c) return;
-    cacheAppliedRef.current = true;
-    // Invalida las cargas del mount (corren con filtros default del SSR).
-    filterGenRef.current++;
-    /* eslint-disable react-hooks/set-state-in-effect -- aplicar el cache
-       ANTES del primer pintado es exactamente el objetivo de este efecto. */
-    setLeads(c.leads);
-    setCounts(c.counts);
-    setCursor(c.cursor);
-    setHasMore(!!c.cursor && c.hasMore);
-    setActiveStage(c.stage);
-    setQ(c.q);
-    setAssignedTo(c.assignedTo);
-    /* eslint-enable react-hooks/set-state-in-effect */
-    // Restaura el scroll una vez que las cards están en el DOM: reintenta por
-    // rAF hasta que el contenedor sea lo bastante alto (la lista se pinta en
-    // el commit siguiente a este efecto).
-    const wantTop = c.scrollTop;
-    if (wantTop > 0) {
-      // Reaplica el scroll durante ~12 frames: si el contenido aún no es lo
-      // bastante alto se clampa, pero al crecer (cache + revalidación) los
-      // frames siguientes lo dejan en su sitio. Defiende contra reflows.
-      let frames = 0;
-      const restore = () => {
-        const el = getScrollEl();
-        if (el) el.scrollTop = wantTop;
-        if (frames++ < 12) requestAnimationFrame(restore);
-      };
-      requestAnimationFrame(restore);
-    }
-    const gen = filterGenRef.current;
-    setTimeout(() => {
-      if (gen !== filterGenRef.current) return; // el usuario ya tocó filtros
-      fetchLeads({ stage: c.stage, q: c.q, assignedTo: c.assignedTo, reset: true, includeCounts: true, silent: true })
-        .then((nextCursor) => startFilteredKanbanLoad(c.stage, c.q, c.assignedTo, nextCursor));
-    }, 0);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Escribe el cache en cada cambio — asignación barata a una variable de módulo.
+  //
+  // Al volver de un lead la revalidación TIENE que pasar por refreshAll: junta
+  // todas las páginas y cambia el estado una sola vez. Un `reset` por página
+  // dejaba la lista en 30 leads por un instante y el navegador recortaba el
+  // scroll ya restaurado (volvía unos cientos de píxeles hacia arriba).
   useEffect(() => {
-    pipelineCache = {
-      leads, counts, cursor, hasMore, stage: activeStage, q, assignedTo,
-      scrollTop: scrollElRef.current?.scrollTop ?? pipelineCache?.scrollTop ?? 0,
-    };
-  }, [leads, counts, cursor, hasMore, activeStage, q, assignedTo]);
-
-  // Mantiene pipelineCache.scrollTop al día — listener pasivo, throttled por rAF.
-  useEffect(() => {
-    const el = getScrollEl();
-    if (!el) return;
-    let raf = 0;
-    const onScroll = () => {
-      if (raf) return;
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        if (!pipelineScrollFrozen && pipelineCache) pipelineCache.scrollTop = el.scrollTop;
-      });
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      el.removeEventListener("scroll", onScroll);
-      if (raf) cancelAnimationFrame(raf);
-    };
-  }, [getScrollEl]);
-
-  useEffect(() => {
-    if (cacheAppliedRef.current) return; // el pre-paint ya revalida por su cuenta
     refreshAll();
-    if (initialCursor) {
+    if (!cacheAppliedRef.current && initialCursor) {
       // Runs only if refreshAll was skipped (kanbanLoadingRef guards double-run).
       startTransition(() => { void loadAllKanbanPages({ stage: activeStage, q, assignedTo, startCursor: initialCursor }); });
     }
@@ -1046,7 +969,10 @@ export function CrmPipelineClient({
   });
 
   return (
-    <div ref={rootRef} className="flex-1 flex flex-col">
+    // id: marca de que el listado ya está montado — ScrollerNavigationReset
+    // restaura el scroll del <main> compartido y e2e/crm-lead-return.spec.ts
+    // mide el primer frame pintado del pipeline por acá.
+    <div id="crm-pipeline" className="flex-1 flex flex-col">
       {/* Config hint */}
       {showConfigHint && (
         <div className="mx-4 mt-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-800">
@@ -1390,8 +1316,7 @@ function LeadListCard({
   // botón o link (WhatsApp, Llamar), que manejan lo suyo.
   function handleCardClick(e: React.MouseEvent) {
     if ((e.target as HTMLElement).closest("a,button")) return;
-    freezePipelineScroll();
-    router.push(`/comercial/crm/${lead.id}`);
+    navigateToLead(e.currentTarget as HTMLElement, lead.id, href => router.push(href));
   }
 
   function handleWhatsApp(e: React.MouseEvent) {
@@ -1413,7 +1338,6 @@ function LeadListCard({
       <div className="flex items-start justify-between gap-2">
         <Link
           href={`/comercial/crm/${lead.id}`}
-          onClick={freezePipelineScroll}
           className="font-medium text-sm flex-1 min-w-0 hover:text-terracotta"
         >
           <span className="flex items-center gap-1.5">
@@ -1518,8 +1442,7 @@ function KanbanColumn({
   function handleCardClick(e: React.MouseEvent, leadId: string) {
     if (justDraggedRef.current) return;
     if ((e.target as HTMLElement).closest("a,button")) return;
-    freezePipelineScroll();
-    router.push(`/comercial/crm/${leadId}`);
+    navigateToLead(e.currentTarget as HTMLElement, leadId, href => router.push(href));
   }
 
   return (
@@ -1569,7 +1492,6 @@ function KanbanColumn({
           >
             <Link
               href={`/comercial/crm/${lead.id}`}
-              onClick={freezePipelineScroll}
               className="font-medium text-sm hover:text-terracotta flex items-center gap-1.5"
             >
               <span

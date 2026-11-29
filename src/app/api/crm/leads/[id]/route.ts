@@ -3,6 +3,7 @@ import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getCrmContext } from "@/lib/crm/access";
+import { loadLeadDetail } from "@/lib/crm/leadDetail";
 import { recordAuditEvent, type RecordAuditArgs } from "@/lib/auditLog";
 
 // ── Helper: scope check ──────────────────────────────────────────────────────
@@ -29,22 +30,11 @@ async function GETHandler(
   if (!ctx) return NextResponse.json({ error: "forbidden" }, { status: 403 });
 
   const { id } = await params;
-  const lead = await getLeadInScope(id, ctx.visibleUserIds);
-  if (!lead) return NextResponse.json({ error: "not_found" }, { status: 404 });
-
-  const [contacts, activities, appointments] = await Promise.all([
-    db.crmContact.findMany({ where: { leadId: id } }),
-    db.crmActivity.findMany({
-      where: { leadId: id },
-      orderBy: { createdAt: "desc" },
-      take: 30,
-      include: { user: { select: { id: true, name: true, email: true } } },
-    }),
-    db.crmAppointment.findMany({
-      where: { leadId: id, startsAt: { gte: new Date() } },
-      orderBy: { startsAt: "asc" },
-    }),
-  ]);
+  // Misma forma que la página de la ficha (src/lib/crm/leadDetail.ts): la
+  // pantalla se revalida sola por acá cuando vuelve a abrirse.
+  const detail = await loadLeadDetail(db, id, ctx.visibleUserIds);
+  if (!detail) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  const { lead, contacts, activities, appointments } = detail;
 
   return NextResponse.json({ lead, contacts, activities, appointments });
 }

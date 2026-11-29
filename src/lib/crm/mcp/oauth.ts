@@ -124,16 +124,10 @@ export async function exchange(p: URLSearchParams) {
   const row = codeFlow
     ? await db.crmMcpCode.findFirst({ where: codeWhere, select })
     : await db.crmMcpToken.findFirst({ where: refreshWhere, select });
-  if (!row) {
-    if (!codeFlow)
-      console.info("[crm-mcp] refresh_rejected", {
-        reason: "unknown_or_inactive",
-      });
-    return null;
-  }
+  if (!row) return null;
   if (row.grant.sessionVersion !== row.grant.user.sessionVersion) return null;
   const grantId = row.grant.id;
-  return db.$transaction(async (tx) => {
+  const result = await db.$transaction(async (tx) => {
     if (!(await connectorContext(row.grant.userId, tx))) return null;
     const currentGrant = {
       ...grantWhere,
@@ -149,11 +143,11 @@ export async function exchange(p: URLSearchParams) {
           data: { rotatedAt: now },
         });
     if (!claimed.count) {
-      await tx.crmMcpGrant.updateMany({
+      const revoked = await tx.crmMcpGrant.updateMany({
         where: { id: grantId, revokedAt: null },
         data: { revokedAt: now },
       });
-      return null;
+      return !codeFlow && revoked.count > 0 ? "refresh_reuse" : null;
     }
     const access = secret(),
       refresh = secret();
@@ -173,6 +167,11 @@ export async function exchange(p: URLSearchParams) {
       scope,
     };
   });
+  if (result === "refresh_reuse") {
+    console.info("[crm-mcp] refresh_rejected", { grantId, reason: "refresh_reuse" });
+    return null;
+  }
+  return result;
 }
 
 export async function authenticate(value: string) {

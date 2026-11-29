@@ -1,4 +1,5 @@
 BEGIN;
+SET LOCAL lock_timeout = '5s';
 
 -- Serialize the snapshot/backfill with both old-color writers.
 LOCK TABLE "User" IN SHARE ROW EXCLUSIVE MODE;

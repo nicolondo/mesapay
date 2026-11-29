@@ -12,9 +12,7 @@ Durante los 90 días posteriores a la rotación, reutilizar el refresh anterior 
 
 Al autorizar de nuevo a un cliente, se revoca el permiso anterior del mismo usuario para ese cliente. El panel muestra una fila por pareja con su estado y el último uso. Los permisos que nunca canjearon su código se eliminan tras 24 horas de margen. Un cambio de versión de sesión revoca los permisos dentro de la misma transacción de PostgreSQL y deja un evento de auditoría.
 
-**English.** Authorization does not expire. Changing your password, losing your CRM role or disabling your account disconnects the connector. Once you have access again, reconnect it.
-
-**Português.** A autorização não expira. Alterar a senha, perder o perfil do CRM ou desativar a conta desconecta o conector. Quando recuperar o acesso, basta conectá-lo novamente.
+Los textos del panel están en el catálogo `crmConnector` de `messages/{es,en,pt}.json`. La ayuda para conectar el CRM está disponible en los tres idiomas en `/admin/ayuda/conectar-crm`.
 
 ## Despliegue blue/green
 

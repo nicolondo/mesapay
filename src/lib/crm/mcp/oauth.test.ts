@@ -195,7 +195,9 @@ it.each([
     expect(tables.crmMcpCode.findFirst).not.toHaveBeenCalled();
   },
 );
-it("revokes the grant on refresh reuse", async () => {
+it("logs refresh reuse once when it revokes a live grant", async ({ onTestFinished }) => {
+  const info = vi.spyOn(console, "info").mockImplementation(() => {});
+  onTestFinished(() => info.mockRestore());
   const fields = {
     grant_type: "refresh_token",
     client_id: "client",
@@ -225,6 +227,15 @@ it("revokes the grant on refresh reuse", async () => {
     where: { id: "grant", revokedAt: null },
     data: { revokedAt: expect.any(Date) },
   });
+  // A concurrent rejection may still have found the grant before revocation.
+  tables.crmMcpToken.updateMany.mockResolvedValue({ count: 0 });
+  tables.crmMcpGrant.updateMany.mockResolvedValue({ count: 0 });
+  expect(await exchange(new URLSearchParams(fields))).toBeNull();
+  tables.crmMcpToken.findFirst.mockResolvedValue(null);
+  expect(await exchange(new URLSearchParams(fields))).toBeNull();
+  expect(info.mock.calls).toEqual([
+    ["[crm-mcp] refresh_rejected", { grantId: "grant", reason: "refresh_reuse" }],
+  ]);
 });
 it("rotates only the refresh credential and authenticates access independently until expiry", async () => {
   const grant = {

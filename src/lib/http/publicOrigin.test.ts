@@ -96,12 +96,18 @@ describe("retorno del banco al pedido", () => {
     expect(orderReturnOrigin(req({host}), "tienda")).toBe("https://" + host);
   });
 
+  it("vuelve al ápice de MESAPAY desde localhost sin configuración", () => {
+    expect(orderReturnOrigin(req({host: "localhost:3599", "x-forwarded-host": "localhost:3599"}), "tienda")).toBe("https://mesapay.co");
+  });
+
   it("reconoce el puerto HTTPS predeterminado en Host", () => {
     vi.stubEnv("APP_PUBLIC_BASE_URL", "https://example.test");
     expect(orderReturnOrigin(req({ host: "tienda.example.test:443" }), "tienda")).toBe("https://tienda.example.test");
   });
 
-  it.each(["example.test", "otro.example.test", "ajeno.test", "tienda.example.test:8000"])(
+  it.each(["example.test", "otro.example.test", "ajeno.test", "tienda.example.test:8000",
+    "tienda.example.test.evil.com", "example.test.evil.com", "tienda%2eexample.test",
+    "tienda.example.test#fragment", ""])(
     "usa el origen canónico para %s", (host) => {
       vi.stubEnv("APP_PUBLIC_BASE_URL", "https://example.test");
       expect(orderReturnOrigin(req({host, "x-forwarded-host": "otro.test"}), "tienda")).toBe("https://example.test");

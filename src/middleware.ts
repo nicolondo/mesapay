@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { appOrigin } from "@/lib/http/publicOrigin";
+import { appOrigin, routingHost } from "@/lib/http/publicOrigin";
 
 const baseHost = (process.env.APP_BASE_DOMAIN ?? "mesapay.co").toLowerCase().split(":")[0];
 
@@ -23,12 +23,11 @@ function rewrite(req: NextRequest, pathname: string) {
   return NextResponse.rewrite(destination);
 }
 
-// Alias del escaparate. /cuenta es una raíz de la app; la cuenta del
-// comensal ya tiene sus enlaces canónicos bajo /t/<slug>/cuenta.
+// La cuenta del comensal tiene su ruta canónica bajo /t/<slug>/cuenta.
 const storefrontPaths = ["/menu", "/order", "/pay"];
 
 export function middleware(req: NextRequest) {
-  const host = (req.headers.get("host") ?? "").toLowerCase().replace(/:\d+$/, "");
+  const { hostname: host, matchesPort } = routingHost(req.headers.get("host"));
   const { pathname, searchParams } = req.nextUrl;
 
   if (connectorPaths.some((root) => under(pathname, root))) {
@@ -36,25 +35,30 @@ export function middleware(req: NextRequest) {
     return host === issuer.hostname ? NextResponse.next() : new NextResponse(null, { status: 404 });
   }
 
+  const www = host === "www." + baseHost;
+  if (!matchesPort && !www && host.endsWith("." + baseHost)) return new NextResponse(null, { status: 404 });
   const admin = host === "admin." + baseHost;
   if (admin && pathname === "/") return rewrite(req, "/admin");
-  if (admin || host === "www." + baseHost || !host.endsWith("." + baseHost)) {
+  if (admin || www || !host.endsWith("." + baseHost)) {
     const res = NextResponse.next();
     const tenant = searchParams.get("tenant");
-    if (tenant) res.headers.set("x-tenant-slug", tenant);
+    if (tenant && !/\.[^/]+$/.test(pathname) && !under(pathname, "/uploads")) res.headers.set("x-tenant-slug", tenant);
     return res;
   }
 
   const slug = host.slice(0, -(baseHost.length + 1));
-  if (!/^[a-z0-9-]+$/.test(slug)) return new NextResponse(null, { status: 404 });
+  if (!/^[a-z0-9-]+$/.test(slug) || under(pathname, "/cuenta")) return new NextResponse(null, { status: 404 });
   const storefront = pathname === "/" || storefrontPaths.some((root) => under(pathname, root));
   const res = storefront
     ? rewrite(req, "/t/" + slug + (pathname === "/" ? "" : pathname))
     : NextResponse.next();
-  res.headers.set("x-tenant-slug", slug);
+  if (storefront || under(pathname, "/t/" + slug) || under(pathname, "/api/tenant/" + slug)) {
+    res.headers.set("x-tenant-slug", slug);
+  }
   return res;
 }
 
 export const config = {
-  matcher: ["/((?!_next/).*)"],
+  // /api/auth/session también debe responder 404 si el subdominio es inválido.
+  matcher: ["/((?!_next/|images/|favicon\\.ico$).*)"],
 };

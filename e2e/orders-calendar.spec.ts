@@ -44,7 +44,7 @@ async function fixture(page: Page, locale = "es", extraOrders = 0) {
   expect(login.ok()).toBe(true);
   expect((await (await page.request.get("/api/auth/session")).json()).user.id).toBe(user.id);
   await page.goto("/operator/orders?desde=2026-10-31&hasta=2026-10-31&status=paid&q=CAL");
-  return { orders, browserErrors };
+  return { orders, browserErrors, restaurantId: restaurant.id };
 }
 
 const dateButton = (page: Page) => page.getByRole("button", { name: /sáb.*31.*oct/i });
@@ -225,4 +225,72 @@ test("returning from an order restores the filtered list and its scroll", async 
   await scroller.locator('a[href="/operator/orders"]').first().click();
   await expect(page).toHaveURL(new URL("/operator/orders", listUrl).href);
   await expect.poll(offset).toBe(0);
+});
+
+for (const via of ["menu", "reload-back", "reload-link", "slow-list", "detail-query"] as const) {
+  test(`returning via ${via} keeps the list entry`, async ({ page, isMobile }) => {
+    await fixture(page, "es", 42);
+    const listUrl = page.url();
+    const panel = page.locator("#operator-content");
+    const row = page.locator('#ordenes-lista a[href^="/operator/orders/"]:visible').nth(30);
+    await row.evaluate(link => link.scrollIntoView({ block: "center" }));
+    const offset = () => panel.evaluate(el => el.scrollTop);
+    const before = await offset();
+    expect(before).toBeGreaterThan(500);
+    await row.click();
+    const link = panel.locator('a[href="/operator/orders"]').first();
+    await expect(link).toBeVisible();
+    if (via === "menu") {
+      if (isMobile) await page.getByRole("button", { name: "Abrir menú", exact: true }).click();
+      await page.locator('nav a[href="/operator/orders"]:visible').click();
+    } else if (via === "detail-query") {
+      await page.evaluate(() => history.pushState(null, "", "?enviada=1"));
+      await expect(page).toHaveURL(/enviada=1/);
+      await link.click();
+    } else if (via === "slow-list") {
+      // Hold back the list height across the route commit, then reveal its rows.
+      const style = await page.addStyleTag({ content: "#ordenes-lista > * { display: none !important }" });
+      await page.goBack();
+      await expect(page.locator("#ordenes-lista")).toBeAttached();
+      await page.waitForTimeout(2200);
+      await style.evaluate(el => el.parentNode?.removeChild(el));
+    } else {
+      await page.reload();
+      await expect(link).toBeVisible();
+      if (via === "reload-link") await link.click();
+      else await page.goBack();
+    }
+    await expect(page.locator("#ordenes-lista")).toBeVisible();
+    await expect.poll(offset).toBe(before);
+    await expect(page).toHaveURL(listUrl);
+  });
+}
+
+test("today's live orders keep their position after a detail action refresh", async ({ page }) => {
+  const { restaurantId } = await fixture(page, "es", 42);
+  await db.order.updateMany({ where: { restaurantId }, data: { paidAt: new Date() } });
+  await page.goto("/operator/orders");
+  const panel = page.locator("#operator-content");
+  const row = page.locator('#ordenes-lista a[href^="/operator/orders/"]:visible').nth(30);
+  const detail = await row.getAttribute("href");
+  const payment = await db.payment.create({ data: {
+    orderId: detail!.split("/").pop()!, method: "kushki_card", status: "approved", amountCents: 100_000,
+  } });
+  await page.route(`**/api/operator/payments/${payment.id}/refund`, route => route.fulfill({ json: {} }));
+  await row.evaluate(link => link.scrollIntoView({ block: "center" }));
+  const offset = () => panel.evaluate(el => el.scrollTop);
+  const before = await offset();
+  expect(before).toBeGreaterThan(500);
+  await row.click();
+  await page.getByRole("button", { name: "Devolver", exact: true }).click();
+  const refreshed = page.waitForResponse(res =>
+    new URL(res.url()).pathname === detail && res.request().headers()["rsc"] === "1");
+  await page.getByRole("button", { name: "Devolver", exact: true }).last().click();
+  await refreshed;
+  await panel.locator('a[href="/operator/orders"]').click();
+  await expect(page).toHaveURL(new URL("/operator/orders", application).href);
+  await expect.poll(offset).toBe(before);
+  await page.reload();
+  await expect(row).toBeVisible();
+  await expect.poll(offset).toBe(before);
 });

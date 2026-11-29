@@ -1,13 +1,13 @@
 {
   "tools": {
     "resumen_embudo": "Count prospects by stage and actions overdue or due today (Bogotá).",
-    "buscar_prospectos": "Search prospects by name, contact, stage, priority, country, city, assignee or next action.",
-    "ver_prospecto": "Return the prospect and a page of contacts, recent activities and appointments.",
+    "buscar_prospectos": "Search prospects by name, contact, stage, priority, country, city, assignee or next action. Also filter by origin (apollo, ai_web, manual, import) and return the origin and data source.",
+    "ver_prospecto": "Return the prospect and a page of contacts, recent activities and appointments. Includes the origin, creation channel, data source and source details.",
     "listar_citas": "List appointments in the specified ISO time range.",
     "listar_equipo": "List available sales representatives.",
     "listar_catalogos": "Look up stages, enabled countries or cities in a country.",
-    "crear_prospecto": "Create a prospect or return potential duplicates.",
-    "editar_prospecto": "Update prospect details, assignee, notes or next action.",
+    "crear_prospecto": "Create a prospect or return potential duplicates. Set dataSource to apollo if the contact or company came from Apollo, even if later verified online; web_research for direct internet research; directory for a public directory or guide; referral for a referral; other for another source. Use source for details.",
+    "editar_prospecto": "Update prospect details, assignee, notes or next action. You can correct dataSource and the source details.",
     "cambiar_etapa": "Change stage and log the transition. A lost prospect requires a reason.",
     "agregar_contacto": "Add a contact to the prospect identified by id.",
     "editar_contacto": "Edit the contact identified by id.",

@@ -1,3 +1,6 @@
+import { spreadsheetText } from "@/lib/erp/reports/csv";
+import { leadOrigin, originFilter, parseLeadOrigin } from "@/lib/crm/leadOrigin";
+import { getTranslations } from "next-intl/server";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
@@ -11,7 +14,7 @@ import { recordAuditEvent } from "@/lib/auditLog";
 
 function csvEscape(v: unknown): string {
   const s = v == null ? "" : String(v);
-  if (s.includes(",") || s.includes('"') || s.includes("\n")) {
+  if (s.includes(",") || s.includes('"') || s.includes("\n") || s.includes("\r")) {
     return `"${s.replace(/"/g, '""')}"`;
   }
   return s;
@@ -21,11 +24,11 @@ function csvRow(cells: unknown[]): string {
   return cells.map(csvEscape).join(",");
 }
 
-async function GETHandler() {
+async function GETHandler(req: Request) {
   const ctx = await getCrmContext();
   if (!ctx) return NextResponse.json({ error: "forbidden" }, { status: 403 });
 
-  const where: Record<string, unknown> = {};
+  const where = originFilter(parseLeadOrigin(new URL(req.url).searchParams.get("origin")));
   if (ctx.visibleUserIds !== null) {
     where.assignedToUserId = { in: ctx.visibleUserIds };
   }
@@ -35,6 +38,7 @@ async function GETHandler() {
     take: 2000,
     orderBy: { createdAt: "desc" },
     include: {
+      createdBy: { select: { name: true, email: true } },
       city: { select: { name: true } },
       assignedTo: { select: { name: true, email: true } },
       contacts: {
@@ -45,6 +49,7 @@ async function GETHandler() {
     },
   });
 
+  const t = await getTranslations("crm.origin");
   const HEADER = [
     "nombre",
     "etapa",
@@ -57,6 +62,11 @@ async function GETHandler() {
     "ultimaActividad",
     "proximaAccion",
     "creado",
+    "origen",
+    "createdVia",
+    "dataSource",
+    "source",
+    "creadoPor",
   ];
 
   const rows: string[] = [HEADER.join(",")];
@@ -76,6 +86,11 @@ async function GETHandler() {
         lead.lastActivityAt?.toISOString() ?? "",
         lead.nextActionAt?.toISOString() ?? "",
         lead.createdAt.toISOString(),
+        t(leadOrigin(lead)),
+        lead.createdVia,
+        lead.dataSource,
+        spreadsheetText(lead.source ?? ""),
+        spreadsheetText(lead.createdBy.name ?? lead.createdBy.email),
       ]),
     );
   }

@@ -10,6 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 const allowedTargets = new Map([
+  ["/mesapay_crm_origen_validation", "http://localhost:3602"],
   ["/mesapay_crm_mcp_validation", "http://localhost:3597"],
   ["/mesapay_crm_mcp_nocad_validation", "http://localhost:3598"],
 ]);
@@ -211,16 +212,21 @@ try {
     return JSON.parse(res.content[0].text);
   }
   const name = "Test " + random();
-  const { lead } = await call("crear_prospecto", { name, countryCode: "CO" });
+  const { lead } = await call("crear_prospecto", { name, countryCode: "CO", dataSource: "web_research" });
+  assert.equal(lead.createdVia, "mcp");
+  assert.equal((await call("ver_prospecto", { id: lead.id })).origen, "ai_web");
+
   assert.equal(
-    (await call("crear_prospecto", { name, countryCode: "CO" })).dupes[0].id,
+    (await call("crear_prospecto", { name, countryCode: "CO", dataSource: "web_research" })).dupes[0].id,
     lead.id,
   );
   await call("editar_prospecto", {
     id: lead.id,
     priority: "a",
+    dataSource: "apollo",
     assignedToUserId: sellerId,
   });
+  assert.ok((await call("buscar_prospectos", { origen: "apollo", texto: name })).some(row => row.id === lead.id));
   const reassignment = await db.auditEvent.findFirstOrThrow({
     where: {
       actorUserId: userId,

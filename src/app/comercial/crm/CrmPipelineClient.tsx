@@ -5,7 +5,9 @@ import { startTransition } from "react";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { LeadOriginBadge, OriginFilter, originQueryParams, setOriginParam } from "./CrmLeadOrigin";
+import { parseLeadOrigin, type LeadOrigin, type LeadProvenance } from "@/lib/crm/leadOrigin";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
 import { useTranslations, useFormatter } from "next-intl";
 import { openWhatsApp } from "@/lib/crm/openWhatsApp";
@@ -15,7 +17,7 @@ import { InstallCrmApp } from "../InstallCrmApp";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
-export type LeadCard = {
+export type LeadCard = LeadProvenance & {
   id: string;
   name: string;
   countryCode: string;
@@ -75,6 +77,7 @@ let pipelineCache: {
   stage: Stage | "all";
   q: string;
   assignedTo: string;
+  origin?: LeadOrigin;
   scrollTop: number;
 } | null = null;
 
@@ -472,6 +475,8 @@ export function CrmPipelineClient({
   const t = useTranslations("crm");
   const relTime = useRelTime();
 
+  const origin = parseLeadOrigin(useSearchParams().get("origin"));
+
   // ── Filters state
   const [activeStage, setActiveStage] = useState<Stage | "all">("all");
   const [q, setQ] = useState("");
@@ -549,7 +554,7 @@ export function CrmPipelineClient({
       const gen = filterGenRef.current;
       if (!opts.silent) setLoading(true);
       try {
-        const params = new URLSearchParams();
+        const params = originQueryParams();
         if (opts.stage && opts.stage !== "all") params.set("stage", opts.stage);
         if (opts.q) params.set("q", opts.q);
         if (opts.assignedTo) params.set("assignedTo", opts.assignedTo);
@@ -626,7 +631,7 @@ export function CrmPipelineClient({
 
           while (localCursor && accumulated.length < KANBAN_CAP) {
             if (signal?.aborted) return;
-            const params = new URLSearchParams();
+            const params = originQueryParams();
             if (opts.stage && opts.stage !== "all") params.set("stage", opts.stage);
             if (opts.q) params.set("q", opts.q);
             if (opts.assignedTo) params.set("assignedTo", opts.assignedTo);
@@ -661,7 +666,7 @@ export function CrmPipelineClient({
 
           while (localCursor && localTotal < KANBAN_CAP) {
             if (signal?.aborted) return;
-            const params = new URLSearchParams();
+            const params = originQueryParams();
             if (opts.stage && opts.stage !== "all") params.set("stage", opts.stage);
             if (opts.q) params.set("q", opts.q);
             if (opts.assignedTo) params.set("assignedTo", opts.assignedTo);
@@ -723,7 +728,7 @@ export function CrmPipelineClient({
     // Re-fetch page 1 with current filters + counts silently (no spinner over
     // existing content — data swaps in when the full load completes).
     fetch(`/api/crm/leads?${(() => {
-      const p = new URLSearchParams();
+      const p = originQueryParams();
       if (activeStage && activeStage !== "all") p.set("stage", activeStage);
       if (q) p.set("q", q);
       if (assignedTo) p.set("assignedTo", assignedTo);
@@ -783,7 +788,8 @@ export function CrmPipelineClient({
     // no pisara la posición guardada).
     pipelineScrollFrozen = false;
     const c = pipelineCache;
-    if (!c) return;
+    if (!c || (origin && c.origin !== origin)) return;
+    if (!origin && c.origin) setOriginParam(c.origin);
     cacheAppliedRef.current = true;
     // Invalida las cargas del mount (corren con filtros default del SSR).
     filterGenRef.current++;
@@ -825,10 +831,10 @@ export function CrmPipelineClient({
   // Escribe el cache en cada cambio — asignación barata a una variable de módulo.
   useEffect(() => {
     pipelineCache = {
-      leads, counts, cursor, hasMore, stage: activeStage, q, assignedTo,
+      leads, counts, cursor, hasMore, stage: activeStage, q, assignedTo, origin,
       scrollTop: scrollElRef.current?.scrollTop ?? pipelineCache?.scrollTop ?? 0,
     };
-  }, [leads, counts, cursor, hasMore, activeStage, q, assignedTo]);
+  }, [leads, counts, cursor, hasMore, activeStage, q, assignedTo, origin]);
 
   // Mantiene pipelineCache.scrollTop al día — listener pasivo, throttled por rAF.
   useEffect(() => {
@@ -915,13 +921,16 @@ export function CrmPipelineClient({
     loadAllKanbanPages({ stage, q, assignedTo, startCursor, force: true, signal: ctrl.signal });
   }
 
-  // Stage chip click
-  function handleStageClick(stage: Stage | "all") {
+  function reloadFilteredLeads(stage: Stage | "all") {
     filterGenRef.current++;
-    persistFilters({ stage });
-    setActiveStage(stage);
     fetchLeads({ stage, q, assignedTo, reset: true, includeCounts: true })
       .then((nextCursor) => startFilteredKanbanLoad(stage, q, assignedTo, nextCursor));
+  }
+
+  function handleStageClick(stage: Stage | "all") {
+    persistFilters({ stage });
+    setActiveStage(stage);
+    reloadFilteredLeads(stage);
   }
 
   // Search input
@@ -960,7 +969,7 @@ export function CrmPipelineClient({
   // New lead created callback
   function onLeadCreated() {
     setShowNewLead(false);
-    fetchLeads({ stage: activeStage, q, assignedTo, reset: true });
+    reloadFilteredLeads(activeStage);
   }
 
   // ── DnD drop handler (desktop only)
@@ -1102,6 +1111,11 @@ export function CrmPipelineClient({
             </button>
           )}
         </div>
+
+        <OriginFilter value={origin} onChange={value => {
+          setOriginParam(value);
+          reloadFilteredLeads(activeStage);
+        }} />
 
         {/* Gerente: view selector */}
         {(role === "gerente_comercial" || role === "platform_admin") &&
@@ -1407,7 +1421,7 @@ function LeadListCard({
   }
 
   return (
-    <div onClick={handleCardClick}
+    <div data-testid="crm-lead-card" onClick={handleCardClick}
       className="rounded-2xl border border-op-border bg-op-surface p-4 space-y-3 cursor-pointer">
       {/* Header: name + priority dot + stage */}
       <div className="flex items-start justify-between gap-2">
@@ -1435,6 +1449,7 @@ function LeadListCard({
       </div>
 
       {/* Group units summary */}
+      <LeadOriginBadge lead={lead} />
       <GroupUnitsBadge lead={lead} t={t} />
 
       {/* City + last activity time */}
@@ -1564,6 +1579,7 @@ function KanbanColumn({
               onCardDragEnd();
             }}
             onDragOver={(e) => e.preventDefault()}
+            data-testid="crm-lead-card"
             onClick={(e) => handleCardClick(e, lead.id)}
             className="rounded-xl border border-op-border bg-op-surface p-3 space-y-2 cursor-grab active:cursor-grabbing active:opacity-50 select-none transition-opacity"
           >
@@ -1578,6 +1594,7 @@ function KanbanColumn({
               />
               <span className="truncate">{lead.name}</span>
             </Link>
+            <LeadOriginBadge lead={lead} />
             <GroupUnitsBadge lead={lead} t={t} />
             {lead.city && (
               <div className="text-xs text-op-muted">{lead.city.name}</div>

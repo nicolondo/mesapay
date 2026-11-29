@@ -140,6 +140,7 @@ async function POSTHandler(req: Request) {
           zone: row["zona"]?.trim() || null,
           notes: row["notas"]?.trim() || null,
           priority,
+          createdVia: "import",
           source: "csv",
           assignedToUserId: ctx.userId,
           createdByUserId: ctx.userId,

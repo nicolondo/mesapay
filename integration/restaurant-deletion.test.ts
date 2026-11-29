@@ -154,7 +154,7 @@ beforeAll(async () => {
   ids.commission = (
     await db.commissionEntry.create({ data: { salesRepUserId: ids.rep, restaurantId: target, membershipPaymentId: membership.id, baseAmountCents: 100000, bps: 1000, amountCents: 10000 } })
   ).id;
-  ids.crmLead = (await db.crmLead.create({ data: { name: "Lead", countryCode: "CO", assignedToUserId: ids.rep, createdByUserId: ids.rep, restaurantId: target } })).id;
+  ids.crmLead = (await db.crmLead.create({ data: { createdVia: "manual", name: "Lead", countryCode: "CO", assignedToUserId: ids.rep, createdByUserId: ids.rep, restaurantId: target } })).id;
   ids.webhookEvent = (await db.kushkiWebhookEvent.create({ data: { eventId: `${fixture}-wh`, type: "charge.approved", payload: {}, restaurantId: target } })).id;
   ids.oldAudit = (
     await db.auditEvent.create({ data: { actorEmail: actor.email, actorRole: "operator", kind: "order.cancel", summary: "Canceló", restaurantId: target } })

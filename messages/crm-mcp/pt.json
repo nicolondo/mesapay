@@ -1,13 +1,13 @@
 {
   "tools": {
     "resumen_embudo": "Conte os prospectos por etapa e as ações vencidas ou previstas para hoje (Bogotá).",
-    "buscar_prospectos": "Busque prospectos por nome, contato, etapa, prioridade, país, cidade, responsável ou próxima ação.",
-    "ver_prospecto": "Consulte a ficha e uma página de contatos, atividades recentes e reuniões.",
+    "buscar_prospectos": "Busque prospectos por nome, contato, etapa, prioridade, país, cidade, responsável ou próxima ação. Também filtra por origem (apollo, ai_web, manual, import) e retorna a origem e a fonte dos dados.",
+    "ver_prospecto": "Consulte a ficha e uma página de contatos, atividades recentes e reuniões. Inclui origem, canal de criação, fonte dos dados e detalhes da fonte.",
     "listar_citas": "Liste as reuniões no intervalo ISO indicado.",
     "listar_equipo": "Liste os responsáveis comerciais disponíveis.",
     "listar_catalogos": "Consulte etapas, países habilitados ou cidades de um país.",
-    "crear_prospecto": "Crie um prospecto ou consulte os possíveis registros duplicados.",
-    "editar_prospecto": "Atualize dados, responsável, observações ou próxima ação do prospecto.",
+    "crear_prospecto": "Crie um prospecto ou consulte os possíveis registros duplicados. Informe dataSource: apollo se o contato ou a empresa veio do Apollo, mesmo após verificação na web; web_research para pesquisa direta na internet; directory para um diretório ou guia público; referral para indicação; other para outra fonte. Use source para os detalhes.",
+    "editar_prospecto": "Atualize dados, responsável, observações ou próxima ação do prospecto. Você pode corrigir dataSource e os detalhes em source.",
     "cambiar_etapa": "Altere a etapa e registre a mudança. Informe o motivo da perda de um prospecto.",
     "agregar_contacto": "Adicione um contato ao prospecto identificado pelo id.",
     "editar_contacto": "Atualize o contato identificado pelo id.",

@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { DataSourceSelect } from "./CrmLeadOrigin";
+import type { LeadProvenance } from "@/lib/crm/leadOrigin";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
 import { useTranslations } from "next-intl";
 import { CALLING_CODES } from "@/lib/crm/phone";
@@ -48,6 +50,8 @@ export function CrmNewLeadSheet({
   const [countries, setCountries] = useState<Country[]>([]);
   const [priority, setPriority] = useState<"a" | "b" | "c">("b");
   const [unitsCount, setUnitsCount] = useState("");
+  const [source, setSource] = useState("");
+  const [dataSource, setDataSource] = useState<LeadProvenance["dataSource"]>("other");
   const [notes, setNotes] = useState("");
 
   // Dupe state
@@ -135,6 +139,8 @@ export function CrmNewLeadSheet({
         countryCode: userCountryCode ? undefined : countryCode || undefined,
         cityId: cityId || undefined,
         priority,
+        dataSource,
+        source: source.trim() || undefined,
         unitsCount: unitsCount ? parseInt(unitsCount, 10) : undefined,
         notes: notes.trim() || undefined,
         contact:
@@ -300,6 +306,13 @@ export function CrmNewLeadSheet({
                 className="w-full px-3 py-2.5 rounded-xl border border-op-border bg-op-bg text-sm focus:outline-none focus:ring-1 focus:ring-terracotta min-h-[44px]"
               />
             </div>
+
+            <DataSourceSelect value={dataSource} onChange={setDataSource} />
+            <label className="block space-y-1 text-sm">
+              <span>{t("fieldSource")}</span>
+              <input value={source} onChange={event => setSource(event.target.value)} maxLength={100}
+                className="w-full rounded-xl border border-op-border bg-op-bg px-3 py-2.5" />
+            </label>
 
             {/* Phone */}
             <div>

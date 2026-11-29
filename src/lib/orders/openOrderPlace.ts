@@ -53,6 +53,34 @@ export function openOrderPlace(order: OpenOrderPlaceSource): OpenOrderPlace {
 }
 
 /**
+ * Qué clave de `opReports` rotula este lugar, y con qué valores.
+ *
+ * La comparten las DOS superficies que pintan la lista de cuentas
+ * abiertas: el panel de cierre lo rende en el servidor en la primera
+ * carga y lo vuelve a pedir a la API cada 30 s. Si cada una armara el
+ * texto por su cuenta, el rótulo cambiaría solo al primer sondeo.
+ */
+export function openOrderPlaceLabel(place: OpenOrderPlace): {
+  key: string;
+  values?: Record<string, string | number>;
+} {
+  switch (place.kind) {
+    case "table":
+      return place.label
+        ? { key: "openBillTableWithLabel", values: { number: place.number, label: place.label } }
+        : { key: "openBillTable", values: { number: place.number } };
+    case "pickup":
+      return { key: "openBillPickup", values: { name: place.name } };
+    case "counter":
+      return { key: "openBillCounter", values: { name: place.name } };
+    case "manual":
+      return { key: "openBillManual", values: { name: place.name } };
+    case "takeaway":
+      return { key: "openBillTakeaway" };
+  }
+}
+
+/**
  * El `tableLabel` de siempre, para que la versión anterior del panel (otro
  * color del deploy) siga mostrando algo correcto. Única diferencia con lo
  * de antes: una fila oculta ya no imprime su número negativo.

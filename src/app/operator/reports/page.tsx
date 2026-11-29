@@ -1,4 +1,5 @@
 import { displayOrderCode } from "@/lib/orderCode";
+import { openOrderPlace, openOrderPlaceLabel } from "@/lib/orders/openOrderPlace";
 import Link from "next/link";
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Locale } from "@/i18n/config";
@@ -214,6 +215,12 @@ export default async function ReportsPage({
   // Shift state — only meaningful for "today". For historical date views we
   // hide the live panel and just show the closed shift(s) for that date.
   const currentShift = isToday ? await getCurrentShift(restaurantId) : null;
+  // Mismo mapeo clave→texto que usa el panel al refrescar
+  // (src/lib/orders/openOrderPlace.ts), para que el rótulo no cambie solo.
+  const openOrderPlaceText = (place: ReturnType<typeof openOrderPlace>) => {
+    const { key, values } = openOrderPlaceLabel(place);
+    return t(key as Parameters<typeof t>[0], values);
+  };
   const shiftPanelInitial = currentShift
     ? {
         open: true as const,
@@ -231,9 +238,12 @@ export default async function ReportsPage({
             subtotalCents: o.subtotalCents,
             totalCents: o.totalCents,
             invoiceDocumentNumber: o.invoiceDocumentNumber,
-            tableLabel: o.table
-              ? o.table.label ?? t("tableLabel", { number: o.table.number })
-              : t("noTable"),
+            // La PRIMERA carga tiene que decir lo mismo que dirá la API en
+            // el sondeo de 30 s: el mismo `place` y el mismo rótulo. Si no,
+            // una recogida arranca como «Mesa -1» y se corrige sola medio
+            // minuto después.
+            place: openOrderPlace(o),
+            tableLabel: openOrderPlaceText(openOrderPlace(o)),
           }),
         ),
         expectedCashCents: 0, // computed below

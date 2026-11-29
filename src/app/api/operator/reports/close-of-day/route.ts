@@ -99,7 +99,7 @@ async function GETHandler(req: Request) {
       bt.date,
       bt.time,
       csvField(p.order.shortCode),
-      csvField(closeOfDayPlaceCell(p.order)),
+      csvField(closeOfDayPlaceCell(p.order, counterMode)),
       csvField(METHOD_LABEL[p.method] ?? p.method),
       p.amountCents,
       p.order.subtotalCents,

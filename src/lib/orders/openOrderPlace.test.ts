@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { openOrderLegacyLabel, openOrderPlace } from "./openOrderPlace";
+import {
+  openOrderLegacyLabel,
+  openOrderPlace,
+  openOrderPlaceLabel,
+  type OpenOrderPlace,
+} from "./openOrderPlace";
 
 const base = {
   shortCode: "A4F2-77C496-58E6EF-6C25C8",
@@ -68,5 +73,53 @@ describe("openOrderLegacyLabel — lo que ve el color anterior del deploy", () =
         table: { number: -1, label: null, kind: "pickup" },
       }),
     ).toBe("Recogida · Ana");
+  });
+});
+
+describe("openOrderPlaceLabel — el servidor y el sondeo dicen lo mismo", () => {
+  it("cada lugar tiene su clave de opReports", () => {
+    expect(openOrderPlaceLabel({ kind: "table", number: 7, label: null })).toEqual({
+      key: "openBillTable",
+      values: { number: 7 },
+    });
+    expect(openOrderPlaceLabel({ kind: "table", number: 7, label: "Terraza" })).toEqual({
+      key: "openBillTableWithLabel",
+      values: { number: 7, label: "Terraza" },
+    });
+    expect(openOrderPlaceLabel({ kind: "pickup", name: "Ana" })).toEqual({
+      key: "openBillPickup",
+      values: { name: "Ana" },
+    });
+    expect(openOrderPlaceLabel({ kind: "counter", name: "Laura" })).toEqual({
+      key: "openBillCounter",
+      values: { name: "Laura" },
+    });
+    expect(openOrderPlaceLabel({ kind: "manual", name: "A4F2" })).toEqual({
+      key: "openBillManual",
+      values: { name: "A4F2" },
+    });
+    expect(openOrderPlaceLabel({ kind: "takeaway" })).toEqual({ key: "openBillTakeaway" });
+  });
+
+  it("todas las claves existen en los tres idiomas", async () => {
+    const catalogs = await Promise.all([
+      import("../../../messages/es.json"),
+      import("../../../messages/en.json"),
+      import("../../../messages/pt.json"),
+    ]);
+    const places: OpenOrderPlace[] = [
+      { kind: "table", number: 7, label: null },
+      { kind: "table", number: 7, label: "Terraza" },
+      { kind: "pickup", name: "Ana" },
+      { kind: "counter", name: "Laura" },
+      { kind: "manual", name: "A4F2" },
+      { kind: "takeaway" },
+    ];
+    for (const c of catalogs) {
+      const ns = (c.default as unknown as Record<string, Record<string, string>>).opReports;
+      for (const place of places) {
+        expect(typeof ns[openOrderPlaceLabel(place).key]).toBe("string");
+      }
+    }
   });
 });

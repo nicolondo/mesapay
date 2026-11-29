@@ -125,6 +125,8 @@ export default async function CrmLeadDetailPage({
     zone: lead.zone,
     businessType: lead.businessType,
     source: lead.source,
+    dataSource: lead.dataSource,
+    createdVia: lead.createdVia,
     planProposed: lead.planProposed,
     unitsCount: lead.unitsCount,
     unitNames: lead.unitNames,

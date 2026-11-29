@@ -6171,7 +6171,24 @@
     "unitNamesChipsLabel": "Group brands",
     "groupUnitsCount": "x{count} locations",
     "groupUnitsSummary": "{first} +{rest}",
-    "fieldSource": "Source",
+    "origin": {
+      "label": "Origin",
+      "all": "All origins",
+      "apollo": "Apollo",
+      "ai_web": "AI · internet research",
+      "manual": "Manual",
+      "import": "Imported",
+      "creator": "Created by"
+    },
+    "dataSource": {
+      "label": "Data source",
+      "apollo": "Apollo",
+      "web_research": "Internet research",
+      "directory": "Public directory or guide",
+      "referral": "Referral",
+      "other": "Other source"
+    },
+    "fieldSource": "Source details",
     "noBizData": "No business data yet.",
     "assignedTo": "Assigned to",
     "reassignBtn": "Reassign lead",

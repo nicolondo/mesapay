@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getCrmContext } from "@/lib/crm/access";
 import type { CrmStage, Prisma } from "@prisma/client";
+import { originFilter, parseLeadOrigin } from "@/lib/crm/leadOrigin";
 import { CrmPipelineClient } from "./CrmPipelineClient";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +23,7 @@ const STAGES: CrmStage[] = [
 export default async function CrmPipelinePage({
   searchParams,
 }: {
-  searchParams: Promise<{ assignedTo?: string }>;
+  searchParams: Promise<{ assignedTo?: string; origin?: string }>;
 }) {
   const session = await auth();
   if (!session?.user) redirect("/signin?callbackUrl=/comercial/crm");
@@ -41,6 +42,10 @@ export default async function CrmPipelinePage({
       ? { assignedToUserId: { in: ctx.visibleUserIds } }
       : {};
 
+  const filteredScope: Prisma.CrmLeadWhereInput = {
+    AND: [scopeFilter, originFilter(parseLeadOrigin(sp.origin)), ...(initialAssignedTo ? [{ assignedToUserId: initialAssignedTo }] : [])],
+  };
+
   // Check if any CrmCountry is enabled (to show config hint to admin)
   const enabledCountry = await db.crmCountry.findFirst({
     where: { enabled: true },
@@ -51,7 +56,7 @@ export default async function CrmPipelinePage({
 
   // Fetch initial page of leads (first 30)
   const initialLeads = await db.crmLead.findMany({
-    where: scopeFilter,
+    where: filteredScope,
     take: 30,
     orderBy: [
       { lastActivityAt: { sort: "desc", nulls: "last" } },
@@ -63,6 +68,8 @@ export default async function CrmPipelinePage({
       countryCode: true,
       stage: true,
       priority: true,
+      createdVia: true,
+      dataSource: true,
       lastActivityAt: true,
       nextActionAt: true,
       createdAt: true,
@@ -81,7 +88,7 @@ export default async function CrmPipelinePage({
   // R4: Replace 8 sequential count() calls with a single groupBy.
   const stageGroups = await db.crmLead.groupBy({
     by: ["stage"],
-    where: scopeFilter,
+    where: filteredScope,
     _count: { stage: true },
   });
 

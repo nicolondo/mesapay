@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as csvImport from "./import/route";
 import * as leads from "./leads/route";
 import * as lead from "./leads/[id]/route";
 import * as contacts from "./leads/[id]/contacts/route";
@@ -72,6 +73,24 @@ beforeEach(() => {
   tx.crmAppointment.findFirst.mockResolvedValue({ id: "appointment" });
 });
 describe("web CRM routes", () => {
+  it("assigns the web channel on the server and validates the optional data source", async () => {
+    const post = (body: object) => leads.POST(req("leads", "POST", { name: "Demo", ...body }));
+    expect((await post({ createdVia: "mcp", dataSource: "apollo" })).status).toBe(201);
+    expect(tx.crmLead.create.mock.calls[0][0].data).toMatchObject({ createdVia: "manual", dataSource: "apollo" });
+    expect((await post({ dataSource: "unknown" })).status).toBe(400);
+    expect((await post({})).status).toBe(201);
+    expect(tx.crmLead.create.mock.lastCall![0].data.dataSource).toBe("other");
+    await lead.PATCH(req("leads/lead", "PATCH", { createdVia: "import", dataSource: "referral" }), param);
+    expect(tx.crmLead.update.mock.lastCall![0].data).toEqual({ dataSource: "referral" });
+  });
+
+  it("assigns the import channel even if the CSV contains another channel", async () => {
+    tx.crmLead.findMany.mockResolvedValue([]);
+    const result = await csvImport.POST(req("import", "POST", { csv: "nombre,createdVia\nDemo,mcp" }));
+    expect(await result.json()).toMatchObject({ created: 1 });
+    expect(tx.crmLead.create.mock.lastCall![0].data).toMatchObject({ createdVia: "import", source: "csv" });
+  });
+
   it("keeps checkDupes read-only and normalizes the contact phone", async () => {
     tx.crmLead.findMany
       .mockResolvedValueOnce([{ id, name: "Demo" }])
@@ -99,7 +118,7 @@ describe("web CRM routes", () => {
       { stage: "nuevo", _count: { stage: 2 } },
     ]);
     const result = await leads.GET(
-      req("leads?stage=contactado&counts=1&q=demo&assignedTo=rep"),
+      req("leads?stage=contactado&counts=1&q=demo&assignedTo=rep&origin=ai_web"),
     );
     expect((await result.json()).stageCounts).toMatchObject({
       total: 2,
@@ -111,10 +130,12 @@ describe("web CRM routes", () => {
       stage: "contactado",
       assignedToUserId: "rep",
       OR: expect.any(Array),
+      createdVia: "mcp", dataSource: { not: "apollo" },
     });
     expect(tx.crmLead.groupBy.mock.calls[0][0].where).toEqual({
       assignedToUserId: "rep",
       OR: where.OR,
+      createdVia: "mcp", dataSource: { not: "apollo" },
     });
     expect((await leads.GET(req("leads?assignedTo=other"))).status).toBe(403);
   });

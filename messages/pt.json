@@ -6209,7 +6209,25 @@
     "unitNamesChipsLabel": "Marcas do grupo",
     "groupUnitsCount": "x{count} locais",
     "groupUnitsSummary": "{first} +{rest}",
-    "fieldSource": "Fonte",
+    "origin": {
+      "badgeLabel": "Origem: {origin}",
+      "label": "Origem",
+      "all": "Todas as origens",
+      "apollo": "Apollo",
+      "ai_web": "IA · pesquisa na internet",
+      "manual": "Manual",
+      "import": "Importado",
+      "creator": "Criado por"
+    },
+    "dataSource": {
+      "label": "Fonte dos dados",
+      "apollo": "Apollo",
+      "web_research": "Pesquisa na internet",
+      "directory": "Diretório ou guia público",
+      "referral": "Indicação",
+      "other": "Outra fonte"
+    },
+    "fieldSource": "Detalhes da fonte",
     "noBizData": "Sem dados do negócio ainda.",
     "assignedTo": "Atribuído a",
     "reassignBtn": "Reatribuir lead",

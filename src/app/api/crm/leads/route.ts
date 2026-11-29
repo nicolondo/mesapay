@@ -1,4 +1,5 @@
 import { leadTextFilter } from "@/lib/crm/services/leadFilter";
+import { originFilter, parseLeadOrigin } from "@/lib/crm/leadOrigin";
 import { leadScope } from "@/lib/crm/scope";
 import { createLead } from "@/lib/crm/services/createLead";
 import { secureApi } from "@/lib/secureApi";
@@ -32,9 +33,8 @@ async function GETHandler(req: Request) {
   const includeCounts = searchParams.get("counts") === "1";
 
   // Build the where clause.
-  const where: Prisma.CrmLeadWhereInput = { ...leadScope(ctx), ...leadTextFilter(q) };
-
-  if (stage) where.stage = stage;
+  const origin = parseLeadOrigin(searchParams.get("origin"));
+  const countsWhere: Prisma.CrmLeadWhereInput = { ...leadScope(ctx), ...leadTextFilter(q), ...originFilter(origin) };
 
   // assignedTo filter: must be within visible scope.
   if (assignedTo) {
@@ -44,11 +44,11 @@ async function GETHandler(req: Request) {
     ) {
       return NextResponse.json({ error: "forbidden" }, { status: 403 });
     }
-    where.assignedToUserId = assignedTo;
+    countsWhere.assignedToUserId = assignedTo;
   }
 
   const leads = await db.crmLead.findMany({
-    where,
+    where: { ...countsWhere, ...(stage ? { stage } : {}) },
     take: 30,
     ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
     orderBy: [
@@ -61,6 +61,8 @@ async function GETHandler(req: Request) {
       countryCode: true,
       stage: true,
       priority: true,
+      createdVia: true,
+      dataSource: true,
       lastActivityAt: true,
       nextActionAt: true,
       createdAt: true,
@@ -85,10 +87,6 @@ async function GETHandler(req: Request) {
 
   // counts=1: compute stage counts for the current scope+assignedTo (ignoring
   // the stage filter so counts reflect all stages for the current view).
-  const countsWhere: Prisma.CrmLeadWhereInput = { ...leadScope(ctx), ...leadTextFilter(q) };
-  if (assignedTo) {
-    countsWhere.assignedToUserId = assignedTo;
-  }
 
   const stageGroups = await db.crmLead.groupBy({
     by: ["stage"],
@@ -114,7 +112,7 @@ async function POSTHandler(req: Request) {
   const ctx = await getCrmContext();
   if (!ctx) return NextResponse.json({ error: "forbidden" }, { status: 403 });
   const input = await req.json().catch(() => null);
-  return db.$transaction(tx => createLead(tx, ctx, input, new URL(req.url).searchParams.get("checkDupes") === "1" ? "only" : "skip"));
+  return db.$transaction(tx => createLead(tx, ctx, input, "manual", new URL(req.url).searchParams.get("checkDupes") === "1" ? "only" : "skip"));
 }
 
 export const GET = secureApi(GETHandler);

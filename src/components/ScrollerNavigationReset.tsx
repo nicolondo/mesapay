@@ -58,6 +58,14 @@ export function ScrollerNavigationReset({ scrollerId }: { scrollerId: string }) 
     const stop = previous && (restoring || !samePath)
       ? restoreScrollTop(panel, entry.top)
       : undefined;
+    // Al volver, el foco queda en el <body>: se lo devolvemos al enlace por el
+    // que se salió, sin mover el scroll que acabamos de restaurar. Sólo si
+    // nadie más lo tiene ya (un autofocus de la pantalla manda).
+    if (restoring && exact?.link) {
+      const target = panel.querySelector<HTMLElement>(`a[href="${CSS.escape(exact.link)}"]`);
+      const idle = document.activeElement === null || document.activeElement === document.body;
+      if (target && idle) target.focus({ preventScroll: true });
+    }
     const onScroll = () => { entry.top = panel.scrollTop; };
     // Save while the outgoing list still owns the panel. After the route
     // commit the shorter detail may already have clamped scrollTop to zero.
@@ -65,6 +73,10 @@ export function ScrollerNavigationReset({ scrollerId }: { scrollerId: string }) 
       clicked.current = event.target instanceof Element ? event.target.closest("a[href]") : null;
       if (clicked.current) {
         popped.current = null;
+        entry.link = clicked.current.getAttribute("href") ?? undefined;
+        // La URL puede haber cambiado sin navegar (un filtro que sólo reescribe
+        // la query): se guarda la de AHORA, que es la que tendrá esta entrada.
+        entry.href = location.pathname + location.search;
         onScroll();
         // A router refresh can replace custom history state.
         if (history.state?.mpScrollId !== id) markEntry();

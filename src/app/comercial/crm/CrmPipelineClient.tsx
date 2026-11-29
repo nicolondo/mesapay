@@ -79,16 +79,41 @@ function readStoredFilters(): StoredFilters {
 // después viajaba hasta su sitio. Lo único que este cache tiene que garantizar
 // es que la lista esté completa en ese primer pintado, para que la posición
 // guardada sea alcanzable.
-let pipelineCache: {
-  leads: LeadCard[];
-  counts: StageCounts;
-  cursor: string | undefined;
-  hasMore: boolean;
+type PipelineFilters = {
   stage: Stage | "all";
   q: string;
   assignedTo: string;
   origin?: LeadOrigin;
-} | null = null;
+};
+
+/** Filtros con los que sale una petición: los que pide quien llama más el
+ *  origen que lleve la URL en ese momento (de ahí lo lee `originQueryParams`). */
+function requestFilters(opts: { stage?: Stage | "all"; q?: string; assignedTo?: string }): PipelineFilters {
+  return {
+    stage: opts.stage ?? "all",
+    q: opts.q ?? "",
+    assignedTo: opts.assignedTo ?? "",
+    origin: parseLeadOrigin(new URL(window.location.href).searchParams.get("origin")),
+  };
+}
+
+/** ¿Son los mismos filtros? (`origin` sin valor y `undefined` son lo mismo.) */
+function sameFilters(a: PipelineFilters, b: PipelineFilters): boolean {
+  return a.stage === b.stage && a.q === b.q && a.assignedTo === b.assignedTo
+    && (a.origin ?? "") === (b.origin ?? "");
+}
+
+let pipelineCache: ({
+  leads: LeadCard[];
+  counts: StageCounts;
+  cursor: string | undefined;
+  hasMore: boolean;
+  /** Los filtros con los que se pidieron ESTAS filas. Mientras una carga está
+   *  en vuelo, los filtros de la pantalla ya cambiaron pero las filas son las
+   *  de antes: guardar sólo los de la pantalla hacía que al volver se vieran,
+   *  p. ej., leads importados con «Manual» ya seleccionado. */
+  rowFilters: PipelineFilters;
+} & PipelineFilters) | null = null;
 
 /** Une páginas de leads sin duplicar ids. Cargas concurrentes (mount +
  *  clear + búsqueda) pueden traer la misma página dos veces, y las keys
@@ -449,6 +474,7 @@ export function CrmPipelineClient({
   showConfigHint,
   configHintText,
   initialAssignedTo,
+  appliedOrigin,
 }: {
   initialLeads: LeadCard[];
   nextCursor: string | undefined;
@@ -462,6 +488,8 @@ export function CrmPipelineClient({
   configHintText: string;
   /** Pre-selected assignedTo value from query param (e.g. from /equipo link). */
   initialAssignedTo?: string;
+  /** Origen con el que el server filtró ESTAS filas (puede no ser el de la URL). */
+  appliedOrigin?: LeadOrigin;
 }) {
   const t = useTranslations("crm");
   const relTime = useRelTime();
@@ -473,14 +501,29 @@ export function CrmPipelineClient({
   // definitiva. Así ScrollerNavigationReset deja el scroll donde estaba de una
   // sola vez; sembrándolo en un efecto, la lista se pintaba corta y el scroll
   // quedaba recortado y después saltaba.
-  // El cache sólo vale si su origen es el de la URL: con otro filtro la lista
-  // sería distinta (guarda de #665). Si la URL perdió el origen y el cache lo
-  // tiene, el efecto de abajo se lo devuelve a la URL.
+  // El cache sólo vale si (a) su origen es el de la URL —con otro filtro la
+  // lista sería distinta, guarda de #665— y (b) sus filas se pidieron con los
+  // mismos filtros con los que se van a pintar. Sin (b), tocar un lead
+  // mientras vuela el fetch del filtro nuevo dejaba guardadas las filas VIEJAS
+  // bajo el filtro NUEVO, y al volver se veían leads de otro origen con
+  // «Manual» ya seleccionado hasta que terminara el refresco.
+  // Si la URL perdió el origen y el cache lo tiene, el efecto de abajo se lo
+  // devuelve a la URL.
   // En el server NO se lee: es una variable de módulo compartida entre
   // peticiones (y en una carga completa de la página siempre arranca vacía,
   // así que no hay desajuste de hidratación).
   const restored = typeof window === "undefined" || !pipelineCache
-    || (origin && pipelineCache.origin !== origin) ? null : pipelineCache;
+    || (origin && pipelineCache.origin !== origin)
+    || !sameFilters(pipelineCache.rowFilters, pipelineCache) ? null : pipelineCache;
+
+  // Las props tampoco son de fiar por sí solas: el selector de origen sólo
+  // reescribe la query, así que una entrada del historial puede llevar
+  // `?origin=manual` y un payload calculado SIN filtro — y al volver atrás el
+  // router lo reproduce tal cual. Si el server dice que filtró por otro
+  // origen, se arranca en blanco y cargando hasta que llegue el fetch: mejor
+  // un instante vacío que una lista de otro origen con el filtro puesto.
+  const serverRowsMatch = (appliedOrigin ?? "") === (origin ?? "");
+  const awaitingRows = !restored && !serverRowsMatch;
 
   // ── Filters state
   const [activeStage, setActiveStage] = useState<Stage | "all">(restored?.stage ?? "all");
@@ -489,11 +532,11 @@ export function CrmPipelineClient({
   // userId = only current user's leads (used for "Yo")
   // specific member id = only that member's leads
   const [assignedTo, setAssignedTo] = useState<string>(restored ? restored.assignedTo : initialAssignedTo ?? "");
-  const [leads, setLeads] = useState<LeadCard[]>(restored?.leads ?? initialLeads);
-  const [counts, setCounts] = useState<StageCounts>(restored?.counts ?? initialStageCounts);
-  const [cursor, setCursor] = useState<string | undefined>(restored ? restored.cursor : initialCursor);
-  const [hasMore, setHasMore] = useState(restored ? !!restored.cursor && restored.hasMore : !!initialCursor);
-  const [loading, setLoading] = useState(false);
+  const [leads, setLeads] = useState<LeadCard[]>(restored?.leads ?? (awaitingRows ? [] : initialLeads));
+  const [counts, setCounts] = useState<StageCounts>(restored?.counts ?? (awaitingRows ? {} : initialStageCounts));
+  const [cursor, setCursor] = useState<string | undefined>(restored ? restored.cursor : awaitingRows ? undefined : initialCursor);
+  const [hasMore, setHasMore] = useState(restored ? !!restored.cursor && restored.hasMore : !awaitingRows && !!initialCursor);
+  const [loading, setLoading] = useState(awaitingRows);
   const [showNewLead, setShowNewLead] = useState(false);
 
   // ── DnD state (desktop kanban only)
@@ -524,6 +567,11 @@ export function CrmPipelineClient({
   // true cuando el estado inicial salió de pipelineCache: los efectos de mount
   // y de restauración se saltan (el cache ya trae datos + filtros correctos).
   const cacheAppliedRef = useRef(restored !== null);
+  // Filtros con los que se pidieron las filas que hay ahora en `leads`. Se
+  // actualiza en cada respuesta que las reemplaza; las ediciones optimistas
+  // (arrastrar una tarjeta de columna) no cambian de filtro.
+  const rowFiltersRef = useRef<PipelineFilters>(restored?.rowFilters
+    ?? { stage: "all", q: "", assignedTo: initialAssignedTo ?? "", origin });
 
   function showDndToast(msg: string, ok: boolean) {
     setDndToast({ msg, ok });
@@ -547,6 +595,9 @@ export function CrmPipelineClient({
       silent?: boolean;
     }): Promise<string | undefined> => {
       const gen = filterGenRef.current;
+      // Los filtros se fijan ANTES de salir: cuando llegue la respuesta, los de
+      // la pantalla pueden ser otros y estas filas seguirían siendo de éstos.
+      const applied = requestFilters(opts);
       if (!opts.silent) setLoading(true);
       try {
         const params = originQueryParams();
@@ -563,6 +614,7 @@ export function CrmPipelineClient({
         const newLeads: LeadCard[] = json.leads ?? [];
         const nextCursor: string | undefined = json.nextCursor;
 
+        rowFiltersRef.current = applied;
         startTransition(() => {
           if (opts.reset) {
             setLeads(newLeads);
@@ -612,6 +664,7 @@ export function CrmPipelineClient({
       if (kanbanLoadingRef.current && !opts.force) return;
       if (opts.signal?.aborted) return;
       const gen = filterGenRef.current;
+      const applied = requestFilters(opts);
       kanbanLoadingRef.current = true;
       setKanbanLoadingAll(true);
       setKanbanHitCap(false);
@@ -644,6 +697,7 @@ export function CrmPipelineClient({
 
           if (signal?.aborted) return;
           if (gen !== filterGenRef.current) return; // filtros cambiaron — descartar
+          rowFiltersRef.current = applied;
           // Single state swap — no intermediate repaints
           startTransition(() => {
             setLeads(mergeLeads([], accumulated));
@@ -674,6 +728,7 @@ export function CrmPipelineClient({
 
             if (signal?.aborted) return;
             if (gen !== filterGenRef.current) return; // filtros cambiaron — descartar
+            rowFiltersRef.current = applied;
             startTransition(() => {
               setLeads((prev) => mergeLeads(prev, newLeads));
               setCursor(nextCur);
@@ -719,6 +774,7 @@ export function CrmPipelineClient({
     lastRefreshRef.current = now;
     refreshInFlightRef.current = true;
     const refreshGen = filterGenRef.current;
+    const applied = requestFilters({ stage: activeStage, q, assignedTo });
 
     // Re-fetch page 1 with current filters + counts silently (no spinner over
     // existing content — data swaps in when the full load completes).
@@ -747,6 +803,7 @@ export function CrmPipelineClient({
           // id/etapa/última actividad, editar un contacto no contaba como
           // cambio y la tarjeta se quedaba con el teléfono viejo aunque la API
           // ya trajera el nuevo.
+          rowFiltersRef.current = applied;
           if (leadListChanged(leadsRef.current, page1Leads)) {
             startTransition(() => {
               setLeads(page1Leads);
@@ -772,7 +829,10 @@ export function CrmPipelineClient({
 
   // Escribe el cache en cada cambio — asignación barata a una variable de módulo.
   useEffect(() => {
-    pipelineCache = { leads, counts, cursor, hasMore, stage: activeStage, q, assignedTo, origin };
+    pipelineCache = {
+      leads, counts, cursor, hasMore, stage: activeStage, q, assignedTo, origin,
+      rowFilters: rowFiltersRef.current,
+    };
   }, [leads, counts, cursor, hasMore, activeStage, q, assignedTo, origin]);
 
   // On mount: refreshAll fires (throttle gate is open at t=0) — it fetches
@@ -788,6 +848,15 @@ export function CrmPipelineClient({
     // La lista del cache está filtrada por su origen: la URL tiene que decirlo
     // (si no, los fetch de revalidación irían sin filtro). #665.
     if (restored?.origin && !origin) setOriginParam(restored.origin);
+    if (awaitingRows) {
+      // Sin filas utilizables: se piden las del filtro de la URL cuanto antes.
+      // En un timeout para no cambiar estado dentro del propio efecto.
+      const pending = setTimeout(() => {
+        void fetchLeads({ stage: activeStage, q, assignedTo, reset: true, includeCounts: true })
+          .then(nextCursor => startFilteredKanbanLoad(activeStage, q, assignedTo, nextCursor));
+      }, 0);
+      return () => clearTimeout(pending);
+    }
     refreshAll();
     if (!cacheAppliedRef.current && initialCursor) {
       // Runs only if refreshAll was skipped (kanbanLoadingRef guards double-run).

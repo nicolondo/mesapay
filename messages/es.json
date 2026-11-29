@@ -6139,6 +6139,8 @@
     "configureCountries": "Para usar el CRM, habilita al menos un país en Administración > CRM > Países.",
     "kanbanColumnHeader": "{count} leads",
     "backToPipeline": "Volver al pipeline",
+    "refreshing": "Actualizando…",
+    "refreshFailed": "No se pudo actualizar",
     "changeStageTitle": "Cambiar etapa",
     "lostReasonRequired": "Selecciona un motivo para etapa perdido",
     "lostReasonLabel": "Motivo de pérdida",

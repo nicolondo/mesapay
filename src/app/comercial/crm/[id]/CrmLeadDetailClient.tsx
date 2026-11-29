@@ -1627,6 +1627,11 @@ export function CrmLeadDetailClient({
   // Y además se cancela la anterior: así una petición del lead que acabamos de
   // dejar (← → o volver atrás) no llega nunca a resolverse.
   const inFlightRef = useRef<AbortController | null>(null);
+  // Señal discreta: mientras no se sepa si lo que se ve es lo último, el
+  // comercial no debería tener que adivinarlo. "refreshing" sólo aparece si la
+  // respuesta tarda más de 800 ms (si no, parpadearía en cada apertura), y
+  // "failed" queda hasta que una revalidación funcione.
+  const [freshness, setFreshness] = useState<"ok" | "refreshing" | "failed">("ok");
   const revalidate = useCallback(async (force = false) => {
     const now = Date.now();
     if (!force && now - lastRevalidateRef.current < 1500) return;
@@ -1636,9 +1641,12 @@ export function CrmLeadDetailClient({
     inFlightRef.current?.abort();
     const request = new AbortController();
     inFlightRef.current = request;
+    const slow = setTimeout(() => {
+      if (seq === revalidateSeqRef.current) setFreshness("refreshing");
+    }, 800);
     try {
       const res = await fetch(`/api/crm/leads/${leadId}`, { signal: request.signal });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error(String(res.status));
       const fresh: LeadDetailPayload = await res.json();
       if (seq !== revalidateSeqRef.current) return; // ya salió una petición posterior
       if (writes !== writeSeqRef.current) return;   // se guardó algo mientras volaba
@@ -1648,9 +1656,15 @@ export function CrmLeadDetailClient({
         setContacts(fresh.contacts);
         setActivities(fresh.activities);
         setAppointments(fresh.appointments);
+        setFreshness("ok");
       });
-    } catch {
-      // Cancelada o sin red: se queda lo que hay en pantalla.
+    } catch (error) {
+      // Cancelada: manda la petición nueva, no se avisa de nada.
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      // Sin red o error del server: se queda lo que hay, pero dicho.
+      if (seq === revalidateSeqRef.current) setFreshness("failed");
+    } finally {
+      clearTimeout(slow);
     }
   }, [leadId]);
 
@@ -1994,6 +2008,15 @@ export function CrmLeadDetailClient({
               </button>
               <LeadOriginBadge lead={lead} />
               {lead.lostReason && <span className="text-xs text-rose-600">{"· " + lead.lostReason}</span>}
+              {/* Si lo que se ve puede no ser lo último, se dice. Discreto y
+                  sin mover nada: sólo aparece si la revalidación tarda, o si
+                  falló y la ficha se quedó con la copia anterior. */}
+              {freshness !== "ok" && (
+                <span aria-live="polite"
+                  className={"font-mono text-[10px] tracking-wide uppercase " + (freshness === "failed" ? "text-rose-600" : "text-op-muted")}>
+                  {freshness === "failed" ? t("refreshFailed") : t("refreshing")}
+                </span>
+              )}
             </div>
           </div>
           {/* ← / → : vecinos de la misma etapa (también clickeable) */}

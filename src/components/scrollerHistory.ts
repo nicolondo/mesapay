@@ -1,6 +1,14 @@
 // Only the token travels with the browser history entry. Positions belong to
 // this mount, even when two entries have the same URL.
-export type ScrollEntry = { href: string; top: number; from: string | null };
+export type ScrollEntry = {
+  href: string;
+  top: number;
+  from: string | null;
+  /** href del enlace por el que se salió de esta entrada: al volver se le
+   *  devuelve el foco, que si no se queda en el <body> y el teclado y el
+   *  lector de pantalla pierden el sitio. */
+  link?: string;
+};
 
 export function restoreScrollTop(panel: HTMLElement, top: number) {
   const apply = () => {

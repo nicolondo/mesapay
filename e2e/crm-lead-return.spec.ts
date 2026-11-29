@@ -19,8 +19,11 @@ test.use({ actionTimeout: 15_000, navigationTimeout: 60_000 });
 
 const db = new PrismaClient();
 const owners = new Set<string>();
-/** Cuántos de los 60 leads del fixture son de origen "manual". */
-const MANUAL_LEADS = 40;
+/** Uno de cada cinco leads del fixture es «importado» y el resto «manual».
+ *  Intercalados, no en bloque: si los importados quedan todos al final, no
+ *  entran en el primer lote de 30 y la lista móvil no los llega a pintar —
+ *  con eso, una prueba sobre el filtro de origen no vería nunca el defecto. */
+const esImportado = (index: number) => index % 5 === 4;
 
 async function fixture(page: Page) {
   const browserErrors: string[] = [];
@@ -42,9 +45,9 @@ async function fixture(page: Page) {
   await db.crmLead.createMany({ data: Array.from({ length: 60 }, (_, i) => ({
     name: `Lead de prueba ${String(i + 1).padStart(2, "0")}`,
     countryCode: "CO", stage: "nuevo" as const,
-    ...(i < MANUAL_LEADS
-      ? { createdVia: "manual" as const, dataSource: "web_research" as const }
-      : { createdVia: "import" as const, dataSource: "other" as const }),
+    ...(esImportado(i)
+      ? { createdVia: "import" as const, dataSource: "other" as const }
+      : { createdVia: "manual" as const, dataSource: "web_research" as const }),
     assignedToUserId: user.id, createdByUserId: user.id,
     lastActivityAt: new Date(Date.UTC(2026, 10, 29, 12, 0) - i * 60_000),
   })) });
@@ -88,23 +91,33 @@ const returnToList = (page: Page) =>
   onScreen(page.getByRole("link", { name: "Volver al pipeline" }));
 const offset = (page: Page) => scroller(page).evaluate(element => element.scrollTop);
 
-/** Muestrea el scroll del panel en cada frame y devuelve el primero ya pintado
- *  CON el listado montado: así se mide el primer fotograma real, no sólo dónde
- *  acabó la restauración. */
+/** Muestrea el scroll del panel en CADA frame desde que se arma, incluidos los
+ *  de antes de que el listado se monte. El marcador común es el buscador, que
+ *  sólo existe en el listado: la medición empieza en su primer frame, que es
+ *  el primer fotograma pintado de la vuelta, y no se corta a las 20 muestras.
+ *  Así un salto en cualquier punto de la restauración queda registrado. */
 async function recordFrames(page: Page) {
   await page.evaluate(() => {
-    const samples: number[] = [];
-    (window as unknown as { __crmFrames: number[] }).__crmFrames = samples;
+    const samples: { top: number; listo: boolean }[] = [];
+    (window as unknown as { __crmFrames: typeof samples }).__crmFrames = samples;
     const tick = () => {
       const panel = document.getElementById("crm-content");
-      if (panel && document.getElementById("crm-pipeline")) samples.push(panel.scrollTop);
+      if (panel && samples.length < 600) {
+        samples.push({ top: panel.scrollTop, listo: !!panel.querySelector('input[type="search"]') });
+      }
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
   });
 }
-const frames = (page: Page) =>
-  page.evaluate(() => (window as unknown as { __crmFrames: number[] }).__crmFrames.slice(0, 20));
+
+/** Los fotogramas desde que el listado está en pantalla. */
+async function paintedFrames(page: Page): Promise<number[]> {
+  const samples = await page.evaluate(() =>
+    (window as unknown as { __crmFrames: { top: number; listo: boolean }[] }).__crmFrames);
+  const first = samples.findIndex(sample => sample.listo);
+  return first < 0 ? [] : samples.slice(first).filter(sample => sample.listo).map(sample => sample.top);
+}
 
 test.afterEach(async () => {
   for (const userId of owners) {
@@ -141,7 +154,7 @@ test("volver de un lead deja el listado en su posición desde el primer frame", 
     await page.screenshot({ path: info.outputPath(`${back}-2-vuelta.png`) });
 
     // Sin animación ni salto: el primer frame del listado ya está en su sitio.
-    const painted = await frames(page);
+    const painted = await paintedFrames(page);
     expect(painted.length).toBeGreaterThan(0);
     expect({ back, painted }).toEqual({ back, painted: painted.map(() => top) });
     await expect.poll(() => offset(page)).toBe(top);
@@ -202,7 +215,20 @@ test("la ficha nunca muestra datos viejos al volver a entrar", async ({ page }) 
   await expect(page).toHaveURL(leadUrl);
   await expect(onScreen(page.getByText(external))).toBeVisible();
 
-  // 4. Una edición del propio lead (no de contactos) también viaja al listado.
+  // 4. Entrar «hacia adelante» tras haber vuelto atrás: otra forma de que el
+  //    router reproduzca la entrada guardada.
+  const otro = `Contacto adelante ${Date.now().toString().slice(-5)}`;
+  await onScreen(page.getByRole("button", { name: /editar/i })).click();
+  await page.locator('form input[type="text"]').first().fill(otro);
+  await page.getByRole("button", { name: /guardar/i }).first().click();
+  await expect(onScreen(page.getByText(otro))).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(listUrl);
+  await page.goForward();
+  await expect(page).toHaveURL(leadUrl);
+  await expect(onScreen(page.getByText(otro))).toBeVisible();
+
+  // 5. Una edición del propio lead (no de contactos) también viaja al listado.
   await onScreen(page.getByRole("button", { name: /próxima acción|set next action/i })).click();
   await page.locator('input[type="date"]').first().fill("2027-01-15");
   await page.getByRole("button", { name: /guardar/i }).first().click();
@@ -216,7 +242,7 @@ test("la ficha nunca muestra datos viejos al volver a entrar", async ({ page }) 
 test("el filtro de origen sobrevive a entrar a un lead y volver, con su posición", async ({ page }, info) => {
   const { leads, browserErrors } = await fixture(page);
   const filter = page.getByRole("combobox", { name: "Origen", exact: true });
-  const importedCard = page.locator(`a[href="/comercial/crm/${leads[MANUAL_LEADS + 5].id}"]`).filter({ visible: true });
+  const importedCard = page.locator(`a[href="/comercial/crm/${leads[4].id}"]`).filter({ visible: true });
 
   await expect(importedCard).toHaveCount(1);
   await filter.selectOption("manual");
@@ -244,17 +270,72 @@ test("el filtro de origen sobrevive a entrar a un lead y volver, con su posició
   // desde el primer fotograma.
   await expect(filter).toHaveValue("manual");
   await expect(importedCard).toHaveCount(0);
-  const painted = await frames(page);
+  const painted = await paintedFrames(page);
   expect(painted.length).toBeGreaterThan(0);
   expect({ painted }).toEqual({ painted: painted.map(() => top) });
   await expect.poll(() => offset(page)).toBe(top);
   expect(browserErrors).toEqual([]);
 });
 
-test("el listado refleja la edición de un contacto al volver", async ({ page }) => {
+test("cambiar el origen y entrar a un lead antes de que cargue no deja filas de otro origen", async ({ page }) => {
+  const { leads, browserErrors } = await fixture(page);
+  const importados = leads.filter((_lead, index) => esImportado(index)).map(lead => lead.id);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+
+  // El fetch del filtro tarda: da tiempo a tocar un lead mientras vuela, que
+  // es cuando la caché guardaba las filas VIEJAS bajo el origen NUEVO.
+  await page.evaluate(() => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/api/crm/leads?") && url.includes("origin=manual")) {
+        await new Promise(resolve => setTimeout(resolve, 3000));
+      }
+      return original(input, init);
+    };
+  });
+
+  await filter.selectOption("manual");
+  await leadLink(page, leads[2].id).click();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[2].id}$`));
+
+  // Se cuenta, en cada fotograma del listado, cuántos leads importados hay.
+  await page.evaluate(ids => {
+    const samples: { listo: boolean; importados: number }[] = [];
+    (window as unknown as { __crmRows: typeof samples }).__crmRows = samples;
+    const tick = () => {
+      const panel = document.getElementById("crm-content");
+      if (panel && samples.length < 600) {
+        samples.push({
+          listo: !!panel.querySelector('input[type="search"]'),
+          importados: ids.filter(id => panel.querySelector(`a[href="/comercial/crm/${id}"]`)).length,
+        });
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }, importados);
+
+  await returnToList(page).click();
+  await expect(page).toHaveURL(/origin=manual/);
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await expect(filter).toHaveValue("manual");
+  await page.waitForTimeout(1500);
+
+  // Con «Manual» puesto, en NINGÚN fotograma puede haber un lead importado.
+  const frames = (await page.evaluate(() =>
+    (window as unknown as { __crmRows: { listo: boolean; importados: number }[] }).__crmRows))
+    .filter(sample => sample.listo);
+  expect(frames.length).toBeGreaterThan(0);
+  expect(frames.map(sample => sample.importados)).toEqual(frames.map(() => 0));
+  expect(browserErrors).toEqual([]);
+});
+
+test("la tarjeta del listado refleja lo editado en la ficha al volver", async ({ page }) => {
   const { leads, browserErrors } = await fixture(page);
   const lead = leads[3];
   const cards = page.locator('[data-testid="crm-lead-card"]').filter({ visible: true });
+  const card = cards.first();
   const callLink = (phone: string) => page.locator(`a[href="tel:${phone}"]`);
   // Buscar hasta dejar UN solo resultado: así la revalidación del listado toma
   // el camino de una sola página, que es el que comparaba cuatro campos y se
@@ -262,29 +343,54 @@ test("el listado refleja la edición de un contacto al volver", async ({ page })
   await page.getByRole("searchbox").fill(lead.name);
   await expect(cards).toHaveCount(1);
   await expect(callLink("+573001112233").filter({ visible: true })).toHaveCount(1);
+  // El kanban de escritorio no pinta la etapa en la tarjeta (va por columnas);
+  // la insignia sólo existe en la lista móvil.
+  const esMovil = (page.viewportSize()?.width ?? 0) < 1024;
+  if (esMovil) await expect(card).toContainText("Nuevo");
 
+  const volverYMirarLaTarjeta = async () => {
+    // Se espera la respuesta de la revalidación del listado: es la que ya trae
+    // el dato nuevo, y sin ella la aserción correría antes de tiempo.
+    const refresco = page.waitForResponse(res =>
+      /\/api\/crm\/leads\?/.test(res.url()) && res.request().method() === "GET");
+    await returnToList(page).click();
+    await expect(page).toHaveURL(/\/comercial\/crm$/);
+    // Ojo: hasta que el pipeline no está montado, lo que se ve es la ficha y
+    // cualquier aserción pasaría de rebote.
+    await expect(page.locator("#crm-pipeline")).toBeVisible();
+    await expect(cards).toHaveCount(1);
+    await refresco;
+  };
+
+  // ── Contacto: el teléfono del botón «Llamar» de la tarjeta.
   await leadLink(page, lead.id).click();
   await expect(page).toHaveURL(new RegExp(`/comercial/crm/${lead.id}$`));
   await onScreen(page.getByRole("button", { name: /editar/i })).click();
   await page.locator('form input[type="tel"]').first().fill("3009998877");
   await page.getByRole("button", { name: /guardar/i }).first().click();
   await expect(onScreen(page.getByText("+573009998877"))).toBeVisible();
-
-  // La revalidación del listado al volver: esperamos SU respuesta, que es la
-  // que ya trae el número nuevo, antes de mirar la tarjeta.
-  const listRefresh = page.waitForResponse(res =>
-    /\/api\/crm\/leads\?/.test(res.url()) && res.request().method() === "GET");
-  await returnToList(page).click();
-  await expect(page).toHaveURL(/\/comercial\/crm$/);
-  // Ojo: hasta que el pipeline no está montado, lo que se ve es la ficha (que
-  // sí tiene el número nuevo) y cualquier aserción pasaría de rebote.
-  await expect(page.locator("#crm-pipeline")).toBeVisible();
-  await expect(cards).toHaveCount(1);
-  await listRefresh;
-
-  // La tarjeta tiene que acabar llamando al número nuevo, sin recargar.
+  await volverYMirarLaTarjeta();
   await expect(callLink("+573009998877").filter({ visible: true })).toHaveCount(1);
   await expect(callLink("+573001112233")).toHaveCount(0);
+
+  // ── Etapa: la insignia de la tarjeta (móvil) y el contador de la etapa.
+  await leadLink(page, lead.id).click();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${lead.id}$`));
+  await onScreen(page.getByRole("button", { name: "Nuevo", exact: true })).click();
+  const hoja = page.getByRole("dialog");
+  await hoja.getByRole("button", { name: "Contactado", exact: true }).click();
+  await hoja.getByRole("button", { name: "Guardar cambios", exact: true }).click();
+  await expect(hoja).toHaveCount(0);
+  await volverYMirarLaTarjeta();
+  await expect(page.getByRole("button", { name: /^Contactado\s*1$/ })).toBeVisible();
+  if (esMovil) {
+    await expect(card).toContainText("Contactado");
+    await expect(card).not.toContainText("Nuevo");
+  }
+
+  // La próxima acción NO se pinta en la tarjeta del listado (sólo en la ficha
+  // y en «Hoy»), así que acá no hay nada que mirar: se comprueba en la ficha,
+  // en «la ficha nunca muestra datos viejos al volver a entrar».
   expect(browserErrors).toEqual([]);
 });
 

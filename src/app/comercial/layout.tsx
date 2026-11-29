@@ -87,15 +87,16 @@ async function ComercialLayoutContent({
     <div className="crm-app-shell flex flex-col overflow-hidden bg-op-bg text-op-text">
       {/* Scroller. En móvil el header (logo + Salir) va DENTRO y se va con
           el scroll; solo el buscador del pipeline queda fijo. En desktop el
-          header es sticky arriba. paddingTop env() despeja el notch en la
-          PWA standalone (0 en desktop y Safari móvil). */}
+          header es sticky arriba. La zona segura de arriba la reserva
+          `.crm-app-shell` (globals.css), FUERA de este scroller: como relleno
+          de <main> no tapaba nada y el listado se veía pasar por debajo de la
+          barra de estado en la PWA de iOS. */}
       {/* El scroller vive en el layout y conservaría el scroll de la
           pantalla anterior al navegar: se devuelve al inicio por ruta. */}
       <ScrollerNavigationReset scrollerId="crm-content" />
       <main
         id="crm-content"
         className="flex flex-1 flex-col overflow-y-auto overscroll-contain"
-        style={{ paddingTop: "env(safe-area-inset-top)" }}
       >
       {/* Header: logo + nav (desktop) + Salir. Sticky solo en desktop; en
           móvil se va con el scroll. */}

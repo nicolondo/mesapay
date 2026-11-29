@@ -73,8 +73,14 @@ export const UNNAMED_ORDER_FALLBACK = "—";
  * tope no puede romper una tarjeta.
  */
 export function orderCallName(input: OrderPlaceInput): OrderCallName {
+  // `customerName` pasa por el contrato (lo escribe la caja y es nuevo).
+  // `pickupName` NO: lleva años en producción y las pantallas lo pintan
+  // tal cual. Normalizarlo cambiaría el texto visible de una recogida
+  // con espacios repetidos sin arreglar nada — la paridad manda. Lo
+  // único que se mira es si trae algo: en blanco cuenta como sin nombre.
   const name =
-    normalizeCustomerName(input.customerName) ?? normalizeCustomerName(input.pickupName);
+    normalizeCustomerName(input.customerName) ??
+    (input.pickupName?.trim() ? input.pickupName : null);
   if (name) return { name, named: true };
   const code = displayOrderCode(input.shortCode).trim();
   return { name: code || UNNAMED_ORDER_FALLBACK, named: false };

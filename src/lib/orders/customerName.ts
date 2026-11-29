@@ -36,11 +36,12 @@ export const CUSTOMER_NAME_MAX_LENGTH = 40;
  * que un pegado con un byte cero tumbaría el guardado entero. Los otros
  * controles no se ven pero ensucian la comanda y el CSV.
  *
- * Los de control que SÍ son espacio (\t \n \r \f \v) no se borran acá:
- * los colapsa el paso siguiente, para que «Laura\nGómez» no quede
- * «LauraGómez».
+ * Los de control que SEPARAN (TAB, LF, VT, FF, CR — U+0009 a U+000D) NO
+ * se borran acá: los colapsa a un espacio el paso siguiente. Borrarlos
+ * pegaría dos palabras («Laura\u000BGómez» → «LauraGómez»), que es
+ * justo lo que no queremos de un pegado.
  */
-const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
+const CONTROL_CHARS = /[\u0000-\u0008\u000E-\u001F\u007F-\u009F]/g;
 
 /**
  * Corta a `max` PUNTOS DE CÓDIGO.

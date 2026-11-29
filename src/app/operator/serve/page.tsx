@@ -132,6 +132,12 @@ export default async function ServePage() {
     db.table.findMany({
       where: {
         restaurantId,
+        // Sólo mesas FÍSICAS: una llamada al mesero nace de escanear el
+        // QR de una mesa, así que una fila oculta (recogida, caja,
+        // factura manual) no puede tener una. Se filtra en la CONSULTA
+        // para que, si alguna la tuviera, no viaje al cliente ni acabe
+        // rotulada «Mesa -1000».
+        number: { gte: 0 },
         waiterCalledAt: { not: null },
         OR: [
           { waiterAckedAt: null },

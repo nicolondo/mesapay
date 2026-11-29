@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { canTogglePos, posSettingsPayload } from "@/lib/pos/posSwitch";
 
 /**
  * Configuración → Caja: los interruptores del POS de mostrador.
@@ -47,7 +48,9 @@ export function CajaConfigClient({
       const res = await fetch("/api/operator/settings/pos", {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ enabled, tipSuggested, printTicket }),
+        body: JSON.stringify(
+          posSettingsPayload({ enabled, initialEnabled, tipSuggested, printTicket }),
+        ),
       });
       if (!res.ok) {
         const code = await res
@@ -121,10 +124,10 @@ export function CajaConfigClient({
               on={enabled}
               onChange={setEnabled}
               label={t("enableTitle")}
-              // Hasta que exista la pantalla no se puede encender: el
-              // servidor lo rechaza igual (409 `pos_screen_not_shipped`),
-              // esto es para que nadie lo intente y choque.
-              disabled={!screenShipped}
+              // Hasta que exista la pantalla no se puede ENCENDER —el
+              // servidor lo rechaza igual con 409— pero sí apagar uno que
+              // ya lo esté: es la vuelta atrás del dueño.
+              disabled={!canTogglePos({ screenShipped, enabled })}
             />
           }
         />

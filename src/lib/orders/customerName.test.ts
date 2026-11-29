@@ -89,3 +89,24 @@ describe("normalizeCustomerName — los dos casos que rompían el guardado", () 
     expect(normalizeCustomerName("María José Muñoz")).toBe("María José Muñoz");
   });
 });
+
+describe("normalizeCustomerName — los separadores no pegan palabras", () => {
+  it.each([
+    ["TAB", "\u0009"],
+    ["LF", "\u000A"],
+    ["VT", "\u000B"],
+    ["FF", "\u000C"],
+    ["CR", "\u000D"],
+  ])("%s se vuelve UN espacio, no desaparece", (_name, ch) => {
+    expect(normalizeCustomerName(`Laura${ch}Gómez`)).toBe("Laura Gómez");
+  });
+
+  it("una mezcla de separadores sigue dando un solo espacio", () => {
+    expect(normalizeCustomerName("Laura\u000B\u000C\t\nGómez")).toBe("Laura Gómez");
+  });
+
+  it("los controles invisibles sí desaparecen, sin dejar espacio", () => {
+    expect(normalizeCustomerName("Laura\u0000Gómez")).toBe("LauraGómez");
+    expect(normalizeCustomerName("Laura\u0007Gómez")).toBe("LauraGómez");
+  });
+});

@@ -164,3 +164,27 @@ describe("orderPlaceLabel", () => {
     }
   });
 });
+
+describe("orderCallName — `pickupName` se muestra TAL CUAL (paridad)", () => {
+  it("los espacios repetidos de una recogida no se tocan", () => {
+    // Hoy las pantallas pintan `order.pickupName` crudo. Normalizarlo
+    // cambiaría el texto visible de cuentas que ya existen.
+    expect(orderCallName({ ...base, pickupName: "María  José" }).name).toBe("María  José");
+    expect(orderCallName({ ...base, pickupName: " Ana " }).name).toBe(" Ana ");
+  });
+  it("tampoco se le aplica el tope: es una columna vieja, no la de la caja", () => {
+    const largo = "z".repeat(80);
+    expect(orderCallName({ ...base, pickupName: largo }).name).toBe(largo);
+  });
+  it("en blanco sí cuenta como sin nombre: nunca un titular vacío", () => {
+    for (const blank of ["", "   ", "\n"]) {
+      expect(orderCallName({ ...base, pickupName: blank })).toEqual({
+        name: "002A77",
+        named: false,
+      });
+    }
+  });
+  it("el nombre de la caja sigue mandando sobre el de recogida", () => {
+    expect(orderCallName({ ...base, customerName: "Laura", pickupName: "Ana" }).name).toBe("Laura");
+  });
+});

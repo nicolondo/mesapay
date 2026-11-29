@@ -50,6 +50,7 @@ export default async function SettingsPage() {
       legalName: true,
       taxId: true,
       reservationsEnabled: true,
+      posEnabled: true,
       enabledPaymentMethods: true,
       enabledModules: true,
       salesTaxKind: true,
@@ -378,6 +379,13 @@ export default async function SettingsPage() {
           : printerCount === 0
             ? "bg-paper text-op-muted"
             : "bg-ok/15 text-ok",
+    },
+    {
+      href: "/operator/settings/caja",
+      title: t("cardPosTitle"),
+      subtitle: t("cardPosSubtitle"),
+      badge: tenant.posEnabled ? t("badgePosActive") : t("badgePosDisabled"),
+      tint: tenant.posEnabled ? "bg-ok/15 text-ok" : "bg-paper text-op-muted",
     },
     {
       href: "/operator/settings/reservas",

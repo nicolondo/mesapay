@@ -93,6 +93,7 @@ export const OPERATOR_SEARCH_DESTINATIONS: readonly SearchDestinationDef[] = [
   d("/operator/settings/meseros", "opSettings.cardMeserosTitle", "operator.navSettings", "/operator/settings", "opSearch.kwSetMeseros"),
   d("/operator/settings/estaciones", "opSettings.cardStationsTitle", "operator.navSettings", "/operator/settings", "opSearch.kwSetEstaciones"),
   d("/operator/settings/impresoras", "opSettings.cardPrintersTitle", "operator.navSettings", "/operator/settings", "opSearch.kwSetImpresoras"),
+  d("/operator/settings/caja", "opSettings.cardPosTitle", "operator.navSettings", "/operator/settings", "opSearch.kwSetCaja"),
   d("/operator/settings/reservas", "opSettings.cardReservasTitle", "operator.navSettings", "/operator/settings"),
   d("/operator/settings/mesas", "opSettings.cardMesasTitle", "operator.navSettings", "/operator/settings"),
   d("/operator/settings/salon", "opSettings.cardSalonTitle", "operator.navSettings", "/operator/settings", "opSearch.kwSetSalon"),

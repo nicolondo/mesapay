@@ -1,0 +1,193 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
+
+/**
+ * Configuración → Caja: los interruptores del POS de mostrador.
+ *
+ * El dueño enciende acá la pantalla de caja para su comercio. Es un módulo
+ * independiente del modo de servicio: un mostrador la usa como su pantalla
+ * principal de venta y un restaurante de mesas puede encenderla para vender
+ * en barra o para llevar.
+ *
+ * Mientras `enabled` está apagado no hay nada más que decidir, así que los
+ * sub-interruptores quedan ocultos (no deshabilitados): menos ruido.
+ */
+export function CajaConfigClient({
+  initialEnabled,
+  initialTipSuggested,
+  initialPrintTicket,
+  /** Default de impresión del modo de servicio, para rotular «Automático». */
+  printTicketDefault,
+  counterMode,
+}: {
+  initialEnabled: boolean;
+  initialTipSuggested: boolean;
+  initialPrintTicket: boolean | null;
+  printTicketDefault: boolean;
+  counterMode: boolean;
+}) {
+  const t = useTranslations("opPosCfg");
+  const router = useRouter();
+  const [enabled, setEnabled] = useState(initialEnabled);
+  const [tipSuggested, setTipSuggested] = useState(initialTipSuggested);
+  const [printTicket, setPrintTicket] = useState<boolean | null>(initialPrintTicket);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+
+  async function save() {
+    setBusy(true);
+    setMsg(null);
+    const res = await fetch("/api/operator/settings/pos", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ enabled, tipSuggested, printTicket }),
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setMsg({ kind: "error", text: t("saveError") });
+      return;
+    }
+    setMsg({ kind: "ok", text: t("savedOk") });
+    router.refresh();
+  }
+
+  const printOptions: { value: "auto" | "on" | "off"; label: string }[] = [
+    {
+      value: "auto",
+      label: t(printTicketDefault ? "printAutoOn" : "printAutoOff"),
+    },
+    { value: "on", label: t("printAlways") },
+    { value: "off", label: t("printNever") },
+  ];
+  const printValue: "auto" | "on" | "off" =
+    printTicket === null ? "auto" : printTicket ? "on" : "off";
+
+  return (
+    <div className="space-y-4">
+      <div className="mp-panel">
+        <SettingRow
+          title={t("enableTitle")}
+          description={t("enableDesc")}
+          control={<Toggle on={enabled} onChange={setEnabled} label={t("enableTitle")} />}
+        />
+
+        {enabled && (
+          <>
+            <SettingRow
+              title={t("tipTitle")}
+              description={t("tipDesc")}
+              control={
+                <Toggle
+                  on={tipSuggested}
+                  onChange={setTipSuggested}
+                  label={t("tipTitle")}
+                />
+              }
+            />
+            <div className="px-5 py-4 border-t border-op-border">
+              <h3 className="text-[15px] font-semibold">{t("printTitle")}</h3>
+              <p className="text-[13px] text-op-muted mt-1 leading-relaxed">
+                {t("printDesc")}
+              </p>
+              <div className="mp-seg mt-3" role="radiogroup" aria-label={t("printTitle")}>
+                {printOptions.map((o) => (
+                  <button
+                    key={o.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={printValue === o.value}
+                    onClick={() =>
+                      setPrintTicket(o.value === "auto" ? null : o.value === "on")
+                    }
+                    className="mp-seg__i"
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+      <div className="rounded-xl border border-op-border bg-op-surface px-5 py-4 text-[13px] text-op-muted leading-relaxed">
+        {counterMode ? t("serviceModeCounterNote") : t("serviceModeTableNote")}
+      </div>
+
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={save}
+          disabled={busy}
+          className="mp-btn mp-btn--primary"
+        >
+          {busy ? t("saving") : t("save")}
+        </button>
+        {msg && (
+          <span
+            role="status"
+            className={
+              "text-sm " + (msg.kind === "ok" ? "text-ok" : "text-danger")
+            }
+          >
+            {msg.text}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SettingRow({
+  title,
+  description,
+  control,
+}: {
+  title: string;
+  description: string;
+  control: React.ReactNode;
+}) {
+  return (
+    <div className="px-5 py-4 flex items-start gap-4 border-t border-op-border first:border-t-0">
+      <div className="min-w-0 flex-1">
+        <h3 className="text-[15px] font-semibold">{title}</h3>
+        <p className="text-[13px] text-op-muted mt-1 leading-relaxed">{description}</p>
+      </div>
+      {control}
+    </div>
+  );
+}
+
+function Toggle({
+  on,
+  onChange,
+  label,
+}: {
+  on: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      onClick={() => onChange(!on)}
+      className={
+        "shrink-0 w-12 h-7 rounded-full transition-colors relative mt-0.5 " +
+        (on ? "bg-ok" : "bg-op-border")
+      }
+    >
+      <span
+        className={
+          "absolute top-0.5 w-6 h-6 rounded-full bg-white shadow transition-all " +
+          (on ? "left-[1.375rem]" : "left-0.5")
+        }
+      />
+    </button>
+  );
+}

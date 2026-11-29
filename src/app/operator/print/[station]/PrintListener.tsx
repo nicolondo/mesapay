@@ -40,6 +40,8 @@ type Ticket = {
   }[];
 };
 
+export type { Ticket };
+
 type PrintEntry = {
   id: string; // roundId + station + sub
   printedAt: number;
@@ -348,7 +350,7 @@ export function PrintListener({
  * exacto de la comanda — `size: 80mm auto` no es CSS válido y el navegador
  * lo ignoraba, así que paginaba al largo del papel del driver.
  */
-function buildTicketHtml(ticket: Ticket, t: Tr, tk: Tr): string {
+export function buildTicketHtml(ticket: Ticket, t: Tr, tk: Tr): string {
   const width = ticket.paperWidthMm;
   // Misma línea que imprime el agente ESC/POS (buildThermalTicket): los
   // dos caminos tienen que decir lo mismo.

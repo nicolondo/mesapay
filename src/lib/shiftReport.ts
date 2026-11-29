@@ -7,6 +7,7 @@
 // incluye sus otros pagos liquidados para conservar el reparto histórico.
 
 import type { PaymentMethod } from "@prisma/client";
+import { openOrderLegacyLabel } from "@/lib/orders/openOrderPlace";
 import { db } from "./db";
 import { cashCentsToNumber } from "./shiftCash";
 import { isCashMethod, reportingPaymentMethod } from "@/lib/payments/methods";
@@ -165,6 +166,9 @@ export async function buildShiftReport(
         select: {
           id: true,
           shortCode: true,
+          orderType: true,
+          pickupName: true,
+          customerName: true,
           table: { select: { number: true, label: true, kind: true } },
         },
       },
@@ -330,11 +334,9 @@ export async function buildShiftReport(
       settledAt: p.settledAt,
       orderId: p.orderId,
       orderShortCode: p.order.shortCode,
-      tableLabel: p.order.table
-        ? p.order.table.kind === "manual"
-          ? p.order.table.label
-          : `Mesa ${p.order.table.number}${p.order.table.label ? ` · ${p.order.table.label}` : ""}`
-        : null,
+      // El detalle del turno cerrado: una fila oculta se nombra por quien
+      // pidió, nunca «Mesa -1000» (src/lib/orders/openOrderPlace.ts).
+      tableLabel: p.order.table ? openOrderLegacyLabel(p.order) : null,
       method: p.method,
       amountCents: p.amountCents,
       tipCents: p.tipCents,

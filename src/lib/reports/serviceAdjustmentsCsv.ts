@@ -1,4 +1,5 @@
 import type { Locale } from "@/i18n/config";
+import { serviceAdjustmentPlace } from "./serviceAdjustmentsPlace";
 import { CSV_BOM, CSV_CONTENT_TYPE, csvRow } from "@/lib/erp/reports/csv";
 import { formatDate } from "@/lib/format";
 import type { ServiceAdjustmentKind, ServiceReportRow } from "./serviceAdjustments";
@@ -7,6 +8,8 @@ type CsvOptions = {
   locale: Locale;
   currency: string;
   t: (key: string, values?: Record<string, string | number>) => string;
+  /** Traductor del namespace `orderPlace`, para las filas ocultas. */
+  tPlace: (key: string, values?: Record<string, string | number>) => string;
 };
 const KIND_LABEL: Record<ServiceAdjustmentKind, string> = {
   order_comp: "kindOrderComp", item_comp: "kindItemComp",
@@ -21,8 +24,8 @@ export function serviceReportCsvHeaders({ t, currency }: CsvOptions): string[] {
   ];
 }
 
-export function serviceReportCsvRow(row: ServiceReportRow, { t, locale }: CsvOptions): string {
-  const table = row.tableNumber === null ? t("noTable") : t("tableNumber", { number: row.tableNumber });
+export function serviceReportCsvRow(row: ServiceReportRow, { t, tPlace, locale }: CsvOptions): string {
+  const table = serviceAdjustmentPlace(row, t, tPlace);
   const values = [
     formatDate(row.eventAt, { locale, timeZone: "America/Bogota", dateStyle: "short", timeStyle: "medium" }),
     row.shortCode ?? row.orderId,

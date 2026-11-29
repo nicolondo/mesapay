@@ -18,6 +18,7 @@ const options: FilterOptions = {
     category("otro"), category("aceites"),
   ],
   tables: [{ id: "ten", number: 10, label: "Barra" }, { id: "two", number: 2, label: "Terraza" }],
+  posChannel: false,
   products: [
     { id: "1", name: "Zanahoria", categoryId: "Ácidas" },
     { id: "2", name: "ají", categoryId: "Otros" },
@@ -83,5 +84,25 @@ describe("opciones del análisis de ventas", () => {
         expect(labels).toEqual([...labels].sort((a, b) => a.localeCompare(b, locale)));
       }
     }
+  });
+});
+
+describe("el canal «Caja» sólo se ofrece a quien lo usa", () => {
+  const canales = (posChannel: boolean) =>
+    buildFilterChoices({ ...options, posChannel }, t, "es", false).canal.map((c) => c.value);
+
+  it("sin POS no aparece: el filtro no aplica a ese comercio", () => {
+    expect(canales(false)).not.toContain("caja");
+    expect(canales(false)).toEqual(expect.arrayContaining(["salon", "llevar", "manual"]));
+  });
+
+  it("con POS encendido o con ventas de caja, sí", () => {
+    expect(canales(true)).toContain("caja");
+  });
+
+  it("los demás canales no cambian en ningún caso", () => {
+    const sin = canales(false).filter((c) => c !== "");
+    const con = canales(true).filter((c) => c !== "" && c !== "caja");
+    expect(con).toEqual(sin);
   });
 });

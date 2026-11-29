@@ -40,14 +40,16 @@ async function handleServiceReport(req: Request, report: ServiceReport): Promise
 
   if (query.format === "csv") {
     if (!await rateLimit(`service-reports:export:${ctx.restaurantId}`, 30, 60)) return rateLimited();
-    const [currency, locale, t] = await Promise.all([
+    const [currency, locale, t, tPlace] = await Promise.all([
       getCurrencyForCountry(ctx.country), getLocale(), getTranslations("serviceReports"),
+      getTranslations("orderPlace"),
     ]);
     const name = report === "representation" ? "gastos-representacion" : "no-cobrados";
     const period = filters.desde && filters.hasta ? `${filters.desde}-${filters.hasta}` : "all";
     return streamServiceReportCsv({
       rows: iterateServiceReportRows(ctx.restaurantId, { ...filters, page: 1 }),
       filename: `${name}-${period}.csv`, currency, locale: isLocale(locale) ? locale : defaultLocale, t,
+      tPlace,
       signal: req.signal,
     });
   }

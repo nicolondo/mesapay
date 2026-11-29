@@ -45,3 +45,47 @@ describe("normalizeCustomerName", () => {
     expect(normalizeCustomerName(42 as unknown as string)).toBeNull();
   });
 });
+
+describe("normalizeCustomerName — los dos casos que rompían el guardado", () => {
+  it("39 letras + un emoji no deja medio par sustituto", () => {
+    // `slice(0, 40)` por unidades UTF-16 cortaba el emoji por la mitad y
+    // Prisma no puede persistir esa cadena.
+    const raw = "a".repeat(39) + "🙂";
+    const out = normalizeCustomerName(raw)!;
+    expect(Array.from(out)).toHaveLength(CUSTOMER_NAME_MAX_LENGTH);
+    // Sin sustitutos SUELTOS (un emoji son dos, emparejados): la cadena
+    // es UTF-16 bien formada y la ida y vuelta por UTF-8 no la cambia.
+    expect(out.isWellFormed()).toBe(true);
+    expect(Buffer.from(out, "utf8").toString("utf8")).toBe(out);
+    expect(out.endsWith("🙂")).toBe(true);
+  });
+
+
+  it("el corte por unidades UTF-16 sí dejaba medio carácter (lo que se arregló)", () => {
+    const roto = ("a".repeat(39) + "🙂").slice(0, CUSTOMER_NAME_MAX_LENGTH);
+    expect(roto.isWellFormed()).toBe(false);
+  });
+
+  it("un NUL interior se va: PostgreSQL lo rechaza con 22021", () => {
+    expect(normalizeCustomerName("Lau\u0000ra")).toBe("Laura");
+    expect(normalizeCustomerName("\u0000")).toBeNull();
+    expect(normalizeCustomerName("Laura\u0000")).toBe("Laura");
+  });
+
+  it("el resto de controles invisibles tampoco llega a la comanda", () => {
+    expect(normalizeCustomerName("La\u0007u\u001Bra\u007F")).toBe("Laura");
+    expect(normalizeCustomerName("Lau\u009Bra")).toBe("Laura");
+  });
+
+  it("un emoji entero cabe y cuenta como un carácter", () => {
+    expect(normalizeCustomerName("🙂")).toBe("🙂");
+    const cuarenta = "🙂".repeat(40);
+    expect(Array.from(normalizeCustomerName(cuarenta)!)).toHaveLength(40);
+    expect(Array.from(normalizeCustomerName("🙂".repeat(50))!)).toHaveLength(40);
+  });
+
+  it("acentos y eñes cuentan como un carácter cada uno", () => {
+    expect(normalizeCustomerName("ñ".repeat(40))).toHaveLength(40);
+    expect(normalizeCustomerName("María José Muñoz")).toBe("María José Muñoz");
+  });
+});

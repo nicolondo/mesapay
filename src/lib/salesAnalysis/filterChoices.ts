@@ -38,7 +38,14 @@ export function buildFilterChoices(
 
   return {
     categoria: categories.map((c) => ({ value: c.id, parentId: c.parentId, label: categoryName(c, t) })),
-    canal: alphabetical(CHANNELS.map((c) => ({ value: c, label: channelLabel(c, t, counterMode) }))),
+    // El canal «Caja» sólo se ofrece a quien lo usa: con el POS encendido
+    // o con alguna venta de caja ya hecha (`options.posChannel`).
+    canal: alphabetical(
+      CHANNELS.filter((c) => c !== "caja" || options.posChannel).map((c) => ({
+        value: c,
+        label: channelLabel(c, t, counterMode),
+      })),
+    ),
     mesero: alphabetical([
       ...options.waiters.map((w) => ({
         value: w.id,

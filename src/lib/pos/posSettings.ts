@@ -58,3 +58,10 @@ export function resolvePosSettings(input: PosSettingsInput): PosSettings {
  * de «próximamente» (una constante, un badge y un aviso).
  */
 export const POS_SCREEN_SHIPPED = false;
+
+/**
+ * Código que devuelve el servidor cuando alguien intenta ENCENDER el POS
+ * antes de que exista la pantalla. Va como código y no como texto: las
+ * APIs de MESAPAY no mandan copy en español (ver AGENTS.md).
+ */
+export const POS_SCREEN_NOT_SHIPPED = "pos_screen_not_shipped" as const;

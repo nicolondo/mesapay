@@ -50,7 +50,14 @@ export function CajaConfigClient({
         body: JSON.stringify({ enabled, tipSuggested, printTicket }),
       });
       if (!res.ok) {
-        setMsg({ kind: "error", text: t("saveError") });
+        const code = await res
+          .json()
+          .then((j: { error?: unknown }) => (typeof j.error === "string" ? j.error : null))
+          .catch(() => null);
+        setMsg({
+          kind: "error",
+          text: code === "pos_screen_not_shipped" ? t("soonNotice") : t("saveError"),
+        });
         return;
       }
       setMsg({ kind: "ok", text: t("savedOk") });
@@ -109,7 +116,17 @@ export function CajaConfigClient({
         <SettingRow
           title={t("enableTitle")}
           description={t("enableDesc")}
-          control={<Toggle on={enabled} onChange={setEnabled} label={t("enableTitle")} />}
+          control={
+            <Toggle
+              on={enabled}
+              onChange={setEnabled}
+              label={t("enableTitle")}
+              // Hasta que exista la pantalla no se puede encender: el
+              // servidor lo rechaza igual (409 `pos_screen_not_shipped`),
+              // esto es para que nadie lo intente y choque.
+              disabled={!screenShipped}
+            />
+          }
         />
 
         {enabled && (
@@ -208,10 +225,12 @@ function Toggle({
   on,
   onChange,
   label,
+  disabled = false,
 }: {
   on: boolean;
   onChange: (v: boolean) => void;
   label: string;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -219,9 +238,11 @@ function Toggle({
       role="switch"
       aria-checked={on}
       aria-label={label}
+      disabled={disabled}
       onClick={() => onChange(!on)}
       className={
         "shrink-0 w-12 h-7 rounded-full transition-colors relative mt-0.5 " +
+        (disabled ? "opacity-40 cursor-not-allowed " : "") +
         (on ? "bg-ok" : "bg-op-border")
       }
     >

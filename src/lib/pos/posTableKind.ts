@@ -20,10 +20,25 @@
 //   2. Ninguna fila `pos` puede nacer con `Restaurant.posEnabled` en
 //      false. El interruptor es, además del permiso del dueño, el freno
 //      que impide que aparezcan filas antes de tiempo.
-//   3. Rollback: volver a una versión anterior a la migración es seguro
-//      MIENTRAS no exista ninguna fila `pos`. Si ya las hay, hay que
-//      cerrarlas y borrarlas antes. PostgreSQL tampoco deja quitar un
-//      valor de un enum: deshacer el esquema exigiría recrear el tipo.
+//   3. Rollback: hay UN SOLO momento sin retorno, y es la primera fila
+//      `pos` que se crea.
+//
+//      · Antes de esa fila, volver a cualquier versión anterior es
+//        seguro: el valor del enum existe pero nadie lo usa.
+//      · Después, el piso de rollback es una versión cuyo lector
+//        entienda `pos` — esta o una posterior. Nunca una anterior.
+//
+//      No hay salida por «borrar las filas»: `Order.tableId → Table` es
+//      ON DELETE RESTRICT (ver el baseline), así que una fila `pos` con
+//      órdenes no se puede borrar aunque estén cobradas, y tampoco
+//      querríamos: nos llevaríamos el historial de ventas por delante.
+//      PostgreSQL tampoco deja quitar un valor de un enum; deshacer el
+//      esquema exigiría recrear el tipo y reescribir la columna.
+//
+//      Dicho de otra forma: esta migración es de ida. Lo que sigue
+//      siendo reversible es el INTERRUPTOR (`Restaurant.posEnabled`):
+//      apagarlo detiene la creación de filas nuevas al instante, que es
+//      la palanca de emergencia real.
 //
 // ── La mitigación que ya está puesta ──────────────────────────────────
 // Las consultas que leen mesas piden en el WHERE los `kind` que necesitan,

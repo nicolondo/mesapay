@@ -10,16 +10,25 @@
 -- transacción que lo agrega. Las columnas que la acompañan están en la
 -- migración siguiente, y ninguna referencia a 'pos' vive acá.
 --
--- Aditiva y compatible con blue/green: la versión anterior nunca ve una fila
--- `pos` porque todas las consultas del salón filtran por `kind = 'standard'`
--- (src/lib/tables/salonTables.ts) o por `number >= 0`.
+-- Aditiva: agregar el valor no toca ninguna fila existente. Mientras no se
+-- cree ninguna fila `pos` —lo que no pasa hasta la entrega que trae la
+-- pantalla de caja—, los dos colores del blue/green conviven sin más. Las
+-- consultas del salón además filtran por `kind` o por `number >= 0`
+-- (src/lib/tables/salonTables.ts, src/app/operator/tables/page.tsx), así
+-- que una fila `pos` tampoco viaja a pantallas que no la esperan.
 
--- ORDEN DE DESPLIEGUE Y ROLLBACK: agregar el valor es seguro, pero CREAR
--- filas con él no lo es hasta que esta versión esté activa en los dos
--- colores — el Prisma anterior revienta al LEER una fila `pos`, no sólo al
--- escribirla. La política completa, con la mitigación ya aplicada y qué
--- hacer para volver atrás, vive en `src/lib/pos/posTableKind.ts`: ese
--- archivo se puede actualizar, este no (Prisma guarda su checksum y un
+-- ORDEN DE DESPLIEGUE: agregar el valor es seguro, pero CREAR filas con él
+-- no lo es hasta que esta versión esté activa en los dos colores — el
+-- Prisma anterior revienta al LEER una fila `pos`, no sólo al escribirla.
+--
+-- ROLLBACK: de ida. Una vez exista la primera fila `pos`, el piso para
+-- volver atrás es una versión cuyo lector entienda el enum (ésta o
+-- posterior); las filas `pos` con órdenes NO se borran (la FK
+-- `Order.tableId` es ON DELETE RESTRICT, y es historial de ventas). La
+-- palanca de emergencia es apagar `Restaurant.posEnabled`.
+--
+-- La política completa vive en `src/lib/pos/posTableKind.ts`: ese archivo
+-- se puede actualizar, este no (Prisma guarda su checksum y un
 -- `migrate deploy` falla si cambia después de aplicada).
 
 -- AlterEnum

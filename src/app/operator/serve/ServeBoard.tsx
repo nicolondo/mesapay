@@ -805,7 +805,11 @@ function WaiterCallCard({
       <div className="flex items-center justify-between">
         <div>
           <div className="font-display text-2xl">
-            {serviceMode === "counter"
+            {/* Una llamada al mesero sólo nace de un QR de mesa o de la
+                mesa misma, así que el número siempre es ≥ 0; el guardia
+                está para que, si algún día no lo fuera, el aviso diga el
+                código y no «Mesa -1000». */}
+            {serviceMode === "counter" || call.tableNumber < 0
               ? tr("callOrder", { code: call.scope === "table" ? call.shortCode : displayOrderCode(call.shortCode) })
               : tr("callTable", { number: call.tableNumber })}
           </div>

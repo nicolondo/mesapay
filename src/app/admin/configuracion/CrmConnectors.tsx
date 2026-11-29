@@ -1,6 +1,7 @@
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { isConnectorActionOrigin } from "@/lib/crm/mcp/browserOrigin";
+import { activeGrantWhere } from "@/lib/crm/mcp/grant";
 import Link from "next/link";
 import { getTranslations, getLocale } from "next-intl/server";
 import { revalidatePath } from "next/cache";
@@ -21,11 +22,12 @@ export async function CrmConnectors() {
       select: { crmMcpSalesEnabled: true },
     }),
     db.crmMcpGrant.findMany({
-      where: { revokedAt: null, expiresAt: { gt: new Date() } },
+      where: activeGrantWhere(new Date()),
       select: {
         id: true,
         user: { select: { email: true } },
         client: { select: { name: true } },
+        authorizationExpiresAt: true,
         createdAt: true,
         lastUsedAt: true,
       },
@@ -106,6 +108,7 @@ export async function CrmConnectors() {
   return (
     <section className="mb-6 space-y-3 rounded-2xl border border-op-border bg-op-surface p-5">
       <h2 className="font-display text-xl">{t("title")}</h2>
+      <p>{t("lifetimeNotice")}</p>
       <Link className="underline" href="/admin/ayuda/conectar-crm">
         {t("help")}
       </Link>
@@ -127,6 +130,13 @@ export async function CrmConnectors() {
       {grants.map((grant) => (
         <form action={revoke} key={grant.id} className="border-t py-3">
           <strong>{grant.client.name}</strong>
+          <p>
+            {grant.authorizationExpiresAt
+              ? t("expiresOn", {
+                  date: formatDate(grant.authorizationExpiresAt, { locale }),
+                })
+              : t("noExpiry")}
+          </p>
           <p>{t("owner", { email: grant.user.email })}</p>
           <p>
             {t("created", { date: formatDate(grant.createdAt, { locale }) })}

@@ -246,7 +246,7 @@ it("rotates only the refresh credential and authenticates access independently u
         where: {
           accessHash: digest(access),
           accessExpiresAt: { gt: expect.any(Date) },
-          grant: { revokedAt: null, expiresAt: { gt: expect.any(Date) } },
+          grant: { revokedAt: null, OR: [{ authorizationExpiresAt: null }, { authorizationExpiresAt: { gt: expect.any(Date) } }] },
         },
       }),
     );

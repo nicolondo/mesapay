@@ -12,10 +12,10 @@ import {
   secret,
   verifier,
 } from "./protocol";
+import { activeGrantWhere, retentionCutoff } from "./grant";
 import { rateLimit } from "@/lib/rateLimit";
 
 const accessSeconds = 3600;
-const lifetime = 30 * 86400_000;
 
 export async function connectorContext(
   userId: string,
@@ -54,7 +54,7 @@ export async function issueCode(
       userId,
       locale,
       clientId: request.client.id,
-      expiresAt: new Date(Date.now() + lifetime),
+      authorizationExpiresAt: null,
       code: {
         create: {
           hash: digest(code),
@@ -88,7 +88,7 @@ export async function exchange(p: URLSearchParams) {
   const verified = verifier.safeParse(p.get("code_verifier"));
   if (codeFlow && (!verified.success || !validRedirect(redirectUri)))
     return null;
-  const grantWhere = { clientId, revokedAt: null, expiresAt: { gt: now } };
+  const grantWhere = { clientId, ...activeGrantWhere(now) };
   const codeWhere = {
     hash,
     redirectUri,
@@ -96,7 +96,11 @@ export async function exchange(p: URLSearchParams) {
     expiresAt: { gt: now },
     grant: grantWhere,
   };
-  const refreshWhere = { refreshHash: hash, grant: grantWhere };
+  const refreshWhere = {
+    refreshHash: hash,
+    grant: grantWhere,
+    OR: [{ rotatedAt: null }, { rotatedAt: { gte: retentionCutoff(now) } }],
+  };
   const select = { grant: { select: { id: true, userId: true } } } as const;
   // Unknown credentials only perform an indexed lookup. Reserve a transaction
   // connection only when there is an existing credential available to claim.
@@ -149,7 +153,7 @@ export async function authenticate(value: string) {
     where: {
       accessHash: digest(value),
       accessExpiresAt: { gt: now },
-      grant: { revokedAt: null, expiresAt: { gt: now } },
+      grant: activeGrantWhere(now),
     },
     select: {
       grant: {

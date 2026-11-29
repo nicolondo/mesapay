@@ -1,4 +1,4 @@
-// Runs exclusively against the isolated demo database and server on port 3597.
+// Accept only the dedicated local CRM validation database/port pairs.
 import assert from "node:assert/strict";
 import { randomBytes, createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -9,10 +9,14 @@ import { chromium } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-const base = "http://localhost:3597";
+const allowedTargets = new Map([
+  ["/mesapay_crm_mcp_validation", "http://localhost:3597"],
+  ["/mesapay_crm_mcp_nocad_validation", "http://localhost:3598"],
+]);
 const target = new URL(process.env.DATABASE_URL);
 assert.equal(target.host, "127.0.0.1:5545");
-assert.equal(target.pathname, "/mesapay_crm_mcp_validation");
+const base = allowedTargets.get(target.pathname);
+assert.ok(base, "dedicated CRM validation database required");
 assert.equal(process.env.APP_PUBLIC_BASE_URL, base);
 assert.equal(process.env.KUSHKI_MODE, "mock");
 const db = new PrismaClient();
@@ -151,6 +155,21 @@ try {
     if (expectedStatus === 200)
       assert.equal((await res.json()).result.tools.length, 16);
   }
+  // Age the grant well beyond its previous lifetime, including the date read
+  // by the old release. A still-current refresh must work after years of inactivity.
+  const grant = await db.crmMcpGrant.findFirstOrThrow({
+    where: { userId, clientId },
+  });
+  assert.equal(grant.authorizationExpiresAt, null);
+  await db.crmMcpGrant.update({
+    where: { id: grant.id },
+    data: {
+      createdAt: new Date("2000-01-01T00:00:00Z"),
+      legacyExpiresAt: new Date("2000-02-01T00:00:00Z"),
+    },
+  });
+  assert.equal(initial.expires_in, 3600);
+  await listTools(initial.access_token, 200);
   const refresh = await rotate(initial.refresh_token);
   assert.equal(refresh.status, 200);
   const tokens = await refresh.json();
@@ -165,6 +184,16 @@ try {
     data: { accessExpiresAt: new Date(Date.now() - 1) },
   });
   await listTools(initial.access_token, 401);
+  // Outside replay retention even a hash awaiting the next sweep is unknown.
+  await db.crmMcpToken.update({
+    where: {
+      refreshHash: createHash("sha256")
+        .update(initial.refresh_token)
+        .digest("base64url"),
+    },
+    data: { rotatedAt: new Date("2001-01-01T00:00:00Z") },
+  });
+  assert.equal((await rotate(initial.refresh_token)).status, 400);
   await listTools(tokens.access_token, 200);
   const client = new Client({ name: "crm-validation", version: "1" });
   await client.connect(
@@ -284,6 +313,10 @@ try {
     .filter({ hasText: email })
     .locator('button[name="grant"]');
   await revokeButton.waitFor();
+  await revokeButton
+    .locator("..")
+    .getByText("No caduca", { exact: true })
+    .waitFor();
   await capture(
     page.locator("section").filter({ has: revokeButton }),
     "conectores-admin",
@@ -387,6 +420,33 @@ try {
     }),
     2,
   );
+  await page.goto(base + "/admin/ayuda/conectar-crm");
+  const article = page.getByRole("article");
+  await article.getByText(/La autorización no caduca/).waitFor();
+  await capture(article, "ayuda-conectar-crm");
+
+  const restricted = await authorizeAdmin();
+  await db.user.update({
+    where: { id: userId },
+    data: { disabledAt: new Date() },
+  });
+  await listTools(restricted.access_token, 401);
+  assert.equal((await rotate(restricted.refresh_token)).status, 400);
+  await db.user.update({
+    where: { id: userId },
+    data: { disabledAt: null, role: "operator" },
+  });
+  await listTools(restricted.access_token, 401);
+  assert.equal((await rotate(restricted.refresh_token)).status, 400);
+  await db.user.update({
+    where: { id: userId },
+    data: { role: "platform_admin" },
+  });
+  await form(auth.revocation_endpoint, {
+    client_id: clientId,
+    token: restricted.refresh_token,
+  });
+
   console.log("OAuth, PKCE, refresh, CRM writes, audit and revocation passed.");
 } finally {
   await browser.close();

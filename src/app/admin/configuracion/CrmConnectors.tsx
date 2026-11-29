@@ -1,3 +1,6 @@
+import { headers } from "next/headers";
+import { notFound } from "next/navigation";
+import { isConnectorActionOrigin } from "@/lib/crm/mcp/browserOrigin";
 import Link from "next/link";
 import { getTranslations, getLocale } from "next-intl/server";
 import { revalidatePath } from "next/cache";
@@ -32,6 +35,7 @@ export async function CrmConnectors() {
   const enabled = config?.crmMcpSalesEnabled ?? false;
   async function revoke(data: FormData) {
     "use server";
+    if (!isConnectorActionOrigin(await headers())) notFound();
     const actor = (await auth())?.user;
     if (!actor?.id || actor.role !== "platform_admin") return;
     await db.$transaction(async (tx) => {
@@ -62,6 +66,7 @@ export async function CrmConnectors() {
   }
   async function changeSalesAccess(data: FormData) {
     "use server";
+    if (!isConnectorActionOrigin(await headers())) notFound();
     const actor = (await auth())?.user;
     if (
       !actor?.id ||

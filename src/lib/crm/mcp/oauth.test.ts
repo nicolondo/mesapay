@@ -166,7 +166,10 @@ it("rejects a valid code presented with a different redirect URI", async () => {
   );
   expect(tables.crmMcpToken.create).not.toHaveBeenCalled();
 });
-it.each([["code", "invalid"], ["resource", "https://other.invalid/crm"]])(
+it.each([
+  ["code", "invalid"],
+  ["resource", "https://other.invalid/crm"],
+])(
   "rejects invalid credential or audience before lookup",
   async (key, value) => {
     expect(
@@ -204,6 +207,50 @@ it("revokes the grant on refresh reuse", async () => {
     where: { id: "grant", revokedAt: null },
     data: { revokedAt: expect.any(Date) },
   });
+});
+it("rotates only the refresh credential and authenticates access independently until expiry", async () => {
+  const grant = {
+    id: "grant",
+    userId: "admin",
+    locale: "es",
+    user: { email: "admin@example.invalid" },
+  };
+  const oldAccess = secret(),
+    oldRefresh = secret();
+  tables.user.findUnique.mockResolvedValue({
+    id: grant.userId,
+    role: "platform_admin",
+  });
+  tables.crmMcpToken.findFirst.mockResolvedValue({ grant });
+  tables.crmMcpToken.updateMany.mockResolvedValue({ count: 1 });
+
+  const pair = await exchange(
+    new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: "client",
+      refresh_token: oldRefresh,
+    }),
+  );
+  expect(pair).not.toBeNull();
+  expect(tables.crmMcpToken.updateMany).toHaveBeenCalledWith({
+    where: expect.objectContaining({
+      refreshHash: digest(oldRefresh),
+      rotatedAt: null,
+    }),
+    data: { rotatedAt: expect.any(Date) },
+  });
+  for (const access of [oldAccess, pair!.access_token]) {
+    expect(await authenticate(access)).toMatchObject({ grantId: grant.id });
+    expect(tables.crmMcpToken.findFirst).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: {
+          accessHash: digest(access),
+          accessExpiresAt: { gt: expect.any(Date) },
+          grant: { revokedAt: null, expiresAt: { gt: expect.any(Date) } },
+        },
+      }),
+    );
+  }
 });
 it("rejects cross-origin MCP before bearer lookup", async () => {
   const req = new Request("https://example.invalid/api/mcp-crm/mcp", {

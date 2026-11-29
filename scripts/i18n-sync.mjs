@@ -73,19 +73,21 @@ async function translateBatch(anthropic, targetLang, entries) {
   return JSON.parse(json);
 }
 
-async function main() {
-  const es = readJson(path.join(MESSAGES_DIR, `${SOURCE}.json`));
+async function syncCatalog(dir) {
+  const es = readJson(path.join(dir, `${SOURCE}.json`));
   const esFlat = flatten(es);
   const esKeys = Object.keys(esFlat);
-  const machineManifest = readJson(path.join(MESSAGES_DIR, ".machine.json"));
+  const manifestPath = path.join(dir, ".machine.json");
+  const machineManifest = readJson(manifestPath);
+  let updated = false;
 
   let anthropic = null;
 
   for (const locale of TARGETS) {
-    const targetPath = path.join(MESSAGES_DIR, `${locale}.json`);
+    const targetPath = path.join(dir, `${locale}.json`);
     const existingFlat = flatten(readJson(targetPath));
     const missing = esKeys.filter(
-      (k) => !(k in existingFlat) || existingFlat[k] === "",
+      (k) => !(k in existingFlat) || !existingFlat[k]?.trim(),
     );
 
     if (missing.length === 0) {
@@ -118,23 +120,32 @@ async function main() {
     const result = {};
     const machineKeys = new Set(machineManifest[locale] ?? []);
     for (const k of esKeys) {
-      const keep = k in existingFlat && existingFlat[k] !== "";
+      const keep = k in existingFlat && existingFlat[k]?.trim();
       const value = keep ? existingFlat[k] : (byKey[k] ?? esFlat[k]);
       if (!keep && byKey[k]) machineKeys.add(k);
       setDeep(result, k, value);
     }
 
     fs.writeFileSync(targetPath, JSON.stringify(result, null, 2) + "\n");
+    updated = true;
     machineManifest[locale] = [...machineKeys].sort();
     console.log(`  → ${locale}.json actualizado (${missing.length} nuevas)`);
   }
 
-  fs.writeFileSync(
-    path.join(MESSAGES_DIR, ".machine.json"),
-    JSON.stringify(machineManifest, null, 2) + "\n",
-  );
+  if (updated)
+    fs.writeFileSync(
+      manifestPath,
+      JSON.stringify(machineManifest, null, 2) + "\n",
+    );
+}
+
+async function main() {
+  for (const dir of [MESSAGES_DIR, path.join(MESSAGES_DIR, "crm-mcp")]) {
+    console.log(path.relative(process.cwd(), dir));
+    await syncCatalog(dir);
+  }
   console.log(
-    "\nListo. Revisá messages/.machine.json: son traducciones por máquina pendientes de revisión humana.",
+    "\nListo. Revisá el .machine.json de cada catálogo actualizado: son traducciones por máquina pendientes de revisión humana.",
   );
 }
 

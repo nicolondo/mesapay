@@ -131,21 +131,41 @@ try {
   const issued = await form(auth.token_endpoint, exchange);
   assert.equal(issued.status, 200);
   const initial = await issued.json();
-  const refresh = await form(auth.token_endpoint, {
-    grant_type: "refresh_token",
-    client_id: clientId,
-    refresh_token: initial.refresh_token,
-  });
+  const rotate = (token) =>
+    form(auth.token_endpoint, {
+      grant_type: "refresh_token",
+      client_id: clientId,
+      refresh_token: token,
+    });
+  async function listTools(access, expectedStatus) {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + access,
+        Accept: "application/json, text/event-stream",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    assert.equal(res.status, expectedStatus);
+    if (expectedStatus === 200)
+      assert.equal((await res.json()).result.tools.length, 16);
+  }
+  const refresh = await rotate(initial.refresh_token);
   assert.equal(refresh.status, 200);
   const tokens = await refresh.json();
-  assert.equal(
-    (
-      await fetch(url, {
-        headers: { Authorization: "Bearer " + initial.access_token },
-      })
-    ).status,
-    405,
-  );
+  await listTools(initial.access_token, 200);
+  // Move only the original access token past its expiry in the isolated database.
+  await db.crmMcpToken.update({
+    where: {
+      accessHash: createHash("sha256")
+        .update(initial.access_token)
+        .digest("base64url"),
+    },
+    data: { accessExpiresAt: new Date(Date.now() - 1) },
+  });
+  await listTools(initial.access_token, 401);
+  await listTools(tokens.access_token, 200);
   const client = new Client({ name: "crm-validation", version: "1" });
   await client.connect(
     new StreamableHTTPClientTransport(url, {
@@ -231,15 +251,33 @@ try {
     401,
   );
   assert.equal((await form(auth.token_endpoint, exchange)).status, 400);
-  await page.goto(auth.authorization_endpoint + "?" + params);
-  await page.locator('button[value="allow"]').click();
-  await page.waitForURL((u) => u.pathname === "/test-crm-callback");
-  const second = await form(auth.token_endpoint, {
-    ...exchange,
-    code: new URL(page.url()).searchParams.get("code"),
-  });
-  assert.equal(second.status, 200);
-  const secondToken = (await second.json()).access_token;
+  async function authorizeAdmin() {
+    await page.goto(auth.authorization_endpoint + "?" + params);
+    await page.locator('button[value="allow"]').click();
+    await page.waitForURL((u) => u.pathname === "/test-crm-callback");
+    const issued = await form(auth.token_endpoint, {
+      ...exchange,
+      code: new URL(page.url()).searchParams.get("code"),
+    });
+    assert.equal(issued.status, 200);
+    return issued.json();
+  }
+  const replayGrant = await authorizeAdmin();
+  const rotated = await rotate(replayGrant.refresh_token);
+  assert.equal(rotated.status, 200);
+  const replacement = await rotated.json();
+  await listTools(replayGrant.access_token, 200);
+  await listTools(replacement.access_token, 200);
+  assert.equal((await rotate(replayGrant.refresh_token)).status, 400);
+  await listTools(replayGrant.access_token, 401);
+  await listTools(replacement.access_token, 401);
+
+  const adminGrant = await authorizeAdmin();
+  const renewed = await rotate(adminGrant.refresh_token);
+  assert.equal(renewed.status, 200);
+  const renewedTokens = await renewed.json();
+  await listTools(adminGrant.access_token, 200);
+  await listTools(renewedTokens.access_token, 200);
   await page.goto(base + "/admin/configuracion");
   const revokeButton = page
     .locator("form")
@@ -252,11 +290,8 @@ try {
   );
   await revokeButton.click();
   await revokeButton.waitFor({ state: "detached" });
-  assert.equal(
-    (await fetch(url, { headers: { Authorization: "Bearer " + secondToken } }))
-      .status,
-    401,
-  );
+  await listTools(adminGrant.access_token, 401);
+  await listTools(renewedTokens.access_token, 401);
   const toggleForm = page
     .locator("form")
     .filter({ has: page.locator('input[name="confirmation"]') });

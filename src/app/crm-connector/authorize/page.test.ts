@@ -14,7 +14,12 @@ vi.mock("@/auth", () => ({
   }),
 }));
 vi.mock("next/headers", () => ({
-  headers: async () => new Headers({ host: h.host, origin: h.origin }),
+  headers: async () =>
+    new Headers({
+      host: h.host,
+      origin: h.origin,
+      "x-forwarded-proto": "https",
+    }),
   cookies: async () => ({ get: () => ({ value: "pt" }) }),
 }));
 vi.mock("next-intl/server", () => ({
@@ -66,6 +71,15 @@ it.each(["cross-origin", "different user"])(
     expect(h.issue).not.toHaveBeenCalled();
   },
 );
+it.each(["https://mesapay.co:8080", "http://mesapay.co"])(
+  "rejects consent from the same hostname at a different origin %s",
+  async (origin) => {
+    const decide = action(await Consent(props))!;
+    h.origin = origin;
+    await expect(decide(new FormData())).rejects.toThrow("404");
+    expect(h.issue).not.toHaveBeenCalled();
+  },
+);
 it("binds the approving user's stored language to the issued grant", async () => {
   const decide = action(await Consent(props))!;
   const data = new FormData();
@@ -74,11 +88,25 @@ it("binds the approving user's stored language to the issued grant", async () =>
   await expect(decide(data)).rejects.toThrow("NEXT_REDIRECT");
   expect(h.issue).toHaveBeenCalledWith("admin", await props.searchParams, "pt");
 });
-it("redirects www consent to the configured canonical host", async () => {
+it.each([
+  ["https://mesapay.co", "mesapay.co"],
+  ["https://MESAPAY.CO", "MesaPay.Co"],
+  ["https://mesapay.co:443", "mesapay.co"],
+  ["http://mesapay.co", "mesapay.co"],
+  ["https://mesapay.co:3597", "mesapay.co"],
+])("renders consent directly at %s with proxy host %s", async (base, host) => {
+  vi.stubEnv("APP_PUBLIC_BASE_URL", base);
+  h.host = host;
+  expect(action(await Consent(props))).toBeTypeOf("function");
+});
+
+it("redirects www consent once and preserves the authorization request", async () => {
   h.host = "www.mesapay.co";
+  const url = new URL("/crm-connector/authorize", "https://mesapay.co");
+  url.search = new URLSearchParams(await props.searchParams).toString();
   await expect(Consent(props)).rejects.toMatchObject({
-    digest: expect.stringContaining(
-      "https://mesapay.co/crm-connector/authorize?",
-    ),
+    digest: expect.stringContaining(url.href),
   });
+  h.host = url.host;
+  expect(action(await Consent(props))).toBeTypeOf("function");
 });

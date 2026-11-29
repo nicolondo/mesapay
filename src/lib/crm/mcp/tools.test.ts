@@ -102,6 +102,16 @@ describe("CRM connector mutations", () => {
     },
   );
 
+  it("omits the automatic lastActivityAt timestamp from the stage audit", async () => {
+    await tools.get("cambiar_etapa")!.execute({ id, stage: "contactado" });
+    expect(
+      tx.crmLead.update.mock.calls[0][0].data.lastActivityAt,
+    ).toBeInstanceOf(Date);
+    expect(tx.auditEvent.create.mock.calls[0][0].data.diff.fields).toEqual([
+      "stage",
+    ]);
+  });
+
   it("requires a reason to lose a lead", async () => {
     await expect(
       tools.get("cambiar_etapa")!.execute({ id, stage: "perdido" }),
@@ -242,9 +252,18 @@ it.each(["es", "en", "pt"] as const)(
       const listed = await client.listTools();
       const copy = (await import(`../../../../messages/crm-mcp/${locale}.json`))
         .default;
+      expect(Object.keys(copy).sort()).toEqual(Object.keys(es).sort());
+      expect(Object.keys(copy.tools).sort()).toEqual(
+        Object.keys(es.tools).sort(),
+      );
+      expect(listed.tools.map((tool) => tool.name).sort()).toEqual(
+        Object.keys(copy.tools).sort(),
+      );
+      expect(client.getInstructions()).toEqual(expect.stringMatching(/\S/));
       expect(client.getInstructions()).toBe(copy.instructions);
       expect(listed.tools).toHaveLength(16);
       for (const tool of listed.tools) {
+        expect(tool.description).toEqual(expect.stringMatching(/\S/));
         expect(tool.description).toBe(copy.tools[tool.name]);
         expect(tool.inputSchema.type).toBe("object");
       }

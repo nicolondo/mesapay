@@ -8,7 +8,11 @@ import {
   connectorContext,
   issueCode,
 } from "@/lib/crm/mcp/oauth";
-import { appOrigin, publicOrigin } from "@/lib/http/publicOrigin";
+import {
+  isConnectorHost,
+  isConnectorActionOrigin,
+} from "@/lib/crm/mcp/browserOrigin";
+import { appOrigin } from "@/lib/http/publicOrigin";
 
 export default async function Consent({
   searchParams,
@@ -20,8 +24,7 @@ export default async function Consent({
   const { params, client } = request;
   const callback =
     "/crm-connector/authorize?" + new URLSearchParams(params).toString();
-  if (publicOrigin(await headers()) !== appOrigin())
-    redirect(appOrigin() + callback);
+  if (!isConnectorHost(await headers())) redirect(appOrigin() + callback);
   const session = await auth();
   if (!session?.user?.id)
     redirect("/signin?callbackUrl=" + encodeURIComponent(callback));
@@ -32,7 +35,7 @@ export default async function Consent({
   async function decide(form: FormData) {
     "use server";
     if (
-      (await headers()).get("origin") !== appOrigin() ||
+      !isConnectorActionOrigin(await headers()) ||
       (await auth())?.user?.id !== userId
     )
       notFound();

@@ -128,11 +128,13 @@ export function crmTools(actor: Actor, copy: ToolCopy) {
             const created =
               data.lead ?? data.contact ?? data.activity ?? data.appointment;
             const resourceId = created?.id ?? parsed.data.id;
-            const fields =
-              changedFields ??
-              Object.keys(created ?? parsed.data).filter(
-                (key) => !["id", "createdAt", "updatedAt"].includes(key),
-              );
+            const fields = (
+              changedFields ?? Object.keys(created ?? parsed.data)
+            ).filter(
+              (key) =>
+                !["id", "createdAt", "updatedAt"].includes(key) &&
+                (key !== "lastActivityAt" || key in parsed.data),
+            );
 
             await tx.auditEvent.create({
               data: {
@@ -392,6 +394,7 @@ export function crmTools(actor: Actor, copy: ToolCopy) {
               actorEmail: actor.email,
               actorRole: ctx.role,
               kind: event.kind,
+              // The web summary includes the prospect name. Keep it out of the audit.
               summary: event.kind,
               targetType: "crm_lead",
               targetId: p.id,

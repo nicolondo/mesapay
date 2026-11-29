@@ -578,7 +578,9 @@ test("datáfono mock tras dos timeouts permite cambiar de medio o reintentar y d
   await panel.setViewportSize({ width: 1366, height: 900 });
   await panel.goto("/operator/tables");
   const banner = panel.getByText(/POS de prueba \(SUNMI-TEST-01\).*Cobros sin respuesta: 2/);
+  const fechaYHora = /\d{1,2}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}\s*[ap]\.?\s*m\.?/i;
   await expect(banner).toBeVisible();
+  await expect(banner).toContainText(fechaYHora);
   await panel.screenshot({ path: info.outputPath("panel-escritorio.png") });
   await panel.setViewportSize({ width: 390, height: 844 });
   await panel.screenshot({ path: info.outputPath("panel-390.png") });
@@ -589,7 +591,7 @@ test("datáfono mock tras dos timeouts permite cambiar de medio o reintentar y d
   let pushes = 0;
   page.on("request", req => { if (req.url().endsWith("/terminal/charge")) pushes++; });
   await collect.click();
-  await expect(dialog).toContainText(/no responde desde el \d{1,2}\/\d{1,2}\/\d{2,4},? \d\d:\d\d/);
+  await expect(dialog.getByText(/no responde desde el/)).toContainText(fechaYHora);
   await page.screenshot({ path: info.outputPath("cobro-390.png") });
   await dialog.getByRole("button", { name: "Cobrar con otro medio" }).click();
   await expect(page.getByRole("button", { name: /^Recibir en efectivo ·/ })).toBeEnabled();

@@ -5535,6 +5535,8 @@ model CrmMcpClient {
 }
 
 model CrmMcpGrant {
+  // Stamped by prepare_crm_grant for both release colors.
+  sessionVersion Int @default(0)
   locale String @default("es")
   id String @id @default(cuid())
   userId String
@@ -5544,11 +5546,14 @@ model CrmMcpGrant {
   createdAt DateTime @default(now())
   lastUsedAt DateTime?
   revokedAt DateTime?
-  expiresAt DateTime
+  // Compatibility only. Remove the legacy column and its index once no color runs #662.
+  legacyExpiresAt DateTime @default(dbgenerated("(CURRENT_TIMESTAMP + '30 days'::interval)")) @map("expiresAt")
+  authorizationExpiresAt DateTime?
   code CrmMcpCode?
   tokens CrmMcpToken[]
   @@index([userId, revokedAt])
-  @@index([expiresAt])
+  @@index([legacyExpiresAt], map: "CrmMcpGrant_expiresAt_idx")
+  @@index([revokedAt])
   @@index([clientId, userId])
 }
 
@@ -5571,4 +5576,5 @@ model CrmMcpToken {
   grantId String
   grant CrmMcpGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
   @@index([grantId])
+  @@index([rotatedAt])
 }

@@ -39,7 +39,7 @@ export function TerminalHealthBanner({ slug }: { slug: string }) {
       {health.warnings.map(w => (
         <p key={w.deviceIds[0]}>{t("terminalHealthWarning", {
           device: w.serial && w.serial !== w.label ? `${w.label} (${w.serial})` : w.label,
-          time: formatDate(w.since, { locale, timeZone: health.timeZone, dateStyle: "short", hourCycle: "h23" }),
+          time: formatDate(w.since, { locale, timeZone: health.timeZone, dateStyle: "short" }),
           count: w.count,
         })}</p>
       ))}

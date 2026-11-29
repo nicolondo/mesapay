@@ -10,7 +10,7 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("@/auth", () => ({
   auth: async () => ({
-    user: { id: h.userId, email: "admin@example.invalid" },
+    user: { id: h.userId, sessionVersion: 3, email: "admin@example.invalid" },
   }),
 }));
 vi.mock("next/headers", () => ({
@@ -86,7 +86,7 @@ it("binds the approving user's stored language to the issued grant", async () =>
   data.set("decision", "allow");
   h.issue.mockResolvedValue("test");
   await expect(decide(data)).rejects.toThrow("NEXT_REDIRECT");
-  expect(h.issue).toHaveBeenCalledWith("admin", await props.searchParams, "pt");
+  expect(h.issue).toHaveBeenCalledWith("admin", 3, await props.searchParams, "pt");
 });
 it.each([
   ["https://mesapay.co", "mesapay.co"],

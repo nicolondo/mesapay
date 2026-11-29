@@ -22,6 +22,7 @@ vi.mock("@/lib/db", () => ({
       findMany: (a: never) => h.fake.tx.financialOperation.findMany(a),
     },
     crmMcpCode: { deleteMany: vi.fn() },
+    crmMcpToken: { deleteMany: vi.fn() },
     crmMcpGrant: { deleteMany: vi.fn() },
     crmMcpClient: { deleteMany: vi.fn() },
     rateLimitBucket: { deleteMany: vi.fn(async () => ({ count: 0 })) },
@@ -102,11 +103,15 @@ describe("cron stock-consumption: pendientes viejos con proveedor a conciliació
   });
 });
 
-it("purges expired codes and grants and only old unreferenced clients", async () => {
+it("purges expired codes, old rotations and old revocations, and only orphaned clients", async () => {
   const now = Date.now();
   await sweep();
   expect(db.crmMcpCode.deleteMany).toHaveBeenCalledWith({ where: { expiresAt: { lte: expect.any(Date) } } });
-  expect(db.crmMcpGrant.deleteMany).toHaveBeenCalledWith({ where: { expiresAt: { lte: expect.any(Date) } } });
+  const cutoff90 = vi.mocked(db.crmMcpToken.deleteMany).mock.lastCall?.[0]?.where?.rotatedAt as { lt: Date };
+  expect(cutoff90.lt.getTime()).toBeGreaterThanOrEqual(now - 90 * 86400_000);
+  expect(cutoff90.lt.getTime()).toBeLessThanOrEqual(Date.now() - 90 * 86400_000);
+  expect(db.crmMcpToken.deleteMany).toHaveBeenCalledWith({ where: { rotatedAt: cutoff90 } });
+  expect(db.crmMcpGrant.deleteMany).toHaveBeenCalledWith({ where: { revokedAt: cutoff90 } });
   const where = vi.mocked(db.crmMcpClient.deleteMany).mock.lastCall?.[0]?.where;
   expect(where).toMatchObject({ grants: { none: {} } });
   const cutoff = Number((where?.createdAt as { lt: Date }).lt);

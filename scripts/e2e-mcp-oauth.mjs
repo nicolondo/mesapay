@@ -1,4 +1,4 @@
-// Runs exclusively against the isolated demo database and server on port 3597.
+// Accept only the dedicated local CRM validation database/port pairs.
 import assert from "node:assert/strict";
 import { randomBytes, createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -9,10 +9,14 @@ import { chromium } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-const base = "http://localhost:3597";
+const allowedTargets = new Map([
+  ["/mesapay_crm_mcp_validation", "http://localhost:3597"],
+  ["/mesapay_crm_mcp_nocad_validation", "http://localhost:3598"],
+]);
 const target = new URL(process.env.DATABASE_URL);
 assert.equal(target.host, "127.0.0.1:5545");
-assert.equal(target.pathname, "/mesapay_crm_mcp_validation");
+const base = allowedTargets.get(target.pathname);
+assert.ok(base, "dedicated CRM validation database required");
 assert.equal(process.env.APP_PUBLIC_BASE_URL, base);
 assert.equal(process.env.KUSHKI_MODE, "mock");
 const db = new PrismaClient();
@@ -151,6 +155,21 @@ try {
     if (expectedStatus === 200)
       assert.equal((await res.json()).result.tools.length, 16);
   }
+  // Age the grant well beyond its previous lifetime, including the date read
+  // by the old release. A still-current refresh must work after years of inactivity.
+  const grant = await db.crmMcpGrant.findFirstOrThrow({
+    where: { userId, clientId },
+  });
+  assert.equal(grant.authorizationExpiresAt, null);
+  await db.crmMcpGrant.update({
+    where: { id: grant.id },
+    data: {
+      createdAt: new Date("2000-01-01T00:00:00Z"),
+      legacyExpiresAt: new Date("2000-02-01T00:00:00Z"),
+    },
+  });
+  assert.equal(initial.expires_in, 3600);
+  await listTools(initial.access_token, 200);
   const refresh = await rotate(initial.refresh_token);
   assert.equal(refresh.status, 200);
   const tokens = await refresh.json();
@@ -165,6 +184,16 @@ try {
     data: { accessExpiresAt: new Date(Date.now() - 1) },
   });
   await listTools(initial.access_token, 401);
+  // Outside replay retention even a hash awaiting the next sweep is unknown.
+  await db.crmMcpToken.update({
+    where: {
+      refreshHash: createHash("sha256")
+        .update(initial.refresh_token)
+        .digest("base64url"),
+    },
+    data: { rotatedAt: new Date("2001-01-01T00:00:00Z") },
+  });
+  assert.equal((await rotate(initial.refresh_token)).status, 400);
   await listTools(tokens.access_token, 200);
   const client = new Client({ name: "crm-validation", version: "1" });
   await client.connect(
@@ -284,6 +313,10 @@ try {
     .filter({ hasText: email })
     .locator('button[name="grant"]');
   await revokeButton.waitFor();
+  await revokeButton
+    .locator("..")
+    .getByText("No caduca", { exact: true })
+    .waitFor();
   await capture(
     page.locator("section").filter({ has: revokeButton }),
     "conectores-admin",
@@ -342,11 +375,13 @@ try {
     await authorizeSeller(true),
     await authorizeSeller(false),
   ];
+  await listTools(salesGrants[0].access_token, 401);
+  assert.equal((await rotate(salesGrants[0].refresh_token)).status, 400);
   const salesClient = new Client({ name: "sales-validation", version: "1" });
   await salesClient.connect(
     new StreamableHTTPClientTransport(url, {
       requestInit: {
-        headers: { Authorization: "Bearer " + salesGrants[0].access_token },
+        headers: { Authorization: "Bearer " + salesGrants[1].access_token },
       },
     }),
   );
@@ -357,7 +392,7 @@ try {
     .locator("form")
     .filter({ hasText: sellerEmail })
     .locator('button[name="grant"]');
-  assert.equal(await sellerButtons.count(), 2);
+  assert.equal(await sellerButtons.count(), 1);
   await sellerButtons.first().click();
   await sellerButtons.first().waitFor({ state: "detached" });
   for (const grant of salesGrants) {
@@ -380,6 +415,22 @@ try {
       400,
     );
   }
+  const beforePassword = await authorizeSeller(false);
+  const reset = await page.request.post(
+    base + "/api/admin/users/" + sellerId + "/password",
+    {
+      data: { password: random() },
+    },
+  );
+  assert.equal(reset.status(), 200);
+  await listTools(beforePassword.access_token, 401);
+  assert.equal((await rotate(beforePassword.refresh_token)).status, 400);
+  await page.reload();
+  const sellerRows = page.locator("form").filter({ hasText: sellerEmail });
+  assert.equal(await sellerRows.count(), 1);
+  await sellerRows.getByText(/Revocado el/).waitFor();
+  assert.equal(await sellerButtons.count(), 0);
+  await capture(sellerRows, "conector-revocado");
   await toggleFlag(false);
   assert.equal(
     await db.auditEvent.count({
@@ -387,12 +438,47 @@ try {
     }),
     2,
   );
+  await page.goto(base + "/admin/ayuda/conectar-crm");
+  const article = page.getByRole("article");
+  await article.getByText(/La autorización no caduca/).waitFor();
+  await capture(article, "ayuda-conectar-crm");
+
+  const restricted = await authorizeAdmin();
+  await db.user.update({
+    where: { id: userId },
+    data: { disabledAt: new Date() },
+  });
+  await listTools(restricted.access_token, 401);
+  assert.equal((await rotate(restricted.refresh_token)).status, 400);
+  await db.user.update({
+    where: { id: userId },
+    data: { disabledAt: null, role: "operator" },
+  });
+  await listTools(restricted.access_token, 401);
+  assert.equal((await rotate(restricted.refresh_token)).status, 400);
+  await db.user.update({
+    where: { id: userId },
+    data: { role: "platform_admin" },
+  });
+  // Restoring the role cannot resurrect the revoked authorization.
+  await listTools(restricted.access_token, 401);
+
   console.log("OAuth, PKCE, refresh, CRM writes, audit and revocation passed.");
 } finally {
   await browser.close();
   if (userId) {
     await db.crmLead.deleteMany({ where: { createdByUserId: userId } });
-    await db.auditEvent.deleteMany({ where: { actorUserId: userId } });
+    await db.auditEvent.deleteMany({
+      where: {
+        OR: [
+          { actorUserId: userId },
+          {
+            kind: "crm.mcp.session_revoked",
+            targetId: { in: [userId, sellerId] },
+          },
+        ],
+      },
+    });
     await db.user.delete({ where: { id: userId } });
   }
   if (sellerId) await db.user.delete({ where: { id: sellerId } });

@@ -16,6 +16,7 @@ declare module "next-auth" {
   interface Session {
     user: {
       id: string;
+      sessionVersion?: number;
       email: string;
       name?: string | null;
       role: Role;
@@ -116,6 +117,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       if (token && session.user) {
         session.user.id = token.userId;
         session.user.role = token.role;
+        session.user.sessionVersion = token.sessionVersion;
         session.user.restaurantId = token.restaurantId ?? null;
         session.user.groupId = token.groupId ?? null;
       }

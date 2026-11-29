@@ -28,6 +28,7 @@ export default async function Consent({
   if (!session?.user?.id)
     redirect("/signin?callbackUrl=" + encodeURIComponent(callback));
   const userId = session.user.id;
+  const sessionVersion = session.user.sessionVersion;
   const t = await getTranslations("crmConnector");
   if (!(await connectorContext(userId)))
     return <main className="mp-page">{t("denied")}</main>;
@@ -35,6 +36,7 @@ export default async function Consent({
     "use server";
     if (
       !isConnectorActionOrigin(await headers()) ||
+      sessionVersion === undefined ||
       (await auth())?.user?.id !== userId
     )
       notFound();
@@ -44,6 +46,7 @@ export default async function Consent({
       const preference = (await cookies()).get(LOCALE_COOKIE)?.value;
       const code = await issueCode(
         userId,
+        sessionVersion,
         params,
         isLocale(preference) ? preference : defaultLocale,
       );

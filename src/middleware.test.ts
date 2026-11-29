@@ -14,7 +14,7 @@ function route(host: string, path: string, https = true) {
 }
 
 describe("enrutado detrás del proxy TLS", () => {
-  it.each(["mesapay.co", "www.mesapay.co", "mesapay.co:443", "www.mesapay.co:8443"])(
+  it.each(["mesapay.co", "www.mesapay.co", "mesapay.co:443", "www.mesapay.co:8443", "otro.example", "127.0.0.1:3599", ""])(
     "conserva las rutas de %s", (host) => {
       for (const https of [true, false]) {
         expect(route(host, "/menu", https).headers.get("x-middleware-next")).toBe("1");
@@ -25,8 +25,11 @@ describe("enrutado detrás del proxy TLS", () => {
   it.each([true, false])("conserva origen exacto, puerto y query (HTTPS: %s)", (https) => {
     const origin = `${https ? "https" : "http"}://127.0.0.1:3599`;
     for (const [host, path, dest] of [
-      ["admin.mesapay.co:443", "/restaurants", "/admin/restaurants"],
+      ["admin.mesapay.co:443", "/", "/admin"],
       ["tienda.mesapay.co:8443", "/menu", "/t/tienda/menu"],
+      ["tienda.mesapay.co", "/", "/t/tienda"],
+      ["tienda.mesapay.co", "/order/123", "/t/tienda/order/123"],
+      ["tienda.mesapay.co", "/pay/123", "/t/tienda/pay/123"],
     ]) {
       const query = "?q=a%2Fb&q=2";
       expect(route(host, path + query, https).headers.get("x-middleware-rewrite")).toBe(origin + dest + query);
@@ -39,6 +42,29 @@ describe("enrutado detrás del proxy TLS", () => {
     ["tienda", "/t/tienda/menu"], ["tienda", "/api/tenant/tienda/guest"], ["tienda", "/privacidad"],
   ])("conserva %s %s", (sub, path) => {
     expect(route(sub + ".mesapay.co", path).headers.get("x-middleware-next")).toBe("1");
+  });
+
+  it.each(["admin", "tienda"])("conserva las raíces de la aplicación y los recursos en %s", (sub) => {
+    for (const path of ["/operator", "/group", "/comercial", "/comercial/crm", "/api/version",
+      "/api/operator/x", "/api/tenant/x", "/cuenta", "/uploads", "/fonts", "/icons",
+      "/icon.png", "/apple-icon.png", "/terminos", "/.well-known/apple-developer-merchantid-domain-association"]) {
+      expect(route(sub + ".mesapay.co", path).headers.get("x-middleware-next"), path).toBe("1");
+    }
+  });
+
+  it.each(["tienda_mala.mesapay.co", "a.b.mesapay.co", ".mesapay.co"])("rechaza el slug inválido de %s", (host) => {
+    expect(route(host, "/").status).toBe(404);
+    expect(route(host, "/api/version").status).toBe(404);
+  });
+
+  it.each(["/../../admin", "/menu/%2e%2e/admin"])("respeta la ruta normalizada de %s", (path) => {
+    expect(route("tienda.mesapay.co", path).headers.get("x-middleware-next")).toBe("1");
+  });
+
+  it("conserva el selector por query en el ápice", () => {
+    const result = route("mesapay.co", "/?tenant=tienda");
+    expect(result.headers.get("x-middleware-next")).toBe("1");
+    expect(result.headers.get("x-tenant-slug")).toBe("tienda");
   });
 
   it.each(["/api/mcp-crm/mcp", "/crm-connector/authorize", "/api/crm-oauth/token",

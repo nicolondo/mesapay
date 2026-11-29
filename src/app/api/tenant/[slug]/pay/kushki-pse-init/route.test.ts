@@ -74,7 +74,7 @@ vi.mock("@/lib/platformConfig", () => ({
   getRestaurantKushkiMode: async () => "production",
   getKushkiModeSync: () => "production",
 }));
-vi.mock("@/lib/http/publicOrigin", () => ({ appOrigin: () => "https://local.example.test" }));
+vi.mock("@/lib/http/publicOrigin", () => ({ orderReturnOrigin: () => "https://local.example.test" }));
 vi.mock("@/lib/walletTrackingCapture", () => ({ capturePaymentTrackingFields: async () => ({}) }));
 vi.mock("@/lib/payments/mockBridge", () => ({ ensureMockBridge: () => {} }));
 vi.mock("@/lib/payments", () => ({

@@ -7,6 +7,8 @@ const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
 const nextConfig: NextConfig = {
   // El router compara el origen exacto del rewrite con el de next start.
   // Conserva 127.0.0.1 en req.url (NextURL lo normaliza a localhost).
+  // Un futuro redirect en middleware debe emitir Location relativo: con este
+  // flag, NextResponse.redirect(new URL(path, req.url)) expondría el listener.
   skipProxyUrlNormalize: true,
   // CI comprueba también las pruebas con tsc; Next omite sus diagnósticos en el build.
   typescript: {

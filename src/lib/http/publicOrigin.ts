@@ -85,3 +85,20 @@ export function appOrigin(source?: HeaderSource | null): string {
   }
   return source ? publicOrigin(source) : configuredOrigin();
 }
+
+/** El navegador que vuelve del banco necesita la cookie de acceso al pedido.
+ * El destino se construye desde el origen configurado y el slug del comercio.
+ */
+export function orderReturnOrigin(req: Request, slug: string): string {
+  const canonical = new URL(configuredOrigin());
+  const host = req.headers.get("host")?.toLowerCase();
+  const defaultPort = canonical.protocol === "https:" ? "443" : "80";
+  for (const subdomain of ["admin", "www", slug]) {
+    const candidate = subdomain + "." + canonical.host;
+    if (host === candidate || (!canonical.port && host === candidate + ":" + defaultPort)) {
+      canonical.hostname = subdomain + "." + canonical.hostname;
+      break;
+    }
+  }
+  return canonical.origin;
+}

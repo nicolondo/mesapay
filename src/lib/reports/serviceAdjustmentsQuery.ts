@@ -15,7 +15,8 @@ type RawTotals = { [Key in keyof ServiceReportTotals]: DbInteger };
 type Cursor = { eventAt: Date; id: string };
 
 const ROW_COLUMNS = Prisma.sql`
-  "id", "eventAt", "orderId", "shortCode", "tableNumber", "tableLabel", "name",
+  "id", "eventAt", "orderId", "shortCode", "tableNumber", "tableLabel", "tableKind",
+  "orderType", "pickupName", "customerName", "name",
   "kind", "reason", "actorEmail", "quantity", "lineCount", "amountCents",
   "detailAmountCents", "missingDetail"`;
 const EXPORT_BATCH_SIZE = 500;
@@ -67,12 +68,15 @@ const ITEM_IS_FIRST = Prisma.sql`(
 function itemSource(restaurantId: string, filters: ServiceReportFilters, upper?: Date): Prisma.Sql {
   return Prisma.sql`
     scoped_orders AS MATERIALIZED (
-      SELECT o."id", o."shortCode", o."compedAt", t."number" AS "tableNumber", t."label" AS "tableLabel"
+      SELECT o."id", o."shortCode", o."compedAt", t."number" AS "tableNumber", t."label" AS "tableLabel",
+        t."kind"::text AS "tableKind", o."orderType"::text AS "orderType",
+        o."pickupName", o."customerName"
       FROM "Order" o JOIN "Table" t ON t."id" = o."tableId"
       WHERE ${orderPredicate(restaurantId, filters)}
     ), report_rows AS (
       SELECT i."id", i."cancelledAt" AS "eventAt", o."id" AS "orderId", o."shortCode",
-        o."tableNumber", o."tableLabel", i."nameSnapshot" AS "name",
+        o."tableNumber", o."tableLabel", o."tableKind", o."orderType", o."pickupName",
+        o."customerName", i."nameSnapshot" AS "name",
         CASE WHEN i."cancellationKind" = 'comp' AND i."cancelledAt" = o."compedAt" THEN 'order_comp'
           WHEN i."cancellationKind" = 'comp' THEN 'item_comp' ELSE 'item_cancel' END AS "kind",
         NULLIF(BTRIM(i."cancellationReason"), '') AS "reason",
@@ -86,7 +90,8 @@ function itemSource(restaurantId: string, filters: ServiceReportFilters, upper?:
       WHERE ${datePredicate(Prisma.sql`i."cancelledAt"`, filters, upper)} AND ${ITEM_IS_FIRST}
       UNION ALL
       SELECT i."id", r."cancelledAt" AS "eventAt", o."id" AS "orderId", o."shortCode",
-        o."tableNumber", o."tableLabel", i."nameSnapshot" AS "name", 'round_cancel' AS "kind",
+        o."tableNumber", o."tableLabel", o."tableKind", o."orderType", o."pickupName",
+        o."customerName", i."nameSnapshot" AS "name", 'round_cancel' AS "kind",
         NULLIF(BTRIM(r."cancellationReason"), '') AS "reason",
         NULLIF(BTRIM(r."cancelledByEmail"), '') AS "actorEmail",
         i."qty"::bigint AS "quantity", 1::bigint AS "lineCount",
@@ -105,7 +110,9 @@ function accountSource(restaurantId: string, filters: ServiceReportFilters, uppe
   return Prisma.sql`
     report_rows AS (
       SELECT o."id", o."compedAt" AS "eventAt", o."id" AS "orderId", o."shortCode",
-        t."number" AS "tableNumber", t."label" AS "tableLabel", NULLIF(BTRIM(o."compLabel"), '') AS "name", 'order_comp' AS "kind",
+        t."number" AS "tableNumber", t."label" AS "tableLabel", t."kind"::text AS "tableKind",
+        o."orderType"::text AS "orderType", o."pickupName", o."customerName",
+        NULLIF(BTRIM(o."compLabel"), '') AS "name", 'order_comp' AS "kind",
         NULLIF(CONCAT_WS(': ', NULLIF(BTRIM(o."compLabel"), ''), NULLIF(BTRIM(o."compNote"), '')), '') AS "reason",
         COALESCE(d."actorEmail", a."actorEmail") AS "actorEmail", d."quantity", d."lineCount",
         COALESCE(o."compAmountCents"::bigint, CASE WHEN d."lineCount" > 0 THEN d."detailAmountCents" END) AS "amountCents",

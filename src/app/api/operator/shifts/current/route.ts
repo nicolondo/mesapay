@@ -1,4 +1,5 @@
 import { secureApi } from "@/lib/secureApi";
+import { openOrderLegacyLabel, openOrderPlace } from "@/lib/orders/openOrderPlace";
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
@@ -59,9 +60,10 @@ async function GETHandler() {
       subtotalCents: o.subtotalCents,
       totalCents: o.totalCents,
       invoiceDocumentNumber: o.invoiceDocumentNumber,
-      tableLabel: o.table
-        ? o.table.label ?? `Mesa ${o.table.number}`
-        : "Para llevar",
+      // `tableLabel` se conserva para la versión anterior del panel
+      // (blue/green); `place` es lo que traduce la nueva.
+      tableLabel: openOrderLegacyLabel(o),
+      place: openOrderPlace(o),
     })),
     expectedCashCents: snap.general.balanceCents,
   });

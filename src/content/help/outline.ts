@@ -234,6 +234,12 @@ export const HELP_OUTLINE: Record<HelpCategoryId, HelpOutlineEntry[]> = {
       covers:
         "Tarjeta \"Caja\" en Resumen y Cierre: cómo se calcula \"En caja\", \"Registrar egreso\" (egreso o ingreso), editar la base, \"Cajas de meseros\" y \"Consolidado\".",
     },
+    {
+      slug: "pos-de-mostrador",
+      title: "Enciende el POS de mostrador",
+      covers:
+        "Configuración → Caja: \"Usar el POS de caja\", \"Sugerir propina al cobrar\", \"Tiquete impreso\" (Automático/Siempre/Nunca), para qué tipo de comercio sirve, el nombre del cliente en cocina/barra/entrega y qué pasa si no se escribe.",
+    },
   ],
 
   /* ─────────────────────────── app-del-mesero ─────────────────────────── */

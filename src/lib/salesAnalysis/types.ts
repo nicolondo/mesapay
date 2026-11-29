@@ -117,6 +117,12 @@ export type FilterOptions = {
   categories: { id: string; label: string; parentId: string | null; parentLabel: string | null }[];
   products: { id: string; name: string; categoryId: string }[];
   tables: { id: string; number: number; label: string | null }[];
+  /**
+   * ¿Tiene sentido ofrecer el canal «Caja» en los filtros? Sólo si el
+   * comercio tiene el POS encendido o ya hizo alguna venta de caja. Sin
+   * esto, TODOS los comercios verían un filtro que no les aplica.
+   */
+  posChannel: boolean;
 };
 
 export type SalesAnalysis = {

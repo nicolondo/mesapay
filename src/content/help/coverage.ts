@@ -27,6 +27,7 @@ export const HELP_COVERAGE: Record<string, HelpCoverage> = {
   "/operator/settings/usuarios": ["usuarios-y-roles"],
   "/operator/settings/meseros": ["mesas-por-mesero", "comisiones-de-meseros"],
   "/operator/settings/staff-policies": ["permisos-propinas-y-turnos"],
+  "/operator/settings/caja": ["pos-de-mostrador"],
   "/operator/settings/suscripcion": ["suscripcion"],
   "/operator/ayuda": { internal: "Es el propio centro de ayuda." },
   "/operator/ayuda/[categoria]": { internal: "Es el propio centro de ayuda." },

@@ -1,4 +1,5 @@
 import { displayOrderCode } from "@/lib/orderCode";
+import { orderPlace, orderPlaceLabel } from "@/lib/orders/orderPlace";
 import Link from "next/link";
 import { getLocale, getTranslations } from "next-intl/server";
 import { db } from "@/lib/db";
@@ -70,6 +71,27 @@ export default async function OrdersPage({
     select: { slug: true, serviceMode: true, enabledModules: true, businessDayCutoffHour: true },
   });
   const counterMode = tenant?.serviceMode === "counter";
+  const tPlace = await getTranslations("orderPlace");
+  /** Rótulo de una cuenta que no vive en una mesa del salón; null si sí. */
+  const placeLabel = (o: {
+    shortCode: string;
+    orderType: string;
+    pickupName: string | null;
+    customerName: string | null;
+    table: { number: number; kind: string };
+  }) => {
+    const place = orderPlace({
+      tableNumber: o.table.number,
+      tableKind: o.table.kind,
+      orderType: o.orderType,
+      customerName: o.customerName,
+      pickupName: o.pickupName,
+      shortCode: o.shortCode,
+    });
+    if (place.kind === "table") return null;
+    const { key, values } = orderPlaceLabel(place);
+    return tPlace(key as Parameters<typeof tPlace>[0], values);
+  };
   // Con facturación electrónica, la factura ACEPTADA por la DIAN también
   // se puede reenviar por correo desde acá (misma ruta que en Facturas), y
   // la fila dice en qué va la factura ante la DIAN.
@@ -193,9 +215,10 @@ export default async function OrdersPage({
       place:
         o.table.kind === "manual"
           ? t("manualInvoice")
-          : counterMode
-            ? t("channelCounter")
-            : t("tableNumber", { number: o.table.number }),
+          : (placeLabel(o) ??
+            (counterMode
+              ? t("channelCounter")
+              : t("tableNumber", { number: o.table.number }))),
       send: sendInfos.get(o.id) ?? null,
       // Factura manual abierta (borrador o enviada con link): se sigue
       // editando en su ficha, en Facturas manuales (no está en Mesas).

@@ -12,6 +12,7 @@ import { PlacedByLine } from "@/components/PlacedByLine";
 import { NewOrderChime } from "./NewOrderChime";
 import { ServeAllControl, type ServeAllOutcome } from "./ServeAllControl";
 import { cancellationRequiresAdmin } from "@/lib/orders/cancellationPolicy";
+import { orderPlace } from "@/lib/orders/orderPlace";
 import {
   buildServeAllRequest,
   canServeAll,
@@ -62,6 +63,8 @@ type Round = {
     servingMode: "asReady" | "together";
     orderType: "dineIn" | "pickup";
     pickupName: string | null;
+    /** Nombre con el que se llama al cliente (POS de mostrador). */
+    customerName?: string | null;
     etaMinutes: number | null;
     readyEta: string | null;
   };
@@ -406,22 +409,10 @@ export function KitchenBoard({
                     className={"rounded-xl border-2 bg-op-bg p-3 " + col.tint}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="font-mono text-[11px] tracking-wider text-op-muted uppercase truncate">
-                        {r.order.orderType === "pickup"
-                          ? tr("pickupLabel", {
-                              name: r.order.pickupName ?? displayOrderCode(r.order.shortCode),
-                            })
-                          : serviceMode === "counter"
-                            ? tr("orderLabel", {
-                                code: displayOrderCode(r.order.shortCode),
-                                seq: r.seq,
-                              })
-                            : tr("tableLabel", {
-                                code: displayOrderCode(r.order.shortCode),
-                                number: r.order.tableNumber,
-                                seq: r.seq,
-                              })}
-                      </div>
+                      <RoundHeading
+                        round={r}
+                        serviceMode={serviceMode}
+                      />
                       <div className="flex items-center gap-1.5 shrink-0">
                         {r.order.orderType === "pickup" && (
                           <span className="font-mono text-[9px] tracking-wider uppercase text-terracotta bg-terracotta/10 px-1.5 py-0.5 rounded">
@@ -826,6 +817,70 @@ function AdvanceControl({
     >
       <CheckIcon /> {tr("ready")}
     </span>
+  );
+}
+
+/**
+ * Encabezado de una tarjeta del tablero: QUIÉN la pidió.
+ *
+ * Cuando hay un nombre —el que captura la caja en el POS de mostrador, o el
+ * de un pedido de recogida— va de TITULAR, grande, porque es lo que el
+ * cocinero lee a dos metros y lo que grita al entregar. Sin nombre queda el
+ * código corto, apagado, para que se note que nadie lo dio. Una mesa del
+ * salón sigue como estaba: una sola línea pequeña con su número.
+ */
+function RoundHeading({
+  round,
+  serviceMode,
+}: {
+  round: Round;
+  serviceMode: "table" | "counter";
+}) {
+  const tr = useTranslations("kitchen");
+  const code = displayOrderCode(round.order.shortCode);
+  const place = orderPlace({
+    tableNumber: round.order.tableNumber,
+    tableKind: round.order.tableKind,
+    orderType: round.order.orderType,
+    customerName: round.order.customerName,
+    pickupName: round.order.pickupName,
+    shortCode: round.order.shortCode,
+  });
+  // Recogida y mesa quedan EXACTAMENTE como estaban: este PR sólo agrega
+  // el titular para la venta de caja, que es la que no tenía dónde poner
+  // el nombre del cliente.
+  if (place.kind === "pickup") {
+    return (
+      <div className="font-mono text-[11px] tracking-wider text-op-muted uppercase truncate">
+        {tr("pickupLabel", { name: place.call.name })}
+      </div>
+    );
+  }
+  if (place.kind === "table") {
+    return (
+      <div className="font-mono text-[11px] tracking-wider text-op-muted uppercase truncate">
+        {serviceMode === "counter"
+          ? tr("orderLabel", { code, seq: round.seq })
+          : tr("tableLabel", { code, number: place.number, seq: round.seq })}
+      </div>
+    );
+  }
+  const meta = tr("counterMeta", { code, seq: round.seq });
+  return (
+    <div className="min-w-0">
+      <div
+        className={
+          "text-xl font-semibold leading-tight truncate " +
+          (place.call.named ? "text-op-text" : "font-mono text-op-muted")
+        }
+        title={place.call.named ? place.call.name : round.order.shortCode}
+      >
+        {place.call.name}
+      </div>
+      <div className="font-mono text-[10px] tracking-wider text-op-muted uppercase truncate">
+        {meta}
+      </div>
+    </div>
   );
 }
 

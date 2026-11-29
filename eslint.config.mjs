@@ -18,6 +18,17 @@ import i18next from "eslint-plugin-i18next";
  * MIGRATED cubra `src/**` entero.
  */
 const MIGRATED = [
+  // POS de mostrador: la configuración de Caja y los helpers de ubicación
+  // de una cuenta nacieron trilingües, quedan blindados de una.
+  "src/app/operator/settings/caja/**/*.{ts,tsx}",
+  "src/lib/pos/**/*.{ts,tsx}",
+  "src/lib/orders/orderPlace.ts",
+  "src/lib/orders/openOrderPlace.ts",
+  "src/lib/print/ticketDestination.ts",
+  "src/lib/reports/closeOfDayPlace.ts",
+  "src/lib/orders/customerName.ts",
+  "src/lib/orders/customerNameSchema.ts",
+  "src/lib/pos/posTableKind.ts",
   "src/app/admin/configuracion/CrmConnectors.tsx",
   "src/app/crm-connector/**/*.tsx",
   "src/app/admin/ayuda/**/*.tsx",

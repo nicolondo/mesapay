@@ -1,6 +1,7 @@
 "use client";
 
 import { displayOrderCode } from "@/lib/orderCode";
+import { ticketDestinationOf } from "@/lib/print/ticketDestination";
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
@@ -24,7 +25,9 @@ type Ticket = {
     shortCode: string;
     orderType: "dineIn" | "pickup";
     tableNumber: number;
+    tableKind: string;
     pickupName: string | null;
+    customerName: string | null;
     notes: string | null;
     servingMode: "asReady" | "together";
   };
@@ -36,6 +39,8 @@ type Ticket = {
     guestName: string | null;
   }[];
 };
+
+export type { Ticket };
 
 type PrintEntry = {
   id: string; // roundId + station + sub
@@ -345,7 +350,7 @@ export function PrintListener({
  * exacto de la comanda — `size: 80mm auto` no es CSS válido y el navegador
  * lo ignoraba, así que paginaba al largo del papel del driver.
  */
-function buildTicketHtml(ticket: Ticket, t: Tr, tk: Tr): string {
+export function buildTicketHtml(ticket: Ticket, t: Tr, tk: Tr): string {
   const width = ticket.paperWidthMm;
   // Misma línea que imprime el agente ESC/POS (buildThermalTicket): los
   // dos caminos tienen que decir lo mismo.
@@ -357,12 +362,17 @@ function buildTicketHtml(ticket: Ticket, t: Tr, tk: Tr): string {
       ? t("ticketPlacedBy", { name, role: tk(roleKey).toUpperCase() })
       : t("ticketPlacedByNoRole", { name });
   })();
+  // Misma decisión que el agente ESC/POS (src/lib/print/ticketDestination.ts):
+  // en una venta de caja la línea gigante lleva SÓLO el nombre del cliente y
+  // «CAJA» baja a los metadatos. Nunca «Mesa -1000».
+  const destination = ticketDestinationOf(ticket.order);
   const dest =
-    ticket.order.orderType === "pickup"
-      ? t("ticketPickup", {
-          name: ticket.order.pickupName ?? displayOrderCode(ticket.order.shortCode),
-        })
-      : t("ticketTable", { number: ticket.order.tableNumber });
+    destination.kind === "table"
+      ? t("ticketTable", { number: destination.number })
+      : destination.kind === "pickup"
+        ? t("ticketPickup", { name: destination.name })
+        : destination.name.toUpperCase();
+  const counterTag = destination.kind === "counter" ? `${t("ticketCounterTag")} · ` : "";
   const stationName =
     ticket.station === "kitchen"
       ? t("ticketKitchen")
@@ -410,6 +420,11 @@ function buildTicketHtml(ticket: Ticket, t: Tr, tk: Tr): string {
     font-weight: 700;
     text-align: center;
     margin-bottom: 4px;
+    /* Un nombre largo sin espacios («Aaaaaa…») no cabe en 58 mm y, sin
+       esto, se sale del papel en vez de partirse. El tope de 40 ya lo
+       acota (src/lib/orders/customerName.ts); esto es el cinturón. */
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
   .meta {
     text-align: center;
@@ -462,7 +477,7 @@ function buildTicketHtml(ticket: Ticket, t: Tr, tk: Tr): string {
 <body data-print-document="comanda" data-print-width-mm="${width}">
   <div class="station">${escapeHtml(stationName)}</div>
   <div class="dest">${escapeHtml(dest)}</div>
-  <div class="meta">${escapeHtml(displayOrderCode(ticket.order.shortCode))} · R${ticket.roundSeq} · ${time}${ticket.order.servingMode === "together" ? ` · ${escapeHtml(t("ticketMainsTogether"))}` : ""}</div>
+  <div class="meta">${escapeHtml(counterTag)}${escapeHtml(displayOrderCode(ticket.order.shortCode))} · R${ticket.roundSeq} · ${time}${ticket.order.servingMode === "together" ? ` · ${escapeHtml(t("ticketMainsTogether"))}` : ""}</div>
   ${placedBy ? `<div class="placedby">${escapeHtml(placedBy)}</div>` : ""}
   <hr/>
   ${ticket.items
@@ -511,7 +526,9 @@ function buildSampleTicket(
       shortCode: t("sampleShortCode"),
       orderType: "dineIn",
       tableNumber: 7,
+      tableKind: "standard",
       pickupName: null,
+      customerName: null,
       notes: null,
       servingMode: "asReady",
     },

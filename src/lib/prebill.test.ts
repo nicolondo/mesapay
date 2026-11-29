@@ -327,6 +327,19 @@ describe("buildPrebillData — identidad y destino", () => {
     ).toEqual({ kind: "manual", label: "Factura manual" });
   });
 
+  it("venta del POS de caja: el nombre del cliente, nunca 'Mesa -1000'", () => {
+    expect(
+      build({ customerName: "Laura", table: { number: -1000, label: null, kind: "pos" } })
+        .destination,
+    ).toEqual({ kind: "counter", name: "Laura" });
+  });
+
+  it("venta del POS sin nombre: el papel resuelve solo con el código", () => {
+    expect(
+      build({ table: { number: -1000, label: null, kind: "pos" } }).destination,
+    ).toEqual({ kind: "counter", name: null });
+  });
+
   it("mesero si se conoce, recortado; vacío ⇒ null", () => {
     expect(build({}, {}, { waiterName: " Carlos " }).waiterName).toBe("Carlos");
     expect(build({}, {}, { waiterName: "  " }).waiterName).toBeNull();

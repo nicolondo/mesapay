@@ -7,6 +7,7 @@
 // incluye sus otros pagos liquidados para conservar el reparto histórico.
 
 import type { PaymentMethod } from "@prisma/client";
+import { shiftPaymentPlace } from "@/lib/reports/shiftPaymentPlace";
 import { db } from "./db";
 import { cashCentsToNumber } from "./shiftCash";
 import { isCashMethod, reportingPaymentMethod } from "@/lib/payments/methods";
@@ -165,6 +166,9 @@ export async function buildShiftReport(
         select: {
           id: true,
           shortCode: true,
+          orderType: true,
+          pickupName: true,
+          customerName: true,
           table: { select: { number: true, label: true, kind: true } },
         },
       },
@@ -330,11 +334,10 @@ export async function buildShiftReport(
       settledAt: p.settledAt,
       orderId: p.orderId,
       orderShortCode: p.order.shortCode,
-      tableLabel: p.order.table
-        ? p.order.table.kind === "manual"
-          ? p.order.table.label
-          : `Mesa ${p.order.table.number}${p.order.table.label ? ` · ${p.order.table.label}` : ""}`
-        : null,
+      // La fila física dice exactamente lo de siempre; sólo las ocultas
+      // dejan de escribir su número negativo
+      // (src/lib/reports/shiftPaymentPlace.ts).
+      tableLabel: shiftPaymentPlace(p.order),
       method: p.method,
       amountCents: p.amountCents,
       tipCents: p.tipCents,

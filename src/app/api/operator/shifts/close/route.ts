@@ -1,4 +1,5 @@
 import { secureApi } from "@/lib/secureApi";
+import { openOrderLegacyLabel, openOrderPlace } from "@/lib/orders/openOrderPlace";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/auth";
@@ -79,9 +80,8 @@ async function POSTHandler(req: Request) {
           shortCode: o.shortCode,
           status: o.status,
           totalCents: o.totalCents,
-          tableLabel: o.table
-            ? o.table.label ?? `Mesa ${o.table.number}`
-            : "Para llevar",
+          tableLabel: openOrderLegacyLabel(o),
+          place: openOrderPlace(o),
         })),
       },
       { status: 409 },

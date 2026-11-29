@@ -7,11 +7,13 @@ const options = {
   locale: "en" as const,
   currency: "MXN",
   t: (key: string, values?: Record<string, string | number>) => values ? `${key}:${Object.values(values).join(",")}` : key,
+  tPlace: (key: string, values?: Record<string, string | number>) => values ? `place.${key}:${Object.values(values).join(",")}` : `place.${key}`,
 };
 const row = (patch: Partial<ServiceReportRow> = {}): ServiceReportRow => ({
   id: "adjustment-1", eventAt: new Date("2026-10-15T02:30:00Z"),
   orderId: "full-order-identifier", shortCode: "ORDER-CODE-2026-000001", tableNumber: 12,
-  tableLabel: "Terraza", name: "Nombre histórico", kind: "item_comp", reason: "Motivo original",
+  tableLabel: "Terraza", tableKind: "standard", orderType: "dineIn", pickupName: null,
+  customerName: null, name: "Nombre histórico", kind: "item_comp", reason: "Motivo original",
   actorEmail: "admin@example.test", quantity: 2, lineCount: 1, amountCents: 123456,
   detailAmountCents: 123456, missingDetail: false, ...patch,
 });

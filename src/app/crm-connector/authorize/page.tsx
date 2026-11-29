@@ -12,19 +12,18 @@ import {
   isConnectorHost,
   isConnectorActionOrigin,
 } from "@/lib/crm/mcp/browserOrigin";
-import { appOrigin } from "@/lib/http/publicOrigin";
 
 export default async function Consent({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  if (!isConnectorHost(await headers())) notFound();
   const request = await authorizationRequest(await searchParams);
   if (!request) notFound();
   const { params, client } = request;
   const callback =
     "/crm-connector/authorize?" + new URLSearchParams(params).toString();
-  if (!isConnectorHost(await headers())) redirect(appOrigin() + callback);
   const session = await auth();
   if (!session?.user?.id)
     redirect("/signin?callbackUrl=" + encodeURIComponent(callback));

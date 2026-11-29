@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CONFIG_MULTI } from "@/lib/payments/kushki/__fixtures__/breB";
 import { createFakePaymentsDb } from "@/test/fakePaymentsDb";
 
 /**
@@ -74,7 +75,6 @@ vi.mock("@/lib/platformConfig", () => ({
   getRestaurantKushkiMode: async () => "production",
   getKushkiModeSync: () => "production",
 }));
-vi.mock("@/lib/http/publicOrigin", () => ({ appOrigin: () => "https://local.example.test" }));
 vi.mock("@/lib/walletTrackingCapture", () => ({ capturePaymentTrackingFields: async () => ({}) }));
 vi.mock("@/lib/payments/mockBridge", () => ({ ensureMockBridge: () => {} }));
 vi.mock("@/lib/payments", () => ({
@@ -97,11 +97,11 @@ function seed() {
   });
 }
 
-async function initPse() {
+async function initPse(host = "example.test") {
   const res = (await POST(
     new Request(`http://localhost/api/tenant/${TENANT.slug}/pay/kushki-pse-init`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { host, "content-type": "application/json" },
       body: JSON.stringify({
         orderId: ORDER_ID,
         amountCents: TOTAL,
@@ -122,6 +122,7 @@ const kushkiSays = (status: number, body: unknown) =>
 let logged: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
+  vi.stubEnv("APP_PUBLIC_BASE_URL", "https://example.test");
   vi.clearAllMocks();
   vi.stubGlobal("fetch", h.fetch);
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -130,7 +131,24 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
+});
+
+it.each(["example.test", "local.example.test"])("envía al banco el callback exacto del pedido de %s", async (host) => {
+  kushkiSays(422, { code: "E046" });
+  kushkiSays(200, CONFIG_MULTI);
+  kushkiSays(200, { token: "retry-token" });
+  kushkiSays(200, { redirectUrl: "https://bank.example.test/pay" });
+
+  const { status, json } = await initPse(host);
+  expect(status).toBe(200);
+  expect(json.redirectUrl).toBe("https://bank.example.test/pay");
+  const tokenRequest = h.fetch.mock.calls.find(([url]) => new URL(url).pathname === "/transfer/v1/tokens");
+  expect(tokenRequest).toBeDefined();
+  expect(JSON.parse(tokenRequest![1].body).callbackUrl).toBe(
+    `https://${host}/t/${TENANT.slug}/pay/${ORDER_ID}/pse-return?pid=${h.fake.state.payments[0].id}`,
+  );
 });
 
 describe("kushki-pse-init: Kushki rechaza el inicio de la transferencia (4xx con código)", () => {

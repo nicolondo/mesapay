@@ -85,3 +85,36 @@ export function appOrigin(source?: HeaderSource | null): string {
   }
   return source ? publicOrigin(source) : configuredOrigin();
 }
+
+/** Compara el puerto público, incluido el implícito de HTTP/HTTPS, con el configurado. */
+export function routingHost(rawHost: string | null, canonical = new URL(configuredOrigin())) {
+  const authority = (rawHost ?? "").toLowerCase();
+  const port = /:(\d+)$/.exec(authority);
+  const defaultPort = canonical.protocol === "https:" ? "443" : "80";
+  return {
+    hostname: port ? authority.slice(0, port.index) : authority,
+    matchesPort: (port?.[1] ?? defaultPort) === (canonical.port || defaultPort),
+  };
+}
+
+/**
+ * El retorno PSE conserva la cookie del pedido en los hosts autorizados.
+ * APP_PUBLIC_BASE_URL y, en su defecto, NEXTAUTH_URL fijan el origen base.
+ * Sin ambas variables, incluso un PSE local vuelve a https://mesapay.co.
+ * Host solo selecciona un destino configurado; nunca aporta esquema, dominio ni puerto al callback.
+ */
+export function orderReturnOrigin(req: Request, slug: string): string {
+  const canonical = new URL(configuredOrigin());
+  const { hostname, matchesPort } = routingHost(req.headers.get("host"), canonical);
+  if (matchesPort) {
+    for (const subdomain of ["admin", "www", slug]) {
+      const candidate = subdomain + "." + canonical.hostname;
+      // La igualdad debe ser exacta: endsWith también aceptaría otros hosts.
+      if (hostname === candidate) {
+        canonical.hostname = candidate;
+        break;
+      }
+    }
+  }
+  return canonical.origin;
+}

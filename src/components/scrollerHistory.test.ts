@@ -48,7 +48,7 @@ describe("restoreScrollTop", () => {
     vi.useFakeTimers();
     const { panel, restore, refresh, disconnect } = fixture(200);
     restore();
-    vi.advanceTimersByTime(30_000);
+    vi.advanceTimersByTime(1500);
     refresh();
     expect(disconnect).toHaveBeenCalledOnce();
     panel.scrollHeight = 2000;

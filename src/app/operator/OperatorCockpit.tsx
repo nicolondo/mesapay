@@ -142,9 +142,6 @@ export function OperatorCockpit({
             arriba del contenido en todas las pantallas del operador. */}
         <CockpitTopbar navItems={navItems} />
 
-        {/* Único scroller del contenido. Como vive en el layout, sobrevive a
-            la navegación y conservaría el scroll de la pantalla anterior:
-            ScrollerNavigationReset lo devuelve al inicio al cambiar de ruta. */}
         <main
           id="operator-content"
           tabIndex={-1}

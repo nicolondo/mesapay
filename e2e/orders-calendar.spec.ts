@@ -13,7 +13,7 @@ test.use({ actionTimeout: 15_000, navigationTimeout: 60_000 });
 const db = new PrismaClient();
 const tenants = new Set<string>();
 
-async function fixture(page: Page, locale = "es", extraOrders = 0) {
+async function fixture(page: Page, locale = "es", extraOrders = 0, todayOrders = 0) {
   const browserErrors: string[] = [];
   page.on("pageerror", error => {
     // WebKit reports the unrelated background version fetch as a CORS failure
@@ -31,10 +31,11 @@ async function fixture(page: Page, locale = "es", extraOrders = 0) {
   for (const [date, suffix] of [["2026-10-31", "A"], ["2026-11-01", "B"]]) {
     orders.push(await db.order.create({ data: { restaurantId: restaurant.id, tableId: table.id, shortCode: `CAL-${uid}-${suffix}`, status: "paid", subtotalCents: 100_000, totalCents: 100_000, createdAt: new Date("2026-10-30T18:00:00Z"), paidAt: new Date(`${date}T22:00:00Z`) } }));
   }
-  if (extraOrders) {
-    await db.order.createMany({ data: Array.from({ length: extraOrders }, (_, i) => ({
+  if (extraOrders || todayOrders) {
+    await db.order.createMany({ data: Array.from({ length: extraOrders + todayOrders }, (_, i) => ({
       restaurantId: restaurant.id, tableId: table.id, shortCode: `CAL-${uid}-${i}`,
-      status: "paid" as const, paidAt: new Date(Date.UTC(2026, 9, 31, 18, i)),
+      status: "paid" as const, subtotalCents: 100_000, totalCents: 100_000,
+      paidAt: i < extraOrders ? new Date(Date.UTC(2026, 9, 31, 18, i)) : new Date(),
     })) });
   }
   await page.route(/^https?:\/\//, route => ["localhost", "127.0.0.1"].includes(new URL(route.request().url()).hostname) ? route.continue() : route.abort());
@@ -227,9 +228,9 @@ test("returning from an order restores the filtered list and its scroll", async 
   await expect.poll(offset).toBe(0);
 });
 
-for (const via of ["menu", "reload-back", "reload-link", "slow-list", "detail-query", "page-two"] as const) {
+for (const via of ["menu", "reload-back", "reload-link", "slow-list", "detail-query", "missing-detail-token", "page-two"] as const) {
   test(`returning via ${via} keeps the list entry`, async ({ page, isMobile }) => {
-    await fixture(page, "es", via === "page-two" ? 95 : 42);
+    await fixture(page, "es", via === "page-two" ? 95 : 42, via === "menu" ? 42 : 0);
     if (via === "page-two") {
       const next = page.locator('a[href*="page=2#ordenes-lista"]');
       await page.goto((await next.getAttribute("href"))!);
@@ -245,11 +246,33 @@ for (const via of ["menu", "reload-back", "reload-link", "slow-list", "detail-qu
     await row.click();
     const link = panel.locator('a[href="/operator/orders"]').first();
     await expect(link).toBeVisible();
-    if (via === "menu") {
+    const detailUrl = page.url();
+    let documentLoads = 0;
+    page.on("request", req => {
+      if (req.isNavigationRequest() && req.frame() === page.mainFrame()) documentLoads++;
+    });
+    const clickOrdersMenu = async () => {
       if (isMobile) await page.getByRole("button", { name: "Abrir menú", exact: true }).click();
       await page.locator('nav a[href="/operator/orders"]:visible').click();
+    };
+    if (via === "menu") {
+      await clickOrdersMenu();
     } else if (via === "page-two") {
       await page.goBack();
+    } else if (via === "missing-detail-token") {
+      if (isMobile) await page.getByRole("button", { name: "Abrir menú", exact: true }).click();
+      const tables = page.locator('nav a[href="/operator/tables"]:visible');
+      await tables.evaluate(el => el.addEventListener("click", () => {
+        const state = { ...history.state };
+        delete state.mpScrollId;
+        history.replaceState(state, "");
+      }, { once: true }));
+      await tables.click();
+      await expect(page).toHaveURL(new URL("/operator/tables", application).href);
+      await page.goBack();
+      await expect(page).toHaveURL(detailUrl);
+      await expect(link).toBeVisible();
+      await link.click();
     } else if (via === "detail-query") {
       await page.evaluate(() => history.pushState(null, "", "?enviada=1"));
       await expect(page).toHaveURL(/enviada=1/);
@@ -257,10 +280,16 @@ for (const via of ["menu", "reload-back", "reload-link", "slow-list", "detail-qu
     } else if (via === "slow-list") {
       // Hold back the list height across the route commit, then reveal its rows.
       const style = await page.addStyleTag({ content: "#ordenes-lista > * { display: none !important }" });
+      const loading = await panel.evaluateHandle(el => {
+        const marker = document.createElement("div");
+        marker.dataset.scrollLoading = "";
+        return el.appendChild(marker);
+      });
       await page.goBack();
       await expect(page).toHaveURL(listUrl);
       await page.waitForTimeout(2200);
       await style.evaluate(el => el.parentNode?.removeChild(el));
+      await loading.evaluate(el => el.remove());
     } else {
       await page.reload();
       await expect(link).toBeVisible();
@@ -270,6 +299,19 @@ for (const via of ["menu", "reload-back", "reload-link", "slow-list", "detail-qu
     await expect(page.locator("#ordenes-lista:visible")).toBeVisible();
     await expect.poll(offset).toBe(before);
     await expect(page).toHaveURL(listUrl);
+    if (via === "detail-query") {
+      expect(documentLoads).toBe(0);
+      await page.goBack();
+      await expect(page).toHaveURL(detailUrl);
+      await expect(link).toBeVisible();
+    }
+    if (via === "menu") {
+      await clickOrdersMenu();
+      await expect(page).toHaveURL(new URL("/operator/orders", application).href);
+      await expect(row).toBeVisible();
+      await expect(page.getByRole("dialog", { name: "Abrir menú" })).toHaveCount(0);
+      await expect.poll(offset).toBe(0);
+    }
   });
 }
 

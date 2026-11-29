@@ -6,9 +6,8 @@ import type { NavEntry } from "./OperatorMobileMenu";
 
 /**
  * Ítem activo de la nav para la URL actual (ruta + `?tab=`, porque las
- * pestañas de contabilidad tienen ítem propio). `locationKey` cambia con
- * cualquiera de las dos — sirve para "cerrar el menú al navegar" también
- * cuando sólo cambió la pestaña.
+ * pestañas de contabilidad tienen ítem propio). El menú se cierra ante
+ * cualquier cambio de ruta o consulta, incluso al limpiar los filtros.
  *
  * `useSearchParams` no necesita Suspense acá: todo /operator es dinámico
  * (el layout lee cookies y sesión), nunca se prerenderiza.
@@ -18,9 +17,10 @@ export function useActiveNav(items: readonly NavEntry[]): {
   locationKey: string;
 } {
   const pathname = usePathname();
-  const tab = useSearchParams().get("tab");
+  const search = useSearchParams();
+  const tab = search.get("tab");
   return {
     activeHref: resolveActiveHref(items, { pathname, tab }),
-    locationKey: `${pathname ?? ""}?${tab ?? ""}`,
+    locationKey: `${pathname ?? ""}?${search}`,
   };
 }

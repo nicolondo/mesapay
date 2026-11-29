@@ -200,6 +200,7 @@ export default async function OperatorOrderDetail({
       <div className="mb-4">
         <Link
           href="/operator/orders"
+          prefetch={false}
           className="font-mono text-[10px] tracking-[0.14em] uppercase text-op-muted hover:text-op-text"
         >
           <span aria-hidden>{"← "}</span>

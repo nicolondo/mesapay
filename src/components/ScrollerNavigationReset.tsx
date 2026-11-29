@@ -8,6 +8,11 @@ function newScrollId() {
   return Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
 }
 
+/**
+ * New screens open at the top. Traversing history restores each entry's offset.
+ * The operator keeps a per-tab registry and keys this component by user and
+ * restaurant (key={storageKey}), so changing either mounts a fresh registry.
+ */
 export function ScrollerNavigationReset({ scrollerId, storageKey, listPath }: {
   scrollerId: string;
   storageKey?: string;
@@ -17,12 +22,14 @@ export function ScrollerNavigationReset({ scrollerId, storageKey, listPath }: {
   const search = useSearchParams().toString();
   const router = useRouter();
   const entries = useRef<Map<string, ScrollEntry> | null>(null);
+  const returningTo = useRef<ScrollEntry | null>(null);
   const current = useRef<ScrollEntry | null>(null);
   const popped = useRef<string | null>(null);
-  const clicked = useRef<{ href: string; top: number } | null>(null);
+  const clicked = useRef<{ href: string; top: number; outsidePanel: boolean } | null>(null);
 
   useLayoutEffect(() => {
     const onPop = () => {
+      returningTo.current = null;
       popped.current = location.href;
       clicked.current = null;
     };
@@ -48,18 +55,21 @@ export function ScrollerNavigationReset({ scrollerId, storageKey, listPath }: {
     if (previous && clicked.current?.href === location.href) previous.top = clicked.current.top;
     const origin = !restoring && previous && listPath && pathname.startsWith(listPath + "/")
       && previous.href.split("?")[0] === listPath;
+    const target = returningTo.current?.href === href ? returningTo.current : null;
+    const resetList = href === listPath && clicked.current?.href === location.href && clicked.current.outsidePanel;
     const entry: ScrollEntry = exact ?? {
       id: newScrollId(),
       href,
       hash: location.hash,
-      top: fallback?.top ?? (samePath ? panel.scrollTop : 0),
-      listId: origin ? previous.id : samePath ? previous?.listId : undefined,
+      top: target?.top ?? fallback?.top ?? (samePath && !resetList ? panel.scrollTop : 0),
+      listId: fallback?.listId ?? (origin ? previous.id : samePath ? previous?.listId : undefined),
       listImmediatelyBefore: !!origin && clicked.current?.href === location.href,
     };
     registry.delete(entry.id);
     registry.set(entry.id, entry);
     if (registry.size > 30) registry.delete(registry.keys().next().value!);
     current.current = entry;
+    if (target || !samePath) returningTo.current = null;
     clicked.current = null;
     popped.current = null;
 
@@ -75,11 +85,11 @@ export function ScrollerNavigationReset({ scrollerId, storageKey, listPath }: {
     const onScroll = () => {
       if (!pending && !popped.current && location.pathname + location.search === href) entry.top = panel.scrollTop;
     };
-    const stop = exact || restoring || (previous && !samePath)
+    const stop = exact || restoring || target || resetList || (previous && !samePath)
       ? restoreScrollTop(panel, entry.top, () => {
           pending = false;
           onScroll();
-        }, !!location.hash && (restoring || !!exact))
+        }, !!location.hash && (restoring || !!exact || !!target))
       : undefined;
     pending = !!stop;
 
@@ -93,8 +103,11 @@ export function ScrollerNavigationReset({ scrollerId, storageKey, listPath }: {
       onScroll();
       markEntry();
       persist();
-      if (link.href === location.href) return;
-      clicked.current = { href: link.href, top: entry.top };
+      if (link.href === location.href) {
+        if (href === listPath && !panel.contains(link)) panel.scrollTop = 0;
+        return;
+      }
+      clicked.current = { href: link.href, top: entry.top, outsidePanel: !panel.contains(link) };
       const list = entry.listId && registry.get(entry.listId);
       // Both the drawer and detail link can return to the originating list.
       // A query pushed inside the detail adds a history step in between.
@@ -102,14 +115,8 @@ export function ScrollerNavigationReset({ scrollerId, storageKey, listPath }: {
         event.preventDefault();
         if (entry.listImmediatelyBefore && location.pathname + location.search === href) router.back();
         else {
-          // The preceding entry may now be another detail. Replace this step
-          // with a fresh document carrying the original list's scroll position.
-          // Give the copy its own token for subsequent Back/Forward traversals.
-          const id = newScrollId();
-          registry.set(id, { ...list, id });
-          persist();
-          history.replaceState({ ...history.state, mpScrollId: id }, "", list.href + (list.hash ?? ""));
-          location.reload();
+          returningTo.current = list;
+          router.replace(list.href + (list.hash ?? ""), { scroll: false });
         }
       }
     };

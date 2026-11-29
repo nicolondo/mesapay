@@ -51,7 +51,7 @@ export function restoreScrollTop(panel: HTMLElement, top: number, settled?: () =
   const deadline = setTimeout(() => {
     expired = true;
     if (!panel.querySelector("[data-scroll-loading]")) finish();
-  }, 30_000);
+  }, 1500);
 
   // Chromium applies the fragment jump after React layout effects on Back.
   // Reapply once after that jump, even if the offset was initially reachable.

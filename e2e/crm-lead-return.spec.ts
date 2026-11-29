@@ -19,6 +19,8 @@ test.use({ actionTimeout: 15_000, navigationTimeout: 60_000 });
 
 const db = new PrismaClient();
 const owners = new Set<string>();
+/** Cuántos de los 60 leads del fixture son de origen "manual". */
+const MANUAL_LEADS = 40;
 
 async function fixture(page: Page) {
   const browserErrors: string[] = [];
@@ -34,10 +36,15 @@ async function fixture(page: Page) {
   } });
   owners.add(user.id);
   // 60 leads en la misma etapa: el listado móvil y la columna del kanban de
-  // escritorio quedan los dos más altos que la ventana.
+  // escritorio quedan los dos más altos que la ventana. Los 40 primeros son de
+  // origen "manual" y los 20 últimos "import" (#665), para poder filtrar y que
+  // el filtro siga dejando lista de sobra para hacer scroll.
   await db.crmLead.createMany({ data: Array.from({ length: 60 }, (_, i) => ({
     name: `Lead de prueba ${String(i + 1).padStart(2, "0")}`,
     countryCode: "CO", stage: "nuevo" as const,
+    ...(i < MANUAL_LEADS
+      ? { createdVia: "manual" as const, dataSource: "web_research" as const }
+      : { createdVia: "import" as const, dataSource: "other" as const }),
     assignedToUserId: user.id, createdByUserId: user.id,
     lastActivityAt: new Date(Date.UTC(2026, 10, 29, 12, 0) - i * 60_000),
   })) });
@@ -200,5 +207,43 @@ test("la ficha nunca muestra datos viejos al volver a entrar", async ({ page }) 
   await backByLink();
   await open();
   await expect(onScreen(page.getByText("15/1/2027"))).toBeVisible();
+  expect(browserErrors).toEqual([]);
+});
+
+test("el filtro de origen sobrevive a entrar a un lead y volver, con su posición", async ({ page }, info) => {
+  const { leads, browserErrors } = await fixture(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+  const importedCard = page.locator(`a[href="/comercial/crm/${leads[MANUAL_LEADS + 5].id}"]`).filter({ visible: true });
+
+  await expect(importedCard).toHaveCount(1);
+  await filter.selectOption("manual");
+  await expect(page).toHaveURL(/origin=manual/);
+  await expect(importedCard).toHaveCount(0); // ya sólo se ven los "manual"
+  const listUrl = page.url();
+
+  const card = leadLink(page, leads[25].id);
+  await card.evaluate(element => element.scrollIntoView({ block: "center" }));
+  const top = await offset(page);
+  expect(top).toBeGreaterThan(300);
+  await page.screenshot({ path: info.outputPath("origen-1-listado-filtrado.png") });
+
+  await card.click();
+  await expect(page).toHaveURL(`${new URL("/comercial/crm/", listUrl).href}${leads[25].id}`);
+  await expect(returnToList(page)).toBeVisible();
+
+  await recordFrames(page);
+  await returnToList(page).click();
+  await expect(page).toHaveURL(listUrl);
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("origen-2-vuelta.png") });
+
+  // Mismo filtro (en la URL y en el selector), misma lista y misma posición
+  // desde el primer fotograma.
+  await expect(filter).toHaveValue("manual");
+  await expect(importedCard).toHaveCount(0);
+  const painted = await frames(page);
+  expect(painted.length).toBeGreaterThan(0);
+  expect({ painted }).toEqual({ painted: painted.map(() => top) });
+  await expect.poll(() => offset(page)).toBe(top);
   expect(browserErrors).toEqual([]);
 });

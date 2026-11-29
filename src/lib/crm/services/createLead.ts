@@ -1,3 +1,4 @@
+import { dataSources } from "../leadOrigin";
 import { assignmentError } from "./leadFilter";
 import { NextResponse } from "next/server";
 import { unitNamesSchema } from "./leadFields";
@@ -22,6 +23,7 @@ export const createLeadSchema = z.object({
   zone: z.string().max(200).optional(),
   businessType: z.string().max(200).optional(),
   priority: z.enum(["a", "b", "c"]).optional(),
+  dataSource: z.enum(dataSources).optional(),
   source: z.string().max(100).optional(),
   planProposed: z.string().max(100).optional(),
   unitsCount: z.number().int().positive().optional(),
@@ -35,6 +37,7 @@ export async function createLead(
   tx: Prisma.TransactionClient,
   ctx: CrmContext,
   input: unknown,
+  createdVia: "manual" | "mcp",
   duplicates: "skip" | "only" | "prevent",
 ) {
   const parsed = createLeadSchema.safeParse(input);
@@ -133,6 +136,8 @@ export async function createLead(
       zone: body.zone ?? null,
       businessType: body.businessType ?? null,
       priority: body.priority ?? "b",
+      createdVia,
+      dataSource: body.dataSource ?? "other",
       source: body.source ?? null,
       planProposed: body.planProposed ?? null,
       unitsCount: resolvedUnitsCount,

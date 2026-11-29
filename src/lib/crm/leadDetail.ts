@@ -8,7 +8,7 @@
  * pedir los datos de nuevo. Si las dos formas se separan, la revalidación
  * pisaría la ficha con campos vacíos — por eso viven acá juntas.
  */
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { CrmLeadChannel, CrmLeadDataSource, Prisma, PrismaClient } from "@prisma/client";
 
 export type LeadDetailLead = {
   id: string;
@@ -20,6 +20,9 @@ export type LeadDetailLead = {
   zone: string | null;
   businessType: string | null;
   source: string | null;
+  // Procedencia (#665): de dónde salió el lead y por qué canal se dio de alta.
+  dataSource: CrmLeadDataSource;
+  createdVia: CrmLeadChannel;
   planProposed: string | null;
   unitsCount: number | null;
   unitNames: string[];
@@ -125,6 +128,8 @@ export async function loadLeadDetail(
       zone: lead.zone,
       businessType: lead.businessType,
       source: lead.source,
+      dataSource: lead.dataSource,
+      createdVia: lead.createdVia,
       planProposed: lead.planProposed,
       unitsCount: lead.unitsCount,
       unitNames: lead.unitNames,

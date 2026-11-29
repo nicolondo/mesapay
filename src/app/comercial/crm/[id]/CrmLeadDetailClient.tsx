@@ -1,5 +1,7 @@
 "use client";
 
+import { LeadOriginBadge, DataSourceSelect } from "../CrmLeadOrigin";
+import type { LeadProvenance } from "@/lib/crm/leadOrigin";
 import { MoneyInput } from "@/components/MoneyInput";
 
 import Link from "next/link";
@@ -26,7 +28,7 @@ function openNativePicker(e: React.MouseEvent<HTMLInputElement>) {
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
-export type LeadData = {
+export type LeadData = LeadProvenance & {
   id: string;
   name: string;
   countryCode: string;
@@ -520,6 +522,7 @@ function BizSheet({
   );
   // unitsCount is manually editable only when list is empty
   const [unitsCount, setUnitsCount] = useState(String(lead.unitsCount ?? ""));
+  const [dataSource, setDataSource] = useState(lead.dataSource);
   const [source, setSource] = useState(lead.source ?? "");
   const [notes, setNotes] = useState(lead.notes ?? "");
   const [saving, setSaving] = useState(false);
@@ -543,6 +546,7 @@ function BizSheet({
       businessType: businessType || null,
       planProposed: planProposed || null,
       source: source || null,
+      dataSource,
       notes: notes || null,
       unitNames: parsedUnitNames,
       // auto-count from list; if list empty, use manual value
@@ -588,6 +592,7 @@ function BizSheet({
                 className="w-full px-3 py-2.5 rounded-xl border border-op-border bg-op-bg text-sm focus:outline-none focus:ring-1 focus:ring-terracotta min-h-[44px]" />
             </div>
           ))}
+          <DataSourceSelect value={dataSource} onChange={setDataSource} />
           {/* Restaurantes del grupo */}
           <div>
             <FieldLabel>{t("fieldUnitNames")}</FieldLabel>
@@ -1800,6 +1805,8 @@ export function CrmLeadDetailClient({
             { label: t("fieldZone"), value: lead.zone },
             { label: t("fieldBusinessType"), value: lead.businessType },
             { label: t("fieldPlanProposed"), value: lead.planProposed },
+            { label: t("dataSource.label"), value: t(`dataSource.${lead.dataSource}`) },
+            { label: t("origin.creator"), value: lead.createdBy?.name ?? lead.createdBy?.email },
             { label: t("fieldSource"), value: lead.source },
             { label: t("fieldNotes"), value: lead.notes },
           ].map(({ label, value }) => value ? (
@@ -1969,6 +1976,7 @@ export function CrmLeadDetailClient({
                 className={"font-mono text-[10px] tracking-wide uppercase px-2 py-0.5 rounded transition-opacity " + stageColor(lead.stage) + (lead.restaurantId ? " cursor-default" : " cursor-pointer hover:opacity-80")}>
                 {lead.restaurantId ? t("convertBadge") : (stageLabels[lead.stage] ?? lead.stage)}
               </button>
+              <LeadOriginBadge lead={lead} />
               {lead.lostReason && <span className="text-xs text-rose-600">{"· " + lead.lostReason}</span>}
             </div>
           </div>

@@ -5,6 +5,10 @@ import createNextIntlPlugin from "next-intl/plugin";
 const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
 
 const nextConfig: NextConfig = {
+  // CI comprueba también las pruebas con tsc; Next omite sus diagnósticos en el build.
+  typescript: {
+    tsconfigPath: process.env.NODE_ENV === "production" ? "tsconfig.build.json" : "tsconfig.json",
+  },
   // ssh2/ssh2-sftp-client usan bindings nativos + requires dinámicos que el
   // bundler no puede empaquetar. Se dejan como require() de Node en el server.
   // exceljs: librería grande con requires dinámicos; se deja como require de Node en el server.

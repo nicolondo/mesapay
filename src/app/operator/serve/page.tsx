@@ -1,4 +1,5 @@
 import { getTranslations } from "next-intl/server";
+import { waiterCallLabel, waiterCallTablesWhere } from "@/lib/tables/waiterCallPlace";
 import { db } from "@/lib/db";
 import { getActiveRestaurantId } from "@/lib/activeRestaurant";
 import { formatItemSelections } from "@/lib/modifiers";
@@ -18,6 +19,7 @@ export const dynamic = "force-dynamic";
 
 export default async function ServePage() {
   const tr = await getTranslations("serve");
+  const tPlace = await getTranslations("orderPlace");
   const restaurantId = await getActiveRestaurantId();
   if (!restaurantId) return <div className="p-6">{tr("noRestaurant")}</div>;
 
@@ -132,12 +134,11 @@ export default async function ServePage() {
     db.table.findMany({
       where: {
         restaurantId,
-        // Sólo mesas FÍSICAS: una llamada al mesero nace de escanear el
-        // QR de una mesa, así que una fila oculta (recogida, caja,
-        // factura manual) no puede tener una. Se filtra en la CONSULTA
-        // para que, si alguna la tuviera, no viaje al cliente ni acabe
-        // rotulada «Mesa -1000».
-        number: { gte: 0 },
+        // Se conservan las llamadas de recogida y de factura manual —el
+        // endpoint del QR las acepta y el Salón ya las mostraba—; sólo
+        // queda fuera el tiquete de caja, donde no hay nadie a quien
+        // llamar (src/lib/tables/waiterCallPlace.ts).
+        ...waiterCallTablesWhere,
         waiterCalledAt: { not: null },
         OR: [
           { waiterAckedAt: null },
@@ -150,6 +151,7 @@ export default async function ServePage() {
         id: true,
         number: true,
         label: true,
+        kind: true,
         waiterCalledAt: true,
         waiterAckedAt: true,
       },
@@ -281,7 +283,7 @@ export default async function ServePage() {
             // ack handler sepa que tiene que pegarle al endpoint
             // de tables, no al de orders.
             id: `table:${t.id}`,
-            shortCode: t.label ?? tr("tableLabel", { number: t.number }),
+            shortCode: waiterCallLabel(t, tr, tPlace),
             tableNumber: t.number,
             calledAt: (t.waiterCalledAt as Date).toISOString(),
             scope: "table" as const,

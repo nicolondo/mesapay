@@ -3210,6 +3210,8 @@
     "table": "Mesa {number}",
     "tableWithLabel": "Mesa {number} · {label}",
     "pickup": "Recogida · {name}",
+    "manualPlace": "Factura manual",
+    "pickupPlace": "Recogida",
     "counter": "Caja · {name}",
     "manual": "Factura manual · {name}",
     "takeaway": "Para llevar"

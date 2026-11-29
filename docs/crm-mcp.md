@@ -6,9 +6,15 @@ El parámetro OAuth `resource` es opcional al autorizar, canjear el código y re
 
 El cliente público usa registro dinámico y PKCE S256. El código de autorización dura 5 minutos y cada token de acceso dura una hora. El cliente renueva el acceso con su refresh token. Cada renovación entrega un refresh nuevo y conserva el vencimiento original del access token anterior.
 
-El permiso del conector no caduca por tiempo ni por inactividad. Cada llamada comprueba el rol actual y que la cuenta esté habilitada. En **Configuración → Conectores del CRM**, el administrador puede ver el último uso y revocar los permisos de ese usuario y cliente. La revocación invalida inmediatamente todos los tokens del permiso.
+El permiso del conector no caduca por tiempo ni por inactividad. Cambiar o restablecer la contraseña, perder el rol o desactivar la cuenta revoca sus permisos. Al recuperar el acceso, basta volver a conectar el asistente. Cada llamada comprueba el rol actual y que la cuenta esté habilitada. En **Configuración → Conectores del CRM**, el administrador puede ver el último uso y revocar los permisos de ese usuario y cliente. La revocación invalida inmediatamente todos los tokens del permiso.
 
 Durante los 90 días posteriores a la rotación, reutilizar el refresh anterior revoca todo el permiso. Pasado ese plazo, se rechaza como desconocido y el permiso sigue activo. El mantenimiento elimina los hashes rotados y los permisos revocados de más de 90 días, los códigos vencidos y los clientes huérfanos de más de 30 días. Conserva el refresh vigente aunque el cliente lleve meses sin conectarse.
+
+Al autorizar de nuevo a un cliente, se revoca el permiso anterior del mismo usuario para ese cliente. El panel muestra una fila por pareja con su estado y el último uso. Los permisos que nunca canjearon su código se eliminan tras 24 horas de margen. Un cambio de versión de sesión revoca los permisos dentro de la misma transacción de PostgreSQL y deja un evento de auditoría.
+
+**English.** Authorization does not expire. Changing your password, losing your CRM role or disabling your account disconnects the connector. Once you have access again, reconnect it.
+
+**Português.** A autorização não expira. Alterar a senha, perder o perfil do CRM ou desativar a conta desconecta o conector. Quando recuperar o acesso, basta conectá-lo novamente.
 
 ## Despliegue blue/green
 
@@ -17,3 +23,5 @@ La vigencia se guarda en `CrmMcpGrant.authorizationExpiresAt`. Al migrar, Postgr
 La columna física anterior, `CrmMcpGrant.expiresAt`, permanece obligatoria para el cliente Prisma del color viejo. La migración le da a las filas existentes al menos 30 días de vigencia de compatibilidad. Las nuevas filas reciben también esa fecha por defecto. Durante el cambio y el drenaje, el color viejo puede leerlas, canjear credenciales y registrar el último uso. Ambos colores consultan la misma revocación. El color nuevo ignora la fecha antigua, también para la limpieza.
 
 Una vuelta prolongada a la versión anterior restablece su política de 30 días y su cron de borrado por fecha. Antes de un rollback fuera de la ventana de compatibilidad, hay que volver a dar margen a la columna antigua si se quieren conservar esos permisos en aquella versión.
+
+La columna antigua y su índice se eliminarán en una migración posterior cuando ningún color ejecute la versión de #662. Su fecha solo sirve al color anterior.

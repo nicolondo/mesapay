@@ -18,7 +18,7 @@ const { tables, transactionStarted } = vi.hoisted(() => ({
     rateLimitBucket: { upsert: vi.fn(async () => ({ hits: 1 })) },
     crmMcpToken: { updateMany: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
     crmMcpCode: { findFirst: vi.fn(), updateMany: vi.fn() },
-    crmMcpGrant: { updateMany: vi.fn(), update: vi.fn() },
+    crmMcpGrant: { updateMany: vi.fn(async () => ({ count: 1 })) },
     crmMcpClient: { create: vi.fn(), findUnique: vi.fn() },
     user: { findUnique: vi.fn() },
     platformConfig: { findUnique: vi.fn() },
@@ -80,7 +80,15 @@ it("requires state, S256 and an exact registered redirect", async () => {
 it("PKCE rejects a different verifier", async () => {
   tables.crmMcpCode.findFirst.mockImplementation(async ({ where }) =>
     where.challenge === request.code_challenge
-      ? { grantId: "grant", grant: { id: "grant", userId: "admin" } }
+      ? {
+          grantId: "grant",
+          grant: {
+            id: "grant",
+            userId: "admin",
+            sessionVersion: 1,
+            user: { sessionVersion: 1 },
+          },
+        }
       : null,
   );
   expect(
@@ -93,7 +101,12 @@ it("PKCE rejects a different verifier", async () => {
 it("rejects reuse after the atomic code claim and revokes the grant", async () => {
   tables.crmMcpCode.findFirst.mockResolvedValue({
     grantId: "grant",
-    grant: { id: "grant", userId: "admin" },
+    grant: {
+      id: "grant",
+      userId: "admin",
+      sessionVersion: 1,
+      user: { sessionVersion: 1 },
+    },
   });
   tables.user.findUnique.mockResolvedValue({
     id: "admin",
@@ -190,7 +203,12 @@ it("revokes the grant on refresh reuse", async () => {
   };
   tables.crmMcpToken.findFirst.mockResolvedValue({
     grantId: "grant",
-    grant: { id: "grant", userId: "admin" },
+    grant: {
+      id: "grant",
+      userId: "admin",
+      sessionVersion: 1,
+      user: { sessionVersion: 1 },
+    },
   });
   tables.user.findUnique.mockResolvedValue({
     id: "admin",
@@ -213,7 +231,8 @@ it("rotates only the refresh credential and authenticates access independently u
     id: "grant",
     userId: "admin",
     locale: "es",
-    user: { email: "admin@example.invalid" },
+    sessionVersion: 1,
+    user: { email: "admin@example.invalid", sessionVersion: 1 },
   };
   const oldAccess = secret(),
     oldRefresh = secret();
@@ -246,7 +265,13 @@ it("rotates only the refresh credential and authenticates access independently u
         where: {
           accessHash: digest(access),
           accessExpiresAt: { gt: expect.any(Date) },
-          grant: { revokedAt: null, OR: [{ authorizationExpiresAt: null }, { authorizationExpiresAt: { gt: expect.any(Date) } }] },
+          grant: {
+            revokedAt: null,
+            OR: [
+              { authorizationExpiresAt: null },
+              { authorizationExpiresAt: { gt: expect.any(Date) } },
+            ],
+          },
         },
       }),
     );
@@ -317,4 +342,25 @@ it("performs a single lookup without opening a transaction for an unknown creden
   expect(await exchange(new URLSearchParams(tokenParams))).toBeNull();
   expect(tables.crmMcpCode.findFirst).toHaveBeenCalledTimes(1);
   expect(transactionStarted).not.toHaveBeenCalled();
+});
+
+it("rejects access and refresh with a stale session snapshot even when the grant looks live", async () => {
+  const grant = {
+    id: "grant",
+    userId: "admin",
+    sessionVersion: 1,
+    user: { sessionVersion: 2, email: "admin@example.invalid" },
+  };
+  tables.crmMcpToken.findFirst.mockResolvedValue({ grant });
+  expect(await authenticate(secret())).toBeNull();
+  expect(
+    await exchange(
+      new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: "client",
+        refresh_token: secret(),
+      }),
+    ),
+  ).toBeNull();
+  expect(tables.crmMcpToken.create).not.toHaveBeenCalled();
 });

@@ -1,6 +1,7 @@
 export function activeGrantWhere(now: Date) {
   return {
     revokedAt: null,
+    // All current writers issue NULL. The dated branch is reserved for finite grants.
     OR: [
       { authorizationExpiresAt: null },
       { authorizationExpiresAt: { gt: now } },

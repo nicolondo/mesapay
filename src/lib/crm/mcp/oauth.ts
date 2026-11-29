@@ -43,29 +43,37 @@ export async function authorizationRequest(params: unknown) {
 
 export async function issueCode(
   userId: string,
+  sessionVersion: number,
   params: unknown,
   locale: Locale,
 ) {
   const request = await authorizationRequest(params);
-  if (!request || !(await connectorContext(userId))) return null;
+  if (!request) return null;
   const code = secret();
-  await db.crmMcpGrant.create({
-    data: {
-      userId,
-      locale,
-      clientId: request.client.id,
-      authorizationExpiresAt: null,
-      code: {
-        create: {
-          hash: digest(code),
-          redirectUri: request.params.redirect_uri,
-          challenge: request.params.code_challenge,
-          expiresAt: new Date(Date.now() + 300_000),
+  return db.$transaction(async (tx) => {
+    // Bind consent to the rendered session even if a password changes between
+    // auth() and this transaction. The insert trigger takes the same row lock.
+    const users = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "User"
+      WHERE id = ${userId} AND "sessionVersion" = ${sessionVersion} FOR NO KEY UPDATE`;
+    if (!users.length || !(await connectorContext(userId, tx))) return null;
+    await tx.crmMcpGrant.create({
+      data: {
+        userId,
+        locale,
+        clientId: request.client.id,
+        authorizationExpiresAt: null,
+        code: {
+          create: {
+            hash: digest(code),
+            redirectUri: request.params.redirect_uri,
+            challenge: request.params.code_challenge,
+            expiresAt: new Date(Date.now() + 300_000),
+          },
         },
       },
-    },
+    });
+    return code;
   });
-  return code;
 }
 
 export async function exchange(p: URLSearchParams) {
@@ -101,23 +109,43 @@ export async function exchange(p: URLSearchParams) {
     grant: grantWhere,
     OR: [{ rotatedAt: null }, { rotatedAt: { gte: retentionCutoff(now) } }],
   };
-  const select = { grant: { select: { id: true, userId: true } } } as const;
+  const select = {
+    grant: {
+      select: {
+        id: true,
+        userId: true,
+        sessionVersion: true,
+        user: { select: { sessionVersion: true } },
+      },
+    },
+  } as const;
   // Unknown credentials only perform an indexed lookup. Reserve a transaction
   // connection only when there is an existing credential available to claim.
   const row = codeFlow
     ? await db.crmMcpCode.findFirst({ where: codeWhere, select })
     : await db.crmMcpToken.findFirst({ where: refreshWhere, select });
-  if (!row) return null;
+  if (!row) {
+    if (!codeFlow)
+      console.info("[crm-mcp] refresh_rejected", {
+        reason: "unknown_or_inactive",
+      });
+    return null;
+  }
+  if (row.grant.sessionVersion !== row.grant.user.sessionVersion) return null;
   const grantId = row.grant.id;
   return db.$transaction(async (tx) => {
     if (!(await connectorContext(row.grant.userId, tx))) return null;
+    const currentGrant = {
+      ...grantWhere,
+      user: { sessionVersion: row.grant.sessionVersion },
+    };
     const claimed = codeFlow
       ? await tx.crmMcpCode.updateMany({
-          where: { ...codeWhere, usedAt: null },
+          where: { ...codeWhere, grant: currentGrant, usedAt: null },
           data: { usedAt: now },
         })
       : await tx.crmMcpToken.updateMany({
-          where: { ...refreshWhere, rotatedAt: null },
+          where: { ...refreshWhere, grant: currentGrant, rotatedAt: null },
           data: { rotatedAt: now },
         });
     if (!claimed.count) {
@@ -162,20 +190,27 @@ export async function authenticate(value: string) {
           userId: true,
           locale: true,
           clientId: true,
-          user: { select: { email: true } },
+          sessionVersion: true,
+          user: { select: { email: true, sessionVersion: true } },
         },
       },
     },
   });
-  if (!token) return null;
+  if (!token || token.grant.sessionVersion !== token.grant.user.sessionVersion)
+    return null;
   const ctx = await connectorContext(token.grant.userId);
   if (!ctx) return null;
   if (!(await rateLimit("crm-mcp:" + token.grant.id, 120, 60)))
     return "limited";
-  await db.crmMcpGrant.update({
-    where: { id: token.grant.id },
+  const used = await db.crmMcpGrant.updateMany({
+    where: {
+      id: token.grant.id,
+      revokedAt: null,
+      user: { sessionVersion: token.grant.sessionVersion },
+    },
     data: { lastUsedAt: now },
   });
+  if (!used.count) return null;
   return {
     ctx,
     grantId: token.grant.id,

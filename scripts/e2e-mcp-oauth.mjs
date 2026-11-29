@@ -375,11 +375,13 @@ try {
     await authorizeSeller(true),
     await authorizeSeller(false),
   ];
+  await listTools(salesGrants[0].access_token, 401);
+  assert.equal((await rotate(salesGrants[0].refresh_token)).status, 400);
   const salesClient = new Client({ name: "sales-validation", version: "1" });
   await salesClient.connect(
     new StreamableHTTPClientTransport(url, {
       requestInit: {
-        headers: { Authorization: "Bearer " + salesGrants[0].access_token },
+        headers: { Authorization: "Bearer " + salesGrants[1].access_token },
       },
     }),
   );
@@ -390,7 +392,7 @@ try {
     .locator("form")
     .filter({ hasText: sellerEmail })
     .locator('button[name="grant"]');
-  assert.equal(await sellerButtons.count(), 2);
+  assert.equal(await sellerButtons.count(), 1);
   await sellerButtons.first().click();
   await sellerButtons.first().waitFor({ state: "detached" });
   for (const grant of salesGrants) {
@@ -413,6 +415,22 @@ try {
       400,
     );
   }
+  const beforePassword = await authorizeSeller(false);
+  const reset = await page.request.post(
+    base + "/api/admin/users/" + sellerId + "/password",
+    {
+      data: { password: random() },
+    },
+  );
+  assert.equal(reset.status(), 200);
+  await listTools(beforePassword.access_token, 401);
+  assert.equal((await rotate(beforePassword.refresh_token)).status, 400);
+  await page.reload();
+  const sellerRows = page.locator("form").filter({ hasText: sellerEmail });
+  assert.equal(await sellerRows.count(), 1);
+  await sellerRows.getByText(/Revocado el/).waitFor();
+  assert.equal(await sellerButtons.count(), 0);
+  await capture(sellerRows, "conector-revocado");
   await toggleFlag(false);
   assert.equal(
     await db.auditEvent.count({
@@ -442,17 +460,25 @@ try {
     where: { id: userId },
     data: { role: "platform_admin" },
   });
-  await form(auth.revocation_endpoint, {
-    client_id: clientId,
-    token: restricted.refresh_token,
-  });
+  // Restoring the role cannot resurrect the revoked authorization.
+  await listTools(restricted.access_token, 401);
 
   console.log("OAuth, PKCE, refresh, CRM writes, audit and revocation passed.");
 } finally {
   await browser.close();
   if (userId) {
     await db.crmLead.deleteMany({ where: { createdByUserId: userId } });
-    await db.auditEvent.deleteMany({ where: { actorUserId: userId } });
+    await db.auditEvent.deleteMany({
+      where: {
+        OR: [
+          { actorUserId: userId },
+          {
+            kind: "crm.mcp.session_revoked",
+            targetId: { in: [userId, sellerId] },
+          },
+        ],
+      },
+    });
     await db.user.delete({ where: { id: userId } });
   }
   if (sellerId) await db.user.delete({ where: { id: sellerId } });

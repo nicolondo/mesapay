@@ -22,7 +22,11 @@ export async function CrmConnectors() {
       select: { crmMcpSalesEnabled: true },
     }),
     db.crmMcpGrant.findMany({
-      where: activeGrantWhere(new Date()),
+      where: {
+        tokens: { some: {} },
+        OR: [activeGrantWhere(new Date()), { revokedAt: { not: null } }],
+      },
+      distinct: ["userId", "clientId"],
       select: {
         id: true,
         user: { select: { email: true } },
@@ -30,8 +34,13 @@ export async function CrmConnectors() {
         authorizationExpiresAt: true,
         createdAt: true,
         lastUsedAt: true,
+        revokedAt: true,
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [
+        { revokedAt: { sort: "desc", nulls: "first" } },
+        { createdAt: "desc" },
+        { id: "desc" },
+      ],
     }),
   ]);
   const enabled = config?.crmMcpSalesEnabled ?? false;
@@ -131,11 +140,15 @@ export async function CrmConnectors() {
         <form action={revoke} key={grant.id} className="border-t py-3">
           <strong>{grant.client.name}</strong>
           <p>
-            {grant.authorizationExpiresAt
-              ? t("expiresOn", {
-                  date: formatDate(grant.authorizationExpiresAt, { locale }),
+            {grant.revokedAt
+              ? t("revokedOn", {
+                  date: formatDate(grant.revokedAt, { locale }),
                 })
-              : t("noExpiry")}
+              : grant.authorizationExpiresAt
+                ? t("expiresOn", {
+                    date: formatDate(grant.authorizationExpiresAt, { locale }),
+                  })
+                : t("noExpiry")}
           </p>
           <p>{t("owner", { email: grant.user.email })}</p>
           <p>
@@ -148,9 +161,11 @@ export async function CrmConnectors() {
                 : t("never"),
             })}
           </p>
-          <button className="underline" name="grant" value={grant.id}>
-            {t("revokeAll")}
-          </button>
+          {!grant.revokedAt && (
+            <button className="underline" name="grant" value={grant.id}>
+              {t("revokeAll")}
+            </button>
+          )}
         </form>
       ))}
     </section>

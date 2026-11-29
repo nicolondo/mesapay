@@ -14,5 +14,13 @@
 -- `pos` porque todas las consultas del salón filtran por `kind = 'standard'`
 -- (src/lib/tables/salonTables.ts) o por `number >= 0`.
 
+-- ORDEN DE DESPLIEGUE Y ROLLBACK: agregar el valor es seguro, pero CREAR
+-- filas con él no lo es hasta que esta versión esté activa en los dos
+-- colores — el Prisma anterior revienta al LEER una fila `pos`, no sólo al
+-- escribirla. La política completa, con la mitigación ya aplicada y qué
+-- hacer para volver atrás, vive en `src/lib/pos/posTableKind.ts`: ese
+-- archivo se puede actualizar, este no (Prisma guarda su checksum y un
+-- `migrate deploy` falla si cambia después de aplicada).
+
 -- AlterEnum
 ALTER TYPE "TableKind" ADD VALUE 'pos';

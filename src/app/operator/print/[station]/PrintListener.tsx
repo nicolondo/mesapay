@@ -418,6 +418,11 @@ function buildTicketHtml(ticket: Ticket, t: Tr, tk: Tr): string {
     font-weight: 700;
     text-align: center;
     margin-bottom: 4px;
+    /* Un nombre largo sin espacios («Aaaaaa…») no cabe en 58 mm y, sin
+       esto, se sale del papel en vez de partirse. El tope de 40 ya lo
+       acota (src/lib/orders/customerName.ts); esto es el cinturón. */
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
   .meta {
     text-align: center;

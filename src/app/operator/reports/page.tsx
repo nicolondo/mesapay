@@ -219,8 +219,9 @@ export default async function ReportsPage({
   // (src/lib/orders/openOrderPlace.ts), para que el rótulo no cambie solo.
   const openOrderPlaceText = (place: ReturnType<typeof openOrderPlace>) => {
     const { key, values } = openOrderPlaceLabel(place);
-    return t(key as Parameters<typeof t>[0], values);
+    return tPlace(key as Parameters<typeof tPlace>[0], values);
   };
+  const tPlace = await getTranslations("orderPlace");
   const shiftPanelInitial = currentShift
     ? {
         open: true as const,

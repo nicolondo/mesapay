@@ -2666,6 +2666,7 @@
   },
   "opSettings": {
     "tip_shared": "Shared",
+    "badgePosSoon": "Coming soon",
     "tip_by_waiter": "Per server",
     "shift_global": "Single venue shift",
     "shift_by_waiter": "Shift per server",
@@ -3205,8 +3206,17 @@
     "autoFireNoPrintKitchen": "Auto-fire is on while kitchen printing is off: orders move to “Preparing” on their own, but no ticket comes out.",
     "autoFireNoPrintBar": "Auto-fire is on while bar printing is off: orders move to “Preparing” on their own, but no ticket comes out."
   },
+  "orderPlace": {
+    "table": "Table {number}",
+    "tableWithLabel": "Table {number} · {label}",
+    "pickup": "Pickup · {name}",
+    "counter": "Register · {name}",
+    "manual": "Manual invoice · {name}",
+    "takeaway": "Takeaway"
+  },
   "opPosCfg": {
     "noRestaurant": "No active restaurant.",
+    "soonNotice": "The register screen arrives in the next release. Whatever you set here will be ready when it shows up; for now, turning it on changes nothing in your business.",
     "restaurantNotFound": "We couldn't find the restaurant.",
     "backToSettings": "← Settings",
     "title": "Register",
@@ -4454,12 +4464,6 @@
     "soldOutReview": "Review",
     "soldOutDismiss": "Dismiss",
     "openBillInvoiced": "Invoiced ({number}), payment pending: charge it or void the invoice with a credit note",
-    "openBillTable": "Table {number}",
-    "openBillTableWithLabel": "Table {number} · {label}",
-    "openBillPickup": "Pickup · {name}",
-    "openBillCounter": "Register · {name}",
-    "openBillManual": "Manual invoice · {name}",
-    "openBillTakeaway": "Takeaway",
     "methodKushkiBreB": "Bre-B"
   },
   "opShifts": {
@@ -10426,6 +10430,7 @@
       "salon": "Dining room",
       "counter": "Counter",
       "llevar": "Takeout",
+      "caja": "Register",
       "manual": "Manual invoice"
     },
     "dim": {

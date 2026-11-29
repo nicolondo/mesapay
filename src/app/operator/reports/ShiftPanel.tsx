@@ -290,6 +290,7 @@ function OpenPanel({
   onDismissSoldOut: () => void;
 }) {
   const t = useTranslations("opReports");
+  const tPlace = useTranslations("orderPlace");
   const tTips = useTranslations("tipReturns");
   const since = useMemo(
     () => relativeTime(state.shift.openedAt, t),
@@ -306,7 +307,7 @@ function OpenPanel({
     const { key, values } = openOrderPlaceLabel(o.place);
     // `t` tipa las claves del catálogo; acá llegan ya validadas por
     // `openOrderPlaceLabel`, que las devuelve de una lista cerrada.
-    return t(key as Parameters<typeof t>[0], values);
+    return tPlace(key as Parameters<typeof tPlace>[0], values);
   };
   return (
     <div className="bg-op-surface border border-op-border rounded-2xl p-5 mb-4">

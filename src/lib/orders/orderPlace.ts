@@ -17,6 +17,7 @@
 // entrega, los dos caminos de impresión de la comanda, la precuenta, el
 // cierre de turno y el CSV del cierre del día — servidor y cliente.
 import { displayOrderCode } from "@/lib/orderCode";
+import { normalizeCustomerName } from "./customerName";
 
 /** Lo mínimo que hay que saber de la cuenta para ubicarla y nombrarla. */
 export type OrderPlaceInput = {
@@ -53,21 +54,30 @@ export type OrderPlace =
   /** Factura manual: un documento, no un pedido de nadie. */
   | { kind: "manual"; call: OrderCallName };
 
-function clean(value: string | null | undefined): string | null {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : null;
-}
+/**
+ * Lo que se muestra cuando no hay NI nombre NI código: una cuenta con el
+ * `shortCode` corrupto o vacío. No debería pasar, pero la promesa de que
+ * `name` nunca va vacío es la que sostiene los titulares de las tarjetas
+ * y la línea gigante de la comanda: un hueco en blanco ahí es peor que
+ * una rayita.
+ */
+export const UNNAMED_ORDER_FALLBACK = "—";
 
 /**
  * El nombre con el que se llama al cliente, con su respaldo.
  *
  * Orden: el nombre que capturó la caja, el de la recogida, y si no hay
- * ninguno, el código corto de la cuenta. Nunca devuelve cadena vacía.
+ * ninguno, el código corto de la cuenta. NUNCA devuelve cadena vacía.
+ * Los dos nombres pasan por el contrato de `customerName.ts` (espacios
+ * colapsados, tope de largo), también al LEER: una fila escrita antes del
+ * tope no puede romper una tarjeta.
  */
 export function orderCallName(input: OrderPlaceInput): OrderCallName {
-  const name = clean(input.customerName) ?? clean(input.pickupName);
+  const name =
+    normalizeCustomerName(input.customerName) ?? normalizeCustomerName(input.pickupName);
   if (name) return { name, named: true };
-  return { name: displayOrderCode(input.shortCode), named: false };
+  const code = displayOrderCode(input.shortCode).trim();
+  return { name: code || UNNAMED_ORDER_FALLBACK, named: false };
 }
 
 /**
@@ -97,4 +107,33 @@ export function orderPlace(input: OrderPlaceInput): OrderPlace {
  */
 export function groupsPerOrder(place: OrderPlace): boolean {
   return place.kind !== "table";
+}
+
+/**
+ * Claves del namespace `orderPlace` para rotular un lugar, con sus
+ * valores. UNA sola lista para TODAS las superficies que nombran una
+ * cuenta —cocina, barra, entrega, Órdenes, Pagos, Clientes, el Resumen,
+ * el cierre de turno, Contabilidad— para que digan lo mismo y para que
+ * ninguna vuelva a interpolar un número de mesa a mano.
+ *
+ * `table` es el único caso que a veces quiere otro texto (el tablero de
+ * cocina le suma la ronda, el datáfono no): esas pantallas siguen con su
+ * clave propia y usan ésta sólo para los lugares ocultos.
+ */
+export function orderPlaceLabel(
+  place: OrderPlace,
+  opts: { label?: string | null } = {},
+): { key: string; values?: Record<string, string | number> } {
+  switch (place.kind) {
+    case "table":
+      return opts.label
+        ? { key: "tableWithLabel", values: { number: place.number, label: opts.label } }
+        : { key: "table", values: { number: place.number } };
+    case "pickup":
+      return { key: "pickup", values: { name: place.call.name } };
+    case "counter":
+      return { key: "counter", values: { name: place.call.name } };
+    case "manual":
+      return { key: "manual", values: { name: place.call.name } };
+  }
 }

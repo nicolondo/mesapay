@@ -16,6 +16,7 @@ import { useTranslations } from "next-intl";
  * sub-interruptores quedan ocultos (no deshabilitados): menos ruido.
  */
 export function CajaConfigClient({
+  screenShipped,
   initialEnabled,
   initialTipSuggested,
   initialPrintTicket,
@@ -23,6 +24,8 @@ export function CajaConfigClient({
   printTicketDefault,
   counterMode,
 }: {
+  /** false ⇒ la pantalla de caja todavía no existe; se avisa arriba. */
+  screenShipped: boolean;
   initialEnabled: boolean;
   initialTipSuggested: boolean;
   initialPrintTicket: boolean | null;
@@ -40,18 +43,25 @@ export function CajaConfigClient({
   async function save() {
     setBusy(true);
     setMsg(null);
-    const res = await fetch("/api/operator/settings/pos", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ enabled, tipSuggested, printTicket }),
-    });
-    setBusy(false);
-    if (!res.ok) {
+    try {
+      const res = await fetch("/api/operator/settings/pos", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled, tipSuggested, printTicket }),
+      });
+      if (!res.ok) {
+        setMsg({ kind: "error", text: t("saveError") });
+        return;
+      }
+      setMsg({ kind: "ok", text: t("savedOk") });
+      router.refresh();
+    } catch {
+      // Sin red el `fetch` RECHAZA: sin este catch el botón se quedaba
+      // deshabilitado para siempre y había que recargar la página.
       setMsg({ kind: "error", text: t("saveError") });
-      return;
+    } finally {
+      setBusy(false);
     }
-    setMsg({ kind: "ok", text: t("savedOk") });
-    router.refresh();
   }
 
   const printOptions: { value: "auto" | "on" | "off"; label: string }[] = [
@@ -87,6 +97,14 @@ export function CajaConfigClient({
 
   return (
     <div className="space-y-4">
+      {!screenShipped && (
+        <div
+          role="note"
+          className="rounded-xl border border-[#C98A2E]/40 bg-[#C98A2E]/10 px-5 py-4 text-[13px] text-[#7F5A1F] leading-relaxed"
+        >
+          {t("soonNotice")}
+        </div>
+      )}
       <div className="mp-panel">
         <SettingRow
           title={t("enableTitle")}

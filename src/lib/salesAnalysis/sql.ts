@@ -280,7 +280,8 @@ export function salesCtes(scope: SalesScope, universe: Universe = { kind: "range
     ${account.hour} AS "hour",
     ${account.dow} AS "dow",
     CASE WHEN o0."orderType"::text = 'pickup' THEN 'llevar'
-      WHEN o0."tableKind" = 'manual' THEN 'manual' ELSE 'salon' END AS "channel",
+      WHEN o0."tableKind" = 'manual' THEN 'manual'
+      WHEN o0."tableKind" = 'pos' THEN 'caja' ELSE 'salon' END AS "channel",
     COALESCE(o0."commissionWaiterId", pw."userId") AS "waiterId"
   FROM o0
   CROSS JOIN LATERAL (SELECT ${pedido ? Prisma.sql`o0."openedAt"` : Prisma.sql`o0."paidAt"`} AS "anchorAt") an

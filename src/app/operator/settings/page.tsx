@@ -1,4 +1,5 @@
 import { SettingsDirectory, type SettingsItem } from "./SettingsDirectory";
+import { POS_SCREEN_SHIPPED } from "@/lib/pos/posSettings";
 import { usableTerminalDevices } from "@/lib/payments/terminalAvailability";
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Locale } from "@/i18n/config";
@@ -384,8 +385,15 @@ export default async function SettingsPage() {
       href: "/operator/settings/caja",
       title: t("cardPosTitle"),
       subtitle: t("cardPosSubtitle"),
-      badge: tenant.posEnabled ? t("badgePosActive") : t("badgePosDisabled"),
-      tint: tenant.posEnabled ? "bg-ok/15 text-ok" : "bg-paper text-op-muted",
+      badge: !POS_SCREEN_SHIPPED
+        ? t("badgePosSoon")
+        : tenant.posEnabled
+          ? t("badgePosActive")
+          : t("badgePosDisabled"),
+      tint:
+        POS_SCREEN_SHIPPED && tenant.posEnabled
+          ? "bg-ok/15 text-ok"
+          : "bg-paper text-op-muted",
     },
     {
       href: "/operator/settings/reservas",

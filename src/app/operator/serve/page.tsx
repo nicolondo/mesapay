@@ -242,6 +242,10 @@ export default async function ServePage() {
           id: p.order.id,
           shortCode: p.order.shortCode,
           tableNumber: p.order.table.number,
+          tableKind: p.order.table.kind,
+          orderType: p.order.orderType,
+          pickupName: p.order.pickupName,
+          customerName: p.order.customerName,
         },
       }))}
       waiterCalls={[
@@ -312,6 +316,10 @@ export default async function ServePage() {
           id: p.order.id,
           shortCode: p.order.shortCode,
           tableNumber: p.order.table.number,
+          tableKind: p.order.table.kind,
+          orderType: p.order.orderType,
+          pickupName: p.order.pickupName,
+          customerName: p.order.customerName,
         },
       }))}
       breBPending={breBPending.map((p) => ({
@@ -330,6 +338,10 @@ export default async function ServePage() {
           id: p.order.id,
           shortCode: p.order.shortCode,
           tableNumber: p.order.table.number,
+          tableKind: p.order.table.kind,
+          orderType: p.order.orderType,
+          pickupName: p.order.pickupName,
+          customerName: p.order.customerName,
         },
       }))}
       devices={devices}

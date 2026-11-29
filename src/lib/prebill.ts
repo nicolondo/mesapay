@@ -28,7 +28,7 @@
  */
 
 import { computeDiscountCents } from "./dinerDiscount";
-import { orderPlace } from "./orders/orderPlace";
+import { orderCallName, orderPlace } from "./orders/orderPlace";
 import { formatItemSelections } from "./modifiers";
 import { groupInvoiceLines, invoiceLineKey } from "./invoiceLines";
 import { asSalesTaxKind } from "./checkoutTax";
@@ -186,6 +186,11 @@ export function isLiveItem(item: PrebillOrderItem): boolean {
 }
 
 function destinationOf(order: PrebillOrder): PrebillDestination {
+  // Una cuenta de RECOGIDA es de recogida aunque no se haya cargado su
+  // fila: así se resolvía antes y así conserva el nombre de quien recoge.
+  if (order.orderType === "pickup") {
+    return { kind: "pickup", name: namedOrNull(orderCallName(callInput(order))) };
+  }
   const table = order.table;
   if (!table) return { kind: "manual", label: null };
   // Una sola regla para todas las pantallas y papeles: número de mesa
@@ -208,6 +213,18 @@ function destinationOf(order: PrebillOrder): PrebillDestination {
     case "table":
       return { kind: "table", number: place.number, label: table.label };
   }
+}
+
+/** Lo que `orderCallName` necesita de una cuenta de precuenta. */
+function callInput(order: PrebillOrder) {
+  return {
+    tableNumber: order.table?.number ?? -1,
+    tableKind: order.table?.kind,
+    orderType: order.orderType,
+    customerName: order.customerName,
+    pickupName: order.pickupName,
+    shortCode: order.shortCode,
+  };
 }
 
 /** El nombre sólo si alguien lo escribió; el papel ya cae solo al código. */

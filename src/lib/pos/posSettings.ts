@@ -45,3 +45,16 @@ export function resolvePosSettings(input: PosSettingsInput): PosSettings {
     printTicket: input.posPrintTicket ?? defaultPrintTicket(input.serviceMode),
   };
 }
+
+/**
+ * ¿Existe ya la PANTALLA del POS?
+ *
+ * Esta entrega trae los cimientos y el interruptor; la pantalla de caja
+ * llega en la siguiente. Mientras esto sea `false`, Configuración → Caja
+ * lo dice con todas las letras en vez de ofrecer algo que todavía no
+ * está: un interruptor que no hace nada es peor que ninguno.
+ *
+ * La entrega que trae la pantalla pone esto en `true` y borra los avisos
+ * de «próximamente» (una constante, un badge y un aviso).
+ */
+export const POS_SCREEN_SHIPPED = false;

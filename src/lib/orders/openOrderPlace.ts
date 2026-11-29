@@ -10,7 +10,7 @@
 // `tableLabel` tal cual para la versión anterior del panel, y SUMA un
 // `place` estructurado que la versión nueva traduce con next-intl. Cuando
 // las dos colores estén al día, `tableLabel` se puede retirar.
-import { orderPlace } from "./orderPlace";
+import { orderPlace, orderPlaceLabel } from "./orderPlace";
 
 /** Lo que la lista de cuentas abiertas necesita saber de la cuenta. */
 export type OpenOrderPlaceSource = {
@@ -53,31 +53,33 @@ export function openOrderPlace(order: OpenOrderPlaceSource): OpenOrderPlace {
 }
 
 /**
- * Qué clave de `opReports` rotula este lugar, y con qué valores.
+ * Qué clave del namespace `orderPlace` rotula una cuenta abierta.
+ *
+ * Delega en `orderPlaceLabel` —la lista única que usan todas las
+ * superficies— y sólo añade el caso que es propio de esta lista: una
+ * cuenta sin mesa.
  *
  * La comparten las DOS superficies que pintan la lista de cuentas
- * abiertas: el panel de cierre lo rende en el servidor en la primera
- * carga y lo vuelve a pedir a la API cada 30 s. Si cada una armara el
+ * abiertas: el panel de cierre la rende en el servidor en la primera
+ * carga y la vuelve a pedir a la API cada 30 s. Si cada una armara el
  * texto por su cuenta, el rótulo cambiaría solo al primer sondeo.
  */
 export function openOrderPlaceLabel(place: OpenOrderPlace): {
   key: string;
   values?: Record<string, string | number>;
 } {
-  switch (place.kind) {
-    case "table":
-      return place.label
-        ? { key: "openBillTableWithLabel", values: { number: place.number, label: place.label } }
-        : { key: "openBillTable", values: { number: place.number } };
-    case "pickup":
-      return { key: "openBillPickup", values: { name: place.name } };
-    case "counter":
-      return { key: "openBillCounter", values: { name: place.name } };
-    case "manual":
-      return { key: "openBillManual", values: { name: place.name } };
-    case "takeaway":
-      return { key: "openBillTakeaway" };
+  if (place.kind === "takeaway") return { key: "takeaway" };
+  if (place.kind === "table") {
+    return orderPlaceLabel({ kind: "table", number: place.number }, { label: place.label });
   }
+  const call = { name: place.name, named: true };
+  return orderPlaceLabel(
+    place.kind === "pickup"
+      ? { kind: "pickup", call }
+      : place.kind === "counter"
+        ? { kind: "counter", call }
+        : { kind: "manual", call },
+  );
 }
 
 /**

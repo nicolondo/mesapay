@@ -61,3 +61,47 @@ describe("ticketDestinationOf", () => {
     ).toEqual({ kind: "counter", name: "Laura" });
   });
 });
+
+describe("ticketDestinationOf — un nombre que la térmica pueda imprimir", () => {
+  const pos = { ...base, tableNumber: -1000, tableKind: "pos" };
+
+  it("un nombre de solo emoji no deja la línea gigante en blanco", () => {
+    // CP850 descarta los emoji: sin respaldo, el cocinero vería una
+    // comanda sin destinatario.
+    const dest = ticketDestinationOf({ ...pos, customerName: "🙂🎉" });
+    expect(dest).toEqual({ kind: "counter", name: "A4F2" });
+  });
+
+  it("un nombre con emoji Y letras conserva las letras", () => {
+    expect(ticketDestinationOf({ ...pos, customerName: "Laura 🙂" })).toEqual({
+      kind: "counter",
+      name: "Laura 🙂",
+    });
+  });
+
+  it("acentos y eñes sobreviven: son el caso normal", () => {
+    expect(ticketDestinationOf({ ...pos, customerName: "Muñoz" })).toEqual({
+      kind: "counter",
+      name: "Muñoz",
+    });
+    expect(ticketDestinationOf({ ...pos, customerName: "João" })).toEqual({
+      kind: "counter",
+      name: "João",
+    });
+  });
+
+  it("saltos de línea colapsados y nombre largo cortado", () => {
+    expect(ticketDestinationOf({ ...pos, customerName: "Laura\nGómez" })).toEqual({
+      kind: "counter",
+      name: "Laura Gómez",
+    });
+    expect(
+      (ticketDestinationOf({ ...pos, customerName: "z".repeat(200) }) as { name: string }).name,
+    ).toHaveLength(40);
+  });
+
+  it("emoji y además un código vacío: nunca una línea gigante en blanco", () => {
+    const dest = ticketDestinationOf({ ...pos, shortCode: "", customerName: "🙂" });
+    expect((dest as { name: string }).name.length).toBeGreaterThan(0);
+  });
+});

@@ -1,7 +1,7 @@
 "use client";
 
 import { displayOrderCode } from "@/lib/orderCode";
-import { groupsPerOrder, orderPlace } from "@/lib/orders/orderPlace";
+import { groupsPerOrder, orderPlace, orderPlaceLabel } from "@/lib/orders/orderPlace";
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -80,6 +80,11 @@ type CashPending = {
     id: string;
     shortCode: string;
     tableNumber: number;
+    /** Lugar de la cuenta: una fila oculta nunca es «Mesa -1000». */
+    tableKind?: string | null;
+    orderType?: string | null;
+    pickupName?: string | null;
+    customerName?: string | null;
   };
 };
 
@@ -134,6 +139,11 @@ type TerminalPending = {
     id: string;
     shortCode: string;
     tableNumber: number;
+    /** Lugar de la cuenta: una fila oculta nunca es «Mesa -1000». */
+    tableKind?: string | null;
+    orderType?: string | null;
+    pickupName?: string | null;
+    customerName?: string | null;
   };
 };
 
@@ -141,6 +151,30 @@ type TerminalPending = {
 type BreBPending = PendingPaymentView & {
   order: { id: string; shortCode: string; tableNumber: number };
 };
+
+/**
+ * Rótulo de una cuenta que NO vive en una mesa del salón (recogida,
+ * tiquete de caja, factura manual). Devuelve null para una mesa física,
+ * que cada tarjeta sigue rotulando con su propia clave —unas llevan el
+ * código, otras la ronda—. Así ninguna vuelve a interpolar un número de
+ * mesa que puede ser negativo.
+ */
+function useHiddenPlaceLabel() {
+  const tPlace = useTranslations("orderPlace");
+  return (order: {
+    shortCode: string;
+    tableNumber: number;
+    tableKind?: string | null;
+    orderType?: string | null;
+    pickupName?: string | null;
+    customerName?: string | null;
+  }): string | null => {
+    const place = orderPlace(order);
+    if (place.kind === "table") return null;
+    const { key, values } = orderPlaceLabel(place);
+    return tPlace(key as Parameters<typeof tPlace>[0], values);
+  };
+}
 
 export function ServeBoard({
   tenantSlug,
@@ -283,6 +317,7 @@ export function ServeBoard({
   // una mesa: agrupa por CUENTA, porque la fila compartida amontonaría
   // todos los pedidos del día bajo un mismo rótulo. La regla única de qué
   // es cada cuenta vive en src/lib/orders/orderPlace.ts.
+  const hiddenPlaceLabel = useHiddenPlaceLabel();
   const placeOf = (r: Round) =>
     orderPlace({
       tableNumber: r.order.tableNumber,
@@ -533,12 +568,13 @@ export function ServeBoard({
             {breBPending.map((p) => (
               <li key={p.id} className="space-y-1">
                 <div className="font-mono text-[10px] tracking-wider uppercase text-op-muted truncate">
-                  {serviceMode === "counter"
-                    ? tr("orderLabel", { code: displayOrderCode(p.order.shortCode) })
-                    : tr("tableWithCode", {
-                        number: p.order.tableNumber,
-                        code: displayOrderCode(p.order.shortCode),
-                      })}
+                  {hiddenPlaceLabel(p.order) ??
+                    (serviceMode === "counter"
+                      ? tr("orderLabel", { code: displayOrderCode(p.order.shortCode) })
+                      : tr("tableWithCode", {
+                          number: p.order.tableNumber,
+                          code: displayOrderCode(p.order.shortCode),
+                        }))}
                 </div>
                 <BreBPendingCard
                   pending={p}
@@ -858,13 +894,15 @@ function TerminalPendingCard({
   // cancela. Sin enviar: "Cobrar" (si hay equipo) o "Cancelar solicitud".
   const sentToDevice = !isExternal && !pending.replaceable;
   const attemptState = useTerminalAttemptState(sentToDevice ? pending.terminalAttempt : null);
+  const hiddenPlaceLabel = useHiddenPlaceLabel();
   const title =
-    serviceMode === "counter"
+    hiddenPlaceLabel(pending.order) ??
+    (serviceMode === "counter"
       ? tr("orderLabel", { code: displayOrderCode(pending.order.shortCode) })
       : tr("tableWithCode", {
           number: pending.order.tableNumber,
           code: displayOrderCode(pending.order.shortCode),
-        });
+        }));
 
   async function charge() {
     const device = chosenDevice;
@@ -1119,14 +1157,16 @@ function CashCard({
   onSettle: () => void;
 }) {
   const tr = useTranslations("serve");
+  const hiddenPlaceLabel = useHiddenPlaceLabel();
   return (
     <li className="rounded-2xl border-2 border-terracotta/50 bg-terracotta/5 p-4 flex flex-col gap-3">
       <div className="flex items-center justify-between">
         <div>
           <div className="font-display text-2xl">
-            {serviceMode === "counter"
-              ? tr("orderLabel", { code: displayOrderCode(pending.order.shortCode) })
-              : tr("tableLabel", { number: pending.order.tableNumber })}
+            {hiddenPlaceLabel(pending.order) ??
+              (serviceMode === "counter"
+                ? tr("orderLabel", { code: displayOrderCode(pending.order.shortCode) })
+                : tr("tableLabel", { number: pending.order.tableNumber }))}
           </div>
           <div className="font-mono text-[10px] tracking-wider uppercase text-op-muted">
             {displayOrderCode(pending.order.shortCode)}
@@ -1533,6 +1573,9 @@ function MainsBulkCard({
   onServe: () => void;
 }) {
   const tr = useTranslations("serve");
+  // A quién se le entrega cuando la cuenta no vive en una mesa del salón.
+  const place = orderPlace(r.order);
+  const hiddenPlaceName = place.kind === "table" ? null : place.call.name;
   return (
     <li className="rounded-xl border-2 border-[#2E6B4C]/50 bg-[#2E6B4C]/5 p-3">
       <div className="flex items-center justify-between">
@@ -1584,9 +1627,11 @@ function MainsBulkCard({
         onClick={onServe}
         className="mt-3 w-full h-11 rounded-xl bg-ok text-bone text-sm font-medium active:scale-[0.98] transition-transform"
       >
-        {serviceMode === "counter"
-          ? tr("deliveredToOrder", { code: displayOrderCode(r.order.shortCode) })
-          : tr("deliveredToTable", { number: r.order.tableNumber })}
+        {hiddenPlaceName
+          ? tr("deliveredTo", { name: hiddenPlaceName })
+          : serviceMode === "counter"
+            ? tr("deliveredToOrder", { code: displayOrderCode(r.order.shortCode) })
+            : tr("deliveredToTable", { number: r.order.tableNumber })}
       </button>
     </li>
   );

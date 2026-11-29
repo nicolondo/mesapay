@@ -1,4 +1,5 @@
 import { displayOrderCode } from "@/lib/orderCode";
+import { orderPlace, orderPlaceLabel } from "@/lib/orders/orderPlace";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getTranslations, getLocale } from "next-intl/server";
@@ -35,6 +36,27 @@ export default async function ClienteDetallePage({
   searchParams: Promise<{ from?: string; to?: string }>;
 }) {
   const t = await getTranslations("opCustomers");
+  const tPlace = await getTranslations("orderPlace");
+  /** Rótulo de una cuenta que no vive en una mesa del salón; null si sí. */
+  const placeLabel = (o: {
+    shortCode: string;
+    orderType: string;
+    pickupName: string | null;
+    customerName: string | null;
+    table: { number: number; kind: string };
+  }) => {
+    const place = orderPlace({
+      tableNumber: o.table.number,
+      tableKind: o.table.kind,
+      orderType: o.orderType,
+      customerName: o.customerName,
+      pickupName: o.pickupName,
+      shortCode: o.shortCode,
+    });
+    if (place.kind === "table") return null;
+    const { key, values } = orderPlaceLabel(place);
+    return tPlace(key as Parameters<typeof tPlace>[0], values);
+  };
   const restaurantId = await getActiveRestaurantId();
   if (!restaurantId) return <div className="p-6">{t("noRestaurant")}</div>;
 
@@ -81,13 +103,16 @@ export default async function ClienteDetallePage({
       select: {
         id: true,
         shortCode: true,
+        orderType: true,
+        pickupName: true,
+        customerName: true,
         paidAt: true,
         subtotalCents: true,
         discountCents: true,
         discountPct: true,
         tipCents: true,
         totalCents: true,
-        table: { select: { number: true } },
+        table: { select: { number: true, kind: true } },
         simpleInvoice: { select: { id: true, invoiceNumber: true } },
       },
     }),
@@ -179,9 +204,8 @@ export default async function ClienteDetallePage({
                   {o.simpleInvoice ? `#${o.simpleInvoice.invoiceNumber}` : displayOrderCode(o.shortCode)}
                 </div>
                 <div className="font-mono text-[11px] text-muted mt-0.5">
-                  {o.table.number > 0
-                    ? t("table", { number: o.table.number })
-                    : t("counter")}
+                  {placeLabel(o) ??
+                    (o.table.number > 0 ? t("table", { number: o.table.number }) : t("counter"))}
                   {o.paidAt
                     ? ` · ${formatDate(o.paidAt, { locale })}`
                     : ""}

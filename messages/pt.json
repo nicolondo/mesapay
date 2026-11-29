@@ -2666,6 +2666,7 @@
   },
   "opSettings": {
     "tip_shared": "Compartilhadas",
+    "badgePosSoon": "Em breve",
     "tip_by_waiter": "Por garçom",
     "shift_global": "Turno único do local",
     "shift_by_waiter": "Turno por garçom",
@@ -3205,8 +3206,17 @@
     "autoFireNoPrintKitchen": "“Marchar automaticamente” está ligado com a impressão da cozinha desligada: os pedidos passam para “Preparando” sozinhos, mas nenhuma comanda sai.",
     "autoFireNoPrintBar": "“Marchar automaticamente” está ligado com a impressão do bar desligada: os pedidos passam para “Preparando” sozinhos, mas nenhuma comanda sai."
   },
+  "orderPlace": {
+    "table": "Mesa {number}",
+    "tableWithLabel": "Mesa {number} · {label}",
+    "pickup": "Retirada · {name}",
+    "counter": "Caixa · {name}",
+    "manual": "Fatura manual · {name}",
+    "takeaway": "Para viagem"
+  },
   "opPosCfg": {
     "noRestaurant": "Nenhum restaurante ativo.",
+    "soonNotice": "A tela de caixa chega na próxima entrega. O que você configurar aqui fica pronto para quando ela aparecer; por enquanto, ligar não muda nada no seu estabelecimento.",
     "restaurantNotFound": "Não encontramos o restaurante.",
     "backToSettings": "← Configurações",
     "title": "Caixa",
@@ -4454,12 +4464,6 @@
     "soldOutReview": "Revisar",
     "soldOutDismiss": "Dispensar",
     "openBillInvoiced": "Faturada ({number}), pagamento pendente: cobre ou anule a fatura com nota de crédito",
-    "openBillTable": "Mesa {number}",
-    "openBillTableWithLabel": "Mesa {number} · {label}",
-    "openBillPickup": "Retirada · {name}",
-    "openBillCounter": "Caixa · {name}",
-    "openBillManual": "Fatura manual · {name}",
-    "openBillTakeaway": "Para viagem",
     "methodKushkiBreB": "Bre-B"
   },
   "opShifts": {
@@ -10426,6 +10430,7 @@
       "salon": "Salão",
       "counter": "Balcão",
       "llevar": "Para viagem",
+      "caja": "Caixa",
       "manual": "Fatura manual"
     },
     "dim": {

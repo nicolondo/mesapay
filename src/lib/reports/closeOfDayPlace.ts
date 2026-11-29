@@ -16,6 +16,15 @@
 // las mesas, así que un comercio puede tener pagos de la mesa 7 y estar en
 // `counter`; esa celda tiene que seguir diciendo «Mostrador» como decía.
 //
+// ── Por qué el texto va en español fijo ───────────────────────────────
+// Este CSV es MONOLINGÜE a propósito, y lo era antes de este archivo: sus
+// cabeceras («fecha», «hora», «pedido», «mesa», «metodo») y los nombres de
+// los medios de pago («Efectivo», «Datáfono» — ver METHOD_LABEL en la
+// ruta) ya salían en español para cualquier operador. Es un archivo que
+// se le pasa al contador, no una pantalla. Traducir sólo esta columna
+// dejaría una planilla mitad en inglés y mitad en español, que es peor.
+// Si algún día se traduce el CSV, se traduce entero y de una vez.
+//
 // Vive aparte de la ruta porque un `route.ts` de Next sólo puede exportar
 // sus handlers: así esta decisión se puede testear sola.
 import { orderPlace } from "@/lib/orders/orderPlace";

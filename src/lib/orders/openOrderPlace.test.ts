@@ -77,28 +77,31 @@ describe("openOrderLegacyLabel — lo que ve el color anterior del deploy", () =
 });
 
 describe("openOrderPlaceLabel — el servidor y el sondeo dicen lo mismo", () => {
-  it("cada lugar tiene su clave de opReports", () => {
+  it("reusa las claves compartidas del namespace `orderPlace`", () => {
     expect(openOrderPlaceLabel({ kind: "table", number: 7, label: null })).toEqual({
-      key: "openBillTable",
+      key: "table",
       values: { number: 7 },
     });
     expect(openOrderPlaceLabel({ kind: "table", number: 7, label: "Terraza" })).toEqual({
-      key: "openBillTableWithLabel",
+      key: "tableWithLabel",
       values: { number: 7, label: "Terraza" },
     });
     expect(openOrderPlaceLabel({ kind: "pickup", name: "Ana" })).toEqual({
-      key: "openBillPickup",
+      key: "pickup",
       values: { name: "Ana" },
     });
     expect(openOrderPlaceLabel({ kind: "counter", name: "Laura" })).toEqual({
-      key: "openBillCounter",
+      key: "counter",
       values: { name: "Laura" },
     });
     expect(openOrderPlaceLabel({ kind: "manual", name: "A4F2" })).toEqual({
-      key: "openBillManual",
+      key: "manual",
       values: { name: "A4F2" },
     });
-    expect(openOrderPlaceLabel({ kind: "takeaway" })).toEqual({ key: "openBillTakeaway" });
+  });
+
+  it("«para llevar» es el único caso propio de esta lista", () => {
+    expect(openOrderPlaceLabel({ kind: "takeaway" })).toEqual({ key: "takeaway" });
   });
 
   it("todas las claves existen en los tres idiomas", async () => {
@@ -116,7 +119,7 @@ describe("openOrderPlaceLabel — el servidor y el sondeo dicen lo mismo", () =>
       { kind: "takeaway" },
     ];
     for (const c of catalogs) {
-      const ns = (c.default as unknown as Record<string, Record<string, string>>).opReports;
+      const ns = (c.default as unknown as Record<string, Record<string, string>>).orderPlace;
       for (const place of places) {
         expect(typeof ns[openOrderPlaceLabel(place).key]).toBe("string");
       }

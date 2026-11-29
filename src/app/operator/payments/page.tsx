@@ -1,4 +1,5 @@
 import { displayOrderCode } from "@/lib/orderCode";
+import { orderPlace, orderPlaceLabel } from "@/lib/orders/orderPlace";
 import Link from "next/link";
 import type { Prisma, PaymentStatus } from "@prisma/client";
 import { Icon } from "@/components/ui/Icon";
@@ -23,6 +24,27 @@ export default async function PaymentsPage({
 }) {
   const t = await getTranslations("opPayments");
   const ux = await getTranslations("workspaceUi");
+  const tPlace = await getTranslations("orderPlace");
+  /** Rótulo de una cuenta que no vive en una mesa del salón; null si sí. */
+  const placeLabel = (o: {
+    shortCode: string;
+    orderType: string;
+    pickupName: string | null;
+    customerName: string | null;
+    table: { number: number; kind: string };
+  }) => {
+    const place = orderPlace({
+      tableNumber: o.table.number,
+      tableKind: o.table.kind,
+      orderType: o.orderType,
+      customerName: o.customerName,
+      pickupName: o.pickupName,
+      shortCode: o.shortCode,
+    });
+    if (place.kind === "table") return null;
+    const { key, values } = orderPlaceLabel(place);
+    return tPlace(key as Parameters<typeof tPlace>[0], values);
+  };
   const locale = await getLocale();
   const sp = await searchParams;
   const q = (sp.q ?? "").trim().slice(0, 80);
@@ -208,9 +230,10 @@ export default async function PaymentsPage({
                     </Link>
                   </Td>
                   <Td>
-                    {counterMode
-                      ? t("channelCounter")
-                      : t("tableNumber", { number: p.order.table.number })}
+                    {placeLabel(p.order) ??
+                      (counterMode
+                        ? t("channelCounter")
+                        : t("tableNumber", { number: p.order.table.number }))}
                   </Td>
                   <Td>{methodLabel(p.method, t)}</Td>
                   <Td>
@@ -291,9 +314,10 @@ export default async function PaymentsPage({
               </div>
               <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-op-muted">
                 <span className="truncate">
-                  {counterMode
-                    ? t("channelCounter")
-                    : t("tableNumber", { number: p.order.table.number })}
+                  {placeLabel(p.order) ??
+                    (counterMode
+                      ? t("channelCounter")
+                      : t("tableNumber", { number: p.order.table.number }))}
                 </span>
                 <span className="shrink-0">
                   {fmtDate(p.createdAt, locale)} ·{" "}

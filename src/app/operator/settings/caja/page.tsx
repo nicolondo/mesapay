@@ -2,7 +2,7 @@ import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { db } from "@/lib/db";
 import { getActiveRestaurantId } from "@/lib/activeRestaurant";
-import { defaultPrintTicket } from "@/lib/pos/posSettings";
+import { POS_SCREEN_SHIPPED, defaultPrintTicket } from "@/lib/pos/posSettings";
 import { CajaConfigClient } from "./CajaConfigClient";
 
 export const dynamic = "force-dynamic";
@@ -40,6 +40,7 @@ export default async function CajaSettingsPage() {
       <p className="text-sm text-op-muted mb-6">{t("intro")}</p>
 
       <CajaConfigClient
+        screenShipped={POS_SCREEN_SHIPPED}
         initialEnabled={tenant.posEnabled}
         initialTipSuggested={tenant.posTipSuggested}
         initialPrintTicket={tenant.posPrintTicket}

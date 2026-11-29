@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { groupsPerOrder, orderCallName, orderPlace } from "./orderPlace";
+import {
+  UNNAMED_ORDER_FALLBACK,
+  groupsPerOrder,
+  orderCallName,
+  orderPlace,
+  orderPlaceLabel,
+} from "./orderPlace";
 
 const code = "002A77-77C496-58E6EF-6C25C8";
 const base = { shortCode: code, tableNumber: 7, tableKind: "standard" };
@@ -84,5 +90,77 @@ describe("groupsPerOrder", () => {
     ["manual", { ...base, tableNumber: -100, tableKind: "manual" }],
   ])("una fila oculta (%s) agrupa por cuenta, no por fila", (_name, input) => {
     expect(groupsPerOrder(orderPlace(input))).toBe(true);
+  });
+});
+
+describe("orderCallName — el contrato del nombre", () => {
+  it("colapsa saltos de línea: una tarjeta de cocina es de una línea", () => {
+    expect(orderCallName({ ...base, customerName: "Laura\nGómez" }).name).toBe("Laura Gómez");
+  });
+  it("corta un nombre larguísimo en el tope", () => {
+    expect(orderCallName({ ...base, customerName: "z".repeat(200) }).name).toHaveLength(40);
+  });
+  it("nunca devuelve cadena vacía, ni con el código corrupto", () => {
+    for (const shortCode of ["", "   ", "-"]) {
+      const call = orderCallName({ ...base, shortCode, customerName: null, pickupName: null });
+      expect(call.named).toBe(false);
+      expect(call.name.length).toBeGreaterThan(0);
+      expect(call.name).toBe(UNNAMED_ORDER_FALLBACK);
+    }
+  });
+  it("un nombre solo de espacios no cuenta como nombre", () => {
+    expect(orderCallName({ ...base, customerName: " \n\t " })).toEqual({
+      name: "002A77",
+      named: false,
+    });
+  });
+});
+
+describe("orderPlaceLabel", () => {
+  it("una mesa con etiqueta usa la clave con etiqueta", () => {
+    expect(orderPlaceLabel({ kind: "table", number: 7 }, { label: "Terraza" })).toEqual({
+      key: "tableWithLabel",
+      values: { number: 7, label: "Terraza" },
+    });
+    expect(orderPlaceLabel({ kind: "table", number: 7 })).toEqual({
+      key: "table",
+      values: { number: 7 },
+    });
+  });
+  it("cada lugar oculto tiene su clave con el nombre", () => {
+    const call = { name: "Laura", named: true };
+    expect(orderPlaceLabel({ kind: "counter", call })).toEqual({
+      key: "counter",
+      values: { name: "Laura" },
+    });
+    expect(orderPlaceLabel({ kind: "pickup", call })).toEqual({
+      key: "pickup",
+      values: { name: "Laura" },
+    });
+    expect(orderPlaceLabel({ kind: "manual", call })).toEqual({
+      key: "manual",
+      values: { name: "Laura" },
+    });
+  });
+  it("todas las claves existen en los tres idiomas", async () => {
+    const catalogs = await Promise.all([
+      import("../../../messages/es.json"),
+      import("../../../messages/en.json"),
+      import("../../../messages/pt.json"),
+    ]);
+    const call = { name: "Laura", named: true };
+    const places: Parameters<typeof orderPlaceLabel>[0][] = [
+      { kind: "table", number: 7 },
+      { kind: "pickup", call },
+      { kind: "counter", call },
+      { kind: "manual", call },
+    ];
+    for (const c of catalogs) {
+      const ns = (c.default as unknown as Record<string, Record<string, string>>).orderPlace;
+      expect(typeof ns.tableWithLabel).toBe("string");
+      for (const place of places) {
+        expect(typeof ns[orderPlaceLabel(place).key]).toBe("string");
+      }
+    }
   });
 });

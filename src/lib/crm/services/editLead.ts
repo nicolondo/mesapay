@@ -1,3 +1,4 @@
+import { dataSources } from "../leadOrigin";
 import { assignmentError } from "./leadFilter";
 import { NextResponse } from "next/server";
 import { unitNamesSchema } from "./leadFields";
@@ -33,6 +34,7 @@ export const editLeadSchema = z.object({
   zone: z.string().max(200).nullable().optional(),
   businessType: z.string().max(200).nullable().optional(),
   priority: z.enum(["a", "b", "c"]).optional(),
+  dataSource: z.enum(dataSources).optional(),
   source: z.string().max(100).nullable().optional(),
   planProposed: z.string().max(100).nullable().optional(),
   unitsCount: z.number().int().positive().nullable().optional(),
@@ -96,6 +98,7 @@ export async function editLead(
   if (body.businessType !== undefined)
     updateData.businessType = body.businessType;
   if (body.priority !== undefined) updateData.priority = body.priority;
+  if (body.dataSource !== undefined) updateData.dataSource = body.dataSource;
   if (body.source !== undefined) updateData.source = body.source;
   if (body.planProposed !== undefined)
     updateData.planProposed = body.planProposed;

@@ -35,9 +35,14 @@ export function centsToCsv(cents: number): string {
 
 const FORMULA_START = /^[=+\-@\t\r]/;
 
+/** Keep user-entered text literal when opened by a spreadsheet. */
+export function spreadsheetText(raw: string): string {
+  return FORMULA_START.test(raw) ? `'${raw}` : raw;
+}
+
 /** Texto escapado: guardia de inyección + comillas si hace falta. */
 export function csvText(raw: string): string {
-  const v = FORMULA_START.test(raw) ? `'${raw}` : raw;
+  const v = spreadsheetText(raw);
   return v.includes(CSV_SEPARATOR) || v.includes('"') || v.includes("\n") || v.includes("\r")
     ? `"${v.replaceAll('"', '""')}"`
     : v;

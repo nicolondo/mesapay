@@ -355,6 +355,7 @@ async function main() {
     try {
       const lead = await db.crmLead.create({
         data: {
+          createdVia: "import",
           name,
           countryCode,
           cityId: cityId ?? undefined,

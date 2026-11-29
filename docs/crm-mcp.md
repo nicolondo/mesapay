@@ -14,6 +14,21 @@ Al autorizar de nuevo a un cliente, se revoca el permiso anterior del mismo usua
 
 Los textos del panel están en el catálogo `crmConnector` de `messages/{es,en,pt}.json`. La ayuda para conectar el CRM está disponible en los tres idiomas en `/admin/ayuda/conectar-crm`.
 
+## Origen de los prospectos
+
+`crear_prospecto` requiere `dataSource`. Usa `apollo` cuando la empresa o el contacto procedan de Apollo, incluso si se verificaron en su sitio oficial. Los demás valores son `web_research` para búsqueda directa, `directory` para un directorio público, `referral` para una referencia y `other` para otra fuente. `source` conserva el detalle libre. `editar_prospecto` permite corregir ambos campos. El servidor fija `createdVia` al crear el lead.
+
+`buscar_prospectos` acepta el filtro `origen`, con los mismos valores que devuelve `ver_prospecto`. Las importaciones se muestran como `import`. Para las altas web y MCP, Apollo tiene prioridad. Las demás altas MCP se muestran como `ai_web` y las demás altas web como `manual`.
+
+La migración identifica las altas MCP históricas por su evento de creación y conserva los demás textos libres como detalle. Esta consulta agrupa los totales tras el despliegue.
+
+```sql
+SELECT "createdVia", "dataSource", count(*) AS leads
+FROM "CrmLead"
+GROUP BY "createdVia", "dataSource"
+ORDER BY "createdVia", "dataSource";
+```
+
 ## Despliegue blue/green
 
 La vigencia se guarda en `CrmMcpGrant.authorizationExpiresAt`. Al migrar, PostgreSQL asigna NULL a todos los permisos existentes. Las nuevas autorizaciones también nacen con NULL, incluso si las crea el color anterior. La migración conserva los identificadores, las credenciales y las revocaciones.

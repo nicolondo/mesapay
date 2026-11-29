@@ -3896,6 +3896,20 @@ enum CrmStage {
   perdido
 }
 
+enum CrmLeadChannel {
+  manual
+  import
+  mcp
+}
+
+enum CrmLeadDataSource {
+  apollo
+  web_research
+  directory
+  referral
+  other
+}
+
 /// Lead comercial — el corazón del CRM.
 /// Un lead es un restaurante potencial que el comercial está trabajando.
 model CrmLead {
@@ -3909,6 +3923,8 @@ model CrmLead {
   businessType String? // tipo de negocio (restaurante, cafetería, etc.)
   stage        CrmStage @default(nuevo)
   priority     String   @default("b") // a | b | c
+  createdVia   CrmLeadChannel
+  dataSource   CrmLeadDataSource @default(other)
   source       String? // cómo llegó el lead: directo, referido, csv, etc.
   planProposed String? // plan que se le propone (trial, basic, pro)
   unitsCount   Int? // número de locales (para cadenas)

@@ -3,6 +3,7 @@ import type { ObserveChanges } from "../services/changes";
 import { isDeepStrictEqual } from "node:util";
 import type english from "../../../../messages/crm-mcp/en.json";
 type ToolCopy = typeof english;
+import { leadOrigin, leadOrigins, originFilter } from "../leadOrigin";
 import { leadTextFilter } from "../services/leadFilter";
 import { z } from "zod";
 import { CrmStage, type Prisma } from "@prisma/client";
@@ -198,10 +199,11 @@ export function crmTools(actor: Actor, copy: ToolCopy) {
       ciudadId: id.optional(),
       asignadoId: id.optional(),
       proximaAccion: due.optional(),
+      origen: z.enum(leadOrigins).optional(),
     }),
     false,
-    async (tx, p) =>
-      tx.crmLead.findMany({
+    async (tx, p) => {
+      const leads = await tx.crmLead.findMany({
         where: {
           AND: [
             scope,
@@ -215,6 +217,7 @@ export function crmTools(actor: Actor, copy: ToolCopy) {
                 ? dueFilter(p.proximaAccion)
                 : undefined,
               ...leadTextFilter(p.texto),
+              ...originFilter(p.origen),
             },
           ],
         },
@@ -229,8 +232,12 @@ export function crmTools(actor: Actor, copy: ToolCopy) {
           priority: true,
           nextActionAt: true,
           assignedToUserId: true,
+          createdVia: true,
+          dataSource: true,
         },
-      }),
+      });
+      return leads.map(lead => ({ ...lead, origen: leadOrigin(lead) }));
+    },
   );
   register(
     "ver_prospecto",
@@ -255,7 +262,7 @@ export function crmTools(actor: Actor, copy: ToolCopy) {
         },
       });
       if (!row) throw new Error("not_found");
-      return row;
+      return { ...row, origen: leadOrigin(row) };
     },
   );
   register(
@@ -361,11 +368,11 @@ export function crmTools(actor: Actor, copy: ToolCopy) {
   register(
     "crear_prospecto",
     copy.tools.crear_prospecto,
-    createLeadSchema,
+    createLeadSchema.required({ dataSource: true }),
     true,
     async (tx, p) => {
       await references(tx, p, p.countryCode);
-      return createLead(tx, ctx, p, "prevent");
+      return createLead(tx, ctx, p, "mcp", "prevent");
     },
   );
   register(

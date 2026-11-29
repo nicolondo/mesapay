@@ -66,7 +66,7 @@ beforeEach(() => {
 });
 describe("CRM connector mutations", () => {
   it.each([
-    ["crear_prospecto", { name: "Demo" }, tx.crmLead.create],
+    ["crear_prospecto", { name: "Demo", dataSource: "web_research" }, tx.crmLead.create],
     ["editar_prospecto", { id, priority: "a" }, tx.crmLead.update],
     ["cambiar_etapa", { id, stage: "contactado" }, tx.crmActivity.create],
     ["agregar_contacto", { id, name: "Contacto" }, tx.crmContact.create],
@@ -102,6 +102,30 @@ describe("CRM connector mutations", () => {
     },
   );
 
+  it("requires a valid data source and owns the creation channel", async () => {
+    const create = tools.get("crear_prospecto")!;
+    for (const invalid of [{}, { dataSource: "typo" }, { createdVia: "manual", dataSource: "apollo" }]) {
+      await expect(create.execute({ name: "Test", ...invalid })).rejects.toThrow("invalid_arguments");
+    }
+    expect(tx.crmLead.create).not.toHaveBeenCalled();
+    await create.execute({ name: "Test", dataSource: "directory" });
+    expect(tx.crmLead.create.mock.lastCall![0].data).toMatchObject({ createdVia: "mcp", dataSource: "directory" });
+    await tools.get("editar_prospecto")!.execute({ id, dataSource: "apollo" });
+    expect(tx.crmLead.update.mock.lastCall![0].data).toEqual({ dataSource: "apollo" });
+    await expect(tools.get("editar_prospecto")!.execute({ id, createdVia: "manual" })).rejects.toThrow("invalid_arguments");
+  });
+
+  it("filters within scope and returns origin in search and detail", async () => {
+    const row = { id, createdVia: "mcp", dataSource: "apollo" };
+    tx.crmLead.findMany.mockResolvedValue([row]);
+    tx.crmLead.findFirst.mockResolvedValue(row);
+    expect(await tools.get("buscar_prospectos")!.execute({ origen: "apollo" })).toEqual([{ ...row, origen: "apollo" }]);
+    expect(tx.crmLead.findMany.mock.lastCall![0].where.AND).toEqual([
+      { assignedToUserId: { in: ["seller"] } }, expect.objectContaining({ dataSource: "apollo", createdVia: { not: "import" } }),
+    ]);
+    expect(await tools.get("ver_prospecto")!.execute({ id })).toMatchObject({ ...row, origen: "apollo" });
+  });
+
   it("omits the automatic lastActivityAt timestamp from the stage audit", async () => {
     await tools.get("cambiar_etapa")!.execute({ id, stage: "contactado" });
     expect(
@@ -121,7 +145,7 @@ describe("CRM connector mutations", () => {
   it("returns a duplicate warning before writing", async () => {
     tx.crmLead.findMany.mockResolvedValue([{ id, name: "Demo" }]);
     expect(
-      await tools.get("crear_prospecto")!.execute({ name: "Demo" }),
+      await tools.get("crear_prospecto")!.execute({ name: "Demo", dataSource: "web_research" }),
     ).toHaveProperty("dupes.0.id", id);
     expect(tx.crmLead.create).not.toHaveBeenCalled();
     expect(tx.auditEvent.create).not.toHaveBeenCalled();
@@ -262,6 +286,9 @@ it.each(["es", "en", "pt"] as const)(
       expect(client.getInstructions()).toEqual(expect.stringMatching(/\S/));
       expect(client.getInstructions()).toBe(copy.instructions);
       expect(listed.tools).toHaveLength(16);
+      const schema = listed.tools.find(t => t.name === "crear_prospecto")!.inputSchema;
+      expect(schema.required).toContain("dataSource");
+      expect(schema.properties).not.toHaveProperty("createdVia");
       for (const tool of listed.tools) {
         expect(tool.description).toEqual(expect.stringMatching(/\S/));
         expect(tool.description).toBe(copy.tools[tool.name]);

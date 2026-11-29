@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+import { groupsPerOrder, orderCallName, orderPlace } from "./orderPlace";
+
+const code = "002A77-77C496-58E6EF-6C25C8";
+const base = { shortCode: code, tableNumber: 7, tableKind: "standard" };
+
+describe("orderCallName", () => {
+  it("prefiere el nombre que captura la caja", () => {
+    expect(orderCallName({ ...base, customerName: "Laura", pickupName: "Ana" })).toEqual({
+      name: "Laura",
+      named: true,
+    });
+  });
+  it("cae al nombre de la recogida cuando la caja no capturó ninguno", () => {
+    expect(orderCallName({ ...base, pickupName: "Ana" })).toEqual({ name: "Ana", named: true });
+  });
+  it("sin ningún nombre usa el código corto y avisa que no hay nombre", () => {
+    expect(orderCallName(base)).toEqual({ name: "002A77", named: false });
+  });
+  it.each(["", "   ", "\n"])("un nombre en blanco (%j) no cuenta como nombre", (blank) => {
+    expect(orderCallName({ ...base, customerName: blank, pickupName: blank })).toEqual({
+      name: "002A77",
+      named: false,
+    });
+  });
+  it("recorta los espacios de los lados", () => {
+    expect(orderCallName({ ...base, customerName: "  Laura  " }).name).toBe("Laura");
+  });
+});
+
+describe("orderPlace", () => {
+  it("una mesa del salón es una mesa", () => {
+    expect(orderPlace(base)).toEqual({ kind: "table", number: 7 });
+  });
+  it("el mostrador de un comercio counter es la mesa 0, no una fila oculta", () => {
+    expect(orderPlace({ ...base, tableNumber: 0 })).toEqual({ kind: "table", number: 0 });
+  });
+  it("un pedido de recogida es de recogida aunque la fila sea otra", () => {
+    expect(orderPlace({ ...base, orderType: "pickup", pickupName: "Ana" })).toEqual({
+      kind: "pickup",
+      call: { name: "Ana", named: true },
+    });
+  });
+  it("la mesa oculta de recogida (-1) también", () => {
+    expect(orderPlace({ ...base, tableNumber: -1, tableKind: "pickup", pickupName: "Ana" })).toEqual({
+      kind: "pickup",
+      call: { name: "Ana", named: true },
+    });
+  });
+  it("una factura manual no es una mesa (antes decía «Mesa -100»)", () => {
+    expect(orderPlace({ ...base, tableNumber: -100, tableKind: "manual" })).toEqual({
+      kind: "manual",
+      call: { name: "002A77", named: false },
+    });
+  });
+  it("un tiquete del POS es una venta de caja con su nombre", () => {
+    expect(
+      orderPlace({ ...base, tableNumber: -1000, tableKind: "pos", customerName: "Laura" }),
+    ).toEqual({ kind: "counter", call: { name: "Laura", named: true } });
+  });
+  it("un tiquete del POS sin nombre se identifica con el código corto", () => {
+    expect(orderPlace({ ...base, tableNumber: -1001, tableKind: "pos" })).toEqual({
+      kind: "counter",
+      call: { name: "002A77", named: false },
+    });
+  });
+  it("sin `kind`, cualquier número negativo cae a caja — nunca «Mesa -1000»", () => {
+    for (const tableNumber of [-2, -100, -1000, -9999]) {
+      expect(orderPlace({ shortCode: code, tableNumber }).kind).toBe("counter");
+    }
+  });
+  it("el `kind` manda sobre el número", () => {
+    expect(orderPlace({ ...base, tableNumber: -1000, tableKind: "manual" }).kind).toBe("manual");
+  });
+});
+
+describe("groupsPerOrder", () => {
+  it("las mesas del salón agrupan sus rondas juntas", () => {
+    expect(groupsPerOrder(orderPlace(base))).toBe(false);
+  });
+  it.each([
+    ["pickup", { ...base, tableNumber: -1, tableKind: "pickup" }],
+    ["pos", { ...base, tableNumber: -1000, tableKind: "pos" }],
+    ["manual", { ...base, tableNumber: -100, tableKind: "manual" }],
+  ])("una fila oculta (%s) agrupa por cuenta, no por fila", (_name, input) => {
+    expect(groupsPerOrder(orderPlace(input))).toBe(true);
+  });
+});

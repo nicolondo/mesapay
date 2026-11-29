@@ -74,6 +74,23 @@ model Restaurant {
   phonePaidHighlightMinutes Int @default(3)
 
   serviceMode         ServiceMode @default(table)
+
+  // ─── POS de mostrador (punto de venta en caja) ───────────────────
+  // Módulo INDEPENDIENTE de serviceMode: lo enciende el dueño desde
+  // /operator/settings/caja. Un comercio `counter` (cafetería, panadería)
+  // lo usa como su pantalla principal de venta; uno `table` puede
+  // encenderlo para vender en barra o para llevar sin ocupar una mesa del
+  // salón. Apagado por defecto: los comercios de hoy no cambian en nada.
+  posEnabled      Boolean  @default(false)
+  // ¿Se ofrece propina sugerida al cobrar en el POS? En mostrador no hay
+  // servicio en mesa, así que por defecto NO se sugiere (el cajero puede
+  // agregarla a mano si el cliente la deja).
+  posTipSuggested Boolean  @default(false)
+  // ¿Se imprime el tiquete del cliente en cada cobro del POS? null = el
+  // default del modo de servicio (mostrador sí, mesas no) — ver
+  // src/lib/pos/posSettings.ts. true/false = decisión explícita del dueño.
+  posPrintTicket  Boolean?
+
   pickupEnabled       Boolean     @default(false)
   pickupHours         Json?
   pickupMaxEtaMinutes Int?        @default(45)
@@ -1317,6 +1334,13 @@ enum TableKind {
   standard
   pickup
   manual
+  // pos → un TIQUETE DE CAJA del POS de mostrador. Igual que `manual`, es
+  // una fila oculta reutilizable (una por tiquete abierto, numerada desde
+  // -1000 hacia abajo) para que varios clientes de la fila puedan tener su
+  // cuenta a la vez. A diferencia de `manual`, sus platos SÍ van a cocina
+  // y la ronda es prepago: se suelta al aprobarse el cobro.
+  // Ver src/lib/pos/posTicket.ts.
+  pos
 }
 
 // Reservas: el diner aparta una mesa para un slot (definido por la
@@ -1625,6 +1649,18 @@ model Order {
   readyEta    DateTime?
   pickupName  String?
   pickupPhone String?
+
+  /// NOMBRE CON EL QUE SE LLAMA AL CLIENTE. Lo captura el cajero en el POS
+  /// de mostrador ("Laura") y es lo que se ve GRANDE donde se prepara y se
+  /// entrega: comanda impresa, tablero de cocina/barra, tablero de entrega
+  /// y tiquete. null = el cajero no lo escribió (no bloquea el cobro): todas
+  /// esas superficies caen al código corto de la cuenta.
+  ///
+  /// Deliberadamente separado de `pickupName`, que significa "esta orden es
+  /// de RECOGIDA y la pidió Ana": reusarlo haría que la precuenta y la
+  /// comanda rotularan «Recogida» una venta de caja. El orden de preferencia
+  /// y el respaldo viven en src/lib/orders/orderPlace.ts.
+  customerName String?
 
   // Correo del titular capturado al pagar con tarjeta (CardSheet). Sirve para
   // prellenar el pedido de factura en /done y no volver a pedirlo. Nullable:

@@ -1,5 +1,5 @@
 import { getTranslations } from "next-intl/server";
-import { waiterCallLabel, waiterCallTablesWhere } from "@/lib/tables/waiterCallPlace";
+import { waiterCallLabel, waiterCallTablesQuery } from "@/lib/tables/waiterCallPlace";
 import { db } from "@/lib/db";
 import { getActiveRestaurantId } from "@/lib/activeRestaurant";
 import { formatItemSelections } from "@/lib/modifiers";
@@ -132,21 +132,10 @@ export default async function ServePage() {
     // Pending = waiterCalledAt != null && (ack null || ack < called).
     // Aplica el mesero-scope igual que las otras señales del Salón.
     db.table.findMany({
-      where: {
-        restaurantId,
-        // Se conservan las llamadas de recogida y de factura manual —el
-        // endpoint del QR las acepta y el Salón ya las mostraba—; sólo
-        // queda fuera el tiquete de caja, donde no hay nadie a quien
-        // llamar (src/lib/tables/waiterCallPlace.ts).
-        ...waiterCallTablesWhere,
-        waiterCalledAt: { not: null },
-        OR: [
-          { waiterAckedAt: null },
-          // Prisma no soporta column-vs-column comparison directo;
-          // hacemos el filtro fino abajo en JS.
-        ],
-        ...(tableWhere ?? {}),
-      },
+      // El `where` se arma en waiterCallPlace.ts y compone el alcance del
+      // mesero con AND, no con spreads: los dos traen un `kind` y uno
+      // pisaba al otro.
+      where: waiterCallTablesQuery(restaurantId, tableWhere ?? undefined),
       select: {
         id: true,
         number: true,

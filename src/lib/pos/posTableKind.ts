@@ -50,6 +50,27 @@
 //
 // Así una fila `pos` no viaja a pantallas que no la esperan, ni siquiera
 // dentro de la misma versión.
+import type { Prisma } from "@prisma/client";
 
 /** Los `kind` que dibuja la pantalla de Mesas. Nunca un tiquete de caja. */
 export const FLOOR_TABLE_KINDS = ["standard", "pickup", "manual"] as const;
+
+/**
+ * El `where` de la pantalla de Mesas, con el alcance del mesero ya
+ * compuesto.
+ *
+ * Se compone con `AND` y NO con spreads: el scope del mesero también
+ * trae un `kind` (`{ not: "manual" }`), y dos spreads sobre la misma
+ * clave se pisan — el último gana. Con spreads, a un mesero se le
+ * colaba la fila `pos` porque su `kind` sobrescribía a esta lista.
+ */
+export function floorTablesQuery(
+  restaurantId: string,
+  /** `meseroTableWhere(scope)`; undefined para un operador. */
+  tableWhere?: Prisma.TableWhereInput,
+): Prisma.TableWhereInput {
+  return {
+    restaurantId,
+    AND: [{ kind: { in: [...FLOOR_TABLE_KINDS] } }, tableWhere ?? {}],
+  };
+}

@@ -5,7 +5,14 @@ import { dataSources, leadOrigin, leadOrigins, parseLeadOrigin, type LeadOrigin,
 
 export function LeadOriginBadge({ lead }: { lead: LeadProvenance }) {
   const t = useTranslations("crm.origin");
-  return <span className="inline-flex rounded-full border border-op-border bg-op-bg px-2 py-0.5 text-xs text-op-text">{t(leadOrigin(lead))}</span>;
+  const origin = t(leadOrigin(lead));
+  const label = t("badgeLabel", { origin });
+  return (
+    <span role="img" aria-label={label} title={label}
+      className="inline-flex rounded-full border border-op-border bg-op-bg px-2 py-0.5 text-xs text-op-text">
+      {origin}
+    </span>
+  );
 }
 
 export function OriginFilter({ value, onChange }: { value?: LeadOrigin; onChange: (value?: LeadOrigin) => void }) {

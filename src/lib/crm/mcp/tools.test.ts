@@ -115,6 +115,20 @@ describe("CRM connector mutations", () => {
     await expect(tools.get("editar_prospecto")!.execute({ id, createdVia: "manual" })).rejects.toThrow("invalid_arguments");
   });
 
+  it("includes the server-set createdVia in the new lead's audit fields", async () => {
+    tx.crmLead.create.mockImplementationOnce(({ data }) => ({ id, ...data }));
+    await tools.get("crear_prospecto")!.execute({ name: "Demo", dataSource: "web_research" });
+    expect(tx.crmLead.create.mock.lastCall![0]).not.toHaveProperty("select");
+    expect(tx.auditEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        kind: "crm.mcp.write",
+        diff: expect.objectContaining({
+          tool: "crear_prospecto", resourceId: id, fields: expect.arrayContaining(["createdVia"]),
+        }),
+      }),
+    });
+  });
+
   it("filters within scope and returns origin in search and detail", async () => {
     const row = { id, createdVia: "mcp", dataSource: "apollo" };
     tx.crmLead.findMany.mockResolvedValue([row]);

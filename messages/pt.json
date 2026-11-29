@@ -6172,6 +6172,7 @@
     "groupUnitsCount": "x{count} locais",
     "groupUnitsSummary": "{first} +{rest}",
     "origin": {
+      "badgeLabel": "Origem: {origin}",
       "label": "Origem",
       "all": "Todas as origens",
       "apollo": "Apollo",

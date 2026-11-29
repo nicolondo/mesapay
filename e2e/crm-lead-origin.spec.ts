@@ -37,7 +37,10 @@ test("el listado muestra y combina el origen con la etapa, el buscador y la URL"
     await page.goto("/comercial/crm");
     for (const [name, , , label] of cases) {
       const card = page.getByTestId("crm-lead-card").filter({ has: page.getByRole("link", { name, exact: true }) });
-      await expect(card.getByText(label, { exact: true })).toBeVisible();
+      const badge = card.getByText(label, { exact: true });
+      await expect(badge).toBeVisible();
+      await expect(badge).toHaveAccessibleName(`Origen: ${label}`);
+      await expect(badge).toHaveAttribute("title", `Origen: ${label}`);
     }
     await page.screenshot({ style: "nextjs-portal{display:none!important}", path: info.outputPath("origen-listado.png") });
     const filter = page.getByRole("combobox", { name: "Origen", exact: true });

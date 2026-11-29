@@ -8,8 +8,22 @@ ALTER TABLE "CrmLead"
   ADD COLUMN "createdVia" "CrmLeadChannel",
   ADD COLUMN "dataSource" "CrmLeadDataSource" NOT NULL DEFAULT 'other';
 
+-- Shared by the backfill and inserts from the previous color. Decompose the
+-- free text before stripping combining accents, without a database extension.
+CREATE FUNCTION crm_legacy_data_source(detail text) RETURNS "CrmLeadDataSource"
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE
+    WHEN folded LIKE '%apollo%' THEN 'apollo'
+    WHEN folded ~ '(directorio|guia institucional)' THEN 'directory'
+    WHEN folded ~ '(investigacion|sitio oficial|perfil empresarial)' THEN 'web_research'
+    ELSE 'other'
+  END::"CrmLeadDataSource"
+  FROM (SELECT lower(regexp_replace(normalize(coalesce(detail, ''), NFD),
+                                    U&'[\0300-\036F]', '', 'g')) AS folded) AS normalized;
+$$;
+
 -- #662 has always recorded the new lead's ID. Edits and duplicate warnings
--- are not creation evidence. The free text only identifies Apollo or CSV.
+-- are not creation evidence.
 UPDATE "CrmLead" AS l
 SET "createdVia" = CASE
       WHEN l.id IN (
@@ -18,7 +32,7 @@ SET "createdVia" = CASE
       ) THEN 'mcp'
       WHEN l.source = 'csv' THEN 'import'
       ELSE 'manual' END::"CrmLeadChannel",
-    "dataSource" = CASE WHEN l.source ILIKE '%apollo%' THEN 'apollo' ELSE 'other' END::"CrmLeadDataSource"
+    "dataSource" = crm_legacy_data_source(l.source)
 WHERE l."createdVia" IS NULL;
 
 -- During blue/green or rollback the old writer omits createdVia. An explicit
@@ -26,7 +40,7 @@ WHERE l."createdVia" IS NULL;
 CREATE FUNCTION crm_legacy_lead_origin() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   NEW."createdVia" := CASE WHEN NEW.source = 'csv' THEN 'import' ELSE 'manual' END::"CrmLeadChannel";
-  IF NEW.source ILIKE '%apollo%' THEN NEW."dataSource" := 'apollo'; END IF;
+  NEW."dataSource" := crm_legacy_data_source(NEW.source);
   RETURN NEW;
 END;
 $$;

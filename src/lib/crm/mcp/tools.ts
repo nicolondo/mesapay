@@ -129,6 +129,8 @@ export function crmTools(actor: Actor, copy: ToolCopy) {
             const created =
               data.lead ?? data.contact ?? data.activity ?? data.appointment;
             const resourceId = created?.id ?? parsed.data.id;
+            // Keep the full created lead until crm_legacy_mcp_origin is retired.
+            // A partial select can omit createdVia, which marks this as a new writer in diff.fields.
             const fields = (
               changedFields ?? Object.keys(created ?? parsed.data)
             ).filter(

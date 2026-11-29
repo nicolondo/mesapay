@@ -14,14 +14,17 @@ it("backfills legacy sources once using the creation event, including targetId a
     await tx.$executeRaw`CREATE TEMP TABLE "CrmLead" (id text, source text, "createdVia" "CrmLeadChannel", "dataSource" "CrmLeadDataSource") ON COMMIT DROP`;
     await tx.$executeRaw`CREATE TEMP TABLE "AuditEvent" (kind text, diff jsonb, "targetId" text) ON COMMIT DROP`;
     const fixtures = [
-      ["Investigación pública · correo300", "mcp", "other"],
-      ["MESAPAY Sales · Guía institucional ProBarranquilla, julio 2025", "mcp", "other"],
-      ["MESAPAY Sales · Directorio público ACODRES Tolima", "mcp", "other"],
-      ["MESAPAY Sales · Perfil empresarial administrado por el negocio", "mcp", "other"],
+      ["Investigación pública · correo300", "mcp", "web_research"],
+      ["MESAPAY Sales · Guía institucional ProBarranquilla, julio 2025", "mcp", "directory"],
+      ["MESAPAY Sales · Directorio público ACODRES Tolima", "mcp", "directory"],
+      ["MESAPAY Sales · Perfil empresarial administrado por el negocio", "mcp", "web_research"],
       ["MESAPAY Sales · Apollo + sitio oficial", "mcp", "apollo"],
-      ["MESAPAY Sales · Sitio oficial", "mcp", "other"],
-      ["MESAPAY Sales · Directorio público local", "mcp", "other"],
+      ["MESAPAY Sales · Sitio oficial", "mcp", "web_research"],
+      ["MESAPAY Sales · Directorio público local", "mcp", "directory"],
       ["MESAPAY Sales · Contacto ya guardado en APOLLO + verificación pública", "mcp", "apollo"],
+      ["INVESTIGACION PUBLICA", "mcp", "web_research"],
+      ["GUI\u0301A INSTITUCIONAL + sitio oficial", "manual", "directory"],
+      ["DIRECTORIO + APÓLLO + investigación", "manual", "apollo"],
       ["prospeccion-medellin-jun2026", "manual", "other"], [null, "manual", "other"],
       ["csv", "import", "other"], ["Apollo", "manual", "apollo"], ["csv", "mcp", "other"],
     ] as const;
@@ -51,6 +54,8 @@ it("classifies old writers during blue/green and honors the new writer's explici
     };
     const csv = await createOld("csv");
     expect(await tx.crmLead.findUniqueOrThrow({ where: { id: csv } })).toMatchObject({ createdVia: "import", dataSource: "other" });
+    const directory = await createOld("GUIA INSTITUCIONAL");
+    expect(await tx.crmLead.findUniqueOrThrow({ where: { id: directory } })).toMatchObject({ createdVia: "manual", dataSource: "directory" });
     const oldMcp = await createOld("Apollo + sitio oficial");
     await tx.auditEvent.create({ data: {
       kind: "crm.mcp.write", summary: "crear_prospecto", actorEmail: user.email, actorRole: user.role, actorUserId: user.id,

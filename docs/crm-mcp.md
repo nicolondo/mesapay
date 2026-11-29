@@ -20,13 +20,25 @@ Los textos del panel están en el catálogo `crmConnector` de `messages/{es,en,p
 
 `buscar_prospectos` acepta el filtro `origen`, con los mismos valores que devuelve `ver_prospecto`. Las importaciones se muestran como `import`. Para las altas web y MCP, Apollo tiene prioridad. Las demás altas MCP se muestran como `ai_web` y las demás altas web como `manual`.
 
-La migración identifica las altas MCP históricas por su evento de creación y conserva los demás textos libres como detalle. Esta consulta agrupa los totales tras el despliegue.
+La migración identifica las altas MCP históricas por su evento de creación. Para la fuente histórica busca primero «Apollo», después «directorio» o «guía institucional» y por último «investigación», «sitio oficial» o «perfil empresarial». Ignora mayúsculas y acentos. Si ninguna expresión coincide, asigna `other`. Conserva el texto original como detalle. Esta consulta agrupa los totales tras el despliegue.
 
 ```sql
 SELECT "createdVia", "dataSource", count(*) AS leads
 FROM "CrmLead"
 GROUP BY "createdVia", "dataSource"
 ORDER BY "createdVia", "dataSource";
+```
+
+Durante el despliegue blue/green, los escritores de #664 todavía pueden crear leads sin los campos de origen. El trigger `crm_legacy_lead_origin` de `CrmLead` completa el canal y la fuente al insertar uno de esos leads. El trigger `crm_legacy_mcp_origin` de `AuditEvent`, la tabla de auditoría de toda la aplicación, marca el canal como `mcp` cuando el escritor anterior registra la creación del prospecto en esa misma transacción. Las altas del escritor nuevo incluyen `createdVia` en `diff.fields` y el trigger de auditoría las omite.
+
+Tras el siguiente deploy exitoso, cuando ningún color viejo pueda correr, se pueden retirar ambos triggers y sus funciones en una migración.
+
+```sql
+DROP TRIGGER crm_legacy_mcp_origin ON "AuditEvent";
+DROP TRIGGER crm_legacy_lead_origin ON "CrmLead";
+DROP FUNCTION crm_legacy_mcp_origin();
+DROP FUNCTION crm_legacy_lead_origin();
+DROP FUNCTION crm_legacy_data_source(text);
 ```
 
 ## Despliegue blue/green

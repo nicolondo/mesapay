@@ -4,7 +4,15 @@ import { unitNamesSchema } from "./leadFields";
 import { z } from "zod";
 import type { Prisma, CrmStage } from "@prisma/client";
 import type { CrmContext } from "../access";
-import type { RecordAuditArgs } from "@/lib/auditLog";
+import type { ObserveChanges } from "./changes";
+type Reassignment = {
+  kind: "crm.lead.reassign";
+  summary: string;
+  diff: {
+    before: { assignedToUserId: string };
+    after: { assignedToUserId: string };
+  };
+};
 import { leadScope } from "../scope";
 
 // R2: "ganado" is only reachable via /convert; exclude it from direct PATCH.
@@ -41,7 +49,8 @@ export async function editLead(
   ctx: CrmContext,
   id: string,
   input: unknown,
-  onReassign?: (event: RecordAuditArgs) => void,
+  onReassign?: (event: Reassignment) => void | Promise<void>,
+  observe?: ObserveChanges,
 ) {
   const lead = await tx.crmLead.findFirst({ where: { id, ...leadScope(ctx) } });
   if (!lead) return NextResponse.json({ error: "not_found" }, { status: 404 });
@@ -121,6 +130,7 @@ export async function editLead(
     updateData.lastActivityAt = now;
   }
 
+  observe?.(lead, updateData);
   await tx.crmLead.update({ where: { id }, data: updateData });
 
   if (stageChanged) {
@@ -137,7 +147,7 @@ export async function editLead(
 
   // Audit reassign.
   if (onReassign && assignedToUserId !== lead.assignedToUserId) {
-    onReassign({
+    await onReassign({
       kind: "crm.lead.reassign",
       summary: `Reasignó lead "${lead.name}" (${id}) → usuario ${assignedToUserId}`,
       diff: {

@@ -1,3 +1,4 @@
+import { purgeCrmCredentials } from "@/lib/crm/mcp/maintenance";
 import { db } from "@/lib/db";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
@@ -41,6 +42,9 @@ async function POSTHandler(req: Request) {
   const summary = await sweepUnconsumedOrders();
   await db.rateLimitBucket.deleteMany({ where: { expiresAt: { lt: new Date() } } });
   await db.platformEvent.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 7 * 86400_000) } } });
+  await purgeCrmCredentials().catch(error => {
+    console.error("crm_oauth_purge_failed", { error: error instanceof Error ? error.name : "unknown" });
+  });
   // Bre-B: nunca tumba el resto del cron (Kushki puede no responder).
   const breB = await sweepBreBCharges().catch((err) => {
     console.error("[cron] bre-b sweep failed", err instanceof Error ? err.name : "unknown");

@@ -9,6 +9,7 @@ export const metadataPath =
 export const resource = () => appOrigin() + resourcePath;
 export const digest = (value: string) =>
   createHash("sha256").update(value).digest("base64url");
+export const opaqueCredential = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 export const secret = () => randomBytes(32).toString("base64url");
 export const json = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -45,6 +46,7 @@ export const authorization = z.object({
   code_challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
   state: z.string().min(1).max(2048),
   scope: z.literal(scope).optional(),
+  // A missing resource indicates the single CRM audience. Any explicit value must match exactly.
   resource: z
     .string()
     .refine((value) => value === resource())

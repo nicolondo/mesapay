@@ -1,3 +1,4 @@
+import type { ObserveChanges } from "./changes";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
@@ -19,6 +20,7 @@ export async function editContact(
   ctx: CrmContext,
   id: string,
   input: unknown,
+  observe?: ObserveChanges,
 ) {
   const contact = await tx.crmContact.findFirst({
     where: { id, lead: leadScope(ctx) },
@@ -65,6 +67,7 @@ export async function editContact(
   if (isPrimary !== undefined) update.isPrimary = isPrimary;
   if (body.notes !== undefined) update.notes = body.notes;
 
+  observe?.(contact, update);
   await tx.crmContact.update({ where: { id }, data: update });
 
   return NextResponse.json({ ok: true });

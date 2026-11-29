@@ -20,7 +20,7 @@ async function guard(req: Request): Promise<Response | null> {
     const host = req.headers.get("host");
     if (origin && host && new URL(origin).host !== host && !path.startsWith("/api/webhooks/")) return deny("invalid_origin");
   }
-  if (mutation && !path.startsWith("/api/cron/") && !path.startsWith("/api/webhooks/")) {
+  if ((mutation || path === "/api/mcp-crm/mcp") && !path.startsWith("/api/cron/") && !path.startsWith("/api/webhooks/")) {
     // nginx must replace X-Real-IP; never trust a caller-controlled forwarded chain.
     const ip = req.headers.get("x-real-ip") ?? "unattributed";
     const expensive = /import|ocr|insights/.test(path);

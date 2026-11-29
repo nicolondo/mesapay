@@ -23,7 +23,8 @@ const verifier = random();
 const state = random();
 const password = random();
 const email = `mcp-${random().toLowerCase()}@example.invalid`;
-let clientId, userId;
+let clientId, userId, sellerId;
+const sellerEmail = "sales-" + email;
 try {
   const admin = await db.user.create({
     data: {
@@ -33,6 +34,16 @@ try {
     },
   });
   userId = admin.id;
+  sellerId = (
+    await db.user.create({
+      data: {
+        email: sellerEmail,
+        role: "comercial",
+        passwordHash: admin.passwordHash,
+        countryCode: "CO",
+      },
+    })
+  ).id;
   const url = new URL("/api/mcp-crm/mcp", base);
   const probe = await fetch(url);
   assert.equal(probe.status, 401);
@@ -108,6 +119,15 @@ try {
       .status,
     400,
   );
+  for (const invalid of [
+    { redirect_uri: callback + "/other" },
+    { resource: base + "/another-resource" },
+  ]) {
+    assert.equal(
+      (await form(auth.token_endpoint, { ...exchange, ...invalid })).status,
+      400,
+    );
+  }
   const issued = await form(auth.token_endpoint, exchange);
   assert.equal(issued.status, 200);
   const initial = await issued.json();
@@ -118,6 +138,14 @@ try {
   });
   assert.equal(refresh.status, 200);
   const tokens = await refresh.json();
+  assert.equal(
+    (
+      await fetch(url, {
+        headers: { Authorization: "Bearer " + initial.access_token },
+      })
+    ).status,
+    405,
+  );
   const client = new Client({ name: "crm-validation", version: "1" });
   await client.connect(
     new StreamableHTTPClientTransport(url, {
@@ -139,7 +167,20 @@ try {
     (await call("crear_prospecto", { name, countryCode: "CO" })).dupes[0].id,
     lead.id,
   );
-  await call("editar_prospecto", { id: lead.id, priority: "a" });
+  await call("editar_prospecto", {
+    id: lead.id,
+    priority: "a",
+    assignedToUserId: sellerId,
+  });
+  const reassignment = await db.auditEvent.findFirstOrThrow({
+    where: {
+      actorUserId: userId,
+      kind: "crm.lead.reassign",
+      targetId: lead.id,
+    },
+  });
+  assert.equal(reassignment.diff.before.assignedToUserId, userId);
+  assert.equal(reassignment.diff.after.assignedToUserId, sellerId);
   await call("cambiar_etapa", {
     id: lead.id,
     stage: "perdido",
@@ -193,16 +234,124 @@ try {
   await page.goto(auth.authorization_endpoint + "?" + params);
   await page.locator('button[value="allow"]').click();
   await page.waitForURL((u) => u.pathname === "/test-crm-callback");
-  const second = await form(auth.token_endpoint, { ...exchange, code: new URL(page.url()).searchParams.get("code") });
+  const second = await form(auth.token_endpoint, {
+    ...exchange,
+    code: new URL(page.url()).searchParams.get("code"),
+  });
   assert.equal(second.status, 200);
   const secondToken = (await second.json()).access_token;
   await page.goto(base + "/admin/configuracion");
-  const revokeButton = page.locator('button[name="grant"]');
+  const revokeButton = page
+    .locator("form")
+    .filter({ hasText: email })
+    .locator('button[name="grant"]');
   await revokeButton.waitFor();
-  await capture(page.locator("section").filter({ has: revokeButton }), "conectores-admin");
+  await capture(
+    page.locator("section").filter({ has: revokeButton }),
+    "conectores-admin",
+  );
   await revokeButton.click();
   await revokeButton.waitFor({ state: "detached" });
-  assert.equal((await fetch(url, { headers: { Authorization: "Bearer " + secondToken } })).status, 401);
+  assert.equal(
+    (await fetch(url, { headers: { Authorization: "Bearer " + secondToken } }))
+      .status,
+    401,
+  );
+  const toggleForm = page
+    .locator("form")
+    .filter({ has: page.locator('input[name="confirmation"]') });
+  async function toggleFlag(enabled) {
+    await toggleForm.getByRole("checkbox").check();
+    await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.request().method() === "POST" &&
+          new URL(res.url()).pathname === "/admin/configuracion",
+      ),
+      toggleForm.locator("button").click(),
+    ]);
+    assert.equal(
+      (
+        await db.platformConfig.findUniqueOrThrow({
+          where: { id: "singleton" },
+        })
+      ).crmMcpSalesEnabled,
+      enabled,
+    );
+  }
+  await toggleFlag(true);
+  const salesPage = await browser.newPage();
+  await salesPage
+    .context()
+    .addCookies([{ name: "MESAPAY_LOCALE", value: "pt", url: base }]);
+  await salesPage.route(callback + "*", (route) =>
+    route.fulfill({ body: "OK" }),
+  );
+  async function authorizeSeller(login) {
+    await salesPage.goto(auth.authorization_endpoint + "?" + params);
+    if (login) {
+      await salesPage.locator('input[type="email"]').fill(sellerEmail);
+      await salesPage.locator('input[type="password"]').fill(password);
+      await salesPage.locator('button[type="submit"]').click();
+    }
+    await salesPage.locator('button[value="allow"]').click();
+    await salesPage.waitForURL((u) => u.pathname === "/test-crm-callback");
+    const res = await form(auth.token_endpoint, {
+      ...exchange,
+      code: new URL(salesPage.url()).searchParams.get("code"),
+    });
+    assert.equal(res.status, 200);
+    return res.json();
+  }
+  const salesGrants = [
+    await authorizeSeller(true),
+    await authorizeSeller(false),
+  ];
+  const salesClient = new Client({ name: "sales-validation", version: "1" });
+  await salesClient.connect(
+    new StreamableHTTPClientTransport(url, {
+      requestInit: {
+        headers: { Authorization: "Bearer " + salesGrants[0].access_token },
+      },
+    }),
+  );
+  assert.match(salesClient.getInstructions(), /Gerencie prospectos/);
+  await salesClient.close();
+  await page.reload();
+  const sellerButtons = page
+    .locator("form")
+    .filter({ hasText: sellerEmail })
+    .locator('button[name="grant"]');
+  assert.equal(await sellerButtons.count(), 2);
+  await sellerButtons.first().click();
+  await sellerButtons.first().waitFor({ state: "detached" });
+  for (const grant of salesGrants) {
+    assert.equal(
+      (
+        await fetch(url, {
+          headers: { Authorization: "Bearer " + grant.access_token },
+        })
+      ).status,
+      401,
+    );
+    assert.equal(
+      (
+        await form(auth.token_endpoint, {
+          grant_type: "refresh_token",
+          client_id: clientId,
+          refresh_token: grant.refresh_token,
+        })
+      ).status,
+      400,
+    );
+  }
+  await toggleFlag(false);
+  assert.equal(
+    await db.auditEvent.count({
+      where: { actorUserId: userId, kind: "crm.mcp.sales_access" },
+    }),
+    2,
+  );
   console.log("OAuth, PKCE, refresh, CRM writes, audit and revocation passed.");
 } finally {
   await browser.close();
@@ -211,6 +360,7 @@ try {
     await db.auditEvent.deleteMany({ where: { actorUserId: userId } });
     await db.user.delete({ where: { id: userId } });
   }
+  if (sellerId) await db.user.delete({ where: { id: sellerId } });
   if (clientId) await db.crmMcpClient.delete({ where: { id: clientId } });
   await db.$disconnect();
 }

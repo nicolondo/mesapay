@@ -1,4 +1,8 @@
-import es from "../../../../messages/es.json";
+import type { Locale } from "@/i18n/config";
+import type { ObserveChanges } from "../services/changes";
+import { isDeepStrictEqual } from "node:util";
+import type english from "../../../../messages/crm-mcp/en.json";
+type ToolCopy = typeof english;
 import { leadTextFilter } from "../services/leadFilter";
 import { z } from "zod";
 import { CrmStage, type Prisma } from "@prisma/client";
@@ -24,7 +28,13 @@ import {
   editAppointmentSchema,
 } from "../services/editAppointment";
 
-type Actor = { ctx: CrmContext; email: string; clientId: string };
+type Actor = {
+  ctx: CrmContext;
+  email: string;
+  clientId: string;
+  grantId: string;
+  locale: Locale;
+};
 type Tx = Prisma.TransactionClient;
 const id = z.string().min(1).max(128);
 const page = {
@@ -43,7 +53,24 @@ function dueFilter(value: z.infer<typeof due>) {
     : { gte: start, lt: new Date(start.getTime() + 86400000) };
 }
 
-export function crmTools(actor: Actor) {
+async function writeWithRetry<T>(action: (tx: Tx) => Promise<T>) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await db.$transaction(action, { isolationLevel: "Serializable" });
+    } catch (error) {
+      const code =
+        error && typeof error === "object" && "code" in error
+          ? error.code
+          : undefined;
+      if (attempt >= 2 || (code !== "P2034" && code !== "40001")) throw error;
+      await new Promise((resolve) =>
+        setTimeout(resolve, 10 * (attempt + 1) + Math.random() * 20),
+      );
+    }
+  }
+}
+
+export function crmTools(actor: Actor, copy: ToolCopy) {
   const { ctx } = actor;
   const scope = leadScope(ctx);
   const users =
@@ -64,55 +91,75 @@ export function crmTools(actor: Actor) {
     description: string,
     schema: S,
     write: boolean,
-    action: (tx: Tx, input: z.output<S>) => Promise<unknown>,
+    action: (
+      tx: Tx,
+      input: z.output<S>,
+      observe: ObserveChanges,
+    ) => Promise<unknown>,
   ) {
     tools.set(name, {
       description,
       schema,
       write,
       async execute(input) {
+        console.info("[crm-mcp] tool", {
+          grantId: actor.grantId,
+          userId: ctx.userId,
+          tool: name,
+        });
         const parsed = schema.strict().safeParse(input);
         if (!parsed.success) throw new Error("invalid_arguments");
-        return db.$transaction(
-          async (tx) => {
-            const result = await action(tx, parsed.data as z.output<S>);
-            if (!(result instanceof Response)) return result;
-            const data = await result.json();
-            if (!result.ok)
-              throw new Error(
-                result.status === 404 ? "not_found" : "invalid_operation",
+        const inputData = parsed.data as z.output<S>;
+        if (!write) return action(db, inputData, () => {});
+        return writeWithRetry(async (tx) => {
+          let changedFields: string[] | undefined;
+          const result = await action(tx, inputData, (before, updates) => {
+            changedFields = Object.keys(updates).filter(
+              (key) => !isDeepStrictEqual(before[key], updates[key]),
+            );
+          });
+          if (!(result instanceof Response)) return result;
+          const data = await result.json();
+          if (!result.ok)
+            throw new Error(
+              result.status === 404 ? "not_found" : "invalid_operation",
+            );
+          if (!data.dupes) {
+            const created =
+              data.lead ?? data.contact ?? data.activity ?? data.appointment;
+            const resourceId = created?.id ?? parsed.data.id;
+            const fields =
+              changedFields ??
+              Object.keys(created ?? parsed.data).filter(
+                (key) => !["id", "createdAt", "updatedAt"].includes(key),
               );
-            if (write && !data.dupes) {
-              await tx.auditEvent.create({
-                data: {
-                  actorUserId: ctx.userId,
-                  actorEmail: actor.email,
-                  actorRole: ctx.role,
-                  kind: "crm.mcp.write",
-                  summary: name,
-                  targetType: "crm",
-                  targetId:
-                    data.lead?.id ??
-                    data.contact?.id ??
-                    data.activity?.id ??
-                    data.appointment?.id ??
-                    (typeof parsed.data.id === "string"
-                      ? parsed.data.id
-                      : null),
-                  diff: { clientId: actor.clientId, tool: name },
+
+            await tx.auditEvent.create({
+              data: {
+                actorUserId: ctx.userId,
+                actorEmail: actor.email,
+                actorRole: ctx.role,
+                kind: "crm.mcp.write",
+                summary: name,
+                targetType: "crm",
+                targetId: resourceId,
+                diff: {
+                  clientId: actor.clientId,
+                  tool: name,
+                  resourceId,
+                  fields,
                 },
-              });
-            }
-            return data;
-          },
-          { isolationLevel: "Serializable" },
-        );
+              },
+            });
+          }
+          return data;
+        });
       },
     });
   }
   register(
     "resumen_embudo",
-    es.crmConnector.tools.resumen_embudo,
+    copy.tools.resumen_embudo,
     z.object({}),
     false,
     async (tx) => {
@@ -139,7 +186,7 @@ export function crmTools(actor: Actor) {
   );
   register(
     "buscar_prospectos",
-    es.crmConnector.tools.buscar_prospectos,
+    copy.tools.buscar_prospectos,
     z.object({
       ...page,
       texto: z.string().max(200).optional(),
@@ -185,7 +232,7 @@ export function crmTools(actor: Actor) {
   );
   register(
     "ver_prospecto",
-    es.crmConnector.tools.ver_prospecto,
+    copy.tools.ver_prospecto,
     z.object({ id, ...page }),
     false,
     async (tx, p) => {
@@ -211,7 +258,7 @@ export function crmTools(actor: Actor) {
   );
   register(
     "listar_citas",
-    es.crmConnector.tools.listar_citas,
+    copy.tools.listar_citas,
     z.object({ desde: z.iso.datetime(), hasta: z.iso.datetime(), ...page }),
     false,
     async (tx, p) =>
@@ -228,7 +275,7 @@ export function crmTools(actor: Actor) {
   );
   register(
     "listar_equipo",
-    es.crmConnector.tools.listar_equipo,
+    copy.tools.listar_equipo,
     z.object(page),
     false,
     async (tx, p) =>
@@ -246,7 +293,7 @@ export function crmTools(actor: Actor) {
   );
   register(
     "listar_catalogos",
-    es.crmConnector.tools.listar_catalogos,
+    copy.tools.listar_catalogos,
     z.object({ ...page, pais: z.string().length(2).optional() }),
     false,
     async (tx, p) => ({
@@ -311,7 +358,7 @@ export function crmTools(actor: Actor) {
   }
   register(
     "crear_prospecto",
-    es.crmConnector.tools.crear_prospecto,
+    copy.tools.crear_prospecto,
     createLeadSchema,
     true,
     async (tx, p) => {
@@ -321,10 +368,10 @@ export function crmTools(actor: Actor) {
   );
   register(
     "editar_prospecto",
-    es.crmConnector.tools.editar_prospecto,
+    copy.tools.editar_prospecto,
     editLeadSchema.omit({ stage: true, lostReason: true }).extend({ id }),
     true,
-    async (tx, p) => {
+    async (tx, p, observe) => {
       if (p.cityId) {
         const lead = await tx.crmLead.findFirst({
           where: { ...scope, id: p.id },
@@ -333,48 +380,72 @@ export function crmTools(actor: Actor) {
         if (!lead) throw new Error("not_found");
         await references(tx, p, lead.countryCode);
       } else await references(tx, p);
-      return editLead(tx, ctx, p.id, p);
+      return editLead(
+        tx,
+        ctx,
+        p.id,
+        p,
+        async (event) => {
+          await tx.auditEvent.create({
+            data: {
+              actorUserId: ctx.userId,
+              actorEmail: actor.email,
+              actorRole: ctx.role,
+              kind: event.kind,
+              summary: event.kind,
+              targetType: "crm_lead",
+              targetId: p.id,
+              diff: {
+                ...event.diff,
+                clientId: actor.clientId,
+                grantId: actor.grantId,
+              },
+            },
+          });
+        },
+        observe,
+      );
     },
   );
   register(
     "cambiar_etapa",
-    es.crmConnector.tools.cambiar_etapa,
+    copy.tools.cambiar_etapa,
     z.object({
       id,
       stage: editLeadSchema.shape.stage.unwrap(),
       lostReason: z.string().trim().min(1).max(500).optional(),
     }),
     true,
-    async (tx, p) => {
+    async (tx, p, observe) => {
       if (p.stage === "perdido" && !p.lostReason)
         throw new Error("invalid_operation");
-      return editLead(tx, ctx, p.id, p);
+      return editLead(tx, ctx, p.id, p, undefined, observe);
     },
   );
   register(
     "agregar_contacto",
-    es.crmConnector.tools.agregar_contacto,
+    copy.tools.agregar_contacto,
     addContactSchema.extend({ id }),
     true,
     (tx, p) => addContact(tx, ctx, p.id, p),
   );
   register(
     "editar_contacto",
-    es.crmConnector.tools.editar_contacto,
+    copy.tools.editar_contacto,
     editContactSchema.extend({ id }),
     true,
-    (tx, p) => editContact(tx, ctx, p.id, p),
+    (tx, p, observe) => editContact(tx, ctx, p.id, p, observe),
   );
   register(
     "registrar_actividad",
-    es.crmConnector.tools.registrar_actividad,
+    copy.tools.registrar_actividad,
     logActivitySchema.extend({ id }),
     true,
     (tx, p) => addActivity(tx, ctx, p.id, p, true),
   );
   register(
     "crear_cita",
-    es.crmConnector.tools.crear_cita,
+    copy.tools.crear_cita,
     createAppointmentSchema,
     true,
     (tx, p) => {
@@ -385,34 +456,44 @@ export function crmTools(actor: Actor) {
   );
   register(
     "reagendar_cita",
-    es.crmConnector.tools.reagendar_cita,
+    copy.tools.reagendar_cita,
     editAppointmentSchema
       .pick({ startsAt: true, endsAt: true })
       .required()
       .extend({ id }),
     true,
-    (tx, p) => {
+    (tx, p, observe) => {
       if (new Date(p.endsAt) <= new Date(p.startsAt))
         throw new Error("invalid_arguments");
-      return editAppointment(tx, ctx, p.id, { ...p, status: "scheduled" });
+      return editAppointment(
+        tx,
+        ctx,
+        p.id,
+        { ...p, status: "scheduled" },
+        true,
+        observe,
+      );
     },
   );
   for (const [name, description, status] of [
-    ["cancelar_cita", es.crmConnector.tools.cancelar_cita, "cancelled"],
-    ["completar_cita", es.crmConnector.tools.completar_cita, "done"],
+    ["cancelar_cita", copy.tools.cancelar_cita, "cancelled"],
+    ["completar_cita", copy.tools.completar_cita, "done"],
   ]) {
-    register(name, description, z.object({ id }), true, (tx, p) =>
-      editAppointment(tx, ctx, p.id, { status }),
+    register(name, description, z.object({ id }), true, (tx, p, observe) =>
+      editAppointment(tx, ctx, p.id, { status }, true, observe),
     );
   }
   return tools;
 }
 
-export function crmServer(actor: Actor) {
-  const tools = crmTools(actor);
+export async function crmServer(actor: Actor) {
+  const copy: ToolCopy = (
+    await import(`../../../../messages/crm-mcp/${actor.locale}.json`)
+  ).default;
+  const tools = crmTools(actor, copy);
   const server = new Server(
     { name: "mesapay-crm", version: "1.0.0" },
-    { capabilities: { tools: {} }, instructions: es.crmConnector.instructions },
+    { capabilities: { tools: {} }, instructions: copy.instructions },
   );
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: Array.from(tools, ([name, t]) => ({

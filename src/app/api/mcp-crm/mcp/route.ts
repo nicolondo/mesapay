@@ -1,3 +1,4 @@
+import { secureApi } from "@/lib/secureApi";
 import { requestJson } from "@/lib/crm/mcp/requestBody";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { authenticate } from "@/lib/crm/mcp/oauth";
@@ -38,7 +39,7 @@ async function handle(req: Request) {
       },
       { status: 400 },
     );
-  const server = crmServer(actor);
+  const server = await crmServer(actor);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -50,4 +51,5 @@ async function handle(req: Request) {
     await server.close();
   }
 }
-export { handle as POST, handle as GET, handle as DELETE };
+const guarded = secureApi(handle);
+export { guarded as POST, guarded as GET, guarded as DELETE };

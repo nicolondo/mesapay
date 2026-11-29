@@ -21,6 +21,9 @@ vi.mock("@/lib/db", () => ({
     financialOperation: {
       findMany: (a: never) => h.fake.tx.financialOperation.findMany(a),
     },
+    crmMcpCode: { deleteMany: vi.fn() },
+    crmMcpGrant: { deleteMany: vi.fn() },
+    crmMcpClient: { deleteMany: vi.fn() },
     rateLimitBucket: { deleteMany: vi.fn(async () => ({ count: 0 })) },
     platformEvent: { deleteMany: vi.fn(async () => ({ count: 0 })) },
     $transaction: (cb: never) => h.fake.$transaction(cb),
@@ -34,6 +37,7 @@ vi.mock("@/lib/payments/breB/service", () => ({ sweepBreBCharges: breBSweep }));
 vi.mock("@/auth", () => ({ auth: async () => null }));
 vi.mock("@/lib/activeRestaurant", () => ({ getActiveContext: async () => null }));
 
+import { db } from "@/lib/db";
 import { POST } from "./route";
 
 const NOW = Date.now();
@@ -96,4 +100,16 @@ describe("cron stock-consumption: pendientes viejos con proveedor a conciliació
     expect(res.status).toBe(401);
     expect(h.fake.state.payments.some((p) => p.reconciliationRequired)).toBe(false);
   });
+});
+
+it("purges expired codes and grants and only old unreferenced clients", async () => {
+  const now = Date.now();
+  await sweep();
+  expect(db.crmMcpCode.deleteMany).toHaveBeenCalledWith({ where: { expiresAt: { lte: expect.any(Date) } } });
+  expect(db.crmMcpGrant.deleteMany).toHaveBeenCalledWith({ where: { expiresAt: { lte: expect.any(Date) } } });
+  const where = vi.mocked(db.crmMcpClient.deleteMany).mock.lastCall?.[0]?.where;
+  expect(where).toMatchObject({ grants: { none: {} } });
+  const cutoff = Number((where?.createdAt as { lt: Date }).lt);
+  expect(cutoff).toBeGreaterThanOrEqual(now - 30 * 86400_000);
+  expect(cutoff).toBeLessThanOrEqual(Date.now() - 30 * 86400_000);
 });

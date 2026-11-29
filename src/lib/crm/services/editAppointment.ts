@@ -1,3 +1,4 @@
+import type { ObserveChanges } from "./changes";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
@@ -18,6 +19,7 @@ export async function editAppointment(
   id: string,
   input: unknown,
   checkLead = true,
+  observe?: ObserveChanges,
 ) {
   // Verify appointment belongs to a user in scope.
   const existing = await tx.crmAppointment.findFirst({
@@ -28,7 +30,7 @@ export async function editAppointment(
         ? { userId: { in: ctx.visibleUserIds } }
         : {}),
     },
-    select: { id: true },
+    select: observe ? undefined : { id: true },
   });
   if (!existing) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
@@ -45,18 +47,19 @@ export async function editAppointment(
 
   const data = parsed.data;
 
+  const updates = {
+    ...(data.title !== undefined ? { title: data.title } : {}),
+    ...(data.startsAt !== undefined
+      ? { startsAt: new Date(data.startsAt) }
+      : {}),
+    ...(data.endsAt !== undefined ? { endsAt: new Date(data.endsAt) } : {}),
+    ...(data.notes !== undefined ? { notes: data.notes } : {}),
+    ...(data.status !== undefined ? { status: data.status } : {}),
+  };
+  observe?.(existing, updates);
   const updated = await tx.crmAppointment.update({
     where: { id },
-    data: {
-      ...(data.title !== undefined ? { title: data.title } : {}),
-      ...(data.startsAt !== undefined
-        ? { startsAt: new Date(data.startsAt) }
-        : {}),
-      ...(data.endsAt !== undefined ? { endsAt: new Date(data.endsAt) } : {}),
-      ...(data.notes !== undefined ? { notes: data.notes } : {}),
-      ...(data.status !== undefined ? { status: data.status } : {}),
-    },
+    data: updates,
   });
-
   return NextResponse.json({ appointment: updated });
 }

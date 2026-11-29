@@ -5526,13 +5526,16 @@ model TerminalPrintReservation {
 }
 
 model CrmMcpClient {
+  createdAt DateTime @default(now())
   id String @id @default(cuid())
   name String
   redirectUris String[]
   grants CrmMcpGrant[]
+  @@index([createdAt])
 }
 
 model CrmMcpGrant {
+  locale String @default("es")
   id String @id @default(cuid())
   userId String
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -5545,6 +5548,8 @@ model CrmMcpGrant {
   code CrmMcpCode?
   tokens CrmMcpToken[]
   @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@index([clientId, userId])
 }
 
 model CrmMcpCode {
@@ -5555,6 +5560,7 @@ model CrmMcpCode {
   challenge String
   expiresAt DateTime
   usedAt DateTime?
+  @@index([expiresAt])
 }
 
 model CrmMcpToken {

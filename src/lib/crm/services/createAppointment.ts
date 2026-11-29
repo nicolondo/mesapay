@@ -48,31 +48,29 @@ export async function createAppointment(
     : new Date(starts.getTime() + 60 * 60 * 1000);
 
   // Create appointment + activity in a transaction.
-  const [appointment] = await Promise.all([
-    tx.crmAppointment.create({
-      data: {
-        leadId,
-        userId: ctx.userId,
-        title,
-        startsAt: starts,
-        endsAt: ends,
-        notes,
-        status: "scheduled",
-      },
-    }),
-    tx.crmActivity.create({
-      data: {
-        leadId,
-        userId: ctx.userId,
-        type: "appointment",
-        content: `Cita: ${title} ${starts.toISOString().slice(0, 10)}`,
-      },
-    }),
-    tx.crmLead.update({
-      where: { id: leadId },
-      data: { lastActivityAt: new Date() },
-    }),
-  ]);
+  const appointment = await tx.crmAppointment.create({
+    data: {
+      leadId,
+      userId: ctx.userId,
+      title,
+      startsAt: starts,
+      endsAt: ends,
+      notes,
+      status: "scheduled",
+    },
+  });
+  await tx.crmActivity.create({
+    data: {
+      leadId,
+      userId: ctx.userId,
+      type: "appointment",
+      content: `Cita: ${title} ${starts.toISOString().slice(0, 10)}`,
+    },
+  });
+  await tx.crmLead.update({
+    where: { id: leadId },
+    data: { lastActivityAt: new Date() },
+  });
 
   return NextResponse.json({ appointment }, { status: 201 });
 }

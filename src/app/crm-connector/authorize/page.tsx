@@ -1,13 +1,14 @@
 import { auth } from "@/auth";
 import { redirect, notFound } from "next/navigation";
-import { headers } from "next/headers";
+import { defaultLocale, isLocale, LOCALE_COOKIE } from "@/i18n/config";
+import { cookies, headers } from "next/headers";
 import { getTranslations } from "next-intl/server";
 import {
   authorizationRequest,
   connectorContext,
   issueCode,
 } from "@/lib/crm/mcp/oauth";
-import { appOrigin } from "@/lib/http/publicOrigin";
+import { appOrigin, publicOrigin } from "@/lib/http/publicOrigin";
 
 export default async function Consent({
   searchParams,
@@ -19,6 +20,8 @@ export default async function Consent({
   const { params, client } = request;
   const callback =
     "/crm-connector/authorize?" + new URLSearchParams(params).toString();
+  if (publicOrigin(await headers()) !== appOrigin())
+    redirect(appOrigin() + callback);
   const session = await auth();
   if (!session?.user?.id)
     redirect("/signin?callbackUrl=" + encodeURIComponent(callback));
@@ -36,7 +39,12 @@ export default async function Consent({
     const dest = new URL(params.redirect_uri);
     dest.searchParams.set("state", params.state);
     if (form.get("decision") === "allow") {
-      const code = await issueCode(userId, params);
+      const preference = (await cookies()).get(LOCALE_COOKIE)?.value;
+      const code = await issueCode(
+        userId,
+        params,
+        isLocale(preference) ? preference : defaultLocale,
+      );
       if (!code) notFound();
       dest.searchParams.set("code", code);
     } else dest.searchParams.set("error", "access_denied");

@@ -1,8 +1,11 @@
+import { defaultLocale, isLocale, type Locale } from "@/i18n/config";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { resolveCrmContext } from "@/lib/crm/access";
 import {
   authorization,
+  opaqueCredential,
+  validRedirect,
   digest,
   resource,
   scope,
@@ -38,13 +41,18 @@ export async function authorizationRequest(params: unknown) {
     : null;
 }
 
-export async function issueCode(userId: string, params: unknown) {
+export async function issueCode(
+  userId: string,
+  params: unknown,
+  locale: Locale,
+) {
   const request = await authorizationRequest(params);
   if (!request || !(await connectorContext(userId))) return null;
   const code = secret();
   await db.crmMcpGrant.create({
     data: {
       userId,
+      locale,
       clientId: request.client.id,
       expiresAt: new Date(Date.now() + lifetime),
       code: {
@@ -69,65 +77,52 @@ export async function exchange(p: URLSearchParams) {
     (p.has("scope") && p.get("scope") !== scope)
   )
     return null;
+  const codeFlow = p.get("grant_type") === "authorization_code";
+  if (!codeFlow && p.get("grant_type") !== "refresh_token") return null;
+  const credential = opaqueCredential.safeParse(
+    p.get(codeFlow ? "code" : "refresh_token"),
+  );
+  if (!credential.success) return null;
+  const hash = digest(credential.data);
+  const redirectUri = p.get("redirect_uri") ?? "";
+  const verified = verifier.safeParse(p.get("code_verifier"));
+  if (codeFlow && (!verified.success || !validRedirect(redirectUri)))
+    return null;
   const grantWhere = { clientId, revokedAt: null, expiresAt: { gt: now } };
+  const codeWhere = {
+    hash,
+    redirectUri,
+    challenge: verified.success ? digest(verified.data) : "",
+    expiresAt: { gt: now },
+    grant: grantWhere,
+  };
+  const refreshWhere = { refreshHash: hash, grant: grantWhere };
+  const select = { grant: { select: { id: true, userId: true } } } as const;
+  // Unknown credentials only perform an indexed lookup. Reserve a transaction
+  // connection only when there is an existing credential available to claim.
+  const row = codeFlow
+    ? await db.crmMcpCode.findFirst({ where: codeWhere, select })
+    : await db.crmMcpToken.findFirst({ where: refreshWhere, select });
+  if (!row) return null;
+  const grantId = row.grant.id;
   return db.$transaction(async (tx) => {
-    let grantId: string;
-    if (p.get("grant_type") === "authorization_code") {
-      const v = verifier.safeParse(p.get("code_verifier"));
-      if (!v.success) return null;
-      const where = {
-        hash: digest(p.get("code") ?? ""),
-        redirectUri: p.get("redirect_uri") ?? "",
-        challenge: digest(v.data),
-        expiresAt: { gt: now },
-        grant: grantWhere,
-      };
-      const row = await tx.crmMcpCode.findFirst({
-        where,
-        include: { grant: true },
-      });
-      if (!row || !(await connectorContext(row.grant.userId, tx))) return null;
-      if (
-        !(
-          await tx.crmMcpCode.updateMany({
-            where: { ...where, usedAt: null },
-            data: { usedAt: now },
-          })
-        ).count
-      ) {
-        await tx.crmMcpGrant.update({
-          where: { id: row.grantId },
-          data: { revokedAt: now },
+    if (!(await connectorContext(row.grant.userId, tx))) return null;
+    const claimed = codeFlow
+      ? await tx.crmMcpCode.updateMany({
+          where: { ...codeWhere, usedAt: null },
+          data: { usedAt: now },
+        })
+      : await tx.crmMcpToken.updateMany({
+          where: { ...refreshWhere, rotatedAt: null },
+          data: { rotatedAt: now },
         });
-        return null;
-      }
-      grantId = row.grantId;
-    } else if (p.get("grant_type") === "refresh_token") {
-      const where = {
-        refreshHash: digest(p.get("refresh_token") ?? ""),
-        grant: grantWhere,
-      };
-      const row = await tx.crmMcpToken.findFirst({
-        where,
-        include: { grant: true },
+    if (!claimed.count) {
+      await tx.crmMcpGrant.updateMany({
+        where: { id: grantId, revokedAt: null },
+        data: { revokedAt: now },
       });
-      if (!row || !(await connectorContext(row.grant.userId, tx))) return null;
-      if (
-        !(
-          await tx.crmMcpToken.updateMany({
-            where: { ...where, rotatedAt: null },
-            data: { rotatedAt: now },
-          })
-        ).count
-      ) {
-        await tx.crmMcpGrant.update({
-          where: { id: row.grantId },
-          data: { revokedAt: now },
-        });
-        return null;
-      }
-      grantId = row.grantId;
-    } else return null;
+      return null;
+    }
     const access = secret(),
       refresh = secret();
     await tx.crmMcpToken.create({
@@ -153,7 +148,6 @@ export async function authenticate(value: string) {
   const token = await db.crmMcpToken.findFirst({
     where: {
       accessHash: digest(value),
-      rotatedAt: null,
       accessExpiresAt: { gt: now },
       grant: { revokedAt: null, expiresAt: { gt: now } },
     },
@@ -162,6 +156,7 @@ export async function authenticate(value: string) {
         select: {
           id: true,
           userId: true,
+          locale: true,
           clientId: true,
           user: { select: { email: true } },
         },
@@ -177,5 +172,11 @@ export async function authenticate(value: string) {
     where: { id: token.grant.id },
     data: { lastUsedAt: now },
   });
-  return { ctx, clientId: token.grant.clientId, email: token.grant.user.email };
+  return {
+    ctx,
+    grantId: token.grant.id,
+    locale: isLocale(token.grant.locale) ? token.grant.locale : defaultLocale,
+    clientId: token.grant.clientId,
+    email: token.grant.user.email,
+  };
 }

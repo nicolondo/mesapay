@@ -1,10 +1,13 @@
+import { secureApi } from "@/lib/secureApi";
 import { oauthForm } from "@/lib/crm/mcp/requestBody";
 import { db } from "@/lib/db";
-import { digest, json } from "@/lib/crm/mcp/protocol";
-export async function POST(req: Request) {
+import { digest, json, opaqueCredential } from "@/lib/crm/mcp/protocol";
+async function handle(req: Request) {
   const p = await oauthForm(req);
   if (!p) return json({ error: "invalid_request" }, 400);
-  const hash = digest(p.get("token") ?? "");
+  const token = opaqueCredential.safeParse(p.get("token"));
+  if (!token.success || !p.get("client_id")) return json({});
+  const hash = digest(token.data);
   await db.crmMcpGrant.updateMany({
     where: {
       clientId: p.get("client_id") ?? "",
@@ -15,3 +18,5 @@ export async function POST(req: Request) {
   });
   return json({});
 }
+
+export const POST = secureApi(handle);

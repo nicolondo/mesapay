@@ -32,3 +32,7 @@ export function crmVisibleUserIds(
       return [];
   }
 }
+
+export function leadScope(ctx: { visibleUserIds: string[] | null }) {
+  return ctx.visibleUserIds === null ? {} : { assignedToUserId: { in: ctx.visibleUserIds } };
+}

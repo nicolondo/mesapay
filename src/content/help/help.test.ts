@@ -29,7 +29,7 @@ const HERE = import.meta.dirname ?? __dirname;
 const APP_DIR = join(HERE, "../../app");
 
 /** Carpetas cuyas pantallas tienen que estar en el mapa de cobertura. */
-const COVERED_ROOTS = ["operator", "mesero", "t/[slug]", "r", "p", "terminal"];
+const COVERED_ROOTS = ["crm-connector", "admin/ayuda", "admin/configuracion", "operator", "mesero", "t/[slug]", "r", "p", "terminal"];
 
 /* ───────────────────────────── Rutas de src/app ───────────────────────────── */
 

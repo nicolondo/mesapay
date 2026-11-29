@@ -17,6 +17,9 @@
 export type HelpCoverage = readonly string[] | { readonly internal: string };
 
 export const HELP_COVERAGE: Record<string, HelpCoverage> = {
+  "/crm-connector/authorize": ["conectar-crm"],
+  "/admin/ayuda/conectar-crm": ["conectar-crm"],
+  "/admin/configuracion": ["conectar-crm"],
   /* ── Panel del restaurante: inicio y configuración general ── */
   "/operator": ["conocer-el-panel", "la-caja"],
   "/operator/settings": ["por-donde-empezar"],

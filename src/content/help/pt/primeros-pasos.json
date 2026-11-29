@@ -3,6 +3,22 @@
   "description": "Deixe seu restaurante pronto: identidade, usuários, mesas por garçom, permissões, assinatura e idioma.",
   "articles": [
     {
+      "slug": "conectar-crm",
+      "title": "Como conectar um assistente ao CRM",
+      "summary": "O conector poderá consultar e editar prospectos e gerenciar contatos, atividades e reuniões dentro das suas permissões comerciais.",
+      "keywords": [
+        "CRM",
+        "MCP",
+        "Claude"
+      ],
+      "audience": [
+        "admin"
+      ],
+      "body": "No Claude, abra Personalizar → Conectores e adicione um conector personalizado. Cole https://mesapay.co/api/mcp-crm/mcp, escolha o registro automático do cliente OAuth, selecione Conectar e entre com sua conta de administrador do MESAPAY. Confira o cliente e o endereço de retorno antes de autorizar.\n\nPeça um resumo do funil ou o registro de uma ligação com um prospecto. Você também pode editar prospectos, contatos e reuniões. Use a aplicação web para enviar mensagens, excluir registros, converter prospectos, realizar operações em massa e administrar modelos, contas de e-mail e equipe.\n\nPara retirar a permissão, abra Configurações no painel administrativo do MESAPAY, localize o cliente em Conectores do CRM e selecione Revogar acesso.",
+      "links": [],
+      "updated": "2026-11-28"
+    },
+    {
       "slug": "por-donde-empezar",
       "title": "Por onde começar no MESAPAY",
       "summary": "O que fica pronto ao cadastrar seu restaurante e a ordem recomendada para deixá-lo funcionando: identidade, impostos, equipe, mesas, cardápio, impressão e pagamentos.",

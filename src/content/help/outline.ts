@@ -33,6 +33,7 @@ export type HelpOutlineEntry = {
 export const HELP_OUTLINE: Record<HelpCategoryId, HelpOutlineEntry[]> = {
   /* ─────────────────────────── primeros-pasos ─────────────────────────── */
   "primeros-pasos": [
+    { slug: "conectar-crm", title: "Conectar un asistente al CRM", covers: "Autorizar el acceso, gestionar prospectos y revocar el conector." },
     {
       slug: "por-donde-empezar",
       title: "Por dónde empezar con MESAPAY",

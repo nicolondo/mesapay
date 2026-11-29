@@ -1,3 +1,4 @@
+import { CrmConnectors } from "./CrmConnectors";
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import {
@@ -73,6 +74,8 @@ export default async function AdminConfiguracionPage() {
         <p className="mt-2 text-sm text-op-muted">{t("walletConfigHint")}</p>
         <Link href="/admin/wallet" className="mt-4 inline-flex min-h-11 items-center rounded-full bg-ink px-5 py-2 text-sm text-bone">{t("walletConfigLink")}</Link>
       </section>
+
+      <CrmConnectors />
 
       <section className="mb-6"><MenuAiCard initial={menuAi} /></section>
 

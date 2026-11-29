@@ -4,6 +4,7 @@
  * Call getCrmContext() at the top of every CRM route.
  * Returns null if the caller has no CRM role → respond 403.
  */
+import type { Prisma } from "@prisma/client";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { crmVisibleUserIds } from "./scope";
@@ -30,42 +31,20 @@ export interface CrmContext {
  */
 export async function getCrmContext(): Promise<CrmContext | null> {
   const session = await auth();
-  const user = session?.user;
-  if (!user?.id || !user.role) return null;
-  if (!CRM_ROLES.has(user.role)) return null;
+  return session?.user?.id ? resolveCrmContext(session.user.id) : null;
+}
 
-  // Fetch countryCode (not in JWT) and team in parallel.
-  const [dbUser, teamRows] =
-    user.role === "gerente_comercial"
-      ? await Promise.all([
-          db.user.findUnique({
-            where: { id: user.id },
-            select: { countryCode: true },
-          }),
-          db.user.findMany({
-            where: { managerId: user.id },
-            select: { id: true },
-          }),
-        ])
-      : await Promise.all([
-          db.user.findUnique({
-            where: { id: user.id },
-            select: { countryCode: true },
-          }),
-          Promise.resolve([] as { id: string }[]),
-        ]);
-
-  const teamIds = teamRows.map((u) => u.id);
-
-  const visibleUserIds = crmVisibleUserIds(
-    { id: user.id, role: user.role },
-    teamIds,
-  );
-
+export async function resolveCrmContext(userId: string, client: Prisma.TransactionClient = db): Promise<CrmContext | null> {
+  const user = await client.user.findUnique({
+    where: { id: userId },
+    select: { id: true, role: true, countryCode: true, disabledAt: true },
+  });
+  if (!user || user.disabledAt || !CRM_ROLES.has(user.role)) return null;
+  const team = user.role === "gerente_comercial"
+    ? await client.user.findMany({ where: { managerId: userId }, select: { id: true } })
+    : [];
   return {
-    userId: user.id,
-    role: user.role,
-    countryCode: dbUser?.countryCode ?? null,
-    visibleUserIds,
+    userId, role: user.role, countryCode: user.countryCode,
+    visibleUserIds: crmVisibleUserIds(user, team.map(member => member.id)),
   };
 }

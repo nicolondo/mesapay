@@ -13,6 +13,12 @@ const nextConfig: NextConfig = {
   // estático en public/presentacion/ con sus capturas. Next no sirve
   // index.html de una carpeta por su cuenta, así que la ruta sin archivo se
   // reescribe a él.
+  async headers() {
+    return [{ source: "/crm-connector/authorize", headers: [
+      { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+      { key: "Referrer-Policy", value: "no-referrer" },
+    ] }];
+  },
   async rewrites() {
     return [{ source: "/presentacion", destination: "/presentacion/index.html" }];
   },

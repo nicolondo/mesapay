@@ -227,9 +227,14 @@ test("returning from an order restores the filtered list and its scroll", async 
   await expect.poll(offset).toBe(0);
 });
 
-for (const via of ["menu", "reload-back", "reload-link", "slow-list", "detail-query"] as const) {
+for (const via of ["menu", "reload-back", "reload-link", "slow-list", "detail-query", "page-two"] as const) {
   test(`returning via ${via} keeps the list entry`, async ({ page, isMobile }) => {
-    await fixture(page, "es", 42);
+    await fixture(page, "es", via === "page-two" ? 95 : 42);
+    if (via === "page-two") {
+      const next = page.locator('a[href*="page=2#ordenes-lista"]');
+      await page.goto((await next.getAttribute("href"))!);
+      await expect(page).toHaveURL(/page=2#ordenes-lista$/);
+    }
     const listUrl = page.url();
     const panel = page.locator("#operator-content");
     const row = page.locator('#ordenes-lista a[href^="/operator/orders/"]:visible').nth(30);
@@ -243,6 +248,8 @@ for (const via of ["menu", "reload-back", "reload-link", "slow-list", "detail-qu
     if (via === "menu") {
       if (isMobile) await page.getByRole("button", { name: "Abrir menú", exact: true }).click();
       await page.locator('nav a[href="/operator/orders"]:visible').click();
+    } else if (via === "page-two") {
+      await page.goBack();
     } else if (via === "detail-query") {
       await page.evaluate(() => history.pushState(null, "", "?enviada=1"));
       await expect(page).toHaveURL(/enviada=1/);
@@ -251,7 +258,7 @@ for (const via of ["menu", "reload-back", "reload-link", "slow-list", "detail-qu
       // Hold back the list height across the route commit, then reveal its rows.
       const style = await page.addStyleTag({ content: "#ordenes-lista > * { display: none !important }" });
       await page.goBack();
-      await expect(page.locator("#ordenes-lista")).toBeAttached();
+      await expect(page).toHaveURL(listUrl);
       await page.waitForTimeout(2200);
       await style.evaluate(el => el.parentNode?.removeChild(el));
     } else {
@@ -260,7 +267,7 @@ for (const via of ["menu", "reload-back", "reload-link", "slow-list", "detail-qu
       if (via === "reload-link") await link.click();
       else await page.goBack();
     }
-    await expect(page.locator("#ordenes-lista")).toBeVisible();
+    await expect(page.locator("#ordenes-lista:visible")).toBeVisible();
     await expect.poll(offset).toBe(before);
     await expect(page).toHaveURL(listUrl);
   });

@@ -4,6 +4,10 @@ import { useLayoutEffect, useRef } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { readScrollEntries, restoreScrollTop, saveScrollEntries, type ScrollEntry } from "./scrollerHistory";
 
+function newScrollId() {
+  return Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+}
+
 export function ScrollerNavigationReset({ scrollerId, storageKey, listPath }: {
   scrollerId: string;
   storageKey?: string;
@@ -16,7 +20,6 @@ export function ScrollerNavigationReset({ scrollerId, storageKey, listPath }: {
   const current = useRef<ScrollEntry | null>(null);
   const popped = useRef<string | null>(null);
   const clicked = useRef<{ href: string; top: number } | null>(null);
-  const returnTarget = useRef<ScrollEntry | null>(null);
 
   useLayoutEffect(() => {
     const onPop = () => {
@@ -45,11 +48,11 @@ export function ScrollerNavigationReset({ scrollerId, storageKey, listPath }: {
     if (previous && clicked.current?.href === location.href) previous.top = clicked.current.top;
     const origin = !restoring && previous && listPath && pathname.startsWith(listPath + "/")
       && previous.href.split("?")[0] === listPath;
-    const target = returnTarget.current?.href === href ? returnTarget.current : undefined;
     const entry: ScrollEntry = exact ?? {
-      id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-"),
+      id: newScrollId(),
       href,
-      top: target?.top ?? fallback?.top ?? (samePath ? panel.scrollTop : 0),
+      hash: location.hash,
+      top: fallback?.top ?? (samePath ? panel.scrollTop : 0),
       listId: origin ? previous.id : samePath ? previous?.listId : undefined,
       listImmediatelyBefore: !!origin && clicked.current?.href === location.href,
     };
@@ -57,12 +60,11 @@ export function ScrollerNavigationReset({ scrollerId, storageKey, listPath }: {
     registry.set(entry.id, entry);
     if (registry.size > 30) registry.delete(registry.keys().next().value!);
     current.current = entry;
-    returnTarget.current = null;
     clicked.current = null;
     popped.current = null;
 
     const markEntry = () => {
-      if (history.state?.mpScrollId !== entry.id) {
+      if (location.pathname + location.search === href && history.state?.mpScrollId !== entry.id) {
         history.replaceState({ ...history.state, mpScrollId: entry.id }, "");
       }
     };
@@ -73,11 +75,11 @@ export function ScrollerNavigationReset({ scrollerId, storageKey, listPath }: {
     const onScroll = () => {
       if (!pending && !popped.current && location.pathname + location.search === href) entry.top = panel.scrollTop;
     };
-    const stop = exact || restoring || target || (previous && !samePath)
+    const stop = exact || restoring || (previous && !samePath)
       ? restoreScrollTop(panel, entry.top, () => {
           pending = false;
           onScroll();
-        })
+        }, !!location.hash && (restoring || !!exact))
       : undefined;
     pending = !!stop;
 
@@ -98,10 +100,16 @@ export function ScrollerNavigationReset({ scrollerId, storageKey, listPath }: {
       // A query pushed inside the detail adds a history step in between.
       if (list && list.href.split("?")[0] === listPath && link.pathname === listPath && !link.search && !link.hash) {
         event.preventDefault();
-        if (entry.listImmediatelyBefore) router.back();
+        if (entry.listImmediatelyBefore && location.pathname + location.search === href) router.back();
         else {
-          returnTarget.current = list;
-          router.replace(list.href, { scroll: false });
+          // The preceding entry may now be another detail. Replace this step
+          // with a fresh document carrying the original list's scroll position.
+          // Give the copy its own token for subsequent Back/Forward traversals.
+          const id = newScrollId();
+          registry.set(id, { ...list, id });
+          persist();
+          history.replaceState({ ...history.state, mpScrollId: id }, "", list.href + (list.hash ?? ""));
+          location.reload();
         }
       }
     };

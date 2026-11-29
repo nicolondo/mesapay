@@ -1,6 +1,7 @@
 export type ScrollEntry = {
   id: string;
   href: string;
+  hash?: string;
   top: number;
   listId?: string;
   listImmediatelyBefore?: boolean;
@@ -24,7 +25,7 @@ export function saveScrollEntries(key: string | undefined, entries: Map<string, 
   }
 }
 
-export function restoreScrollTop(panel: HTMLElement, top: number, settled?: () => void) {
+export function restoreScrollTop(panel: HTMLElement, top: number, settled?: () => void, afterFragment = false) {
   const apply = () => {
     const reachable = Math.min(top, Math.max(0, panel.scrollHeight - panel.clientHeight));
     if (panel.scrollTop !== reachable) panel.scrollTop = reachable;
@@ -33,7 +34,7 @@ export function restoreScrollTop(panel: HTMLElement, top: number, settled?: () =
   let applied = apply();
   let height = panel.scrollHeight;
   let expired = false;
-  if (Math.abs(applied - top) < 1 && !panel.querySelector("[data-scroll-loading]")) return;
+  if (!afterFragment && Math.abs(applied - top) < 1 && !panel.querySelector("[data-scroll-loading]")) return;
 
   const listeners = new AbortController();
   const resize = new ResizeObserver(retry);
@@ -52,7 +53,16 @@ export function restoreScrollTop(panel: HTMLElement, top: number, settled?: () =
     if (!panel.querySelector("[data-scroll-loading]")) finish();
   }, 30_000);
 
+  // Chromium applies the fragment jump after React layout effects on Back.
+  // Reapply once after that jump, even if the offset was initially reachable.
+  let fragmentFrame = afterFragment ? requestAnimationFrame(() => {
+    fragmentFrame = undefined;
+    applied = apply();
+    retry();
+  }) : undefined;
+
   function stop() {
+    if (fragmentFrame !== undefined) cancelAnimationFrame(fragmentFrame);
     clearTimeout(deadline);
     observer.disconnect();
     resize.disconnect();
@@ -63,7 +73,7 @@ export function restoreScrollTop(panel: HTMLElement, top: number, settled?: () =
     settled?.();
   }
   function retry() {
-    if (listeners.signal.aborted) return;
+    if (listeners.signal.aborted || fragmentFrame !== undefined) return;
     const loading = panel.querySelector("[data-scroll-loading]");
     if (!loading && panel.scrollHeight === height && panel.scrollTop !== applied) return finish();
     height = panel.scrollHeight;

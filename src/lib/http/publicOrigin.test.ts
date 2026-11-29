@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appOrigin, publicOrigin } from "./publicOrigin";
+import { appOrigin, orderReturnOrigin, publicOrigin } from "./publicOrigin";
 
 /**
  * En producción `req.url` trae el host interno de `next start`
@@ -87,4 +87,30 @@ describe("appOrigin", () => {
 it("reads the Next Headers adapter even when it also has an internal headers property", () => {
   const adapter = Object.assign(new Headers({host:"www.mesapay.co","x-forwarded-proto":"https"}), { headers: {} });
   expect(publicOrigin(adapter)).toBe("https://www.mesapay.co");
+});
+
+describe("retorno del banco al pedido", () => {
+  it.each(["tienda", "admin", "www"])("conserva el host autorizado %s, esquema y puerto configurados", (sub) => {
+    vi.stubEnv("APP_PUBLIC_BASE_URL", "https://example.test:8443");
+    const host = sub + ".example.test:8443";
+    expect(orderReturnOrigin(req({host}), "tienda")).toBe("https://" + host);
+  });
+
+  it("vuelve al ápice de MESAPAY desde localhost sin configuración", () => {
+    expect(orderReturnOrigin(req({host: "localhost:3599", "x-forwarded-host": "localhost:3599"}), "tienda")).toBe("https://mesapay.co");
+  });
+
+  it("reconoce el puerto HTTPS predeterminado en Host", () => {
+    vi.stubEnv("APP_PUBLIC_BASE_URL", "https://example.test");
+    expect(orderReturnOrigin(req({ host: "tienda.example.test:443" }), "tienda")).toBe("https://tienda.example.test");
+  });
+
+  it.each(["example.test", "otro.example.test", "ajeno.test", "tienda.example.test:8000",
+    "tienda.example.test.evil.com", "example.test.evil.com", "tienda%2eexample.test",
+    "tienda.example.test#fragment", ""])(
+    "usa el origen canónico para %s", (host) => {
+      vi.stubEnv("APP_PUBLIC_BASE_URL", "https://example.test");
+      expect(orderReturnOrigin(req({host, "x-forwarded-host": "otro.test"}), "tienda")).toBe("https://example.test");
+    },
+  );
 });

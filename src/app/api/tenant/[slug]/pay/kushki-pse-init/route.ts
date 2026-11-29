@@ -6,7 +6,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
-import { appOrigin } from "@/lib/http/publicOrigin";
+import { orderReturnOrigin } from "@/lib/http/publicOrigin";
 import {
   getPaymentProvider,
   getRestaurantPrivateKey,
@@ -216,11 +216,7 @@ async function POSTHandler(
       ? session.user.id
       : null;
 
-  // Origin para construir el callbackUrl absoluto que Kushki necesita.
-  // Detrás de nginx/proxy, req.url es la URL interna (localhost:3301),
-  // no la que ve el cliente. APP_PUBLIC_BASE_URL (canónica) → headers
-  // host/x-forwarded-* del request; nunca req.url.
-  const origin = appOrigin(req);
+  const origin = orderReturnOrigin(req, tenant.slug);
   // Reserve before network I/O; retries reuse the token's request key.
   const tracking = await capturePaymentTrackingFields({ restaurantId: tenant.id, mode, currency: "COP", privateKey: privateKey ?? undefined });
   const intent = await reservePayment({ orderId: order.id, method: "kushki_pse", status: "pending", amountCents: parsed.data.amountCents, tipCents: parsed.data.tipCents, collectedByUserId, ...tracking }, parsed.data.token ?? req.headers.get("Idempotency-Key") ?? undefined);

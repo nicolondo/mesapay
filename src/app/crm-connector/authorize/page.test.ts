@@ -100,13 +100,7 @@ it.each([
   expect(action(await Consent(props))).toBeTypeOf("function");
 });
 
-it("redirects www consent once and preserves the authorization request", async () => {
-  h.host = "www.mesapay.co";
-  const url = new URL("/crm-connector/authorize", "https://mesapay.co");
-  url.search = new URLSearchParams(await props.searchParams).toString();
-  await expect(Consent(props)).rejects.toMatchObject({
-    digest: expect.stringContaining(url.href),
-  });
-  h.host = url.host;
-  expect(action(await Consent(props))).toBeTypeOf("function");
+it.each(["www", "admin", "tienda"])("rejects consent rendered directly on %s", async (subdomain) => {
+  h.host = subdomain + ".mesapay.co";
+  await expect(Consent(props)).rejects.toThrow("404");
 });

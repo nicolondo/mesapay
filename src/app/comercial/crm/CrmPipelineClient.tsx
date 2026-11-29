@@ -13,6 +13,7 @@ import { useTranslations, useFormatter } from "next-intl";
 import { openWhatsApp } from "@/lib/crm/openWhatsApp";
 import { applyDrop, applyDropCounts } from "@/lib/crm/kanbanDnd";
 import { navigateToLead } from "@/lib/crm/leadNavigation";
+import { leadListChanged } from "@/lib/crm/leadListDiff";
 import { CrmNewLeadSheet } from "./CrmNewLeadSheet";
 import { InstallCrmApp } from "../InstallCrmApp";
 
@@ -741,11 +742,12 @@ export function CrmPipelineClient({
         }
 
         if (!nextCursor) {
-          // Only one page — identity guard before swapping
-          type Projection = { id: string; stage: string; lastActivityAt: string | null };
-          const project = (arr: LeadCard[]): Projection[] =>
-            arr.map((l) => ({ id: l.id, stage: l.stage, lastActivityAt: l.lastActivityAt ? String(l.lastActivityAt) : null }));
-          if (JSON.stringify(project(page1Leads)) !== JSON.stringify(project(leadsRef.current))) {
+          // Una sola página: sólo se cambia el estado si algo cambió de verdad,
+          // y eso se mira sobre el lead ENTERO. Comparando sólo
+          // id/etapa/última actividad, editar un contacto no contaba como
+          // cambio y la tarjeta se quedaba con el teléfono viejo aunque la API
+          // ya trajera el nuevo.
+          if (leadListChanged(leadsRef.current, page1Leads)) {
             startTransition(() => {
               setLeads(page1Leads);
               setCursor(undefined);

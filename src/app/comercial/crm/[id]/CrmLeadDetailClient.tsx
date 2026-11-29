@@ -1620,17 +1620,29 @@ export function CrmLeadDetailClient({
   // Cada guardado local incrementa esto; una respuesta que salió ANTES se
   // descarta, para no pisar la edición que el comercial acaba de hacer.
   const writeSeqRef = useRef(0);
+  // Número de orden de cada revalidación: sólo puede pintar la ÚLTIMA que se
+  // pidió. Sin esto, una respuesta lenta que salió antes llegaba después y
+  // devolvía la ficha a los datos viejos.
+  const revalidateSeqRef = useRef(0);
+  // Y además se cancela la anterior: así una petición del lead que acabamos de
+  // dejar (← → o volver atrás) no llega nunca a resolverse.
+  const inFlightRef = useRef<AbortController | null>(null);
   const revalidate = useCallback(async (force = false) => {
     const now = Date.now();
     if (!force && now - lastRevalidateRef.current < 1500) return;
     lastRevalidateRef.current = now;
-    const seq = writeSeqRef.current;
+    const seq = ++revalidateSeqRef.current;
+    const writes = writeSeqRef.current;
+    inFlightRef.current?.abort();
+    const request = new AbortController();
+    inFlightRef.current = request;
     try {
-      const res = await fetch(`/api/crm/leads/${leadId}`);
+      const res = await fetch(`/api/crm/leads/${leadId}`, { signal: request.signal });
       if (!res.ok) return;
       const fresh: LeadDetailPayload = await res.json();
-      // Otro lead (← →) o un guardado posterior: la respuesta ya no sirve.
-      if (fresh.lead.id !== leadId || seq !== writeSeqRef.current) return;
+      if (seq !== revalidateSeqRef.current) return; // ya salió una petición posterior
+      if (writes !== writeSeqRef.current) return;   // se guardó algo mientras volaba
+      if (fresh.lead.id !== leadId) return;         // cinturón: nunca otro lead
       startTransition(() => {
         setLead(fresh.lead);
         setContacts(fresh.contacts);
@@ -1638,7 +1650,7 @@ export function CrmLeadDetailClient({
         setAppointments(fresh.appointments);
       });
     } catch {
-      // Sin red: se queda lo que hay en pantalla.
+      // Cancelada o sin red: se queda lo que hay en pantalla.
     }
   }, [leadId]);
 
@@ -1653,7 +1665,11 @@ export function CrmLeadDetailClient({
 
   // Al abrir la ficha, y al cambiar de lead con ← →, SIN throttle: es el único
   // momento en que se puede estar pintando un payload reproducido del historial.
-  useEffect(() => { void revalidate(true); }, [revalidate]);
+  useEffect(() => {
+    void revalidate(true);
+    // Al cambiar de lead o al salir, lo que esté en vuelo deja de importar.
+    return () => { inFlightRef.current?.abort(); inFlightRef.current = null; };
+  }, [revalidate, leadId]);
 
   // Al recuperar el foco (volver a la pestaña o a la PWA), con throttle.
   useEffect(() => {

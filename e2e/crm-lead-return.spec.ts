@@ -54,6 +54,9 @@ async function fixture(page: Page) {
   });
   await db.crmContact.createMany({ data: leads.map((lead, i) => ({
     leadId: lead.id, name: `Contacto ${i + 1}`, role: "Dueño", isPrimary: true,
+    // Con teléfono: la tarjeta del listado pinta el botón «Llamar» con
+    // `tel:<número>`, que es por donde se comprueba que llega la edición.
+    phone: "+573001112233",
   })) });
 
   await page.route(/^https?:\/\//, route =>
@@ -245,5 +248,94 @@ test("el filtro de origen sobrevive a entrar a un lead y volver, con su posició
   expect(painted.length).toBeGreaterThan(0);
   expect({ painted }).toEqual({ painted: painted.map(() => top) });
   await expect.poll(() => offset(page)).toBe(top);
+  expect(browserErrors).toEqual([]);
+});
+
+test("el listado refleja la edición de un contacto al volver", async ({ page }) => {
+  const { leads, browserErrors } = await fixture(page);
+  const lead = leads[3];
+  const cards = page.locator('[data-testid="crm-lead-card"]').filter({ visible: true });
+  const callLink = (phone: string) => page.locator(`a[href="tel:${phone}"]`);
+  // Buscar hasta dejar UN solo resultado: así la revalidación del listado toma
+  // el camino de una sola página, que es el que comparaba cuatro campos y se
+  // tragaba los cambios de contacto.
+  await page.getByRole("searchbox").fill(lead.name);
+  await expect(cards).toHaveCount(1);
+  await expect(callLink("+573001112233").filter({ visible: true })).toHaveCount(1);
+
+  await leadLink(page, lead.id).click();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${lead.id}$`));
+  await onScreen(page.getByRole("button", { name: /editar/i })).click();
+  await page.locator('form input[type="tel"]').first().fill("3009998877");
+  await page.getByRole("button", { name: /guardar/i }).first().click();
+  await expect(onScreen(page.getByText("+573009998877"))).toBeVisible();
+
+  // La revalidación del listado al volver: esperamos SU respuesta, que es la
+  // que ya trae el número nuevo, antes de mirar la tarjeta.
+  const listRefresh = page.waitForResponse(res =>
+    /\/api\/crm\/leads\?/.test(res.url()) && res.request().method() === "GET");
+  await returnToList(page).click();
+  await expect(page).toHaveURL(/\/comercial\/crm$/);
+  // Ojo: hasta que el pipeline no está montado, lo que se ve es la ficha (que
+  // sí tiene el número nuevo) y cualquier aserción pasaría de rebote.
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await expect(cards).toHaveCount(1);
+  await listRefresh;
+
+  // La tarjeta tiene que acabar llamando al número nuevo, sin recargar.
+  await expect(callLink("+573009998877").filter({ visible: true })).toHaveCount(1);
+  await expect(callLink("+573001112233")).toHaveCount(0);
+  expect(browserErrors).toEqual([]);
+});
+
+test("una respuesta vieja de la ficha no pisa a una más nueva", async ({ page }) => {
+  const { leads, browserErrors } = await fixture(page);
+  const lead = leads[7];
+  await leadLink(page, lead.id).click();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${lead.id}$`));
+  // La ficha pinta cada sección dos veces (columna móvil y de escritorio) y
+  // sólo una es visible: se cuentan las visibles, que es estable, en vez de
+  // resolver «la primera visible».
+  const enPantalla = (text: string) => page.getByText(text).filter({ visible: true }).count();
+  await expect.poll(() => enPantalla("Contacto 8")).toBe(1);
+
+  // El payload de AHORA, con el contacto viejo: es el que una petición lenta
+  // devolverá TARDE, cuando en pantalla ya esté el nuevo.
+  const stale = await (await page.request.get(`/api/crm/leads/${lead.id}`)).text();
+  expect(stale).toContain("Contacto 8");
+
+  // Se retiene la primera revalidación desde dentro de la página (page.route
+  // no sirve: serializa los handlers y la segunda petición no saldría).
+  // El doble respeta la cancelación, como haría un fetch de verdad.
+  await page.evaluate(([path, body]) => {
+    const original = window.fetch.bind(window);
+    let seen = 0;
+    const slot = window as unknown as { __release?: () => void };
+    window.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (!url.includes(path) || ++seen !== 1) return original(input, init);
+      await new Promise<void>(resolve => { slot.__release = resolve; });
+      if (init?.signal?.aborted) throw new DOMException("cancelada", "AbortError");
+      return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
+    };
+  }, [`/api/crm/leads/${lead.id}`, stale] as const);
+
+  // Petición 1: sale con los datos viejos y se queda retenida.
+  await page.waitForTimeout(1600); // supera el throttle de 1,5 s
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect.poll(() => page.evaluate(() =>
+    typeof (window as unknown as { __release?: () => void }).__release === "function")).toBe(true);
+
+  // Cambio externo + petición 2: esta sí responde, y pinta lo nuevo.
+  await db.crmContact.updateMany({ where: { leadId: lead.id }, data: { name: "Contacto de otra pestaña" } });
+  await page.waitForTimeout(1600);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect.poll(() => enPantalla("Contacto de otra pestaña")).toBe(1);
+
+  // Se libera la vieja: no puede devolver la ficha al contacto anterior.
+  await page.evaluate(() => (window as unknown as { __release?: () => void }).__release?.());
+  await page.waitForTimeout(1500);
+  expect(await enPantalla("Contacto de otra pestaña")).toBe(1);
+  expect(await enPantalla("Contacto 8")).toBe(0);
   expect(browserErrors).toEqual([]);
 });

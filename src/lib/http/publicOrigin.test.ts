@@ -83,3 +83,8 @@ describe("appOrigin", () => {
     spy.mockRestore();
   });
 });
+
+it("reads the Next Headers adapter even when it also has an internal headers property", () => {
+  const adapter = Object.assign(new Headers({host:"www.mesapay.co","x-forwarded-proto":"https"}), { headers: {} });
+  expect(publicOrigin(adapter)).toBe("https://www.mesapay.co");
+});

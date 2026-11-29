@@ -3,6 +3,22 @@
   "description": "Get your restaurant ready: identity, users, tables by waiter, permissions, subscription and language.",
   "articles": [
     {
+      "slug": "conectar-crm",
+      "title": "How to connect an assistant to the CRM",
+      "summary": "It can read and edit prospects and manage contacts, activities and appointments within your sales permissions.",
+      "keywords": [
+        "CRM",
+        "MCP",
+        "Claude"
+      ],
+      "audience": [
+        "admin"
+      ],
+      "body": "In Claude, open Customize → Connectors and add a custom connector. Paste https://mesapay.co/api/mcp-crm/mcp, choose automatic OAuth client registration, select Connect and sign in with your MESAPAY administrator account. Review the client and return address before authorizing.\n\nAsk for a pipeline summary or have it record a call with a prospect. You can also update prospects, contacts and appointments. Use the web app for sending messages, deleting records, conversions, bulk operations and managing templates, mail accounts or the sales team.\n\nTo withdraw permission, open Settings in the MESAPAY admin panel, find the client under CRM connectors and revoke its grants.\n\nThe section shows the user and client for every grant. Revoking removes all authorizations for that pair. To enable or disable sales team access, check the confirmation box and apply the change.",
+      "links": [],
+      "updated": "2026-11-28"
+    },
+    {
       "slug": "por-donde-empezar",
       "title": "Getting started with MESAPAY",
       "summary": "What's ready as soon as you register your restaurant, and the recommended order to get it running: identity, taxes, team, tables, menu, printing and payments.",

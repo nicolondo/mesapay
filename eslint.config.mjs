@@ -18,6 +18,9 @@ import i18next from "eslint-plugin-i18next";
  * MIGRATED cubra `src/**` entero.
  */
 const MIGRATED = [
+  "src/app/admin/configuracion/CrmConnectors.tsx",
+  "src/app/crm-connector/**/*.tsx",
+  "src/app/admin/ayuda/**/*.tsx",
   "src/components/WalletPendingBalance.tsx",
   "src/components/WalletTrackingPanel.tsx",
   "src/components/walletTracking/**/*.{ts,tsx}",

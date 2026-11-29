@@ -154,6 +154,10 @@ export const UNRELATED_MODELS: Readonly<Record<string, string>> = {
   CreditNoteFileSeries: "Consecutivo de nombres de archivo DIAN por NIT: ídem.",
   SupportDocumentSeries:
     "Consecutivo del documento soporte y de su nota de ajuste por NIT y ambiente: los números usados quedan quemados.",
+  CrmMcpClient: "Cliente OAuth de plataforma.",
+  CrmMcpGrant: "Autorización vinculada al usuario de plataforma.",
+  CrmMcpCode: "Código de un solo uso vinculado a la autorización.",
+  CrmMcpToken: "Credencial vinculada a la autorización.",
   CrmContact: "Cuelga de CrmLead, que se conserva.",
   CrmActivity: "CRM de ventas de la plataforma (cuelga del lead).",
   CrmAppointment: "CRM de ventas de la plataforma (cuelga del lead).",

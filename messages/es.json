@@ -12252,5 +12252,28 @@
     "dinerNoPct": "Descuento del comensal {name}",
     "removeError": "No se pudo quitar el descuento: la cuenta ya tiene pagos, está en cobro o ya está facturada.",
     "reverted": "Se quitó el descuento del cliente {name} porque el cobro no se completó. Si sigue siendo él, escógelo de nuevo."
+  },
+  "crmConnector": {
+    "title": "Conectores del CRM",
+    "help": "Cómo conectar un asistente al CRM",
+    "empty": "No hay conectores activos.",
+    "created": "Creado el {date}",
+    "last": "Último uso: {date}",
+    "never": "Sin actividad",
+    "revoke": "Revocar acceso",
+    "consent": "¿Permitir que {client} acceda al CRM?",
+    "identity": "Cuenta de MESAPAY: {email}",
+    "permissions": "Podrá leer tus prospectos, editar sus datos y registrar contactos, actividades y citas con tu alcance comercial.",
+    "destination": "La autorización volverá a {uri}",
+    "allow": "Autorizar",
+    "deny": "Denegar",
+    "denied": "Tu cuenta no tiene permiso para autorizar conectores.",
+    "salesOn": "Los comerciales pueden autorizar conectores.",
+    "salesOff": "Solo los administradores pueden autorizar conectores.",
+    "confirmEnable": "Confirmo que quiero habilitar los conectores para el equipo comercial.",
+    "confirmDisable": "Confirmo que quiero desactivar el acceso del equipo comercial.",
+    "apply": "Aplicar cambio",
+    "owner": "Usuario: {email}",
+    "revokeAll": "Revocar todos los permisos de este cliente para este usuario"
   }
 }

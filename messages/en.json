@@ -12252,5 +12252,28 @@
     "dinerNoPct": "Diner {name} discount",
     "removeError": "Couldn't remove the discount: the tab already has payments, is being charged or is already invoiced.",
     "reverted": "Customer {name}'s discount was removed because the charge wasn't completed. If it's still them, pick them again."
+  },
+  "crmConnector": {
+    "title": "CRM connectors",
+    "help": "How to connect an assistant to the CRM",
+    "empty": "There are no active connectors.",
+    "created": "Created on {date}",
+    "last": "Last used: {date}",
+    "never": "Never used",
+    "revoke": "Revoke access",
+    "consent": "Allow {client} to access your CRM?",
+    "identity": "MESAPAY account: {email}",
+    "permissions": "It can read and edit prospects and manage contacts, activities and appointments within your sales permissions.",
+    "destination": "Authorization will return to {uri}",
+    "allow": "Authorize",
+    "deny": "Deny",
+    "denied": "Your account does not have permission to authorize connectors.",
+    "salesOn": "Sales users can authorize connectors.",
+    "salesOff": "Only administrators can authorize connectors.",
+    "confirmEnable": "I confirm that I want to enable connectors for the sales team.",
+    "confirmDisable": "I confirm that I want to disable connector access for the sales team.",
+    "apply": "Apply change",
+    "owner": "User: {email}",
+    "revokeAll": "Revoke all grants for this client and user"
   }
 }

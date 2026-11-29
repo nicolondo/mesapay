@@ -27,7 +27,8 @@ const HOST_RE = /^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(?::\d{1,5})?$/
 const DEFAULT_ORIGIN = "https://mesapay.co";
 
 function headersOf(source: HeaderSource): Pick<Headers, "get"> {
-  return "headers" in source ? source.headers : source;
+  // Next's read-only Headers adapter also has an internal "headers" property.
+  return "get" in source ? source : source.headers;
 }
 
 /** Primer valor de un header que puede venir como lista (`a, b`) tras varios proxies. */

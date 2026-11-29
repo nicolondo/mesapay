@@ -642,6 +642,7 @@ model PlanConfig {
 /// necesidad de redeploy, pero está pensado para crecer (otros
 /// toggles plataforma-wide). La fila usa id="singleton" como pk.
 model PlatformConfig {
+  crmMcpSalesEnabled Boolean @default(false)
   id                            String   @id @default("singleton")
   /// "mock" | "sandbox" | "production". Usamos String en vez de enum
   /// para permitir modos futuros sin schema migration. Si el valor
@@ -917,6 +918,7 @@ enum CommissionStatus {
 /// siendo correcto — y es exactamente lo que NO se puede pedirle al
 /// comensal ahora que se registra por comercio.
 model User {
+  crmMcpGrants CrmMcpGrant[]
   createdCreditNotes CreditNote[]
 
   sessionVersion Int @default(0)
@@ -5521,4 +5523,52 @@ model TerminalPrintReservation {
   serial    String   @id
   jobId     String
   createdAt DateTime @default(now())
+}
+
+model CrmMcpClient {
+  createdAt DateTime @default(now())
+  id String @id @default(cuid())
+  name String
+  redirectUris String[]
+  grants CrmMcpGrant[]
+  @@index([createdAt])
+}
+
+model CrmMcpGrant {
+  locale String @default("es")
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientId String
+  client CrmMcpClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  lastUsedAt DateTime?
+  revokedAt DateTime?
+  expiresAt DateTime
+  code CrmMcpCode?
+  tokens CrmMcpToken[]
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@index([clientId, userId])
+}
+
+model CrmMcpCode {
+  hash String @id
+  grantId String @unique
+  grant CrmMcpGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  redirectUri String
+  challenge String
+  expiresAt DateTime
+  usedAt DateTime?
+  @@index([expiresAt])
+}
+
+model CrmMcpToken {
+  accessHash String @id
+  refreshHash String @unique
+  accessExpiresAt DateTime
+  rotatedAt DateTime?
+  grantId String
+  grant CrmMcpGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  @@index([grantId])
 }

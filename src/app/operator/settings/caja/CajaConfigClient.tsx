@@ -65,6 +65,26 @@ export function CajaConfigClient({
   const printValue: "auto" | "on" | "off" =
     printTicket === null ? "auto" : printTicket ? "on" : "off";
 
+  function choosePrint(value: "auto" | "on" | "off") {
+    setPrintTicket(value === "auto" ? null : value === "on");
+  }
+
+  /** Flechas dentro del grupo: elige el vecino y le pasa el foco. */
+  function movePrintFocus(e: React.KeyboardEvent<HTMLButtonElement>, index: number) {
+    const step = e.key === "ArrowRight" || e.key === "ArrowDown"
+      ? 1
+      : e.key === "ArrowLeft" || e.key === "ArrowUp"
+        ? -1
+        : 0;
+    if (step === 0) return;
+    e.preventDefault();
+    const next = (index + step + printOptions.length) % printOptions.length;
+    choosePrint(printOptions[next].value);
+    const group = e.currentTarget.parentElement;
+    const target = group?.children[next];
+    if (target instanceof HTMLElement) target.focus();
+  }
+
   return (
     <div className="space-y-4">
       <div className="mp-panel">
@@ -93,15 +113,20 @@ export function CajaConfigClient({
                 {t("printDesc")}
               </p>
               <div className="mp-seg mt-3" role="radiogroup" aria-label={t("printTitle")}>
-                {printOptions.map((o) => (
+                {printOptions.map((o, i) => (
                   <button
                     key={o.value}
                     type="button"
                     role="radio"
                     aria-checked={printValue === o.value}
-                    onClick={() =>
-                      setPrintTicket(o.value === "auto" ? null : o.value === "on")
-                    }
+                    // `data-active` es lo que pinta el resalte del grupo
+                    // segmentado (workspace: `.mp-seg__i[data-active="true"]`).
+                    data-active={printValue === o.value}
+                    // Un radiogroup se recorre con flechas y es UN solo parada
+                    // de tabulación: sólo el elegido entra en el orden de tabs.
+                    tabIndex={printValue === o.value ? 0 : -1}
+                    onKeyDown={(e) => movePrintFocus(e, i)}
+                    onClick={() => choosePrint(o.value)}
                     className="mp-seg__i"
                   >
                     {o.label}

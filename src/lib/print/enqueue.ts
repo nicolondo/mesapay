@@ -32,6 +32,7 @@ import {
 } from "./routing";
 import { roleLabelKey } from "@/lib/orders/placedBy";
 import { loadRoundTicket, type RoundTicket } from "./ticketData";
+import { ticketDestinationOf } from "./ticketDestination";
 
 /**
  * Traduce la comanda a un documento térmico listo para renderizar. Todos
@@ -55,12 +56,17 @@ export async function buildThermalTicket(
         ? t("ticketBarSub", { sub: ticket.barSubStation.toUpperCase() })
         : t("ticketBar");
 
+  // Destino: una sola regla para los dos caminos de impresión
+  // (src/lib/print/ticketDestination.ts). En una venta de caja la línea
+  // gigante lleva SÓLO el nombre; «CAJA» va en los metadatos de abajo.
+  const destination = ticketDestinationOf(ticket.order);
   const destinationLine =
-    ticket.order.orderType === "pickup"
-      ? t("ticketPickup", {
-          name: ticket.order.pickupName ?? displayOrderCode(ticket.order.shortCode),
-        })
-      : t("ticketTable", { number: ticket.order.tableNumber });
+    destination.kind === "table"
+      ? t("ticketTable", { number: destination.number })
+      : destination.kind === "pickup"
+        ? t("ticketPickup", { name: destination.name })
+        : destination.name.toUpperCase();
+  const counterTag = destination.kind === "counter" ? `${t("ticketCounterTag")} · ` : "";
 
   // Sólo la hora: `formatDate` trae dateStyle/timeStyle por defecto y
   // combinarlos con hour/minute hace explotar a Intl, por eso van en
@@ -93,7 +99,7 @@ export async function buildThermalTicket(
     paperWidthMm,
     stationLine,
     destinationLine,
-    metaLine: `${displayOrderCode(ticket.order.shortCode)} · R${ticket.roundSeq} · ${time}`,
+    metaLine: `${counterTag}${displayOrderCode(ticket.order.shortCode)} · R${ticket.roundSeq} · ${time}`,
     placedByLine,
     noticeLine:
       ticket.order.servingMode === "together"

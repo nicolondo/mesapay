@@ -58,6 +58,7 @@ export async function loadPrebill(args: {
       shortCode: true,
       orderType: true,
       pickupName: true,
+      customerName: true,
       locale: true,
       discountPct: true,
       discountCents: true,

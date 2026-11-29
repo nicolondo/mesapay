@@ -132,6 +132,15 @@ describe("buildPrebillTicket — encabezado", () => {
     expect(build({ destination: { kind: "manual", label: null } }).metaRows[1].label).toBe("A4F2");
   });
 
+  it("una venta del POS de caja lleva el nombre del cliente, nunca un número de mesa", () => {
+    expect(build({ destination: { kind: "counter", name: "Laura" } }).metaRows[1].label).toBe(
+      "prebillCounter(Laura)",
+    );
+    expect(build({ destination: { kind: "counter", name: null } }).metaRows[1].label).toBe(
+      "prebillCounter(A4F2)",
+    );
+  });
+
   it("el código de la cuenta va corto (primer grupo), como en la comanda y la factura", () => {
     const doc = build({ shortCode: "002A77-77C496-58E6EF-6C25C8" });
     expect(doc.metaRows[1].value).toBe("002A77");

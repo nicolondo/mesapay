@@ -10,6 +10,7 @@ import Link from "next/link";
 import { fmtCOP } from "@/lib/format";
 import type { CashSnapshot } from "@/lib/cashBox";
 import type { SoldOutItem } from "@/lib/menuSoldOut";
+import type { OpenOrderPlace } from "@/lib/orders/openOrderPlace";
 import { ShiftConsumptionTax } from "@/components/ShiftConsumptionTax";
 import { TipReturnsBox, fmtSignedCOP, type TipReturnLineView } from "@/components/TipReturns";
 import { SoldOutDialog } from "./SoldOutDialog";
@@ -68,7 +69,10 @@ type OpenOrder = {
   status: string;
   subtotalCents: number;
   totalCents: number;
+  /** Texto ya armado del servidor. Respaldo del color anterior del deploy. */
   tableLabel: string;
+  /** Descriptor traducible (src/lib/orders/openOrderPlace.ts). */
+  place?: OpenOrderPlace;
 };
 
 export type ShiftPanelProps = {
@@ -292,6 +296,29 @@ function OpenPanel({
     [state.shift.openedAt, t],
   );
   const canClose = state.openOrders.length === 0;
+  /**
+   * El rótulo de una cuenta abierta. Con `place` (servidor al día) se
+   * traduce acá; sin él —la otra color del deploy— se usa el texto que ya
+   * venía armado. Una fila oculta nunca muestra su número negativo.
+   */
+  const placeLabel = (o: OpenOrder): string => {
+    const place = o.place;
+    if (!place) return o.tableLabel;
+    switch (place.kind) {
+      case "table":
+        return place.label
+          ? t("openBillTableWithLabel", { number: place.number, label: place.label })
+          : t("openBillTable", { number: place.number });
+      case "pickup":
+        return t("openBillPickup", { name: place.name });
+      case "counter":
+        return t("openBillCounter", { name: place.name });
+      case "manual":
+        return t("openBillManual", { name: place.name });
+      case "takeaway":
+        return t("openBillTakeaway");
+    }
+  };
   return (
     <div className="bg-op-surface border border-op-border rounded-2xl p-5 mb-4">
       <div className="flex flex-wrap items-start justify-between gap-4 mb-4">
@@ -408,7 +435,7 @@ function OpenPanel({
                 className="py-2 flex items-center justify-between gap-3"
               >
                 <div className="min-w-0">
-                  <div className="text-sm font-medium truncate">{o.tableLabel}</div>
+                  <div className="text-sm font-medium truncate">{placeLabel(o)}</div>
                   <div className="text-[11px] text-op-muted font-mono">
                     {displayOrderCode(o.shortCode)} ·{" "}
                     {ORDER_STATUS_KEY[o.status] ? t(ORDER_STATUS_KEY[o.status]) : o.status}

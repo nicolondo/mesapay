@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { bogotaDayRange, bogotaBusinessTodayIso, fmtBogotaDateTime } from "@/lib/bogota";
 import { getActiveRestaurantId } from "@/lib/activeRestaurant";
+import { closeOfDayPlaceCell } from "@/lib/reports/closeOfDayPlace";
 
 const METHOD_LABEL: Record<string, string> = {
   demo_card: "Tarjeta (demo)",
@@ -69,7 +70,10 @@ async function GETHandler(req: Request) {
           tipCents: true,
           subtotalCents: true,
           totalCents: true,
-          table: { select: { number: true } },
+          orderType: true,
+          pickupName: true,
+          customerName: true,
+          table: { select: { number: true, kind: true } },
         },
       },
     },
@@ -95,7 +99,7 @@ async function GETHandler(req: Request) {
       bt.date,
       bt.time,
       csvField(p.order.shortCode),
-      counterMode ? csvField("Mostrador") : p.order.table.number,
+      csvField(closeOfDayPlaceCell(p.order)),
       csvField(METHOD_LABEL[p.method] ?? p.method),
       p.amountCents,
       p.order.subtotalCents,

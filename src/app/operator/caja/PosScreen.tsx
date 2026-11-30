@@ -13,8 +13,11 @@ import { isTypingTarget } from "./posKeyboard";
 import {
   classifyResponse,
   rejectMessageKey,
+  retryAfterMs,
+  uncertainReason,
   type OpStep,
   type ResponseVerdict,
+  type UncertainReason,
 } from "./posResponse";
 import {
   addToCart,
@@ -71,6 +74,14 @@ export type { SavedTicket };
  * recuperable —el reintento manda el mismo token y no duplica nada—.
  */
 const CALL_TIMEOUT_MS = 8_000;
+
+/** Qué decirle al cajero según por qué quedó incierto el lote. */
+const UNCERTAIN_KEY: Record<string, string> = {
+  session: "uncertainSession",
+  pos_off: "uncertainPosOff",
+  offline: "uncertainOffline",
+  unknown: "sendUncertain",
+};
 const NAVIGATION_TIMEOUT_MS = 8_000;
 
 export function PosScreen({
@@ -126,6 +137,8 @@ export function PosScreen({
   const busy = pendingOp?.state === "running";
 
   /** El plazo de la navegación al cobro. Se limpia al desmontar. */
+  /** Lo que pidió esperar el último 429, para el reintento automático. */
+  const lastRetryMs = useRef(0);
   const navTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -243,11 +256,19 @@ export function PosScreen({
    * caja en «Un momento…» para siempre: «Reintentar» sólo aparecía
    * cuando el `fetch` terminaba, y no terminaba nunca.
    */
+  type CallResult = {
+    verdict: ResponseVerdict;
+    reason: UncertainReason;
+    /** Lo que pide esperar un 429, acotado. */
+    retryMs: number;
+  };
+
   async function call(
     step: OpStep,
     url: string,
     init?: RequestInit,
-  ): Promise<ResponseVerdict> {
+    opts: { orderId?: string | null; requireTokenMark?: boolean } = {},
+  ): Promise<CallResult> {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), CALL_TIMEOUT_MS);
     try {
@@ -256,10 +277,17 @@ export function PosScreen({
       const body = (contentType ?? "").toLowerCase().includes("application/json")
         ? await res.json().catch(() => null)
         : null;
-      return classifyResponse(step, { status: res.status, contentType, body });
+      const read = { status: res.status, contentType, body };
+      const retryMs = res.status === 429 ? retryAfterMs(res.headers.get("retry-after")) : 0;
+      lastRetryMs.current = retryMs;
+      return {
+        verdict: classifyResponse(step, read, opts),
+        reason: uncertainReason(read),
+        retryMs,
+      };
     } catch {
       // Red caída o plazo vencido: la petición pudo confirmarse igual.
-      return { kind: "uncertain" };
+      return { verdict: { kind: "uncertain" }, reason: "offline", retryMs: 0 };
     } finally {
       clearTimeout(timer);
     }
@@ -285,55 +313,67 @@ export function PosScreen({
       patchTicket(key, (x) => reduceTicket(x, e));
     };
     const token = op.token;
-    const bad = (v: ResponseVerdict): Ticket => {
+    const bad = (r: CallResult): Ticket => {
+      const v = r.verdict;
       if (v.kind === "gone") send({ type: "gone", token, reason: t("errorTicketGone") });
       else if (v.kind === "rejected") {
-        send({ type: "rejected", token, reason: t(rejectMessageKey(v.code)) });
-      } else send({ type: "uncertain", token });
+        send({ type: "rejected", token, reason: t(rejectMessageKey(v.code)), code: v.code });
+      } else send({ type: "uncertain", token, reason: r.reason });
       return live;
     };
 
     let { orderId, tableId, shortCode } = snapshot;
 
     if (!orderId || !tableId) {
-      const v = await call("open", "/api/operator/pos/tickets", {
+      const r = await call("open", "/api/operator/pos/tickets", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ customerName: op.name }),
       });
-      if (v.kind !== "ok") return bad(v);
-      orderId = v.body.orderId as string;
-      tableId = v.body.tableId as string;
-      shortCode = v.body.shortCode as string;
+      if (r.verdict.kind !== "ok") return bad(r);
+      const body = (r.verdict as { kind: "ok"; body: Record<string, unknown> }).body;
+      orderId = body.orderId as string;
+      tableId = body.tableId as string;
+      shortCode = body.shortCode as string;
       send({ type: "stepDone", token, step: "open", orderId, tableId, shortCode });
     }
 
     if (!isDone(op, "rename") && snapshot.nameDirty && op.name !== snapshot.savedName) {
       // Borrarlo manda `null`. Si no lo tocó no se manda nada, así no le
       // devuelve a la base el nombre que la otra caja acaba de poner.
-      const v = await call("rename", "/api/operator/pos/tickets", {
+      const r = await call("rename", "/api/operator/pos/tickets", {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ orderId, customerName: op.name }),
       });
-      if (v.kind !== "ok") return bad(v);
+      if (r.verdict.kind !== "ok") return bad(r);
       send({ type: "stepDone", token, step: "rename" });
     }
 
     if (!isDone(op, "round") && op.lines.length > 0) {
       // La MISMA ruta que usa el mesero y el comensal: un solo motor de
       // órdenes, con sus impuestos, estaciones y descuentos.
-      const v = await call("round", `/api/tenant/${tenantSlug}/orders`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          tableId,
+      const r = await call(
+        "round",
+        `/api/tenant/${tenantSlug}/orders`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            tableId,
+            orderId,
+            roundToken: token,
+            items: cartToOrderItems(op.lines),
+          }),
+        },
+        {
           orderId,
-          roundToken: token,
-          items: cartToOrderItems(op.lines),
-        }),
-      });
-      if (v.kind !== "ok") return bad(v);
+          // Si este lote ya estuvo incierto, sólo lo resuelve una
+          // respuesta POSTERIOR a la consulta del token.
+          requireTokenMark: op.roundEverUncertain,
+        },
+      );
+      if (r.verdict.kind !== "ok") return bad(r);
       send({ type: "stepDone", token, step: "round" });
     }
 
@@ -346,13 +386,19 @@ export function PosScreen({
       // EL IMPORTE VIGENTE, del servidor. Aunque el cajero no haya
       // escrito nada, el precio pudo cambiar o la otra caja pudo
       // agregarle algo a esta misma cuenta.
-      const v = await call("total", `/api/operator/pos/tickets?orderId=${orderId}`);
-      if (v.kind !== "ok") return bad(v);
+      const r = await call(
+        "total",
+        `/api/operator/pos/tickets?orderId=${orderId}`,
+        undefined,
+        { orderId },
+      );
+      if (r.verdict.kind !== "ok") return bad(r);
       send({
         type: "stepDone",
         token,
         step: "total",
-        outstandingCents: v.body.outstandingCents as number,
+        outstandingCents: (r.verdict as { kind: "ok"; body: Record<string, unknown> })
+          .body.outstandingCents as number,
       });
     }
     return live;
@@ -370,16 +416,17 @@ export function PosScreen({
       live = reduceTicket(live, e);
       patchTicket(key, (x) => reduceTicket(x, e));
     };
-    const v = await call("discard", "/api/operator/pos/tickets", {
+    const r = await call("discard", "/api/operator/pos/tickets", {
       method: "DELETE",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ orderId }),
     });
+    const v = r.verdict;
     if (v.kind === "ok") send({ type: "finished", token });
     else if (v.kind === "gone") send({ type: "gone", token, reason: t("errorTicketGone") });
     else if (v.kind === "rejected") {
-      send({ type: "rejected", token, reason: t(rejectMessageKey(v.code)) });
-    } else send({ type: "uncertain", token });
+      send({ type: "rejected", token, reason: t(rejectMessageKey(v.code)), code: v.code });
+    } else send({ type: "uncertain", token, reason: r.reason });
     return live;
   }
 
@@ -405,6 +452,10 @@ export function PosScreen({
     // Un reintento automático, con la MISMA copia y el MISMO token,
     // desde el paso que quedó sin confirmar.
     if (live.op?.state === "uncertain" && !live.op.autoRetried) {
+      if (lastRetryMs.current > 0) {
+        await new Promise((r) => setTimeout(r, lastRetryMs.current));
+        lastRetryMs.current = 0;
+      }
       live = reduceTicket(live, { type: "retry", token });
       patchTicket(key, (x) => reduceTicket(x, { type: "retry", token }));
       if (live.op) live = await runOp(key, live, live.op);
@@ -471,6 +522,20 @@ export function PosScreen({
     router.push(`/t/${tenantSlug}/pay/${live.orderId}?op=1`);
   }
 
+  /**
+   * La cuenta ya tiene factura emitida: lo marcado se lleva a una ficha
+   * nueva y esta se queda como está en la base.
+   */
+  function moveToNewTicket() {
+    const lineas = active.cart;
+    if (lineas.length === 0) return;
+    patchTicket(active.key, (x) => ({ ...x, cart: [], rejected: null, rejectedCode: null }));
+    const fresh = { ...newTicket(), cart: lineas };
+    setTickets((prev) => [...prev, fresh]);
+    setActiveKey(fresh.key);
+    router.refresh();
+  }
+
   /** El cajero aceptó (o no) el importe vigente. */
   async function confirmTotal(accept: boolean) {
     const key = active.key;
@@ -481,7 +546,9 @@ export function PosScreen({
       token: op.token,
     });
     patchTicket(key, () => live);
+    // Al cancelar, el importe visible pasa a ser el del servidor.
     if (accept) await goCharge(key, live, op.token);
+    else router.refresh();
   }
 
   async function saveAndNext() {
@@ -510,7 +577,14 @@ export function PosScreen({
     const token = newRoundToken();
     const begun = reduceTicket(active, { type: "beginDiscard", token });
     patchTicket(key, () => begun);
-    const live = await runDiscard(key, begun, orderId, token);
+    let live = await runDiscard(key, begun, orderId, token);
+    // El mismo reintento automático que el guardado: el DELETE es
+    // idempotente, así que repetirlo no puede hacer daño.
+    if (live.op?.state === "uncertain" && !live.op.autoRetried) {
+      live = reduceTicket(live, { type: "retry", token });
+      patchTicket(key, (x) => reduceTicket(x, { type: "retry", token }));
+      live = await runDiscard(key, live, orderId, token);
+    }
     if (!live.op && !live.rejected) openBlankTicket(true, key);
   }
 
@@ -724,6 +798,8 @@ export function PosScreen({
             onDiscard={discard}
             onRetry={retryOp}
             onConfirmTotal={confirmTotal}
+            onReload={() => window.location.reload()}
+            onMoveToNewTicket={moveToNewTicket}
           />
         </aside>
       </div>
@@ -803,6 +879,8 @@ function TicketPanel({
   onDiscard,
   onRetry,
   onConfirmTotal,
+  onReload,
+  onMoveToNewTicket,
 }: {
   ticket: Ticket;
   money: (cents: number) => string;
@@ -824,6 +902,8 @@ function TicketPanel({
   onDiscard: () => void;
   onRetry: () => void;
   onConfirmTotal: (accept: boolean) => void;
+  onReload: () => void;
+  onMoveToNewTicket: () => void;
 }) {
   const t = useTranslations("opPos");
   const tCommon = useTranslations("common");
@@ -1034,6 +1114,29 @@ function TicketPanel({
               </div>
             </div>
           )}
+          {/* Salida de último recurso: recargar manda el servidor, y lo
+              que no llegó a guardarse se pierde. Se ofrece, no se
+              esconde: un lote que no se resuelve dejaba la caja parada. */}
+          {waiting && ticket.op?.autoRetried && !busy && (
+            <button
+              type="button"
+              onClick={onReload}
+              className="w-full h-10 mt-2 rounded-[10px] border border-op-border-2 text-sm"
+            >
+              {t("reloadCaja")}
+            </button>
+          )}
+          {/* La cuenta ya tiene factura: lo marcado se lleva a una ficha
+              nueva en vez de quedarse atrapado. */}
+          {ticket.rejectedCode === "order_invoiced" && (
+            <button
+              type="button"
+              onClick={onMoveToNewTicket}
+              className="w-full h-10 mt-2 rounded-[10px] border border-[#C98A2E] bg-[#C98A2E]/[0.09] text-sm font-medium"
+            >
+              {t("moveToNewTicket")}
+            </button>
+          )}
           {(waiting || navFailed) && !busy && (
             <button
               type="button"
@@ -1079,7 +1182,7 @@ function TicketPanel({
         {(waiting || confirming || navFailed || ticket.rejected) && (
           <p role="alert" className="mt-2 text-xs text-danger leading-tight">
             {waiting
-              ? t("sendUncertain")
+              ? t(UNCERTAIN_KEY[ticket.op?.uncertainReason ?? "unknown"])
               : navFailed
                 ? t("navFailed")
                 : confirming

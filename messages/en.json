@@ -3260,14 +3260,21 @@
     "errorSendConflict": "That submission was already saved with different items. We reloaded the ticket.",
     "errorTicketGone": "That ticket is no longer open. What you rang up is still here: save again and a new one opens.",
     "retrySend": "Retry sending",
-    "sendUncertain": "We do not know if it went through. Retry: if it was in, it will not duplicate.",
+    "sendUncertain": "Unknown if it went in. Retry: it will not duplicate.",
     "sendUncertainShort": "Unconfirmed · tap to retry",
     "errorSession": "We lost the session. Sign in again and tap Retry: what you rang up is still here.",
     "errorItemsRejected": "An item is no longer available. Fix the ticket and save again.",
     "totalChanged": "The account total changed: it is now {now} (you had {before}).",
     "totalChangedShort": "The total changed. Check it before charging.",
     "navFailed": "We could not open the checkout.",
-    "retryCharge": "Retry the checkout"
+    "retryCharge": "Retry the checkout",
+    "errorInvoiced": "This account already has an invoice: it takes no more items.",
+    "errorPosOff": "The till is switched off for this merchant.",
+    "moveToNewTicket": "Move to a new ticket",
+    "reloadCaja": "Reload the till (anything unsaved is lost)",
+    "uncertainSession": "Session lost. Sign in again and retry.",
+    "uncertainPosOff": "The till went off. Retry when it is back.",
+    "uncertainOffline": "No connection. Retry: it will not duplicate."
   },
   "opPosCfg": {
     "noRestaurant": "No active restaurant.",

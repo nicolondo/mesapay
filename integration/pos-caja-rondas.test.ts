@@ -55,6 +55,7 @@ import { POST as moverCuenta } from "../src/app/api/operator/orders/[id]/move/ro
 import { listOpenOrders } from "../src/lib/shift";
 import { activateOpenRounds } from "../src/lib/prepaidRounds";
 import { servableRoundsWhere } from "../src/lib/pos/posServe";
+import { syncOrderSubtotalFromLiveItems } from "../src/lib/orderTotals";
 
 const url = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
 if (!["127.0.0.1", "localhost"].includes(url.hostname) || !/^\/mesapay_.*(?:test|validation)$/.test(url.pathname)) {
@@ -389,7 +390,7 @@ describe("el mismo token con otro cuerpo no es un reintento", () => {
     // había en el carrito, que ya era otra cosa.
     const res = await mandarRonda({ ...base, items: [{ menuItemId: itemId, qty: 2 }] });
     expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: "round_token_conflict" });
+    expect(await res.json()).toMatchObject({ error: "round_token_conflict" });
     expect(await unidades(ticket.orderId)).toBe(1);
   });
 
@@ -629,7 +630,7 @@ describe("la huella del intento no depende del catálogo", () => {
       items: [{ menuItemId: conOpciones.id, qty: 1, selections: { g: ["A|B"] } }],
     });
     expect(una.status).toBe(409);
-    expect(await una.json()).toEqual({ error: "round_token_conflict" });
+    expect(await una.json()).toMatchObject({ error: "round_token_conflict" });
   });
 
   /** El falso 409: borrar el plato dejaba `menuItemId` en null. */
@@ -867,7 +868,7 @@ describe("el token se busca ANTES de mirar si la cuenta sigue abierta", () => {
       roundToken: "token-que-nadie-guardo", items: linea(),
     });
     expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: "order_closed" });
+    expect(await res.json()).toMatchObject({ error: "order_closed" });
   });
 
   it("cancelada también: el replay manda sobre el estado de la cuenta", async () => {
@@ -881,5 +882,154 @@ describe("el token se busca ANTES de mirar si la cuenta sigue abierta", () => {
     const res = await mandarRonda(cuerpo);
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ replayed: true });
+  });
+});
+
+describe("la marca del protocolo: sólo la lleva lo que vio el token", () => {
+  beforeEach(fixture);
+
+  const cuerpo = (ticket: { tableId: string; orderId: string }, over = {}) => ({
+    tableId: ticket.tableId, orderId: ticket.orderId,
+    roundToken: "token-de-la-marca", items: linea(), ...over,
+  });
+
+  it("la creación, el replay y el conflicto la llevan", async () => {
+    const ticket = await abrir();
+    const creada = await mandarRonda(cuerpo(ticket));
+    expect(await creada.json()).toMatchObject({ tokenChecked: true });
+
+    const replay = await mandarRonda(cuerpo(ticket));
+    expect(await replay.json()).toMatchObject({ tokenChecked: true, replayed: true });
+
+    const conflicto = await mandarRonda(cuerpo(ticket, { items: [{ menuItemId: itemId, qty: 2 }] }));
+    expect(conflicto.status).toBe(409);
+    expect(await conflicto.json()).toMatchObject({ tokenChecked: true });
+  });
+
+  it("un plato agotado también: se mira DESPUÉS del token", async () => {
+    const ticket = await abrir();
+    await db.menuItem.update({ where: { id: itemId }, data: { available: false } });
+    const res = await mandarRonda(cuerpo(ticket));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "invalid items", tokenChecked: true });
+  });
+
+  it("la cuenta cerrada, con un token que nadie guardó, también", async () => {
+    const ticket = await abrir();
+    await db.order.update({ where: { id: ticket.orderId }, data: { status: "paid" } });
+    const res = await mandarRonda(cuerpo(ticket));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "order_closed", tokenChecked: true });
+  });
+
+  it("la factura ya emitida: rechazo definitivo CON marca", async () => {
+    const ticket = await abrir();
+    await mandarRonda(cuerpo(ticket, { roundToken: "token-previo" }));
+    await db.simpleInvoice.create({
+      data: {
+        orderId: ticket.orderId, restaurantId: scope.restaurantId,
+        invoiceNumber: 1, snapshot: {}, totalCents: 280_000,
+      },
+    });
+    const res = await mandarRonda(cuerpo(ticket));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "order_invoiced", tokenChecked: true });
+  });
+
+  it("lo que sale ANTES del token NO la lleva", async () => {
+    const ticket = await abrir();
+    // La política de la caja: el comercio apagado sale antes.
+    await db.restaurant.update({
+      where: { id: scope.restaurantId }, data: { posEnabled: false },
+    });
+    const apagada = await mandarRonda(cuerpo(ticket));
+    expect(apagada.status).toBe(404);
+    expect(await apagada.json()).toEqual({ error: "pos_disabled" });
+
+    await db.restaurant.update({
+      where: { id: scope.restaurantId }, data: { posEnabled: true },
+    });
+    scope.role = "mesero";
+    const sinPermiso = await mandarRonda(cuerpo(ticket));
+    expect(sinPermiso.status).toBe(403);
+    expect(await sinPermiso.json()).toEqual({ error: "forbidden" });
+  });
+
+  it("PARIDAD: una mesa del salón nunca la lleva", async () => {
+    const res = await mandarRonda({ tableId: salonTableId, items: linea() });
+    expect(await res.json()).not.toHaveProperty("tokenChecked");
+  });
+});
+
+describe("el importe vigente se reconcilia como el checkout", () => {
+  beforeEach(fixture);
+
+  const total = (orderId: string) =>
+    (totalTiquete as unknown as (r: Request) => Promise<Response>)(
+      new Request(`http://x/api/operator/pos/tickets?orderId=${orderId}`),
+    );
+
+  /** El agregado guardado puede estar desfasado; el checkout lo sana. */
+  it("con un subtotal almacenado desfasado, devuelve el de las líneas vivas", async () => {
+    const ticket = await abrir();
+    await mandarRonda({ tableId: ticket.tableId, orderId: ticket.orderId, items: linea() });
+    // Alguien dejó el agregado en $4.000 con líneas por $2.800.
+    await db.order.update({
+      where: { id: ticket.orderId },
+      data: { subtotalCents: 400_000, totalCents: 400_000 },
+    });
+    const body = (await (await total(ticket.orderId)).json()) as { outstandingCents: number };
+    expect(body.outstandingCents).toBe(280_000);
+
+    // Y es lo mismo que deja el saneo que corre al abrir el checkout.
+    const sanado = await syncOrderSubtotalFromLiveItems(ticket.orderId);
+    expect(sanado.subtotalCents).toBe(280_000);
+  });
+
+  it("una ronda cancelada deja de contar, igual que en el checkout", async () => {
+    const ticket = await abrir();
+    await mandarRonda({ tableId: ticket.tableId, orderId: ticket.orderId, items: linea() });
+    await mandarRonda({ tableId: ticket.tableId, orderId: ticket.orderId, items: linea() });
+    const ronda = await db.round.findFirstOrThrow({
+      where: { orderId: ticket.orderId }, orderBy: { seq: "asc" },
+    });
+    await db.round.update({ where: { id: ronda.id }, data: { status: "cancelled" } });
+
+    const body = (await (await total(ticket.orderId)).json()) as { outstandingCents: number };
+    expect(body.outstandingCents).toBe(280_000);
+    expect((await syncOrderSubtotalFromLiveItems(ticket.orderId)).subtotalCents).toBe(280_000);
+  });
+
+  it("con descuento del cliente, el porcentaje se aplica al subtotal entero", async () => {
+    const ticket = await abrir();
+    await db.order.update({ where: { id: ticket.orderId }, data: { discountPct: 10 } });
+    await mandarRonda({
+      tableId: ticket.tableId, orderId: ticket.orderId,
+      items: [{ menuItemId: itemId, qty: 2 }],
+    });
+    const body = (await (await total(ticket.orderId)).json()) as { outstandingCents: number };
+    expect(body.outstandingCents).toBe(504_000);
+  });
+});
+
+describe("descartar es idempotente", () => {
+  beforeEach(fixture);
+
+  it("descartar dos veces responde 200 las dos", async () => {
+    const ticket = await abrir();
+    expect((await descartarTiquete(json({ orderId: ticket.orderId }, "DELETE"))).status).toBe(200);
+    // La respuesta del primero se perdió y el cajero reintentó.
+    const segundo = await descartarTiquete(json({ orderId: ticket.orderId }, "DELETE"));
+    expect(segundo.status).toBe(200);
+    expect((await db.order.findUniqueOrThrow({ where: { id: ticket.orderId } })).status)
+      .toBe("cancelled");
+  });
+
+  it("pero una cuenta CON comida sigue sin descartarse", async () => {
+    const ticket = await abrir();
+    await mandarRonda({ tableId: ticket.tableId, orderId: ticket.orderId, items: linea() });
+    const res = await descartarTiquete(json({ orderId: ticket.orderId }, "DELETE"));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "ticket_not_empty" });
   });
 });

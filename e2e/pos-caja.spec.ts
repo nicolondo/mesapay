@@ -110,7 +110,21 @@ async function fixture(page: Page, over: { salesTaxKind?: string; salesTaxPct?: 
     },
   });
   expect(login.ok()).toBe(true);
-  return { restaurant, salonTable, simple, conOpciones, agotado };
+  /** Vuelve a iniciar sesión, para probar la caducidad de verdad. */
+  const relogin = async () => {
+    const fresh = await (await page.request.get("/api/auth/csrf")).json();
+    const again = await page.request.post("/api/auth/callback/credentials", {
+      headers: { ...headers, "X-Auth-Return-Redirect": "1" },
+      form: {
+        csrfToken: fresh.csrfToken,
+        email: user.email,
+        password: uid,
+        callbackUrl: `${application.origin}/operator/caja`,
+      },
+    });
+    expect(again.ok()).toBe(true);
+  };
+  return { restaurant, salonTable, simple, conOpciones, agotado, relogin };
 }
 
 test.afterAll(async () => {
@@ -723,6 +737,139 @@ test("abriendo el cobro, la caja sigue congelada", async ({ page }) => {
   await expect(btn(page, /Tinto campesino/)).toBeDisabled();
   await expect(btn(page, /Nuevo tiquete/)).toBeDisabled();
   await expect(btn(page, /^Cobrar \$/)).toBeDisabled();
+});
+
+/**
+ * EL 403 REAL DE LA SESIÓN CADUCADA. No interceptado: se borran las
+ * cookies y el servidor responde con su JSON de verdad. Ese 403 sale
+ * ANTES de consultar el token, así que no dice nada del envío que se
+ * perdió: devolver el lote al carrito acabó cobrando dos veces.
+ */
+test("sesión caducada DE VERDAD en el reintento: el lote sigue incierto", async ({ page, context }) => {
+  const { restaurant, relogin } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  let intento = 0;
+  await page.route(/\/api\/tenant\/[^/]+\/orders$/, async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    intento += 1;
+    if (intento === 1) {
+      // Llega y se guarda; la respuesta se pierde.
+      await route.fetch();
+      await route.abort("connectionreset");
+      // Y la sesión caduca justo ahí.
+      await context.clearCookies({ name: "authjs.session-token" });
+      await context.clearCookies({ name: "__Secure-authjs.session-token" });
+      return;
+    }
+    await route.continue();
+  });
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await btn(page, /Guardar y seguir/).click();
+
+  // El reintento automático se topa con el 403 REAL: incierto, no rechazo.
+  await expect(btn(page, /Reintentar el envío/)).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByText(/Perdimos la sesión/).first()).toBeVisible();
+  await expect(btn(page, /^Cobrar \$ ?2.800/)).toBeVisible();
+
+  await relogin();
+  await btn(page, /Reintentar el envío/).click();
+  await expect(btn(page, /Reintentar el envío/)).toBeHidden({ timeout: 25_000 });
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { rounds: true, items: true },
+  });
+  expect(order.rounds).toHaveLength(1);
+  expect(order.items).toHaveLength(1);
+  expect(order.subtotalCents).toBe(280_000);
+});
+
+test("apagar la caja durante el envío tampoco resuelve el lote", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  let intento = 0;
+  await page.route(/\/api\/tenant\/[^/]+\/orders$/, async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    intento += 1;
+    if (intento === 1) {
+      await route.fetch();
+      await route.abort("connectionreset");
+      await db.restaurant.update({
+        where: { id: restaurant.id },
+        data: { posEnabled: false },
+      });
+      return;
+    }
+    await route.continue();
+  });
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await btn(page, /Guardar y seguir/).click();
+
+  await expect(btn(page, /Reintentar el envío/)).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByText(/caja se apagó/).first()).toBeVisible();
+
+  await db.restaurant.update({ where: { id: restaurant.id }, data: { posEnabled: true } });
+  await btn(page, /Reintentar el envío/).click();
+  await expect(btn(page, /Reintentar el envío/)).toBeHidden({ timeout: 25_000 });
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { rounds: true },
+  });
+  expect(order.rounds).toHaveLength(1);
+});
+
+/** Una cuenta ya facturada no puede dejar la caja congelada. */
+test("con factura emitida, el lote vuelve y se pasa a un tiquete nuevo", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await guardar(page);
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+  });
+  await db.simpleInvoice.create({
+    data: {
+      orderId: order.id, restaurantId: restaurant.id,
+      invoiceNumber: 1, snapshot: {}, totalCents: 280_000,
+    },
+  });
+
+  // Se le intenta agregar otro café a la cuenta ya facturada.
+  await quieto(page);
+  await cerrarCajon(page);
+  await page.getByRole("button", { name: /\$ ?2.800/ }).locator("visible=true").first().click();
+  await cerrarCajon(page);
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await btn(page, /Guardar y seguir/).click();
+
+  await expect(page.getByText(/ya tiene factura/).first()).toBeVisible({ timeout: 20_000 });
+  // La caja NO queda congelada y lo marcado se puede llevar a otra ficha.
+  await expect(btn(page, /Nuevo tiquete/)).toBeEnabled();
+  await btn(page, /Pasar a un tiquete nuevo/).click();
+  await abrirCajon(page);
+  await guardar(page);
+
+  const cuentas = await db.order.findMany({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { items: true },
+    orderBy: { createdAt: "asc" },
+  });
+  expect(cuentas).toHaveLength(2);
+  expect(cuentas[0].items).toHaveLength(1);
+  expect(cuentas[1].items).toHaveLength(1);
 });
 
 /**

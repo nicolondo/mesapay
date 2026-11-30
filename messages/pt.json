@@ -3260,14 +3260,21 @@
     "errorSendConflict": "Esse envio já tinha sido salvo com outros itens. Recarregamos o tíquete.",
     "errorTicketGone": "Esse tíquete não está mais aberto. O que você marcou continua aqui: salve de novo e abre um novo.",
     "retrySend": "Tentar enviar de novo",
-    "sendUncertain": "Não sabemos se entrou. Tente de novo: se já estava, não duplica.",
+    "sendUncertain": "Não sabemos se entrou. Tente: não duplica.",
     "sendUncertainShort": "Sem confirmar · toque para tentar",
     "errorSession": "Perdemos a sessão. Entre de novo e toque em Tentar: o que você marcou continua aqui.",
     "errorItemsRejected": "Um produto não está mais disponível. Corrija o tíquete e salve de novo.",
     "totalChanged": "O total da conta mudou: agora é {now} (você tinha {before}).",
     "totalChangedShort": "O total mudou. Confira antes de cobrar.",
     "navFailed": "Não conseguimos abrir o cobro.",
-    "retryCharge": "Tentar o cobro de novo"
+    "retryCharge": "Tentar o cobro de novo",
+    "errorInvoiced": "Esta conta já tem nota fiscal: não aceita mais itens.",
+    "errorPosOff": "O caixa está desligado neste comércio.",
+    "moveToNewTicket": "Passar para um tíquete novo",
+    "reloadCaja": "Recarregar o caixa (o que não foi salvo se perde)",
+    "uncertainSession": "Perdemos a sessão. Entre de novo e tente.",
+    "uncertainPosOff": "O caixa desligou. Tente quando voltar.",
+    "uncertainOffline": "Sem conexão. Tente: não duplica."
   },
   "opPosCfg": {
     "noRestaurant": "Nenhum restaurante ativo.",

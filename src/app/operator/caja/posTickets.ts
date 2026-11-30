@@ -12,6 +12,7 @@
 // ya no está (una respuesta vieja) no hace nada.
 import { cartSubtotalCents, type PosCartLine } from "./posCart";
 import type { OpStep } from "./posResponse";
+import { computeDiscountCents } from "@/lib/discountMath";
 
 export type TicketLine = {
   id: string;
@@ -30,12 +31,17 @@ export type SavedTicket = {
   shortCode: string;
   customerName: string | null;
   /**
-   * Lo que FALTA por cobrar de lo ya guardado, calculado por la página
-   * con el MISMO helper que el checkout (`outstandingSubtotalCents`).
-   * Si acá se sumara el bruto, cada cobro de una cuenta con un abono
-   * previo pediría confirmación del total.
+   * Lo guardado, en BRUTO y con las reglas de la cuenta aparte, para que
+   * la pantalla pueda proyectar una línea nueva igual que el servidor:
+   * el descuento es un porcentaje sobre el subtotal entero, así que
+   * sumarle el precio pelado a un neto daba un total que el checkout no
+   * reconocía.
    */
-  outstandingCents: number;
+  grossSubtotalCents: number;
+  taxOnTopCents: number;
+  discountPct: number | null;
+  /** Comida ya pagada (pagos aprobados menos su propina). */
+  paidFoodCents: number;
   lines: TicketLine[];
   /** Los tokens de las rondas YA confirmadas de esta cuenta. */
   roundTokens: string[];
@@ -80,6 +86,15 @@ export type TicketOp = {
   serverTotalCents: number | null;
   /** Ya se reintentó solo una vez; de ahí en adelante lo pide el cajero. */
   autoRetried: boolean;
+  /**
+   * El paso de la ronda estuvo incierto alguna vez con este token. A
+   * partir de ahí sólo una respuesta POSTERIOR a la consulta del token
+   * puede resolverlo: un rechazo que sale antes (sesión, caja apagada,
+   * comercio) no sabe nada del intento que se perdió.
+   */
+  roundEverUncertain: boolean;
+  /** Por qué quedó incierto, para decírselo al cajero. */
+  uncertainReason: "session" | "pos_off" | "offline" | "unknown" | null;
   /** La navegación al cobro no llegó: hay que ofrecer reintentarla. */
   navFailed: boolean;
 };
@@ -101,11 +116,17 @@ export type Ticket = {
   cart: PosCartLine[];
   /** Lo ya guardado (sólo lectura acá: se corrige desde el cobro). */
   saved: TicketLine[];
-  savedSubtotalCents: number;
+  /** Las reglas y los importes de la cuenta, para proyectar igual. */
+  grossSubtotalCents: number;
+  taxOnTopCents: number;
+  discountPct: number | null;
+  paidFoodCents: number;
   /** La operación en vuelo, si la hay. */
   op: TicketOp | null;
   /** El último motivo de rechazo, para enseñarlo junto al carrito. */
   rejected: string | null;
+  /** Su código, para ofrecer la salida que corresponda. */
+  rejectedCode: string | null;
 };
 
 let seq = 0;
@@ -121,9 +142,13 @@ export function newTicket(): Ticket {
     savedName: null,
     cart: [],
     saved: [],
-    savedSubtotalCents: 0,
+    grossSubtotalCents: 0,
+    taxOnTopCents: 0,
+    discountPct: null,
+    paidFoodCents: 0,
     op: null,
     rejected: null,
+    rejectedCode: null,
   };
 }
 
@@ -137,7 +162,10 @@ export function ticketFromSaved(t: SavedTicket): Ticket {
     customerName: t.customerName ?? "",
     savedName: t.customerName ?? null,
     saved: t.lines,
-    savedSubtotalCents: Math.max(0, t.outstandingCents),
+    grossSubtotalCents: t.grossSubtotalCents,
+    taxOnTopCents: t.taxOnTopCents,
+    discountPct: t.discountPct,
+    paidFoodCents: t.paidFoodCents,
   };
 }
 
@@ -164,9 +192,16 @@ export function ticketUnitCount(t: Ticket): number {
   return units(t.saved) + units(ticketPendingLines(t));
 }
 
-/** Total a la vista. UNA sola suma, la misma para la ficha y el detalle. */
+/**
+ * Total a la vista: lo que el checkout va a pedir. UNA sola suma, la
+ * misma para la ficha y el detalle, y con las MISMAS reglas que aplica
+ * el servidor — el descuento sobre el subtotal entero, el impuesto
+ * añadido encima y lo ya pagado de comida restado al final.
+ */
 export function ticketTotalCents(t: Ticket): number {
-  return t.savedSubtotalCents + cartSubtotalCents(ticketPendingLines(t));
+  const gross = t.grossSubtotalCents + cartSubtotalCents(ticketPendingLines(t));
+  const net = Math.max(0, gross - computeDiscountCents(gross, t.discountPct)) + t.taxOnTopCents;
+  return Math.max(0, net - t.paidFoodCents);
 }
 
 export function ticketIsEmpty(t: Ticket): boolean {
@@ -218,9 +253,15 @@ export type TicketEvent =
   /** La navegación al cobro no llegó. */
   | { type: "navigationFailed"; token: string }
   /** 4xx del handler con código conocido: el lote vuelve al carrito. */
-  | { type: "rejected"; token: string; reason: string }
+  | { type: "rejected"; token: string; reason: string; code?: string }
   /** Sin respuesta del handler: el lote se queda esperando. */
-  | { type: "uncertain"; token: string }
+  | {
+      type: "uncertain";
+      token: string;
+      reason: "session" | "pos_off" | "offline" | "unknown";
+    }
+  /** El lote vuelve al carrito y se lleva a una ficha nueva. */
+  | { type: "moveToNewTicket"; token: string }
   /** «Reintentar»: la MISMA copia, el MISMO token, desde `done`. */
   | { type: "retry"; token: string }
   /** La cuenta ya no está abierta. */
@@ -234,6 +275,8 @@ const FRESH_OP = {
   serverTotalCents: null,
   autoRetried: false,
   navFailed: false,
+  roundEverUncertain: false,
+  uncertainReason: null,
 };
 
 export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
@@ -245,6 +288,7 @@ export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
         ...t,
         cart: [],
         rejected: null,
+        rejectedCode: null,
         op: {
           ...FRESH_OP,
           kind: "save",
@@ -261,6 +305,7 @@ export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
       return {
         ...t,
         rejected: null,
+        rejectedCode: null,
         op: {
           ...FRESH_OP,
           kind: "discard",
@@ -298,7 +343,7 @@ export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
         return {
           ...t,
           saved: [...t.saved, ...cartLinesAsSaved(op.lines)],
-          savedSubtotalCents: t.savedSubtotalCents + cartSubtotalCents(op.lines),
+          grossSubtotalCents: t.grossSubtotalCents + cartSubtotalCents(op.lines),
           op: { ...op, done: "round", lines: [] },
         };
       }
@@ -321,7 +366,10 @@ export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
       return { ...t, op: { ...t.op, state: "navigating" } };
 
     case "cancelTotal":
-      // No se cobra, pero la venta está guardada: sólo se suelta la caja.
+      // No se cobra, pero la venta está guardada: sólo se suelta la
+      // caja. Quien llama refresca, y el importe visible pasa a ser el
+      // del servidor —el que acaba de enseñarse—: dejar el viejo
+      // invitaba a tocar Cobrar otra vez y a ver el mismo aviso.
       if (t.op?.token !== e.token || t.op.state !== "confirming") return t;
       return { ...t, op: null };
 
@@ -335,12 +383,34 @@ export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
       // (no se puede marcar nada durante una operación), así que no hay
       // nada que fusionar ni ninguna cantidad que recortar. Si la ronda
       // ya se había confirmado, el lote está vacío y sólo queda el aviso.
-      return { ...t, cart: t.op.lines, op: null, rejected: e.reason };
+      return {
+        ...t,
+        cart: t.op.lines,
+        op: null,
+        rejected: e.reason,
+        rejectedCode: e.code ?? null,
+      };
     }
 
     case "uncertain":
       if (t.op?.token !== e.token || t.op.state !== "running") return t;
-      return { ...t, op: { ...t.op, state: "uncertain" } };
+      return {
+        ...t,
+        op: {
+          ...t.op,
+          state: "uncertain",
+          uncertainReason: e.reason,
+          // A partir de acá, sólo el servidor resuelve este lote.
+          roundEverUncertain: t.op.roundEverUncertain || t.op.done !== "round",
+        },
+      };
+
+    case "moveToNewTicket":
+      // La cuenta ya no admite platos (factura emitida). Lo marcado se
+      // va entero a un tiquete en blanco y esta ficha se queda como
+      // está en la base.
+      if (t.op?.token !== e.token) return t;
+      return { ...t, cart: t.op.lines, op: null, rejected: null, rejectedCode: null };
 
     case "retry":
       if (t.op?.token !== e.token) return t;
@@ -358,9 +428,13 @@ export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
         nameDirty: (name ?? "").length > 0,
         cart: lines,
         saved: [],
-        savedSubtotalCents: 0,
+        grossSubtotalCents: 0,
+        taxOnTopCents: 0,
+        discountPct: null,
+        paidFoodCents: 0,
         op: null,
         rejected: e.reason,
+        rejectedCode: null,
       };
     }
 
@@ -404,6 +478,7 @@ export function mergeServerTickets(
       cart: mine.cart,
       op: mine.op,
       rejected: mine.rejected,
+      rejectedCode: mine.rejectedCode,
     };
     return reduceTicket(merged, { type: "serverConfirmed", tokens: s.roundTokens });
   });

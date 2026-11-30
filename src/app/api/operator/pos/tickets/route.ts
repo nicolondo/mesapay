@@ -14,6 +14,7 @@ import {
 } from "@/lib/pos/posTicket";
 import { customerNameSchema } from "@/lib/orders/customerNameSchema";
 import { outstandingSubtotalCents } from "@/lib/checkoutTax";
+import { readLiveOrderTotals } from "@/lib/orderTotals";
 
 /**
  * Tiquetes del POS de mostrador: abrir uno nuevo, renombrarlo y descartar
@@ -63,9 +64,6 @@ async function GETHandler(req: Request) {
     select: {
       id: true,
       restaurantId: true,
-      subtotalCents: true,
-      taxCents: true,
-      discountCents: true,
       table: { select: { kind: true } },
       items: { where: { cancelledAt: null }, select: { qty: true } },
       payments: {
@@ -81,9 +79,15 @@ async function GETHandler(req: Request) {
     return NextResponse.json({ error: "not_a_pos_ticket" }, { status: 400 });
   }
 
+  // Los MISMOS importes que verá el checkout: los agregados guardados
+  // pueden estar desfasados (una ronda cancelada, un plato quitado) y el
+  // checkout los reconcilia al abrirse. Si la caja ofreciera el agregado
+  // viejo, el cobro abriría por otro número sin que nadie lo tocara.
+  const live = await readLiveOrderTotals(order.id);
+  if (!live) return NextResponse.json({ error: "not_found" }, { status: 404 });
   const netSubtotalCents = Math.max(
     0,
-    order.subtotalCents + order.taxCents - order.discountCents,
+    live.subtotalCents + live.taxCents - live.discountCents,
   );
   const paidCents = order.payments.reduce((s, p) => s + p.amountCents, 0);
   const paidTipCents = order.payments.reduce((s, p) => s + p.tipCents, 0);

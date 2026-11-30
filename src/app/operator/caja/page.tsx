@@ -4,7 +4,8 @@ import { db } from "@/lib/db";
 import { posAccess, posDenied } from "@/lib/pos/posPolicy";
 import { normalizeModifiers } from "@/lib/modifiers";
 import { ensureDefaultMenu } from "@/lib/menus";
-import { asSalesTaxKind, outstandingSubtotalCents } from "@/lib/checkoutTax";
+import { asSalesTaxKind, paidFoodCents } from "@/lib/checkoutTax";
+import { readLiveOrderTotals } from "@/lib/orderTotals";
 import { getCurrencyForCountry } from "@/lib/billing/countries";
 import { OPEN_POS_ORDER_FILTER } from "@/lib/pos/posTicket";
 import { topSellingMenuItemIds } from "@/lib/pos/posBestSellers";
@@ -80,9 +81,7 @@ export default async function CajaPage() {
         tableId: true,
         shortCode: true,
         customerName: true,
-        subtotalCents: true,
-        taxCents: true,
-        discountCents: true,
+        discountPct: true,
         // Lo ya cobrado, para restarlo igual que el checkout.
         payments: {
           where: { status: "approved" },
@@ -111,6 +110,14 @@ export default async function CajaPage() {
     getCurrencyForCountry(tenant.country),
   ]);
 
+  // Los importes vivos de cada tiquete abierto, los mismos que
+  // reconcilia el checkout. Son pocas cuentas (la fila del mostrador).
+  const liveByOrder = new Map(
+    await Promise.all(
+      openTickets.map(async (o) => [o.id, await readLiveOrderTotals(o.id)] as const),
+    ),
+  );
+
   return (
     <PosScreen
       tenantSlug={tenant.slug}
@@ -136,11 +143,14 @@ export default async function CajaPage() {
         tableId: o.tableId,
         shortCode: o.shortCode,
         customerName: o.customerName,
-        // El MISMO número que ofrecerá el checkout: si la caja mostrara
-        // el bruto, cada cobro de una cuenta con un abono previo
-        // pediría confirmar un total que no cambió.
-        outstandingCents: outstandingSubtotalCents(
-          Math.max(0, o.subtotalCents + o.taxCents - o.discountCents),
+        // En BRUTO y con las reglas aparte: la pantalla proyecta las
+        // líneas nuevas igual que el servidor. Los importes salen de las
+        // líneas VIVAS, no del agregado guardado, que puede estar
+        // desfasado y el checkout reconcilia al abrirse.
+        grossSubtotalCents: liveByOrder.get(o.id)?.subtotalCents ?? 0,
+        taxOnTopCents: liveByOrder.get(o.id)?.taxCents ?? 0,
+        discountPct: o.discountPct,
+        paidFoodCents: paidFoodCents(
           o.payments.reduce((s, p) => s + p.amountCents, 0),
           o.payments.reduce((s, p) => s + p.tipCents, 0),
         ),

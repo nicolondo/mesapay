@@ -3260,14 +3260,21 @@
     "errorSendConflict": "Ese envío ya había quedado guardado con otros platos. Recargamos el tiquete.",
     "errorTicketGone": "Ese tiquete ya no está abierto. Lo que marcaste sigue acá: vuelve a guardar y se abre uno nuevo.",
     "retrySend": "Reintentar el envío",
-    "sendUncertain": "No sabemos si entró. Reintenta: si ya estaba, no se duplica.",
+    "sendUncertain": "No sabemos si entró. Reintenta: no se duplica.",
     "sendUncertainShort": "Sin confirmar · toca para reintentar",
     "errorSession": "Perdimos la sesión. Vuelve a entrar y toca Reintentar: lo que marcaste sigue acá.",
     "errorItemsRejected": "Un producto ya no está disponible. Corrige el tiquete y vuelve a guardar.",
     "totalChanged": "El total de la cuenta cambió: ahora son {now} (tenías {before}).",
     "totalChangedShort": "El total cambió. Revísalo antes de cobrar.",
     "navFailed": "No pudimos abrir el cobro.",
-    "retryCharge": "Reintentar el cobro"
+    "retryCharge": "Reintentar el cobro",
+    "errorInvoiced": "Esta cuenta ya tiene factura emitida: no admite más platos.",
+    "errorPosOff": "La caja está apagada en este comercio.",
+    "moveToNewTicket": "Pasar a un tiquete nuevo",
+    "reloadCaja": "Recargar la caja (se pierde lo que no se guardó)",
+    "uncertainSession": "Perdimos la sesión. Vuelve a entrar y reintenta.",
+    "uncertainPosOff": "La caja se apagó. Reintenta cuando vuelva.",
+    "uncertainOffline": "Sin conexión. Reintenta: no se duplica."
   },
   "opPosCfg": {
     "noRestaurant": "No hay restaurante activo.",

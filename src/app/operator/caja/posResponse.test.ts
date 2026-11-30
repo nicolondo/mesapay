@@ -6,9 +6,12 @@ import { describe, expect, it } from "vitest";
 import {
   GONE_CODES,
   REJECT_CODES,
+  UNCERTAIN_CODES,
   classifyResponse,
   hasStepIdentity,
   rejectMessageKey,
+  retryAfterMs,
+  uncertainReason,
   type OpStep,
 } from "./posResponse";
 
@@ -111,7 +114,7 @@ describe("el resto de los desenlaces", () => {
 describe("ningún código del servidor se queda sin clasificar", () => {
   const CLASIFICADOS = new Set<string>([...REJECT_CODES, ...GONE_CODES]);
   /** A propósito inciertos: pueden haber escrito, así que se reintentan. */
-  const INCIERTOS_A_PROPOSITO = new Set(["operation_conflict", "internal_error", "rate_limited"]);
+  const INCIERTOS_A_PROPOSITO = new Set<string>(UNCERTAIN_CODES);
 
   const literales = (file: string) => {
     const src = readFileSync(file, "utf8");
@@ -136,6 +139,22 @@ describe("ningún código del servidor se queda sin clasificar", () => {
 
   // Los dos sitios donde el código no es un literal sino un valor
   // tipado: se fijan a mano para que ampliar la unión rompa acá.
+  // Los que NO son literales `error:` sino errores lanzados que
+  // `secureApi` convierte en respuesta. Si aparece uno nuevo sin
+  // clasificar, la caja se quedaría congelada sin motivo.
+  it("los que lanza el motor y traduce secureApi", () => {
+    const src = readFileSync("src/lib/secureApi.ts", "utf8");
+    const codigos = [...src.matchAll(/error:\s*"([^"]+)"/g)].map((m) => m[1]);
+    // Los que llegan por constante, no por literal.
+    const porConstante = ["order_invoiced", "payment_in_flight", "operation_conflict", "internal_error"];
+    for (const c of [...codigos, ...porConstante]) {
+      expect(
+        CLASIFICADOS.has(c) || INCIERTOS_A_PROPOSITO.has(c),
+        `sin clasificar en secureApi: ${c}`,
+      ).toBe(true);
+    }
+  });
+
   it("los que viajan como valor: la política y el descarte", () => {
     for (const c of ["no_restaurant", "forbidden", "charge_admin_only", "pos_disabled"]) {
       expect(CLASIFICADOS.has(c), `posAccess: ${c}`).toBe(true);
@@ -143,5 +162,117 @@ describe("ningún código del servidor se queda sin clasificar", () => {
     for (const c of ["not_found", "not_a_pos_ticket", "ticket_not_empty"]) {
       expect(CLASIFICADOS.has(c), `descarte: ${c}`).toBe(true);
     }
+  });
+});
+
+/**
+ * EL PROTOCOLO. Un rechazo emitido ANTES de consultar el token no dice
+ * nada del intento anterior; después, sí. Es lo que distingue «este
+ * envío no escribió» de «no sé qué pasó con el que se perdió».
+ */
+describe("la marca `tokenChecked`", () => {
+  const conMarca = (body: Record<string, unknown>) => ({ ...body, tokenChecked: true });
+
+  describe("PRIMER intento (el lote nunca estuvo incierto)", () => {
+    it.each([
+      ["un 403 de sesión", 403, { error: "forbidden" }, "rejected"],
+      ["la caja apagada", 404, { error: "pos_disabled" }, "rejected"],
+      ["un plato agotado", 400, { error: "invalid items" }, "rejected"],
+      ["la cuenta cerrada", 409, { error: "order_closed" }, "gone"],
+    ] as const)("%s resuelve el lote: no hubo otro envío", (_e, status, body, kind) => {
+      expect(classifyResponse("round", { status, contentType: json, body }).kind).toBe(kind);
+    });
+
+    it("y un 200 confirma sin necesitar la marca", () => {
+      expect(classifyResponse("round", {
+        status: 200, contentType: json, body: { orderId: "o1", roundSeq: 1 },
+      }).kind).toBe("ok");
+    });
+  });
+
+  describe("REINTENTO tras un incierto: sólo resuelve lo que vio el token", () => {
+    const retry = (status: number, body: Record<string, unknown> | null, ct = json) =>
+      classifyResponse("round", { status, contentType: ct, body }, { requireTokenMark: true });
+
+    it.each([
+      ["un 403 de sesión con código real", 403, { error: "forbidden" }],
+      ["un 403 sin código", 403, { error: "unauthorized" }],
+      ["la caja apagada", 404, { error: "pos_disabled" }],
+      ["un 404 de comercio", 404, { error: "not_found" }],
+      ["un 429", 429, { error: "rate_limited" }],
+      ["un 5xx", 500, { error: "internal_error" }],
+    ] as const)("%s deja el lote INCIERTO", (_e, status, body) => {
+      expect(retry(status, body)).toEqual({ kind: "uncertain" });
+    });
+
+    it("un 200 sin la marca tampoco confirma", () => {
+      expect(retry(200, { orderId: "o1", roundSeq: 1 })).toEqual({ kind: "uncertain" });
+    });
+
+    it("HTML, menos todavía", () => {
+      expect(retry(200, null, "text/html")).toEqual({ kind: "uncertain" });
+    });
+
+    it.each([
+      ["el replay", 200, { orderId: "o1", roundSeq: 1, replayed: true }, "ok"],
+      ["un plato agotado", 400, { error: "invalid items" }, "rejected"],
+      ["el conflicto de token", 409, { error: "round_token_conflict" }, "rejected"],
+      ["la factura emitida", 409, { error: "order_invoiced" }, "rejected"],
+      ["la cuenta cerrada", 409, { error: "order_closed" }, "gone"],
+    ] as const)("CON la marca, %s sí resuelve", (_e, status, body, kind) => {
+      expect(retry(status, conMarca(body)).kind).toBe(kind);
+    });
+  });
+});
+
+describe("la identidad no se conforma con la forma", () => {
+  it("la ronda tiene que ser de LA cuenta que se pidió", () => {
+    expect(hasStepIdentity("round", { orderId: "otra", roundSeq: 1 }, { orderId: "o1" }))
+      .toBe(false);
+    expect(hasStepIdentity("round", { orderId: "o1", roundSeq: 1 }, { orderId: "o1" }))
+      .toBe(true);
+  });
+
+  it("el número de ronda es un entero positivo", () => {
+    for (const roundSeq of [0, -1, 1.5, "1", null]) {
+      expect(hasStepIdentity("round", { orderId: "o1", roundSeq }, { orderId: "o1" })).toBe(false);
+    }
+  });
+
+  it("el importe es un entero en rango", () => {
+    for (const outstandingCents of [-1, 2.5, 2e9, "2800", null]) {
+      expect(hasStepIdentity("total", { orderId: "o1", outstandingCents }, { orderId: "o1" }))
+        .toBe(false);
+    }
+    expect(hasStepIdentity("total", { orderId: "o1", outstandingCents: 0 }, { orderId: "o1" }))
+      .toBe(true);
+  });
+});
+
+describe("por qué quedó incierto, para decírselo al cajero", () => {
+  it.each([
+    [401, null, "session"],
+    [403, { error: "forbidden" }, "session"],
+    [404, { error: "pos_disabled" }, "pos_off"],
+    [500, null, "offline"],
+    [409, { error: "operation_conflict" }, "unknown"],
+  ] as const)("%s → %s", (status, body, esperado) => {
+    expect(uncertainReason({ status, contentType: json, body })).toBe(esperado);
+  });
+
+  it("sin respuesta es «sin conexión»", () => {
+    expect(uncertainReason(null)).toBe("offline");
+  });
+});
+
+describe("el 429 pide esperar, con tope", () => {
+  it.each([
+    ["2", 2000],
+    ["0", 0],
+    ["", 0],
+    ["no", 0],
+    ["999", 30_000],
+  ] as const)("Retry-After %s → %s ms", (header, ms) => {
+    expect(retryAfterMs(header)).toBe(ms);
   });
 });

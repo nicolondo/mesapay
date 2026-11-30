@@ -307,6 +307,11 @@ export async function discardPosTicketInTx(
   if (!order || order.restaurantId !== restaurantId) return { ok: false, error: "not_found" };
   // Sólo tiquetes de caja: esta ruta no descarta mesas ni facturas.
   if (order.table.kind !== "pos") return { ok: false, error: "not_a_pos_ticket" };
+  // IDEMPOTENTE: descartar algo que ya está descartado es un éxito. Si
+  // la respuesta del primer DELETE se perdió, el reintento recibía
+  // `ticket_not_empty` —porque una cuenta cancelada no pasa el test de
+  // «vacío»— y la ficha se quedaba en pantalla dando un error falso.
+  if (order.status === "cancelled") return { ok: true, shortCode: order.shortCode };
   if (!canDiscardPosTicket(order)) return { ok: false, error: "ticket_not_empty" };
   await tx.order.update({ where: { id: order.id }, data: { status: "cancelled" } });
   return { ok: true, shortCode: order.shortCode };

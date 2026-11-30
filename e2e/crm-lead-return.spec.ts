@@ -239,6 +239,69 @@ test("la ficha nunca muestra datos viejos al volver a entrar", async ({ page }) 
   expect(browserErrors).toEqual([]);
 });
 
+/** Control de las lecturas del listado desde dentro de la página: se puede
+ *  retener la de un origen concreto, soltarla cuando convenga o hacerla
+ *  fallar. Sirve para forzar respuestas fuera de orden. */
+async function controlarLecturas(page: Page) {
+  await page.evaluate(() => {
+    type Retenida = { resolve: () => void; fail: boolean };
+    const slot = window as unknown as {
+      __retener: (origin: string) => void;
+      __soltar: (origin: string, fail?: boolean) => Promise<void>;
+      __retenidas: Record<string, Retenida[]>;
+      __pedidas: string[];
+    };
+    const retener = new Set<string>();
+    slot.__retenidas = {};
+    slot.__pedidas = [];
+    slot.__retener = origin => retener.add(origin);
+    slot.__soltar = async (origin, fail = false) => {
+      retener.delete(origin); // las páginas siguientes de esa lectura ya pasan
+      for (const espera of slot.__retenidas[origin] ?? []) { espera.fail = fail; espera.resolve(); }
+      slot.__retenidas[origin] = [];
+      await new Promise(r => setTimeout(r, 60));
+    };
+    const original = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (!url.includes("/api/crm/leads?")) return original(input, init);
+      const origin = new URL(url, location.href).searchParams.get("origin") ?? "todos";
+      slot.__pedidas.push(origin);
+      if (retener.has(origin)) {
+        const espera: Retenida = { resolve: () => undefined, fail: false };
+        await new Promise<void>(resolve => {
+          espera.resolve = resolve;
+          (slot.__retenidas[origin] ??= []).push(espera);
+        });
+        if (espera.fail) return new Response("{}", { status: 500 });
+      }
+      return original(input, init);
+    };
+  });
+  return {
+    retener: (origin: string) => page.evaluate(o => (window as never as { __retener: (o: string) => void }).__retener(o), origin),
+    soltar: (origin: string, fail = false) => page.evaluate(([o, f]) =>
+      (window as never as { __soltar: (o: string, f: boolean) => Promise<void> }).__soltar(o as string, f as boolean),
+      [origin, fail] as [string, boolean]),
+  };
+}
+
+/** Selector, URL y TODAS las tarjetas visibles describen el mismo origen. */
+async function coherente(page: Page, origen: "" | "manual" | "import", tarjetas: number) {
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+  await expect.poll(async () => ({
+    selector: await filter.inputValue(),
+    url: new URL(page.url()).searchParams.get("origin") ?? "",
+    cargando: (await filter.getAttribute("aria-busy")) === "true",
+  }), { timeout: 15_000 }).toEqual({ selector: origen, url: origen, cargando: false });
+  const cards = page.locator('[data-testid="crm-lead-card"]').filter({ visible: true });
+  await expect.poll(() => cards.count(), { timeout: 15_000 }).toBe(tarjetas);
+  const etiquetas = { "": null, manual: "Manual", import: "Importado" }[origen];
+  if (etiquetas) {
+    expect(await cards.filter({ hasText: etiquetas }).count()).toBe(tarjetas);
+  }
+}
+
 /** Hace que el GET del listado con ese origen quede retenido hasta soltarlo. */
 async function retenerElFiltro(page: Page, origin: string) {
   await page.evaluate(filtro => {
@@ -463,5 +526,138 @@ test("una respuesta vieja de la ficha no pisa a una más nueva", async ({ page }
   await page.waitForTimeout(1500);
   expect(await enPantalla("Contacto de otra pestaña")).toBe(1);
   expect(await enPantalla("Contacto 8")).toBe(0);
+  expect(browserErrors).toEqual([]);
+});
+
+// ── Carreras del filtro de origen ────────────────────────────────────────
+// Todas terminan igual: selector, URL y TODAS las tarjetas del mismo origen,
+// con el conteo esperado. Las respuestas se retienen y se sueltan (o se hacen
+// fallar) fuera de orden desde dentro de la página.
+
+test("origen pendiente + búsqueda: la búsqueda va con el origen pedido", async ({ page }) => {
+  const { leads, browserErrors } = await fixture(page);
+  const lecturas = await controlarLecturas(page);
+  const importado = leads.filter((_l, i) => esImportado(i))[0];
+
+  await lecturas.retener("manual");
+  await page.getByRole("combobox", { name: "Origen", exact: true }).selectOption("manual");
+  // Se busca un IMPORTADO mientras «Manual» sigue en vuelo.
+  await page.getByRole("searchbox").fill(importado.name);
+  await page.waitForTimeout(900);
+  await lecturas.soltar("manual");
+
+  // La búsqueda salió con origen=manual, así que no hay ninguna tarjeta.
+  await coherente(page, "manual", 0);
+  expect(browserErrors).toEqual([]);
+});
+
+test("origen pendiente + etapa: la etapa va con el origen pedido", async ({ page }) => {
+  const { browserErrors } = await fixture(page);
+  const lecturas = await controlarLecturas(page);
+
+  await lecturas.retener("manual");
+  await page.getByRole("combobox", { name: "Origen", exact: true }).selectOption("manual");
+  await page.getByRole("button", { name: /^Nuevo\s+\d+$/ }).click();
+  await page.waitForTimeout(600);
+  await lecturas.soltar("manual");
+
+  // Todos los leads son de etapa «nuevo»: quedan los 48, cero importados.
+  await coherente(page, "manual", 48);
+  expect(browserErrors).toEqual([]);
+});
+
+test("refoco con un origen pendiente no pisa nada", async ({ page }) => {
+  const { browserErrors } = await fixture(page);
+  const lecturas = await controlarLecturas(page);
+
+  await lecturas.retener("manual");
+  await page.getByRole("combobox", { name: "Origen", exact: true }).selectOption("manual");
+  // El refresco de fondo no puede colarse con otra tupla ni pisar lo pedido.
+  // (OJO: contra 90869400 esta prueba NO falla, porque allí el refresco de
+  //  montaje deja el throttle de 60 s cerrado y el refoco ni se dispara; el
+  //  revisor tuvo que esperarlo. Queda como guarda del invariante: toda
+  //  lectura, también la de fondo, sale con la tupla completa.)
+  await page.waitForTimeout(400);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForTimeout(600);
+  await lecturas.soltar("manual");
+
+  await coherente(page, "manual", 48);
+  expect(browserErrors).toEqual([]);
+});
+
+// OJO: contra 90869400 esta prueba tampoco falla — allí el fallo de la
+// petición vieja no deshacía la URL que la nueva ya había confirmado, así que
+// el estado final coincidía. Queda como guarda del invariante.
+test("A→B con A fallando: manda B y el fallo de A no toca nada", async ({ page }) => {
+  const { browserErrors } = await fixture(page);
+  const lecturas = await controlarLecturas(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+
+  await lecturas.retener("manual");
+  await filter.selectOption("manual");
+  await page.waitForTimeout(300);
+  await filter.selectOption("import");          // B sustituye a A
+  await coherente(page, "import", 12);
+  await lecturas.soltar("manual", true);        // A falla, tarde
+
+  await coherente(page, "import", 12);
+  expect(browserErrors).toEqual([]);
+});
+
+test("si falla la última lectura, el selector vuelve a lo aplicado", async ({ page }) => {
+  const { browserErrors } = await fixture(page);
+  // Con la lista entera ya cargada: así se ve que un fallo no se lleva por
+  // delante lo que estaba aplicado.
+  await expect.poll(() => page.locator('[data-testid="crm-lead-card"]').filter({ visible: true }).count(),
+    { timeout: 15_000 }).toBe(60);
+  const lecturas = await controlarLecturas(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+
+  await lecturas.retener("import");
+  await filter.selectOption("import");
+  await page.waitForTimeout(300);
+  await lecturas.soltar("import", true);
+
+  // Nunca llegaron sus filas: se vuelve a lo que sí está en pantalla.
+  await coherente(page, "", 60);
+  expect(browserErrors).toEqual([]);
+});
+
+test("A→B→A: sólo la última lectura de A puede confirmar", async ({ page }) => {
+  const { browserErrors } = await fixture(page);
+  const lecturas = await controlarLecturas(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+
+  await lecturas.retener("manual");
+  await filter.selectOption("manual");     // A (retenida)
+  await page.waitForTimeout(250);
+  await filter.selectOption("import");     // B
+  await page.waitForTimeout(250);
+  await filter.selectOption("manual");     // A otra vez (retenida)
+  await page.waitForTimeout(250);
+  await lecturas.soltar("manual");         // se sueltan las DOS de A
+
+  await coherente(page, "manual", 48);
+  expect(browserErrors).toEqual([]);
+});
+
+test("el kanban completo sobrevive a una respuesta descartada", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 }); // kanban
+  const { browserErrors } = await fixture(page);
+  const lecturas = await controlarLecturas(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+
+  await lecturas.retener("manual");
+  await filter.selectOption("manual");
+  await page.waitForTimeout(250);
+  await filter.selectOption("import");
+  await page.waitForTimeout(250);
+  await filter.selectOption("manual");
+  await page.waitForTimeout(250);
+  await lecturas.soltar("manual");
+
+  // Las 48 páginas enteras, no sólo la primera de 30.
+  await coherente(page, "manual", 48);
   expect(browserErrors).toEqual([]);
 });

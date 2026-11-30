@@ -14,6 +14,7 @@ import { openWhatsApp } from "@/lib/crm/openWhatsApp";
 import { applyDrop, applyDropCounts } from "@/lib/crm/kanbanDnd";
 import { navigateToLead } from "@/lib/crm/leadNavigation";
 import { leadListChanged } from "@/lib/crm/leadListDiff";
+import { createListRequests, sameListFilters, type ListRequest } from "@/lib/crm/pipelineRequests";
 import { CrmNewLeadSheet } from "./CrmNewLeadSheet";
 import { InstallCrmApp } from "../InstallCrmApp";
 
@@ -36,6 +37,10 @@ export type LeadCard = LeadProvenance & {
 };
 
 type StageCounts = Record<string, number>;
+
+/** La tupla COMPLETA por la que se filtra el listado. Toda lectura sale para
+ *  una de éstas y toda respuesta se aplica con la suya. */
+type Filters = { stage: Stage | "all"; q: string; assignedTo: string; origin?: LeadOrigin };
 
 type TeamMember = { id: string; name: string | null; email: string };
 
@@ -528,29 +533,25 @@ export function CrmPipelineClient({
   const serverRowsMatch = (appliedOrigin ?? "") === (origin ?? "");
   const awaitingRows = !restored && !serverRowsMatch;
 
-  // ── Filters state
-  const [activeStage, setActiveStage] = useState<Stage | "all">(restored?.stage ?? "all");
-  const [q, setQ] = useState(restored?.q ?? "");
-  // "" = full visible scope (used for "Todo mi equipo")
-  // userId = only current user's leads (used for "Yo")
-  // specific member id = only that member's leads
-  const [assignedTo, setAssignedTo] = useState<string>(restored ? restored.assignedTo : initialAssignedTo ?? "");
+  // ── Filtros: uno PEDIDO y uno APLICADO ───────────────────────────────────
+  // «Pedido» es lo que el comercial eligió y muestran los controles.
+  // «Aplicado» es lo que describen las filas que hay en pantalla, la URL y la
+  // caché. Se separan porque un filtro tarda en traer sus filas: hasta que
+  // llegan, la URL y la caché siguen hablando de lo que SÍ se está viendo.
+  const [requested, setRequested] = useState<Filters>(restored
+    ? { stage: restored.stage, q: restored.q, assignedTo: restored.assignedTo, origin: restored.origin }
+    : { stage: "all", q: "", assignedTo: initialAssignedTo ?? "", origin });
+  const [applied, setApplied] = useState<Filters>(requested);
+  // Alias para el render: los controles enseñan lo pedido.
+  const { stage: activeStage, q, assignedTo } = requested;
+  /** Hay una elección cuyas filas todavía no llegaron. */
+  const settling = !sameListFilters(requested, applied);
+
   const [leads, setLeads] = useState<LeadCard[]>(restored?.leads ?? (awaitingRows ? [] : initialLeads));
   const [counts, setCounts] = useState<StageCounts>(restored?.counts ?? (awaitingRows ? {} : initialStageCounts));
   const [cursor, setCursor] = useState<string | undefined>(restored ? restored.cursor : awaitingRows ? undefined : initialCursor);
   const [hasMore, setHasMore] = useState(restored ? !!restored.cursor && restored.hasMore : !awaitingRows && !!initialCursor);
   const [loading, setLoading] = useState(awaitingRows);
-  // Origen elegido cuyas filas todavía no llegaron. Mientras esto no es null,
-  // el selector muestra la elección con su indicador pero la URL y la caché
-  // siguen describiendo las filas que SÍ están en pantalla.
-  const [choosingOrigin, setChoosingOrigin] = useState<{ origin?: LeadOrigin } | null>(null);
-  // Todo lo que pide el listado cuelga de acá: al desmontarse (entrar a un
-  // lead, cambiar de pantalla) se cancela, y nada que llegue tarde toca la URL
-  // ni el estado de una pantalla que ya no está.
-  const aliveRef = useRef<AbortController | null>(null);
-  aliveRef.current ??= new AbortController();
-  const chosenOriginRef = useRef<LeadOrigin | undefined>(undefined);
-  chosenOriginRef.current = choosingOrigin ? choosingOrigin.origin : origin;
   const [showNewLead, setShowNewLead] = useState(false);
 
   // ── DnD state (desktop kanban only)
@@ -567,31 +568,17 @@ export function CrmPipelineClient({
   const KANBAN_CAP = 500;
   const [kanbanLoadingAll, setKanbanLoadingAll] = useState(false);
   const [kanbanHitCap, setKanbanHitCap] = useState(false);
-  // Ref so loadAllKanbanPages can check whether it's already running
-  const kanbanLoadingRef = useRef(false);
-  // AbortController for the current kanban page-chain — replaced on every new filter-driven load
-  const kanbanAbortRef = useRef<AbortController | null>(null);
-  // Ref to track whether a silent background refresh is in-flight
-  const refreshInFlightRef = useRef(false);
-  // Generación de filtros: se incrementa en cada cambio explícito (búsqueda,
-  // chip de etapa, assignedTo). Los loaders asíncronos la capturan al arrancar
-  // y descartan su resultado si cambió — evita que una carga vieja (mount o
-  // refresh silencioso sin filtro) pise la lista ya filtrada al llegar tarde.
-  const filterGenRef = useRef(0);
   // true cuando el estado inicial salió de pipelineCache: los efectos de mount
   // y de restauración se saltan (el cache ya trae datos + filtros correctos).
   const cacheAppliedRef = useRef(restored !== null);
-  // Filtros con los que se pidieron las filas que hay ahora en `leads`. Se
-  // actualiza en cada respuesta que las reemplaza; las ediciones optimistas
-  // (arrastrar una tarjeta de columna) no cambian de filtro.
-  const rowFiltersRef = useRef<PipelineFilters>(restored?.rowFilters
-    ?? { stage: "all", q: "", assignedTo: initialAssignedTo ?? "", origin });
 
-  useEffect(() => {
-    if (aliveRef.current?.signal.aborted) aliveRef.current = new AbortController();
-    const alive = aliveRef.current;
-    return () => alive?.abort();
-  }, []);
+  // Últimos valores, para que los manejadores no trabajen con copias viejas.
+  const requestedRef = useRef(requested);
+  const appliedRef = useRef(applied);
+  useEffect(() => { requestedRef.current = requested; }, [requested]);
+  useEffect(() => { appliedRef.current = applied; }, [applied]);
+  const leadsRef = useRef<LeadCard[]>(leads);
+  useEffect(() => { leadsRef.current = leads; }, [leads]);
 
   function showDndToast(msg: string, ok: boolean) {
     setDndToast({ msg, ok });
@@ -602,302 +589,157 @@ export function CrmPipelineClient({
   const searchRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [, startTransition] = useTransition();
 
-  // ── Fetch function — returns the nextCursor so callers can chain loadAllKanbanPages
-  const fetchLeads = useCallback(
-    async (opts: {
-      stage?: Stage | "all";
-      q?: string;
-      assignedTo?: string;
-      cursor?: string;
-      /** Origen pedido. `undefined` = el de la URL; `null` = sin filtro. */
-      origin?: LeadOrigin | null;
-      reset?: boolean;
-      includeCounts?: boolean;
-      /** When true, does not flip the loading spinner (silent background refresh). */
-      silent?: boolean;
-    }): Promise<string | undefined> => {
-      const gen = filterGenRef.current;
-      // Los filtros se fijan ANTES de salir: cuando llegue la respuesta, los de
-      // la pantalla pueden ser otros y estas filas seguirían siendo de éstos.
-      const applied = requestFilters(opts);
-      if (!opts.silent) setLoading(true);
-      try {
-        const params = originQueryParams(opts.origin);
-        if (opts.stage && opts.stage !== "all") params.set("stage", opts.stage);
-        if (opts.q) params.set("q", opts.q);
-        if (opts.assignedTo) params.set("assignedTo", opts.assignedTo);
-        if (opts.cursor) params.set("cursor", opts.cursor);
-        if (opts.includeCounts) params.set("counts", "1");
+  // ── Lecturas del listado ────────────────────────────────────────────────
+  // Una sola noción de «última petición»: cada lectura sale para una tupla
+  // COMPLETA de filtros y lleva su número. Sólo la última lanzada puede
+  // aplicarse; las demás se abortan y, si aun así llegan, se descartan. Al
+  // aplicarse se escriben JUNTAS las filas, la tupla aplicada, la URL y la
+  // caché, todas de esa misma respuesta: así nunca se confirma un origen con
+  // filas que salieron pidiendo otro.
+  const [requests] = useState(() => createListRequests<Filters>());
+  useEffect(() => () => requests.abort(), [requests]);
 
-        const res = await fetch(`/api/crm/leads?${params.toString()}`, { signal: aliveRef.current?.signal });
-        const json = await res.json();
-        // Filtros cambiaron mientras esta respuesta volaba — descartar.
-        if (gen !== filterGenRef.current) return undefined;
-        const newLeads: LeadCard[] = json.leads ?? [];
-        const nextCursor: string | undefined = json.nextCursor;
+  const readPage = useCallback(async (request: ListRequest<Filters>, cursor?: string, withCounts?: boolean) => {
+    const params = originQueryParams(request.filters.origin ?? null);
+    if (request.filters.stage !== "all") params.set("stage", request.filters.stage);
+    if (request.filters.q) params.set("q", request.filters.q);
+    if (request.filters.assignedTo) params.set("assignedTo", request.filters.assignedTo);
+    if (cursor) params.set("cursor", cursor);
+    if (withCounts) params.set("counts", "1");
+    const res = await fetch(`/api/crm/leads?${params.toString()}`, { signal: request.signal });
+    if (!res.ok) throw new Error(`crm/leads ${res.status}`);
+    const json = await res.json();
+    return {
+      leads: (json.leads ?? []) as LeadCard[],
+      nextCursor: json.nextCursor as string | undefined,
+      stageCounts: json.stageCounts as StageCounts | undefined,
+    };
+  }, []);
 
-        rowFiltersRef.current = applied;
-        startTransition(() => {
-          if (opts.reset) {
-            setLeads(newLeads);
-          } else {
-            setLeads((prev) => mergeLeads(prev, newLeads));
-          }
-          setCursor(nextCursor);
-          setHasMore(!!nextCursor);
-          if (opts.includeCounts && json.stageCounts) {
-            setCounts(json.stageCounts);
-          }
-        });
+  /** Escribe filas y tupla a la vez; la URL sale de esa misma tupla. */
+  const apply = useCallback((filters: Filters, page: {
+    leads: LeadCard[]; nextCursor?: string; stageCounts?: StageCounts;
+  }, mode: "reset" | "append") => {
+    startTransition(() => {
+      setLeads(prev => (mode === "reset" ? page.leads : mergeLeads(prev, page.leads)));
+      setCursor(page.nextCursor);
+      setHasMore(!!page.nextCursor);
+      if (page.stageCounts) setCounts(page.stageCounts);
+      setApplied(filters);
+    });
+    const enLaUrl = parseLeadOrigin(new URL(window.location.href).searchParams.get("origin"));
+    if ((enLaUrl ?? "") !== (filters.origin ?? "")) setOriginParam(filters.origin);
+  }, []);
 
-        return nextCursor;
-      } catch (error) {
-        // Cancelada al desmontar: no hay nada que aplicar ni que avisar.
-        if (error instanceof DOMException && error.name === "AbortError") return undefined;
-        throw error;
-      } finally {
-        if (!opts.silent) setLoading(false);
-      }
-    },
-    [],
-  );
+  /** Carga el listado para una tupla. `silent` es la revalidación de fondo:
+   *  junta todas las páginas y cambia el estado una sola vez (un reset por
+   *  página dejaría la lista corta un instante y el navegador recortaría el
+   *  scroll recién restaurado), y no repinta si nada cambió. */
+  const loadList = useCallback(async (next: Filters, opts?: { silent?: boolean }) => {
+    const silent = !!opts?.silent;
+    const request = requests.start(next);
+    if (!silent) setLoading(true);
+    setKanbanLoadingAll(true);
+    setKanbanHitCap(false);
+    try {
+      const first = await readPage(request, undefined, true);
+      if (!request.isCurrent()) return;
 
-  // ── Kanban: load ALL remaining pages after initial fetch (desktop only)
-  // Silently fetches sequential pages (no spinner on existing content) until
-  // nextCursor is null or KANBAN_CAP leads have been loaded.
-  // `startCursor` is the cursor returned by the preceding reset fetch.
-  // `seedLeads` is the page-1 array already fetched (passed on refresh so we
-  //  can accumulate everything locally and do ONE setState at the end instead
-  //  of per-page repaints). On first mount, seedLeads is undefined and we fall
-  //  back to progressive appending (acceptable; cards not yet visible).
-  const loadAllKanbanPages = useCallback(
-    async (opts: {
-      stage: Stage | "all";
-      q: string;
-      assignedTo: string;
-      /** Origen pedido, igual que en fetchLeads. */
-      origin?: LeadOrigin | null;
-      startCursor: string | undefined;
-      /** Page-1 leads already fetched — when provided, accumulates silently
-       *  and does a single setState with all pages concatenated. */
-      seedLeads?: LeadCard[];
-      /** When true, aborts any in-flight load and starts fresh (used by
-       *  explicit filter changes: search, stage chip, assignedTo). */
-      force?: boolean;
-      /** AbortSignal from the caller — if aborted mid-loop, exits quietly. */
-      signal?: AbortSignal;
-    }) => {
-      if (!opts.startCursor) return; // nothing to load
-      // Guard: skip duplicate background loads; force overrides for filter changes
-      if (kanbanLoadingRef.current && !opts.force) return;
-      if (opts.signal?.aborted) return;
-      const gen = filterGenRef.current;
-      const applied = requestFilters(opts);
-      kanbanLoadingRef.current = true;
-      setKanbanLoadingAll(true);
-      setKanbanHitCap(false);
-      try {
-        let localCursor: string | undefined = opts.startCursor;
-        const signal = opts.signal;
-
-        if (opts.seedLeads !== undefined) {
-          // ── Silent refresh path: accumulate all pages locally, single swap ──
-          const accumulated: LeadCard[] = [...opts.seedLeads];
-          let lastCursor: string | undefined = opts.startCursor;
-
-          while (localCursor && accumulated.length < KANBAN_CAP) {
-            if (signal?.aborted) return;
-            const params = originQueryParams(opts.origin);
-            if (opts.stage && opts.stage !== "all") params.set("stage", opts.stage);
-            if (opts.q) params.set("q", opts.q);
-            if (opts.assignedTo) params.set("assignedTo", opts.assignedTo);
-            params.set("cursor", localCursor);
-
-            const res = await fetch(`/api/crm/leads?${params.toString()}`, { signal });
-            const json = await res.json();
-            const newLeads: LeadCard[] = json.leads ?? [];
-            const nextCur: string | undefined = json.nextCursor;
-
-            accumulated.push(...newLeads);
-            localCursor = nextCur;
-            lastCursor = nextCur;
-          }
-
-          if (signal?.aborted) return;
-          if (gen !== filterGenRef.current) return; // filtros cambiaron — descartar
-          rowFiltersRef.current = applied;
-          // Single state swap — no intermediate repaints
-          startTransition(() => {
-            setLeads(mergeLeads([], accumulated));
-            setCursor(lastCursor);
-            setHasMore(!!lastCursor);
-          });
-
-          if (accumulated.length >= KANBAN_CAP && localCursor) {
-            setKanbanHitCap(true);
-          }
-        } else {
-          // ── First-mount path: progressive append (cards scroll in naturally) ──
-          let localTotal = 0;
-          setLeads((current) => { localTotal = current.length; return current; });
-
-          while (localCursor && localTotal < KANBAN_CAP) {
-            if (signal?.aborted) return;
-            const params = originQueryParams(opts.origin);
-            if (opts.stage && opts.stage !== "all") params.set("stage", opts.stage);
-            if (opts.q) params.set("q", opts.q);
-            if (opts.assignedTo) params.set("assignedTo", opts.assignedTo);
-            params.set("cursor", localCursor);
-
-            const res = await fetch(`/api/crm/leads?${params.toString()}`, { signal });
-            const json = await res.json();
-            const newLeads: LeadCard[] = json.leads ?? [];
-            const nextCur: string | undefined = json.nextCursor;
-
-            if (signal?.aborted) return;
-            if (gen !== filterGenRef.current) return; // filtros cambiaron — descartar
-            rowFiltersRef.current = applied;
-            startTransition(() => {
-              setLeads((prev) => mergeLeads(prev, newLeads));
-              setCursor(nextCur);
-              setHasMore(!!nextCur);
-            });
-
-            localCursor = nextCur;
-            localTotal += newLeads.length;
-          }
-
-          if (localTotal >= KANBAN_CAP && localCursor) {
-            setKanbanHitCap(true);
-          }
+      if (silent) {
+        const all = [...first.leads];
+        let cursor = first.nextCursor;
+        while (cursor && all.length < KANBAN_CAP) {
+          const page = await readPage(request, cursor);
+          if (!request.isCurrent()) return;
+          all.push(...page.leads);
+          cursor = page.nextCursor;
         }
-      } catch (err) {
-        // Fetch aborted — silently ignore
-        if (err instanceof Error && err.name === "AbortError") return;
-        throw err;
-      } finally {
-        kanbanLoadingRef.current = false;
-        setKanbanLoadingAll(false);
+        if (!request.isCurrent()) return;
+        if (leadListChanged(leadsRef.current, all) || !sameListFilters(appliedRef.current, next)) {
+          apply(next, { leads: all, nextCursor: cursor, stageCounts: first.stageCounts }, "reset");
+        } else if (first.stageCounts) {
+          startTransition(() => setCounts(first.stageCounts!));
+        }
+        if (cursor && all.length >= KANBAN_CAP) setKanbanHitCap(true);
+        return;
       }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
 
-  // ── Silent background refresh (covers back-nav stale router-cache props)
-  // Throttled to at most once every 60 s; skipped while a dnd sheet is open,
-  // a drag is in progress, or a refresh fetch is already in-flight.
+      apply(next, first, "reset");
+      let cursor = first.nextCursor;
+      let total = first.leads.length;
+      while (cursor && total < KANBAN_CAP) {
+        const page = await readPage(request, cursor);
+        if (!request.isCurrent()) return;
+        apply(next, page, "append");
+        total += page.leads.length;
+        cursor = page.nextCursor;
+      }
+      if (cursor && total >= KANBAN_CAP) setKanbanHitCap(true);
+    } catch (error) {
+      // Abortada (otra lectura la sustituyó, o se salió del listado): nada que
+      // aplicar.
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      // Una lectura ya descartada que falla tampoco toca nada. Si falla la
+      // ÚLTIMA, se vuelve a lo aplicado: el selector no puede quedarse
+      // enseñando un filtro cuyas filas nunca llegaron. Las filas en pantalla
+      // se quedan como están, que son las de esa tupla aplicada.
+      if (!request.isCurrent()) return;
+      const back = appliedRef.current;
+      requestedRef.current = back;
+      setRequested(back);
+    } finally {
+      if (request.isCurrent()) {
+        setKanbanLoadingAll(false);
+        if (!silent) setLoading(false);
+      }
+    }
+  }, [apply, readPage, requests]);
+
+  /** Cambia lo PEDIDO y lanza su lectura. */
+  const requestFilters = useCallback((patch: Partial<Filters>) => {
+    const next = { ...requestedRef.current, ...patch };
+    requestedRef.current = next;
+    setRequested(next);
+    void loadList(next);
+  }, [loadList]);
+
+  // ── Revalidación de fondo (cubre props viejas del router al volver atrás)
+  // Como mucho una cada 60 s; se salta con una hoja de dnd abierta, con un
+  // arrastre en curso o mientras hay una elección sin confirmar.
   const lastRefreshRef = useRef<number>(0);
 
-  // Ref to current leads so the identity guard can compare without a dep
-  const leadsRef = useRef<LeadCard[]>(leads);
-  useEffect(() => { leadsRef.current = leads; }, [leads]);
-
   const refreshAll = useCallback(() => {
-    // Skip if a dnd sheet is open, a drag is active, or already fetching
     if (dndSheet !== null || dragRef.current !== null) return;
-    if (refreshInFlightRef.current) return;
+    // Una elección pendiente ya tiene su lectura en vuelo: no se la pisa.
+    if (!sameListFilters(requestedRef.current, appliedRef.current)) return;
     const now = Date.now();
     if (now - lastRefreshRef.current < 60_000) return;
     lastRefreshRef.current = now;
-    refreshInFlightRef.current = true;
-    const refreshGen = filterGenRef.current;
-    const applied = requestFilters({ stage: activeStage, q, assignedTo });
-
-    // Re-fetch page 1 with current filters + counts silently (no spinner over
-    // existing content — data swaps in when the full load completes).
-    fetch(`/api/crm/leads?${(() => {
-      const p = originQueryParams();
-      if (activeStage && activeStage !== "all") p.set("stage", activeStage);
-      if (q) p.set("q", q);
-      if (assignedTo) p.set("assignedTo", assignedTo);
-      p.set("counts", "1");
-      return p.toString();
-    })()}`)
-      .then(async (res) => {
-        const json = await res.json();
-        // Filtros cambiaron mientras el refresh volaba — descartar todo.
-        if (refreshGen !== filterGenRef.current) return;
-        const page1Leads: LeadCard[] = json.leads ?? [];
-        const nextCursor: string | undefined = json.nextCursor;
-
-        if (json.stageCounts) {
-          startTransition(() => setCounts(json.stageCounts));
-        }
-
-        if (!nextCursor) {
-          // Una sola página: sólo se cambia el estado si algo cambió de verdad,
-          // y eso se mira sobre el lead ENTERO. Comparando sólo
-          // id/etapa/última actividad, editar un contacto no contaba como
-          // cambio y la tarjeta se quedaba con el teléfono viejo aunque la API
-          // ya trajera el nuevo.
-          rowFiltersRef.current = applied;
-          if (leadListChanged(leadsRef.current, page1Leads)) {
-            startTransition(() => {
-              setLeads(page1Leads);
-              setCursor(undefined);
-              setHasMore(false);
-            });
-          }
-        } else {
-          // Multi-page: accumulate silently via loadAllKanbanPages
-          await loadAllKanbanPages({
-            stage: activeStage,
-            q,
-            assignedTo,
-            startCursor: nextCursor,
-            seedLeads: page1Leads,
-          });
-        }
-      })
-      .catch(() => {/* silent — stale data stays */})
-      .finally(() => { refreshInFlightRef.current = false; });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeStage, q, assignedTo, dndSheet, loadAllKanbanPages]);
+    void loadList(appliedRef.current, { silent: true });
+  }, [dndSheet, loadList]);
 
   // Escribe el cache en cada cambio — asignación barata a una variable de módulo.
+  // Filas y tupla van siempre juntas: `rowFilters` es la tupla con la que se
+  // pidieron esas filas, que es exactamente la aplicada.
   useEffect(() => {
-    pipelineCache = {
-      leads, counts, cursor, hasMore, stage: activeStage, q, assignedTo, origin,
-      rowFilters: rowFiltersRef.current,
-    };
-  }, [leads, counts, cursor, hasMore, activeStage, q, assignedTo, origin]);
+    pipelineCache = { leads, counts, cursor, hasMore, ...applied, rowFilters: applied };
+  }, [leads, counts, cursor, hasMore, applied]);
 
-  // On mount: refreshAll fires (throttle gate is open at t=0) — it fetches
-  // page 1 + full kanban silently. The fallback loadAllKanbanPages call below
-  // covers the edge case where refreshAll is somehow skipped (gate closed),
-  // using the SSR cursor so the initial kanban still loads.
-  //
-  // Al volver de un lead la revalidación TIENE que pasar por refreshAll: junta
-  // todas las páginas y cambia el estado una sola vez. Un `reset` por página
-  // dejaba la lista en 30 leads por un instante y el navegador recortaba el
-  // scroll ya restaurado (volvía unos cientos de píxeles hacia arriba).
+  // Al montar: si el estado inicial no sirve (filas de otro origen) se piden
+  // las de la URL; si viene del cache o del server, se revalida en silencio.
   useEffect(() => {
-    // La lista del cache está filtrada por su origen: la URL tiene que decirlo
-    // (si no, los fetch de revalidación irían sin filtro). #665.
     if (restored?.origin && !origin) setOriginParam(restored.origin);
-    if (awaitingRows) {
-      // Sin filas utilizables: se piden las del filtro de la URL cuanto antes.
-      // En un timeout para no cambiar estado dentro del propio efecto.
-      const pending = setTimeout(() => {
-        void fetchLeads({ stage: activeStage, q, assignedTo, reset: true, includeCounts: true })
-          .then(nextCursor => startFilteredKanbanLoad(activeStage, q, assignedTo, nextCursor))
-          .finally(() => undefined);
-      }, 0);
-      return () => clearTimeout(pending);
-    }
-    refreshAll();
-    if (!cacheAppliedRef.current && initialCursor) {
-      // Runs only if refreshAll was skipped (kanbanLoadingRef guards double-run).
-      startTransition(() => { void loadAllKanbanPages({ stage: activeStage, q, assignedTo, startCursor: initialCursor }); });
-    }
+    // En un timeout para no cambiar estado dentro del propio efecto.
+    const pending = setTimeout(() => {
+      void loadList(requestedRef.current, { silent: !awaitingRows });
+    }, 0);
+    return () => clearTimeout(pending);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Restaura los filtros guardados (etapa / búsqueda / comercial) al montar —
-  // p. ej. al volver de un lead. Va DESPUÉS del efecto de refreshAll: el bump
-  // de filterGenRef invalida esa carga sin filtros y la nuestra es la que
-  // aplica. El query param (?assignedTo= desde Equipo) tiene prioridad.
+  // p. ej. al volver de un lead. Su lectura sustituye a la de arriba.
+  // El query param (?assignedTo= desde Equipo) tiene prioridad.
   useEffect(() => {
     if (cacheAppliedRef.current) return; // el cache ya trae filtros + datos
     const f = readStoredFilters();
@@ -908,16 +750,7 @@ export function CrmPipelineClient({
     const storedQ = f.q ?? "";
     const storedAssigned = initialAssignedTo ?? f.assignedTo ?? "";
     if (stage === "all" && storedQ === "" && storedAssigned === (initialAssignedTo ?? "")) return;
-
-    filterGenRef.current++;
-    // setState diferido: evita renders en cascada dentro del cuerpo del efecto.
-    const tid = setTimeout(() => {
-      setActiveStage(stage);
-      setQ(storedQ);
-      setAssignedTo(storedAssigned);
-      fetchLeads({ stage, q: storedQ, assignedTo: storedAssigned, reset: true, includeCounts: true })
-        .then((nextCursor) => startFilteredKanbanLoad(stage, storedQ, storedAssigned, nextCursor));
-    }, 0);
+    const tid = setTimeout(() => requestFilters({ stage, q: storedQ, assignedTo: storedAssigned }), 0);
     return () => clearTimeout(tid);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -936,63 +769,29 @@ export function CrmPipelineClient({
     };
   }, [refreshAll]);
 
-  /** Abort any in-flight kanban page-chain and start a fresh one with new filters. */
-  function startFilteredKanbanLoad(
-    stage: Stage | "all",
-    q: string,
-    assignedTo: string,
-    startCursor: string | undefined,
-    origin?: LeadOrigin | null,
-  ) {
-    kanbanAbortRef.current?.abort();
-    const ctrl = new AbortController();
-    kanbanAbortRef.current = ctrl;
-    kanbanLoadingRef.current = false; // allow the new load to proceed
-    loadAllKanbanPages({ stage, q, assignedTo, origin, startCursor, force: true, signal: ctrl.signal });
-  }
-
-  function reloadFilteredLeads(stage: Stage | "all", origin?: LeadOrigin | null) {
-    filterGenRef.current++;
-    return fetchLeads({ stage, q, assignedTo, origin, reset: true, includeCounts: true })
-      .then((nextCursor) => startFilteredKanbanLoad(stage, q, assignedTo, nextCursor, origin));
-  }
-
-  /** Elegir un origen NO cambia la URL ni la caché todavía: primero se piden
-   *  sus filas y sólo cuando están en pantalla se confirma. Así, si el
-   *  comercial entra a un lead mientras carga, al volver encuentra el listado
-   *  tal como lo dejó —filtro anterior, sus filas y su posición— en vez de una
-   *  lista vacía, y la restauración de #645 funciona sola. */
-  function handleOriginChange(chosen?: LeadOrigin) {
-    setChoosingOrigin({ origin: chosen });
-    void reloadFilteredLeads(activeStage, chosen ?? null)
-      .then(() => {
-        if (aliveRef.current?.signal.aborted) return;   // ya no estamos en el listado
-        if (chosenOriginRef.current !== chosen) return; // eligió otra cosa mientras tanto
-        setOriginParam(chosen);
-        rowFiltersRef.current = { ...rowFiltersRef.current, origin: chosen };
-        setChoosingOrigin(null);
-      })
-      .catch(() => setChoosingOrigin(null));
-  }
-
   function handleStageClick(stage: Stage | "all") {
     persistFilters({ stage });
-    setActiveStage(stage);
-    reloadFilteredLeads(stage);
+    requestFilters({ stage });
+  }
+
+  /** Elegir un origen no confirma nada: se piden sus filas y, cuando llegan,
+   *  se aplican con él. Si el comercial entra a un lead mientras tanto, al
+   *  volver encuentra el listado tal como lo dejó. */
+  function handleOriginChange(chosen?: LeadOrigin) {
+    requestFilters({ origin: chosen });
   }
 
   // Search input
   function handleSearchChange(val: string) {
-    // Invalida de inmediato cualquier carga en vuelo (mount/refresh sin filtro)
-    // para que no pise el resultado filtrado al llegar tarde.
-    filterGenRef.current++;
-    setQ(val);
+    // El input responde ya; la lectura va con debounce y lleva el origen
+    // PEDIDO, no el aplicado: si hay una elección sin confirmar, manda ésa.
+    const next = { ...requestedRef.current, q: val };
+    requestedRef.current = next;
+    setRequested(next);
     if (searchRef.current) clearTimeout(searchRef.current);
     searchRef.current = setTimeout(() => {
-      filterGenRef.current++;
       persistFilters({ q: val });
-      fetchLeads({ stage: activeStage, q: val, assignedTo, reset: true, includeCounts: true })
-        .then((nextCursor) => startFilteredKanbanLoad(activeStage, val, assignedTo, nextCursor));
+      void loadList(requestedRef.current);
     }, 350);
   }
 
@@ -1001,23 +800,24 @@ export function CrmPipelineClient({
   // selector value userId = "Yo" → restrict to own leads
   // selector value = specific member id → restrict to that member
   function handleAssignedToChange(val: string) {
-    filterGenRef.current++;
     persistFilters({ assignedTo: val });
-    setAssignedTo(val);
-    fetchLeads({ stage: activeStage, q, assignedTo: val, reset: true, includeCounts: true })
-      .then((nextCursor) => startFilteredKanbanLoad(activeStage, q, val, nextCursor));
+    requestFilters({ assignedTo: val });
   }
 
   // Load more
   function handleLoadMore() {
     if (!cursor) return;
-    fetchLeads({ stage: activeStage, q, assignedTo, cursor });
+    if (settling) return; // hay una elección cargando: su lectura manda
+    const request = requests.start(appliedRef.current);
+    void readPage(request, cursor).then(page => {
+      if (request.isCurrent()) apply(request.filters, page, "append");
+    }).catch(() => {/* abortada o sin red: se queda lo que hay */});
   }
 
   // New lead created callback
   function onLeadCreated() {
     setShowNewLead(false);
-    reloadFilteredLeads(activeStage);
+    requestFilters({});
   }
 
   // ── DnD drop handler (desktop only)
@@ -1163,10 +963,7 @@ export function CrmPipelineClient({
           )}
         </div>
 
-        <OriginFilter
-          value={choosingOrigin ? choosingOrigin.origin : origin}
-          loading={!!choosingOrigin}
-          onChange={handleOriginChange} />
+        <OriginFilter value={requested.origin} loading={settling} onChange={handleOriginChange} />
 
         {/* Gerente: view selector */}
         {(role === "gerente_comercial" || role === "platform_admin") &&

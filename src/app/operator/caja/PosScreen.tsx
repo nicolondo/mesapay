@@ -11,9 +11,17 @@ import { formatItemSelections } from "@/lib/modifiers";
 import { PosModifierSheet } from "./PosModifierSheet";
 import { isTypingTarget } from "./posKeyboard";
 import {
+  classifyResponse,
+  rejectMessageKey,
+  retryAfterMs,
+  uncertainReason,
+  type OpStep,
+  type ResponseVerdict,
+  type UncertainReason,
+} from "./posResponse";
+import {
   addToCart,
   canQuickAdd,
-  cartSubtotalCents,
   cartToOrderItems,
   defaultSelections,
   lineAtMaxQty,
@@ -24,6 +32,7 @@ import {
   mergeServerTickets,
   newRoundToken,
   newTicket,
+  canRunStep,
   reduceTicket,
   ticketFromSaved,
   ticketFrozen,
@@ -59,6 +68,25 @@ export type { SavedTicket };
  * Acá no hay un segundo motor de cobro.
  */
 
+/**
+ * Plazos de la caja. Cortos a propósito: con fila delante, ocho segundos
+ * sin respuesta ya son una eternidad, y el estado «incierto» es
+ * recuperable —el reintento manda el mismo token y no duplica nada—.
+ */
+const CALL_TIMEOUT_MS = 8_000;
+
+/** Qué decirle al cajero según por qué quedó incierto el lote. */
+const UNCERTAIN_KEY: Record<string, string> = {
+  session: "uncertainSession",
+  pos_off: "uncertainPosOff",
+  offline: "uncertainOffline",
+  items: "uncertainItems",
+  closed: "uncertainClosed",
+  invoiced: "uncertainInvoiced",
+  unknown: "sendUncertain",
+};
+const NAVIGATION_TIMEOUT_MS = 8_000;
+
 export function PosScreen({
   tenantSlug,
   locale,
@@ -91,16 +119,36 @@ export function PosScreen({
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [openItem, setOpenItem] = useState<PosMenuItem | null>(null);
-  const [busy, setBusy] = useState(false);
   // En una pantalla angosta el tiquete arranca PLEGADO: con fila de
   // gente el cajero pasa el rato eligiendo productos, no mirando el
   // total. En una caja ancha no aplica: ahí el tiquete es una columna.
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
 
   const active = tickets.find((x) => x.key === activeKey) ?? tickets[0];
+
+  /**
+   * UNA OPERACIÓN A LA VEZ EN TODA LA CAJA. Mientras haya una sin
+   * resolver —en vuelo, incierta, esperando que el cajero acepte el
+   * total vigente, o abriendo el cobro— no se marca nada, no se cambia
+   * de ficha, no se abre otra y no se cobra. Da igual en qué ficha esté:
+   * dejar las demás vivas fue lo que acabó duplicando importes.
+   */
+  const pendingOp = tickets.find((x) => x.op !== null)?.op ?? null;
+  const frozen = pendingOp !== null;
+  const busy = pendingOp?.state === "running";
+
+  /** El plazo de la navegación al cobro. Se limpia al desmontar. */
+  /** Lo que pidió esperar el último 429, para el reintento automático. */
+  const lastRetryMs = useRef(0);
+  const navTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (navTimer.current) clearTimeout(navTimer.current);
+    },
+    [],
+  );
 
   function patchTicket(key: string, patch: (t: Ticket) => Ticket) {
     setTickets((prev) => prev.map((x) => (x.key === key ? patch(x) : x)));
@@ -156,7 +204,7 @@ export function PosScreen({
   // ── Agregar ───────────────────────────────────────────────────────
   function pick(item: PosMenuItem) {
     // Una operación a la vez: con una en curso no entra ni sale nada.
-    if (!item.available || busy || active.op) return;
+    if (!item.available || frozen) return;
     if (canQuickAdd(item)) {
       patchActive((x) => ({
         ...x,
@@ -206,101 +254,120 @@ export function PosScreen({
       ? 0
       : Math.round((total * salesTax.pct) / (100 + salesTax.pct));
 
-  /** Códigos con los que el servidor dice «esa cuenta ya no está». */
-  const GONE = ["order_closed", "ticket_closed", "not_found"];
+  /**
+   * UNA LLAMADA, con plazo. Sin esto una petición retenida dejaba la
+   * caja en «Un momento…» para siempre: «Reintentar» sólo aparecía
+   * cuando el `fetch` terminaba, y no terminaba nunca.
+   */
+  type CallResult = {
+    verdict: ResponseVerdict;
+    reason: UncertainReason;
+    /** Lo que pide esperar un 429, acotado. */
+    retryMs: number;
+  };
 
-  async function errorCode(res: Response): Promise<string | null> {
-    return res.json().then((b) => (typeof b?.error === "string" ? b.error : null)).catch(() => null);
+  async function call(
+    step: OpStep,
+    url: string,
+    init?: RequestInit,
+    opts: { orderId?: string | null; requireTokenMark?: boolean } = {},
+  ): Promise<CallResult> {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), CALL_TIMEOUT_MS);
+    try {
+      const res = await fetch(url, { ...init, signal: ctrl.signal });
+      const contentType = res.headers.get("content-type");
+      const body = (contentType ?? "").toLowerCase().includes("application/json")
+        ? await res.json().catch(() => null)
+        : null;
+      const read = { status: res.status, contentType, body };
+      const retryMs = res.status === 429 ? retryAfterMs(res.headers.get("retry-after")) : 0;
+      lastRetryMs.current = retryMs;
+      return {
+        verdict: classifyResponse(step, read, opts),
+        reason: uncertainReason(read),
+        retryMs,
+      };
+    } catch {
+      // Red caída o plazo vencido: la petición pudo confirmarse igual.
+      return { verdict: { kind: "uncertain" }, reason: "offline", retryMs: 0 };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
-  /** Lo que la operación necesita saber de la cuenta, y va resolviendo. */
-  type OpIds = { orderId: string | null; tableId: string | null; shortCode: string | null };
-  type OpOutcome =
-    | { ok: true; orderId: string }
-    /** `uncertain`: la petición pudo confirmarse igual; se reintenta. */
-    | { ok: false; uncertain: boolean; ids: OpIds };
+  /** El orden de los pasos, para saber cuáles ya están confirmados. */
+  const STEP_ORDER: OpStep[] = ["open", "rename", "round", "total"];
+  const isDone = (op: TicketOp, step: OpStep) =>
+    op.done !== null && STEP_ORDER.indexOf(op.done) >= STEP_ORDER.indexOf(step);
 
   /**
-   * CORRE LA OPERACIÓN: abre el tiquete si hace falta, pone el nombre y
-   * manda el lote. La pantalla está congelada mientras tanto.
-   *
-   * Cada desenlace es un evento de la máquina (`posTickets.ts`):
-   * confirmado, rechazado definitivo —el lote vuelve al carrito
-   * editable—, incierto —se queda esperando con «Reintentar»— o la
-   * cuenta ya no está. Devuelve además los ids que alcanzó a resolver,
-   * para que el reintento no vuelva a abrir un tiquete.
+   * CORRE LA OPERACIÓN desde el último paso confirmado. Cada desenlace
+   * es un evento de la máquina; un paso que no confirma corta la
+   * secuencia dejando `done` donde estaba, para que el reintento repita
+   * exactamente lo que falta — ni más ni menos.
    */
-  async function runOp(
-    ticket: { key: string; nameDirty: boolean; savedName: string | null },
-    ids: OpIds,
-    op: TicketOp,
-  ): Promise<OpOutcome> {
-    const send = (e: TicketEvent) => patchTicket(ticket.key, (x) => reduceTicket(x, e));
+  async function runOp(key: string, snapshot: Ticket, op: TicketOp): Promise<Ticket> {
+    // Se avanza una copia local con las MISMAS funciones puras que el
+    // estado de React: entre dos pasos no hay re-render del que leer.
+    let live = snapshot;
+    const send = (e: TicketEvent) => {
+      live = reduceTicket(live, e);
+      patchTicket(key, (x) => reduceTicket(x, e));
+    };
     const token = op.token;
-    const name = op.name;
-    let { orderId, tableId, shortCode } = ids;
-    const fail = (uncertain: boolean): OpOutcome => ({
-      ok: false,
-      uncertain,
-      ids: { orderId, tableId, shortCode },
-    });
-    try {
-      if (!orderId || !tableId) {
-        const res = await fetch("/api/operator/pos/tickets", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ customerName: name }),
+    const bad = (r: CallResult, step: OpStep): Ticket => {
+      const v = r.verdict;
+      if (v.kind === "gone") send({ type: "gone", token, reason: t("errorTicketGone") });
+      else if (v.kind === "rejected") {
+        send({ type: "rejected", token, reason: t(rejectMessageKey(v.code)), code: v.code });
+      } else {
+        send({
+          type: "uncertain",
+          token,
+          step,
+          reason: r.reason,
+          scheduled: r.retryMs > 0,
         });
-        if (res.status >= 500) {
-          send({ type: "uncertain", token });
-          return fail(true);
-        }
-        if (!res.ok) {
-          send({ type: "rejected", token, reason: t("errorOpen") });
-          return fail(false);
-        }
-        const opened = (await res.json()) as {
-          orderId: string;
-          tableId: string;
-          shortCode: string;
-        };
-        orderId = opened.orderId;
-        tableId = opened.tableId;
-        shortCode = opened.shortCode;
-        // La identidad se guarda YA: si el lote se rechaza después, el
-        // reintento usa esta cuenta en vez de abrir otra y dejar un
-        // residuo vacío.
-        send({ type: "opened", orderId, tableId, shortCode });
-      } else if (ticket.nameDirty && name !== ticket.savedName) {
-        // El cajero pudo escribir el nombre después de abrir el tiquete
-        // —o BORRARLO, y entonces va `null`—. Si no lo tocó no se manda
-        // nada, así no le devuelve a la base el nombre que la otra caja
-        // acaba de poner.
-        const res = await fetch("/api/operator/pos/tickets", {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ orderId, customerName: name }),
-        });
-        if (res.status >= 500) {
-          send({ type: "uncertain", token });
-          return fail(true);
-        }
-        if (!res.ok) {
-          const code = await errorCode(res);
-          if (GONE.includes(code ?? "")) {
-            send({ type: "gone", token, reason: t("errorTicketGone") });
-            return fail(false);
-          }
-          send({ type: "rejected", token, reason: t("errorName") });
-          return fail(false);
-        }
-        send({ type: "renamed", name });
       }
+      return live;
+    };
 
-      if (op.lines.length > 0) {
-        // La MISMA ruta que usa el mesero y el comensal: un solo motor de
-        // órdenes, con sus impuestos, estaciones y descuentos.
-        const res = await fetch(`/api/tenant/${tenantSlug}/orders`, {
+    let { orderId, tableId, shortCode } = snapshot;
+
+    if (!orderId || !tableId) {
+      const r = await call("open", "/api/operator/pos/tickets", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ customerName: op.name }),
+      });
+      if (r.verdict.kind !== "ok") return bad(r, "open");
+      const body = (r.verdict as { kind: "ok"; body: Record<string, unknown> }).body;
+      orderId = body.orderId as string;
+      tableId = body.tableId as string;
+      shortCode = body.shortCode as string;
+      send({ type: "stepDone", token, step: "open", orderId, tableId, shortCode });
+    }
+
+    if (!isDone(op, "rename") && snapshot.nameDirty && op.name !== snapshot.savedName) {
+      // Borrarlo manda `null`. Si no lo tocó no se manda nada, así no le
+      // devuelve a la base el nombre que la otra caja acaba de poner.
+      const r = await call("rename", "/api/operator/pos/tickets", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ orderId, customerName: op.name }),
+      });
+      if (r.verdict.kind !== "ok") return bad(r, "rename");
+      send({ type: "stepDone", token, step: "rename" });
+    }
+
+    if (!isDone(op, "round") && op.lines.length > 0) {
+      // La MISMA ruta que usa el mesero y el comensal: un solo motor de
+      // órdenes, con sus impuestos, estaciones y descuentos.
+      const r = await call(
+        "round",
+        `/api/tenant/${tenantSlug}/orders`,
+        {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -309,133 +376,245 @@ export function PosScreen({
             roundToken: token,
             items: cartToOrderItems(op.lines),
           }),
-        });
-        if (res.status >= 500) {
-          send({ type: "uncertain", token });
-          return fail(true);
-        }
-        if (!res.ok) {
-          const code = await errorCode(res);
-          if (GONE.includes(code ?? "")) {
-            send({ type: "gone", token, reason: t("errorTicketGone") });
-            return fail(false);
-          }
-          send({
-            type: "rejected",
-            token,
-            reason: t(code === "round_token_conflict" ? "errorSendConflict" : "errorSend"),
-          });
-          return fail(false);
-        }
-      }
-      send({ type: "confirmed", token, orderId: orderId!, tableId: tableId!, shortCode });
-      return { ok: true, orderId: orderId! };
-    } catch {
-      // Sin respuesta: la petición pudo confirmarse igual, así que el
-      // lote NO vuelve al carrito ni cambia de token.
-      send({ type: "uncertain", token });
-      return fail(true);
+        },
+        {
+          orderId,
+          // Si este lote ya estuvo incierto, sólo lo resuelve una
+          // respuesta POSTERIOR a la consulta del token.
+          requireTokenMark: op.roundEverUncertain,
+        },
+      );
+      if (r.verdict.kind !== "ok") return bad(r, "round");
+      send({ type: "stepDone", token, step: "round" });
     }
+
+    if (op.then !== "charge") {
+      send({ type: "finished", token });
+      return live;
+    }
+
+    if (!isDone(op, "total")) {
+      // EL IMPORTE VIGENTE, del servidor. Aunque el cajero no haya
+      // escrito nada, el precio pudo cambiar o la otra caja pudo
+      // agregarle algo a esta misma cuenta.
+      const r = await call(
+        "total",
+        `/api/operator/pos/tickets?orderId=${orderId}`,
+        undefined,
+        { orderId },
+      );
+      if (r.verdict.kind !== "ok") return bad(r, "total");
+      send({
+        type: "stepDone",
+        token,
+        step: "total",
+        outstandingCents: (r.verdict as { kind: "ok"; body: Record<string, unknown> })
+          .body.outstandingCents as number,
+      });
+    }
+    return live;
+  }
+
+  /** Descartar también es una operación: congela igual. */
+  async function runDiscard(
+    key: string,
+    snapshot: Ticket,
+    orderId: string,
+    token: string,
+  ): Promise<Ticket> {
+    let live = snapshot;
+    const send = (e: TicketEvent) => {
+      live = reduceTicket(live, e);
+      patchTicket(key, (x) => reduceTicket(x, e));
+    };
+    const r = await call("discard", "/api/operator/pos/tickets", {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ orderId }),
+    });
+    const v = r.verdict;
+    if (v.kind === "ok") send({ type: "finished", token });
+    else if (v.kind === "gone") send({ type: "gone", token, reason: t("errorTicketGone") });
+    else if (v.kind === "rejected") {
+      send({ type: "rejected", token, reason: t(rejectMessageKey(v.code)), code: v.code });
+    } else {
+      send({
+        type: "uncertain",
+        token,
+        step: "discard",
+        reason: r.reason,
+        scheduled: r.retryMs > 0,
+      });
+    }
+    return live;
   }
 
   /**
    * Arranca una operación sobre el tiquete activo y la lleva hasta el
    * final, con UN reintento automático si el desenlace es incierto.
    */
-  async function operate(then: TicketThen): Promise<string | null> {
-    if (busy || active.op) return null;
+  async function operate(then: TicketThen) {
+    if (frozen) return;
+    const key = active.key;
     const token = newRoundToken();
-    const name = normalizeCustomerName(active.customerName);
-    const begun = reduceTicket(active, { type: "begin", token, name, then });
-    if (!begun.op) return null;
-    patchTicket(active.key, () => begun);
-    setBusy(true);
-    let out = await runOp(begun, begun, begun.op);
-    if (!out.ok && out.uncertain) {
-      // Un reintento automático, con la MISMA copia y el MISMO token;
-      // y sin volver a abrir el tiquete si ya se abrió.
-      patchTicket(active.key, (x) => reduceTicket(x, { type: "retry", token }));
-      out = await runOp(
-        { ...begun, nameDirty: false, savedName: name },
-        out.ids,
-        { ...begun.op, state: "sending", autoRetried: true },
-      );
+    const begun = reduceTicket(active, {
+      type: "begin",
+      token,
+      name: normalizeCustomerName(active.customerName),
+      then,
+      shownTotalCents: total,
+    });
+    if (!begun.op) return;
+    patchTicket(key, () => begun);
+    let live = await runOp(key, begun, begun.op);
+
+    // Un reintento automático, con la MISMA copia y el MISMO token,
+    // desde el paso que quedó sin confirmar.
+    if (live.op?.state === "uncertain" && !live.op.autoRetried) {
+      const espera = lastRetryMs.current;
+      lastRetryMs.current = 0;
+      if (espera > 0) await new Promise((r) => setTimeout(r, espera));
+      // Antes de ejecutar un paso diferido se comprueba que el lote
+      // SIGUE esperando con este token. Mientras espera, el botón no se
+      // ofrece (`retryScheduled`), así que no puede haber dos dueños:
+      // pulsarlo y que además saltara el automático abrió dos cuentas y
+      // registró el mismo café en las dos.
+      if (canRunStep(live, token)) {
+        live = reduceTicket(live, { type: "retry", token });
+        patchTicket(key, (x) => reduceTicket(x, { type: "retry", token }));
+        if (live.op) live = await runOp(key, live, live.op);
+      }
     }
-    setBusy(false);
-    return out.ok ? out.orderId : null;
+    await settle(key, live);
   }
 
-  /** «Reintentar» del lote incierto: la misma copia, el mismo token. */
+  /**
+   * «Reintentar» del lote incierto, o de la navegación que no llegó.
+   * No se ofrece mientras haya un reintento automático programado, así
+   * que no puede competir con él.
+   */
   async function retryOp() {
+    const key = active.key;
     const op = active.op;
-    if (busy || !op || op.state !== "uncertain") return;
-    patchTicket(active.key, (x) => reduceTicket(x, { type: "retry", token: op.token }));
-    setBusy(true);
-    const out = await runOp(active, active, { ...op, state: "sending" });
-    setBusy(false);
-    if (out.ok && op.then !== "stay") await afterSaved(out.orderId, op.then);
+    if (!op || op.state === "running" || op.retryScheduled) return;
+    if (op.state === "navigating") return goCharge(key, active, op.token);
+    let live = reduceTicket(active, { type: "retry", token: op.token });
+    patchTicket(key, (x) => reduceTicket(x, { type: "retry", token: op.token }));
+    if (!live.op) return;
+    live =
+      live.op.kind === "discard" && live.orderId
+        ? await runDiscard(key, live, live.orderId, live.op.token)
+        : await runOp(key, live, live.op);
+    await settle(key, live);
   }
 
-  /** Lo que toca después de un guardado confirmado. */
-  async function afterSaved(orderId: string, then: TicketThen) {
-    if (then === "charge") {
-      router.push(`/t/${tenantSlug}/pay/${orderId}?op=1`);
+  /** Lo que toca cuando la operación llega a su final. */
+  async function settle(key: string, live: Ticket) {
+    const op = live.op;
+    if (op?.state === "navigating") {
+      await goCharge(key, live, op.token);
       return;
     }
+    if (op?.state === "confirming") {
+      // El cajero tiene que VER el importe nuevo y decidir: la hoja se
+      // abre sola, que en compacto está plegada.
+      setSheetOpen(true);
+      return;
+    }
+    if (op) return; // incierta: la caja espera a que toque Reintentar.
+    if (live.rejected) return; // el motivo ya está a la vista.
+    // Guardado sin cobro: el tiquete se queda en la tira y se abre uno
+    // en blanco. (El descarte lo cierra su propio camino.)
+    openBlankTicket(false, key);
+  }
+
+  /** Abre un tiquete en blanco; si `remove`, saca el anterior de la tira. */
+  function openBlankTicket(remove: boolean, key: string) {
     const fresh = newTicket();
-    setTickets((prev) => [...prev, fresh]);
+    setTickets((prev) => [...(remove ? prev.filter((x) => x.key !== key) : prev), fresh]);
     setActiveKey(fresh.key);
     setSheetOpen(false);
     router.refresh();
   }
 
-  async function saveAndNext() {
-    if (lineCount === 0) return;
-    const orderId = await operate("next");
-    if (orderId) await afterSaved(orderId, "next");
+  /**
+   * Abre el cobro. La caja NO se descongela: la pantalla se desmonta al
+   * navegar. Si la navegación no llega, aparece un aviso con
+   * «Reintentar» — nunca una caja editable con un cobro a medio abrir.
+   */
+  async function goCharge(key: string, live: Ticket, token: string) {
+    if (!live.orderId) return;
+    if (navTimer.current) clearTimeout(navTimer.current);
+    navTimer.current = setTimeout(() => {
+      patchTicket(key, (x) => reduceTicket(x, { type: "navigationFailed", token }));
+    }, NAVIGATION_TIMEOUT_MS);
+    router.push(`/t/${tenantSlug}/pay/${live.orderId}?op=1`);
   }
 
   /**
-   * COBRAR = guardar y, SÓLO con el guardado confirmado, navegar. Antes
-   * se navegaba con ediciones aceptadas sin confirmar y el checkout
-   * abría con menos platos de los que mostraba la caja.
+   * La cuenta ya tiene factura emitida: lo marcado se lleva a una ficha
+   * nueva y esta se queda como está en la base.
+   */
+  function moveToNewTicket() {
+    const lineas = active.cart;
+    if (lineas.length === 0) return;
+    patchTicket(active.key, (x) => ({ ...x, cart: [], rejected: null, rejectedCode: null }));
+    const fresh = { ...newTicket(), cart: lineas };
+    setTickets((prev) => [...prev, fresh]);
+    setActiveKey(fresh.key);
+    router.refresh();
+  }
+
+  /** El cajero aceptó (o no) el importe vigente. */
+  async function confirmTotal(accept: boolean) {
+    const key = active.key;
+    const op = active.op;
+    if (op?.state !== "confirming") return;
+    const live = reduceTicket(active, {
+      type: accept ? "confirmTotal" : "cancelTotal",
+      token: op.token,
+    });
+    patchTicket(key, () => live);
+    // Al cancelar, el importe visible pasa a ser el del servidor.
+    if (accept) await goCharge(key, live, op.token);
+    else router.refresh();
+  }
+
+  async function saveAndNext() {
+    if (lineCount === 0) return;
+    await operate("next");
+  }
+
+  /**
+   * COBRAR = guardar y, SÓLO con todo confirmado y el importe vigente
+   * comprobado, navegar. Antes se navegaba con ediciones aceptadas sin
+   * confirmar y el checkout abría con menos platos de los que mostraba.
    */
   async function charge() {
     if (lineCount === 0) return;
-    const orderId = await operate("charge");
-    if (orderId) await afterSaved(orderId, "charge");
+    await operate("charge");
   }
 
   async function discard() {
-    if (lineCount > 0) return;
-    setError(null);
-    const { orderId, key } = active;
-    if (orderId) {
-      setBusy(true);
-      // SÓLO SE SACA DE LA PANTALLA SI EL SERVIDOR LO CONFIRMÓ. Antes se
-      // quitaba pasara lo que pasara: si el otro cajero le había guardado
-      // una ronda en el ínterin (409) o la red fallaba, la cuenta seguía
-      // viva en la base y acá había desaparecido.
-      const res = await fetch("/api/operator/pos/tickets", {
-        method: "DELETE",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ orderId }),
-      }).catch(() => null);
-      setBusy(false);
-      if (!res || !res.ok) {
-        setError(t(res?.status === 409 ? "errorDiscardBusy" : "errorDiscard"));
-        router.refresh();
-        return;
-      }
+    if (lineCount > 0 || frozen) return;
+    const key = active.key;
+    const { orderId } = active;
+    if (!orderId) {
+      openBlankTicket(true, key);
+      return;
     }
-    setTickets((prev) => {
-      const rest = prev.filter((x) => x.key !== key);
-      const next = rest.length > 0 ? rest : [newTicket()];
-      setActiveKey(next[0].key);
-      return next;
-    });
-    setSheetOpen(false);
-    router.refresh();
+    const token = newRoundToken();
+    const begun = reduceTicket(active, { type: "beginDiscard", token });
+    patchTicket(key, () => begun);
+    let live = await runDiscard(key, begun, orderId, token);
+    // El mismo reintento automático que el guardado: el DELETE es
+    // idempotente, así que repetirlo no puede hacer daño.
+    if (live.op?.state === "uncertain" && !live.op.autoRetried) {
+      live = reduceTicket(live, { type: "retry", token });
+      patchTicket(key, (x) => reduceTicket(x, { type: "retry", token }));
+      live = await runDiscard(key, live, orderId, token);
+    }
+    if (!live.op && !live.rejected) openBlankTicket(true, key);
   }
 
   const ticketLabel = (x: Ticket) =>
@@ -456,13 +635,15 @@ export function PosScreen({
           {t("title")}
         </span>
         {tickets.map((x) => {
-          const amount = x.savedSubtotalCents + cartSubtotalCents(x.cart);
+          // LA MISMA suma que el detalle: con un lote en vuelo la tira
+          // enseñaba cero mientras el detalle decía $2.800.
+          const amount = ticketTotalCents(x);
           return (
             <button
               key={x.key}
               type="button"
               aria-current={x.key === active.key}
-              disabled={busy}
+              disabled={frozen}
               onClick={() => {
                 setActiveKey(x.key);
                 setSheetOpen(false);
@@ -481,7 +662,7 @@ export function PosScreen({
         })}
         <button
           type="button"
-          disabled={busy}
+          disabled={frozen}
           onClick={() => {
             const fresh = newTicket();
             setTickets((prev) => [...prev, fresh]);
@@ -576,7 +757,9 @@ export function PosScreen({
                     <button
                       key={item.id}
                       type="button"
-                      disabled={!item.available}
+                      // Con una operación sin resolver no entra nada:
+                      // el catálogo se apaga para que se vea.
+                      disabled={!item.available || frozen}
                       onClick={() => pick(item)}
                       className={
                         "relative min-h-[92px] p-3 rounded-[14px] border text-left flex flex-col justify-between gap-2 transition-colors " +
@@ -627,7 +810,7 @@ export function PosScreen({
             salesTax={salesTax}
             lineCount={lineCount}
             busy={busy}
-            error={error}
+            frozen={frozen}
             nameRef={nameRef}
             // `nameDirty`: sólo si el cajero lo TOCÓ manda sobre el
             // nombre que venga del servidor.
@@ -643,6 +826,9 @@ export function PosScreen({
             onSaveAndNext={saveAndNext}
             onDiscard={discard}
             onRetry={retryOp}
+            onConfirmTotal={confirmTotal}
+            onReload={() => window.location.reload()}
+            onMoveToNewTicket={moveToNewTicket}
           />
         </aside>
       </div>
@@ -711,7 +897,7 @@ function TicketPanel({
   salesTax,
   lineCount,
   busy,
-  error,
+  frozen,
   nameRef,
   sheetOpen,
   onToggleSheet,
@@ -721,6 +907,9 @@ function TicketPanel({
   onSaveAndNext,
   onDiscard,
   onRetry,
+  onConfirmTotal,
+  onReload,
+  onMoveToNewTicket,
 }: {
   ticket: Ticket;
   money: (cents: number) => string;
@@ -729,7 +918,8 @@ function TicketPanel({
   salesTax: RestaurantTax;
   lineCount: number;
   busy: boolean;
-  error: string | null;
+  /** Hay una operación sin resolver EN LA CAJA, no sólo en este tiquete. */
+  frozen: boolean;
   nameRef: React.RefObject<HTMLInputElement | null>;
   /** Sólo manda en compacto; en ancho el tiquete está siempre entero. */
   sheetOpen: boolean;
@@ -740,13 +930,18 @@ function TicketPanel({
   onSaveAndNext: () => void;
   onDiscard: () => void;
   onRetry: () => void;
+  onConfirmTotal: (accept: boolean) => void;
+  onReload: () => void;
+  onMoveToNewTicket: () => void;
 }) {
   const t = useTranslations("opPos");
   const tCommon = useTranslations("common");
   const empty = lineCount === 0;
-  // Una operación a la vez: con una en curso el tiquete no se toca.
-  const frozen = ticketFrozen(ticket);
   const waiting = ticket.op?.state === "uncertain";
+  /** Hay un reintento automático en camino: el botón no se ofrece. */
+  const scheduled = ticket.op?.retryScheduled === true;
+  const confirming = ticket.op?.state === "confirming";
+  const navFailed = ticket.op?.state === "navigating" && ticket.op.navFailed;
   const missingName = !ticket.customerName.trim();
   // Plegado en compacto ⇒ el detalle no se muestra. En ancho, siempre.
   const detail = (sheetOpen ? "" : "hidden ") + "@[62rem]:flex";
@@ -921,13 +1116,65 @@ function TicketPanel({
               que la única salida es reenviar la MISMA copia. Vive acá
               dentro, no bajo «Cobrar», para no comerse el catálogo con
               el tiquete plegado. */}
-          {waiting && !busy && (
+          {/* El total de la cuenta no es el que el cajero vio: el precio
+              cambió, o la otra caja le agregó algo. No se cobra hasta
+              que lo acepte. */}
+          {confirming && ticket.op?.serverTotalCents != null && (
+            <div className="mt-2 rounded-[10px] border border-[#C98A2E] bg-[#C98A2E]/[0.09] p-2.5">
+              <p className="text-[13px] leading-snug">
+                {t("totalChanged", {
+                  now: money(ticket.op.serverTotalCents),
+                  before: money(ticket.op.shownTotalCents),
+                })}
+              </p>
+              <div className="flex gap-2 mt-2">
+                <button
+                  type="button"
+                  onClick={() => onConfirmTotal(true)}
+                  className="flex-1 h-10 rounded-[10px] bg-terracotta text-bone text-sm font-semibold"
+                >
+                  {t("charge", { amount: money(ticket.op.serverTotalCents) })}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onConfirmTotal(false)}
+                  className="flex-1 h-10 rounded-[10px] border border-op-border-2 text-sm"
+                >
+                  {t("cancel")}
+                </button>
+              </div>
+            </div>
+          )}
+          {/* Salida de último recurso: recargar manda el servidor, y lo
+              que no llegó a guardarse se pierde. Se ofrece, no se
+              esconde: un lote que no se resuelve dejaba la caja parada. */}
+          {waiting && !scheduled && ticket.op?.autoRetried && !busy && (
+            <button
+              type="button"
+              onClick={onReload}
+              className="w-full h-10 mt-2 rounded-[10px] border border-op-border-2 text-sm"
+            >
+              {t("reloadCaja")}
+            </button>
+          )}
+          {/* La cuenta ya tiene factura: lo marcado se lleva a una ficha
+              nueva en vez de quedarse atrapado. */}
+          {ticket.rejectedCode === "order_invoiced" && (
+            <button
+              type="button"
+              onClick={onMoveToNewTicket}
+              className="w-full h-10 mt-2 rounded-[10px] border border-[#C98A2E] bg-[#C98A2E]/[0.09] text-sm font-medium"
+            >
+              {t("moveToNewTicket")}
+            </button>
+          )}
+          {(waiting || navFailed) && !scheduled && !busy && (
             <button
               type="button"
               onClick={onRetry}
               className="w-full h-10 mt-2 rounded-[10px] border border-[#C98A2E] bg-[#C98A2E]/[0.09] text-sm font-medium"
             >
-              {t("retrySend")}
+              {navFailed ? t("retryCharge") : t("retrySend")}
             </button>
           )}
           <div className="flex gap-2 mt-2">
@@ -963,9 +1210,17 @@ function TicketPanel({
         </button>
         {/* UNA sola línea, y sin botón: el aviso no puede comerse el
             catálogo con el tiquete plegado. La acción vive en la hoja. */}
-        {(waiting || ticket.rejected || error) && (
+        {(waiting || confirming || navFailed || ticket.rejected) && (
           <p role="alert" className="mt-2 text-xs text-danger leading-tight">
-            {waiting ? t("sendUncertain") : (ticket.rejected ?? error)}
+            {waiting
+              ? scheduled
+                ? t("retryingSoon")
+                : t(UNCERTAIN_KEY[ticket.op?.uncertainReason ?? "unknown"])
+              : navFailed
+                ? t("navFailed")
+                : confirming
+                  ? t("totalChangedShort")
+                  : ticket.rejected}
           </p>
         )}
       </div>

@@ -14,7 +14,7 @@ import { openWhatsApp } from "@/lib/crm/openWhatsApp";
 import { applyDrop, applyDropCounts } from "@/lib/crm/kanbanDnd";
 import { navigateToLead } from "@/lib/crm/leadNavigation";
 import { leadListChanged } from "@/lib/crm/leadListDiff";
-import { createListRequests, createRefreshGate, sameListFilters, type ListRequest, type ListRequests } from "@/lib/crm/pipelineRequests";
+import { closedListRequests, createListRequests, createRefreshGate, sameListFilters, type ListRequest, type ListRequests } from "@/lib/crm/pipelineRequests";
 import { CrmNewLeadSheet } from "./CrmNewLeadSheet";
 import { InstallCrmApp } from "../InstallCrmApp";
 
@@ -594,20 +594,21 @@ export function CrmPipelineClient({
   // caché, todas de esa misma respuesta: así nunca se confirma un origen con
   // filas que salieron pidiendo otro.
   const requestsRef = useRef<ListRequests<Filters> | null>(null);
-  /** El control de lecturas vigente. Si el desmontaje lo cerró —en dev el
-   *  efecto corre dos veces—, el remontaje estrena uno en vez de quedarse con
-   *  el muerto. No se llama durante el render. */
-  const listRequests = useCallback(() => {
-    const actual = requestsRef.current;
-    if (actual && !actual.closed()) return actual;
-    const fresh = createListRequests<Filters>();
-    requestsRef.current = fresh;
-    return fresh;
-  }, []);
+  const [muerto] = useState(() => closedListRequests<Filters>());
+  /** CONSULTA el control vigente; nunca abre ni reabre. Sin pantalla montada
+   *  devuelve uno cerrado, así que la lectura nace muerta: una respuesta
+   *  tardía de un POST no puede resucitar nada ni escribir en la pantalla que
+   *  haya ahora. Abrir es cosa del efecto de montaje, y de nadie más. */
+  const listRequests = useCallback(() => requestsRef.current ?? muerto, [muerto]);
   useEffect(() => {
-    const alive = listRequests();
-    return () => alive.abort();
-  }, [listRequests]);
+    // ABRIR: sólo acá. En dev (Strict Mode) el remontaje abre uno nuevo.
+    const alive = createListRequests<Filters>();
+    requestsRef.current = alive;
+    return () => {
+      alive.abort();
+      if (requestsRef.current === alive) requestsRef.current = null;
+    };
+  }, []);
 
   const readPage = useCallback(async (request: ListRequest<Filters>, cursor?: string, withCounts?: boolean) => {
     const params = originQueryParams(request.filters.origin ?? null);
@@ -626,10 +627,15 @@ export function CrmPipelineClient({
     };
   }, []);
 
-  /** Escribe filas y tupla a la vez; la URL sale de esa misma tupla. */
-  const apply = useCallback((filters: Filters, page: {
+  /** ÚNICO punto que escribe filas, tupla aplicada, URL y sessionStorage —
+   *  la caché del módulo sale de la tupla aplicada, en su efecto. Exige una
+   *  lectura VIGENTE de un control abierto: ninguna otra ruta de código
+   *  escribe nada de esto. */
+  const apply = useCallback((request: ListRequest<Filters>, page: {
     leads: LeadCard[]; nextCursor?: string; stageCounts?: StageCounts;
   }, mode: "reset" | "append") => {
+    if (!request.isCurrent()) return;
+    const filters = request.filters;
     startTransition(() => {
       setLeads(prev => (mode === "reset" ? page.leads : mergeLeads(prev, page.leads)));
       setCursor(page.nextCursor);
@@ -648,12 +654,24 @@ export function CrmPipelineClient({
    *  junta todas las páginas y cambia el estado una sola vez (un reset por
    *  página dejaría la lista corta un instante y el navegador recortaría el
    *  scroll recién restaurado), y no repinta si nada cambió. */
-  const loadList = useCallback(async (next: Filters, opts?: { silent?: boolean }) => {
+  const loadList = useCallback(async (next: Filters, opts?: { silent?: boolean; desdeCursor?: string }) => {
     const silent = !!opts?.silent;
     const request = listRequests().start(next);
+    // Nace muerta: no hay pantalla montada (una respuesta tardía de un POST,
+    // un callback olvidado). Ni se pide ni se escribe nada.
+    if (!request.isCurrent()) return;
     setReading({ seq: request.seq, silent });
     setKanbanHitCap(false);
     try {
+      // «Cargar más» es una lectura de primer plano más: misma tupla, una
+      // página añadida. Así un refresco de fondo no la sustituye y su fallo
+      // avisa igual que el resto.
+      if (opts?.desdeCursor) {
+        const page = await readPage(request, opts.desdeCursor);
+        apply(request, page, "append");
+        return;
+      }
+
       const first = await readPage(request, undefined, true);
       if (!request.isCurrent()) return;
 
@@ -668,7 +686,7 @@ export function CrmPipelineClient({
         }
         if (!request.isCurrent()) return;
         if (leadListChanged(leadsRef.current, all) || !sameListFilters(appliedRef.current, next)) {
-          apply(next, { leads: all, nextCursor: cursor, stageCounts: first.stageCounts }, "reset");
+          apply(request, { leads: all, nextCursor: cursor, stageCounts: first.stageCounts }, "reset");
         } else if (first.stageCounts) {
           startTransition(() => setCounts(first.stageCounts!));
         }
@@ -676,13 +694,13 @@ export function CrmPipelineClient({
         return;
       }
 
-      apply(next, first, "reset");
+      apply(request, first, "reset");
       let cursor = first.nextCursor;
       let total = first.leads.length;
       while (cursor && total < KANBAN_CAP) {
         const page = await readPage(request, cursor);
         if (!request.isCurrent()) return;
-        apply(next, page, "append");
+        apply(request, page, "append");
         total += page.leads.length;
         cursor = page.nextCursor;
       }
@@ -718,11 +736,14 @@ export function CrmPipelineClient({
 
   /** Cambia lo PEDIDO y lanza su lectura. */
   const requestFilters = useCallback((patch: Partial<Filters>) => {
+    // Un callback que llega tarde (la respuesta de un alta, p. ej.) no mueve
+    // los controles de una pantalla que ya no está.
+    if (listRequests().closed()) return;
     const next = { ...requestedRef.current, ...patch };
     requestedRef.current = next;
     setRequested(next);
     void loadList(next);
-  }, [loadList]);
+  }, [listRequests, loadList]);
 
   // ── Revalidación de fondo (cubre props viejas del router al volver atrás)
   // Como mucho una cada 60 s; se salta con una hoja de dnd abierta, con un
@@ -750,7 +771,9 @@ export function CrmPipelineClient({
   // Al montar: si el estado inicial no sirve (filas de otro origen) se piden
   // las de la URL; si viene del cache o del server, se revalida en silencio.
   useEffect(() => {
-    if (restored?.origin && !origin) setOriginParam(restored.origin);
+    // La URL del origen la escribe SÓLO `apply`, con la respuesta en la mano:
+    // si el cache traía un origen que la URL no tiene, la revalidación de
+    // abajo lo confirma y lo deja puesto.
     // En un timeout para no cambiar estado dentro del propio efecto.
     const pending = setTimeout(() => {
       void loadList(requestedRef.current, { silent: !awaitingRows });
@@ -827,10 +850,7 @@ export function CrmPipelineClient({
   function handleLoadMore() {
     if (!cursor) return;
     if (settling) return; // hay una elección cargando: su lectura manda
-    const request = listRequests().start(appliedRef.current);
-    void readPage(request, cursor).then(page => {
-      if (request.isCurrent()) apply(request.filters, page, "append");
-    }).catch(() => {/* abortada o sin red: se queda lo que hay */});
+    void loadList(appliedRef.current, { desdeCursor: cursor });
   }
 
   // New lead created callback
@@ -1126,6 +1146,8 @@ export function CrmPipelineClient({
       {/* DnD toast */}
       {dndToast && (
         <div
+          role="status"
+          aria-live="polite"
           className={
             "fixed bottom-24 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl shadow-lg text-sm font-medium whitespace-nowrap " +
             (dndToast.ok ? "bg-green-600 text-white" : "bg-rose-600 text-white")

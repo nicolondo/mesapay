@@ -30,6 +30,11 @@ async function fixture(page: Page) {
   page.on("pageerror", error => {
     if (!error.message.endsWith("/api/version due to access control checks.")) browserErrors.push(error.message);
   });
+  await db.crmCountry.upsert({
+    where: { code: "CO" },
+    update: { enabled: true },
+    create: { code: "CO", name: "Colombia", enabled: true, currency: "COP" },
+  });
   const uid = randomUUID();
   const headers = { "x-real-ip": `127.4.${parseInt(uid.slice(0, 2), 16)}.${parseInt(uid.slice(2, 4), 16)}` };
   await page.setExtraHTTPHeaders(headers);
@@ -253,10 +258,12 @@ async function controlarLecturas(page: Page, retenidosDeEntrada?: string[]) {
       __soltar: (origin: string, fail?: boolean) => Promise<void>;
       __retenidas: Record<string, Retenida[]>;
       __pedidas: string[];
+      __altas: number;
     };
     const retener = new Set<string>(iniciales);
     slot.__retenidas = {};
     slot.__pedidas = [];
+    slot.__altas = 0;
     slot.__retener = origin => retener.add(origin);
     slot.__soltar = async (origin, fail = false) => {
       retener.delete(origin); // las páginas siguientes de esa lectura ya pasan
@@ -267,6 +274,18 @@ async function controlarLecturas(page: Page, retenidosDeEntrada?: string[]) {
     const original = window.fetch.bind(window);
     window.fetch = async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      // Las altas (POST) también se pueden retener, para soltarlas tarde.
+      if (url.includes("/api/crm/leads") && (init?.method ?? "GET").toUpperCase() === "POST") {
+        slot.__altas++;
+        if (retener.has("alta")) {
+          const espera: Retenida = { resolve: () => undefined, fail: false };
+          await new Promise<void>(resolve => {
+            espera.resolve = resolve;
+            (slot.__retenidas.alta ??= []).push(espera);
+          });
+        }
+        return original(input, init);
+      }
       if (!url.includes("/api/crm/leads?")) return original(input, init);
       const origin = new URL(url, location.href).searchParams.get("origin") ?? "todos";
       slot.__pedidas.push(origin);
@@ -739,5 +758,126 @@ test("el kanban completo sobrevive a una respuesta descartada", async ({ page })
 
   // Las 48 páginas enteras, no sólo la primera de 30.
   await coherente(page, "manual", 48);
+  expect(browserErrors).toEqual([]);
+});
+
+/** Abre la hoja de alta, pone el nombre y envía. */
+async function crearLead(page: Page, nombre: string) {
+  await page.getByRole("button", { name: "Nuevo lead" }).click();
+  const hoja = page.getByRole("dialog");
+  // El país es obligatorio y el admin no tiene uno propio.
+  await hoja.locator("select").first().selectOption("CO");
+  // El campo del nombre no tiene etiqueta asociada: es el input de texto que
+  // sigue a «Nombre del negocio».
+  await hoja.locator('input[type="text"]').first().fill(nombre);
+  await hoja.getByRole("button", { name: "Crear lead", exact: true }).click();
+}
+
+test("un alta que responde tarde no cambia la URL de la ficha", async ({ page }) => {
+  const { leads, browserErrors } = await fixture(page);
+  const lecturas = await controlarLecturas(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+
+  await filter.selectOption("manual");
+  await coherente(page, "manual", 48);
+
+  // Se crea un lead y se retiene su respuesta (el alta YA ocurrió en el server).
+  // Se visita una ficha y se vuelve, para poder avanzar por historial después
+  // (con el alta en vuelo la hoja tapa la pantalla, igual que en el repro).
+  await leadLink(page, leads[25].id).click();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
+  await page.goBack();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+
+  await lecturas.retener("alta");
+  await crearLead(page, "Lead creado tarde");
+  // El alta tiene que haber SALIDO y estar retenida: sin esto la prueba
+  // pasaría aunque el formulario no se hubiese enviado.
+  await expect.poll(() => page.evaluate(() => (window as never as { __altas: number }).__altas)).toBe(1);
+  await page.goForward();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
+  await page.evaluate(() => { (window as never as { __pedidas: string[] }).__pedidas.length = 0; });
+  await lecturas.soltar("alta");
+  await page.waitForTimeout(1500);
+
+  // La instancia desmontada no lee ni escribe: URL de la ficha intacta.
+  expect(new URL(page.url()).search).toBe("");
+  expect(await page.evaluate(() => (window as never as { __pedidas: string[] }).__pedidas)).toEqual([]);
+  expect(browserErrors).toEqual([]);
+});
+
+test("un alta que responde tarde no pisa el origen que se eligió después", async ({ page }) => {
+  const { browserErrors } = await fixture(page);
+  const lecturas = await controlarLecturas(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+
+  await filter.selectOption("manual");
+  await coherente(page, "manual", 48);
+
+  await lecturas.retener("alta");
+  await crearLead(page, "Lead creado tarde");
+  await expect.poll(() => page.evaluate(() => (window as never as { __altas: number }).__altas)).toBe(1);
+
+  // Con el alta aún en vuelo se cambia a Importado, y sólo después llega.
+  await filter.selectOption("import");
+  await coherente(page, "import", 12);
+  await lecturas.soltar("alta");
+  await page.waitForTimeout(1500);
+
+  await coherente(page, "import", 12);
+  expect(browserErrors).toEqual([]);
+});
+
+test("un alta normal aparece en el listado", async ({ page }) => {
+  const { browserErrors } = await fixture(page);
+  await crearLead(page, "Lead recién creado");
+
+  // Sin última actividad, el lead nuevo va al final: aparece cuando llegan
+  // las páginas siguientes.
+  await expect.poll(() => page.getByText("Lead recién creado").count(),
+    { timeout: 20_000 }).toBeGreaterThan(0);
+  expect(browserErrors).toEqual([]);
+});
+
+// OJO: contra 6e294184 esta prueba no falla — allí el refresco de fondo
+// tampoco llega a dispararse dentro de la ventana de un test (throttle de
+// 60 s). Queda como guarda del invariante: «Cargar más» es una lectura de
+// primer plano y nada de fondo la sustituye.
+test("un refoco no descarta el «Cargar más» que se acaba de pedir", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  // Reteniendo la lectura del montaje, el botón sigue disponible (el cursor
+  // viene del server).
+  const lecturas = await controlarLecturas(page, ["todos"]);
+  const { browserErrors } = await fixture(page);
+  const cards = page.locator('[data-testid="crm-lead-card"]').filter({ visible: true });
+  const masBoton = page.getByRole("button", { name: /cargar más/i });
+  await expect(masBoton).toBeVisible();
+  await masBoton.click();
+  await page.waitForTimeout(400);
+  // Un refoco de fondo no puede sustituir la petición del usuario.
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForTimeout(400);
+  await lecturas.soltar("todos");
+
+  await expect.poll(() => cards.count(), { timeout: 15_000 }).toBe(60);
+  expect(browserErrors).toEqual([]);
+});
+
+test("«Cargar más» que falla avisa y se puede reintentar", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  const lecturas = await controlarLecturas(page, ["todos"]);
+  const { browserErrors } = await fixture(page);
+  const cards = page.locator('[data-testid="crm-lead-card"]').filter({ visible: true });
+  const masBoton = page.getByRole("button", { name: /cargar más/i });
+  await expect(masBoton).toBeVisible();
+  await masBoton.click();
+  await page.waitForTimeout(300);
+  await lecturas.soltar("todos", true);
+
+  await expect(page.getByText("No se pudo cargar el listado")).toBeVisible();
+  // El botón sigue ahí: se puede reintentar y entonces sí llegan.
+  await expect(masBoton).toBeVisible();
+  await masBoton.click();
+  await expect.poll(() => cards.count(), { timeout: 15_000 }).toBe(60);
   expect(browserErrors).toEqual([]);
 });

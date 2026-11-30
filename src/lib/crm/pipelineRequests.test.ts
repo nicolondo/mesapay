@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createListRequests, createRefreshGate, sameListFilters, type ListFilters } from "./pipelineRequests";
+import { closedListRequests, createListRequests, createRefreshGate, sameListFilters, type ListFilters } from "./pipelineRequests";
 
 const filters = (patch: Partial<ListFilters> = {}): ListFilters =>
   ({ stage: "all", q: "", assignedTo: "", ...patch });
@@ -117,5 +117,36 @@ describe("createRefreshGate", () => {
     expect(gate.take(1_000)).toBe(true);
     expect(gate.take(61_000)).toBe(true);
     expect(gate.take(61_500)).toBe(false);
+  });
+});
+
+describe("closedListRequests", () => {
+  it("nace cerrado: lo que se lance con él no puede aplicarse", () => {
+    const requests = closedListRequests();
+    expect(requests.closed()).toBe(true);
+    const lectura = requests.start(filters({ origin: "manual" }));
+    expect(lectura.isCurrent()).toBe(false);
+    expect(lectura.signal.aborted).toBe(true);
+  });
+
+  it("consultar no reabre: sólo abrir crea uno nuevo", () => {
+    // Lo que hace el componente: el montaje ABRE, los callbacks sólo CONSULTAN.
+    let abierto: ReturnType<typeof createListRequests> | null = createListRequests();
+    const muerto = closedListRequests();
+    const consultar = () => abierto ?? muerto;
+
+    expect(consultar().start(filters()).isCurrent()).toBe(true);
+    // Desmontaje: se cierra y se suelta la referencia.
+    abierto.abort();
+    abierto = null;
+    // Un callback tardío consulta y recibe el muerto, no uno nuevo.
+    const tardía = consultar().start(filters({ origin: "manual" }));
+    expect(tardía.isCurrent()).toBe(false);
+    expect(tardía.signal.aborted).toBe(true);
+    expect(consultar().closed()).toBe(true);
+
+    // Sólo volver a ABRIR (el remontaje) da un control vivo.
+    abierto = createListRequests();
+    expect(consultar().start(filters()).isCurrent()).toBe(true);
   });
 });

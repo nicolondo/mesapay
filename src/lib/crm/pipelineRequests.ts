@@ -48,6 +48,21 @@ export type ListRequests<F extends ListFilters = ListFilters> = {
   closed: () => boolean;
 };
 
+/**
+ * Un control YA CERRADO. Es lo que debe devolver la consulta cuando la
+ * pantalla no está montada: así una respuesta tardía de un POST, o cualquier
+ * callback que llegue tarde, lanza una lectura que nace muerta en vez de
+ * resucitar el control y escribir en la pantalla que haya ahora.
+ *
+ * Abrir y consultar son operaciones distintas a propósito: sólo el montaje
+ * abre (`createListRequests`), y la consulta nunca crea.
+ */
+export function closedListRequests<F extends ListFilters>(): ListRequests<F> {
+  const requests = createListRequests<F>();
+  requests.abort();
+  return requests;
+}
+
 export function createListRequests<F extends ListFilters>(): ListRequests<F> {
   let seq = 0;
   let pending: F | null = null;

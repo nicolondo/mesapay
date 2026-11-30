@@ -388,7 +388,7 @@ async function instalarReloj(page: Page) {
 }
 
 /** Selector, URL y TODAS las tarjetas visibles describen el mismo origen. */
-async function coherente(page: Page, origen: "" | "manual" | "import", tarjetas: number) {
+async function coherente(page: Page, origen: "" | "manual" | "import" | "apollo", tarjetas: number) {
   const filter = page.getByRole("combobox", { name: "Origen", exact: true });
   await expect.poll(async () => ({
     selector: await filter.inputValue(),
@@ -397,7 +397,7 @@ async function coherente(page: Page, origen: "" | "manual" | "import", tarjetas:
   }), { timeout: 15_000 }).toEqual({ selector: origen, url: origen, cargando: false });
   const cards = page.locator('[data-testid="crm-lead-card"]').filter({ visible: true });
   await expect.poll(() => cards.count(), { timeout: 15_000 }).toBe(tarjetas);
-  const etiquetas = { "": null, manual: "Manual", import: "Importado" }[origen];
+  const etiquetas: string | null = { "": null, manual: "Manual", import: "Importado", apollo: null }[origen];
   if (etiquetas) {
     expect(await cards.filter({ hasText: etiquetas }).count()).toBe(tarjetas);
   }
@@ -1633,6 +1633,67 @@ for (const comoSeReintenta of ["refoco", "búsqueda", "botón Reintentar"] as co
     // Y al llegar, los importados.
     await lecturas.soltar("import");
     await coherente(page, "import", comoSeReintenta === "búsqueda" ? 1 : 12);
+    expect(browserErrors).toEqual([]);
+  });
+}
+
+/** La regla es general, no el caso: desde que falla una lectura de un origen
+ *  distinto del aplicado, las filas aplicadas quedan ocultas y SIGUEN ocultas
+ *  pase lo que pase —más fallos, de ese origen o de otros, y elegir un tercer
+ *  origen— hasta que llegue una respuesta válida o el origen pedido vuelva a
+ *  ser el aplicado. Con un solo registro de «qué tupla falló», el segundo
+ *  fallo borraba al primero y las 48 manuales volvían a pantalla debajo de
+ *  «Importado», clicables. */
+for (const camino of ["vuelve a Importado", "pasa a Apollo"] as const) {
+  test(`tras un fallo de origen las filas de antes siguen ocultas pase lo que pase (${camino})`, async ({ page }) => {
+    const { browserErrors } = await fixture(page);
+    const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+    const cards = page.locator('[data-testid="crm-lead-card"]').filter({ visible: true });
+    const cargando = page.locator('[data-testid="crm-cargando"]').filter({ visible: true });
+
+    await filter.selectOption("manual");
+    await coherente(page, "manual", 48);
+    const lecturas = await controlarLecturas(page);
+
+    // Importado falla.
+    await lecturas.retener("import");
+    await filter.selectOption("import");
+    await page.waitForTimeout(250);
+    await lecturas.soltar("import", true);
+    await expect(bloqueDeError(page)).toBeVisible();
+
+    if (camino === "vuelve a Importado") {
+      // Apollo falla también: el registro del fallo de Importado no puede
+      // perderse por el camino.
+      await lecturas.retener("apollo");
+      await filter.selectOption("apollo");
+      await page.waitForTimeout(250);
+      await lecturas.soltar("apollo", true);
+      await expect(bloqueDeError(page)).toBeVisible();
+      await expect.poll(() => cards.count()).toBe(0);
+    }
+
+    // Y ahora el paso siguiente, con su respuesta RETENIDA: volver a
+    // Importado tras dos fallos, o pasar a un TERCER origen tras uno.
+    const destino = camino === "vuelve a Importado" ? "import" : "apollo";
+    await lecturas.retener(destino);
+    await page.evaluate(() => { (window as never as { __pedidas: string[] }).__pedidas.length = 0; });
+    await filter.selectOption(destino);
+    await expect.poll(() => pedidas(page), { timeout: 15_000 }).toContain(destino);
+
+    // Ni una tarjeta del origen anterior, ni visible ni clicable.
+    await expect.poll(() => cards.count()).toBe(0);
+    expect(await page.locator('a[href^="/comercial/crm/"]').filter({ visible: true }).count()).toBe(0);
+    await expect(cargando).toHaveCount(1);
+    await expect(filter).toHaveValue(destino);
+
+    // Y al llegar, lo que toque: los 12 importados, o el vacío de Apollo.
+    await lecturas.soltar(destino);
+    await coherente(page, destino, destino === "import" ? 12 : 0);
+    if (destino === "apollo") {
+      // Respuesta válida y vacía: AHORA sí se puede decir que no hay leads.
+      await expect(onScreen(page.getByText("No hay leads en este filtro"))).toBeVisible();
+    }
     expect(browserErrors).toEqual([]);
   });
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closedListRequests, createListRequests, createRefreshGate, estadoDelListado, sameListFilters, type ListFilters } from "./pipelineRequests";
+import { closedListRequests, createListRequests, createRefreshGate, estadoDelListado, modeloInicial, ocultarFilas, pintarModelo, reducirLista, sameListFilters, type EventoDelModelo, type ListFilters, type ModeloDeLista } from "./pipelineRequests";
 
 const filters = (patch: Partial<ListFilters> = {}): ListFilters =>
   ({ stage: "all", q: "", assignedTo: "", ...patch });
@@ -151,134 +151,164 @@ describe("closedListRequests", () => {
   });
 });
 
-describe("estadoDelListado", () => {
+describe("ocultarFilas y estadoDelListado", () => {
   const manual: ListFilters = { stage: "all", q: "", assignedTo: "", origin: "manual" };
   const importado: ListFilters = { stage: "all", q: "", assignedTo: "", origin: "import" };
-  const todos: ListFilters = { stage: "all", q: "", assignedTo: "" };
+  const apollo: ListFilters = { stage: "all", q: "", assignedTo: "", origin: "apollo" };
+  const pintar = (pedido: ListFilters, aplicado: ListFilters | null, ocultas: boolean, enVuelo: boolean) =>
+    estadoDelListado({ pedido, aplicado, ocultas, enVuelo });
 
-  it("pinta las filas cuando lo pedido es lo aplicado", () => {
-    expect(estadoDelListado({ pedido: manual, aplicado: manual, falloDe: null, enVuelo: false })).toBe("filas");
-  });
-
-  it("pinta las filas aunque la última lectura de esa misma tupla haya fallado", () => {
-    // Un refresco que no llegó avisa y nada más: las filas siguen siendo suyas.
-    expect(estadoDelListado({ pedido: manual, aplicado: manual, falloDe: manual, enVuelo: false })).toBe("filas");
-  });
-
-  it("pinta las filas mientras se refresca su propia tupla", () => {
-    expect(estadoDelListado({ pedido: manual, aplicado: manual, falloDe: null, enVuelo: true })).toBe("filas");
-  });
-
-  it("vuelve a las filas en cuanto se re-elige la tupla aplicada tras un error", () => {
-    // Importado falló; se vuelve a Manual, que es lo que hay en pantalla.
-    expect(estadoDelListado({ pedido: manual, aplicado: manual, falloDe: importado, enVuelo: false })).toBe("filas");
-    // Y también si su relectura está en vuelo o vuelve a fallar.
-    expect(estadoDelListado({ pedido: manual, aplicado: manual, falloDe: importado, enVuelo: true })).toBe("filas");
-    expect(estadoDelListado({ pedido: manual, aplicado: manual, falloDe: manual, enVuelo: true })).toBe("filas");
+  it("pinta las filas cuando lo pedido es lo aplicado y no están ocultas", () => {
+    expect(pintar(manual, manual, false, false)).toBe("filas");
+    // También mientras se refresca su propia tupla.
+    expect(pintar(manual, manual, false, true)).toBe("filas");
   });
 
   it("carga CON las filas de antes en el primer intento de otro origen", () => {
-    expect(estadoDelListado({ pedido: importado, aplicado: manual, falloDe: null, enVuelo: true })).toBe("cargando");
-    // Un fallo del origen que SÍ está en pantalla no esconde sus filas.
-    expect(estadoDelListado({ pedido: importado, aplicado: manual, falloDe: manual, enVuelo: true })).toBe("cargando");
+    expect(pintar(importado, manual, false, true)).toBe("cargando");
   });
 
-  it("carga SIN filas mientras se recupera de un fallo de ese origen", () => {
-    // El reintento (a mano, por refoco o por una búsqueda tecleada desde el
-    // error) no puede devolver a pantalla las filas del origen anterior.
-    expect(estadoDelListado({ pedido: importado, aplicado: manual, falloDe: importado, enVuelo: true }))
-      .toBe("cargando-sin-filas");
-    // Da igual que la tupla pedida no sea exactamente la que falló: lo que
-    // manda es que lo último asentado para ESE origen fuera un fallo.
-    const buscandoEnImportado = { ...importado, q: "pepe" };
-    expect(estadoDelListado({ pedido: buscandoEnImportado, aplicado: manual, falloDe: importado, enVuelo: true }))
-      .toBe("cargando-sin-filas");
-    const etapaEnImportado = { ...importado, stage: "ganado" };
-    expect(estadoDelListado({ pedido: etapaEnImportado, aplicado: manual, falloDe: importado, enVuelo: true }))
-      .toBe("cargando-sin-filas");
-    // Sin nada en vuelo y con otra tupla pedida del mismo origen fallido,
-    // tampoco hay filas.
-    expect(estadoDelListado({ pedido: buscandoEnImportado, aplicado: manual, falloDe: importado, enVuelo: false }))
-      .toBe("cargando-sin-filas");
+  it("con las filas ocultas: cargando sin filas, o error con «Reintentar»", () => {
+    expect(pintar(importado, manual, true, true)).toBe("cargando-sin-filas");
+    expect(pintar(importado, manual, true, false)).toBe("error");
   });
 
-  it("las filas vuelven al re-elegir el origen aplicado, aunque su fallo siga apuntado", () => {
-    expect(estadoDelListado({ pedido: manual, aplicado: manual, falloDe: importado, enVuelo: true })).toBe("filas");
+  it("el hueco del debounce no es un error: se siguen viendo las filas de antes", () => {
+    // Lo pedido ya cambió (la búsqueda recién tecleada) y su lectura sale en
+    // 350 ms: no ha fallado nada, así que no se avisa de nada ni se dice que
+    // no hay leads.
+    expect(pintar({ ...manual, q: "pepe" }, manual, false, false)).toBe("cargando");
+    expect(pintar(importado, manual, false, false)).toBe("cargando");
   });
 
-  it("es error cuando la tupla pedida falló y no hay filas que la respalden", () => {
-    expect(estadoDelListado({ pedido: importado, aplicado: manual, falloDe: importado, enVuelo: false })).toBe("error");
-    expect(estadoDelListado({ pedido: importado, aplicado: null, falloDe: importado, enVuelo: false })).toBe("error");
-    // También el caso del montaje esperando filas: sin aplicado, el fallo de
-    // la primera lectura es un error del listado, no un «no hay leads».
-    expect(estadoDelListado({ pedido: manual, aplicado: null, falloDe: manual, enVuelo: false })).toBe("error");
+  it("sin nada aplicado y sin fallos, está cargando", () => {
+    expect(pintar(manual, null, false, true)).toBe("cargando");
+    expect(pintar(manual, null, false, false)).toBe("cargando");
   });
 
-  it("sin aplicado y sin fallo, está cargando (nunca «filas»)", () => {
-    expect(estadoDelListado({ pedido: manual, aplicado: null, falloDe: null, enVuelo: true })).toBe("cargando");
-    expect(estadoDelListado({ pedido: manual, aplicado: null, falloDe: null, enVuelo: false })).toBe("cargando");
-    // Un fallo de OTRA tupla no deja esta en error.
-    expect(estadoDelListado({ pedido: manual, aplicado: null, falloDe: importado, enVuelo: false })).toBe("cargando");
+  it("un fallo del mismo origen que las filas que hay no las esconde", () => {
+    expect(ocultarFilas({ ocultas: false, aplicado: manual }, { tipo: "fallo", filtros: manual })).toBe(false);
+    // Tampoco una búsqueda dentro de ese origen.
+    expect(ocultarFilas({ ocultas: false, aplicado: manual },
+      { tipo: "fallo", filtros: { ...manual, q: "pepe" } })).toBe(false);
   });
 
-  it("el fallo de otra tupla no esconde nada", () => {
-    expect(estadoDelListado({ pedido: importado, aplicado: manual, falloDe: todos, enVuelo: false })).toBe("cargando");
+  it("un fallo de OTRO origen las esconde, y sin nada aplicado también", () => {
+    expect(ocultarFilas({ ocultas: false, aplicado: manual }, { tipo: "fallo", filtros: importado })).toBe(true);
+    expect(ocultarFilas({ ocultas: false, aplicado: null }, { tipo: "fallo", filtros: manual })).toBe(true);
   });
 
-  it("distingue tuplas que sólo difieren en la búsqueda o la etapa", () => {
-    const buscando = { ...manual, q: "pepe" };
-    expect(estadoDelListado({ pedido: buscando, aplicado: manual, falloDe: buscando, enVuelo: false })).toBe("error");
-    expect(estadoDelListado({ pedido: manual, aplicado: manual, falloDe: buscando, enVuelo: false })).toBe("filas");
-    const otraEtapa = { ...manual, stage: "ganado" };
-    expect(estadoDelListado({ pedido: otraEtapa, aplicado: manual, falloDe: otraEtapa, enVuelo: false })).toBe("error");
+  it("siguen ocultas con más fallos, de ese origen o de otros", () => {
+    let ocultas = ocultarFilas({ ocultas: false, aplicado: manual }, { tipo: "fallo", filtros: importado });
+    // Éste es el defecto de la ronda 12: el fallo de un TERCER origen no puede
+    // devolver a pantalla las filas de Manual.
+    ocultas = ocultarFilas({ ocultas, aplicado: manual }, { tipo: "pedir", pedido: apollo });
+    expect(ocultas).toBe(true);
+    ocultas = ocultarFilas({ ocultas, aplicado: manual }, { tipo: "fallo", filtros: apollo });
+    expect(ocultas).toBe(true);
+    ocultas = ocultarFilas({ ocultas, aplicado: manual }, { tipo: "pedir", pedido: importado });
+    expect(ocultas).toBe(true);
+    expect(pintar(importado, manual, ocultas, true)).toBe("cargando-sin-filas");
   });
 
-  it("la recuperación de una búsqueda dentro del mismo origen fallido no pinta filas", () => {
-    const buscando = { ...importado, q: "pepe" };
-    for (const enVuelo of [false, true]) {
-      expect(estadoDelListado({ pedido: buscando, aplicado: manual, falloDe: importado, enVuelo }))
-        .toBe("cargando-sin-filas");
-      // Pero dentro del origen APLICADO, una búsqueda sigue cargando con sus
-      // filas a la vista (es el caso de siempre).
-      expect(estadoDelListado({ pedido: { ...manual, q: "pepe" }, aplicado: manual, falloDe: manual, enVuelo }))
-        .toBe("cargando");
-    }
+  it("las filas vuelven con una respuesta válida o al volver al origen aplicado", () => {
+    expect(ocultarFilas({ ocultas: true, aplicado: manual }, { tipo: "aplicada", filtros: importado })).toBe(false);
+    expect(ocultarFilas({ ocultas: true, aplicado: manual }, { tipo: "pedir", pedido: manual })).toBe(false);
+    // Y una búsqueda DENTRO del origen aplicado también las devuelve: son suyas.
+    expect(ocultarFilas({ ocultas: true, aplicado: manual },
+      { tipo: "pedir", pedido: { ...manual, q: "pepe" } })).toBe(false);
   });
+});
 
-  it("la tabla completa: pedido × aplicado × fallo × en vuelo", () => {
-    const tuplas = [manual, importado];
-    const filas: string[] = [];
-    for (const pedido of tuplas) {
-      for (const aplicado of [...tuplas, null]) {
-        for (const falloDe of [...tuplas, null]) {
-          for (const enVuelo of [false, true]) {
-            filas.push([
-              pedido.origin, aplicado?.origin ?? "-", falloDe?.origin ?? "-", enVuelo ? "vuelo" : "quieto",
-              estadoDelListado({ pedido, aplicado, falloDe, enVuelo }),
-            ].join(" "));
-          }
+describe("el modelo del listado, todas las secuencias", () => {
+  const tupla = (origin?: string, q = ""): ListFilters => ({ stage: "all", q, assignedTo: "", origin });
+  const A = tupla("manual"), B = tupla("import"), C = tupla("apollo");
+
+  /** El alfabeto de eventos, con nombre para poder contar la secuencia. */
+  const alfabeto = (estado: ModeloDeLista<ListFilters>): { nombre: string; evento: EventoDelModelo<ListFilters> }[] => [
+    { nombre: "pedir A", evento: { tipo: "pedir", pedido: A } },
+    { nombre: "pedir B", evento: { tipo: "pedir", pedido: B } },
+    { nombre: "pedir C", evento: { tipo: "pedir", pedido: C } },
+    { nombre: "buscar", evento: { tipo: "pedir", pedido: { ...estado.pedido, q: "pepe" } } },
+    { nombre: "leer", evento: { tipo: "leer" } },
+    { nombre: "respuesta", evento: { tipo: "respuesta", seq: estado.vigente?.seq ?? -1 } },
+    { nombre: "fallo", evento: { tipo: "fallo", seq: estado.vigente?.seq ?? -1 } },
+    // Una respuesta de una lectura ya descartada: tiene que no hacer nada.
+    { nombre: "respuesta vieja", evento: { tipo: "respuesta", seq: (estado.vigente?.seq ?? 1) - 1 } },
+  ];
+
+  /** El invariante, calculado del HISTORIAL de eventos, no del estado: ¿puede
+   *  esta secuencia tener filas a la vista? */
+  function puedeTenerFilas(secuencia: { nombre: string; evento: EventoDelModelo<ListFilters> }[]): boolean {
+    let estado = modeloInicial<ListFilters>(A, A);
+    let fugaPendiente = false;
+    for (const paso of secuencia) {
+      const aplicadoAntes = estado.aplicado;
+      const vigenteAntes = estado.vigente;
+      const siguiente = reducirLista(estado, paso.evento);
+      if (paso.evento.tipo === "fallo" && vigenteAntes && vigenteAntes.seq === paso.evento.seq) {
+        // Falló una lectura de un origen distinto del de las filas aplicadas.
+        if (!aplicadoAntes || (vigenteAntes.filtros.origin ?? "") !== (aplicadoAntes.origin ?? "")) {
+          fugaPendiente = true;
         }
       }
+      if (paso.evento.tipo === "respuesta" && vigenteAntes && vigenteAntes.seq === paso.evento.seq) {
+        fugaPendiente = false; // hay filas nuevas
+      }
+      if (siguiente.aplicado && (siguiente.pedido.origin ?? "") === (siguiente.aplicado.origin ?? "")) {
+        fugaPendiente = false; // el origen pedido volvió a ser el aplicado
+      }
+      estado = siguiente;
     }
-    expect(filas).toEqual([
-      "manual manual manual quieto filas", "manual manual manual vuelo filas",
-      "manual manual import quieto filas", "manual manual import vuelo filas",
-      "manual manual - quieto filas", "manual manual - vuelo filas",
-      "manual import manual quieto error", "manual import manual vuelo cargando-sin-filas",
-      "manual import import quieto cargando", "manual import import vuelo cargando",
-      "manual import - quieto cargando", "manual import - vuelo cargando",
-      "manual - manual quieto error", "manual - manual vuelo cargando-sin-filas",
-      "manual - import quieto cargando", "manual - import vuelo cargando",
-      "manual - - quieto cargando", "manual - - vuelo cargando",
-      "import manual manual quieto cargando", "import manual manual vuelo cargando",
-      "import manual import quieto error", "import manual import vuelo cargando-sin-filas",
-      "import manual - quieto cargando", "import manual - vuelo cargando",
-      "import import manual quieto filas", "import import manual vuelo filas",
-      "import import import quieto filas", "import import import vuelo filas",
-      "import import - quieto filas", "import import - vuelo filas",
-      "import - manual quieto cargando", "import - manual vuelo cargando",
-      "import - import quieto error", "import - import vuelo cargando-sin-filas",
-      "import - - quieto cargando", "import - - vuelo cargando",
-    ]);
+    return !fugaPendiente;
+  }
+
+  it("en cada paso de cada secuencia hasta profundidad 6 se cumplen los invariantes", () => {
+    const PROFUNDIDAD = 6;
+    let visitados = 0;
+    const roto: string[] = [];
+
+    const recorrer = (
+      estado: ModeloDeLista<ListFilters>,
+      secuencia: { nombre: string; evento: EventoDelModelo<ListFilters> }[],
+    ) => {
+      if (secuencia.length >= PROFUNDIDAD || roto.length) return;
+      for (const paso of alfabeto(estado)) {
+        const siguiente = reducirLista(estado, paso.evento);
+        const camino = [...secuencia, paso];
+        const pintado = pintarModelo(siguiente);
+        const enVuelo = siguiente.vigente !== null;
+        visitados++;
+        // «filas» y «cargando» pintan los dos las filas aplicadas: el
+        // invariante va sobre los dos, que es donde estaba la fuga.
+        const muestraFilas = pintado === "filas" || pintado === "cargando";
+        const problema =
+          // El invariante que importa: si se ven filas, son del origen pedido
+          // o no ha fallado nada de otro origen desde la última respuesta.
+          muestraFilas && !puedeTenerFilas(camino) ? "filas que no le corresponden"
+          // Y «filas» exige respuesta válida de la tupla pedida (de ahí sale
+          // «no hay leads en este filtro»).
+          : pintado === "filas" && !(siguiente.aplicado && sameListFilters(siguiente.pedido, siguiente.aplicado))
+            ? "filas sin respuesta válida de la tupla pedida"
+          : pintado === "error" && enVuelo ? "error con una lectura en vuelo"
+          // En el modelo cada «pedir» lanza su lectura, así que «cargando»
+          // siempre tiene una en vuelo (en el componente existe además el
+          // hueco de 350 ms del debounce, que no es parte del modelo).
+          : (pintado === "cargando" || pintado === "cargando-sin-filas") && !enVuelo ? "cargando sin lectura en vuelo"
+          // Todo estado asentado sin filas ofrece «Reintentar» (es «error»).
+          : !enVuelo && pintado !== "filas" && pintado !== "error" ? "asentado sin filas y sin Reintentar"
+          : null;
+        if (problema) {
+          roto.push(`${problema}: ${camino.map(p => p.nombre).join(" → ")} [${pintado}]`);
+          return;
+        }
+        recorrer(siguiente, camino);
+      }
+    };
+
+    recorrer(modeloInicial<ListFilters>(A, A), []);
+    expect(roto).toEqual([]);
+    // Que de verdad recorrió el espacio.
+    expect(visitados).toBeGreaterThan(200_000);
   });
 });

@@ -14,7 +14,7 @@ import { openWhatsApp } from "@/lib/crm/openWhatsApp";
 import { applyDrop, applyDropCounts } from "@/lib/crm/kanbanDnd";
 import { navigateToLead } from "@/lib/crm/leadNavigation";
 import { leadListChanged } from "@/lib/crm/leadListDiff";
-import { closedListRequests, createListRequests, createRefreshGate, estadoDelListado, sameListFilters, type ListRequest, type ListRequests } from "@/lib/crm/pipelineRequests";
+import { closedListRequests, createListRequests, createRefreshGate, estadoDelListado, ocultarFilas, sameListFilters, type ListRequest, type ListRequests } from "@/lib/crm/pipelineRequests";
 import { CrmNewLeadSheet } from "./CrmNewLeadSheet";
 import { InstallCrmApp } from "../InstallCrmApp";
 
@@ -569,12 +569,12 @@ export function CrmPipelineClient({
     | null;
   const [dndSheet, setDndSheet] = useState<DndSheet>(null);
   const [dndToast, setDndToast] = useState<{ msg: string; ok: boolean } | null>(null);
-  /** La tupla cuya última lectura falló. No es una bandera de «estamos en
-   *  error»: lo que se pinta se DERIVA de ella junto con lo pedido, lo aplicado
-   *  y la lectura en vuelo (`estadoDelListado`). Así volver a elegir la tupla
-   *  que sí está en pantalla sale del error en el acto, y el fallo de una tupla
-   *  no esconde las filas de otra. */
-  const [falloDe, setFalloDe] = useState<Filters | null>(null);
+  /** ¿Están ocultas las filas aplicadas? Es la regla general, no un registro
+   *  de qué tupla falló (con dos orígenes fallidos, el último borraba al
+   *  anterior y las filas del origen aplicado volvían a pantalla debajo del
+   *  filtro nuevo). Sus transiciones son puras: `ocultarFilas`. Lo que se
+   *  pinta se deriva de esto con `estadoDelListado`. */
+  const [ocultas, setOcultas] = useState(false);
 
   // ── Kanban full-load state (desktop only)
   const KANBAN_CAP = 500;
@@ -593,8 +593,8 @@ export function CrmPipelineClient({
   const appliedRef = useRef<Filters | null>(applied);
   useEffect(() => { requestedRef.current = requested; }, [requested]);
   useEffect(() => { appliedRef.current = applied; }, [applied]);
-  const falloDeRef = useRef<Filters | null>(falloDe);
-  useEffect(() => { falloDeRef.current = falloDe; }, [falloDe]);
+  const ocultasRef = useRef(ocultas);
+  useEffect(() => { ocultasRef.current = ocultas; }, [ocultas]);
   const readingRef = useRef(reading);
   useEffect(() => { readingRef.current = reading; }, [reading]);
   const leadsRef = useRef<LeadCard[]>(leads);
@@ -702,8 +702,8 @@ export function CrmPipelineClient({
       //     re-renderiza (y así no mueve nada mientras se restaura el scroll).
       if (page.stageCounts) setCounts(page.stageCounts);
       setApplied(prev => (prev && sameListFilters(prev, filters) ? prev : filters));
-      // Una respuesta válida de ese ORIGEN cierra su recuperación.
-      setFalloDe(prev => (prev && (prev.origin ?? "") === (filters.origin ?? "") ? null : prev));
+      // Hay filas nuevas: ya no hay nada que ocultar.
+      setOcultas(prev => ocultarFilas({ ocultas: prev, aplicado: null }, { tipo: "aplicada", filtros: filters }));
     });
     // Se guarda lo CONFIRMADO: un filtro que falló no debe volver a pedirse
     // en la siguiente carga.
@@ -721,10 +721,8 @@ export function CrmPipelineClient({
     // un callback olvidado). Ni se pide ni se escribe nada.
     if (!request.isCurrent()) return;
     setReading({ seq: request.seq, silent });
-    // El fallo NO se borra al empezar la lectura: es lo último ASENTADO para
-    // ese origen, y mientras lo sea la recuperación carga SIN filas (si se
-    // borraba acá, el reintento y el refoco volvían a pintar las filas del
-    // origen anterior bajo el filtro nuevo). Que no se muestre «error»
+    // Que las filas estén ocultas NO se toca acá: lanzar una lectura —un
+    // reintento, el refoco— no destapa nada, y que no se muestre «error»
     // mientras vuela ya lo decide la derivación.
     try {
       // «Cargar más» es una lectura de primer plano más: misma tupla, una
@@ -778,8 +776,11 @@ export function CrmPipelineClient({
       if (!request.isCurrent()) return;
       const applied = appliedRef.current;
       const ahora = requestedRef.current;
-      // Se apunta QUÉ tupla falló; lo que se pinta lo decide la derivación.
-      setFalloDe(request.filters);
+      // Transición pura: un fallo de un origen distinto del aplicado esconde
+      // sus filas, y siguen ocultas hasta que haya filas nuevas o el origen
+      // pedido vuelva a ser el aplicado.
+      setOcultas(prev => ocultarFilas({ ocultas: prev, aplicado: applied },
+        { tipo: "fallo", filtros: request.filters }));
       if (!applied || (request.filters.origin ?? "") !== (applied.origin ?? "")) {
         // Sin nada aplicado (montaje esperando filas), o con un origen que no
         // es el de las filas que hay: no se revierte nada —el selector y la
@@ -811,6 +812,13 @@ export function CrmPipelineClient({
     }
   }, [apply, listRequests, readPage, t]);
 
+  /** Lo PEDIDO cambió: si vuelve al origen de las filas que hay, se destapan.
+   *  (Las transiciones viven en `ocultarFilas`, que es pura.) */
+  const pedir = useCallback((pedido: Filters) => {
+    setOcultas(prev => ocultarFilas({ ocultas: prev, aplicado: appliedRef.current },
+      { tipo: "pedir", pedido }));
+  }, []);
+
   /** Cambia lo PEDIDO y lanza su lectura. */
   const requestFilters = useCallback((patch: Partial<Filters>) => {
     // Un callback que llega tarde (la respuesta de un alta, p. ej.) no mueve
@@ -819,8 +827,9 @@ export function CrmPipelineClient({
     const next = { ...requestedRef.current, ...patch };
     requestedRef.current = next;
     setRequested(next);
+    pedir(next);
     void loadList(next);
-  }, [listRequests, loadList]);
+  }, [listRequests, loadList, pedir]);
 
   // ── Revalidación de fondo (cubre props viejas del router al volver atrás)
   // Como mucho una cada 60 s; se salta con una hoja de dnd abierta, con un
@@ -840,8 +849,7 @@ export function CrmPipelineClient({
     // Si lo pedido no está asentado —nunca llegó, o su lectura falló— el
     // refoco REINTENTA esa tupla; si está asentado, la refresca.
     const asentado = !!aplicado && sameListFilters(pedido, aplicado);
-    const fallo = falloDeRef.current;
-    const reintentable = !asentado && (!aplicado || (!!fallo && sameListFilters(pedido, fallo)));
+    const reintentable = !asentado && (ocultasRef.current || !aplicado);
     if (!asentado && !reintentable) return;
     if (!refreshGate.take(Date.now())) return;
     void loadList(asentado ? aplicado! : pedido, { silent: true });
@@ -978,6 +986,7 @@ export function CrmPipelineClient({
     const next = { ...requestedRef.current, q: val };
     requestedRef.current = next;
     setRequested(next);
+    pedir(next);
     if (searchRef.current) clearTimeout(searchRef.current);
     searchRef.current = setTimeout(() => {
       void loadList(requestedRef.current);
@@ -1081,7 +1090,7 @@ export function CrmPipelineClient({
   // vuelo. Ver `estadoDelListado` y su tabla completa en
   // src/lib/crm/pipelineRequests.test.ts.
   const modo = estadoDelListado({
-    pedido: requested, aplicado: applied, falloDe, enVuelo: reading !== null,
+    pedido: requested, aplicado: applied, ocultas, enVuelo: reading !== null,
   });
   /** Ni una fila del origen anterior: en error, y también mientras se recupera
    *  de un fallo de ese origen —el reintento, el refoco o una búsqueda tecleada

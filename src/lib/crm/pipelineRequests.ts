@@ -126,6 +126,11 @@ export function createRefreshGate(intervalMs: number) {
   };
 }
 
+/** ¿Hablan las dos tuplas del mismo origen? */
+function mismoOrigen<F extends ListFilters>(a: F, b: F): boolean {
+  return (a.origin ?? "") === (b.origin ?? "");
+}
+
 /** Qué tiene que pintar el listado. */
 export type EstadoDelListado =
   /** Filas asentadas: hay una respuesta VÁLIDA para la tupla pedida. Con cero
@@ -133,50 +138,162 @@ export type EstadoDelListado =
   | "filas"
   /** Las filas de la tupla pedida están en camino. Mientras llegan se siguen
    *  viendo las de antes, si había (cambiar de búsqueda o de etapa, o el
-   *  primer intento de un cambio de origen). */
+   *  primer intento de un cambio de origen sin fallos por medio). */
   | "cargando"
-  /** En camino, pero SIN filas: la recuperación de un origen cuyo último
-   *  asentado es un fallo. Las del origen anterior no pueden reaparecer bajo
-   *  el filtro nuevo —el comercial las vería como suyas y las tocaría—, así
-   *  que se queda cargando y vacío hasta que llegue una respuesta buena. */
+  /** En camino y SIN filas: las aplicadas están ocultas. */
   | "cargando-sin-filas"
-  /** La última lectura de la tupla pedida falló y no hay filas que la
-   *  respalden: se esconden las de la tupla anterior y se ofrece reintentar. */
+  /** Asentado y sin filas: se ofrece reintentar. */
   | "error";
+
+/** Lo que le puede pasar al listado. */
+export type EventoDeLista<F extends ListFilters> =
+  /** Cambia lo PEDIDO: el comercial elige un origen, teclea una búsqueda o
+   *  una etapa, o se adopta el origen de la URL. */
+  | { tipo: "pedir"; pedido: F }
+  /** Se aplica una respuesta válida: pasa a haber filas nuevas. */
+  | { tipo: "aplicada"; filtros: F }
+  /** Falla la lectura vigente. */
+  | { tipo: "fallo"; filtros: F };
+
+/**
+ * ¿Están OCULTAS las filas aplicadas? Es la regla general, no un registro de
+ * «qué tupla falló» (con dos orígenes fallidos, el último borraba al anterior
+ * y las filas del origen aplicado volvían a pantalla debajo del filtro nuevo).
+ *
+ * Desde que falla una lectura de un origen distinto del aplicado, las filas
+ * aplicadas quedan ocultas y SIGUEN ocultas pase lo que pase —más fallos, de
+ * ese origen o de otros, reintentos, refocos, búsquedas, etapas, un tercer
+ * origen— hasta que:
+ *  (a) se aplica una respuesta válida (hay filas nuevas), o
+ *  (b) el origen pedido vuelve a ser el aplicado (sus filas son suyas otra
+ *      vez, y el comercial las puede tocar sin engaño).
+ */
+export function ocultarFilas<F extends ListFilters>(
+  estado: { ocultas: boolean; aplicado: F | null },
+  evento: EventoDeLista<F>,
+): boolean {
+  switch (evento.tipo) {
+    case "aplicada":
+      return false;
+    case "pedir":
+      return estado.aplicado && mismoOrigen(evento.pedido, estado.aplicado) ? false : estado.ocultas;
+    case "fallo":
+      // Un fallo del MISMO origen que las filas que hay no las esconde: son
+      // suyas (un refresco o una búsqueda que no llegó avisa y nada más).
+      return estado.ocultas || !estado.aplicado || !mismoOrigen(evento.filtros, estado.aplicado);
+  }
+}
 
 /**
  * Lo que se pinta se DERIVA del estado asentado; no hay banderas que cada
- * camino encienda y apague (una bandera de error sólo se apagaba con un éxito,
- * y volver a elegir el origen que SÍ está en pantalla seguía mostrando el error
- * de otro filtro con las filas buenas escondidas en memoria).
+ * camino encienda y apague.
  *
  * - `aplicado` sólo existe si hay una respuesta válida detrás. Al montar
- *   esperando filas es `null`: entonces no hay nada asentado que pintar, y el
- *   fallo de esa primera lectura es un error del listado, no un «no hay leads».
- * - Si lo pedido coincide con lo aplicado, se pintan sus filas aunque la última
- *   lectura haya fallado (un refresco que no llegó avisa y nada más).
- * - Si no coincide: si la tupla pedida falló y no hay nada en vuelo, es error.
- * - Y mientras lo último asentado para el ORIGEN pedido sea un fallo, lo que
- *   llegue después (el reintento, el refoco, una búsqueda o una etapa tecleada
- *   desde el error) carga SIN filas: las del origen anterior no reaparecen
- *   debajo del filtro nuevo. Vuelven sólo con una respuesta válida del origen
- *   pedido o si el comercial vuelve a elegir el origen aplicado.
+ *   esperando filas es `null`, y el fallo de esa primera lectura es un error
+ *   del listado, no un «no hay leads».
+ * - Con las filas ocultas: cargando sin filas si hay lectura en vuelo, error
+ *   con «Reintentar» si no.
+ * - Si no están ocultas y lo pedido es lo aplicado, son sus filas.
+ * - Y si no están ocultas pero lo pedido aún no llegó, se ven las de antes
+ *   mientras carga (el primer intento de un cambio de origen, igual que main).
+ *   Eso incluye el hueco del debounce de la búsqueda: lo pedido ya cambió y su
+ *   lectura sale en 350 ms. Ahí no se puede decir ni que falló —no ha fallado
+ *   nada— ni que no hay leads: se siguen viendo las filas de antes. En el
+ *   modelo de abajo ese hueco no existe, porque cada «pedir» lanza su lectura.
  */
 export function estadoDelListado<F extends ListFilters>(estado: {
   pedido: F;
   aplicado: F | null;
-  /** La tupla cuya última lectura falló, si la hay. */
-  falloDe: F | null;
+  ocultas: boolean;
   /** ¿Hay una lectura vigente en vuelo? */
   enVuelo: boolean;
 }): EstadoDelListado {
-  const { pedido, aplicado, falloDe, enVuelo } = estado;
+  const { pedido, aplicado, ocultas, enVuelo } = estado;
+  if (ocultas) return enVuelo ? "cargando-sin-filas" : "error";
   if (aplicado && sameListFilters(pedido, aplicado)) return "filas";
-  // ¿Se está recuperando de un fallo de ESTE origen, con otro origen en
-  // pantalla? Entonces no hay filas que valgan.
-  const otroOrigen = !aplicado || (pedido.origin ?? "") !== (aplicado.origin ?? "");
-  const falloDeEsteOrigen = !!falloDe && (falloDe.origin ?? "") === (pedido.origin ?? "");
-  const recuperando = otroOrigen && falloDeEsteOrigen;
-  if (!enVuelo && falloDe && sameListFilters(pedido, falloDe)) return "error";
-  return recuperando ? "cargando-sin-filas" : "cargando";
+  // Lo pedido no está asentado y no hay nada oculto: se ven las filas de antes
+  // mientras llega lo nuevo (o mientras arranca su debounce).
+  return "cargando";
 }
+
+// ── El modelo completo, para probar el invariante ─────────────────────────
+// El componente guarda `pedido`, `aplicado`, `ocultas` y la lectura vigente en
+// estado de React y usa `ocultarFilas` y `estadoDelListado`. Este reductor es
+// el MISMO modelo, entero y puro, para poder recorrer todas las secuencias de
+// eventos en los unitarios.
+
+export type ModeloDeLista<F extends ListFilters> = {
+  pedido: F;
+  aplicado: F | null;
+  ocultas: boolean;
+  /** La lectura vigente con la tupla con la que salió, o `null` si no hay. */
+  vigente: { seq: number; filtros: F } | null;
+  /** Cuántas lecturas se han lanzado (para numerarlas). */
+  lanzadas: number;
+};
+
+export type EventoDelModelo<F extends ListFilters> =
+  /** Cambia lo pedido y sale su lectura. */
+  | { tipo: "pedir"; pedido: F }
+  /** Sale una lectura de lo pedido sin cambiarlo: «Reintentar» o el refoco. */
+  | { tipo: "leer" }
+  /** Llega bien la lectura `seq`; si no es la vigente, se descarta. */
+  | { tipo: "respuesta"; seq: number }
+  /** Falla la lectura `seq`; si no es la vigente, se descarta. */
+  | { tipo: "fallo"; seq: number };
+
+export function modeloInicial<F extends ListFilters>(pedido: F, aplicado: F | null): ModeloDeLista<F> {
+  return { pedido, aplicado, ocultas: false, vigente: null, lanzadas: 0 };
+}
+
+export function reducirLista<F extends ListFilters>(
+  estado: ModeloDeLista<F>,
+  evento: EventoDelModelo<F>,
+): ModeloDeLista<F> {
+  switch (evento.tipo) {
+    case "pedir": {
+      const seq = estado.lanzadas + 1;
+      return {
+        ...estado,
+        pedido: evento.pedido,
+        ocultas: ocultarFilas(estado, { tipo: "pedir", pedido: evento.pedido }),
+        vigente: { seq, filtros: evento.pedido },
+        lanzadas: seq,
+      };
+    }
+    case "leer": {
+      const seq = estado.lanzadas + 1;
+      return { ...estado, vigente: { seq, filtros: estado.pedido }, lanzadas: seq };
+    }
+    case "respuesta": {
+      const vigente = estado.vigente;
+      if (!vigente || vigente.seq !== evento.seq) return estado; // descartada
+      return {
+        ...estado,
+        aplicado: vigente.filtros,
+        ocultas: ocultarFilas(estado, { tipo: "aplicada", filtros: vigente.filtros }),
+        vigente: null,
+      };
+    }
+    case "fallo": {
+      const vigente = estado.vigente;
+      if (!vigente || vigente.seq !== evento.seq) return estado; // descartada
+      const ocultas = ocultarFilas(estado, { tipo: "fallo", filtros: vigente.filtros });
+      // Si falló una lectura del MISMO origen que las filas que hay, lo pedido
+      // vuelve a lo aplicado (es lo que hace el componente campo por campo).
+      const pedido = !ocultas && estado.aplicado ? estado.aplicado : estado.pedido;
+      return { ...estado, pedido, ocultas, vigente: null };
+    }
+  }
+}
+
+/** El estado que se pinta para un modelo. */
+export function pintarModelo<F extends ListFilters>(estado: ModeloDeLista<F>): EstadoDelListado {
+  return estadoDelListado({
+    pedido: estado.pedido,
+    aplicado: estado.aplicado,
+    ocultas: estado.ocultas,
+    enVuelo: estado.vigente !== null,
+  });
+}
+

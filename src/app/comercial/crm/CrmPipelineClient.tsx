@@ -14,6 +14,7 @@ import { openWhatsApp } from "@/lib/crm/openWhatsApp";
 import { applyDrop, applyDropCounts } from "@/lib/crm/kanbanDnd";
 import { navigateToLead } from "@/lib/crm/leadNavigation";
 import { leadListChanged } from "@/lib/crm/leadListDiff";
+import { navegacionActual } from "@/lib/crm/navegacionDelCrm";
 import { closedListRequests, createListRequests, createRefreshGate, estadoDelListado, ocultarFilas, origenAlMontar, sameListFilters, type ListRequest, type ListRequests } from "@/lib/crm/pipelineRequests";
 import { CrmNewLeadSheet } from "./CrmNewLeadSheet";
 import { InstallCrmApp } from "../InstallCrmApp";
@@ -61,30 +62,6 @@ type Stage = (typeof STAGES)[number];
  *  aquí: durante `popstate` el pipeline puede estar montado con la URL ya
  *  cambiada. */
 const PIPELINE_PATH = "/comercial/crm";
-
-/**
- * ¿La última navegación de historial —atrás, adelante, `history.go`— aterrizó
- * en el pipeline y nadie la ha atendido todavía? De eso depende si la entrada
- * que se monta es RECIÉN CREADA (un push: el enlace del shell, un «Volver al
- * pipeline» que empuja) o YA VISITADA, que es lo que decide si la caché puede
- * devolverle su origen a la URL.
- *
- * No se usa una marca en `history.state`: durante un `popstate`, el router
- * reescribe la URL un instante a la de la pantalla anterior, y el estado que
- * se lee en ese momento puede ser de otra entrada —medido en Chromium, y era
- * justo lo que volvía a escribir Manual en la entrada de «Todos»—. El evento,
- * en cambio, llega con la URL del destino ya puesta.
- *
- * Se escribe en el propio `popstate` (en captura, antes que el router) y la
- * consume quien la atiende: el montaje del listado, o su manejador de
- * `popstate` cuando el salto es entre dos entradas del pipeline y no remonta.
- */
-let volvimosPorHistorial = false;
-if (typeof window !== "undefined") {
-  window.addEventListener("popstate", () => {
-    volvimosPorHistorial = new URL(window.location.href).pathname === PIPELINE_PATH;
-  }, true);
-}
 
 // ── Persistencia de filtros del pipeline (sessionStorage) ──────────────────
 // Al entrar a un lead y volver, la página se remonta y el estado en memoria
@@ -542,7 +519,7 @@ export function CrmPipelineClient({
   // ¿Se llegó a esta entrada por el historial? Si sí, la entrada ya se había
   // visitado: una URL sin query significa «Todos». Si se llegó por un push,
   // la ausencia de query es falta de información y la caché recupera el filtro.
-  const entradaYaVisitada = volvimosPorHistorial;
+  const entradaYaVisitada = navegacionActual() === "travesia";
   // La caché sólo vale si sus filas se pidieron con los mismos filtros con los
   // que se van a pintar: sin eso, tocar un lead mientras vuela el fetch del
   // filtro nuevo dejaba guardadas las filas VIEJAS bajo el filtro NUEVO.
@@ -911,8 +888,6 @@ export function CrmPipelineClient({
     // entrada ya visitada esto NO corre: ahí la ausencia de query significa
     // «Todos» y escribir el origen de la caché se lo llevaba por delante.
     if (alMontar.escribirEnLaUrl) escribirOrigenEnLaUrl(alMontar.origen);
-    // Señal consumida: la atendió este montaje.
-    volvimosPorHistorial = false;
     // En un timeout para no cambiar estado dentro del propio efecto.
     const pending = setTimeout(() => {
       void loadList(requestedRef.current, { silent: !awaitingRows });
@@ -964,16 +939,10 @@ export function CrmPipelineClient({
     requestFilters({ origin: enLaUrl });
   }, [requestFilters]);
 
-  // `popstate` adopta en el acto: atrás, adelante y `history.go`. Y consume la
-  // señal: este salto ya lo atendió la pantalla montada, así que no puede
-  // confundir a un montaje posterior que venga de un push.
+  // `popstate` adopta en el acto: atrás, adelante y `history.go`.
   useEffect(() => {
-    const atender = () => {
-      volvimosPorHistorial = false;
-      adoptarElOrigenDeLaUrl();
-    };
-    window.addEventListener("popstate", atender);
-    return () => window.removeEventListener("popstate", atender);
+    window.addEventListener("popstate", adoptarElOrigenDeLaUrl);
+    return () => window.removeEventListener("popstate", adoptarElOrigenDeLaUrl);
   }, [adoptarElOrigenDeLaUrl]);
 
   // Y una RECONCILIACIÓN ASENTADA para las navegaciones que no disparan

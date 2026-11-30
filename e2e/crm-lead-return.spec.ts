@@ -1803,3 +1803,53 @@ test("atrás a una entrada sin query tras elegir Manual en otra conserva Todos",
   await coherente(page, "manual", 48);
   expect(browserErrors).toEqual([]);
 });
+
+/** Demora las navegaciones del router (sus payloads `_rsc`): así hay tiempo de
+ *  pulsar otra cosa antes de que la pantalla de destino monte. */
+async function navegacionesLentas(page: Page, ms: number) {
+  await page.evaluate(demora => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const cabeceras = (init?.headers ?? {}) as Record<string, string>;
+      const esPayload = url.includes("_rsc") || "RSC" in cabeceras || "rsc" in cabeceras;
+      const respuesta = await original(input, init);
+      if (esPayload) await new Promise(listo => setTimeout(listo, demora));
+      return respuesta;
+    };
+  }, ms);
+}
+
+/** Un Atrás que no llega a confirmarse —el comercial pulsa otra cosa antes de
+ *  que el listado monte— no puede contaminar el push siguiente: la señal de
+ *  «vinimos por historial» pertenece a UNA navegación, la que se confirma.
+ *  Antes se quedaba puesta y el enlace del shell abría en Todos, perdiendo el
+ *  filtro recordado. */
+for (const demora of [0, 150, 700] as const) {
+  test(`un Atrás interrumpido a los ${demora} ms no pierde el filtro recordado`, async ({ page }) => {
+    const { browserErrors } = await fixture(page);
+    const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+    await filter.selectOption("manual");
+    await coherente(page, "manual", 48);
+
+    await navegacionesLentas(page, 550);
+    await enlaceDelShell(page, "Hoy").click();
+    await expect(page).toHaveURL(/\/comercial\/hoy$/);
+
+    // Atrás (su destino es la entrada con `?origin=manual`) y, antes de que
+    // monte, dos clics del shell.
+    await page.evaluate(() => history.back());
+    if (demora) await page.waitForTimeout(demora);
+    await enlaceDelShell(page, "Calendario").click();
+    await expect(page).toHaveURL(/\/comercial\/calendario$/);
+    await enlaceDelShell(page, "Pipeline").click();
+    await expect(page.locator("#crm-pipeline")).toBeVisible();
+
+    // El push recupera el filtro de la caché y se lo devuelve a la URL.
+    await coherente(page, "manual", 48);
+    await page.reload();
+    await expect(page.locator("#crm-pipeline")).toBeVisible();
+    await coherente(page, "manual", 48);
+    expect(browserErrors).toEqual([]);
+  });
+}

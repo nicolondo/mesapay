@@ -57,6 +57,11 @@ const STAGES = [
 
 type Stage = (typeof STAGES)[number];
 
+/** La ruta del listado. Una escritura de URL sólo vale si la ventana sigue
+ *  aquí: durante `popstate` el pipeline puede estar montado con la URL ya
+ *  cambiada. */
+const PIPELINE_PATH = "/comercial/crm";
+
 // ── Persistencia de filtros del pipeline (sessionStorage) ──────────────────
 // Al entrar a un lead y volver, la página se remonta y el estado en memoria
 // se pierde — guardamos etapa/búsqueda/comercial para restaurarlos al montar.
@@ -578,6 +583,21 @@ export function CrmPipelineClient({
   const leadsRef = useRef<LeadCard[]>(leads);
   useEffect(() => { leadsRef.current = leads; }, [leads]);
 
+  /** La URL representa el origen PEDIDO y se escribe SÓLO de forma síncrona,
+   *  desde exactamente tres puntos (ninguna respuesta la toca):
+   *   (1) el manejador del selector, dentro del gesto del comercial;
+   *   (2) el montaje, si la URL no trae `origin` y la caché restaurada sí;
+   *   (3) deshacer la propia escritura cuando la última lectura falla, y sólo
+   *       si en ese instante la URL sigue siendo la del pipeline con el valor
+   *       que falló.
+   *  Siempre deja la URL igual al origen pedido: por eso el efecto de abajo
+   *  puede dar por sentado que una URL distinta de lo pedido viene de una
+   *  navegación (atrás/adelante, `history.go`), y adoptarla. */
+  const escribirOrigenEnLaUrl = useCallback((valor?: LeadOrigin) => {
+    const enLaUrl = parseLeadOrigin(new URL(window.location.href).searchParams.get("origin"));
+    if ((enLaUrl ?? "") !== (valor ?? "")) setOriginParam(valor);
+  }, []);
+
   function showToast(msg: string, ok: boolean) {
     setDndToast({ msg, ok });
     setTimeout(() => setDndToast(null), 3500);
@@ -641,12 +661,16 @@ export function CrmPipelineClient({
    *   (1) pintar filas (`mode: "sin-filas"` la salta, cuando la respuesta trae
    *       exactamente lo que ya hay: así no se re-renderiza ni se mueve el
    *       scroll recién restaurado), y
-   *   (2) confirmar la tupla —conteos, tupla aplicada, URL y sessionStorage—,
-   *       que se ejecuta SIEMPRE que una lectura vigente termina bien. Es
-   *       idempotente y no toca el scroll: la URL se reescribe con
-   *       `replaceState` (no hay navegación ni remontaje) y sólo si cambia.
-   *       Saltarse esta parte cuando las filas coincidían con la caché era lo
-   *       que dejaba `/comercial/crm` sin `?origin=…` al volver desde Hoy. */
+   *   (2) confirmar la tupla —conteos, tupla aplicada, etiqueta de la caché y
+   *       sessionStorage—, que se ejecuta SIEMPRE que una lectura vigente
+   *       termina bien (la caché sale de la tupla aplicada, en su efecto). Es
+   *       idempotente: confirmar lo ya confirmado no re-renderiza.
+   *
+   *  La URL NO se escribe acá. Una respuesta llega cuando quiere, y en WebKit
+   *  puede llegar con el pipeline todavía montado pero la URL ya cambiada
+   *  (durante `popstate`): escribir entonces le metía `?origin=…` a la FICHA y
+   *  le borraba la marca de procedencia del scroll. La URL se escribe sólo de
+   *  forma síncrona, en los tres puntos de `escribirOrigenEnLaUrl`. */
   const apply = useCallback((request: ListRequest<Filters>, page: {
     leads: LeadCard[]; nextCursor?: string; stageCounts?: StageCounts;
   }, mode: "reset" | "append" | "sin-filas") => {
@@ -667,8 +691,6 @@ export function CrmPipelineClient({
     // Se guarda lo CONFIRMADO: un filtro que falló no debe volver a pedirse
     // en la siguiente carga.
     persistFilters({ stage: filters.stage, q: filters.q, assignedTo: filters.assignedTo });
-    const enLaUrl = parseLeadOrigin(new URL(window.location.href).searchParams.get("origin"));
-    if ((enLaUrl ?? "") !== (filters.origin ?? "")) setOriginParam(filters.origin);
   }, []);
 
   /** Carga el listado para una tupla. `silent` es la revalidación de fondo:
@@ -745,13 +767,21 @@ export function CrmPipelineClient({
       };
       requestedRef.current = back;
       setRequested(back);
+      // (3) Deshacer la propia escritura: si la URL sigue siendo la de ESTE
+      // pipeline y sigue llevando el origen que falló, se corrige al que
+      // quedó pedido. Si ya es otra pantalla —o el comercial eligió otro
+      // origen mientras tanto— no se toca.
+      const url = new URL(window.location.href);
+      const enLaUrl = parseLeadOrigin(url.searchParams.get("origin"));
+      if (url.pathname === PIPELINE_PATH && (enLaUrl ?? "") === (request.filters.origin ?? "")
+        && (enLaUrl ?? "") !== (back.origin ?? "")) escribirOrigenEnLaUrl(back.origin);
       if (!silent) showToast(t("loadError"), false);
     } finally {
       // Sólo apaga el indicador quien lo encendió, y sólo si nadie lo
       // sustituyó: si otra lectura está en curso, es la suya la que manda.
       setReading(current => (current?.seq === request.seq ? null : current));
     }
-  }, [apply, listRequests, readPage, t]);
+  }, [apply, escribirOrigenEnLaUrl, listRequests, readPage, t]);
 
   /** Cambia lo PEDIDO y lanza su lectura. */
   const requestFilters = useCallback((patch: Partial<Filters>) => {
@@ -790,9 +820,11 @@ export function CrmPipelineClient({
   // Al montar: si el estado inicial no sirve (filas de otro origen) se piden
   // las de la URL; si viene del cache o del server, se revalida en silencio.
   useEffect(() => {
-    // La URL del origen la escribe SÓLO `apply`, con la respuesta en la mano:
-    // si el cache traía un origen que la URL no tiene, la revalidación de
-    // abajo lo confirma y lo deja puesto.
+    // (2) Si la caché restaurada traía un origen que la URL no tiene, se lo
+    // devuelve a la URL ahora, en el montaje y de forma síncrona: es el caso
+    // de volver al pipeline por la navegación del shell (sin query). Así la
+    // recarga sigue viendo el filtro y ninguna respuesta tiene que escribirlo.
+    if (!origin && restored?.origin) escribirOrigenEnLaUrl(restored.origin);
     // En un timeout para no cambiar estado dentro del propio efecto.
     const pending = setTimeout(() => {
       void loadList(requestedRef.current, { silent: !awaitingRows });
@@ -819,6 +851,22 @@ export function CrmPipelineClient({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // MANDA LA URL cuando cambia por navegación con el componente montado
+  // (atrás/adelante entre dos entradas del pipeline, `history.go(-2)`): dos
+  // entradas del mismo pathname no remontan nada, así que el estado en memoria
+  // se quedaba con el origen de la entrada anterior. Como las tres escrituras
+  // propias dejan la URL IGUAL a lo pedido, una URL distinta sólo puede venir
+  // de una navegación: se adopta y se lanza su lectura, sin reescribir nada.
+  // Se lee la URL viva, no la del render: durante `popstate` el pipeline puede
+  // seguir montado con la URL ya cambiada, y entonces no es asunto suyo.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.pathname !== PIPELINE_PATH) return;
+    const enLaUrl = parseLeadOrigin(url.searchParams.get("origin"));
+    if ((enLaUrl ?? "") === (requestedRef.current.origin ?? "")) return;
+    requestFilters({ origin: enLaUrl });
+  }, [origin, requestFilters]);
+
   // On window focus / visibilitychange (covers returning to tab/PWA)
   useEffect(() => {
     function handleFocus() { refreshAll(); }
@@ -837,10 +885,16 @@ export function CrmPipelineClient({
     requestFilters({ stage });
   }
 
-  /** Elegir un origen no confirma nada: se piden sus filas y, cuando llegan,
-   *  se aplican con él. Si el comercial entra a un lead mientras tanto, al
-   *  volver encuentra el listado tal como lo dejó. */
+  /** (1) Elegir un origen escribe la URL en el acto —dentro del gesto— y
+   *  lanza su lectura. Las filas, la tupla aplicada y la caché siguen
+   *  esperando a la respuesta: hasta que llegue, lo que se ve es lo de antes.
+   *  Si el comercial entra a un lead antes de que carguen, al volver manda la
+   *  URL (su elección) y el listado arranca vacío y arriba: la caché del
+   *  origen anterior se descarta por la guarda de #665. Se conserva la
+   *  elección; la posición no está garantizada en ese caso, aunque el
+   *  restaurador compartido la suele alcanzar al llegar las filas. */
   function handleOriginChange(chosen?: LeadOrigin) {
+    escribirOrigenEnLaUrl(chosen);
     requestFilters({ origin: chosen });
   }
 

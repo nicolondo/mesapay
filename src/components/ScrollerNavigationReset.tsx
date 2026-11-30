@@ -2,7 +2,26 @@
 
 import { useLayoutEffect, useRef } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { pickVisibleLink, restoreScrollTop, type ScrollEntry } from "./scrollerHistory";
+import { onContentReady, pickVisibleLink, restoreScrollTop, type ScrollEntry } from "./scrollerHistory";
+
+/** Devuelve el foco sin pintar el anillo cuando la vuelta no fue con el
+ *  teclado: el recuadro de `:focus-visible` sobre la tarjeta (WebKit lo dibuja
+ *  con el dedo) es ruido que nadie pidió. Con teclado sí tiene que verse.
+ *  El atributo se quita al soltar el foco o en cuanto se toca una tecla, así
+ *  que el mismo enlace vuelve a marcarse si después se navega tecleando. */
+function focusWithoutStealingTheRing(target: HTMLElement, input: "pointer" | "keyboard") {
+  if (input !== "keyboard") {
+    target.setAttribute("data-mp-focus-silent", "");
+    const clear = () => {
+      target.removeAttribute("data-mp-focus-silent");
+      target.removeEventListener("blur", clear);
+      window.removeEventListener("keydown", clear, true);
+    };
+    target.addEventListener("blur", clear);
+    window.addEventListener("keydown", clear, true);
+  }
+  target.focus({ preventScroll: true });
+}
 
 /** Un enlace a otra ruta abre arriba. Atrás y Adelante restauran la posición
  * de esa entrada del historial. Cambiar sólo la query conserva el scroll. */
@@ -14,13 +33,28 @@ export function ScrollerNavigationReset({ scrollerId }: { scrollerId: string }) 
   const popped = useRef<string | null>(null);
   const clicked = useRef<HTMLAnchorElement | null>(null);
 
+  // Con qué se está manejando la pantalla ahora mismo. El foco que devolvemos
+  // al volver sólo debe dibujar su anillo si se navega con el teclado: con el
+  // dedo o el ratón, WebKit pinta un recuadro sobre la tarjeta que nadie pidió.
+  const input = useRef<"pointer" | "keyboard">("pointer");
+
   useLayoutEffect(() => {
     const onPop = () => {
       popped.current = location.href;
       clicked.current = null;
     };
+    const byKeyboard = () => { input.current = "keyboard"; };
+    const byPointer = () => { input.current = "pointer"; };
     window.addEventListener("popstate", onPop, true);
-    return () => window.removeEventListener("popstate", onPop, true);
+    window.addEventListener("keydown", byKeyboard, true);
+    window.addEventListener("pointerdown", byPointer, true);
+    window.addEventListener("touchstart", byPointer, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener("popstate", onPop, true);
+      window.removeEventListener("keydown", byKeyboard, true);
+      window.removeEventListener("pointerdown", byPointer, true);
+      window.removeEventListener("touchstart", byPointer, true);
+    };
   }, []);
 
   useLayoutEffect(() => {
@@ -76,14 +110,25 @@ export function ScrollerNavigationReset({ scrollerId }: { scrollerId: string }) 
       // elegido dónde estar.
       if (active === null || active === document.body || active === panel) {
         const target = pickVisibleLink(panel, link);
-        if (target) return target.focus({ preventScroll: true });
+        if (target) return focusWithoutStealingTheRing(target, input.current);
       }
       if (attempts++ < 10) frame = requestAnimationFrame(focusLeftLink);
     };
-    const stop = previous && (restoring || !samePath)
-      ? restoreScrollTop(panel, entry.top, () => { attempts = 0; focusLeftLink(); })
+    const settle = () => { attempts = 0; focusLeftLink(); };
+    let stop = previous && (restoring || !samePath)
+      ? restoreScrollTop(panel, entry.top, settle)
       : undefined;
     focusLeftLink();
+    // Una pantalla que arrancó sin su contenido avisa al tenerlo: se intenta
+    // otra vez con la posición de esta entrada. Es un intento nuevo, con el
+    // plazo normal; el del intento anterior no se alarga.
+    const forget = restoring && exact
+      ? onContentReady(() => {
+          stop?.();
+          stop = restoreScrollTop(panel, entry.top, settle);
+          settle();
+        })
+      : undefined;
     const onScroll = () => { entry.top = panel.scrollTop; };
     // Save while the outgoing list still owns the panel. After the route
     // commit the shorter detail may already have clamped scrollTop to zero.
@@ -104,6 +149,7 @@ export function ScrollerNavigationReset({ scrollerId }: { scrollerId: string }) 
     document.addEventListener("click", onClick, true);
     return () => {
       cancelAnimationFrame(frame);
+      forget?.();
       stop?.();
       panel.removeEventListener("scroll", onScroll);
       document.removeEventListener("click", onClick, true);

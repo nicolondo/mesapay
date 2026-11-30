@@ -1,14 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { pickVisibleLink, restoreScrollTop, SCROLL_PENDING_ATTR } from "./scrollerHistory";
+import { contentReady, onContentReady, pickVisibleLink, restoreScrollTop } from "./scrollerHistory";
 
-function fixture(height = 1500, pending = false) {
+function fixture(height = 1500) {
   const panel = Object.assign(new EventTarget(), {
     scrollTop: 0, scrollHeight: height, clientHeight: 100,
-    // Lo que mira la restauración para saber si el contenido aún no está.
-    pending,
-    querySelector(selector: string) {
-      return selector === `[${SCROLL_PENDING_ATTR}]` && panel.pending ? {} : null;
-    },
   });
   let mutation: (() => void) | undefined;
   const disconnect = vi.fn(() => { mutation = undefined; });
@@ -72,52 +67,8 @@ describe("restoreScrollTop", () => {
   });
 });
 
-describe("restoreScrollTop con contenido declarado pendiente", () => {
-  it("no se rinde por tiempo mientras el listado dice que le falta contenido", () => {
-    vi.useFakeTimers();
-    const { panel, restore, refresh, disconnect } = fixture(200, true);
-    restore();
-    expect(panel.scrollTop).toBe(100); // recortado: la lista está vacía
-    // Muy por encima del plazo normal: antes acá ya se había rendido.
-    vi.advanceTimersByTime(2500);
-    refresh();
-    expect(disconnect).not.toHaveBeenCalled();
-    // Llegan las filas y el listado quita la marca.
-    panel.scrollHeight = 2000;
-    panel.pending = false;
-    refresh();
-    expect(panel.scrollTop).toBe(987);
-    expect(disconnect).toHaveBeenCalledOnce();
-  });
-
-  it("quitada la marca, vuelve a correr el plazo normal", () => {
-    vi.useFakeTimers();
-    const { panel, restore, refresh, disconnect } = fixture(200, true);
-    restore();
-    vi.advanceTimersByTime(5000);
-    panel.pending = false;
-    refresh(); // sigue sin alcanzar: la lista llegó vacía
-    expect(disconnect).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1600);
-    expect(disconnect).toHaveBeenCalledOnce();
-    panel.scrollHeight = 2000;
-    refresh();
-    expect(panel.scrollTop).toBe(100);
-  });
-
-  it("deja de reintentar al llegar al tope duro aunque la marca siga puesta", () => {
-    vi.useFakeTimers();
-    const { panel, restore, refresh, disconnect } = fixture(200, true);
-    restore();
-    vi.advanceTimersByTime(10_000);
-    expect(disconnect).toHaveBeenCalledOnce();
-    panel.scrollHeight = 2000;
-    panel.pending = false;
-    refresh();
-    expect(panel.scrollTop).toBe(100);
-  });
-
-  it("avisa de cada intento para que quien llama reintente lo suyo", () => {
+describe("restoreScrollTop avisa de cada intento", () => {
+  it("llama a onApplied en el primero y en cada reintento", () => {
     const { panel, refresh } = fixture(200);
     const onApplied = vi.fn();
     restoreScrollTop(panel as unknown as HTMLElement, 987, onApplied);
@@ -125,6 +76,36 @@ describe("restoreScrollTop con contenido declarado pendiente", () => {
     panel.scrollHeight = 2000;
     refresh();
     expect(onApplied).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("aviso de contenido listo", () => {
+  it("despierta a quien esté esperando, y sólo mientras esté suscrito", () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    const forgetFirst = onContentReady(first);
+    onContentReady(second);
+    contentReady();
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).toHaveBeenCalledOnce();
+    forgetFirst();
+    contentReady();
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).toHaveBeenCalledTimes(2);
+  });
+
+  it("una pantalla que arrancó vacía alcanza su posición al avisar", () => {
+    vi.useFakeTimers();
+    const { panel, restore, disconnect } = fixture(200);
+    restore();
+    expect(panel.scrollTop).toBe(100); // recortado: la lista está vacía
+    // El plazo del mecanismo es el de siempre y se agota.
+    vi.advanceTimersByTime(1600);
+    expect(disconnect).toHaveBeenCalledOnce();
+    // Llegan las filas: el intento NUEVO sí alcanza.
+    panel.scrollHeight = 2000;
+    restore();
+    expect(panel.scrollTop).toBe(987);
   });
 });
 

@@ -395,6 +395,37 @@ test("el foco vuelve a la tarjeta visible, no a la copia oculta", async ({ page 
   expect(browserErrors).toEqual([]);
 });
 
+test("volver con el dedo devuelve el foco sin dibujar el anillo; con teclado sí", async ({ page }) => {
+  const { leads, browserErrors } = await fixture(page);
+  const href = `/comercial/crm/${leads[25].id}`;
+  const anilloDelFoco = () => page.evaluate(() => {
+    const active = document.activeElement as HTMLElement | null;
+    if (!active) return null;
+    const style = getComputedStyle(active);
+    return {
+      href: active.getAttribute("href"),
+      silenciado: active.hasAttribute("data-mp-focus-silent"),
+      outline: style.outlineStyle === "none" || style.outlineWidth === "0px" ? "sin anillo" : "con anillo",
+    };
+  });
+
+  // Con el dedo / el ratón: foco sí, anillo no.
+  const card = leadLink(page, leads[25].id);
+  await card.evaluate(element => element.scrollIntoView({ block: "center" }));
+  await card.click();
+  await expect(page).toHaveURL(new RegExp(`${leads[25].id}$`));
+  await returnToList(page).click();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await expect.poll(anilloDelFoco).toEqual({ href, silenciado: true, outline: "sin anillo" });
+
+  // En cuanto se toca una tecla, el enlace deja de estar silenciado.
+  await page.keyboard.press("Tab");
+  await expect.poll(() => page.evaluate(selector =>
+    document.querySelector(selector)?.hasAttribute("data-mp-focus-silent") ?? null,
+    `a[href="${href}"]`)).toBe(false);
+  expect(browserErrors).toEqual([]);
+});
+
 test("al guardar durante una lectura lenta, el aviso de actualizando se apaga", async ({ page }) => {
   const { leads, browserErrors } = await fixture(page);
   const lead = leads[9];

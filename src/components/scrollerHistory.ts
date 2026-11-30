@@ -10,23 +10,25 @@ export type ScrollEntry = {
   link?: string;
 };
 
-/** Cuánto se espera a que la posición sea alcanzable, una vez que nadie
- *  declara que le falta contenido. */
-const RETRY_WINDOW_MS = 1500;
-/** Tope duro: ni con avisos encadenados se reintenta más que esto. */
-const MAX_WAIT_MS = 10_000;
+// ── «Ya tengo mi contenido» ──────────────────────────────────────────────
+// Una pantalla puede arrancar SIN sus filas a propósito (las que recibió no
+// sirven para el filtro de la URL y hay que pedirlas). Mientras está vacía la
+// posición guardada es inalcanzable, y el plazo normal de reintentos —que no
+// se toca -- se agota antes de que lleguen. Cuando las tiene, lo dice, y el
+// mecanismo vuelve a aplicar la posición de esa entrada del historial: es un
+// intento NUEVO, no un plazo más largo.
+const waitingForContent = new Set<() => void>();
 
-// ── «Todavía me falta contenido» ─────────────────────────────────────────
-// Un listado que arranca vacío a propósito (porque las filas que recibió no
-// sirven para el filtro de la URL y hay que pedirlas) hace inalcanzable la
-// posición guardada: sin esto, la restauración se rendía por tiempo y la
-// vuelta caía en 0 aunque las filas llegaran un segundo después.
-//
-// Va por el DOM y no por una suscripción: este mecanismo vive en el layout,
-// ANTES del contenido, así que sus efectos corren primero y cualquier aviso
-// registrado desde el listado llegaría tarde. La marca, en cambio, ya está
-// puesta en el mismo pintado que estamos restaurando.
-export const SCROLL_PENDING_ATTR = "data-scroll-pending";
+/** Lo llama la pantalla en cuanto su contenido ya está pedido y pintado. */
+export function contentReady() {
+  for (const resume of [...waitingForContent]) resume();
+}
+
+/** Lo usa el mecanismo de scroll mientras le interese ese aviso. */
+export function onContentReady(resume: () => void): () => void {
+  waitingForContent.add(resume);
+  return () => { waitingForContent.delete(resume); };
+}
 
 /** Elige, entre las copias de un mismo enlace, la que de verdad se ve.
  *  El CRM pinta la lista móvil y el kanban a la vez (una oculta por CSS) y
@@ -62,26 +64,11 @@ export function restoreScrollTop(panel: HTMLElement, top: number, onApplied?: ()
     // A focus change or a scrollbar drag may precede its queued scroll event.
     if (panel.scrollTop !== applied) return stop();
     applied = apply();
-    if (Math.abs(applied - top) < 1) return stop();
-    armDeadline();
+    if (Math.abs(applied - top) < 1) stop();
   });
-  // Mientras el contenido se declare pendiente no corre el plazo: lo que hay
-  // en pantalla todavía no es la lista final. El tope duro sí corre desde el
-  // principio, para no reintentar indefinidamente.
-  let deadline: ReturnType<typeof setTimeout> | undefined;
-  /** Arranca el plazo en cuanto el contenido deja de estar pendiente, y una
-   *  sola vez: reiniciarlo en cada cambio del DOM dejaría a un listado que se
-   *  refresca solo (SSE) reintentando para siempre. */
-  const armDeadline = () => {
-    if (deadline !== undefined) return;
-    if (panel.querySelector(`[${SCROLL_PENDING_ATTR}]`)) return;
-    deadline = setTimeout(stop, RETRY_WINDOW_MS);
-  };
-  armDeadline();
-  const ceiling = setTimeout(stop, MAX_WAIT_MS);
+  const deadline = setTimeout(stop, 1500);
   function stop() {
     clearTimeout(deadline);
-    clearTimeout(ceiling);
     observer.disconnect();
     listeners.abort();
   }

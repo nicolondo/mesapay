@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createListRequests, sameListFilters, type ListFilters } from "./pipelineRequests";
+import { createListRequests, createRefreshGate, sameListFilters, type ListFilters } from "./pipelineRequests";
 
 const filters = (patch: Partial<ListFilters> = {}): ListFilters =>
   ({ stage: "all", q: "", assignedTo: "", ...patch });
@@ -63,5 +63,59 @@ describe("createListRequests", () => {
     expect(enVuelo.signal.aborted).toBe(true);
     expect(enVuelo.isCurrent()).toBe(false);
     expect(requests.pending()).toBeNull();
+  });
+});
+
+describe("createListRequests, una vez cerrado", () => {
+  it("no deja que nada lanzado después se aplique", () => {
+    const requests = createListRequests();
+    requests.abort();
+    // Un temporizador que nadie limpió, un reintento olvidado: lo que llegue
+    // tarde nace abortado y nunca es la vigente.
+    const tardía = requests.start(filters({ origin: "manual" }));
+    expect(requests.closed()).toBe(true);
+    expect(tardía.isCurrent()).toBe(false);
+    expect(tardía.signal.aborted).toBe(true);
+  });
+
+  it("no se reabre al lanzar otra", () => {
+    const requests = createListRequests();
+    requests.abort();
+    requests.start(filters());
+    requests.start(filters({ q: "ana" }));
+    expect(requests.closed()).toBe(true);
+    expect(requests.pending()).toBeNull();
+  });
+
+  it("un control nuevo sí funciona (lo que hace el remontaje)", () => {
+    const viejo = createListRequests();
+    viejo.abort();
+    const nuevo = createListRequests();
+    const lectura = nuevo.start(filters({ origin: "manual" }));
+    expect(nuevo.closed()).toBe(false);
+    expect(lectura.isCurrent()).toBe(true);
+    expect(lectura.signal.aborted).toBe(false);
+  });
+});
+
+describe("createRefreshGate", () => {
+  it("deja pasar uno y cierra la ventana hasta que vence", () => {
+    const gate = createRefreshGate(60_000);
+    expect(gate.take(1_000)).toBe(true);
+    expect(gate.take(30_000)).toBe(false);
+    expect(gate.take(61_000)).toBe(true);
+  });
+
+  it("el primero pasa siempre, por temprano que sea", () => {
+    expect(createRefreshGate(60_000).take(0)).toBe(true);
+  });
+
+  it("un refresco descartado por otra razón NO consume la ventana", () => {
+    const gate = createRefreshGate(60_000);
+    // Quien descarta por «hay una lectura en vuelo» ni siquiera pregunta,
+    // así que el siguiente intento entra en cuanto se pueda.
+    expect(gate.take(1_000)).toBe(true);
+    expect(gate.take(61_000)).toBe(true);
+    expect(gate.take(61_500)).toBe(false);
   });
 });

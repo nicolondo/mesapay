@@ -42,16 +42,29 @@ export type ListRequests<F extends ListFilters = ListFilters> = {
   start: (filters: F) => ListRequest<F>;
   /** La tupla de la última lectura lanzada, o null si no hay ninguna. */
   pending: () => F | null;
-  /** Aborta lo que haya en vuelo (al desmontar, por ejemplo). */
+  /** Cierra el control y aborta lo que haya en vuelo (al desmontar). */
   abort: () => void;
+  /** Ya cerrado: nada de lo que se lance puede aplicarse. */
+  closed: () => boolean;
 };
 
 export function createListRequests<F extends ListFilters>(): ListRequests<F> {
   let seq = 0;
   let pending: F | null = null;
   let inFlight: AbortController | null = null;
+  // Una vez cerrado no se reabre: la pantalla se fue. Lo que se lance después
+  // —un temporizador que nadie limpió, un reintento olvidado— nace abortado y
+  // nunca es la vigente, así que no puede escribir filas, URL ni caché. Es la
+  // red de seguridad para que un descuido futuro no vuelva a tocar una
+  // pantalla que ya no existe.
+  let closed = false;
   return {
     start(filters) {
+      if (closed) {
+        const dead = new AbortController();
+        dead.abort();
+        return { seq: -1, filters, signal: dead.signal, isCurrent: () => false };
+      }
       inFlight?.abort();
       const controller = new AbortController();
       inFlight = controller;
@@ -61,7 +74,7 @@ export function createListRequests<F extends ListFilters>(): ListRequests<F> {
         seq: mine,
         filters,
         signal: controller.signal,
-        isCurrent: () => mine === seq,
+        isCurrent: () => !closed && mine === seq,
       };
     },
     pending: () => pending,
@@ -71,6 +84,29 @@ export function createListRequests<F extends ListFilters>(): ListRequests<F> {
       // Nada de lo que esté volando puede aplicarse ya.
       seq++;
       pending = null;
+      closed = true;
+    },
+    closed: () => closed,
+  };
+}
+
+/**
+ * La ventana del refresco de fondo. Vive acá, como función pura con su
+ * intervalo por parámetro, para poder probarla sin esperar un minuto.
+ *
+ * Reglas: una lectura de fondo como mucho cada `intervalMs`; y si se descarta
+ * por otra razón (hay una elección sin confirmar, una lectura de primer plano
+ * en vuelo) NO se consume la ventana — si no, la pantalla se quedaría sin
+ * refrescar hasta el minuto siguiente.
+ */
+export function createRefreshGate(intervalMs: number) {
+  let last = Number.NEGATIVE_INFINITY;
+  return {
+    /** ¿Toca refrescar? Sólo consume la ventana cuando responde que sí. */
+    take(now: number): boolean {
+      if (now - last < intervalMs) return false;
+      last = now;
+      return true;
     },
   };
 }

@@ -14,7 +14,7 @@ import { openWhatsApp } from "@/lib/crm/openWhatsApp";
 import { applyDrop, applyDropCounts } from "@/lib/crm/kanbanDnd";
 import { navigateToLead } from "@/lib/crm/leadNavigation";
 import { leadListChanged } from "@/lib/crm/leadListDiff";
-import { createListRequests, sameListFilters, type ListRequest } from "@/lib/crm/pipelineRequests";
+import { createListRequests, createRefreshGate, sameListFilters, type ListRequest, type ListRequests } from "@/lib/crm/pipelineRequests";
 import { CrmNewLeadSheet } from "./CrmNewLeadSheet";
 import { InstallCrmApp } from "../InstallCrmApp";
 
@@ -90,20 +90,6 @@ type PipelineFilters = {
   assignedTo: string;
   origin?: LeadOrigin;
 };
-
-/** Filtros con los que sale una petición: los que pide quien llama. El origen
- *  puede venir explícito (un filtro recién elegido, cuyas filas todavía no
- *  llegaron y que por eso aún no está en la URL) o, si no, de la URL. */
-function requestFilters(opts: { stage?: Stage | "all"; q?: string; assignedTo?: string; origin?: LeadOrigin | null }): PipelineFilters {
-  return {
-    stage: opts.stage ?? "all",
-    q: opts.q ?? "",
-    assignedTo: opts.assignedTo ?? "",
-    origin: opts.origin === undefined
-      ? parseLeadOrigin(new URL(window.location.href).searchParams.get("origin"))
-      : opts.origin ?? undefined,
-  };
-}
 
 /** ¿Son los mismos filtros? (`origin` sin valor y `undefined` son lo mismo.) */
 function sameFilters(a: PipelineFilters, b: PipelineFilters): boolean {
@@ -551,7 +537,13 @@ export function CrmPipelineClient({
   const [counts, setCounts] = useState<StageCounts>(restored?.counts ?? (awaitingRows ? {} : initialStageCounts));
   const [cursor, setCursor] = useState<string | undefined>(restored ? restored.cursor : awaitingRows ? undefined : initialCursor);
   const [hasMore, setHasMore] = useState(restored ? !!restored.cursor && restored.hasMore : !awaitingRows && !!initialCursor);
-  const [loading, setLoading] = useState(awaitingRows);
+  // El indicador NO es un booleano que cada camino enciende y apaga: se deriva
+  // de la lectura vigente. Así una lectura que sustituye a otra no deja el
+  // spinner colgado ni lo apaga antes de tiempo.
+  const [reading, setReading] = useState<{ seq: number; silent: boolean } | null>(
+    awaitingRows ? { seq: 0, silent: false } : null);
+  const loading = reading !== null && !reading.silent;
+  const kanbanLoadingAll = reading !== null;
   const [showNewLead, setShowNewLead] = useState(false);
 
   // ── DnD state (desktop kanban only)
@@ -566,7 +558,6 @@ export function CrmPipelineClient({
 
   // ── Kanban full-load state (desktop only)
   const KANBAN_CAP = 500;
-  const [kanbanLoadingAll, setKanbanLoadingAll] = useState(false);
   const [kanbanHitCap, setKanbanHitCap] = useState(false);
   // true cuando el estado inicial salió de pipelineCache: los efectos de mount
   // y de restauración se saltan (el cache ya trae datos + filtros correctos).
@@ -577,16 +568,22 @@ export function CrmPipelineClient({
   const appliedRef = useRef(applied);
   useEffect(() => { requestedRef.current = requested; }, [requested]);
   useEffect(() => { appliedRef.current = applied; }, [applied]);
+  const readingRef = useRef(reading);
+  useEffect(() => { readingRef.current = reading; }, [reading]);
   const leadsRef = useRef<LeadCard[]>(leads);
   useEffect(() => { leadsRef.current = leads; }, [leads]);
 
-  function showDndToast(msg: string, ok: boolean) {
+  function showToast(msg: string, ok: boolean) {
     setDndToast({ msg, ok });
     setTimeout(() => setDndToast(null), 3500);
   }
 
   // Debounce ref for search
   const searchRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // El debounce no puede sobrevivir a la pantalla: si no, el componente ya
+  // desmontado lanzaba una lectura que, al llegar, escribía el filtro en la
+  // URL de la FICHA.
+  useEffect(() => () => { if (searchRef.current) clearTimeout(searchRef.current); }, []);
   const [, startTransition] = useTransition();
 
   // ── Lecturas del listado ────────────────────────────────────────────────
@@ -596,8 +593,21 @@ export function CrmPipelineClient({
   // aplicarse se escriben JUNTAS las filas, la tupla aplicada, la URL y la
   // caché, todas de esa misma respuesta: así nunca se confirma un origen con
   // filas que salieron pidiendo otro.
-  const [requests] = useState(() => createListRequests<Filters>());
-  useEffect(() => () => requests.abort(), [requests]);
+  const requestsRef = useRef<ListRequests<Filters> | null>(null);
+  /** El control de lecturas vigente. Si el desmontaje lo cerró —en dev el
+   *  efecto corre dos veces—, el remontaje estrena uno en vez de quedarse con
+   *  el muerto. No se llama durante el render. */
+  const listRequests = useCallback(() => {
+    const actual = requestsRef.current;
+    if (actual && !actual.closed()) return actual;
+    const fresh = createListRequests<Filters>();
+    requestsRef.current = fresh;
+    return fresh;
+  }, []);
+  useEffect(() => {
+    const alive = listRequests();
+    return () => alive.abort();
+  }, [listRequests]);
 
   const readPage = useCallback(async (request: ListRequest<Filters>, cursor?: string, withCounts?: boolean) => {
     const params = originQueryParams(request.filters.origin ?? null);
@@ -627,6 +637,9 @@ export function CrmPipelineClient({
       if (page.stageCounts) setCounts(page.stageCounts);
       setApplied(filters);
     });
+    // Se guarda lo CONFIRMADO: un filtro que falló no debe volver a pedirse
+    // en la siguiente carga.
+    persistFilters({ stage: filters.stage, q: filters.q, assignedTo: filters.assignedTo });
     const enLaUrl = parseLeadOrigin(new URL(window.location.href).searchParams.get("origin"));
     if ((enLaUrl ?? "") !== (filters.origin ?? "")) setOriginParam(filters.origin);
   }, []);
@@ -637,9 +650,8 @@ export function CrmPipelineClient({
    *  scroll recién restaurado), y no repinta si nada cambió. */
   const loadList = useCallback(async (next: Filters, opts?: { silent?: boolean }) => {
     const silent = !!opts?.silent;
-    const request = requests.start(next);
-    if (!silent) setLoading(true);
-    setKanbanLoadingAll(true);
+    const request = listRequests().start(next);
+    setReading({ seq: request.seq, silent });
     setKanbanHitCap(false);
     try {
       const first = await readPage(request, undefined, true);
@@ -679,21 +691,30 @@ export function CrmPipelineClient({
       // Abortada (otra lectura la sustituyó, o se salió del listado): nada que
       // aplicar.
       if (error instanceof DOMException && error.name === "AbortError") return;
-      // Una lectura ya descartada que falla tampoco toca nada. Si falla la
-      // ÚLTIMA, se vuelve a lo aplicado: el selector no puede quedarse
-      // enseñando un filtro cuyas filas nunca llegaron. Las filas en pantalla
-      // se quedan como están, que son las de esa tupla aplicada.
+      // Una lectura ya descartada que falla tampoco toca nada.
       if (!request.isCurrent()) return;
-      const back = appliedRef.current;
+      // Si falla la ÚLTIMA se vuelve a lo aplicado, pero SÓLO en los filtros
+      // con los que esa lectura salió: lo que el comercial haya tocado
+      // después —el texto que está escribiendo y aún no se ha lanzado— es
+      // suyo y se conserva; su lectura saldrá luego, ya con el filtro
+      // revertido.
+      const applied = appliedRef.current;
+      const ahora = requestedRef.current;
+      const back: Filters = {
+        stage: ahora.stage === request.filters.stage ? applied.stage : ahora.stage,
+        q: ahora.q === request.filters.q ? applied.q : ahora.q,
+        assignedTo: ahora.assignedTo === request.filters.assignedTo ? applied.assignedTo : ahora.assignedTo,
+        origin: (ahora.origin ?? "") === (request.filters.origin ?? "") ? applied.origin : ahora.origin,
+      };
       requestedRef.current = back;
       setRequested(back);
+      if (!silent) showToast(t("loadError"), false);
     } finally {
-      if (request.isCurrent()) {
-        setKanbanLoadingAll(false);
-        if (!silent) setLoading(false);
-      }
+      // Sólo apaga el indicador quien lo encendió, y sólo si nadie lo
+      // sustituyó: si otra lectura está en curso, es la suya la que manda.
+      setReading(current => (current?.seq === request.seq ? null : current));
     }
-  }, [apply, readPage, requests]);
+  }, [apply, listRequests, readPage, t]);
 
   /** Cambia lo PEDIDO y lanza su lectura. */
   const requestFilters = useCallback((patch: Partial<Filters>) => {
@@ -706,17 +727,18 @@ export function CrmPipelineClient({
   // ── Revalidación de fondo (cubre props viejas del router al volver atrás)
   // Como mucho una cada 60 s; se salta con una hoja de dnd abierta, con un
   // arrastre en curso o mientras hay una elección sin confirmar.
-  const lastRefreshRef = useRef<number>(0);
+  const [refreshGate] = useState(() => createRefreshGate(60_000));
 
   const refreshAll = useCallback(() => {
     if (dndSheet !== null || dragRef.current !== null) return;
-    // Una elección pendiente ya tiene su lectura en vuelo: no se la pisa.
+    // Una elección pendiente, o una lectura de primer plano en vuelo, ya
+    // están trayendo filas: el refresco de fondo no las sustituye. Y al
+    // saltarse NO consume la ventana, para que el siguiente refoco sí lea.
     if (!sameListFilters(requestedRef.current, appliedRef.current)) return;
-    const now = Date.now();
-    if (now - lastRefreshRef.current < 60_000) return;
-    lastRefreshRef.current = now;
+    if (readingRef.current !== null && !readingRef.current.silent) return;
+    if (!refreshGate.take(Date.now())) return;
     void loadList(appliedRef.current, { silent: true });
-  }, [dndSheet, loadList]);
+  }, [dndSheet, loadList, refreshGate]);
 
   // Escribe el cache en cada cambio — asignación barata a una variable de módulo.
   // Filas y tupla van siempre juntas: `rowFilters` es la tupla con la que se
@@ -770,7 +792,6 @@ export function CrmPipelineClient({
   }, [refreshAll]);
 
   function handleStageClick(stage: Stage | "all") {
-    persistFilters({ stage });
     requestFilters({ stage });
   }
 
@@ -790,7 +811,6 @@ export function CrmPipelineClient({
     setRequested(next);
     if (searchRef.current) clearTimeout(searchRef.current);
     searchRef.current = setTimeout(() => {
-      persistFilters({ q: val });
       void loadList(requestedRef.current);
     }, 350);
   }
@@ -800,7 +820,6 @@ export function CrmPipelineClient({
   // selector value userId = "Yo" → restrict to own leads
   // selector value = specific member id → restrict to that member
   function handleAssignedToChange(val: string) {
-    persistFilters({ assignedTo: val });
     requestFilters({ assignedTo: val });
   }
 
@@ -808,7 +827,7 @@ export function CrmPipelineClient({
   function handleLoadMore() {
     if (!cursor) return;
     if (settling) return; // hay una elección cargando: su lectura manda
-    const request = requests.start(appliedRef.current);
+    const request = listRequests().start(appliedRef.current);
     void readPage(request, cursor).then(page => {
       if (request.isCurrent()) apply(request.filters, page, "append");
     }).catch(() => {/* abortada o sin red: se queda lo que hay */});
@@ -856,17 +875,17 @@ export function CrmPipelineClient({
     })
       .then((res) => {
         if (res.ok) {
-          showDndToast(t("dndToastMoved", { stage: stageLabel[toStage] ?? toStage }), true);
+          showToast(t("dndToastMoved", { stage: stageLabel[toStage] ?? toStage }), true);
         } else {
           setLeads(prevLeads);
           setCounts(prevCounts);
-          showDndToast(t("dndErrorStage"), false);
+          showToast(t("dndErrorStage"), false);
         }
       })
       .catch(() => {
         setLeads(prevLeads);
         setCounts(prevCounts);
-        showDndToast(t("dndErrorStage"), false);
+        showToast(t("dndErrorStage"), false);
       });
   }
 
@@ -1133,7 +1152,7 @@ export function CrmPipelineClient({
             );
             setCounts((prev) => applyDropCounts(prev, fromStage, "ganado"));
             setDndSheet(null);
-            showDndToast(t("dndToastMoved", { stage: stageLabel["ganado"] ?? "ganado" }), true);
+            showToast(t("dndToastMoved", { stage: stageLabel["ganado"] ?? "ganado" }), true);
           }}
         />
       )}
@@ -1152,7 +1171,7 @@ export function CrmPipelineClient({
             );
             setCounts((prev) => applyDropCounts(prev, fromStage, "perdido"));
             setDndSheet(null);
-            showDndToast(
+            showToast(
               t("dndToastMoved", { stage: stageLabel["perdido"] ?? "perdido" }),
               true,
             );

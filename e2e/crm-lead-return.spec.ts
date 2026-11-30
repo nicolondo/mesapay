@@ -586,22 +586,91 @@ test("refoco con un origen pendiente no pisa nada", async ({ page }) => {
   expect(browserErrors).toEqual([]);
 });
 
-// OJO: contra 90869400 esta prueba tampoco falla — allí el fallo de la
-// petición vieja no deshacía la URL que la nueva ya había confirmado, así que
-// el estado final coincidía. Queda como guarda del invariante.
-test("A→B con A fallando: manda B y el fallo de A no toca nada", async ({ page }) => {
+test("A→B con A fallando mientras B sigue pendiente", async ({ page }) => {
   const { browserErrors } = await fixture(page);
   const lecturas = await controlarLecturas(page);
   const filter = page.getByRole("combobox", { name: "Origen", exact: true });
 
+  // Las dos retenidas: A falla ANTES de que B llegue, que es cuando el fallo
+  // de una lectura ya descartada podía llevarse por delante el estado.
+  await lecturas.retener("manual");
+  await lecturas.retener("import");
+  await filter.selectOption("manual");
+  await page.waitForTimeout(300);
+  await filter.selectOption("import");
+  await page.waitForTimeout(300);
+  await lecturas.soltar("manual", true);  // A falla, con B todavía en vuelo
+  await page.waitForTimeout(400);
+  // El fallo de A no puede revertir el selector ni avisar: no es la vigente.
+  await expect(filter).toHaveValue("import");
+  await expect(page.getByText("No se pudo cargar el listado")).toHaveCount(0);
+
+  await lecturas.soltar("import");
+  await coherente(page, "import", 12);
+  expect(browserErrors).toEqual([]);
+});
+
+test("buscar y abrir una tarjeta antes del debounce no toca la URL de la ficha", async ({ page }) => {
+  const { leads, browserErrors } = await fixture(page);
+  const lecturas = await controlarLecturas(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+
+  await filter.selectOption("manual");
+  await coherente(page, "manual", 48);
+
+  // Se teclea y se entra a un lead ANTES de que arranque el debounce (350 ms).
+  await page.evaluate(() => { (window as never as { __pedidas: string[] }).__pedidas.length = 0; });
+  await page.getByRole("searchbox").fill("Lead de prueba 06");
+  await leadLink(page, leads[5].id).click();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[5].id}$`));
+  await page.waitForTimeout(1500);
+
+  // Ni una lectura del listado tras desmontar, y la URL de la ficha intacta.
+  expect(await page.evaluate(() => (window as never as { __pedidas: string[] }).__pedidas)).toEqual([]);
+  expect(new URL(page.url()).search).toBe("");
+  expect(browserErrors).toEqual([]);
+});
+
+test("el fallo de la lectura anterior no borra la búsqueda recién tecleada", async ({ page }) => {
+  const { leads, browserErrors } = await fixture(page);
+  const lecturas = await controlarLecturas(page);
+  const buscador = page.getByRole("searchbox");
+  const nombre = leads[5].name;
+
+  await lecturas.retener("manual");
+  await page.getByRole("combobox", { name: "Origen", exact: true }).selectOption("manual");
+  await page.waitForTimeout(200);
+  await buscador.fill(nombre);          // escrito, aún sin lanzar
+  await lecturas.soltar("manual", true); // falla la lectura anterior
+  await page.waitForTimeout(1200);
+
+  // El texto es suyo: no se borra ni se pierde lo que estaba buscando.
+  await expect(buscador).toHaveValue(nombre);
+  await coherente(page, "", 1);
+  expect(await page.evaluate(() => {
+    try { return JSON.parse(sessionStorage.getItem("crm.pipeline.filters") ?? "{}").q ?? null; }
+    catch { return null; }
+  })).toBe(nombre);
+  expect(browserErrors).toEqual([]);
+});
+
+test("el indicador se apaga cuando termina la lectura que lo encendió", async ({ page }) => {
+  const { browserErrors } = await fixture(page);
+  const lecturas = await controlarLecturas(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+  const cargando = page.getByText("Cargando leads…");
+
   await lecturas.retener("manual");
   await filter.selectOption("manual");
   await page.waitForTimeout(300);
-  await filter.selectOption("import");          // B sustituye a A
-  await coherente(page, "import", 12);
-  await lecturas.soltar("manual", true);        // A falla, tarde
+  // Un refoco mientras hay una lectura de primer plano no la sustituye.
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForTimeout(400);
+  await lecturas.soltar("manual");
 
-  await coherente(page, "import", 12);
+  await coherente(page, "manual", 48);
+  await expect(filter).not.toHaveAttribute("aria-busy", "true");
+  await expect(cargando).toHaveCount(0);
   expect(browserErrors).toEqual([]);
 });
 

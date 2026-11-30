@@ -102,19 +102,32 @@ const scroller = (page: Page) => page.locator("main#crm-content");
  *  de carga, p. ej.— la dejaba desfasada unos píxeles. */
 async function medirEnElClic(page: Page) {
   await page.evaluate(() => {
-    const slot = window as unknown as { __topAlClic: number | null };
-    slot.__topAlClic = null;
-    document.addEventListener("click", () => {
+    const slot = window as unknown as { __alClic: { scroll: number; tarjeta: number | null } | null };
+    slot.__alClic = null;
+    document.addEventListener("click", event => {
       const panel = document.getElementById("crm-content");
-      if (panel) slot.__topAlClic = panel.scrollTop;
+      if (!panel) return;
+      const enlace = event.target instanceof Element
+        ? event.target.closest('a[href^="/comercial/crm/"]') : null;
+      slot.__alClic = {
+        scroll: panel.scrollTop,
+        // Dónde se veía la tarjeta en la pantalla: es lo que percibe el
+        // comercial, y no depende de que lo de ARRIBA mida igual al volver.
+        tarjeta: enlace ? Math.round(enlace.getBoundingClientRect().top) : null,
+      };
     }, true);
   });
   return async () => {
-    const top = await page.evaluate(() => (window as never as { __topAlClic: number | null }).__topAlClic);
-    expect(top).not.toBeNull();
-    return top as number;
+    const medida = await page.evaluate(() =>
+      (window as never as { __alClic: { scroll: number; tarjeta: number | null } | null }).__alClic);
+    expect(medida).not.toBeNull();
+    return medida!;
   };
 }
+
+/** Dónde se ve ahora esa tarjeta respecto a la pantalla. */
+const posicionDeLaTarjeta = (page: Page, id: string) =>
+  leadLink(page, id).evaluate(element => Math.round(element.getBoundingClientRect().top));
 
 /** El botón del estado de error del listado. */
 const reintentar = (page: Page) => page.getByRole("button", { name: "Reintentar", exact: true });
@@ -181,8 +194,8 @@ test("volver de un lead deja el listado en su posición desde el primer frame", 
     await page.screenshot({ path: info.outputPath(`${back}-1-listado.png`) });
 
     await card.click();
-    const top = await topAlClic();
-    expect(top).toBeGreaterThan(300);
+    const alClic = await topAlClic();
+    expect(alClic.scroll).toBeGreaterThan(300);
     await expect(page).toHaveURL(`${new URL("/comercial/crm/", listUrl).href}${leads[25].id}`);
     const returnLink = returnToList(page);
     await expect(returnLink).toBeVisible();
@@ -196,11 +209,18 @@ test("volver de un lead deja el listado en su posición desde el primer frame", 
     await expect(page.locator("#crm-pipeline")).toBeVisible();
     await page.screenshot({ path: info.outputPath(`${back}-2-vuelta.png`) });
 
-    // Sin animación ni salto: el primer frame del listado ya está en su sitio.
+    // Sin animación ni salto: todos los fotogramas del listado en la MISMA
+    // posición, desde el primero.
     const painted = await paintedFrames(page);
     expect(painted.length).toBeGreaterThan(0);
-    expect({ back, painted }).toEqual({ back, painted: painted.map(() => top) });
-    await expect.poll(() => offset(page)).toBe(top);
+    expect({ back, posiciones: [...new Set(painted)].length }).toEqual({ back, posiciones: 1 });
+    // Y la tarjeta se ve donde estaba al pulsarla. Es la referencia buena: el
+    // `scrollTop` puede quedar unos píxeles distinto si lo que hay ARRIBA de
+    // la lista cambia de alto entre el clic y la vuelta, y eso el comercial no
+    // lo ve. Se deja como dato.
+    await expect.poll(async () =>
+      Math.abs(await posicionDeLaTarjeta(page, leads[25].id) - alClic.tarjeta!)).toBeLessThanOrEqual(1);
+    info.annotations.push({ type: "scroll", description: `${back}: clic ${alClic.scroll}, vuelta ${await offset(page)}` });
   }
 
   // Un enlace normal al pipeline (sin procedencia) sí empieza arriba.
@@ -408,8 +428,8 @@ test("elegir un origen y entrar a un lead antes de que cargue conserva la elecci
   await filter.selectOption("manual");
   await expect(page).toHaveURL(/origin=manual/);
   await card.click();
-  const top = await topAlClic();
-  expect(top).toBeGreaterThan(300);
+  const alClic = await topAlClic();
+  expect(alClic.scroll).toBeGreaterThan(300);
   await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
   // La ficha no hereda el parámetro de la pantalla anterior.
   expect(new URL(page.url()).search).toBe("");
@@ -430,11 +450,16 @@ test("elegir un origen y entrar a un lead antes de que cargue conserva la elecci
   // posición de antes, sin posiciones intermedias: no hay viaje. Si las filas
   // tardaran más que su plazo, el listado se quedaría arriba; la posición no
   // está garantizada en este caso y la elección sí.
+  // Acá la tarjeta NO puede medirse respecto a la pantalla: la lista cambió de
+  // contenido (desaparecieron los importados que iba antes), así que la
+  // tarjeta sube de sitio con toda razón. Lo que se comprueba es que no hay
+  // viaje y que el scroll recuperado es el del clic salvo unos píxeles.
+  await expect.poll(async () => (await paintedFrames(page)).length).toBeGreaterThan(0);
+  const asentado = await offset(page);
   const painted = await paintedFrames(page);
-  expect(painted.length).toBeGreaterThan(0);
-  expect(painted[0]).toBeLessThan(top);
-  expect(painted.filter(sample => sample !== top && sample > top / 2)).toEqual([]);
-  await expect.poll(() => offset(page)).toBe(top);
+  expect(painted[0]).toBeLessThan(asentado / 2);
+  expect(painted.filter(sample => sample !== asentado && sample > asentado / 2)).toEqual([]);
+  expect(Math.abs(asentado - alClic.scroll)).toBeLessThanOrEqual(20);
   await page.screenshot({ path: info.outputPath("origen-sin-confirmar.png") });
   expect(browserErrors).toEqual([]);
 });
@@ -453,8 +478,8 @@ test("elegir un origen, esperar sus filas y entrar a un lead conserva filtro y p
   await card.evaluate(element => element.scrollIntoView({ block: "center" }));
   const topAlClic = await medirEnElClic(page);
   await card.click();
-  const top = await topAlClic();
-  expect(top).toBeGreaterThan(300);
+  const alClic = await topAlClic();
+  expect(alClic.scroll).toBeGreaterThan(300);
   await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
 
   await recordFrames(page);
@@ -466,7 +491,9 @@ test("elegir un origen, esperar sus filas y entrar a un lead conserva filtro y p
   await expect(importado).toHaveCount(0);
   const painted = await paintedFrames(page);
   expect(painted.length).toBeGreaterThan(0);
-  expect({ painted }).toEqual({ painted: painted.map(() => top) });
+  expect([...new Set(painted)].length).toBe(1);
+  await expect.poll(async () =>
+    Math.abs(await posicionDeLaTarjeta(page, leads[25].id) - alClic.tarjeta!)).toBeLessThanOrEqual(1);
   expect(browserErrors).toEqual([]);
 });
 
@@ -1192,8 +1219,8 @@ test("una respuesta que llega durante el atrás no toca la URL de la ficha", asy
   await card.evaluate(element => element.scrollIntoView({ block: "center" }));
   const topAlClic = await medirEnElClic(page);
   await card.click();
-  const top = await topAlClic();
-  expect(top).toBeGreaterThan(300);
+  const alClic = await topAlClic();
+  expect(alClic.scroll).toBeGreaterThan(300);
   await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[45].id}$`));
   expect(await procedencia(page)).toBe("/comercial/crm");
 
@@ -1217,7 +1244,8 @@ test("una respuesta que llega durante el atrás no toca la URL de la ficha", asy
   expect(await procedencia(page)).toBe("/comercial/crm");
   await returnToList(page).click();
   await expect(page.locator("#crm-pipeline")).toBeVisible();
-  await expect.poll(() => offset(page)).toBe(top);
+  await expect.poll(async () =>
+    Math.abs(await posicionDeLaTarjeta(page, leads[45].id) - alClic.tarjeta!)).toBeLessThanOrEqual(1);
   expect(browserErrors).toEqual([]);
 });
 
@@ -1392,5 +1420,164 @@ test("elecciones rápidas: una lectura por elección, ocho veces", async ({ page
       .filter(origen => origen !== "todos");
     expect({ vuelta, lecturas }).toEqual({ vuelta, lecturas: [primero, segundo] });
   }
+  expect(browserErrors).toEqual([]);
+});
+
+/** El enlace «Pipeline» del shell estando YA en el pipeline: lleva a
+ *  `/comercial/crm` sin query y sin remontar nada, así que es una navegación
+ *  como cualquier otra y manda la URL — el pedido pasa a «Todos» y se lee. No
+ *  dispara `popstate` ni cambia el payload del server, por eso se reconcilia
+ *  al asentarse la query. */
+test("el enlace «Pipeline» del shell, ya en el pipeline, deja de filtrar", async ({ page }) => {
+  const { browserErrors } = await fixture(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+  await filter.selectOption("manual");
+  await coherente(page, "manual", 48);
+
+  await enlaceDelShell(page, "Pipeline").click();
+  await expect(page).toHaveURL(/\/comercial\/crm$/);
+  // Antes de recargar: URL, selector y filas, los tres en «Todos».
+  await coherente(page, "", 60);
+
+  // Y lo que diga la URL es lo que trae una recarga.
+  await page.reload();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await coherente(page, "", 60);
+  expect(browserErrors).toEqual([]);
+});
+
+test("el enlace «Pipeline» del shell sin filtro puesto no relee de más", async ({ page }) => {
+  const { browserErrors } = await fixture(page);
+  await controlarLecturas(page);
+  await coherente(page, "", 60);
+  await page.waitForTimeout(1500); // que la revalidación del montaje termine
+  await page.evaluate(() => { (window as never as { __primeras: string[] }).__primeras.length = 0; });
+
+  await enlaceDelShell(page, "Pipeline").click();
+  await expect(page).toHaveURL(/\/comercial\/crm$/);
+  await page.waitForTimeout(1500);
+
+  // Nada que adoptar: la URL dice lo mismo que ya estaba pedido.
+  expect(await page.evaluate(() => (window as never as { __primeras: string[] }).__primeras)).toEqual([]);
+  await coherente(page, "", 60);
+  expect(browserErrors).toEqual([]);
+});
+
+/** El «Volver al pipeline» que EMPUJA (una ficha que no sabe que viene del
+ *  listado) sí remonta el listado, y entonces la caché lo siembra y el montaje
+ *  le devuelve su `?origin=` a la URL: el filtro se conserva. Es el otro lado
+ *  de la regla —manda la URL en una navegación, y la caché siembra un montaje
+ *  nuevo—, y por eso las dos pruebas van juntas. */
+test("«Volver al pipeline» por push conserva el filtro", async ({ page }) => {
+  const { leads, browserErrors } = await fixture(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+  await filter.selectOption("manual");
+  await coherente(page, "manual", 48);
+
+  await leadLink(page, leads[25].id).click();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
+  // Se le borra la procedencia, como si hubiera llegado desde otra pantalla:
+  // así el enlace empuja en vez de volver atrás.
+  await page.evaluate(() => history.replaceState({ ...history.state, mpScrollFrom: null }, ""));
+  await returnToList(page).click();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+
+  await coherente(page, "manual", 48);
+  await page.reload();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await coherente(page, "manual", 48);
+  expect(browserErrors).toEqual([]);
+});
+
+/** Al volver a un listado cuyas filas no sirven (son de otro origen) no hay
+ *  nada aplicado: si la lectura de la vuelta falla, eso es un error del
+ *  listado con su «Reintentar», no un «no hay leads en este filtro». */
+test("un fallo al volver no se confunde con «no hay leads»", async ({ page }) => {
+  const { leads, browserErrors } = await fixture(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+  const cards = page.locator('[data-testid="crm-lead-card"]').filter({ visible: true });
+  const lecturas = await controlarLecturas(page);
+
+  // Se elige Manual y, sin esperar sus filas, se entra a una tarjeta.
+  await lecturas.retener("manual");
+  await filter.selectOption("manual");
+  await expect(page).toHaveURL(/origin=manual/);
+  await leadLink(page, leads[25].id).click();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
+
+  // Al volver, la lectura de Manual falla.
+  await returnToList(page).click();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await lecturas.soltar("manual", true);
+
+  await expect(bloqueDeError(page)).toBeVisible();
+  await expect(page.getByText("No hay leads en este filtro")).toHaveCount(0);
+  await expect(filter).toHaveValue("manual");
+  await expect(page).toHaveURL(/origin=manual/);
+  await expect.poll(() => cards.count()).toBe(0);
+  // Un solo anuncio, y el indicador apagado: la petición ya terminó.
+  expect(await page.getByText("No se pudo cargar el listado").count()).toBe(1);
+  await expect(filter).not.toHaveAttribute("aria-busy", "true");
+
+  // Y el botón trae las 48.
+  await reintentar(page).click();
+  await coherente(page, "manual", 48);
+  expect(browserErrors).toEqual([]);
+});
+
+/** Dos fallos seguidos no pueden esconder filas válidas: volver a elegir el
+ *  origen que SÍ está en pantalla sale del error en el acto, aunque su
+ *  relectura también falle. */
+test("volver al origen aplicado tras dos fallos muestra sus filas", async ({ page }) => {
+  const { browserErrors } = await fixture(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+  const cards = page.locator('[data-testid="crm-lead-card"]').filter({ visible: true });
+  await filter.selectOption("manual");
+  await coherente(page, "manual", 48);
+  const lecturas = await controlarLecturas(page);
+
+  // Importado falla: el listado queda en error.
+  await lecturas.retener("import");
+  await filter.selectOption("import");
+  await page.waitForTimeout(250);
+  await lecturas.soltar("import", true);
+  await expect(bloqueDeError(page)).toBeVisible();
+
+  // Se vuelve a Manual y su relectura TAMBIÉN falla: aun así, las 48 que
+  // siguen en memoria son suyas y se ven.
+  await lecturas.retener("manual");
+  await filter.selectOption("manual");
+  await page.waitForTimeout(250);
+  await lecturas.soltar("manual", true);
+  await page.waitForTimeout(800);
+
+  await expect(filter).toHaveValue("manual");
+  await expect(page).toHaveURL(/origin=manual/);
+  await expect(bloqueDeError(page)).toHaveCount(0);
+  await expect.poll(() => cards.count()).toBe(48);
+  expect(browserErrors).toEqual([]);
+});
+
+/** En error no se enseñan contadores ni paginación del filtro anterior. */
+test("en error no quedan contadores ni «Cargar más» del filtro anterior", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  const { browserErrors } = await fixture(page, 560);
+  const cards = page.locator('[data-testid="crm-lead-card"]').filter({ visible: true });
+  const masBoton = page.getByRole("button", { name: /cargar más/i });
+  const chipNuevo = page.getByRole("button", { name: /^Nuevo\s+\d+$/ });
+  await expect.poll(() => cards.count(), { timeout: 60_000 }).toBe(510);
+  await expect(masBoton).toBeVisible();
+  await expect(chipNuevo).toHaveText(/560/);
+
+  const lecturas = await controlarLecturas(page);
+  await lecturas.retener("import");
+  await page.getByRole("combobox", { name: "Origen", exact: true }).selectOption("import");
+  await page.waitForTimeout(250);
+  await lecturas.soltar("import", true);
+
+  await expect(bloqueDeError(page)).toBeVisible();
+  await expect.poll(() => cards.count()).toBe(0);
+  await expect(masBoton).toHaveCount(0);
+  await expect(chipNuevo).toHaveText(/^Nuevo\s*0$/);
   expect(browserErrors).toEqual([]);
 });

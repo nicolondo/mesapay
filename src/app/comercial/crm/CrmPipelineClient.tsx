@@ -14,7 +14,7 @@ import { openWhatsApp } from "@/lib/crm/openWhatsApp";
 import { applyDrop, applyDropCounts } from "@/lib/crm/kanbanDnd";
 import { navigateToLead } from "@/lib/crm/leadNavigation";
 import { leadListChanged } from "@/lib/crm/leadListDiff";
-import { closedListRequests, createListRequests, createRefreshGate, sameListFilters, type ListRequest, type ListRequests } from "@/lib/crm/pipelineRequests";
+import { closedListRequests, createListRequests, createRefreshGate, estadoDelListado, sameListFilters, type ListRequest, type ListRequests } from "@/lib/crm/pipelineRequests";
 import { CrmNewLeadSheet } from "./CrmNewLeadSheet";
 import { InstallCrmApp } from "../InstallCrmApp";
 
@@ -493,7 +493,11 @@ export function CrmPipelineClient({
   const t = useTranslations("crm");
   const relTime = useRelTime();
 
-  const origin = parseLeadOrigin(useSearchParams().get("origin"));
+  const searchParams = useSearchParams();
+  const origin = parseLeadOrigin(searchParams.get("origin"));
+  /** La query tal como la ve el router. Sólo se usa como DISPARADOR de la
+   *  reconciliación de abajo; el valor que manda es el de la URL viva. */
+  const cadenaDeLaQuery = searchParams.toString();
 
   // Si volvemos de un lead, el cache del módulo ya tiene la lista final: se usa
   // como estado INICIAL para que el primer pintado tenga ya su altura
@@ -532,11 +536,16 @@ export function CrmPipelineClient({
   const [requested, setRequested] = useState<Filters>(restored
     ? { stage: restored.stage, q: restored.q, assignedTo: restored.assignedTo, origin: restored.origin }
     : { stage: "all", q: "", assignedTo: initialAssignedTo ?? "", origin });
-  const [applied, setApplied] = useState<Filters>(requested);
+  // «Aplicado» sólo existe si hay una respuesta VÁLIDA detrás: las filas del
+  // cache (que salieron de una) o las del server. Al montar esperando filas es
+  // `null`, y entonces no hay nada asentado que pintar — dar por aplicado lo
+  // pedido sin respuesta hacía que un fallo de esa primera lectura se leyera
+  // como «no hay leads en este filtro».
+  const [applied, setApplied] = useState<Filters | null>(awaitingRows ? null : requested);
   // Alias para el render: los controles enseñan lo pedido.
   const { stage: activeStage, q, assignedTo } = requested;
   /** Hay una elección cuyas filas todavía no llegaron. */
-  const settling = !sameListFilters(requested, applied);
+  const settling = !applied || !sameListFilters(requested, applied);
 
   const [leads, setLeads] = useState<LeadCard[]>(restored?.leads ?? (awaitingRows ? [] : initialLeads));
   const [counts, setCounts] = useState<StageCounts>(restored?.counts ?? (awaitingRows ? {} : initialStageCounts));
@@ -560,15 +569,12 @@ export function CrmPipelineClient({
     | null;
   const [dndSheet, setDndSheet] = useState<DndSheet>(null);
   const [dndToast, setDndToast] = useState<{ msg: string; ok: boolean } | null>(null);
-  /** La lectura de un origen DISTINTO del aplicado falló. El origen pedido no
-   *  se revierte —ni el selector ni la URL se mueven—, pero las filas del
-   *  origen anterior no pueden quedarse bajo otro filtro: se esconden y en su
-   *  lugar va este aviso con «Reintentar». El estado de las filas NO se borra,
-   *  así que la caché sigue guardando la última tupla aplicada con las suyas
-   *  (y al volver, su etiqueta no coincide con la URL y se descarta: #665). */
-  const [listError, setListError] = useState<Filters | null>(null);
-  const listErrorRef = useRef<Filters | null>(null);
-  useEffect(() => { listErrorRef.current = listError; }, [listError]);
+  /** La tupla cuya última lectura falló. No es una bandera de «estamos en
+   *  error»: lo que se pinta se DERIVA de ella junto con lo pedido, lo aplicado
+   *  y la lectura en vuelo (`estadoDelListado`). Así volver a elegir la tupla
+   *  que sí está en pantalla sale del error en el acto, y el fallo de una tupla
+   *  no esconde las filas de otra. */
+  const [falloDe, setFalloDe] = useState<Filters | null>(null);
 
   // ── Kanban full-load state (desktop only)
   const KANBAN_CAP = 500;
@@ -577,16 +583,18 @@ export function CrmPipelineClient({
    *  quedó cursor—. Encendiéndola a mano, un «Cargar más» (que empieza
    *  apagándola y termina sin volver a encenderla) dejaba al kanban sin avisar
    *  de los leads que faltaban. */
-  const kanbanHitCap = listError === null && hasMore && leads.length >= KANBAN_CAP;
+
   // true cuando el estado inicial salió de pipelineCache: los efectos de mount
   // y de restauración se saltan (el cache ya trae datos + filtros correctos).
   const cacheAppliedRef = useRef(restored !== null);
 
   // Últimos valores, para que los manejadores no trabajen con copias viejas.
   const requestedRef = useRef(requested);
-  const appliedRef = useRef(applied);
+  const appliedRef = useRef<Filters | null>(applied);
   useEffect(() => { requestedRef.current = requested; }, [requested]);
   useEffect(() => { appliedRef.current = applied; }, [applied]);
+  const falloDeRef = useRef<Filters | null>(falloDe);
+  useEffect(() => { falloDeRef.current = falloDe; }, [falloDe]);
   const readingRef = useRef(reading);
   useEffect(() => { readingRef.current = reading; }, [reading]);
   const leadsRef = useRef<LeadCard[]>(leads);
@@ -693,8 +701,8 @@ export function CrmPipelineClient({
       // (2) Tupla. Idempotente: confirmar lo que ya estaba confirmado no
       //     re-renderiza (y así no mueve nada mientras se restaura el scroll).
       if (page.stageCounts) setCounts(page.stageCounts);
-      setApplied(prev => (sameListFilters(prev, filters) ? prev : filters));
-      setListError(null);
+      setApplied(prev => (prev && sameListFilters(prev, filters) ? prev : filters));
+      setFalloDe(prev => (prev && sameListFilters(prev, filters) ? null : prev));
     });
     // Se guarda lo CONFIRMADO: un filtro que falló no debe volver a pedirse
     // en la siguiente carga.
@@ -712,6 +720,9 @@ export function CrmPipelineClient({
     // un callback olvidado). Ni se pide ni se escribe nada.
     if (!request.isCurrent()) return;
     setReading({ seq: request.seq, silent });
+    // Una lectura nueva de esa tupla deja sin efecto el fallo anterior de la
+    // misma: mientras vuela se está cargando, no en error.
+    setFalloDe(prev => (prev && sameListFilters(prev, next) ? null : prev));
     try {
       // «Cargar más» es una lectura de primer plano más: misma tupla, una
       // página añadida. Así un refresco de fondo no la sustituye y su fallo
@@ -738,7 +749,9 @@ export function CrmPipelineClient({
         // Aunque las filas sean las mismas, la tupla se confirma: es el caso
         // normal al volver al listado sin ediciones, y es ahí donde la URL
         // recupera su `?origin=…`.
-        const iguales = !leadListChanged(leadsRef.current, all) && sameListFilters(appliedRef.current, next);
+        const yaAplicado = appliedRef.current;
+        const iguales = !leadListChanged(leadsRef.current, all)
+          && !!yaAplicado && sameListFilters(yaAplicado, next);
         apply(request, { leads: all, nextCursor: cursor, stageCounts: first.stageCounts },
           iguales ? "sin-filas" : "reset");
         return;
@@ -762,16 +775,16 @@ export function CrmPipelineClient({
       if (!request.isCurrent()) return;
       const applied = appliedRef.current;
       const ahora = requestedRef.current;
-      if ((request.filters.origin ?? "") !== (applied.origin ?? "")) {
-        // El origen de la lectura fallida NO es el aplicado: salió de un gesto
-        // del comercial o de una URL adoptada, y las dos cosas viven en la
-        // URL. No se revierte nada —el selector y la URL se quedan en lo
-        // pedido—: se esconden las filas del origen anterior y se ofrece
-        // reintentar. Revertir el origen significaba reescribir la URL, y eso
-        // podía caer sobre la entrada del historial a la que el comercial
-        // acababa de volver.
-        setListError(request.filters);
-        if (!silent) showToast(t("loadError"), false);
+      // Se apunta QUÉ tupla falló; lo que se pinta lo decide la derivación.
+      setFalloDe(request.filters);
+      if (!applied || (request.filters.origin ?? "") !== (applied.origin ?? "")) {
+        // Sin nada aplicado (montaje esperando filas), o con un origen que no
+        // es el de las filas que hay: no se revierte nada —el selector y la
+        // URL se quedan en lo pedido— y el listado queda en error, con su
+        // aviso y «Reintentar». Revertir el origen significaba reescribir la
+        // URL, y eso podía caer sobre la entrada del historial a la que el
+        // comercial acababa de volver. El aviso lo da el propio estado de
+        // error, así que acá no se saca además el toast: un solo anuncio.
         return;
       }
       // Mismo origen (una búsqueda, una etapa, un comercial, un refresco): se
@@ -819,16 +832,26 @@ export function CrmPipelineClient({
     if (readingRef.current !== null && !readingRef.current.silent) return;
     // Si la lectura del origen pedido falló, el refoco la REINTENTA (es lo
     // único que hay que traer; las filas de antes están escondidas).
-    const reintento = listErrorRef.current !== null;
-    if (!reintento && !sameListFilters(requestedRef.current, appliedRef.current)) return;
+    const pedido = requestedRef.current;
+    const aplicado = appliedRef.current;
+    // Si lo pedido no está asentado —nunca llegó, o su lectura falló— el
+    // refoco REINTENTA esa tupla; si está asentado, la refresca.
+    const asentado = !!aplicado && sameListFilters(pedido, aplicado);
+    const fallo = falloDeRef.current;
+    const reintentable = !asentado && (!aplicado || (!!fallo && sameListFilters(pedido, fallo)));
+    if (!asentado && !reintentable) return;
     if (!refreshGate.take(Date.now())) return;
-    void loadList(reintento ? requestedRef.current : appliedRef.current, { silent: true });
+    void loadList(asentado ? aplicado! : pedido, { silent: true });
   }, [dndSheet, loadList, refreshGate]);
 
   // Escribe el cache en cada cambio — asignación barata a una variable de módulo.
   // Filas y tupla van siempre juntas: `rowFilters` es la tupla con la que se
   // pidieron esas filas, que es exactamente la aplicada.
   useEffect(() => {
+    // Sin tupla aplicada no hay nada que guardar: la caché sólo contiene
+    // combinaciones que una respuesta válida respaldó. Tampoco se borra la que
+    // haya —es de otra entrada y sus filas eran buenas para su etiqueta.
+    if (!applied) return;
     pipelineCache = { leads, counts, cursor, hasMore, ...applied, rowFilters: applied };
   }, [leads, counts, cursor, hasMore, applied]);
 
@@ -891,13 +914,28 @@ export function CrmPipelineClient({
     requestFilters({ origin: enLaUrl });
   }, [requestFilters]);
 
+  // `popstate` adopta en el acto: atrás, adelante y `history.go`.
   useEffect(() => {
-    adoptarElOrigenDeLaUrl();
     window.addEventListener("popstate", adoptarElOrigenDeLaUrl);
     return () => window.removeEventListener("popstate", adoptarElOrigenDeLaUrl);
-  // `appliedOrigin` es el origen con el que el server calculó el payload: si
-  // cambia sin remontar, hubo navegación.
-  }, [adoptarElOrigenDeLaUrl, appliedOrigin]);
+  }, [adoptarElOrigenDeLaUrl]);
+
+  // Y una RECONCILIACIÓN ASENTADA para las navegaciones que no disparan
+  // `popstate`: el enlace «Pipeline» del propio shell estando ya en el
+  // pipeline, que lleva a `/comercial/crm` sin query sin remontar nada ni
+  // cambiar el payload del server (el efecto anterior, que esperaba a que
+  // cambiara `appliedOrigin`, no se enteraba: la URL perdía el filtro y el
+  // listado seguía mostrando el anterior, hasta que una recarga lo delataba).
+  //
+  // El disparador es la query del router, pero la decisión se toma al
+  // ASENTARSE, leyendo la URL viva y comparándola con lo pedido en ESE
+  // momento: así las reescrituras transitorias del router durante los propios
+  // gestos (medidas en WebKit) se asientan en el valor del último gesto y no
+  // disparan ninguna lectura de más.
+  useEffect(() => {
+    const pendiente = setTimeout(adoptarElOrigenDeLaUrl, 150);
+    return () => clearTimeout(pendiente);
+  }, [cadenaDeLaQuery, adoptarElOrigenDeLaUrl]);
 
   // On window focus / visibilitychange (covers returning to tab/PWA)
   useEffect(() => {
@@ -960,8 +998,9 @@ export function CrmPipelineClient({
   // Load more
   function handleLoadMore() {
     if (!cursor) return;
-    if (settling) return; // hay una elección cargando: su lectura manda
-    void loadList(appliedRef.current, { desdeCursor: cursor });
+    const aplicado = appliedRef.current;
+    if (!aplicado || settling) return; // hay una elección cargando: su lectura manda
+    void loadList(aplicado, { desdeCursor: cursor });
   }
 
   // New lead created callback
@@ -1034,6 +1073,18 @@ export function CrmPipelineClient({
 
   // ── Render ─────────────────────────────────────────────────────────────
 
+  // Qué pinta el listado: se DERIVA de lo pedido, lo aplicado (que sólo existe
+  // con una respuesta válida detrás), la tupla que falló y la lectura en
+  // vuelo. Ver `estadoDelListado` y su tabla completa en
+  // src/lib/crm/pipelineRequests.test.ts.
+  const modo = estadoDelListado({
+    pedido: requested, aplicado: applied, falloDe, enVuelo: reading !== null,
+  });
+  // En error no se muestran ni contadores ni paginación del filtro anterior:
+  // son de otra tupla.
+  const countsVisibles = modo === "error" ? {} : counts;
+  const kanbanHitCap = modo !== "error" && hasMore && leads.length >= KANBAN_CAP;
+
   // Defensa en profundidad para la búsqueda y el render:
   // 1. DEDUPE por id — las cargas concurrentes (mount + clear + búsqueda)
   //    pueden dejar el mismo lead repetido en `leads`; con keys duplicadas
@@ -1049,7 +1100,7 @@ export function CrmPipelineClient({
   // Con el listado en error no se pinta ninguna fila: son del origen anterior
   // y el filtro que se ve es otro. El estado `leads` NO se toca, así la caché
   // sigue guardando la última tupla aplicada con las suyas.
-  const visibleLeads = (listError ? [] : leads).filter((l) => {
+  const visibleLeads = (modo === "error" ? [] : leads).filter((l) => {
     if (seenIds.has(l.id)) return false;
     seenIds.add(l.id);
     return true;
@@ -1116,7 +1167,11 @@ export function CrmPipelineClient({
           )}
         </div>
 
-        <OriginFilter value={requested.origin} loading={settling} onChange={handleOriginChange} />
+        {/* El indicador se deriva de que haya una lectura de primer plano en
+            vuelo, no de que falte confirmar: con una elección que falló,
+            `settling` se quedaba en true y el selector seguía anunciándose
+            ocupado con el aspa girando para siempre. */}
+        <OriginFilter value={requested.origin} loading={loading} onChange={handleOriginChange} />
 
         {/* Gerente: view selector */}
         {(role === "gerente_comercial" || role === "platform_admin") &&
@@ -1152,7 +1207,7 @@ export function CrmPipelineClient({
             <StageChip
               key={s}
               label={stageLabel[s] ?? s}
-              count={counts[s] ?? 0}
+              count={countsVisibles[s] ?? 0}
               active={activeStage === s}
               onClick={() => handleStageClick(s)}
             />
@@ -1163,7 +1218,7 @@ export function CrmPipelineClient({
       {/* Listado en error: el aviso y «Reintentar» viven en la misma región
           `status`, para que el lector de pantalla lea el problema y la salida
           juntos. Vale para la lista móvil y para el kanban. */}
-      {listError && (
+      {modo === "error" && (
         <div
           role="status"
           aria-live="polite"
@@ -1182,7 +1237,9 @@ export function CrmPipelineClient({
 
       {/* MOBILE: List view (<lg) */}
       <div className="lg:hidden flex-1 px-4 pb-4 space-y-3">
-        {visibleLeads.length === 0 && !loading && !listError ? (
+        {/* «No hay leads» SÓLO con una respuesta válida y vacía para la tupla
+            pedida: cargando o en error, no se afirma que no haya nada. */}
+        {visibleLeads.length === 0 && modo === "filas" ? (
           <p className="text-sm text-op-muted py-6 text-center">
             {t("emptyLeads")}
           </p>
@@ -1204,7 +1261,7 @@ export function CrmPipelineClient({
           </div>
         )}
 
-        {hasMore && !loading && (
+        {modo === "filas" && hasMore && !loading && (
           <button
             onClick={handleLoadMore}
             className="w-full py-3 text-sm text-op-muted hover:text-op-text border border-op-border rounded-xl min-h-[44px]"
@@ -1226,7 +1283,8 @@ export function CrmPipelineClient({
               leads={colLeads}
               relTime={relTime}
               t={t}
-              kanbanColumnHeader={t("kanbanColumnHeader", { count: counts[s] ?? 0 })}
+              kanbanColumnHeader={t("kanbanColumnHeader", { count: countsVisibles[s] ?? 0 })}
+              vacioConfirmado={modo === "filas"}
               isDragOver={dropTarget === s}
               onDragOverColumn={(e) => { e.preventDefault(); setDropTarget(s); }}
               onDragLeaveColumn={() => setDropTarget(null)}
@@ -1525,6 +1583,7 @@ function KanbanColumn({
   relTime,
   t,
   kanbanColumnHeader,
+  vacioConfirmado,
   isDragOver,
   onDragOverColumn,
   onDragLeaveColumn,
@@ -1539,6 +1598,9 @@ function KanbanColumn({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   t: (key: string, vars?: Record<string, any>) => string;
   kanbanColumnHeader: string;
+  /** ¿Hay una respuesta válida y vacía para el filtro? Sólo entonces se puede
+   *  decir «no hay leads»; cargando o en error, la columna se queda callada. */
+  vacioConfirmado: boolean;
   isDragOver: boolean;
   onDragOverColumn: (e: React.DragEvent) => void;
   onDragLeaveColumn: () => void;
@@ -1582,7 +1644,9 @@ function KanbanColumn({
 
       {/* Cards */}
       {leads.length === 0 ? (
-        <div className="flex-1 text-xs text-op-muted text-center py-4">{t("emptyLeads")}</div>
+        <div className="flex-1 text-xs text-op-muted text-center py-4">
+          {vacioConfirmado ? t("emptyLeads") : ""}
+        </div>
       ) : (
         leads.map((lead) => (
           <div

@@ -125,3 +125,44 @@ export function createRefreshGate(intervalMs: number) {
     },
   };
 }
+
+/** Qué tiene que pintar el listado. */
+export type EstadoDelListado =
+  /** Filas asentadas: hay una respuesta VÁLIDA para la tupla pedida. Con cero
+   *  filas, eso —y sólo eso— es «no hay leads en este filtro». */
+  | "filas"
+  /** Las filas de la tupla pedida están en camino. Mientras llegan se siguen
+   *  viendo las de antes, si había. */
+  | "cargando"
+  /** La última lectura de la tupla pedida falló y no hay filas que la
+   *  respalden: se esconden las de la tupla anterior y se ofrece reintentar. */
+  | "error";
+
+/**
+ * Lo que se pinta se DERIVA del estado asentado; no hay banderas que cada
+ * camino encienda y apague (una bandera de error sólo se apagaba con un éxito,
+ * y volver a elegir el origen que SÍ está en pantalla seguía mostrando el error
+ * de otro filtro con las filas buenas escondidas en memoria).
+ *
+ * - `aplicado` sólo existe si hay una respuesta válida detrás. Al montar
+ *   esperando filas es `null`: entonces no hay nada asentado que pintar, y el
+ *   fallo de esa primera lectura es un error del listado, no un «no hay leads».
+ * - Si lo pedido coincide con lo aplicado, se pintan sus filas aunque la última
+ *   lectura haya fallado (un refresco que no llegó avisa y nada más).
+ * - Si no coincide: manda la lectura en vuelo; si no hay y la última de esa
+ *   tupla falló, es error; si no, se está esperando.
+ */
+export function estadoDelListado<F extends ListFilters>(estado: {
+  pedido: F;
+  aplicado: F | null;
+  /** La tupla cuya última lectura falló, si la hay. */
+  falloDe: F | null;
+  /** ¿Hay una lectura vigente en vuelo? */
+  enVuelo: boolean;
+}): EstadoDelListado {
+  const { pedido, aplicado, falloDe, enVuelo } = estado;
+  if (aplicado && sameListFilters(pedido, aplicado)) return "filas";
+  if (enVuelo) return "cargando";
+  if (falloDe && sameListFilters(pedido, falloDe)) return "error";
+  return "cargando";
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closedListRequests, createListRequests, createRefreshGate, sameListFilters, type ListFilters } from "./pipelineRequests";
+import { closedListRequests, createListRequests, createRefreshGate, estadoDelListado, sameListFilters, type ListFilters } from "./pipelineRequests";
 
 const filters = (patch: Partial<ListFilters> = {}): ListFilters =>
   ({ stage: "all", q: "", assignedTo: "", ...patch });
@@ -148,5 +148,102 @@ describe("closedListRequests", () => {
     // Sólo volver a ABRIR (el remontaje) da un control vivo.
     abierto = createListRequests();
     expect(consultar().start(filters()).isCurrent()).toBe(true);
+  });
+});
+
+describe("estadoDelListado", () => {
+  const manual: ListFilters = { stage: "all", q: "", assignedTo: "", origin: "manual" };
+  const importado: ListFilters = { stage: "all", q: "", assignedTo: "", origin: "import" };
+  const todos: ListFilters = { stage: "all", q: "", assignedTo: "" };
+
+  it("pinta las filas cuando lo pedido es lo aplicado", () => {
+    expect(estadoDelListado({ pedido: manual, aplicado: manual, falloDe: null, enVuelo: false })).toBe("filas");
+  });
+
+  it("pinta las filas aunque la última lectura de esa misma tupla haya fallado", () => {
+    // Un refresco que no llegó avisa y nada más: las filas siguen siendo suyas.
+    expect(estadoDelListado({ pedido: manual, aplicado: manual, falloDe: manual, enVuelo: false })).toBe("filas");
+  });
+
+  it("pinta las filas mientras se refresca su propia tupla", () => {
+    expect(estadoDelListado({ pedido: manual, aplicado: manual, falloDe: null, enVuelo: true })).toBe("filas");
+  });
+
+  it("vuelve a las filas en cuanto se re-elige la tupla aplicada tras un error", () => {
+    // Importado falló; se vuelve a Manual, que es lo que hay en pantalla.
+    expect(estadoDelListado({ pedido: manual, aplicado: manual, falloDe: importado, enVuelo: false })).toBe("filas");
+    // Y también si su relectura está en vuelo o vuelve a fallar.
+    expect(estadoDelListado({ pedido: manual, aplicado: manual, falloDe: importado, enVuelo: true })).toBe("filas");
+    expect(estadoDelListado({ pedido: manual, aplicado: manual, falloDe: manual, enVuelo: true })).toBe("filas");
+  });
+
+  it("carga mientras llegan las filas de otra tupla", () => {
+    expect(estadoDelListado({ pedido: importado, aplicado: manual, falloDe: null, enVuelo: true })).toBe("cargando");
+    // El reintento manda sobre el fallo anterior de la misma tupla.
+    expect(estadoDelListado({ pedido: importado, aplicado: manual, falloDe: importado, enVuelo: true })).toBe("cargando");
+  });
+
+  it("es error cuando la tupla pedida falló y no hay filas que la respalden", () => {
+    expect(estadoDelListado({ pedido: importado, aplicado: manual, falloDe: importado, enVuelo: false })).toBe("error");
+    expect(estadoDelListado({ pedido: importado, aplicado: null, falloDe: importado, enVuelo: false })).toBe("error");
+    // También el caso del montaje esperando filas: sin aplicado, el fallo de
+    // la primera lectura es un error del listado, no un «no hay leads».
+    expect(estadoDelListado({ pedido: manual, aplicado: null, falloDe: manual, enVuelo: false })).toBe("error");
+  });
+
+  it("sin aplicado y sin fallo, está cargando (nunca «filas»)", () => {
+    expect(estadoDelListado({ pedido: manual, aplicado: null, falloDe: null, enVuelo: true })).toBe("cargando");
+    expect(estadoDelListado({ pedido: manual, aplicado: null, falloDe: null, enVuelo: false })).toBe("cargando");
+    // Un fallo de OTRA tupla no deja esta en error.
+    expect(estadoDelListado({ pedido: manual, aplicado: null, falloDe: importado, enVuelo: false })).toBe("cargando");
+  });
+
+  it("el fallo de otra tupla no esconde nada", () => {
+    expect(estadoDelListado({ pedido: importado, aplicado: manual, falloDe: todos, enVuelo: false })).toBe("cargando");
+  });
+
+  it("distingue tuplas que sólo difieren en la búsqueda o la etapa", () => {
+    const buscando = { ...manual, q: "pepe" };
+    expect(estadoDelListado({ pedido: buscando, aplicado: manual, falloDe: buscando, enVuelo: false })).toBe("error");
+    expect(estadoDelListado({ pedido: manual, aplicado: manual, falloDe: buscando, enVuelo: false })).toBe("filas");
+    const otraEtapa = { ...manual, stage: "ganado" };
+    expect(estadoDelListado({ pedido: otraEtapa, aplicado: manual, falloDe: otraEtapa, enVuelo: false })).toBe("error");
+  });
+
+  it("la tabla completa: pedido × aplicado × fallo × en vuelo", () => {
+    const tuplas = [manual, importado];
+    const filas: string[] = [];
+    for (const pedido of tuplas) {
+      for (const aplicado of [...tuplas, null]) {
+        for (const falloDe of [...tuplas, null]) {
+          for (const enVuelo of [false, true]) {
+            filas.push([
+              pedido.origin, aplicado?.origin ?? "-", falloDe?.origin ?? "-", enVuelo ? "vuelo" : "quieto",
+              estadoDelListado({ pedido, aplicado, falloDe, enVuelo }),
+            ].join(" "));
+          }
+        }
+      }
+    }
+    expect(filas).toEqual([
+      "manual manual manual quieto filas", "manual manual manual vuelo filas",
+      "manual manual import quieto filas", "manual manual import vuelo filas",
+      "manual manual - quieto filas", "manual manual - vuelo filas",
+      "manual import manual quieto error", "manual import manual vuelo cargando",
+      "manual import import quieto cargando", "manual import import vuelo cargando",
+      "manual import - quieto cargando", "manual import - vuelo cargando",
+      "manual - manual quieto error", "manual - manual vuelo cargando",
+      "manual - import quieto cargando", "manual - import vuelo cargando",
+      "manual - - quieto cargando", "manual - - vuelo cargando",
+      "import manual manual quieto cargando", "import manual manual vuelo cargando",
+      "import manual import quieto error", "import manual import vuelo cargando",
+      "import manual - quieto cargando", "import manual - vuelo cargando",
+      "import import manual quieto filas", "import import manual vuelo filas",
+      "import import import quieto filas", "import import import vuelo filas",
+      "import import - quieto filas", "import import - vuelo filas",
+      "import - manual quieto cargando", "import - manual vuelo cargando",
+      "import - import quieto error", "import - import vuelo cargando",
+      "import - - quieto cargando", "import - - vuelo cargando",
+    ]);
   });
 });

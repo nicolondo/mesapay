@@ -1697,3 +1697,109 @@ for (const camino of ["vuelve a Importado", "pasa a Apollo"] as const) {
     expect(browserErrors).toEqual([]);
   });
 }
+
+/** «Todos» vive en la URL como ausencia de query, igual que en main. Una
+ *  entrada YA VISITADA sin query significa Todos y nadie puede escribirle el
+ *  origen de la caché: la caché aún tiene el último origen con filas válidas
+ *  (Manual), y escribirlo al volver de una ficha se llevaba por delante la
+ *  elección del comercial. */
+test("elegir Todos y volver de una ficha conserva Todos", async ({ page }) => {
+  const { leads, browserErrors } = await fixture(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+  await filter.selectOption("manual");
+  await coherente(page, "manual", 48);
+
+  // Se elige Todos y su respuesta tarda: mientras llega se siguen viendo las
+  // 48 manuales, y se entra a una de ellas.
+  const lecturas = await controlarLecturas(page);
+  await lecturas.retener("todos");
+  await filter.selectOption("");
+  await expect(page).not.toHaveURL(/origin=/);
+  await leadLink(page, leads[25].id).click();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
+
+  await returnToList(page).click();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await lecturas.soltar("todos");
+
+  // Al volver: Todos, sin query y con los 60.
+  await coherente(page, "", 60);
+  await page.reload();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await coherente(page, "", 60);
+  expect(browserErrors).toEqual([]);
+});
+
+test("elegir Todos, que falle y volver atrás conserva Todos", async ({ page }) => {
+  const { browserErrors } = await fixture(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+  await filter.selectOption("manual");
+  await coherente(page, "manual", 48);
+
+  // La lectura de Todos falla: error con «Reintentar».
+  const lecturas = await controlarLecturas(page);
+  await lecturas.retener("todos");
+  await filter.selectOption("");
+  await page.waitForTimeout(250);
+  await lecturas.soltar("todos", true);
+  await expect(bloqueDeError(page)).toBeVisible();
+  await expect(page).not.toHaveURL(/origin=/);
+
+  // Recargar desde el error ya daba Todos, y tiene que seguir dándolo.
+  await page.reload();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await coherente(page, "", 60);
+
+  // Y el camino largo: Hoy, Atrás y recargar.
+  await filter.selectOption("manual");
+  await coherente(page, "manual", 48);
+  const lecturas2 = await controlarLecturas(page);
+  await lecturas2.retener("todos");
+  await filter.selectOption("");
+  await page.waitForTimeout(250);
+  await lecturas2.soltar("todos", true);
+  await expect(bloqueDeError(page)).toBeVisible();
+
+  await enlaceDelShell(page, "Hoy").click();
+  await expect(page).toHaveURL(/\/comercial\/hoy$/);
+  await page.goBack();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await coherente(page, "", 60);
+  await page.reload();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await coherente(page, "", 60);
+  expect(browserErrors).toEqual([]);
+});
+
+/** Y lo mismo saltando a una entrada sin query desde más adelante: la caché
+ *  tiene Manual (lo último elegido en otra entrada), pero esta entrada ya se
+ *  había visitado sin query, así que es Todos. Y la entrada con `?origin=`
+ *  explícito sigue mandando la suya. */
+test("atrás a una entrada sin query tras elegir Manual en otra conserva Todos", async ({ page }) => {
+  const { leads, browserErrors } = await fixture(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+  await coherente(page, "", 60);
+  const entradaTodos = page.url();
+
+  // Una ficha, y desde ella al pipeline por el shell: entrada NUEVA.
+  await leadLink(page, leads[25].id).click();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
+  await enlaceDelShell(page, "Pipeline").click();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await filter.selectOption("manual");
+  await coherente(page, "manual", 48);
+  const entradaManual = page.url();
+
+  // Otra ficha y tres atrás: se aterriza en la entrada de Todos, remontando.
+  await leadLink(page, leads[25].id).click();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
+  await page.evaluate(() => history.go(-3));
+  await expect(page).toHaveURL(entradaTodos);
+  await coherente(page, "", 60);
+
+  // Y adelante, la entrada con `?origin=manual` sigue siendo suya.
+  await page.evaluate(() => history.go(2));
+  await expect(page).toHaveURL(entradaManual);
+  await coherente(page, "manual", 48);
+  expect(browserErrors).toEqual([]);
+});

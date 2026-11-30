@@ -297,3 +297,56 @@ export function pintarModelo<F extends ListFilters>(estado: ModeloDeLista<F>): E
   });
 }
 
+
+// ── La decisión del montaje ───────────────────────────────────────────────
+
+export type DecisionAlMontar<O extends string> = {
+  /** El origen con el que arranca lo PEDIDO. */
+  origen: O | undefined;
+  /** ¿Hay que escribirlo en la URL? Es la regla (2), y sólo aplica a una
+   *  entrada recién creada. */
+  escribirEnLaUrl: boolean;
+  /** ¿Sirven las filas de la caché para sembrar el primer pintado? */
+  usarCache: boolean;
+};
+
+/**
+ * Qué origen trae el listado al montarse.
+ *
+ * La URL se escribe en dos sitios y nada más: el gesto del selector y esta
+ * regla (2). De ahí sale la clave: una URL SIN `origin` en una entrada **ya
+ * visitada** sólo puede significar «Todos» —si al montarla la primera vez
+ * había algo que restaurar, la regla (2) ya lo escribió, y cualquier gesto
+ * hacia un origen concreto lo escribe—. En una entrada recién creada por una
+ * navegación nueva (un enlace del shell, un «Volver al pipeline» que empuja),
+ * la ausencia de query es sólo eso: falta de información, y entonces la caché
+ * recupera el filtro que el comercial tenía y se le devuelve a la URL.
+ *
+ * Usar la misma ausencia de query para las dos cosas era lo que perdía «Todos»
+ * al volver de una ficha: la caché aún tenía el último origen con filas
+ * válidas (Manual) y el montaje lo escribía en la entrada a la que se acababa
+ * de volver.
+ */
+export function origenAlMontar<O extends string>(estado: {
+  /** El `origin` de la URL, si trae alguno. */
+  origenUrl: O | undefined;
+  /** ¿Esta entrada del historial ya se había montado antes? */
+  entradaYaVisitada: boolean;
+  /** La caché del módulo, si la hay y es coherente. */
+  cache: { origen: O | undefined } | null;
+}): DecisionAlMontar<O> {
+  const { origenUrl, entradaYaVisitada, cache } = estado;
+  if (origenUrl !== undefined) {
+    // Manda la URL. La caché sólo sirve si habla del mismo origen (#665).
+    return { origen: origenUrl, escribirEnLaUrl: false, usarCache: !!cache && cache.origen === origenUrl };
+  }
+  if (entradaYaVisitada) {
+    // Sin query y ya visitada: el comercial eligió «Todos» acá.
+    return { origen: undefined, escribirEnLaUrl: false, usarCache: !!cache && cache.origen === undefined };
+  }
+  if (cache && cache.origen !== undefined) {
+    // Entrada nueva: se recupera el filtro que tenía y se le devuelve a la URL.
+    return { origen: cache.origen, escribirEnLaUrl: true, usarCache: true };
+  }
+  return { origen: undefined, escribirEnLaUrl: false, usarCache: !!cache };
+}

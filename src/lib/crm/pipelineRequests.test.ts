@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closedListRequests, createListRequests, createRefreshGate, estadoDelListado, modeloInicial, ocultarFilas, pintarModelo, reducirLista, sameListFilters, type EventoDelModelo, type ListFilters, type ModeloDeLista } from "./pipelineRequests";
+import { closedListRequests, createListRequests, createRefreshGate, estadoDelListado, modeloInicial, origenAlMontar, ocultarFilas, pintarModelo, reducirLista, sameListFilters, type EventoDelModelo, type ListFilters, type ModeloDeLista } from "./pipelineRequests";
 
 const filters = (patch: Partial<ListFilters> = {}): ListFilters =>
   ({ stage: "all", q: "", assignedTo: "", ...patch });
@@ -222,13 +222,17 @@ describe("ocultarFilas y estadoDelListado", () => {
 
 describe("el modelo del listado, todas las secuencias", () => {
   const tupla = (origin?: string, q = ""): ListFilters => ({ stage: "all", q, assignedTo: "", origin });
-  const A = tupla("manual"), B = tupla("import"), C = tupla("apollo");
+  // Cuatro orígenes y «Todos» (sin origen), que es el que se perdía al volver.
+  const A = tupla("manual"), B = tupla("import"), C = tupla("apollo"), D = tupla("ai_web");
+  const T = tupla(undefined);
 
   /** El alfabeto de eventos, con nombre para poder contar la secuencia. */
   const alfabeto = (estado: ModeloDeLista<ListFilters>): { nombre: string; evento: EventoDelModelo<ListFilters> }[] => [
     { nombre: "pedir A", evento: { tipo: "pedir", pedido: A } },
     { nombre: "pedir B", evento: { tipo: "pedir", pedido: B } },
     { nombre: "pedir C", evento: { tipo: "pedir", pedido: C } },
+    { nombre: "pedir D", evento: { tipo: "pedir", pedido: D } },
+    { nombre: "pedir Todos", evento: { tipo: "pedir", pedido: T } },
     { nombre: "buscar", evento: { tipo: "pedir", pedido: { ...estado.pedido, q: "pepe" } } },
     { nombre: "leer", evento: { tipo: "leer" } },
     { nombre: "respuesta", evento: { tipo: "respuesta", seq: estado.vigente?.seq ?? -1 } },
@@ -239,8 +243,11 @@ describe("el modelo del listado, todas las secuencias", () => {
 
   /** El invariante, calculado del HISTORIAL de eventos, no del estado: ¿puede
    *  esta secuencia tener filas a la vista? */
-  function puedeTenerFilas(secuencia: { nombre: string; evento: EventoDelModelo<ListFilters> }[]): boolean {
-    let estado = modeloInicial<ListFilters>(A, A);
+  function puedeTenerFilas(
+    arranque: ModeloDeLista<ListFilters>,
+    secuencia: { nombre: string; evento: EventoDelModelo<ListFilters> }[],
+  ): boolean {
+    let estado = arranque;
     let fugaPendiente = false;
     for (const paso of secuencia) {
       const aplicadoAntes = estado.aplicado;
@@ -267,6 +274,15 @@ describe("el modelo del listado, todas las secuencias", () => {
     const PROFUNDIDAD = 6;
     let visitados = 0;
     const roto: string[] = [];
+    // Dos arranques: con filas de Manual aplicadas, y recién montado sin nada
+    // aplicado (que es donde un fallo no puede confundirse con «no hay leads»).
+    // El montaje sin nada aplicado arranca ya leyendo (es lo que hace el
+    // componente: pide las filas de la URL antes de pintar nada).
+    const montandoTodos: ModeloDeLista<ListFilters> = {
+      ...modeloInicial<ListFilters>(T, null), vigente: { seq: 1, filtros: T }, lanzadas: 1,
+    };
+    const arranques = [modeloInicial<ListFilters>(A, A), montandoTodos];
+    let arranque = arranques[0];
 
     const recorrer = (
       estado: ModeloDeLista<ListFilters>,
@@ -285,7 +301,7 @@ describe("el modelo del listado, todas las secuencias", () => {
         const problema =
           // El invariante que importa: si se ven filas, son del origen pedido
           // o no ha fallado nada de otro origen desde la última respuesta.
-          muestraFilas && !puedeTenerFilas(camino) ? "filas que no le corresponden"
+          muestraFilas && !puedeTenerFilas(arranque, camino) ? "filas que no le corresponden"
           // Y «filas» exige respuesta válida de la tupla pedida (de ahí sale
           // «no hay leads en este filtro»).
           : pintado === "filas" && !(siguiente.aplicado && sameListFilters(siguiente.pedido, siguiente.aplicado))
@@ -306,9 +322,98 @@ describe("el modelo del listado, todas las secuencias", () => {
       }
     };
 
-    recorrer(modeloInicial<ListFilters>(A, A), []);
+    for (const inicial of arranques) {
+      arranque = inicial;
+      recorrer(inicial, []);
+    }
     expect(roto).toEqual([]);
     // Que de verdad recorrió el espacio.
-    expect(visitados).toBeGreaterThan(200_000);
+    expect(visitados).toBeGreaterThan(1_000_000);
+  });
+});
+
+describe("origenAlMontar", () => {
+  const sin = { origen: undefined };
+  const conManual = { origen: "manual" as const };
+  const conImportado = { origen: "import" as const };
+
+  it("con `origin` en la URL manda la URL, visitada o no", () => {
+    for (const entradaYaVisitada of [false, true]) {
+      expect(origenAlMontar({ origenUrl: "import", entradaYaVisitada, cache: conManual }))
+        .toEqual({ origen: "import", escribirEnLaUrl: false, usarCache: false });
+      // La caché sólo siembra si habla del mismo origen (guarda de #665).
+      expect(origenAlMontar({ origenUrl: "import", entradaYaVisitada, cache: conImportado }))
+        .toEqual({ origen: "import", escribirEnLaUrl: false, usarCache: true });
+      expect(origenAlMontar({ origenUrl: "import", entradaYaVisitada, cache: null }))
+        .toEqual({ origen: "import", escribirEnLaUrl: false, usarCache: false });
+    }
+  });
+
+  it("sin query en una entrada YA VISITADA es «Todos», aunque la caché tenga otro", () => {
+    // Es el defecto de la ronda 13: volver de una ficha a la entrada donde el
+    // comercial eligió «Todos» no puede recuperar Manual de la caché.
+    expect(origenAlMontar({ origenUrl: undefined, entradaYaVisitada: true, cache: conManual }))
+      .toEqual({ origen: undefined, escribirEnLaUrl: false, usarCache: false });
+    // Y si la caché es la de «Todos», siembra con ella.
+    expect(origenAlMontar({ origenUrl: undefined, entradaYaVisitada: true, cache: sin }))
+      .toEqual({ origen: undefined, escribirEnLaUrl: false, usarCache: true });
+    expect(origenAlMontar({ origenUrl: undefined, entradaYaVisitada: true, cache: null }))
+      .toEqual({ origen: undefined, escribirEnLaUrl: false, usarCache: false });
+  });
+
+  it("sin query en una entrada RECIÉN CREADA recupera el filtro de la caché", () => {
+    expect(origenAlMontar({ origenUrl: undefined, entradaYaVisitada: false, cache: conManual }))
+      .toEqual({ origen: "manual", escribirEnLaUrl: true, usarCache: true });
+    // Con la caché en «Todos» no hay nada que escribir.
+    expect(origenAlMontar({ origenUrl: undefined, entradaYaVisitada: false, cache: sin }))
+      .toEqual({ origen: undefined, escribirEnLaUrl: false, usarCache: true });
+    // Y sin caché, tampoco.
+    expect(origenAlMontar({ origenUrl: undefined, entradaYaVisitada: false, cache: null }))
+      .toEqual({ origen: undefined, escribirEnLaUrl: false, usarCache: false });
+  });
+
+  it("la tabla completa: URL × visitada × caché", () => {
+    const urls = [undefined, "manual", "import"] as const;
+    const caches = [null, sin, conManual, conImportado];
+    const filas: string[] = [];
+    for (const origenUrl of urls) {
+      for (const entradaYaVisitada of [false, true]) {
+        for (const cache of caches) {
+          const d = origenAlMontar({ origenUrl, entradaYaVisitada, cache });
+          filas.push([
+            origenUrl ?? "-", entradaYaVisitada ? "visitada" : "nueva",
+            cache ? cache.origen ?? "todos" : "sin caché",
+            "→", d.origen ?? "todos", d.escribirEnLaUrl ? "escribe" : "no escribe",
+            d.usarCache ? "siembra" : "no siembra",
+          ].join(" "));
+        }
+      }
+    }
+    expect(filas).toEqual([
+      "- nueva sin caché → todos no escribe no siembra",
+      "- nueva todos → todos no escribe siembra",
+      "- nueva manual → manual escribe siembra",
+      "- nueva import → import escribe siembra",
+      "- visitada sin caché → todos no escribe no siembra",
+      "- visitada todos → todos no escribe siembra",
+      "- visitada manual → todos no escribe no siembra",
+      "- visitada import → todos no escribe no siembra",
+      "manual nueva sin caché → manual no escribe no siembra",
+      "manual nueva todos → manual no escribe no siembra",
+      "manual nueva manual → manual no escribe siembra",
+      "manual nueva import → manual no escribe no siembra",
+      "manual visitada sin caché → manual no escribe no siembra",
+      "manual visitada todos → manual no escribe no siembra",
+      "manual visitada manual → manual no escribe siembra",
+      "manual visitada import → manual no escribe no siembra",
+      "import nueva sin caché → import no escribe no siembra",
+      "import nueva todos → import no escribe no siembra",
+      "import nueva manual → import no escribe no siembra",
+      "import nueva import → import no escribe siembra",
+      "import visitada sin caché → import no escribe no siembra",
+      "import visitada todos → import no escribe no siembra",
+      "import visitada manual → import no escribe no siembra",
+      "import visitada import → import no escribe siembra",
+    ]);
   });
 });

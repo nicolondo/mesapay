@@ -14,7 +14,7 @@ import { openWhatsApp } from "@/lib/crm/openWhatsApp";
 import { applyDrop, applyDropCounts } from "@/lib/crm/kanbanDnd";
 import { navigateToLead } from "@/lib/crm/leadNavigation";
 import { leadListChanged } from "@/lib/crm/leadListDiff";
-import { closedListRequests, createListRequests, createRefreshGate, estadoDelListado, ocultarFilas, sameListFilters, type ListRequest, type ListRequests } from "@/lib/crm/pipelineRequests";
+import { closedListRequests, createListRequests, createRefreshGate, estadoDelListado, ocultarFilas, origenAlMontar, sameListFilters, type ListRequest, type ListRequests } from "@/lib/crm/pipelineRequests";
 import { CrmNewLeadSheet } from "./CrmNewLeadSheet";
 import { InstallCrmApp } from "../InstallCrmApp";
 
@@ -61,6 +61,30 @@ type Stage = (typeof STAGES)[number];
  *  aquí: durante `popstate` el pipeline puede estar montado con la URL ya
  *  cambiada. */
 const PIPELINE_PATH = "/comercial/crm";
+
+/**
+ * ¿La última navegación de historial —atrás, adelante, `history.go`— aterrizó
+ * en el pipeline y nadie la ha atendido todavía? De eso depende si la entrada
+ * que se monta es RECIÉN CREADA (un push: el enlace del shell, un «Volver al
+ * pipeline» que empuja) o YA VISITADA, que es lo que decide si la caché puede
+ * devolverle su origen a la URL.
+ *
+ * No se usa una marca en `history.state`: durante un `popstate`, el router
+ * reescribe la URL un instante a la de la pantalla anterior, y el estado que
+ * se lee en ese momento puede ser de otra entrada —medido en Chromium, y era
+ * justo lo que volvía a escribir Manual en la entrada de «Todos»—. El evento,
+ * en cambio, llega con la URL del destino ya puesta.
+ *
+ * Se escribe en el propio `popstate` (en captura, antes que el router) y la
+ * consume quien la atiende: el montaje del listado, o su manejador de
+ * `popstate` cuando el salto es entre dos entradas del pipeline y no remonta.
+ */
+let volvimosPorHistorial = false;
+if (typeof window !== "undefined") {
+  window.addEventListener("popstate", () => {
+    volvimosPorHistorial = new URL(window.location.href).pathname === PIPELINE_PATH;
+  }, true);
+}
 
 // ── Persistencia de filtros del pipeline (sessionStorage) ──────────────────
 // Al entrar a un lead y volver, la página se remonta y el estado en memoria
@@ -515,9 +539,21 @@ export function CrmPipelineClient({
   // En el server NO se lee: es una variable de módulo compartida entre
   // peticiones (y en una carga completa de la página siempre arranca vacía,
   // así que no hay desajuste de hidratación).
-  const restored = typeof window === "undefined" || !pipelineCache
-    || (origin && pipelineCache.origin !== origin)
+  // ¿Se llegó a esta entrada por el historial? Si sí, la entrada ya se había
+  // visitado: una URL sin query significa «Todos». Si se llegó por un push,
+  // la ausencia de query es falta de información y la caché recupera el filtro.
+  const entradaYaVisitada = volvimosPorHistorial;
+  // La caché sólo vale si sus filas se pidieron con los mismos filtros con los
+  // que se van a pintar: sin eso, tocar un lead mientras vuela el fetch del
+  // filtro nuevo dejaba guardadas las filas VIEJAS bajo el filtro NUEVO.
+  const cacheCoherente = typeof window === "undefined" || !pipelineCache
     || !sameFilters(pipelineCache.rowFilters, pipelineCache) ? null : pipelineCache;
+  const alMontar = origenAlMontar({
+    origenUrl: origin,
+    entradaYaVisitada,
+    cache: cacheCoherente ? { origen: cacheCoherente.origin } : null,
+  });
+  const restored = alMontar.usarCache ? cacheCoherente : null;
 
   // Las props tampoco son de fiar por sí solas: el selector de origen sólo
   // reescribe la query, así que una entrada del historial puede llevar
@@ -525,7 +561,7 @@ export function CrmPipelineClient({
   // router lo reproduce tal cual. Si el server dice que filtró por otro
   // origen, se arranca en blanco y cargando hasta que llegue el fetch: mejor
   // un instante vacío que una lista de otro origen con el filtro puesto.
-  const serverRowsMatch = (appliedOrigin ?? "") === (origin ?? "");
+  const serverRowsMatch = (appliedOrigin ?? "") === (alMontar.origen ?? "");
   const awaitingRows = !restored && !serverRowsMatch;
 
   // ── Filtros: uno PEDIDO y uno APLICADO ───────────────────────────────────
@@ -535,7 +571,7 @@ export function CrmPipelineClient({
   // llegan, la URL y la caché siguen hablando de lo que SÍ se está viendo.
   const [requested, setRequested] = useState<Filters>(restored
     ? { stage: restored.stage, q: restored.q, assignedTo: restored.assignedTo, origin: restored.origin }
-    : { stage: "all", q: "", assignedTo: initialAssignedTo ?? "", origin });
+    : { stage: "all", q: "", assignedTo: initialAssignedTo ?? "", origin: alMontar.origen });
   // «Aplicado» sólo existe si hay una respuesta VÁLIDA detrás: las filas del
   // cache (que salieron de una) o las del server. Al montar esperando filas es
   // `null`, y entonces no hay nada asentado que pintar — dar por aplicado lo
@@ -869,11 +905,14 @@ export function CrmPipelineClient({
   // Al montar: si el estado inicial no sirve (filas de otro origen) se piden
   // las de la URL; si viene del cache o del server, se revalida en silencio.
   useEffect(() => {
-    // (2) Si la caché restaurada traía un origen que la URL no tiene, se lo
-    // devuelve a la URL ahora, en el montaje y de forma síncrona: es el caso
-    // de volver al pipeline por la navegación del shell (sin query). Así la
-    // recarga sigue viendo el filtro y ninguna respuesta tiene que escribirlo.
-    if (!origin && restored?.origin) escribirOrigenEnLaUrl(restored.origin);
+    // (2) En una entrada RECIÉN CREADA sin query, la caché recupera el filtro
+    // que el comercial tenía y se le devuelve a la URL, de forma síncrona: es
+    // el caso de volver al pipeline por la navegación del shell. En una
+    // entrada ya visitada esto NO corre: ahí la ausencia de query significa
+    // «Todos» y escribir el origen de la caché se lo llevaba por delante.
+    if (alMontar.escribirEnLaUrl) escribirOrigenEnLaUrl(alMontar.origen);
+    // Señal consumida: la atendió este montaje.
+    volvimosPorHistorial = false;
     // En un timeout para no cambiar estado dentro del propio efecto.
     const pending = setTimeout(() => {
       void loadList(requestedRef.current, { silent: !awaitingRows });
@@ -925,10 +964,16 @@ export function CrmPipelineClient({
     requestFilters({ origin: enLaUrl });
   }, [requestFilters]);
 
-  // `popstate` adopta en el acto: atrás, adelante y `history.go`.
+  // `popstate` adopta en el acto: atrás, adelante y `history.go`. Y consume la
+  // señal: este salto ya lo atendió la pantalla montada, así que no puede
+  // confundir a un montaje posterior que venga de un push.
   useEffect(() => {
-    window.addEventListener("popstate", adoptarElOrigenDeLaUrl);
-    return () => window.removeEventListener("popstate", adoptarElOrigenDeLaUrl);
+    const atender = () => {
+      volvimosPorHistorial = false;
+      adoptarElOrigenDeLaUrl();
+    };
+    window.addEventListener("popstate", atender);
+    return () => window.removeEventListener("popstate", atender);
   }, [adoptarElOrigenDeLaUrl]);
 
   // Y una RECONCILIACIÓN ASENTADA para las navegaciones que no disparan

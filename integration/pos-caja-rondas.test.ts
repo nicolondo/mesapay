@@ -31,7 +31,8 @@ vi.mock("../src/lib/activeRestaurant", () => ({
 }));
 vi.mock("../src/lib/dinerSession", () => ({ getDiner: async () => null }));
 vi.mock("../src/lib/events", () => ({ publishOrderEvent: vi.fn() }));
-vi.mock("../src/lib/auditLog", () => ({ recordAuditEvent: vi.fn(async () => undefined) }));
+const audit = vi.hoisted(() => vi.fn(async (_e: { kind: string }) => undefined));
+vi.mock("../src/lib/auditLog", () => ({ recordAuditEvent: audit }));
 vi.mock("../src/lib/kds/autoFireTickets", () => ({
   notifyAutoFiredTickets: vi.fn(async () => undefined),
 }));
@@ -55,6 +56,7 @@ import { POST as moverCuenta } from "../src/app/api/operator/orders/[id]/move/ro
 import { listOpenOrders } from "../src/lib/shift";
 import { activateOpenRounds } from "../src/lib/prepaidRounds";
 import { servableRoundsWhere } from "../src/lib/pos/posServe";
+import { roundBodyHash } from "../src/lib/pos/posRoundToken";
 import { syncOrderSubtotalFromLiveItems } from "../src/lib/orderTotals";
 
 const url = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
@@ -893,17 +895,20 @@ describe("la marca del protocolo: sólo la lleva lo que vio el token", () => {
     roundToken: "token-de-la-marca", items: linea(), ...over,
   });
 
-  it("la creación, el replay y el conflicto la llevan", async () => {
+  // `final` = lo que ya no puede cambiar. `attempt` = un rechazo que
+  // depende de un estado mutable: lo vio el token, pero no promete que
+  // el intento anterior no vaya a confirmar después.
+  it("la creación, el replay y el conflicto son FINAL", async () => {
     const ticket = await abrir();
     const creada = await mandarRonda(cuerpo(ticket));
-    expect(await creada.json()).toMatchObject({ tokenChecked: true });
+    expect(await creada.json()).toMatchObject({ tokenChecked: "final" });
 
     const replay = await mandarRonda(cuerpo(ticket));
-    expect(await replay.json()).toMatchObject({ tokenChecked: true, replayed: true });
+    expect(await replay.json()).toMatchObject({ tokenChecked: "final", replayed: true });
 
     const conflicto = await mandarRonda(cuerpo(ticket, { items: [{ menuItemId: itemId, qty: 2 }] }));
     expect(conflicto.status).toBe(409);
-    expect(await conflicto.json()).toMatchObject({ tokenChecked: true });
+    expect(await conflicto.json()).toMatchObject({ tokenChecked: "final" });
   });
 
   it("un plato agotado también: se mira DESPUÉS del token", async () => {
@@ -911,7 +916,7 @@ describe("la marca del protocolo: sólo la lleva lo que vio el token", () => {
     await db.menuItem.update({ where: { id: itemId }, data: { available: false } });
     const res = await mandarRonda(cuerpo(ticket));
     expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ error: "invalid items", tokenChecked: true });
+    expect(await res.json()).toMatchObject({ error: "invalid items", tokenChecked: "attempt" });
   });
 
   it("la cuenta cerrada, con un token que nadie guardó, también", async () => {
@@ -919,7 +924,7 @@ describe("la marca del protocolo: sólo la lleva lo que vio el token", () => {
     await db.order.update({ where: { id: ticket.orderId }, data: { status: "paid" } });
     const res = await mandarRonda(cuerpo(ticket));
     expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ error: "order_closed", tokenChecked: true });
+    expect(await res.json()).toMatchObject({ error: "order_closed", tokenChecked: "attempt" });
   });
 
   it("la factura ya emitida: rechazo definitivo CON marca", async () => {
@@ -933,7 +938,7 @@ describe("la marca del protocolo: sólo la lleva lo que vio el token", () => {
     });
     const res = await mandarRonda(cuerpo(ticket));
     expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ error: "order_invoiced", tokenChecked: true });
+    expect(await res.json()).toMatchObject({ error: "order_invoiced", tokenChecked: "attempt" });
   });
 
   it("lo que sale ANTES del token NO la lleva", async () => {
@@ -1031,5 +1036,107 @@ describe("descartar es idempotente", () => {
     const res = await descartarTiquete(json({ orderId: ticket.orderId }, "DELETE"));
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: "ticket_not_empty" });
+  });
+});
+
+describe("el token se consulta ANTES que el estado, dentro del lock", () => {
+  beforeEach(fixture);
+
+  /**
+   * La intercalación de Codex, con barrera y sin `sleep`: mientras una
+   * llamada espera el lock de la cuenta, el intento anterior confirma su
+   * ronda Y la cuenta se cierra. Si el handler mirara primero el estado,
+   * respondería `order_closed` contradiciendo una ronda que SÍ quedó.
+   */
+  it("una ronda confirmada mientras se esperaba el lock gana al estado", async () => {
+    const ticket = await abrir();
+    const items = linea();
+    const token = "token-intercalado";
+    const hash = roundBodyHash(items);
+
+    let soltar: () => void = () => {};
+    const puerta = new Promise<void>((r) => { soltar = r; });
+    let bloqueado: () => void = () => {};
+    const yaBloqueado = new Promise<void>((r) => { bloqueado = r; });
+
+    // La barrera: una transacción que toma el lock de la cuenta, mete
+    // la ronda del intento anterior y la cierra, y recién ahí suelta.
+    const barrera = db.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${ticket.orderId} FOR UPDATE`;
+        bloqueado();
+        await puerta;
+        await tx.round.create({
+          data: {
+            orderId: ticket.orderId, seq: 1, status: "open",
+            clientToken: token, clientBodyHash: hash,
+          },
+        });
+        await tx.order.update({
+          where: { id: ticket.orderId }, data: { status: "paid" },
+        });
+      },
+      { timeout: 20_000 },
+    );
+
+    await yaBloqueado;
+    const llamada = mandarRonda({
+      tableId: ticket.tableId, orderId: ticket.orderId, roundToken: token, items,
+    });
+    // Se le da tiempo a llegar al lock y quedarse esperando.
+    await new Promise((r) => setTimeout(r, 200));
+    soltar();
+    await barrera;
+
+    const res = await llamada;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ replayed: true, tokenChecked: "final" });
+    // Y no se creó una segunda ronda.
+    expect(await rondas(ticket.orderId)).toBe(1);
+  }, 30_000);
+
+  it("si el token NO está, el estado sí manda: order_closed con attempt", async () => {
+    const ticket = await abrir();
+    await db.order.update({ where: { id: ticket.orderId }, data: { status: "paid" } });
+    const res = await mandarRonda({
+      tableId: ticket.tableId, orderId: ticket.orderId,
+      roundToken: "token-sin-ronda", items: linea(),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "order_closed", tokenChecked: "attempt" });
+  });
+});
+
+describe("lo que la caja enseña son las líneas VIVAS", () => {
+  beforeEach(fixture);
+
+  it("una ronda cancelada no cuenta en el importe ni en las unidades", async () => {
+    const ticket = await abrir();
+    await mandarRonda({ tableId: ticket.tableId, orderId: ticket.orderId, items: linea() });
+    const ronda = await db.round.findFirstOrThrow({ where: { orderId: ticket.orderId } });
+    await db.round.update({ where: { id: ronda.id }, data: { status: "cancelled" } });
+
+    const res = await (totalTiquete as unknown as (r: Request) => Promise<Response>)(
+      new Request(`http://x/api/operator/pos/tickets?orderId=${ticket.orderId}`),
+    );
+    const body = (await res.json()) as { outstandingCents: number; itemCount: number };
+    expect(body.outstandingCents).toBe(0);
+    expect(body.itemCount).toBe(0);
+  });
+});
+
+describe("repetir el descarte no duplica la auditoría", () => {
+  beforeEach(fixture);
+
+  it("sólo la transición a cancelada deja rastro", async () => {
+    const ticket = await abrir();
+    audit.mockClear();
+    expect((await descartarTiquete(json({ orderId: ticket.orderId }, "DELETE"))).status).toBe(200);
+    // La respuesta del primero se perdió y el cajero reintentó.
+    expect((await descartarTiquete(json({ orderId: ticket.orderId }, "DELETE"))).status).toBe(200);
+    const descartes = audit.mock.calls.filter(
+      (c) => c[0]?.kind === "order.pos_ticket.discard",
+    );
+    expect(descartes).toHaveLength(1);
   });
 });

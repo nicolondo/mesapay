@@ -22,7 +22,6 @@ import {
 import {
   addToCart,
   canQuickAdd,
-  cartSubtotalCents,
   cartToOrderItems,
   defaultSelections,
   lineAtMaxQty,
@@ -33,6 +32,7 @@ import {
   mergeServerTickets,
   newRoundToken,
   newTicket,
+  canRunStep,
   reduceTicket,
   ticketFromSaved,
   ticketFrozen,
@@ -80,6 +80,9 @@ const UNCERTAIN_KEY: Record<string, string> = {
   session: "uncertainSession",
   pos_off: "uncertainPosOff",
   offline: "uncertainOffline",
+  items: "uncertainItems",
+  closed: "uncertainClosed",
+  invoiced: "uncertainInvoiced",
   unknown: "sendUncertain",
 };
 const NAVIGATION_TIMEOUT_MS = 8_000;
@@ -313,12 +316,20 @@ export function PosScreen({
       patchTicket(key, (x) => reduceTicket(x, e));
     };
     const token = op.token;
-    const bad = (r: CallResult): Ticket => {
+    const bad = (r: CallResult, step: OpStep): Ticket => {
       const v = r.verdict;
       if (v.kind === "gone") send({ type: "gone", token, reason: t("errorTicketGone") });
       else if (v.kind === "rejected") {
         send({ type: "rejected", token, reason: t(rejectMessageKey(v.code)), code: v.code });
-      } else send({ type: "uncertain", token, reason: r.reason });
+      } else {
+        send({
+          type: "uncertain",
+          token,
+          step,
+          reason: r.reason,
+          scheduled: r.retryMs > 0,
+        });
+      }
       return live;
     };
 
@@ -330,7 +341,7 @@ export function PosScreen({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ customerName: op.name }),
       });
-      if (r.verdict.kind !== "ok") return bad(r);
+      if (r.verdict.kind !== "ok") return bad(r, "open");
       const body = (r.verdict as { kind: "ok"; body: Record<string, unknown> }).body;
       orderId = body.orderId as string;
       tableId = body.tableId as string;
@@ -346,7 +357,7 @@ export function PosScreen({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ orderId, customerName: op.name }),
       });
-      if (r.verdict.kind !== "ok") return bad(r);
+      if (r.verdict.kind !== "ok") return bad(r, "rename");
       send({ type: "stepDone", token, step: "rename" });
     }
 
@@ -373,7 +384,7 @@ export function PosScreen({
           requireTokenMark: op.roundEverUncertain,
         },
       );
-      if (r.verdict.kind !== "ok") return bad(r);
+      if (r.verdict.kind !== "ok") return bad(r, "round");
       send({ type: "stepDone", token, step: "round" });
     }
 
@@ -392,7 +403,7 @@ export function PosScreen({
         undefined,
         { orderId },
       );
-      if (r.verdict.kind !== "ok") return bad(r);
+      if (r.verdict.kind !== "ok") return bad(r, "total");
       send({
         type: "stepDone",
         token,
@@ -426,7 +437,15 @@ export function PosScreen({
     else if (v.kind === "gone") send({ type: "gone", token, reason: t("errorTicketGone") });
     else if (v.kind === "rejected") {
       send({ type: "rejected", token, reason: t(rejectMessageKey(v.code)), code: v.code });
-    } else send({ type: "uncertain", token, reason: r.reason });
+    } else {
+      send({
+        type: "uncertain",
+        token,
+        step: "discard",
+        reason: r.reason,
+        scheduled: r.retryMs > 0,
+      });
+    }
     return live;
   }
 
@@ -452,22 +471,32 @@ export function PosScreen({
     // Un reintento automático, con la MISMA copia y el MISMO token,
     // desde el paso que quedó sin confirmar.
     if (live.op?.state === "uncertain" && !live.op.autoRetried) {
-      if (lastRetryMs.current > 0) {
-        await new Promise((r) => setTimeout(r, lastRetryMs.current));
-        lastRetryMs.current = 0;
+      const espera = lastRetryMs.current;
+      lastRetryMs.current = 0;
+      if (espera > 0) await new Promise((r) => setTimeout(r, espera));
+      // Antes de ejecutar un paso diferido se comprueba que el lote
+      // SIGUE esperando con este token. Mientras espera, el botón no se
+      // ofrece (`retryScheduled`), así que no puede haber dos dueños:
+      // pulsarlo y que además saltara el automático abrió dos cuentas y
+      // registró el mismo café en las dos.
+      if (canRunStep(live, token)) {
+        live = reduceTicket(live, { type: "retry", token });
+        patchTicket(key, (x) => reduceTicket(x, { type: "retry", token }));
+        if (live.op) live = await runOp(key, live, live.op);
       }
-      live = reduceTicket(live, { type: "retry", token });
-      patchTicket(key, (x) => reduceTicket(x, { type: "retry", token }));
-      if (live.op) live = await runOp(key, live, live.op);
     }
     await settle(key, live);
   }
 
-  /** «Reintentar» del lote incierto, o de la navegación que no llegó. */
+  /**
+   * «Reintentar» del lote incierto, o de la navegación que no llegó.
+   * No se ofrece mientras haya un reintento automático programado, así
+   * que no puede competir con él.
+   */
   async function retryOp() {
     const key = active.key;
     const op = active.op;
-    if (!op || op.state === "running") return;
+    if (!op || op.state === "running" || op.retryScheduled) return;
     if (op.state === "navigating") return goCharge(key, active, op.token);
     let live = reduceTicket(active, { type: "retry", token: op.token });
     patchTicket(key, (x) => reduceTicket(x, { type: "retry", token: op.token }));
@@ -909,6 +938,8 @@ function TicketPanel({
   const tCommon = useTranslations("common");
   const empty = lineCount === 0;
   const waiting = ticket.op?.state === "uncertain";
+  /** Hay un reintento automático en camino: el botón no se ofrece. */
+  const scheduled = ticket.op?.retryScheduled === true;
   const confirming = ticket.op?.state === "confirming";
   const navFailed = ticket.op?.state === "navigating" && ticket.op.navFailed;
   const missingName = !ticket.customerName.trim();
@@ -1117,7 +1148,7 @@ function TicketPanel({
           {/* Salida de último recurso: recargar manda el servidor, y lo
               que no llegó a guardarse se pierde. Se ofrece, no se
               esconde: un lote que no se resuelve dejaba la caja parada. */}
-          {waiting && ticket.op?.autoRetried && !busy && (
+          {waiting && !scheduled && ticket.op?.autoRetried && !busy && (
             <button
               type="button"
               onClick={onReload}
@@ -1137,7 +1168,7 @@ function TicketPanel({
               {t("moveToNewTicket")}
             </button>
           )}
-          {(waiting || navFailed) && !busy && (
+          {(waiting || navFailed) && !scheduled && !busy && (
             <button
               type="button"
               onClick={onRetry}
@@ -1182,7 +1213,9 @@ function TicketPanel({
         {(waiting || confirming || navFailed || ticket.rejected) && (
           <p role="alert" className="mt-2 text-xs text-danger leading-tight">
             {waiting
-              ? t(UNCERTAIN_KEY[ticket.op?.uncertainReason ?? "unknown"])
+              ? scheduled
+                ? t("retryingSoon")
+                : t(UNCERTAIN_KEY[ticket.op?.uncertainReason ?? "unknown"])
               : navFailed
                 ? t("navFailed")
                 : confirming

@@ -3274,7 +3274,11 @@
     "reloadCaja": "Reload the till (anything unsaved is lost)",
     "uncertainSession": "Session lost. Sign in again and retry.",
     "uncertainPosOff": "The till went off. Retry when it is back.",
-    "uncertainOffline": "No connection. Retry: it will not duplicate."
+    "uncertainOffline": "No connection. Retry: it will not duplicate.",
+    "retryingSoon": "Retrying in a few seconds…",
+    "uncertainItems": "An item is gone. Retry or reload.",
+    "uncertainClosed": "The account closed. Retry or reload.",
+    "uncertainInvoiced": "The account has an invoice. Retry or reload."
   },
   "opPosCfg": {
     "noRestaurant": "No active restaurant.",

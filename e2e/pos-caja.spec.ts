@@ -477,6 +477,8 @@ test("con un lote sin resolver, la caja entera queda bloqueada", async ({ page }
   await abrirCajon(page);
   await btn(page, /Reintentar el envío/).click();
   await expect(btn(page, /Reintentar el envío/)).toBeHidden({ timeout: 20_000 });
+  // Tras resolverse la pantalla refresca: se espera a que quede quieta.
+  await quieto(page);
   await expect(btn(page, /Nuevo tiquete/)).toBeEnabled();
 
   const order = await db.order.findFirstOrThrow({
@@ -671,6 +673,7 @@ test("respuesta perdida + sesión caducada: el lote NO vuelve al carrito", async
   // Sesión restaurada: el cajero reintenta.
   await btn(page, /Reintentar el envío/).click();
   await expect(btn(page, /Reintentar el envío/)).toBeHidden({ timeout: 20_000 });
+  await quieto(page);
 
   const order = await db.order.findFirstOrThrow({
     where: { restaurantId: restaurant.id, table: { kind: "pos" } },
@@ -778,6 +781,7 @@ test("sesión caducada DE VERDAD en el reintento: el lote sigue incierto", async
   await relogin();
   await btn(page, /Reintentar el envío/).click();
   await expect(btn(page, /Reintentar el envío/)).toBeHidden({ timeout: 25_000 });
+  await quieto(page);
 
   const order = await db.order.findFirstOrThrow({
     where: { restaurantId: restaurant.id, table: { kind: "pos" } },
@@ -819,6 +823,7 @@ test("apagar la caja durante el envío tampoco resuelve el lote", async ({ page 
   await db.restaurant.update({ where: { id: restaurant.id }, data: { posEnabled: true } });
   await btn(page, /Reintentar el envío/).click();
   await expect(btn(page, /Reintentar el envío/)).toBeHidden({ timeout: 25_000 });
+  await quieto(page);
 
   const order = await db.order.findFirstOrThrow({
     where: { restaurantId: restaurant.id, table: { kind: "pos" } },
@@ -870,6 +875,108 @@ test("con factura emitida, el lote vuelve y se pasa a un tiquete nuevo", async (
   expect(cuentas).toHaveLength(2);
   expect(cuentas[0].items).toHaveLength(1);
   expect(cuentas[1].items).toHaveLength(1);
+});
+
+/**
+ * UN SOLO DUEÑO DEL REINTENTO. Con un `Retry-After` en curso, el botón
+ * no se ofrece: pulsarlo y que además saltara el automático abrió dos
+ * cuentas y registró el mismo café en las dos.
+ */
+test("con un reintento programado no se ofrece el botón, y abre UNA cuenta", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  let primera = true;
+  await page.route(/\/api\/operator\/pos\/tickets$/, async (route) => {
+    if (primera && route.request().method() === "POST") {
+      primera = false;
+      return route.fulfill({
+        status: 429,
+        contentType: "application/json",
+        headers: { "retry-after": "2" },
+        body: JSON.stringify({ error: "rate_limited" }),
+      });
+    }
+    await route.continue();
+  });
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await btn(page, /Guardar y seguir/).click();
+
+  // Mientras el automático espera, el botón NO está.
+  await expect(page.getByText(/Reintentando en unos segundos/).first()).toBeVisible({ timeout: 10_000 });
+  await expect(btn(page, /Reintentar el envío/)).toHaveCount(0);
+
+  // Y cuando entra, deja UNA sola cuenta con UNA ronda.
+  await expect.poll(
+    async () =>
+      db.order.count({ where: { restaurantId: restaurant.id, table: { kind: "pos" } } }),
+    { timeout: 25_000 },
+  ).toBe(1);
+  await page.waitForTimeout(1500);
+  const cuentas = await db.order.findMany({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { rounds: true, items: true },
+  });
+  expect(cuentas).toHaveLength(1);
+  expect(cuentas[0].rounds).toHaveLength(1);
+  expect(cuentas[0].items).toHaveLength(1);
+});
+
+/**
+ * UN RECHAZO MUTABLE EN UN REINTENTO NO RESUELVE. El plato se agotó
+ * mientras el primer envío seguía en el aire: el servidor no puede
+ * prometer que ese envío no vaya a confirmar, así que el lote espera.
+ */
+test("un plato agotado en el reintento deja el lote esperando, no en el carrito", async ({ page }) => {
+  const { restaurant, simple } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  let intento = 0;
+  await page.route(/\/api\/tenant\/[^/]+\/orders$/, async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    intento += 1;
+    if (intento === 1) {
+      // El envío se corta SIN llegar al servidor: el cajero no puede
+      // saberlo, y el plato se agota justo después.
+      await route.abort("connectionreset");
+      await db.menuItem.update({ where: { id: simple.id }, data: { available: false } });
+      return;
+    }
+    await route.continue();
+  });
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await btn(page, /Guardar y seguir/).click();
+
+  // El reintento recibe «agotado», que es un rechazo MUTABLE: dice el
+  // motivo, pero NO resuelve el lote — el primer envío pudo confirmar.
+  await expect(page.getByText(/Un producto ya no está/).first()).toBeVisible({ timeout: 25_000 });
+  await expect(btn(page, /Reintentar el envío/)).toBeVisible();
+  await expect(btn(page, /Recargar la caja/)).toBeVisible();
+  await expect(btn(page, /^Cobrar \$ ?2.800/)).toBeVisible();
+  // El lote NO volvió al carrito: sigue congelado.
+  await expect(btn(page, /Nuevo tiquete/)).toBeDisabled();
+
+  // Repuesto el plato, el reintento confirma UNA ronda.
+  await db.menuItem.update({ where: { id: simple.id }, data: { available: true } });
+  await btn(page, /Reintentar el envío/).click();
+  await expect.poll(
+    () => db.round.count({ where: { order: { restaurantId: restaurant.id } } }),
+    { timeout: 25_000 },
+  ).toBe(1);
+  await quieto(page);
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { rounds: true, items: true },
+  });
+  expect(order.rounds).toHaveLength(1);
+  expect(order.items).toHaveLength(1);
 });
 
 /**

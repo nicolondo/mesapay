@@ -1,3 +1,5 @@
+import { SAFE_ORDER_TOTAL_CENTS } from "@/lib/freeLineLimit";
+
 /**
  * CÓMO SE LEE UNA RESPUESTA DEL SERVIDOR EN LA CAJA.
  *
@@ -67,11 +69,22 @@ export const UNCERTAIN_CODES = [
   "payment_in_flight",
 ] as const;
 
+/**
+ * QUÉ GARANTIZA UNA RESPUESTA MARCADA.
+ *
+ *   - `final`: lo que ya no puede cambiar — la ronda creada, el replay
+ *     y el conflicto de huella.
+ *   - `attempt`: un rechazo que depende de un estado MUTABLE (el plato
+ *     se agotó, la cuenta se cerró o se facturó). Lo vio el token, pero
+ *     no promete que el intento anterior no vaya a confirmar después.
+ */
+export type TokenMark = "final" | "attempt";
+
 export type ResponseVerdict =
   | { kind: "ok"; body: Record<string, unknown> }
-  | { kind: "rejected"; code: string }
-  | { kind: "gone"; code: string }
-  | { kind: "uncertain" };
+  | { kind: "rejected"; code: string; mark: TokenMark | null }
+  | { kind: "gone"; code: string; mark: TokenMark | null }
+  | { kind: "uncertain"; mark?: TokenMark | null };
 
 /** Lo mínimo de una respuesta que hace falta para clasificarla. */
 export type ReadResponse = {
@@ -93,8 +106,11 @@ export function hasStepIdentity(
   expect?: { orderId?: string | null },
 ): boolean {
   const str = (v: unknown) => typeof v === "string" && v.length > 0;
+  // El tope es el del dominio (`SAFE_ORDER_TOTAL_CENTS`), no uno
+  // inventado: con uno más bajo, una cuenta grande pero legítima dejaba
+  // la caja en «Reintentar» para siempre.
   const money = (v: unknown) =>
-    typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 1_000_000_000;
+    typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= SAFE_ORDER_TOTAL_CENTS;
   const sameOrder = (v: unknown) =>
     str(v) && (!expect?.orderId || v === expect.orderId);
   switch (step) {
@@ -115,15 +131,20 @@ export function hasStepIdentity(
   }
 }
 
+export { SAFE_ORDER_TOTAL_CENTS };
+
 export type ClassifyOptions = {
   /** La cuenta sobre la que se pidió el paso, para no aceptar otra. */
   orderId?: string | null;
   /**
    * EL PROTOCOLO. Cuando este paso ya estuvo incierto con este token,
-   * sólo resuelve una respuesta emitida DESPUÉS de consultarlo
-   * (`tokenChecked`). Un 401, un `pos_disabled` o un 404 de comercio
-   * salen ANTES y no dicen nada del intento anterior: tomarlos por
-   * rechazo devolvía al carrito un café que ya estaba guardado.
+   * sólo resuelve una respuesta que el servidor pueda GARANTIZAR:
+   * `tokenChecked: "final"`. Lo que sale antes del token (un 401, la
+   * caja apagada, un 404 de comercio) no dice nada del intento
+   * anterior; y un rechazo `attempt` tampoco, porque depende de un
+   * estado que pudo cambiar mientras el primer intento seguía
+   * corriendo. Tomarlos por definitivos devolvía al carrito un café que
+   * ya estaba guardado.
    */
   requireTokenMark?: boolean;
 };
@@ -135,24 +156,27 @@ export function classifyResponse(
   opts: ClassifyOptions = {},
 ): ResponseVerdict {
   const json = (res.contentType ?? "").toLowerCase().includes("application/json");
-  // Sin la marca, una respuesta no puede resolver un lote que ya estuvo
-  // incierto — da igual qué diga.
-  if (opts.requireTokenMark && (!json || !res.body || res.body.tokenChecked !== true)) {
-    return { kind: "uncertain" };
-  }
+  const mark =
+    json && res.body && (res.body.tokenChecked === "final" || res.body.tokenChecked === "attempt")
+      ? (res.body.tokenChecked as TokenMark)
+      : null;
+  // En un reintento sólo resuelve lo que el servidor puede garantizar.
+  if (opts.requireTokenMark && mark !== "final") return { kind: "uncertain", mark };
   if (res.status >= 200 && res.status < 300) {
     if (!json || !res.body || !hasStepIdentity(step, res.body, opts)) {
-      return { kind: "uncertain" };
+      return { kind: "uncertain", mark };
     }
     return { kind: "ok", body: res.body };
   }
   if (res.status >= 400 && res.status < 500 && json && res.body) {
     const code = typeof res.body.error === "string" ? res.body.error : null;
-    if (code && (GONE_CODES as readonly string[]).includes(code)) return { kind: "gone", code };
-    if (code && (REJECT_CODES as readonly string[]).includes(code)) return { kind: "rejected", code };
+    if (code && (GONE_CODES as readonly string[]).includes(code)) return { kind: "gone", code, mark };
+    if (code && (REJECT_CODES as readonly string[]).includes(code)) {
+      return { kind: "rejected", code, mark };
+    }
   }
   // 5xx, red, 4xx sin código conocido, 401/403 de sesión, HTML…
-  return { kind: "uncertain" };
+  return { kind: "uncertain", mark };
 }
 
 /** El mensaje que le toca a cada rechazo. Claves de `opPos`. */
@@ -168,12 +192,25 @@ export function rejectMessageKey(code: string): string {
 }
 
 /** Por qué quedó incierto, para decírselo al cajero. */
-export type UncertainReason = "session" | "pos_off" | "offline" | "unknown";
+export type UncertainReason =
+  | "session"
+  | "pos_off"
+  | "offline"
+  | "items"
+  | "closed"
+  | "invoiced"
+  | "unknown";
 
 export function uncertainReason(res: ReadResponse | null): UncertainReason {
   if (!res) return "offline";
+  const code = typeof res.body?.error === "string" ? res.body.error : null;
+  // Los rechazos MUTABLES que llegan en un reintento: el cajero tiene
+  // que saber qué pasó aunque el lote siga sin resolverse.
+  if (code === "invalid items") return "items";
+  if (code === "order_closed" || code === "ticket_closed") return "closed";
+  if (code === "order_invoiced") return "invoiced";
+  if (code === "pos_disabled") return "pos_off";
   if (res.status === 401 || res.status === 403) return "session";
-  if (res.body && res.body.error === "pos_disabled") return "pos_off";
   if (res.status >= 500 || res.status === 0) return "offline";
   return "unknown";
 }

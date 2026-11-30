@@ -3274,7 +3274,11 @@
     "reloadCaja": "Recargar la caja (se pierde lo que no se guardó)",
     "uncertainSession": "Perdimos la sesión. Vuelve a entrar y reintenta.",
     "uncertainPosOff": "La caja se apagó. Reintenta cuando vuelva.",
-    "uncertainOffline": "Sin conexión. Reintenta: no se duplica."
+    "uncertainOffline": "Sin conexión. Reintenta: no se duplica.",
+    "retryingSoon": "Reintentando en unos segundos…",
+    "uncertainItems": "Un producto ya no está. Reintenta o recarga.",
+    "uncertainClosed": "La cuenta se cerró. Reintenta o recarga.",
+    "uncertainInvoiced": "La cuenta ya tiene factura. Reintenta o recarga."
   },
   "opPosCfg": {
     "noRestaurant": "No hay restaurante activo.",

@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { addToCart, type PosMenuItem } from "./posCart";
 import {
+  canRunStep,
   mergeServerTickets,
   newRoundToken,
   newTicket,
@@ -34,6 +35,8 @@ const saved = (over: Partial<SavedTicket> = {}): SavedTicket => ({
   taxOnTopCents: 0,
   discountPct: null,
   paidFoodCents: 0,
+  frozenTotals: false,
+  outstandingCents: 280_000,
   roundTokens: [],
   lines: [{
     id: "i1", name: "Tinto campesino", qty: 1, unitCents: 280_000,
@@ -138,7 +141,7 @@ describe("desenlace 4xx definitivo: el lote vuelve entero", () => {
 
 describe("desenlace incierto: el lote espera", () => {
   it("se queda congelado, con el mismo token y la misma copia", () => {
-    const t = reduceTicket(enVuelo(), { type: "uncertain", token: "tok", reason: "offline" });
+    const t = reduceTicket(enVuelo(), { type: "uncertain", token: "tok", step: "round", reason: "offline" });
     expect(t.op).toMatchObject({ state: "uncertain", token: "tok" });
     expect(t.op!.lines.map((l) => l.qty)).toEqual([1]);
     expect(t.cart).toEqual([]);
@@ -146,14 +149,14 @@ describe("desenlace incierto: el lote espera", () => {
   });
 
   it("«Reintentar» no cambia la copia ni el token, y marca el intento", () => {
-    const esperando = reduceTicket(enVuelo(), { type: "uncertain", token: "tok", reason: "offline" });
+    const esperando = reduceTicket(enVuelo(), { type: "uncertain", token: "tok", step: "round", reason: "offline" });
     const t = reduceTicket(esperando, { type: "retry", token: "tok" });
     expect(t.op).toMatchObject({ state: "running", token: "tok", autoRetried: true });
     expect(t.op!.lines).toEqual(esperando.op!.lines);
   });
 
   it("y si el reintento confirma, se guarda UNA vez", () => {
-    const esperando = reduceTicket(enVuelo(), { type: "uncertain", token: "tok", reason: "offline" });
+    const esperando = reduceTicket(enVuelo(), { type: "uncertain", token: "tok", step: "round", reason: "offline" });
     const reintentado = reduceTicket(esperando, { type: "retry", token: "tok" });
     const t = reduceTicket(
       reduceTicket(reintentado, { type: "stepDone", token: "tok", step: "round" }),
@@ -185,7 +188,7 @@ describe("la cuenta ya no está", () => {
 describe("el refresco dice qué tokens ya están guardados", () => {
   /** El importe duplicado que encontró la revisión. */
   it("un lote incierto que YA estaba confirmado deja de esperar", () => {
-    const esperando = reduceTicket(enVuelo(), { type: "uncertain", token: "tok", reason: "offline" });
+    const esperando = reduceTicket(enVuelo(), { type: "uncertain", token: "tok", step: "round", reason: "offline" });
     const t = reduceTicket(esperando, { type: "serverConfirmed", tokens: ["tok"] });
     expect(t.op).toBeNull();
     // No se suma dos veces: lo guardado llega por el merge del servidor.
@@ -194,7 +197,7 @@ describe("el refresco dice qué tokens ya están guardados", () => {
   });
 
   it("si no está en la lista, sigue esperando", () => {
-    const esperando = reduceTicket(enVuelo(), { type: "uncertain", token: "tok", reason: "offline" });
+    const esperando = reduceTicket(enVuelo(), { type: "uncertain", token: "tok", step: "round", reason: "offline" });
     expect(reduceTicket(esperando, { type: "serverConfirmed", tokens: ["otro"] })).toBe(esperando);
   });
 
@@ -206,7 +209,8 @@ describe("el refresco dice qué tokens ya están guardados", () => {
         lines: addToCart([], tinto), name: null, then: "next" as const,
         done: null, shownTotalCents: 0, serverTotalCents: null,
         autoRetried: true, navFailed: false,
-        roundEverUncertain: true, uncertainReason: "offline" as const,
+        roundEverUncertain: true, uncertainStep: "round" as const,
+        uncertainReason: "offline" as const, retryScheduled: false,
       },
     };
     const [x] = mergeServerTickets([local], [saved({ roundTokens: ["tok"] })]);
@@ -222,7 +226,8 @@ describe("el refresco dice qué tokens ya están guardados", () => {
         lines: addToCart([], pan), name: null, then: "next" as const,
         done: null, shownTotalCents: 0, serverTotalCents: null,
         autoRetried: true, navFailed: false,
-        roundEverUncertain: true, uncertainReason: "offline" as const,
+        roundEverUncertain: true, uncertainStep: "round" as const,
+        uncertainReason: "offline" as const, retryScheduled: false,
       },
     };
     const [x] = mergeServerTickets([local], [saved()]);
@@ -296,7 +301,7 @@ describe("la identidad se guarda en cuanto el tiquete existe", () => {
       type: "stepDone", token: "tok", step: "open",
       orderId: "o1", tableId: "t1", shortCode: null,
     });
-    expect(reduceTicket(abierto, { type: "uncertain", token: "tok", reason: "offline" }).orderId).toBe("o1");
+    expect(reduceTicket(abierto, { type: "uncertain", token: "tok", step: "round", reason: "offline" }).orderId).toBe("o1");
   });
 
   it("el nombre confirmado deja de estar sucio", () => {
@@ -377,7 +382,7 @@ describe("el reintento arranca en el último paso confirmado", () => {
       type: "stepDone", token: "tok", step: "open",
       orderId: "o1", tableId: "t1", shortCode: "AAA111",
     });
-    const esperando = reduceTicket(abierto, { type: "uncertain", token: "tok", reason: "offline" });
+    const esperando = reduceTicket(abierto, { type: "uncertain", token: "tok", step: "round", reason: "offline" });
     const t = reduceTicket(esperando, { type: "retry", token: "tok" });
     expect(t.op!.done).toBe("open");
     expect(t.orderId).toBe("o1");
@@ -389,7 +394,7 @@ describe("el reintento arranca en el último paso confirmado", () => {
       { ...enVuelo(), nameDirty: true },
       { type: "stepDone", token: "tok", step: "open", orderId: "o1", tableId: "t1", shortCode: null },
     );
-    const esperando = reduceTicket(abierto, { type: "uncertain", token: "tok", reason: "offline" });
+    const esperando = reduceTicket(abierto, { type: "uncertain", token: "tok", step: "round", reason: "offline" });
     expect(esperando.op!.done).toBe("open");
   });
 
@@ -420,13 +425,13 @@ describe("descartar es una operación más", () => {
   });
 
   it("si se pierde la respuesta, se queda esperando como cualquier otra", () => {
-    const t = reduceTicket(descartando, { type: "uncertain", token: "del", reason: "offline" });
+    const t = reduceTicket(descartando, { type: "uncertain", token: "del", step: "round", reason: "offline" });
     expect(t.op).toMatchObject({ kind: "discard", state: "uncertain" });
   });
 });
 
 describe("de «incierto» no se sale sin el servidor", () => {
-  const esperando = reduceTicket(enVuelo(), { type: "uncertain", token: "tok", reason: "offline" });
+  const esperando = reduceTicket(enVuelo(), { type: "uncertain", token: "tok", step: "round", reason: "offline" });
 
   it.each([
     ["begin", { type: "begin", token: "otro", name: null, then: "next", shownTotalCents: 0 }],
@@ -434,7 +439,7 @@ describe("de «incierto» no se sale sin el servidor", () => {
     ["confirmTotal", { type: "confirmTotal", token: "tok" }],
     ["cancelTotal", { type: "cancelTotal", token: "tok" }],
     ["navigationFailed", { type: "navigationFailed", token: "tok" }],
-    ["uncertain otra vez", { type: "uncertain", token: "tok", reason: "offline" }],
+    ["uncertain otra vez", { type: "uncertain", token: "tok", step: "round", reason: "offline" }],
     ["serverConfirmed de otro token", { type: "serverConfirmed", tokens: ["otro"] }],
   ] as const)("%s no lo saca", (_etiqueta, evento) => {
     const t = reduceTicket(esperando, evento as TicketEvent);
@@ -449,21 +454,33 @@ describe("de «incierto» no se sale sin el servidor", () => {
 });
 
 describe("la memoria del lote: una vez incierto, sólo el servidor resuelve", () => {
-  it("un incierto antes de la ronda marca el lote", () => {
-    const t = reduceTicket(enVuelo(), { type: "uncertain", token: "tok", reason: "session" });
+  it("un incierto EN LA RONDA marca el lote", () => {
+    const t = reduceTicket(enVuelo(), {
+      type: "uncertain", token: "tok", step: "round", reason: "session",
+    });
     expect(t.op).toMatchObject({ roundEverUncertain: true, uncertainReason: "session" });
+  });
+
+  // Si lo que se perdió fue la apertura o el renombrado, ninguna ronda
+  // pudo quedar a medias: no hace falta exigirle garantías al servidor.
+  it.each(["open", "rename"] as const)("un incierto en %s NO lo marca", (step) => {
+    const t = reduceTicket(enVuelo(), {
+      type: "uncertain", token: "tok", step, reason: "offline",
+    });
+    expect(t.op?.roundEverUncertain).toBe(false);
+    expect(t.op?.uncertainStep).toBe(step);
   });
 
   it("un incierto DESPUÉS de la ronda confirmada no la marca", () => {
     const t = reduceTicket(conRonda("charge"), {
-      type: "uncertain", token: "tok", reason: "offline",
+      type: "uncertain", token: "tok", step: "total", reason: "offline",
     });
     expect(t.op?.roundEverUncertain).toBe(false);
   });
 
   it("la marca sobrevive al reintento", () => {
     const esperando = reduceTicket(enVuelo(), {
-      type: "uncertain", token: "tok", reason: "offline",
+      type: "uncertain", token: "tok", step: "round", reason: "offline",
     });
     expect(reduceTicket(esperando, { type: "retry", token: "tok" }).op?.roundEverUncertain)
       .toBe(true);
@@ -482,7 +499,7 @@ describe("una cuenta con factura emitida no atrapa el lote", () => {
 
   it("y se puede llevar a una ficha nueva", () => {
     const t = reduceTicket(
-      reduceTicket(enVuelo(), { type: "uncertain", token: "tok", reason: "unknown" }),
+      reduceTicket(enVuelo(), { type: "uncertain", token: "tok", step: "round", reason: "unknown" }),
       { type: "retry", token: "tok" },
     );
     const movido = reduceTicket(t, { type: "moveToNewTicket", token: "tok" });
@@ -530,5 +547,72 @@ describe("el total proyecta con las reglas de la cuenta", () => {
     const t = reduceTicket(vuelo, { type: "stepDone", token: "tok", step: "round" });
     expect(t.grossSubtotalCents).toBe(560_000);
     expect(ticketTotalCents(t)).toBe(504_000);
+  });
+});
+
+describe("un solo dueño del reintento", () => {
+  const esperandoConPlazo = reduceTicket(enVuelo(), {
+    type: "uncertain", token: "tok", step: "open", reason: "unknown", scheduled: true,
+  });
+
+  it("con un reintento programado, el lote lo sabe", () => {
+    expect(esperandoConPlazo.op).toMatchObject({ state: "uncertain", retryScheduled: true });
+  });
+
+  it("al reintentar, el programado deja de estarlo", () => {
+    const t = reduceTicket(esperandoConPlazo, { type: "retry", token: "tok" });
+    expect(t.op).toMatchObject({ state: "running", retryScheduled: false });
+  });
+
+  /** La invariante: nunca dos peticiones del mismo paso en vuelo. */
+  it("un reintento sobre una operación YA en vuelo no hace nada", () => {
+    const corriendo = reduceTicket(esperandoConPlazo, { type: "retry", token: "tok" });
+    expect(reduceTicket(corriendo, { type: "retry", token: "tok" })).toBe(corriendo);
+  });
+
+  it("y un reintento con otro token tampoco", () => {
+    expect(reduceTicket(esperandoConPlazo, { type: "retry", token: "otro" }))
+      .toBe(esperandoConPlazo);
+  });
+
+  describe("el guardián de los pasos diferidos", () => {
+    it("deja correr si el lote sigue esperando con ese token", () => {
+      expect(canRunStep(esperandoConPlazo, "tok")).toBe(true);
+    });
+
+    it("NO si el cajero ya lo tomó (está en vuelo)", () => {
+      const corriendo = reduceTicket(esperandoConPlazo, { type: "retry", token: "tok" });
+      expect(canRunStep(corriendo, "tok")).toBe(false);
+    });
+
+    it("NO si la operación ya terminó", () => {
+      expect(canRunStep(newTicket(), "tok")).toBe(false);
+    });
+
+    it("NO si es otro token, ni con un tiquete que no existe", () => {
+      expect(canRunStep(esperandoConPlazo, "otro")).toBe(false);
+      expect(canRunStep(undefined, "tok")).toBe(false);
+    });
+  });
+});
+
+describe("una cuenta congelada no se re-proyecta", () => {
+  /** Prefacturada: subtotal 4.000, 10 %, descuento histórico 150. */
+  const congelada = ticketFromSaved(
+    saved({
+      frozenTotals: true,
+      outstandingCents: 385_000,
+      grossSubtotalCents: 400_000,
+      discountPct: 10,
+    }),
+  );
+
+  it("se usa el pendiente del servidor, no la regla del porcentaje", () => {
+    expect(ticketTotalCents(congelada)).toBe(385_000);
+  });
+
+  it("y una cuenta viva sí se proyecta", () => {
+    const viva = ticketFromSaved(saved({ grossSubtotalCents: 400_000, discountPct: 10 }));
+    expect(ticketTotalCents(viva)).toBe(360_000);
   });
 });

@@ -153,8 +153,21 @@ async function POSTHandler(
    * cobrando dos veces. Sólo existe en la caja: sin token no hay marca,
    * así que el resto de las mesas responde exactamente como antes.
    */
-  const marked = <T extends Record<string, unknown>>(body: T) =>
-    roundToken ? { ...body, tokenChecked: true } : body;
+  const marked = <T extends Record<string, unknown>>(
+    body: T,
+    /**
+     * `final`: lo que ya no puede cambiar — la ronda creada, el replay y
+     * el conflicto de huella. Resuelve el lote siempre.
+     *
+     * `attempt`: un rechazo que depende de un estado MUTABLE (un plato
+     * que se agotó, la cuenta que se cerró o se facturó). Se vio
+     * después del token, pero el servidor no puede prometer que el
+     * intento anterior —que quizá sigue corriendo— no vaya a confirmar
+     * después. En un reintento no resuelve nada; en un primer intento
+     * sí, porque ahí no hay nada anterior que pueda contradecirlo.
+     */
+    kind: "final" | "attempt",
+  ) => (roundToken ? { ...body, tokenChecked: kind } : body);
 
   // ¿ESTE INTENTO YA SE GUARDÓ? Se resuelve ANTES de mirar el catálogo y
   // antes de exigir que la cuenta siga abierta: un reintento legítimo no
@@ -181,19 +194,22 @@ async function POSTHandler(
       // una ronda de caja sin huella no puede existir, así que si falta
       // tampoco se confirma nada.
       if (already.clientBodyHash !== bodyHash) {
-        return NextResponse.json(marked({ error: "round_token_conflict" }), { status: 409 });
+        return NextResponse.json(marked({ error: "round_token_conflict" }, "final"), { status: 409 });
       }
       // El único efecto posterior al commit de una ronda de caja es este
       // aviso (la comanda y el marchado esperan al pago), así que se
       // vuelve a publicar: es idempotente y deja los tableros al día.
       publishOrderEvent(tenant.id, { type: "order.updated", orderId: already.order.id });
       return NextResponse.json(
-        marked({
-          orderId: already.order.id,
-          shortCode: already.order.shortCode,
-          roundSeq: already.seq,
-          replayed: true,
-        }),
+        marked(
+          {
+            orderId: already.order.id,
+            shortCode: already.order.shortCode,
+            roundSeq: already.seq,
+            replayed: true,
+          },
+          "final",
+        ),
       );
     }
   }
@@ -210,7 +226,7 @@ async function POSTHandler(
   });
   const menuById = new Map(menuItems.map((m) => [m.id, m]));
   if (menuById.size !== menuIds.length) {
-    return NextResponse.json(marked({ error: "invalid items" }), { status: 400 });
+    return NextResponse.json(marked({ error: "invalid items" }, "attempt"), { status: 400 });
   }
 
   // Descuento del comensal identificado. Se resuelve fuera de la
@@ -231,27 +247,43 @@ async function POSTHandler(
   try {
     result = await db.$transaction(async (tx) => {
     if (parsed.data.orderId) await lockOrder(tx, parsed.data.orderId);
+
+    // EL MISMO ENVÍO OTRA VEZ — LO PRIMERO, con la cuenta ya bloqueada y
+    // ANTES de mirar su estado. Si el token de este intento ya dejó una
+    // ronda, se devuelve esa: nada se crea, nada se recalcula y no se
+    // vuelve a imprimir ni a avisar.
+    //
+    // El orden importa: comprobando antes el estado, dos llamadas
+    // intercaladas del mismo intento podían devolver `order_closed`
+    // mientras la otra creaba la ronda, y el cajero recibía un rechazo
+    // que contradecía lo que acababa de guardarse.
+    if (parsed.data.orderId && roundToken) {
+      const already = await tx.round.findFirst({
+        where: {
+          orderId: parsed.data.orderId,
+          clientToken: roundToken,
+          order: { restaurantId: tenant.id, tableId: table.id },
+        },
+        include: { order: true },
+      });
+      if (already) {
+        if (already.clientBodyHash !== bodyHash) return "token_conflict" as const;
+        return {
+          order: already.order,
+          round: already,
+          roundItems: [],
+          fired: [],
+          replayed: true,
+        };
+      }
+    }
+
     let order = parsed.data.orderId
       ? await tx.order.findUnique({ where: { id: parsed.data.orderId } })
       : null;
     if (parsed.data.orderId && (!order || ["paid", "cancelled", "paying"].includes(order.status))) return null;
     if (order && (order.restaurantId !== tenant.id || order.tableId !== table.id)) {
       return null;
-    }
-    // EL MISMO ENVÍO OTRA VEZ. Con la cuenta ya bloqueada, si el token de
-    // este intento ya dejó una ronda, se devuelve esa: nada se crea, nada
-    // se recalcula y no se vuelve a imprimir ni a avisar. Sólo aplica
-    // sobre una cuenta que ya existía — sin `orderId` no hay nada contra
-    // qué comparar, y ese caso lo cubre quien llama (la caja abre el
-    // tiquete primero y manda siempre su id).
-    if (order && roundToken) {
-      const already = await tx.round.findFirst({
-        where: { orderId: order.id, clientToken: roundToken },
-      });
-      if (already) {
-        if (already.clientBodyHash !== bodyHash) return "token_conflict" as const;
-        return { order, round: already, roundItems: [], fired: [], replayed: true };
-      }
     }
     // Cuenta ya facturada (factura antes de cobrar): no se le suman platos.
     // 409 `order_invoiced` (secureApi) — lo nuevo va en otra cuenta.
@@ -412,15 +444,15 @@ async function POSTHandler(
     });
   } catch (error) {
     if (roundToken && error instanceof OrderInvoicedError) {
-      return NextResponse.json(marked({ error: ORDER_INVOICED }), { status: 409 });
+      return NextResponse.json(marked({ error: ORDER_INVOICED }, "attempt"), { status: 409 });
     }
     throw error;
   }
 
   if (result === "token_conflict") {
-    return NextResponse.json(marked({ error: "round_token_conflict" }), { status: 409 });
+    return NextResponse.json(marked({ error: "round_token_conflict" }, "final"), { status: 409 });
   }
-  if (!result) return NextResponse.json(marked({ error: "order_closed" }), { status: 409 });
+  if (!result) return NextResponse.json(marked({ error: "order_closed" }, "attempt"), { status: 409 });
 
   // Reenvío del mismo intento: la ronda ya estaba, no cambió nada. Se
   // responde igual que la primera vez y se salta todo el efecto de
@@ -428,12 +460,15 @@ async function POSTHandler(
   if (result.replayed) {
     publishOrderEvent(tenant.id, { type: "order.updated", orderId: result.order.id });
     return NextResponse.json(
-      marked({
-        orderId: result.order.id,
-        shortCode: result.order.shortCode,
-        roundSeq: result.round.seq,
-        replayed: true,
-      }),
+      marked(
+        {
+          orderId: result.order.id,
+          shortCode: result.order.shortCode,
+          roundSeq: result.round.seq,
+          replayed: true,
+        },
+        "final",
+      ),
     );
   }
 
@@ -463,11 +498,14 @@ async function POSTHandler(
   }
 
   return NextResponse.json(
-    marked({
-      orderId: result.order.id,
-      shortCode: result.order.shortCode,
-      roundSeq: result.round.seq,
-    }),
+    marked(
+      {
+        orderId: result.order.id,
+        shortCode: result.order.shortCode,
+        roundSeq: result.round.seq,
+      },
+      "final",
+    ),
   );
 }
 

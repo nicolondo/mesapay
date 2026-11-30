@@ -11,7 +11,7 @@
 // sólo la pinta. Un evento que llega con el token de una operación que
 // ya no está (una respuesta vieja) no hace nada.
 import { cartSubtotalCents, type PosCartLine } from "./posCart";
-import type { OpStep } from "./posResponse";
+import type { OpStep, UncertainReason } from "./posResponse";
 import { computeDiscountCents } from "@/lib/discountMath";
 
 export type TicketLine = {
@@ -42,6 +42,16 @@ export type SavedTicket = {
   discountPct: number | null;
   /** Comida ya pagada (pagos aprobados menos su propina). */
   paidFoodCents: number;
+  /**
+   * La cuenta está CONGELADA (pagada, cobrándose, cancelada o ya
+   * facturada): el servidor no recalcula sus importes contra las
+   * líneas, así que la caja tampoco puede proyectar el descuento —lo
+   * hacía, y ofrecía $3.600 donde el checkout cobraba $3.850—. Con esto
+   * se usa el pendiente que da el servidor, tal cual.
+   */
+  frozenTotals: boolean;
+  /** El pendiente que da el servidor cuando la cuenta está congelada. */
+  outstandingCents: number;
   lines: TicketLine[];
   /** Los tokens de las rondas YA confirmadas de esta cuenta. */
   roundTokens: string[];
@@ -87,14 +97,22 @@ export type TicketOp = {
   /** Ya se reintentó solo una vez; de ahí en adelante lo pide el cajero. */
   autoRetried: boolean;
   /**
-   * El paso de la ronda estuvo incierto alguna vez con este token. A
-   * partir de ahí sólo una respuesta POSTERIOR a la consulta del token
-   * puede resolverlo: un rechazo que sale antes (sesión, caja apagada,
-   * comercio) no sabe nada del intento que se perdió.
+   * Hubo una petición de RONDA en vuelo que quedó sin respuesta. Sólo
+   * entonces hace falta exigir la garantía del servidor: si lo que se
+   * perdió fue la apertura o el renombrado, ninguna ronda pudo quedar
+   * a medias y un rechazo posterior sí es definitivo.
    */
   roundEverUncertain: boolean;
-  /** Por qué quedó incierto, para decírselo al cajero. */
-  uncertainReason: "session" | "pos_off" | "offline" | "unknown" | null;
+  /** Qué paso quedó sin respuesta la última vez. */
+  uncertainStep: OpStep | null;
+  /** Por qué, para decírselo al cajero. */
+  uncertainReason: UncertainReason | null;
+  /**
+   * Hay un reintento automático ESPERANDO (el `Retry-After` de un 429).
+   * Mientras tanto no se ofrece el botón: con los dos a la vez, una
+   * apertura entró dos veces y el café quedó en dos cuentas.
+   */
+  retryScheduled: boolean;
   /** La navegación al cobro no llegó: hay que ofrecer reintentarla. */
   navFailed: boolean;
 };
@@ -121,6 +139,8 @@ export type Ticket = {
   taxOnTopCents: number;
   discountPct: number | null;
   paidFoodCents: number;
+  frozenTotals: boolean;
+  outstandingCents: number;
   /** La operación en vuelo, si la hay. */
   op: TicketOp | null;
   /** El último motivo de rechazo, para enseñarlo junto al carrito. */
@@ -146,6 +166,8 @@ export function newTicket(): Ticket {
     taxOnTopCents: 0,
     discountPct: null,
     paidFoodCents: 0,
+    frozenTotals: false,
+    outstandingCents: 0,
     op: null,
     rejected: null,
     rejectedCode: null,
@@ -166,6 +188,8 @@ export function ticketFromSaved(t: SavedTicket): Ticket {
     taxOnTopCents: t.taxOnTopCents,
     discountPct: t.discountPct,
     paidFoodCents: t.paidFoodCents,
+    frozenTotals: t.frozenTotals,
+    outstandingCents: t.outstandingCents,
   };
 }
 
@@ -199,13 +223,27 @@ export function ticketUnitCount(t: Ticket): number {
  * añadido encima y lo ya pagado de comida restado al final.
  */
 export function ticketTotalCents(t: Ticket): number {
-  const gross = t.grossSubtotalCents + cartSubtotalCents(ticketPendingLines(t));
+  const pendiente = cartSubtotalCents(ticketPendingLines(t));
+  // Cuenta congelada: el servidor no la recalcula, así que su pendiente
+  // es el que vale y lo nuevo (que no debería existir) se suma crudo.
+  if (t.frozenTotals) return Math.max(0, t.outstandingCents + pendiente);
+  const gross = t.grossSubtotalCents + pendiente;
   const net = Math.max(0, gross - computeDiscountCents(gross, t.discountPct)) + t.taxOnTopCents;
   return Math.max(0, net - t.paidFoodCents);
 }
 
 export function ticketIsEmpty(t: Ticket): boolean {
   return t.saved.length === 0 && t.cart.length === 0 && !t.op;
+}
+
+/**
+ * ¿Se puede ejecutar AHORA este paso diferido? Sólo si el tiquete sigue
+ * teniendo esa misma operación esperando. Un reintento automático que
+ * despierta tarde —mientras el cajero ya tomó la operación— no puede
+ * mandar una segunda petición.
+ */
+export function canRunStep(t: Ticket | undefined, token: string): boolean {
+  return t?.op?.token === token && t.op.state === "uncertain";
 }
 
 /** ¿Este tiquete se puede tocar? No, mientras tenga una operación. */
@@ -258,7 +296,10 @@ export type TicketEvent =
   | {
       type: "uncertain";
       token: string;
-      reason: "session" | "pos_off" | "offline" | "unknown";
+      step: OpStep;
+      reason: UncertainReason;
+      /** Va a haber un reintento automático: no se ofrece el botón. */
+      scheduled?: boolean;
     }
   /** El lote vuelve al carrito y se lleva a una ficha nueva. */
   | { type: "moveToNewTicket"; token: string }
@@ -276,7 +317,9 @@ const FRESH_OP = {
   autoRetried: false,
   navFailed: false,
   roundEverUncertain: false,
+  uncertainStep: null,
   uncertainReason: null,
+  retryScheduled: false,
 };
 
 export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
@@ -399,9 +442,12 @@ export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
         op: {
           ...t.op,
           state: "uncertain",
+          uncertainStep: e.step,
           uncertainReason: e.reason,
-          // A partir de acá, sólo el servidor resuelve este lote.
-          roundEverUncertain: t.op.roundEverUncertain || t.op.done !== "round",
+          retryScheduled: e.scheduled === true,
+          // Sólo si lo que quedó en el aire fue una RONDA hace falta
+          // exigirle garantías al servidor en el reintento.
+          roundEverUncertain: t.op.roundEverUncertain || e.step === "round",
         },
       };
 
@@ -413,8 +459,19 @@ export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
       return { ...t, cart: t.op.lines, op: null, rejected: null, rejectedCode: null };
 
     case "retry":
-      if (t.op?.token !== e.token) return t;
-      return { ...t, op: { ...t.op, state: "running", autoRetried: true, navFailed: false } };
+      // Un reintento sólo arranca desde «esperando»: nunca puede haber
+      // dos peticiones del mismo paso en vuelo.
+      if (t.op?.token !== e.token || t.op.state === "running") return t;
+      return {
+        ...t,
+        op: {
+          ...t.op,
+          state: "running",
+          autoRetried: true,
+          navFailed: false,
+          retryScheduled: false,
+        },
+      };
 
     case "gone": {
       if (t.op?.token !== e.token) return t;
@@ -432,6 +489,8 @@ export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
         taxOnTopCents: 0,
         discountPct: null,
         paidFoodCents: 0,
+        frozenTotals: false,
+        outstandingCents: 0,
         op: null,
         rejected: e.reason,
         rejectedCode: null,

@@ -4,8 +4,8 @@ import { db } from "@/lib/db";
 import { posAccess, posDenied } from "@/lib/pos/posPolicy";
 import { normalizeModifiers } from "@/lib/modifiers";
 import { ensureDefaultMenu } from "@/lib/menus";
-import { asSalesTaxKind, paidFoodCents } from "@/lib/checkoutTax";
-import { readLiveOrderTotals } from "@/lib/orderTotals";
+import { asSalesTaxKind, outstandingSubtotalCents, paidFoodCents } from "@/lib/checkoutTax";
+import { LIVE_ITEMS_FILTER, readLiveOrderTotals } from "@/lib/orderTotals";
 import { getCurrencyForCountry } from "@/lib/billing/countries";
 import { OPEN_POS_ORDER_FILTER } from "@/lib/pos/posTicket";
 import { topSellingMenuItemIds } from "@/lib/pos/posBestSellers";
@@ -92,7 +92,9 @@ export default async function CajaPage() {
         // lo suma dos veces. Ver src/app/operator/caja/posTickets.ts.
         rounds: { where: { clientToken: { not: null } }, select: { clientToken: true } },
         items: {
-          where: { cancelledAt: null },
+          // Sólo las líneas VIVAS: una ronda cancelada seguía saliendo
+          // en el detalle con su precio y «Cobrar $0».
+          where: LIVE_ITEMS_FILTER,
           orderBy: { id: "asc" },
           select: {
             id: true,
@@ -151,6 +153,19 @@ export default async function CajaPage() {
         taxOnTopCents: liveByOrder.get(o.id)?.taxCents ?? 0,
         discountPct: o.discountPct,
         paidFoodCents: paidFoodCents(
+          o.payments.reduce((s, p) => s + p.amountCents, 0),
+          o.payments.reduce((s, p) => s + p.tipCents, 0),
+        ),
+        // Cuenta congelada (pagada, cobrándose, cancelada o facturada):
+        // el servidor no recalcula, así que la caja tampoco proyecta.
+        frozenTotals: liveByOrder.get(o.id)?.frozen ?? false,
+        outstandingCents: outstandingSubtotalCents(
+          Math.max(
+            0,
+            (liveByOrder.get(o.id)?.subtotalCents ?? 0) +
+              (liveByOrder.get(o.id)?.taxCents ?? 0) -
+              (liveByOrder.get(o.id)?.discountCents ?? 0),
+          ),
           o.payments.reduce((s, p) => s + p.amountCents, 0),
           o.payments.reduce((s, p) => s + p.tipCents, 0),
         ),

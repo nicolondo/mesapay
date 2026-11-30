@@ -3274,7 +3274,11 @@
     "reloadCaja": "Recarregar o caixa (o que não foi salvo se perde)",
     "uncertainSession": "Perdemos a sessão. Entre de novo e tente.",
     "uncertainPosOff": "O caixa desligou. Tente quando voltar.",
-    "uncertainOffline": "Sem conexão. Tente: não duplica."
+    "uncertainOffline": "Sem conexão. Tente: não duplica.",
+    "retryingSoon": "Tentando de novo em alguns segundos…",
+    "uncertainItems": "Um produto sumiu. Tente ou recarregue.",
+    "uncertainClosed": "A conta fechou. Tente ou recarregue.",
+    "uncertainInvoiced": "A conta já tem nota. Tente ou recarregue."
   },
   "opPosCfg": {
     "noRestaurant": "Nenhum restaurante ativo.",

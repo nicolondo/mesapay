@@ -12,6 +12,7 @@ import {
   rejectMessageKey,
   retryAfterMs,
   uncertainReason,
+  SAFE_ORDER_TOTAL_CENTS,
   type OpStep,
 } from "./posResponse";
 
@@ -40,13 +41,13 @@ describe("una confirmación tiene que PARECERLO", () => {
   it("un 200 que no es JSON es INCIERTO, no una confirmación", () => {
     expect(
       classifyResponse("round", { status: 200, contentType: "text/html", body: null }),
-    ).toEqual({ kind: "uncertain" });
+    ).toMatchObject({ kind: "uncertain" });
   });
 
   it("un 200 JSON sin la identidad del paso también es incierto", () => {
-    expect(ok("round", { ok: true })).toEqual({ kind: "uncertain" });
-    expect(ok("open", { orderId: "o1" })).toEqual({ kind: "uncertain" });
-    expect(ok("total", { orderId: "o1" })).toEqual({ kind: "uncertain" });
+    expect(ok("round", { ok: true })).toMatchObject({ kind: "uncertain" });
+    expect(ok("open", { orderId: "o1" })).toMatchObject({ kind: "uncertain" });
+    expect(ok("total", { orderId: "o1" })).toMatchObject({ kind: "uncertain" });
   });
 
   it("un 200 con la cuenta vacía tampoco", () => {
@@ -57,14 +58,14 @@ describe("una confirmación tiene que PARECERLO", () => {
 describe("un 401/403 describe el REINTENTO, no el lote", () => {
   it.each([401, 403])("%s sin código conocido es incierto", (status) => {
     expect(classifyResponse("round", { status, contentType: "text/html", body: null }))
-      .toEqual({ kind: "uncertain" });
+      .toMatchObject({ kind: "uncertain" });
     expect(classifyResponse("round", { status, contentType: json, body: { error: "unauthorized" } }))
-      .toEqual({ kind: "uncertain" });
+      .toMatchObject({ kind: "uncertain" });
   });
 
   it("pero un 403 del handler con su código SÍ es rechazo", () => {
     expect(classifyResponse("round", { status: 403, contentType: json, body: { error: "charge_admin_only" } }))
-      .toEqual({ kind: "rejected", code: "charge_admin_only" });
+      .toMatchObject({ kind: "rejected", code: "charge_admin_only" });
   });
 });
 
@@ -72,30 +73,30 @@ describe("el resto de los desenlaces", () => {
   it("un 4xx con código de la lista cerrada devuelve el lote", () => {
     for (const code of REJECT_CODES) {
       expect(classifyResponse("round", { status: 400, contentType: json, body: { error: code } }))
-        .toEqual({ kind: "rejected", code });
+        .toMatchObject({ kind: "rejected", code });
     }
   });
 
   it("los códigos de cuenta cerrada tienen su propio desenlace", () => {
     for (const code of GONE_CODES) {
       expect(classifyResponse("round", { status: 409, contentType: json, body: { error: code } }))
-        .toEqual({ kind: "gone", code });
+        .toMatchObject({ kind: "gone", code });
     }
   });
 
   it.each([500, 502, 504])("un %s es incierto: pudo escribir", (status) => {
     expect(classifyResponse("round", { status, contentType: json, body: { error: "internal_error" } }))
-      .toEqual({ kind: "uncertain" });
+      .toMatchObject({ kind: "uncertain" });
   });
 
   it("un 4xx con un código DESCONOCIDO es incierto, no un rechazo", () => {
     expect(classifyResponse("round", { status: 409, contentType: json, body: { error: "operation_conflict" } }))
-      .toEqual({ kind: "uncertain" });
+      .toMatchObject({ kind: "uncertain" });
   });
 
   it("un 429 es incierto: se reintenta con el mismo token", () => {
     expect(classifyResponse("round", { status: 429, contentType: json, body: { error: "rate_limited" } }))
-      .toEqual({ kind: "uncertain" });
+      .toMatchObject({ kind: "uncertain" });
   });
 
   it("cada rechazo tiene un mensaje que dice qué hacer", () => {
@@ -171,14 +172,14 @@ describe("ningún código del servidor se queda sin clasificar", () => {
  * envío no escribió» de «no sé qué pasó con el que se perdió».
  */
 describe("la marca `tokenChecked`", () => {
-  const conMarca = (body: Record<string, unknown>) => ({ ...body, tokenChecked: true });
+
 
   describe("PRIMER intento (el lote nunca estuvo incierto)", () => {
     it.each([
       ["un 403 de sesión", 403, { error: "forbidden" }, "rejected"],
       ["la caja apagada", 404, { error: "pos_disabled" }, "rejected"],
-      ["un plato agotado", 400, { error: "invalid items" }, "rejected"],
-      ["la cuenta cerrada", 409, { error: "order_closed" }, "gone"],
+      ["un plato agotado marcado attempt", 400, { error: "invalid items", tokenChecked: "attempt" }, "rejected"],
+      ["la cuenta cerrada marcada attempt", 409, { error: "order_closed", tokenChecked: "attempt" }, "gone"],
     ] as const)("%s resuelve el lote: no hubo otro envío", (_e, status, body, kind) => {
       expect(classifyResponse("round", { status, contentType: json, body }).kind).toBe(kind);
     });
@@ -202,25 +203,35 @@ describe("la marca `tokenChecked`", () => {
       ["un 429", 429, { error: "rate_limited" }],
       ["un 5xx", 500, { error: "internal_error" }],
     ] as const)("%s deja el lote INCIERTO", (_e, status, body) => {
-      expect(retry(status, body)).toEqual({ kind: "uncertain" });
+      expect(retry(status, body)).toMatchObject({ kind: "uncertain" });
     });
 
     it("un 200 sin la marca tampoco confirma", () => {
-      expect(retry(200, { orderId: "o1", roundSeq: 1 })).toEqual({ kind: "uncertain" });
+      expect(retry(200, { orderId: "o1", roundSeq: 1 })).toMatchObject({ kind: "uncertain" });
     });
 
     it("HTML, menos todavía", () => {
-      expect(retry(200, null, "text/html")).toEqual({ kind: "uncertain" });
+      expect(retry(200, null, "text/html")).toMatchObject({ kind: "uncertain" });
     });
 
     it.each([
       ["el replay", 200, { orderId: "o1", roundSeq: 1, replayed: true }, "ok"],
-      ["un plato agotado", 400, { error: "invalid items" }, "rejected"],
       ["el conflicto de token", 409, { error: "round_token_conflict" }, "rejected"],
-      ["la factura emitida", 409, { error: "order_invoiced" }, "rejected"],
-      ["la cuenta cerrada", 409, { error: "order_closed" }, "gone"],
-    ] as const)("CON la marca, %s sí resuelve", (_e, status, body, kind) => {
-      expect(retry(status, conMarca(body)).kind).toBe(kind);
+    ] as const)("con la marca FINAL, %s resuelve", (_e, status, body, kind) => {
+      expect(retry(status, { ...body, tokenChecked: "final" }).kind).toBe(kind);
+    });
+
+    /**
+     * Un rechazo MUTABLE no resuelve en un reintento: depende de un
+     * estado que pudo cambiar mientras el primer intento seguía
+     * corriendo, y Codex demostró que la ronda igual quedaba guardada.
+     */
+    it.each([
+      ["un plato agotado", 400, { error: "invalid items" }],
+      ["la factura emitida", 409, { error: "order_invoiced" }],
+      ["la cuenta cerrada", 409, { error: "order_closed" }],
+    ] as const)("con la marca ATTEMPT, %s deja el lote incierto", (_e, status, body) => {
+      expect(retry(status, { ...body, tokenChecked: "attempt" }).kind).toBe("uncertain");
     });
   });
 });
@@ -239,13 +250,17 @@ describe("la identidad no se conforma con la forma", () => {
     }
   });
 
-  it("el importe es un entero en rango", () => {
-    for (const outstandingCents of [-1, 2.5, 2e9, "2800", null]) {
+  it("el importe es un entero en el rango del DOMINIO", () => {
+    for (const outstandingCents of [-1, 2.5, "2800", null, SAFE_ORDER_TOTAL_CENTS + 1]) {
       expect(hasStepIdentity("total", { orderId: "o1", outstandingCents }, { orderId: "o1" }))
         .toBe(false);
     }
-    expect(hasStepIdentity("total", { orderId: "o1", outstandingCents: 0 }, { orderId: "o1" }))
-      .toBe(true);
+    // Una cuenta grande pero legítima no puede dejar la caja colgada:
+    // el tope es el del servidor, no uno inventado más bajo.
+    for (const outstandingCents of [0, 1_200_280_000, SAFE_ORDER_TOTAL_CENTS]) {
+      expect(hasStepIdentity("total", { orderId: "o1", outstandingCents }, { orderId: "o1" }))
+        .toBe(true);
+    }
   });
 });
 

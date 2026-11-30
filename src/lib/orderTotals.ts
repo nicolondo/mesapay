@@ -318,6 +318,8 @@ export async function readLiveOrderTotals(orderId: string): Promise<{
   taxCents: number;
   discountCents: number;
   totalCents: number;
+  /** La cuenta no se recalcula: sus importes están congelados. */
+  frozen: boolean;
 } | null> {
   const order = await db.order.findUnique({
     where: { id: orderId },
@@ -348,12 +350,16 @@ export async function readLiveOrderTotals(orderId: string): Promise<{
       taxCents: order.taxCents,
       discountCents: order.discountCents,
       totalCents: order.totalCents,
+      frozen: true,
     };
   }
-  return liveOrderTotals(order.items, {
-    discountPct: order.discountPct,
-    tipCents: order.tipCents,
-  });
+  return {
+    ...liveOrderTotals(order.items, {
+      discountPct: order.discountPct,
+      tipCents: order.tipCents,
+    }),
+    frozen: false,
+  };
 }
 
 export async function syncOrderSubtotalFromLiveItems(

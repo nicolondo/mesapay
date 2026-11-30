@@ -14,7 +14,7 @@ import {
 } from "@/lib/pos/posTicket";
 import { customerNameSchema } from "@/lib/orders/customerNameSchema";
 import { outstandingSubtotalCents } from "@/lib/checkoutTax";
-import { readLiveOrderTotals } from "@/lib/orderTotals";
+import { LIVE_ITEMS_FILTER, readLiveOrderTotals } from "@/lib/orderTotals";
 
 /**
  * Tiquetes del POS de mostrador: abrir uno nuevo, renombrarlo y descartar
@@ -65,7 +65,8 @@ async function GETHandler(req: Request) {
       id: true,
       restaurantId: true,
       table: { select: { kind: true } },
-      items: { where: { cancelledAt: null }, select: { qty: true } },
+      // Sólo las VIVAS, como el checkout: una ronda cancelada no cuenta.
+      items: { where: LIVE_ITEMS_FILTER, select: { qty: true } },
       payments: {
         where: { status: "approved" },
         select: { amountCents: true, tipCents: true },
@@ -245,17 +246,20 @@ async function DELETEHandler(req: Request) {
     return NextResponse.json({ error: discarded.error }, { status });
   }
 
-  await recordAuditEvent({
-    kind: "order.pos_ticket.discard",
-    restaurantId: access.restaurantId,
-    target: { type: "order", id: parsed.data.orderId },
-    summary: `Descartó el tiquete de caja vacío ${discarded.shortCode}`,
-  });
-
-  publishOrderEvent(access.restaurantId, {
-    type: "order.updated",
-    orderId: parsed.data.orderId,
-  });
+  // Sólo la TRANSICIÓN deja rastro: repetir el descarte (la respuesta
+  // del primero se perdió) no puede duplicar la entrada de auditoría.
+  if (!discarded.alreadyCancelled) {
+    await recordAuditEvent({
+      kind: "order.pos_ticket.discard",
+      restaurantId: access.restaurantId,
+      target: { type: "order", id: parsed.data.orderId },
+      summary: `Descartó el tiquete de caja vacío ${discarded.shortCode}`,
+    });
+    publishOrderEvent(access.restaurantId, {
+      type: "order.updated",
+      orderId: parsed.data.orderId,
+    });
+  }
 
   return NextResponse.json({ ok: true });
 }

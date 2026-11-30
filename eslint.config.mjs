@@ -145,6 +145,7 @@ const MIGRATED = [
   "src/app/operator/OperatorCockpit.tsx",
   "src/app/operator/GroupSwitcher.tsx",
   "src/components/ImpersonationBar.tsx",
+  "src/components/MembershipBanner.tsx",
   "src/app/operator/BillRequestAlert.tsx",
   "src/app/operator/TerminalHealthBanner.tsx",
   "src/app/operator/page.tsx",

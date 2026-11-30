@@ -25,7 +25,10 @@ const owners = new Set<string>();
  *  con eso, una prueba sobre el filtro de origen no vería nunca el defecto. */
 const esImportado = (index: number) => index % 5 === 4;
 
-async function fixture(page: Page) {
+/** `total` leads en la misma etapa. Con más de `KANBAN_CAP` (500) la carga
+ *  progresiva se corta en 510 y queda cursor: es el escenario del aviso del
+ *  kanban y del «Cargar más» que no puede descartarse. */
+async function fixture(page: Page, total = 60) {
   const browserErrors: string[] = [];
   page.on("pageerror", error => {
     if (!error.message.endsWith("/api/version due to access control checks.")) browserErrors.push(error.message);
@@ -47,7 +50,7 @@ async function fixture(page: Page) {
   // escritorio quedan los dos más altos que la ventana. Los 40 primeros son de
   // origen "manual" y los 20 últimos "import" (#665), para poder filtrar y que
   // el filtro siga dejando lista de sobra para hacer scroll.
-  await db.crmLead.createMany({ data: Array.from({ length: 60 }, (_, i) => ({
+  await db.crmLead.createMany({ data: Array.from({ length: total }, (_, i) => ({
     name: `Lead de prueba ${String(i + 1).padStart(2, "0")}`,
     countryCode: "CO", stage: "nuevo" as const,
     ...(esImportado(i)
@@ -308,6 +311,20 @@ async function controlarLecturas(page: Page, retenidosDeEntrada?: string[]) {
       (window as never as { __soltar: (o: string, f: boolean) => Promise<void> }).__soltar(o as string, f as boolean),
       [origin, fail] as [string, boolean]),
   };
+}
+
+/** Adelanta el reloj de la página: la ventana del refresco de fondo (60 s) se
+ *  mide con `Date.now()`, y sin salir de ella un refoco no lee nada y la
+ *  prueba no distinguiría versiones. Se instala antes de navegar. */
+async function instalarReloj(page: Page) {
+  await page.addInitScript(() => {
+    let desfase = 0;
+    const real = Date.now.bind(Date);
+    Date.now = () => real() + desfase;
+    (window as unknown as { __avanzar: (ms: number) => void }).__avanzar = ms => { desfase += ms; };
+  });
+  return (ms: number) =>
+    page.evaluate(m => (window as never as { __avanzar: (ms: number) => void }).__avanzar(m), ms);
 }
 
 /** Selector, URL y TODAS las tarjetas visibles describen el mismo origen. */
@@ -807,23 +824,45 @@ test("un alta que responde tarde no cambia la URL de la ficha", async ({ page })
 });
 
 test("un alta que responde tarde no pisa el origen que se eligió después", async ({ page }) => {
-  const { browserErrors } = await fixture(page);
+  const { leads, browserErrors } = await fixture(page);
   const lecturas = await controlarLecturas(page);
   const filter = page.getByRole("combobox", { name: "Origen", exact: true });
 
   await filter.selectOption("manual");
   await coherente(page, "manual", 48);
 
+  // Primero una ficha y vuelta: con el alta en vuelo su hoja tapa la pantalla,
+  // así que el camino de ida y vuelta tiene que ser por historial.
+  await leadLink(page, leads[25].id).click();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
+  await page.goBack();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await coherente(page, "manual", 48);
+
+  // El alta YA ocurrió en el server; sólo se retiene su respuesta.
   await lecturas.retener("alta");
   await crearLead(page, "Lead creado tarde");
   await expect.poll(() => page.evaluate(() => (window as never as { __altas: number }).__altas)).toBe(1);
 
+  // Se avanza a la ficha —el listado del alta se DESMONTA— y se vuelve: el
+  // listado que hay ahora es otra instancia, y el callback del alta sigue
+  // apuntando a la anterior.
+  await page.goForward();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
+  await page.goBack();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await coherente(page, "manual", 48);
+
   // Con el alta aún en vuelo se cambia a Importado, y sólo después llega.
   await filter.selectOption("import");
   await coherente(page, "import", 12);
+  await page.evaluate(() => { (window as never as { __pedidas: string[] }).__pedidas.length = 0; });
   await lecturas.soltar("alta");
   await page.waitForTimeout(1500);
 
+  // Consultar el control de lecturas no lo reabre: la pantalla muerta no pide
+  // nada ni confirma su origen viejo en la URL de la que sí está.
+  expect(await page.evaluate(() => (window as never as { __pedidas: string[] }).__pedidas)).toEqual([]);
   await coherente(page, "import", 12);
   expect(browserErrors).toEqual([]);
 });
@@ -839,27 +878,31 @@ test("un alta normal aparece en el listado", async ({ page }) => {
   expect(browserErrors).toEqual([]);
 });
 
-// OJO: contra 6e294184 esta prueba no falla — allí el refresco de fondo
-// tampoco llega a dispararse dentro de la ventana de un test (throttle de
-// 60 s). Queda como guarda del invariante: «Cargar más» es una lectura de
-// primer plano y nada de fondo la sustituye.
 test("un refoco no descarta el «Cargar más» que se acaba de pedir", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 664 });
-  // Reteniendo la lectura del montaje, el botón sigue disponible (el cursor
-  // viene del server).
-  const lecturas = await controlarLecturas(page, ["todos"]);
-  const { browserErrors } = await fixture(page);
+  const avanzar = await instalarReloj(page);
+  const { browserErrors } = await fixture(page, 560);
   const cards = page.locator('[data-testid="crm-lead-card"]').filter({ visible: true });
+  // La carga progresiva se corta en el tope del kanban y deja cursor.
+  await expect.poll(() => cards.count(), { timeout: 60_000 }).toBe(510);
+  const lecturas = await controlarLecturas(page);
+
+  // Se pide la página siguiente y se retiene: queda una lectura de PRIMER
+  // PLANO en vuelo.
+  await lecturas.retener("todos");
   const masBoton = page.getByRole("button", { name: /cargar más/i });
   await expect(masBoton).toBeVisible();
   await masBoton.click();
   await page.waitForTimeout(400);
-  // Un refoco de fondo no puede sustituir la petición del usuario.
+
+  // Fuera de la ventana del refresco de fondo, un refoco SÍ dispararía una
+  // lectura silenciosa — y ésa no puede sustituir la petición del usuario.
+  await avanzar(61_000);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.waitForTimeout(400);
   await lecturas.soltar("todos");
 
-  await expect.poll(() => cards.count(), { timeout: 15_000 }).toBe(60);
+  await expect.poll(() => cards.count(), { timeout: 30_000 }).toBe(540);
   expect(browserErrors).toEqual([]);
 });
 
@@ -879,5 +922,82 @@ test("«Cargar más» que falla avisa y se puede reintentar", async ({ page }) =
   await expect(masBoton).toBeVisible();
   await masBoton.click();
   await expect.poll(() => cards.count(), { timeout: 15_000 }).toBe(60);
+  expect(browserErrors).toEqual([]);
+});
+
+/** Todos los enlaces que llegan al pipeline lo hacen a `/comercial/crm`, SIN
+ *  query: el nav inferior (móvil), el nav de la cabecera (escritorio) y el
+ *  «Volver al pipeline» de la ficha cuando no viene del listado. El origen lo
+ *  tiene la caché del módulo, y la tupla se confirma —URL incluida— cuando la
+ *  revalidación del montaje termina bien. Sin eso, el selector decía «Manual»
+ *  con la URL pelada y una recarga traía los 60 leads. */
+test("volver al pipeline sin query conserva el origen, y la recarga también", async ({ page }) => {
+  const { leads, browserErrors } = await fixture(page);
+  // Sólo por el registro de GETs (`__pedidas`).
+  await controlarLecturas(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+  const enlace = (nombre: string) => onScreen(page.getByRole("link", { name: nombre, exact: true }));
+  const pedidas = () => page.evaluate(() => (window as never as { __pedidas: string[] }).__pedidas);
+
+  await filter.selectOption("manual");
+  await coherente(page, "manual", 48);
+
+  for (const [seccion, ruta] of [["Hoy", "hoy"], ["Calendario", "calendario"], ["Más", "mas"]] as const) {
+    await enlace(seccion).click();
+    await expect(page).toHaveURL(new RegExp(`/comercial/${ruta}$`));
+    await page.evaluate(() => { (window as never as { __pedidas: string[] }).__pedidas.length = 0; });
+
+    await enlace("Pipeline").click();
+    await expect(page).toHaveURL(/\/comercial\/crm/);
+    await expect(page.locator("#crm-pipeline")).toBeVisible();
+    // Se espera el ÚLTIMO GET de la revalidación del montaje: es ahí donde la
+    // tupla se confirma, y lo que se comprueba es lo que queda después.
+    await expect.poll(async () => (await pedidas()).length, { timeout: 15_000 }).toBeGreaterThan(1);
+    await page.waitForTimeout(800);
+    // Una entrada por página pedida (48 filas son dos): lo que no puede haber
+    // es ninguna de otro origen.
+    const gets = await pedidas();
+    expect({ seccion, gets }).toEqual({ seccion, gets: gets.map(() => "manual") });
+    expect(gets.length).toBeGreaterThan(0);
+    await coherente(page, "manual", 48);
+  }
+
+  // Entrar a un lead y volver con «Volver al pipeline» (que aquí sí vuelve por
+  // historial, porque la ficha sabe que viene del listado).
+  await leadLink(page, leads[25].id).click();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
+  await returnToList(page).click();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await coherente(page, "manual", 48);
+
+  // Y una recarga: el filtro está en la URL, así que lo aplica el server.
+  await page.reload();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await coherente(page, "manual", 48);
+
+  // Una entrada con `?origin=` explícito manda sobre cualquier caché.
+  await page.goto("/comercial/crm?origin=import");
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await coherente(page, "import", 12);
+  expect(browserErrors).toEqual([]);
+});
+
+/** Con más leads que el tope del kanban (500), «Cargar más» NO puede dejar al
+ *  kanban sin avisar de los que faltan: el aviso se deriva de la lectura
+ *  aplicada (¿quedó cursor?), no de una marca que cada camino apaga. */
+test("tras «Cargar más» el kanban sigue avisando de los leads que faltan", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  const { browserErrors } = await fixture(page, 560);
+  const cards = page.locator('[data-testid="crm-lead-card"]').filter({ visible: true });
+  // La carga progresiva se corta en el tope y deja cursor.
+  await expect.poll(() => cards.count(), { timeout: 60_000 }).toBe(510);
+
+  await page.getByRole("button", { name: /cargar más/i }).click();
+  await expect.poll(() => cards.count(), { timeout: 30_000 }).toBe(540);
+
+  // Al ampliar a escritorio quedan 20 leads sin traer: el kanban tiene que
+  // decirlo.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(onScreen(page.getByText("Mostrando los primeros 500 leads"))).toBeVisible();
   expect(browserErrors).toEqual([]);
 });

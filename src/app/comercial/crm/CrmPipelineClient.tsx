@@ -558,7 +558,12 @@ export function CrmPipelineClient({
 
   // ── Kanban full-load state (desktop only)
   const KANBAN_CAP = 500;
-  const [kanbanHitCap, setKanbanHitCap] = useState(false);
+  /** El aviso «Mostrando los primeros N leads» NO es una marca que cada camino
+   *  enciende y apaga: se DERIVA de la lectura aplicada —hay filas de sobra y
+   *  quedó cursor—. Encendiéndola a mano, un «Cargar más» (que empieza
+   *  apagándola y termina sin volver a encenderla) dejaba al kanban sin avisar
+   *  de los leads que faltaban. */
+  const kanbanHitCap = hasMore && leads.length >= KANBAN_CAP;
   // true cuando el estado inicial salió de pipelineCache: los efectos de mount
   // y de restauración se saltan (el cache ya trae datos + filtros correctos).
   const cacheAppliedRef = useRef(restored !== null);
@@ -630,18 +635,34 @@ export function CrmPipelineClient({
   /** ÚNICO punto que escribe filas, tupla aplicada, URL y sessionStorage —
    *  la caché del módulo sale de la tupla aplicada, en su efecto. Exige una
    *  lectura VIGENTE de un control abierto: ninguna otra ruta de código
-   *  escribe nada de esto. */
+   *  escribe nada de esto.
+   *
+   *  Tiene DOS partes:
+   *   (1) pintar filas (`mode: "sin-filas"` la salta, cuando la respuesta trae
+   *       exactamente lo que ya hay: así no se re-renderiza ni se mueve el
+   *       scroll recién restaurado), y
+   *   (2) confirmar la tupla —conteos, tupla aplicada, URL y sessionStorage—,
+   *       que se ejecuta SIEMPRE que una lectura vigente termina bien. Es
+   *       idempotente y no toca el scroll: la URL se reescribe con
+   *       `replaceState` (no hay navegación ni remontaje) y sólo si cambia.
+   *       Saltarse esta parte cuando las filas coincidían con la caché era lo
+   *       que dejaba `/comercial/crm` sin `?origin=…` al volver desde Hoy. */
   const apply = useCallback((request: ListRequest<Filters>, page: {
     leads: LeadCard[]; nextCursor?: string; stageCounts?: StageCounts;
-  }, mode: "reset" | "append") => {
+  }, mode: "reset" | "append" | "sin-filas") => {
     if (!request.isCurrent()) return;
     const filters = request.filters;
     startTransition(() => {
-      setLeads(prev => (mode === "reset" ? page.leads : mergeLeads(prev, page.leads)));
-      setCursor(page.nextCursor);
-      setHasMore(!!page.nextCursor);
+      // (1) Filas.
+      if (mode !== "sin-filas") {
+        setLeads(prev => (mode === "reset" ? page.leads : mergeLeads(prev, page.leads)));
+        setCursor(page.nextCursor);
+        setHasMore(!!page.nextCursor);
+      }
+      // (2) Tupla. Idempotente: confirmar lo que ya estaba confirmado no
+      //     re-renderiza (y así no mueve nada mientras se restaura el scroll).
       if (page.stageCounts) setCounts(page.stageCounts);
-      setApplied(filters);
+      setApplied(prev => (sameListFilters(prev, filters) ? prev : filters));
     });
     // Se guarda lo CONFIRMADO: un filtro que falló no debe volver a pedirse
     // en la siguiente carga.
@@ -661,7 +682,6 @@ export function CrmPipelineClient({
     // un callback olvidado). Ni se pide ni se escribe nada.
     if (!request.isCurrent()) return;
     setReading({ seq: request.seq, silent });
-    setKanbanHitCap(false);
     try {
       // «Cargar más» es una lectura de primer plano más: misma tupla, una
       // página añadida. Así un refresco de fondo no la sustituye y su fallo
@@ -685,12 +705,12 @@ export function CrmPipelineClient({
           cursor = page.nextCursor;
         }
         if (!request.isCurrent()) return;
-        if (leadListChanged(leadsRef.current, all) || !sameListFilters(appliedRef.current, next)) {
-          apply(request, { leads: all, nextCursor: cursor, stageCounts: first.stageCounts }, "reset");
-        } else if (first.stageCounts) {
-          startTransition(() => setCounts(first.stageCounts!));
-        }
-        if (cursor && all.length >= KANBAN_CAP) setKanbanHitCap(true);
+        // Aunque las filas sean las mismas, la tupla se confirma: es el caso
+        // normal al volver al listado sin ediciones, y es ahí donde la URL
+        // recupera su `?origin=…`.
+        const iguales = !leadListChanged(leadsRef.current, all) && sameListFilters(appliedRef.current, next);
+        apply(request, { leads: all, nextCursor: cursor, stageCounts: first.stageCounts },
+          iguales ? "sin-filas" : "reset");
         return;
       }
 
@@ -704,7 +724,6 @@ export function CrmPipelineClient({
         total += page.leads.length;
         cursor = page.nextCursor;
       }
-      if (cursor && total >= KANBAN_CAP) setKanbanHitCap(true);
     } catch (error) {
       // Abortada (otra lectura la sustituyó, o se salió del listado): nada que
       // aplicar.

@@ -2,6 +2,21 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 /**
+ * Los textos NO usan el token de color directo: a 11 px sobre el fondo
+ * aguado de la propia franja se quedaban cortos de contraste. El rojo del
+ * token (`--danger`, #B23A2E) daba 4,37:1 sobre el #ECD9D4 que resulta de
+ * `bg-danger/15`, por debajo del 4,5:1 que pide AA. #9C3025 da 5,39:1 sin
+ * tocar `--danger`, que se sigue usando para el fondo y el borde. El ámbar
+ * va con la misma idea (#7F5A1F sobre su fondo, 4,97:1).
+ */
+const TONES = {
+  /** Por vencer: ámbar. Avisa sin alarmar. */
+  warn: "bg-[#C98A2E]/15 border-[#C98A2E]/40 text-[#7F5A1F] focus-visible:outline-[#7F5A1F]",
+  /** Vencida: rojo. Es un bloqueo inminente del acceso. */
+  danger: "bg-danger/15 border-danger/30 text-[#9C3025] focus-visible:outline-[#9C3025]",
+} as const;
+
+/**
  * Franja de aviso de la mensualidad (por vencer / vencida). Hermana de
  * ImpersonationBar y con su misma densidad: UNA sola línea en cualquier
  * ancho, sin `flex-wrap` — el wrap partía el enlace a un segundo renglón y
@@ -14,22 +29,14 @@ import type { ReactNode } from "react";
  * entra entero en la única línea. En md+ el enlace vuelve a verse con su
  * texto, como siempre.
  *
- * El alto visual lo marca el padding del texto (30,75 px: los 29,75 de la
- * franja de impersonación más el borde que la separa de lo de abajo), pero
- * el área táctil se estira con un ::after de 44 px que SÓLO crece hacia
- * abajo, hacia el padding de la barra de acciones. Hacia arriba no crece
- * nunca: le robaría el toque al botón de salir de la impersonación. En la
- * práctica responden 42 px — los dos últimos los gana el buscador de la
- * barra de abajo, que está posicionado y va después en el DOM; quitárselos
- * sería peor negocio que ceder 2 px.
+ * El alto es 30,75 px (los 29,75 de la franja de impersonación más el borde
+ * que la separa de lo de abajo) y la franja responde al toque en ese alto y
+ * en todo el ancho — nada más. Hubo un ::after que la estiraba a 44 px y se
+ * comía las primeras filas de píxeles de «Nueva orden» y «Ir a una sección»:
+ * un aviso no puede quitarle toques a los controles vecinos. Una franja de
+ * 30,75 px por el ancho entero sobra para WCAG 2.2 AA (mínimo 24 px) y, al
+ * no salirse de su caja, no hay forma de que invada nada.
  */
-const TONES = {
-  /** Por vencer: ámbar. Avisa sin alarmar. */
-  warn: "bg-[#C98A2E]/15 border-[#C98A2E]/40 text-[#7F5A1F] focus-visible:outline-[#7F5A1F]",
-  /** Vencida: rojo. Es un bloqueo inminente del acceso. */
-  danger: "bg-danger/15 border-danger/30 text-danger focus-visible:outline-danger",
-} as const;
-
 export function MembershipBanner({
   tone,
   message,
@@ -55,7 +62,7 @@ export function MembershipBanner({
   return (
     <Link
       href={href}
-      className={`print:hidden shrink-0 relative flex min-w-0 items-center gap-2 border-b px-3 text-[11px] leading-tight after:absolute after:inset-x-0 after:top-0 after:h-11 after:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 md:px-6 md:text-sm md:leading-5 md:after:hidden ${TONES[tone]}`}
+      className={`print:hidden shrink-0 flex min-w-0 items-center gap-2 border-b px-3 text-[11px] leading-tight focus-visible:outline-2 focus-visible:outline-offset-2 md:px-6 md:text-sm md:leading-5 ${TONES[tone]}`}
     >
       <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap py-2 md:whitespace-normal">
         {message}

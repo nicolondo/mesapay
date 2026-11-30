@@ -10,6 +10,7 @@ import { getActiveContext } from "@/lib/activeRestaurant";
 import { resolvePlacedBy, roundPlacedByData } from "@/lib/orders/placedBy";
 import { getLocale } from "next-intl/server";
 import { lockOrder } from "@/lib/orderLock";
+import { POS_MOVE_NOT_ALLOWED, posMoveBlocked } from "@/lib/pos/posPrepaid";
 import { recomputeOrderLinesInTx, requireMutableOrderInTx } from "@/lib/orders";
 import { publishOrderEvent } from "@/lib/events";
 import { recordAuditEvent } from "@/lib/auditLog";
@@ -112,6 +113,12 @@ async function POSTHandler(
   if (item.order.table.kind === "manual" || target.kind === "manual") {
     return NextResponse.json({ error: "manual_invoice" }, { status: 409 });
   }
+  // Un tiquete de caja tampoco: ver src/lib/pos/posPrepaid.ts. La
+  // comprobación que MANDA es la de adentro de la transacción; ésta sólo
+  // ahorra el viaje.
+  if (posMoveBlocked(item.order.table.kind, target.kind)) {
+    return NextResponse.json({ error: POS_MOVE_NOT_ALLOWED }, { status: 409 });
+  }
   const scopeError = await tableMoveScopeError({
     role,
     userId: session.user.id,
@@ -184,6 +191,9 @@ async function POSTHandler(
     }
     if (current.order.table.kind === "manual" || currentTargetTable.kind === "manual") {
       return { error: "manual_invoice", status: 409 } as const;
+    }
+    if (posMoveBlocked(current.order.table.kind, currentTargetTable.kind)) {
+      return { error: POS_MOVE_NOT_ALLOWED, status: 409 } as const;
     }
     if (await isTableMoveBlocked(role, restaurantId, tx)) {
       return { error: TABLE_MOVE_ADMIN_ONLY_ERROR, status: 403 } as const;

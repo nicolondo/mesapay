@@ -7,6 +7,7 @@ import { getActiveRestaurantId } from "@/lib/activeRestaurant";
 import { publishOrderEvent } from "@/lib/events";
 import { recordAuditEvent } from "@/lib/auditLog";
 import { lockOrder } from "@/lib/orderLock";
+import { POS_ROUND_UNPAID, posOrderUnpaidInTx } from "@/lib/pos/posPrepaid";
 import { requireMutableOrderInTx } from "@/lib/orders";
 import { assertCancellationAllowed, hasPreparationStarted } from "@/lib/orders/cancellationPolicy";
 
@@ -134,10 +135,16 @@ async function PATCHHandler(
   // status === "served" — marca la orden entera como servida. Sin
   // cascadear porque ese flow lo maneja Salón ítem-por-ítem; este
   // path es legacy y casi no se usa.
-  await db.$transaction(async (tx) => {
+  const blocked = await db.$transaction(async (tx) => {
     await lockOrder(tx, order.id);
     const current = await tx.order.findUniqueOrThrow({ where: { id: order.id }, include: { table: { select: { kind: true } } } });
     if (["paid", "paying", "cancelled"].includes(current.status)) throw new Error("order_closed");
+    // «Servir toda la orden» sobre un tiquete de caja con rondas sin
+    // cobrar marcaría como entregada comida que nadie pagó. Mismo guard
+    // que las otras dos rutas. Ver src/lib/pos/posPrepaid.ts.
+    if (await posOrderUnpaidInTx(tx, { tableKind: current.table.kind, orderId: order.id })) {
+      return POS_ROUND_UNPAID;
+    }
     if (current.table.kind !== "manual") {
       // Legacy whole-order service also counts as delivery. A later status
       // reset must not let staff remove the dishes from the bill.
@@ -148,7 +155,12 @@ async function PATCHHandler(
       });
     }
     await tx.order.update({ where: { id: order.id }, data: { status: "served", servedAt: now } });
+    return undefined;
   });
+
+  if (blocked === POS_ROUND_UNPAID) {
+    return NextResponse.json({ error: POS_ROUND_UNPAID }, { status: 409 });
+  }
 
   publishOrderEvent(order.restaurantId, {
     type: "order.updated",

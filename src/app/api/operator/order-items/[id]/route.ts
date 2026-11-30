@@ -14,6 +14,11 @@ import { notifyAcceptedRoundTicketSafe } from "@/lib/print/enqueue";
 import { itemKitchenStatusData } from "@/lib/kds/roundStatus";
 import { recomputeRoundStatusInTx } from "@/lib/kds/transition";
 import { compBlockedResponse, isCompBlocked } from "@/lib/compGuard";
+import {
+  POS_ROUND_UNPAID,
+  POS_ROUND_UNPAID_ERROR,
+  posRoundUnpaidInTx,
+} from "@/lib/pos/posPrepaid";
 
 const schema = z
   .object({
@@ -227,6 +232,28 @@ async function PATCHHandler(
       });
     }
 
+    // UN PLATO DE CAJA SIN COBRAR NO ADMITE NINGUNA MUTACIÓN, salvo
+    // cancelarlo. No basta con frenar la entrega y el cambio de estado
+    // de cocina: «apurar» y el desmarcado también pasan por el recálculo
+    // de la ronda, que deriva placed/in_kitchen/ready y pisa el `open`
+    // del que depende el prepago. Así que se bloquea todo lo que no sea
+    // una cancelación. Mismo guard que las otras dos rutas de
+    // transición. Ver src/lib/pos/posPrepaid.ts.
+    const soloCancela =
+      parsed.data.cancel !== undefined &&
+      parsed.data.served === undefined &&
+      parsed.data.kitchenStatus === undefined &&
+      parsed.data.expedite === undefined;
+    if (
+      !soloCancela &&
+      (await posRoundUnpaidInTx(tx, {
+        tableKind: currentItem.order.table.kind,
+        roundId: currentItem.roundId,
+      }))
+    ) {
+      throw new Error(POS_ROUND_UNPAID_ERROR);
+    }
+
     if (parsed.data.served !== undefined) {
       await tx.orderItem.update({
         where: { id: currentItem.id },
@@ -262,6 +289,10 @@ async function PATCHHandler(
     // elimina esa race.
     });
   } catch (err) {
+    if (err instanceof Error && err.message === POS_ROUND_UNPAID_ERROR) {
+      // Código, no texto: la pantalla traduce. Ver src/lib/pos/posPrepaid.ts.
+      return NextResponse.json({ error: POS_ROUND_UNPAID }, { status: 409 });
+    }
     if (err instanceof Error && err.message === "CANCEL_AFTER_SERVED") {
       return NextResponse.json(
         {

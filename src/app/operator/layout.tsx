@@ -192,6 +192,7 @@ async function OperatorLayoutContent({
     hasBar: tenant?.hasBar ?? false,
     counterMode: tenant?.serviceMode === "counter",
     reservationsEnabled: tenant?.reservationsEnabled ?? false,
+    posEnabled: tenant?.posEnabled ?? false,
   }).map((entry) =>
     "children" in entry
       ? {

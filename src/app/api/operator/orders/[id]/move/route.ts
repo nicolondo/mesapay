@@ -8,6 +8,7 @@ import { db } from "@/lib/db";
 import { getActiveRestaurantId } from "@/lib/activeRestaurant";
 import { publishOrderEvent } from "@/lib/events";
 import { lockOrder } from "@/lib/orderLock";
+import { POS_MOVE_NOT_ALLOWED, posMoveBlocked } from "@/lib/pos/posPrepaid";
 import { requireMutableOrderInTx } from "@/lib/orders";
 
 const bodySchema = z.object({
@@ -101,6 +102,11 @@ async function POSTHandler(
   if (order.table.kind === "manual" || target.kind === "manual") {
     return NextResponse.json({ error: "manual_invoice" }, { status: 409 });
   }
+  // Un tiquete de caja tampoco: ver src/lib/pos/posPrepaid.ts. La
+  // comprobación que MANDA es la de adentro de la transacción.
+  if (posMoveBlocked(order.table.kind, target.kind)) {
+    return NextResponse.json({ error: POS_MOVE_NOT_ALLOWED }, { status: 409 });
+  }
 
   const scopeError = await tableMoveScopeError({
     role,
@@ -148,6 +154,9 @@ async function POSTHandler(
     });
     if (!currentTarget || currentTarget.restaurantId !== restaurantId) return { error: "not_found", status: 404 } as const;
     if (current.table.kind === "manual" || currentTarget.kind === "manual") return { error: "manual_invoice", status: 409 } as const;
+    if (posMoveBlocked(current.table.kind, currentTarget.kind)) {
+      return { error: POS_MOVE_NOT_ALLOWED, status: 409 } as const;
+    }
     if (await isTableMoveBlocked(role, restaurantId, tx)) return { error: TABLE_MOVE_ADMIN_ONLY_ERROR, status: 403 } as const;
     const currentScopeError = await tableMoveScopeError({
       role, userId: session.user.id, restaurantId,

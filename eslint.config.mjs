@@ -22,6 +22,7 @@ const MIGRATED = [
   // de una cuenta nacieron trilingües, quedan blindados de una.
   "src/app/operator/settings/caja/**/*.{ts,tsx}",
   "src/lib/pos/**/*.{ts,tsx}",
+  "src/app/operator/caja/**/*.{ts,tsx}",
   "src/lib/orders/orderPlace.ts",
   "src/lib/orders/openOrderPlace.ts",
   "src/lib/print/ticketDestination.ts",

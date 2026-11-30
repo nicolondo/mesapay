@@ -42,7 +42,7 @@ const FULL_NAV = buildOperatorNav({
   enabledModules: MODULE_SLUGS,
   hasBar: true,
   counterMode: false,
-  reservationsEnabled: true,
+  reservationsEnabled: true, posEnabled: true,
 });
 const FULL_NAV_HREFS = FULL_NAV.flatMap((e) =>
   "children" in e ? e.children.map((c) => c.href) : [e.href],

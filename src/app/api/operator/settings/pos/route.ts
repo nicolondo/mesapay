@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { getActiveRestaurantId } from "@/lib/activeRestaurant";
 import { recordAuditEvent } from "@/lib/auditLog";
 import { POS_SCREEN_NOT_SHIPPED, POS_SCREEN_SHIPPED } from "@/lib/pos/posSettings";
+import { lockPosTickets } from "@/lib/pos/posTicket";
 
 /**
  * Guarda los interruptores del POS de mostrador del comercio activo:
@@ -78,7 +79,20 @@ async function PUTHandler(req: Request) {
     return NextResponse.json({ error: "nothing_to_update" }, { status: 400 });
   }
 
-  await db.restaurant.update({ where: { id: restaurantId }, data });
+  if (data.posEnabled === undefined) {
+    await db.restaurant.update({ where: { id: restaurantId }, data });
+  } else {
+    // ENCENDER O APAGAR SE SERIALIZA CON ABRIR TIQUETES. Sin esto, una
+    // apertura que ya estaba esperando el lock del pool podía crear su
+    // fila `pos` DESPUÉS del apagado, y esa fila ya no se borra (la FK
+    // `Order.tableId` es RESTRICT). Tomando el mismo lock, o la apertura
+    // termina antes de que se apague, o ve el apagado ya commiteado y no
+    // crea nada. Ver `openPosTicketInTx`.
+    await db.$transaction(async (tx) => {
+      await lockPosTickets(tx, restaurantId);
+      await tx.restaurant.update({ where: { id: restaurantId }, data });
+    });
+  }
 
   await recordAuditEvent({
     kind: "restaurant.pos.update",

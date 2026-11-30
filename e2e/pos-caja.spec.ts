@@ -1,0 +1,751 @@
+import { test, expect, type Page } from "@playwright/test";
+import { PrismaClient } from "@prisma/client";
+import bcrypt from "bcryptjs";
+import { randomUUID } from "node:crypto";
+
+/**
+ * EL POS DE MOSTRADOR, de punta a punta, en un restaurante DE MESAS.
+ *
+ * Ese es el caso difícil: un comercio de mesas con la caja encendida.
+ * Lo que se verifica es que el cajero puede armar el tiquete y que esa
+ * venta NO se cuela en ninguna pantalla del salón.
+ *
+ * El interruptor se enciende escribiendo la columna `posEnabled` de este
+ * comercio de prueba. No hay ninguna otra forma: `POS_SCREEN_SHIPPED`
+ * sigue en false, así que la ruta que enciende el POS la rechaza, y en
+ * producción la pantalla es inalcanzable. Ver src/lib/pos/posTableKind.ts.
+ */
+const application = new URL(process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3411");
+const database = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
+test.skip(
+  !["localhost", "127.0.0.1"].includes(application.hostname) ||
+    !["localhost", "127.0.0.1"].includes(database.hostname) ||
+    !/^\/mesapay_.*validation$/.test(database.pathname),
+  "El POS de caja necesita servicios locales aislados",
+);
+test.setTimeout(120_000);
+test.use({ actionTimeout: 15_000, navigationTimeout: 60_000 });
+
+const db = new PrismaClient();
+const tenants = new Set<string>();
+
+async function fixture(page: Page) {
+  const uid = randomUUID();
+  // Restaurante DE MESAS con la caja encendida: el caso que hay que cuidar.
+  const restaurant = await db.restaurant.create({
+    data: {
+      name: "POS caja validation",
+      slug: `pos-caja-${uid}`,
+      serviceMode: "table",
+      posEnabled: true,
+      salesTaxKind: "inc",
+      salesTaxPct: 8,
+      kitchenAutoFire: false,
+      barPrintEnabled: false,
+      kitchenPrintEnabled: false,
+    },
+  });
+  tenants.add(restaurant.id);
+  const user = await db.user.create({
+    data: {
+      restaurantId: restaurant.id,
+      email: `pos-caja-${uid}@example.test`,
+      name: "Cajera de prueba",
+      role: "operator",
+      passwordHash: await bcrypt.hash(uid, 4),
+    },
+  });
+  // Una mesa del salón con su cuenta abierta: tiene que seguir saliendo.
+  const salonTable = await db.table.create({
+    data: { restaurantId: restaurant.id, number: 7, label: "Terraza", qrToken: randomUUID() },
+  });
+  const category = await db.category.create({
+    data: { restaurantId: restaurant.id, label: "Café", slug: `cafe-${uid}` },
+  });
+  const simple = await db.menuItem.create({
+    data: {
+      restaurantId: restaurant.id, categoryId: category.id,
+      name: "Tinto campesino", priceCents: 280_000,
+    },
+  });
+  const conOpciones = await db.menuItem.create({
+    data: {
+      restaurantId: restaurant.id, categoryId: category.id,
+      name: "Capuchino", priceCents: 720_000,
+      modifiers: [
+        {
+          id: "tam", label: "Tamaño", type: "radio", required: true,
+          opts: [{ label: "Mediano" }, { label: "Grande", priceDeltaCents: 140_000 }],
+        },
+      ],
+    },
+  });
+  const agotado = await db.menuItem.create({
+    data: {
+      restaurantId: restaurant.id, categoryId: category.id,
+      name: "Affogato", priceCents: 1_190_000, available: false,
+    },
+  });
+
+  await page.route(/^https?:\/\//, (route) =>
+    ["localhost", "127.0.0.1"].includes(new URL(route.request().url()).hostname)
+      ? route.continue()
+      : route.abort(),
+  );
+  const headers = {
+    "x-real-ip": `127.7.${parseInt(uid.slice(0, 2), 16)}.${parseInt(uid.slice(2, 4), 16)}`,
+  };
+  await page.setExtraHTTPHeaders(headers);
+  await page.context().addCookies([
+    { name: "MESAPAY_LOCALE", value: "es", domain: application.hostname, path: "/" },
+  ]);
+  const csrf = await (await page.request.get("/api/auth/csrf")).json();
+  const login = await page.request.post("/api/auth/callback/credentials", {
+    headers: { ...headers, "X-Auth-Return-Redirect": "1" },
+    form: {
+      csrfToken: csrf.csrfToken,
+      email: user.email,
+      password: uid,
+      callbackUrl: `${application.origin}/operator/caja`,
+    },
+  });
+  expect(login.ok()).toBe(true);
+  return { restaurant, salonTable, simple, conOpciones, agotado };
+}
+
+test.afterAll(async () => {
+  for (const id of tenants) {
+    await db.order.deleteMany({ where: { restaurantId: id } });
+    await db.table.deleteMany({ where: { restaurantId: id } });
+    await db.restaurant.deleteMany({ where: { id } });
+  }
+  await db.$disconnect();
+});
+
+const caja = (page: Page) => page.goto("/operator/caja");
+const search = (page: Page) =>
+  page.getByLabel("Buscar un producto").locator("visible=true");
+/**
+ * Todo se busca entre lo VISIBLE. Durante un `router.refresh()` el árbol
+ * viejo y el nuevo conviven un instante, así que una consulta a secas
+ * puede pescar dos copias del mismo campo; el usuario sólo ve una.
+ */
+const nameField = (page: Page) =>
+  page.getByPlaceholder("Escribe el nombre del cliente").locator("visible=true");
+const btn = (page: Page, name: RegExp) =>
+  page.getByRole("button", { name }).locator("visible=true");
+
+/**
+ * En una pantalla angosta el tiquete arranca PLEGADO: el nombre y las
+ * acciones secundarias viven dentro. Esto lo abre si hace falta; en una
+ * caja ancha no hay nada que abrir.
+ */
+async function abrirCajon(page: Page) {
+  // Entre lo VISIBLE y la primera, como todo acá: durante un
+  // `router.refresh()` (el Salón refresca solo) el árbol viejo y el
+  // nuevo conviven un instante y hay dos copias del mismo cajón.
+  const nombre = nameField(page).first();
+  if (await nombre.isVisible()) return;
+  await page.locator("[data-pos-dock] button").locator("visible=true").first().click();
+  await expect(nombre).toBeVisible();
+}
+
+/**
+ * Espera a que la pantalla esté QUIETA. Durante un `router.refresh()`
+ * conviven el árbol viejo y el nuevo, y un toque puede caer en el que
+ * está a punto de desaparecer.
+ */
+async function quieto(page: Page) {
+  await expect.poll(() => page.locator("[data-pos-dock]").count(), { timeout: 15_000 }).toBe(1);
+}
+
+/** Lo contrario: vuelve a plegar el cajón para dejar ver la rejilla. */
+async function cerrarCajon(page: Page) {
+  const nombre = nameField(page).first();
+  if (!(await nombre.isVisible())) return;
+  const plegar = page.locator("[data-pos-dock] button").locator("visible=true").first();
+  if ((await plegar.getAttribute("aria-expanded")) !== "true") return;
+  await plegar.click();
+  await expect(nombre).toBeHidden();
+}
+
+/**
+ * «Guardar y seguir» y esperar a que el pedido haya VIAJADO. El rótulo
+ * del tiquete sale del estado local, así que aparece al teclear el
+ * nombre: esperar por él no probaría nada.
+ */
+async function guardar(page: Page) {
+  await abrirCajon(page);
+  const enviado = page.waitForResponse(
+    (r) => /\/api\/tenant\/[^/]+\/orders$/.test(r.url()) && r.request().method() === "POST",
+    { timeout: 30_000 },
+  );
+  await btn(page, /Guardar y seguir/).click();
+  expect((await enviado).ok()).toBe(true);
+  // Al guardar, la caja refresca los datos del servidor. Se le da tiempo
+  // a ese refresco para que no choque con la siguiente navegación.
+  await expect(btn(page, /Nuevo tiquete/)).toBeVisible();
+  await page.waitForTimeout(800);
+}
+
+test("el cajero arma un tiquete y la venta no toca el salón", async ({ page }) => {
+  const { restaurant, salonTable } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  // Un plato SIN opciones entra de un toque.
+  await btn(page, /Tinto campesino/).click();
+  await expect(btn(page, /^Cobrar \$/)).toBeEnabled();
+
+  // Un plato CON opciones abre la hoja y no entra hasta elegir.
+  await btn(page, /Capuchino/).click();
+  const hoja = page.locator('[role="dialog"]').locator("visible=true");
+  await expect(hoja).toBeVisible();
+  await expect(hoja.getByRole("button", { name: /^Elige/ }).locator("visible=true")).toBeDisabled();
+  await hoja.getByRole("radio", { name: /Grande/ }).locator("visible=true").click();
+  await hoja.getByRole("button", { name: /^Agregar ·/ }).locator("visible=true").click();
+  await expect(hoja).toBeHidden();
+
+  // Un plato AGOTADO no se puede marcar.
+  await expect(btn(page, /Affogato/)).toBeDisabled();
+
+  await abrirCajon(page);
+  await nameField(page).fill("Laura");
+  await guardar(page);
+
+  // ── La venta existe, es de caja y es PREPAGO ──
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { table: true, rounds: true },
+  });
+  expect(order.customerName).toBe("Laura");
+  expect(order.table.number).toBeLessThanOrEqual(-1000);
+  expect(order.status).toBe("open");
+  // La ronda nace "open": la cocina no la ve hasta que entre la plata.
+  expect(order.rounds.every((r) => r.status === "open")).toBe(true);
+
+  // ── Y NO se cuela en ninguna pantalla del salón ──
+  await page.goto("/operator/tables");
+  // La mesa del salón sigue ahí; el tiquete de caja no aparece.
+  await expect(page.getByText("Terraza").first()).toBeVisible();
+  await expect(page.getByText(String(order.table.number))).toHaveCount(0);
+
+  await page.goto("/operator/serve");
+  await expect(page.getByText(String(order.table.number))).toHaveCount(0);
+
+  await page.goto("/terminal");
+  await expect(page.getByText(String(order.table.number))).toHaveCount(0);
+
+  // La mesa del salón sigue siendo la única del plano.
+  const floor = await db.table.findMany({
+    where: { restaurantId: restaurant.id, kind: "standard" },
+    select: { id: true },
+  });
+  expect(floor.map((t) => t.id)).toEqual([salonTable.id]);
+});
+
+test("dos tiquetes a la vez: la fila de gente del mostrador", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await nameField(page).fill("Laura");
+  await btn(page, /Nuevo tiquete/).click();
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await nameField(page).fill("Carlos");
+  await expect(btn(page, /Laura/)).toBeVisible();
+  await expect(btn(page, /Carlos/)).toBeVisible();
+
+  await guardar(page);
+
+  // Cada tiquete guardado tiene SU fila: no comparten cuenta.
+  const orders = await db.order.findMany({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { table: true },
+  });
+  expect(orders.length).toBeGreaterThanOrEqual(1);
+  const rows = new Set(orders.map((o) => o.tableId));
+  expect(rows.size).toBe(orders.length);
+});
+
+test("retomar un tiquete guardado NO vuelve a mandar lo mismo", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await nameField(page).fill("Laura");
+  await guardar(page);
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { rounds: true, items: true },
+  });
+  expect(order.rounds).toHaveLength(1);
+
+  // Se vuelve al tiquete guardado y se guarda otra vez. Antes, el
+  // carrito seguía creyendo que su Tinto estaba sin mandar y lo mandaba
+  // de nuevo: dos rondas del mismo plato y el doble de plata.
+  await page.getByRole("button", { name: /Laura/ }).locator("visible=true").first().click();
+  await abrirCajon(page);
+  await btn(page, /Guardar y seguir/).click();
+  await page.waitForTimeout(1200);
+
+  const despues = await db.order.findUniqueOrThrow({
+    where: { id: order.id },
+    include: { rounds: true, items: true },
+  });
+  expect(despues.rounds).toHaveLength(1);
+  expect(despues.items).toHaveLength(1);
+  expect(despues.subtotalCents).toBe(order.subtotalCents);
+});
+
+/**
+ * UNA OPERACIÓN A LA VEZ. Con el guardado en vuelo la caja está
+ * congelada: no entra ni sale nada. Antes aceptaba un segundo café,
+ * mostraba $5.600 y abría el checkout con uno de $2.800.
+ */
+test("cobrar con el guardado lento cobra exactamente lo que muestra", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  let lento = true;
+  await page.route(/\/api\/tenant\/[^/]+\/orders$/, async (route) => {
+    if (lento && route.request().method() === "POST") {
+      lento = false;
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    await route.continue();
+  });
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await nameField(page).fill("Red");
+  const mostrado = await btn(page, /^Cobrar \$/).innerText();
+  await btn(page, /^Cobrar \$/).click();
+
+  // Mientras viaja: nada se puede tocar.
+  await page.waitForTimeout(400);
+  await btn(page, /Tinto campesino/).click({ force: true }).catch(() => undefined);
+  await expect(page.locator("#pos-customer-name")).toBeDisabled();
+
+  // Sólo con el guardado confirmado se navega al cobro.
+  await page.waitForURL(/\/pay\//, { timeout: 20_000 });
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { items: true },
+  });
+  expect(order.items).toHaveLength(1);
+  expect(order.subtotalCents).toBe(280_000);
+  // Lo que ofrecía cobrar la caja es lo que hay en la base.
+  expect(mostrado.replace(/\D/g, "")).toBe("2800");
+  expect(page.url()).toContain(order.id);
+});
+
+/**
+ * UN RECHAZO DEFINITIVO devuelve el lote al carrito, editable y con el
+ * motivo a la vista. Antes quedaba atrapado: no había forma de quitarlo
+ * y cada guardado repetía el mismo 400.
+ */
+test("un plato agotado devuelve el lote al carrito y se puede quitar", async ({ page }) => {
+  const { restaurant, agotado } = await fixture(page);
+  // Disponible al cargar la pantalla…
+  await db.menuItem.update({ where: { id: agotado.id }, data: { available: true } });
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  await btn(page, /Tinto campesino/).click();
+  await btn(page, /Affogato/).click();
+  // …y agotado DESPUÉS de marcarlo: el servidor rebota el envío entero.
+  await db.menuItem.update({ where: { id: agotado.id }, data: { available: false } });
+
+  await abrirCajon(page);
+  await btn(page, /Guardar y seguir/).click();
+  await expect(page.getByText(/No pudimos mandar el pedido/).first()).toBeVisible();
+
+  // El lote volvió entero y editable: se quita el agotado y se sigue.
+  const quitar = page.getByRole("button", { name: "Quitar uno" }).locator("visible=true");
+  await expect(quitar).toHaveCount(2);
+  await quitar.last().click();
+  await guardar(page);
+
+  // Y en UNA sola cuenta: el rechazo no deja un tiquete huérfano.
+  const posOrders = await db.order.findMany({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { items: true },
+  });
+  expect(posOrders).toHaveLength(1);
+  expect(posOrders[0].items.map((i) => i.nameSnapshot)).toEqual(["Tinto campesino"]);
+});
+
+/**
+ * UN DESENLACE INCIERTO no devuelve el lote al carrito —la petición
+ * pudo confirmarse igual— y la única salida es reenviar la MISMA copia
+ * con el MISMO token. Nunca dos rondas.
+ */
+test("sin respuesta, reintentar confirma UNA sola ronda", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  // Las dos primeras llegan al servidor y su respuesta se pierde: el
+  // intento y su reintento automático. La tercera es la del cajero.
+  let perdidas = 0;
+  await page.route(/\/api\/tenant\/[^/]+\/orders$/, async (route) => {
+    if (perdidas < 2 && route.request().method() === "POST") {
+      perdidas += 1;
+      await route.fetch();
+      await route.abort("connectionreset");
+      return;
+    }
+    await route.continue();
+  });
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await btn(page, /Guardar y seguir/).click();
+
+  const reintentar = btn(page, /Reintentar el envío/);
+  await expect(reintentar).toBeVisible({ timeout: 20_000 });
+  // El lote NO volvió al carrito: sigue congelado y contando.
+  await expect(btn(page, /^Cobrar \$ ?2.800/)).toBeVisible();
+  await reintentar.click();
+  await expect(reintentar).toBeHidden({ timeout: 20_000 });
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { rounds: true, items: true },
+  });
+  expect(order.rounds).toHaveLength(1);
+  expect(order.items).toHaveLength(1);
+  expect(order.subtotalCents).toBe(280_000);
+});
+
+/**
+ * EL REFRESCO TRAE LOS TOKENS YA CONFIRMADOS. Si el lote que estábamos
+ * esperando está entre ellos, se deja de esperar y no se suma dos veces.
+ * Antes la ficha mostraba «Enviado» + «Sin confirmar» y ofrecía cobrar
+ * el doble de lo que había en la base.
+ */
+test("un lote incierto que ya estaba guardado no duplica el importe", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  let perdidas = 0;
+  await page.route(/\/api\/tenant\/[^/]+\/orders$/, async (route) => {
+    if (perdidas < 2 && route.request().method() === "POST") {
+      perdidas += 1;
+      await route.fetch();
+      await route.abort("connectionreset");
+      return;
+    }
+    await route.continue();
+  });
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await nameField(page).fill("Red");
+  await btn(page, /Guardar y seguir/).click();
+  await expect(btn(page, /Reintentar el envío/)).toBeVisible({ timeout: 20_000 });
+
+  // Otro tiquete que sí se guarda: su refresco trae los tokens de la
+  // cuenta de al lado, y con ellos el lote incierto se da por hecho.
+  await quieto(page);
+  await cerrarCajon(page);
+  await btn(page, /Nuevo tiquete/).click();
+  await btn(page, /Tinto campesino/).click();
+  await guardar(page);
+
+  await quieto(page);
+  await cerrarCajon(page);
+  await page.getByRole("button", { name: /Red/ }).locator("visible=true").first().click();
+  await expect(btn(page, /Reintentar el envío/)).toHaveCount(0);
+  // Un solo café: el de la base, no dos.
+  await expect(btn(page, /^Cobrar \$ ?2.800/)).toBeVisible();
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, customerName: "Red" },
+    include: { rounds: true },
+  });
+  expect(order.rounds).toHaveLength(1);
+  expect(order.subtotalCents).toBe(280_000);
+});
+
+/**
+ * DOS PESTAÑAS DE LA MISMA CAJA. B renombra; A, que no estaba
+ * escribiendo, recibe el refresco y al guardar le devolvía a la base el
+ * nombre viejo.
+ */
+test("la caja que no estaba escribiendo no revive el nombre viejo", async ({ page, context }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await nameField(page).fill("Laura");
+  await guardar(page);
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+  });
+
+  // La otra pestaña renombra el tiquete.
+  const otra = await context.newPage();
+  await otra.goto("/operator/caja");
+  await otra.getByRole("button", { name: /Laura/ }).locator("visible=true").first().click();
+  await abrirCajon(otra);
+  await nameField(otra).fill("Camila");
+  await otra.locator("[data-pos-dock] button").locator("visible=true").first().click();
+  await btn(otra, /Tinto campesino/).click();
+  await abrirCajon(otra);
+  await guardar(otra);
+  expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).customerName).toBe("Camila");
+
+  // La primera NO recarga: sigue con su estado en memoria. Guarda OTRO
+  // tiquete, que es lo que dispara el refresco de la pantalla, y ahí
+  // recibe el nombre nuevo del servidor sin haber tocado el campo.
+  await quieto(page);
+  await cerrarCajon(page);
+  await btn(page, /Nuevo tiquete/).click();
+  await btn(page, /Tinto campesino/).click();
+  await expect(btn(page, /^Cobrar \$/)).toBeEnabled();
+  await guardar(page);
+
+  // Y ahora vuelve al tiquete de antes y le agrega algo, sin tocar el
+  // nombre. Antes, al guardar, le devolvía «Laura» a la base.
+  await quieto(page);
+  await cerrarCajon(page);
+  await page.getByRole("button", { name: /Camila|Laura/ }).locator("visible=true").first().click();
+  await cerrarCajon(page);
+  await btn(page, /Tinto campesino/).click();
+  await expect(btn(page, /^Cobrar \$/)).toBeEnabled();
+  await quieto(page);
+  await abrirCajon(page);
+  await expect(btn(page, /Guardar y seguir/)).toBeEnabled();
+  await btn(page, /Guardar y seguir/).click();
+  await page.waitForTimeout(2000);
+
+  expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).customerName).toBe("Camila");
+  await otra.close();
+});
+
+/**
+ * EL RECOLECTOR SE LLEVÓ EL TIQUETE. El cajero tiene en pantalla uno que
+ * quedó vacío en el servidor (su apertura se perdió) y que otra apertura
+ * recogió media hora después. Al guardar, el aviso tiene que ser claro y
+ * no puede perderse lo que lleva marcado.
+ */
+test("si el tiquete ya no está, se avisa y no se pierde lo marcado", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await nameField(page).fill("Laura");
+  await guardar(page);
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+  });
+  // Lo que haría el recolector con un residuo de media hora.
+  await db.order.update({ where: { id: order.id }, data: { status: "cancelled" } });
+
+  await quieto(page);
+  await cerrarCajon(page);
+  await page.getByRole("button", { name: /Laura/ }).locator("visible=true").first().click();
+  await cerrarCajon(page);
+  await btn(page, /Capuchino/).click();
+  const hoja = page.locator('[role="dialog"]').locator("visible=true");
+  await hoja.getByRole("radio", { name: /Mediano/ }).locator("visible=true").click();
+  await hoja.getByRole("button", { name: /^Agregar ·/ }).locator("visible=true").click();
+  await abrirCajon(page);
+  await btn(page, /Guardar y seguir/).click();
+
+  // El aviso, y el capuchino sigue en el tiquete.
+  await expect(page.getByText(/ya no está abierto/).first()).toBeVisible();
+  await expect(btn(page, /^Cobrar \$/)).toBeEnabled();
+
+  // Volver a guardar abre un tiquete NUEVO con lo que llevaba marcado.
+  await guardar(page);
+  const abiertas = await db.order.findMany({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" }, status: "open" },
+    include: { items: true },
+  });
+  expect(abiertas).toHaveLength(1);
+  expect(abiertas[0].id).not.toBe(order.id);
+  expect(abiertas[0].items.map((i) => i.nameSnapshot)).toEqual(["Capuchino"]);
+  expect(abiertas[0].customerName).toBe("Laura");
+});
+
+test("borrar el nombre lo borra también en la cuenta", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await nameField(page).fill("Laura");
+  await guardar(page);
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+  });
+  expect(order.customerName).toBe("Laura");
+
+  // Se retoma, se borra el nombre y se guarda: antes el PATCH no se
+  // mandaba y la cuenta se quedaba llamando «Laura» a otra persona.
+  await page.getByRole("button", { name: /Laura/ }).locator("visible=true").first().click();
+  await abrirCajon(page);
+  await nameField(page).fill("");
+  await btn(page, /Guardar y seguir/).click();
+  await page.waitForTimeout(1200);
+
+  const despues = await db.order.findUniqueOrThrow({ where: { id: order.id } });
+  expect(despues.customerName).toBeNull();
+});
+
+test("un dígito en la nota no cambia el precio del plato", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+
+  await btn(page, /Capuchino/).click();
+  const hoja = page.locator('[role="dialog"]').locator("visible=true");
+  await expect(hoja).toBeVisible();
+  // Mediano elegido a mano; «Grande» cuesta $1.400 más.
+  await hoja.getByRole("radio", { name: /Mediano/ }).locator("visible=true").click();
+  const agregar = hoja.getByRole("button", { name: /^Agregar ·/ }).locator("visible=true");
+  const antes = await agregar.innerText();
+
+  const nota = hoja.getByRole("textbox").locator("visible=true");
+  await nota.fill("");
+  await nota.type("2 sin azúcar");
+
+  // La nota quedó como se escribió y el precio no se movió.
+  await expect(nota).toHaveValue("2 sin azúcar");
+  expect(await agregar.innerText()).toBe(antes);
+  await expect(hoja.getByRole("radio", { name: /Grande/ })).toHaveAttribute("aria-checked", "false");
+
+  // Y Enter desde la nota tampoco agrega el plato a la fuerza.
+  await nota.press("Enter");
+  await expect(hoja).toBeVisible();
+
+  await agregar.click();
+  await abrirCajon(page);
+  await guardar(page);
+
+  const item = await db.orderItem.findFirstOrThrow({
+    where: { order: { restaurantId: restaurant.id, table: { kind: "pos" } } },
+  });
+  expect(item.notes).toContain("2 sin azúcar");
+  // 720.000 = el capuchino mediano, sin el recargo del grande.
+  expect(item.priceCentsSnapshot).toBe(720_000);
+});
+
+test("sin nombre se cobra igual: el tiquete cae a su código corto", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+
+  await btn(page, /Tinto campesino/).click();
+  // Sin escribir nada en el nombre.
+  await guardar(page);
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+  });
+  expect(order.customerName).toBeNull();
+});
+
+test("«Cobrar» lleva al checkout del personal de siempre", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await nameField(page).fill("Laura");
+  const enviado = page.waitForResponse(
+    (r) => /\/api\/tenant\/[^/]+\/orders$/.test(r.url()) && r.request().method() === "POST",
+    { timeout: 30_000 },
+  );
+  await btn(page, /^Cobrar \$/).click();
+  expect((await enviado).ok()).toBe(true);
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+  });
+  await page.waitForURL(new RegExp(`/pay/${order.id}\\?op=1`), { timeout: 30_000 });
+  // La pantalla de cobro es la misma que la de cualquier cuenta.
+  await expect(page.getByText(/Laura|Cobrar/).first()).toBeVisible();
+});
+
+test("con la caja apagada la pantalla no existe", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await db.restaurant.update({ where: { id: restaurant.id }, data: { posEnabled: false } });
+
+  const res = await page.goto("/operator/caja");
+  // En producción es un 404 seco; el servidor de desarrollo sirve su
+  // propia pantalla de «no encontrado» con 200. Lo que importa en los
+  // dos casos es que la caja NO esté.
+  expect(res?.status() === 404 || (await search(page).count()) === 0).toBe(true);
+  await expect(page.getByLabel("Buscar un producto")).toHaveCount(0);
+
+  // Y la ruta tampoco abre tiquetes.
+  const api = await page.request.post("/api/operator/pos/tickets", { data: {} });
+  expect(api.status()).toBe(404);
+  expect(await db.table.count({ where: { restaurantId: restaurant.id, kind: "pos" } })).toBe(0);
+});
+
+/**
+ * El datáfono Sunmi P3: 360×640, el ancho más estrecho que soportamos.
+ * Con fila de gente el cajero pasa el rato ELIGIENDO productos, así que
+ * el tiquete arranca plegado y la rejilla se queda con la pantalla.
+ */
+test.describe("en el datáfono (360×640)", () => {
+  test.use({ viewport: { width: 360, height: 640 } });
+
+  test("plegado, se ven dos filas enteras de productos y el buscador", async ({ page }) => {
+    await fixture(page);
+    await caja(page);
+    await expect(search(page)).toBeVisible();
+
+    await btn(page, /Tinto campesino/).click();
+    // Se mide con la pantalla QUIETA: durante un `router.refresh()` el
+    // árbol viejo y el nuevo conviven y habría dos cajones que medir.
+    await expect.poll(() => page.locator("[data-pos-dock]").count()).toBe(1);
+    await expect(page.locator("[data-pos-dock]")).toBeVisible();
+
+    const medidas = await page.evaluate(() => {
+      const dock = document.querySelector("[data-pos-dock]")!.getBoundingClientRect();
+      const grid = document.querySelector("[data-pos-grid]")!;
+      const scroller = grid.parentElement!.getBoundingClientRect();
+      const arriba = scroller.top;
+      const abajo = Math.min(scroller.bottom, dock.top);
+      const enteras = [...grid.children]
+        .map((c) => c.getBoundingClientRect())
+        .filter((r) => r.top >= arriba - 1 && r.bottom <= abajo + 1);
+      const buscador = document
+        .querySelector('[data-pos-grid]')!
+        .closest("section")!
+        .querySelector('input[type="search"]')!
+        .getBoundingClientRect();
+      return {
+        filas: new Set(enteras.map((r) => Math.round(r.top))).size,
+        altoDock: Math.round(dock.height),
+        buscadorVisible: buscador.top >= 0 && buscador.bottom <= window.innerHeight,
+      };
+    });
+    expect(medidas.filas).toBeGreaterThanOrEqual(2);
+    // El tiquete plegado no puede comerse la pantalla.
+    expect(medidas.altoDock).toBeLessThan(640 * 0.3);
+    expect(medidas.buscadorVisible).toBe(true);
+
+    // El nombre vive dentro del cajón: plegado no se ve, desplegado sí.
+    await expect(page.locator("#pos-customer-name")).toBeHidden();
+    await page.locator("[data-pos-dock] button").first().click();
+    await expect(page.locator("#pos-customer-name")).toBeVisible();
+    await expect(btn(page, /Guardar y seguir/)).toBeVisible();
+  });
+});

@@ -17,6 +17,8 @@ export type OperatorNavInput = {
   /** `serviceMode === "counter"` → "Mostrador" en vez de "Mesas". */
   counterMode: boolean;
   reservationsEnabled: boolean;
+  /** `Restaurant.posEnabled`: sin POS no hay pantalla de caja que abrir. */
+  posEnabled: boolean;
 };
 
 const leaf = (href: string, labelKey: string): NavLeafDef => ({ href, labelKey });
@@ -114,6 +116,9 @@ export function buildOperatorNav(input: OperatorNavInput): NavEntryDef[] {
 
   return [
     leaf("/operator", "navSummary"),
+    // La caja va de primera cuando está encendida: en un mostrador es LA
+    // pantalla donde se pasa el turno entero.
+    ...(input.posEnabled ? [leaf("/operator/caja", "navPos")] : []),
     leaf("/operator/kitchen", "navKitchen"),
     ...(input.hasBar ? [leaf("/operator/bar", "navBar")] : []),
     leaf("/operator/serve", "navHall"),

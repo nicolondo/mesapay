@@ -3258,7 +3258,8 @@
     "errorDiscard": "Não conseguimos descartar o tíquete.",
     "errorDiscardBusy": "Este tíquete já teve movimento: não dá para descartar.",
     "errorSendConflict": "Esse envio já tinha sido salvo com outros itens. Recarregamos o tíquete.",
-    "linePending": "Sem confirmar"
+    "linePending": "Sem confirmar",
+    "errorTicketGone": "Esse tíquete não está mais aberto. O que você marcou continua aqui: salve de novo e abre um novo."
   },
   "opPosCfg": {
     "noRestaurant": "Nenhum restaurante ativo.",

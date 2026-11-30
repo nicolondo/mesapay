@@ -2,7 +2,7 @@
 // él cuando una ronda viaja y cómo se reconcilia con lo que manda el
 // servidor. Puro, sin React: es donde estuvo el cobro doble y hay que
 // poder probarlo sin montar la pantalla.
-import { cartSubtotalCents, type PosCartLine } from "./posCart";
+import { cartSubtotalCents, clampQty, type PosCartLine } from "./posCart";
 
 export type TicketLine = {
   id: string;
@@ -204,6 +204,46 @@ export function ticketAfterSend(
     pending: ticket.pending?.token === send.token ? null : ticket.pending,
     saved: [...ticket.saved, ...cartLinesAsSaved(send.lines)],
     savedSubtotalCents: ticket.savedSubtotalCents + cartSubtotalCents(send.lines),
+  };
+}
+
+/** Suma líneas al carrito respetando el tope por línea del servidor. */
+function mergeLines(
+  cart: readonly PosCartLine[],
+  extra: readonly PosCartLine[],
+): PosCartLine[] {
+  const out = cart.map((l) => ({ ...l }));
+  for (const line of extra) {
+    const i = out.findIndex((l) => l.key === line.key);
+    if (i >= 0) out[i] = { ...out[i], qty: clampQty(out[i].qty + line.qty) };
+    else out.push({ ...line });
+  }
+  return out;
+}
+
+/**
+ * LA CUENTA YA NO ESTÁ. El recolector se llevó este tiquete por quedar
+ * vacío media hora (una apertura cuya respuesta se perdió), o alguien lo
+ * descartó desde otra caja.
+ *
+ * No se pierde nada de lo que el cajero tenga marcado: lo guardado por
+ * el servidor sí desaparece —ya no existe—, pero el carrito y lo que
+ * estuviera en vuelo vuelven a estar por mandar, y el tiquete queda sin
+ * identidad para que el siguiente guardado abra uno nuevo.
+ */
+export function ticketReopened(t: Ticket): Ticket {
+  return {
+    ...t,
+    orderId: null,
+    tableId: null,
+    shortCode: null,
+    savedName: null,
+    // El nombre que tenga escrito se conserva y viaja al abrir el nuevo.
+    nameDirty: t.customerName.trim().length > 0,
+    cart: mergeLines(t.cart, t.pending?.lines ?? []),
+    pending: null,
+    saved: [],
+    savedSubtotalCents: 0,
   };
 }
 

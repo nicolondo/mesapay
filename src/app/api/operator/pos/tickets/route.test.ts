@@ -11,7 +11,10 @@ const m = vi.hoisted(() => ({
   restaurantId: "r1" as string | null,
   posEnabled: true,
   chargeBlocked: false,
-  opened: { orderId: "o1", shortCode: "AAA111", tableId: "t1", tableNumber: -1000, createdTable: true },
+  opened: {
+    orderId: "o1", shortCode: "AAA111", tableId: "t1", tableNumber: -1000,
+    createdTable: true, collected: [] as { orderId: string; shortCode: string }[],
+  },
   order: null as null | Record<string, unknown>,
   orderUpdate: vi.fn(),
   audit: vi.fn(),
@@ -146,6 +149,32 @@ describe("abrir un tiquete: el freno del interruptor", () => {
       expect.objectContaining({ kind: "order.pos_ticket.open", restaurantId: "r1" }),
     );
     expect(m.publish).toHaveBeenCalled();
+  });
+
+  // El recolector de residuos corre dentro de la apertura y deja su
+  // propio rastro, distinto del descarte que hace el cajero.
+  it("los residuos recogidos quedan auditados aparte", async () => {
+    m.openTicket.mockResolvedValue({
+      ...m.opened,
+      collected: [{ orderId: "viejo1", shortCode: "ZZZ999" }],
+    });
+    expect((await call(POST, "POST", {})).status).toBe(201);
+    expect(m.audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "order.pos_ticket.collect",
+        target: { type: "order", id: "viejo1" },
+      }),
+    );
+    expect(m.audit).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "order.pos_ticket.open" }),
+    );
+  });
+
+  it("sin residuos no deja rastro de recolección", async () => {
+    expect((await call(POST, "POST", {})).status).toBe(201);
+    expect(m.audit).not.toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "order.pos_ticket.collect" }),
+    );
   });
 
   it("el nombre del cliente llega normalizado al pool", async () => {

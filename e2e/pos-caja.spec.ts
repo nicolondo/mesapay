@@ -448,6 +448,55 @@ test("la caja que no estaba escribiendo no revive el nombre viejo", async ({ pag
   await otra.close();
 });
 
+/**
+ * EL RECOLECTOR SE LLEVÓ EL TIQUETE. El cajero tiene en pantalla uno que
+ * quedó vacío en el servidor (su apertura se perdió) y que otra apertura
+ * recogió media hora después. Al guardar, el aviso tiene que ser claro y
+ * no puede perderse lo que lleva marcado.
+ */
+test("si el tiquete ya no está, se avisa y no se pierde lo marcado", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await nameField(page).fill("Laura");
+  await guardar(page);
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+  });
+  // Lo que haría el recolector con un residuo de media hora.
+  await db.order.update({ where: { id: order.id }, data: { status: "cancelled" } });
+
+  await quieto(page);
+  await cerrarCajon(page);
+  await page.getByRole("button", { name: /Laura/ }).locator("visible=true").first().click();
+  await cerrarCajon(page);
+  await btn(page, /Capuchino/).click();
+  const hoja = page.locator('[role="dialog"]').locator("visible=true");
+  await hoja.getByRole("radio", { name: /Mediano/ }).locator("visible=true").click();
+  await hoja.getByRole("button", { name: /^Agregar ·/ }).locator("visible=true").click();
+  await abrirCajon(page);
+  await btn(page, /Guardar y seguir/).click();
+
+  // El aviso, y el capuchino sigue en el tiquete.
+  await expect(page.getByText(/ya no está abierto/).first()).toBeVisible();
+  await expect(btn(page, /^Cobrar \$/)).toBeEnabled();
+
+  // Volver a guardar abre un tiquete NUEVO con lo que llevaba marcado.
+  await guardar(page);
+  const abiertas = await db.order.findMany({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" }, status: "open" },
+    include: { items: true },
+  });
+  expect(abiertas).toHaveLength(1);
+  expect(abiertas[0].id).not.toBe(order.id);
+  expect(abiertas[0].items.map((i) => i.nameSnapshot)).toEqual(["Capuchino"]);
+  expect(abiertas[0].customerName).toBe("Laura");
+});
+
 test("borrar el nombre lo borra también en la cuenta", async ({ page }) => {
   const { restaurant } = await fixture(page);
   await caja(page);

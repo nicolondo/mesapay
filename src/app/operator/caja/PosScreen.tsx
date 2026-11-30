@@ -28,6 +28,7 @@ import {
   ticketAfterSend,
   ticketFromSaved,
   ticketIsEmpty,
+  ticketReopened,
   ticketTotalCents,
   ticketUnitCount,
   ticketWithPending,
@@ -214,6 +215,31 @@ export function PosScreen({
    * lote siguiente con un token nuevo. Dar por guardado algo que no
    * viajó en la copia confirmada fue exactamente el fallo anterior.
    */
+  /** Códigos con los que el servidor dice «esa cuenta ya no está». */
+  function ticketGoneCode(code: unknown): boolean {
+    return code === "order_closed" || code === "ticket_closed" || code === "not_found";
+  }
+
+  /**
+   * El recolector se llevó este tiquete (quedó vacío media hora porque
+   * su apertura se perdió) o lo descartaron desde otra caja. No se
+   * pierde lo marcado: vuelve al carrito y el siguiente guardado abre un
+   * tiquete nuevo.
+   */
+  function reopenTicket(ticketKey: string) {
+    patchTicket(ticketKey, ticketReopened);
+    setError(t("errorTicketGone"));
+    router.refresh();
+  }
+
+  /** ¿La respuesta dice que la cuenta ya no está? Si sí, la recupera. */
+  async function recoveredIfGone(ticketKey: string, res: Response): Promise<boolean> {
+    const code = await res.json().then((b) => b?.error).catch(() => null);
+    if (!ticketGoneCode(code)) return false;
+    reopenTicket(ticketKey);
+    return true;
+  }
+
   async function persist(ticketKey: string): Promise<string | null> {
     setError(null);
     const first = tickets.find((x) => x.key === ticketKey);
@@ -265,6 +291,7 @@ export function PosScreen({
           body: JSON.stringify({ orderId, customerName: name }),
         });
         if (!res.ok) {
+          if (await recoveredIfGone(ticketKey, res)) return null;
           setError(t("errorName"));
           return null;
         }
@@ -291,10 +318,14 @@ export function PosScreen({
           }),
         });
         if (!res.ok) {
+          const code = await res.json().then((b) => b?.error).catch(() => null);
+          if (ticketGoneCode(code)) {
+            reopenTicket(ticketKey);
+            return null;
+          }
           // 409 con este código = el token ya guardó OTRO cuerpo. No
           // debería pasar con la copia inmutable; si pasa, la verdad es
           // la del servidor y se recarga en vez de inventar un estado.
-          const code = await res.json().then((b) => b?.error).catch(() => null);
           setError(t(code === "round_token_conflict" ? "errorSendConflict" : "errorSend"));
           if (code === "round_token_conflict") {
             patchTicket(ticketKey, (x) => ({ ...x, pending: null }));

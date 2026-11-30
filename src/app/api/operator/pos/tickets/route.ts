@@ -7,7 +7,11 @@ import { lockOrder } from "@/lib/orderLock";
 import { publishOrderEvent } from "@/lib/events";
 import { recordAuditEvent } from "@/lib/auditLog";
 import { posAccess, posDenied } from "@/lib/pos/posPolicy";
-import { discardPosTicketInTx, openPosTicketInTx } from "@/lib/pos/posTicket";
+import {
+  discardPosTicketInTx,
+  openPosTicketInTx,
+  STALE_EMPTY_TICKET_MINUTES,
+} from "@/lib/pos/posTicket";
 import { customerNameSchema } from "@/lib/orders/customerNameSchema";
 
 /**
@@ -55,6 +59,22 @@ async function POSTHandler(req: Request) {
   // pool. No se creó nada: se responde como si la ruta no existiera.
   if (!opened) {
     return NextResponse.json({ error: "pos_disabled" }, { status: 404 });
+  }
+
+  // Los residuos que la apertura recogió de paso. Mismo rastro que un
+  // descarte del cajero, con otro `kind` para distinguir quién lo tiró.
+  for (const stale of opened.collected) {
+    await recordAuditEvent({
+      kind: "order.pos_ticket.collect",
+      restaurantId: access.restaurantId,
+      target: { type: "order", id: stale.orderId },
+      summary: `Recogió el tiquete de caja vacío ${stale.shortCode} (residuo de una apertura perdida)`,
+      diff: { after: { reason: "stale_empty", minutes: STALE_EMPTY_TICKET_MINUTES } },
+    });
+    publishOrderEvent(access.restaurantId, {
+      type: "order.updated",
+      orderId: stale.orderId,
+    });
   }
 
   await recordAuditEvent({

@@ -8,7 +8,13 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { db } from "../src/lib/db";
-import { lockPosTickets, openPosTicketInTx, nextPosTableNumber } from "../src/lib/pos/posTicket";
+import {
+  lockPosTickets,
+  openPosTicketInTx,
+  nextPosTableNumber,
+  STALE_EMPTY_TICKET_MINUTES,
+} from "../src/lib/pos/posTicket";
+import { listOpenOrders } from "../src/lib/shift";
 import { openManualInvoiceInTx } from "../src/lib/manualInvoice";
 import { topSellingMenuItemIds } from "../src/lib/pos/posBestSellers";
 
@@ -261,5 +267,175 @@ describe("«Más vendidos» cuenta ventas COBRADAS", () => {
     await line(anulada.id, cancelado.id, 10);
 
     expect(await topSellingMenuItemIds(db, restaurantId)).toEqual([cobrado.id]);
+  });
+});
+
+describe("el recolector de residuos de apertura", () => {
+  const minutosAtras = (m: number) => new Date(Date.now() - m * 60_000);
+  /** Abre como la ruta, pero con el reloj inyectado. */
+  const abrirEn = (restaurantId: string, now: Date) =>
+    db.$transaction((tx) => openPosTicketInTx(tx, { restaurantId, locale: "es", now }));
+
+  async function residuo(restaurantId: string, minutos: number) {
+    const abierto = await openTicketLikeRoute(restaurantId);
+    if ("error" in abierto) throw new Error(abierto.error);
+    await db.order.update({
+      where: { id: abierto.orderId },
+      data: { createdAt: minutosAtras(minutos) },
+    });
+    return abierto;
+  }
+
+  it("una apertura perdida y su reintento dejan DOS órdenes", async () => {
+    const restaurantId = await newTenant(true);
+    const a = await openTicketLikeRoute(restaurantId);
+    const b = await openTicketLikeRoute(restaurantId);
+    if ("error" in a || "error" in b) throw new Error("no abrió");
+    expect(a.orderId).not.toBe(b.orderId);
+    expect(await db.order.count({ where: { restaurantId, status: "open" } })).toBe(2);
+  });
+
+  it("pasados los 30 minutos, la siguiente apertura recoge SÓLO la vacía", async () => {
+    const restaurantId = await newTenant(true);
+    // El reciente primero: cada apertura recoge, así que si el residuo
+    // naciera antes se lo llevaría ya esta.
+    const reciente = await openTicketLikeRoute(restaurantId);
+    if ("error" in reciente) throw new Error(reciente.error);
+    const viejo = await residuo(restaurantId, STALE_EMPTY_TICKET_MINUTES + 1);
+
+    const nuevo = await abrirEn(restaurantId, new Date());
+    expect(nuevo!.collected.map((c) => c.orderId)).toEqual([viejo.orderId]);
+    expect((await db.order.findUniqueOrThrow({ where: { id: viejo.orderId } })).status)
+      .toBe("cancelled");
+    expect((await db.order.findUniqueOrThrow({ where: { id: reciente.orderId } })).status)
+      .toBe("open");
+  });
+
+  it("una vacía de 29 minutos no se toca", async () => {
+    const restaurantId = await newTenant(true);
+    const casi = await residuo(restaurantId, STALE_EMPTY_TICKET_MINUTES - 1);
+    const nuevo = await abrirEn(restaurantId, new Date());
+    expect(nuevo!.collected).toEqual([]);
+    expect((await db.order.findUniqueOrThrow({ where: { id: casi.orderId } })).status).toBe("open");
+  });
+
+  it("una vieja CON LÍNEAS nunca se toca", async () => {
+    const restaurantId = await newTenant(true);
+    const vieja = await residuo(restaurantId, STALE_EMPTY_TICKET_MINUTES + 120);
+    const category = await db.category.create({
+      data: { restaurantId, label: "Café", slug: `cafe-${randomUUID()}` },
+    });
+    const item = await db.menuItem.create({
+      data: { restaurantId, categoryId: category.id, name: "Tinto", priceCents: 1000 },
+    });
+    await db.orderItem.create({
+      data: {
+        orderId: vieja.orderId, menuItemId: item.id, qty: 1,
+        nameSnapshot: "Tinto", priceCentsSnapshot: 1000,
+      },
+    });
+    const nuevo = await abrirEn(restaurantId, new Date());
+    expect(nuevo!.collected).toEqual([]);
+    expect((await db.order.findUniqueOrThrow({ where: { id: vieja.orderId } })).status).toBe("open");
+  });
+
+  it("una vieja CON UN PAGO nunca se toca", async () => {
+    const restaurantId = await newTenant(true);
+    const vieja = await residuo(restaurantId, STALE_EMPTY_TICKET_MINUTES + 120);
+    // El pago exige saldo: se le pone un importe a la cuenta.
+    await db.order.update({
+      where: { id: vieja.orderId },
+      data: { subtotalCents: 1000, totalCents: 1000 },
+    });
+    await db.payment.create({
+      data: { orderId: vieja.orderId, amountCents: 1000, method: "cash", status: "pending" },
+    });
+    const nuevo = await abrirEn(restaurantId, new Date());
+    expect(nuevo!.collected).toEqual([]);
+    expect((await db.order.findUniqueOrThrow({ where: { id: vieja.orderId } })).status).toBe("open");
+  });
+
+  it("CARRERA: si le entra una ronda mientras se recoge, sobrevive", async () => {
+    const restaurantId = await newTenant(true);
+    const vieja = await residuo(restaurantId, STALE_EMPTY_TICKET_MINUTES + 120);
+    const category = await db.category.create({
+      data: { restaurantId, label: "Café", slug: `cafe-${randomUUID()}` },
+    });
+    const item = await db.menuItem.create({
+      data: { restaurantId, categoryId: category.id, name: "Tinto", priceCents: 1000 },
+    });
+
+    // A: toma el lock de la cuenta y le mete una línea, despacio.
+    const entraComida = db.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${vieja.orderId} FOR UPDATE`;
+        await tx.$executeRaw`SELECT pg_sleep(0.4)`;
+        await tx.orderItem.create({
+          data: {
+            orderId: vieja.orderId, menuItemId: item.id, qty: 1,
+            nameSnapshot: "Tinto", priceCentsSnapshot: 1000,
+          },
+        });
+      },
+      { timeout: 20_000 },
+    );
+    await new Promise((r) => setTimeout(r, 80));
+    // B: la apertura, que ve la cuenta vacía al listar candidatas y se
+    // queda esperando el lock antes de decidir.
+    const apertura = abrirEn(restaurantId, new Date());
+    const [, nuevo] = await Promise.all([entraComida, apertura]);
+
+    expect(nuevo!.collected).toEqual([]);
+    expect((await db.order.findUniqueOrThrow({ where: { id: vieja.orderId } })).status).toBe("open");
+  }, 30_000);
+
+  it("los residuos de OTRO comercio no se tocan", async () => {
+    const mio = await newTenant(true);
+    const ajeno = await newTenant(true);
+    const suyo = await residuo(ajeno, STALE_EMPTY_TICKET_MINUTES + 120);
+    const nuevo = await abrirEn(mio, new Date());
+    expect(nuevo!.collected).toEqual([]);
+    expect((await db.order.findUniqueOrThrow({ where: { id: suyo.orderId } })).status).toBe("open");
+  });
+
+  it("una MESA DEL SALÓN vacía y vieja no se toca", async () => {
+    const restaurantId = await newTenant(true);
+    const mesa = await db.table.create({
+      data: { restaurantId, number: 5, qrToken: randomUUID() },
+    });
+    const cuenta = await db.order.create({
+      data: {
+        restaurantId, tableId: mesa.id, status: "open",
+        shortCode: randomUUID().slice(0, 6),
+        createdAt: minutosAtras(STALE_EMPTY_TICKET_MINUTES + 120),
+      },
+    });
+    const nuevo = await abrirEn(restaurantId, new Date());
+    expect(nuevo!.collected).toEqual([]);
+    expect((await db.order.findUniqueOrThrow({ where: { id: cuenta.id } })).status).toBe("open");
+    // Y sigue frenando el cierre, como cualquier mesa abierta.
+    const abiertas = await listOpenOrders(restaurantId, minutosAtras(60 * 24));
+    expect(abiertas.map((o) => o.id)).toContain(cuenta.id);
+  });
+
+  it("la fila del residuo vuelve al pool en vez de crecer", async () => {
+    const restaurantId = await newTenant(true);
+    const viejo = await residuo(restaurantId, STALE_EMPTY_TICKET_MINUTES + 1);
+    const antes = await db.table.findUniqueOrThrow({
+      where: { id: viejo.tableId },
+      select: { qrToken: true, number: true },
+    });
+
+    const nuevo = await abrirEn(restaurantId, new Date());
+    expect(nuevo!.collected).toHaveLength(1);
+    // Reutiliza la MISMA fila: ni una más en el pool, mismo qrToken.
+    expect(nuevo!.tableId).toBe(viejo.tableId);
+    expect(nuevo!.createdTable).toBe(false);
+    expect(await posRows(restaurantId)).toBe(1);
+    const despues = await db.table.findUniqueOrThrow({
+      where: { id: viejo.tableId },
+      select: { qrToken: true, number: true },
+    });
+    expect(despues).toEqual(antes);
   });
 });

@@ -3258,7 +3258,8 @@
     "errorDiscard": "We could not discard the ticket.",
     "errorDiscardBusy": "This ticket already has activity: it cannot be discarded.",
     "errorSendConflict": "That submission was already saved with different items. We reloaded the ticket.",
-    "linePending": "Unconfirmed"
+    "linePending": "Unconfirmed",
+    "errorTicketGone": "That ticket is no longer open. What you rang up is still here: save again and a new one opens."
   },
   "opPosCfg": {
     "noRestaurant": "No active restaurant.",

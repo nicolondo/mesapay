@@ -11,6 +11,7 @@ import {
   subtractSent,
   ticketAfterSend,
   ticketFromSaved,
+  ticketReopened,
   ticketTotalCents,
   ticketUnitCount,
   ticketWithPending,
@@ -184,5 +185,42 @@ describe("el servidor manda sobre lo guardado", () => {
 
   it("sin nada abierto queda un tiquete en blanco, nunca cero", () => {
     expect(mergeServerTickets([], [])).toHaveLength(1);
+  });
+});
+
+describe("el recolector se llevó el tiquete", () => {
+  it("lo marcado vuelve al carrito y el tiquete queda sin identidad", () => {
+    const t = {
+      ...ticketFromSaved(saved()),
+      cart: addToCart([], pan),
+      pending: { token: "tok", lines: addToCart([], tinto) },
+    };
+    const x = ticketReopened(t);
+    expect(x.orderId).toBeNull();
+    expect(x.tableId).toBeNull();
+    expect(x.shortCode).toBeNull();
+    expect(x.pending).toBeNull();
+    // Nada se pierde: lo del carrito y lo que estaba en vuelo.
+    expect(x.cart.map((l) => l.name).sort()).toEqual(["Almojábana", "Tinto campesino"]);
+    // Lo que el servidor tenía guardado sí desaparece: ya no existe.
+    expect(x.saved).toEqual([]);
+    expect(x.savedSubtotalCents).toBe(0);
+  });
+
+  it("si la misma línea estaba en los dos lados, se suman", () => {
+    const t = {
+      ...newTicket(),
+      cart: addToCart([], tinto),
+      pending: { token: "tok", lines: addToCart([], tinto) },
+    };
+    expect(ticketReopened(t).cart.map((l) => l.qty)).toEqual([2]);
+  });
+
+  it("el nombre escrito se conserva y viaja al abrir el nuevo", () => {
+    const t = { ...ticketFromSaved(saved({ customerName: "Laura" })), cart: addToCart([], pan) };
+    const x = ticketReopened(t);
+    expect(x.customerName).toBe("Laura");
+    expect(x.nameDirty).toBe(true);
+    expect(x.savedName).toBeNull();
   });
 });

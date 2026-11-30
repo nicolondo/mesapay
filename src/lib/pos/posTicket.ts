@@ -2,6 +2,8 @@ import type { Prisma } from "@prisma/client";
 import { randomBytes } from "node:crypto";
 import { shortCode } from "@/lib/shortCode";
 import { lockManualInvoices } from "@/lib/manualInvoice";
+import { lockOrder } from "@/lib/orderLock";
+import { EMPTY_POS_TICKET } from "@/lib/pos/posServe";
 
 /**
  * TIQUETE DE CAJA — la cuenta que arma el cajero en el POS de mostrador.
@@ -27,6 +29,18 @@ import { lockManualInvoices } from "@/lib/manualInvoice";
  */
 
 export const POS_TABLE_FIRST_NUMBER = -1000;
+
+/**
+ * CUÁNTO VIVE UN RESIDUO antes de que lo recoja la siguiente apertura.
+ *
+ * Un tiquete de caja sólo está vacío EN EL SERVIDOR entre que se abre y
+ * que llega el POST de su ronda —van seguidos— o mientras el cajero
+ * corrige un guardado que el servidor rechazó (un plato agotado, por
+ * ejemplo). Eso son segundos o pocos minutos. Media hora deja margen de
+ * sobra para que nadie pierda un tiquete que estaba usando, y recoge el
+ * residuo que deja una apertura cuya respuesta se perdió.
+ */
+export const STALE_EMPTY_TICKET_MINUTES = 30;
 
 /** Rótulo de la fila. Es contenido de DB (como "Pickup"), no un catálogo. */
 export const POS_TABLE_LABEL = "Caja";
@@ -87,6 +101,8 @@ export type OpenedPosTicket = {
   tableNumber: number;
   /** true si hubo que crear una fila nueva (ninguna estaba libre). */
   createdTable: boolean;
+  /** Los residuos que esta apertura recogió de paso (para la auditoría). */
+  collected: CollectedTicket[];
 };
 
 /**
@@ -102,8 +118,15 @@ export type OpenedPosTicket = {
  */
 export async function openPosTicketInTx(
   tx: Prisma.TransactionClient,
-  args: { restaurantId: string; locale: string | null; customerName?: string | null },
+  args: {
+    restaurantId: string;
+    locale: string | null;
+    customerName?: string | null;
+    /** Inyectable para poder probar el recolector sin esperar media hora. */
+    now?: Date;
+  },
 ): Promise<OpenedPosTicket | null> {
+  const now = args.now ?? new Date();
   await lockHiddenTableNumbers(tx, args.restaurantId);
   await lockPosTickets(tx, args.restaurantId);
 
@@ -118,6 +141,8 @@ export async function openPosTicketInTx(
     select: { posEnabled: true },
   });
   if (!tenant?.posEnabled) return null;
+
+  const collected = await collectStaleTicketsInTx(tx, args.restaurantId, now);
 
   // La más "alta" (-1000 antes que -1001) para que el pool no crezca por
   // el fondo cuando la de arriba ya se liberó.
@@ -170,7 +195,56 @@ export async function openPosTicketInTx(
     tableId: table.id,
     tableNumber: table.number,
     createdTable: !free,
+    collected,
   };
+}
+
+export type CollectedTicket = { orderId: string; shortCode: string };
+
+/**
+ * RECOGE LOS RESIDUOS DE APERTURAS PERDIDAS.
+ *
+ * Si la respuesta de una apertura no vuelve, el cajero reintenta y queda
+ * una cuenta de caja abierta y vacía para siempre, ocupando una fila del
+ * pool. No se puede adoptar la vieja al reintentar —`Order` no guarda
+ * quién la abrió, y adoptar «la vacía del comercio» mezclaría la comida
+ * de dos clientes que guardan a la vez—, así que se recoge después.
+ *
+ * Corre dentro de la apertura siguiente, bajo el lock del pool que ya
+ * está tomado, así que no hace falta ningún cron. Cada candidata se
+ * cancela por EL MISMO camino que el descarte del cajero
+ * (`discardPosTicketInTx`, bajo el lock de su cuenta y con su misma
+ * comprobación de «vacío»): si justo en ese instante le entró una ronda
+ * o un pago, no se cancela. La fila queda libre y la reutiliza el pool.
+ */
+export async function collectStaleTicketsInTx(
+  tx: Prisma.TransactionClient,
+  restaurantId: string,
+  now: Date,
+): Promise<CollectedTicket[]> {
+  const cutoff = new Date(now.getTime() - STALE_EMPTY_TICKET_MINUTES * 60_000);
+  const candidates = await tx.order.findMany({
+    // Compuesto con AND: `EMPTY_POS_TICKET` ya habla de `table`, `items`
+    // y `payments`, y con spread se pisarían entre sí.
+    where: {
+      AND: [
+        { restaurantId, createdAt: { lt: cutoff }, ...OPEN_POS_ORDER_FILTER },
+        EMPTY_POS_TICKET,
+      ],
+    },
+    select: { id: true },
+    orderBy: { createdAt: "asc" },
+  });
+
+  const collected: CollectedTicket[] = [];
+  for (const candidate of candidates) {
+    await lockOrder(tx, candidate.id);
+    // La lectura que DECIDE es la de adentro de `discardPosTicketInTx`,
+    // ya con la cuenta bloqueada.
+    const done = await discardPosTicketInTx(tx, candidate.id, restaurantId);
+    if (done.ok) collected.push({ orderId: candidate.id, shortCode: done.shortCode });
+  }
+  return collected;
 }
 
 /**

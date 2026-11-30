@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useRef } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { restoreScrollTop, type ScrollEntry } from "./scrollerHistory";
+import { pickVisibleLink, restoreScrollTop, type ScrollEntry } from "./scrollerHistory";
 
 /** Un enlace a otra ruta abre arriba. Atrás y Adelante restauran la posición
  * de esa entrada del historial. Cambiar sólo la query conserva el scroll. */
@@ -55,17 +55,35 @@ export function ScrollerNavigationReset({ scrollerId }: { scrollerId: string }) 
       ...history.state, mpScrollId: id, mpScrollFrom: entry.from,
     }, "");
     markEntry();
-    const stop = previous && (restoring || !samePath)
-      ? restoreScrollTop(panel, entry.top)
-      : undefined;
     // Al volver, el foco queda en el <body>: se lo devolvemos al enlace por el
     // que se salió, sin mover el scroll que acabamos de restaurar. Sólo si
-    // nadie más lo tiene ya (un autofocus de la pantalla manda).
-    if (restoring && exact?.link) {
-      const target = panel.querySelector<HTMLElement>(`a[href="${CSS.escape(exact.link)}"]`);
-      const idle = document.activeElement === null || document.activeElement === document.body;
-      if (target && idle) target.focus({ preventScroll: true });
-    }
+    // nadie más lo tiene ya (al enfocarlo deja de estar libre, así que no se
+    // repite ni le quita el foco a nadie). Va enganchado a los intentos de
+    // restauración porque la tarjeta puede no estar todavía en el DOM: un
+    // listado que arranca vacío la pinta cuando llegan sus filas.
+    const link = restoring ? exact?.link : undefined;
+    // Se reintenta unos fotogramas: justo al volver, el foco sigue en el
+    // enlace por el que se salió —que se está desmontando— y la tarjeta puede
+    // no estar aún en el DOM. En cuanto el foco queda libre y la tarjeta
+    // existe, se le da; si alguien lo toma antes, se deja en paz.
+    let attempts = 0;
+    let frame = 0;
+    const focusLeftLink = () => {
+      if (!link) return;
+      const active = document.activeElement;
+      // El propio scroller cuenta como «nadie»: algunos shells lo enfocan al
+      // navegar (el del operador lo hace) y eso no es que alguien haya
+      // elegido dónde estar.
+      if (active === null || active === document.body || active === panel) {
+        const target = pickVisibleLink(panel, link);
+        if (target) return target.focus({ preventScroll: true });
+      }
+      if (attempts++ < 10) frame = requestAnimationFrame(focusLeftLink);
+    };
+    const stop = previous && (restoring || !samePath)
+      ? restoreScrollTop(panel, entry.top, () => { attempts = 0; focusLeftLink(); })
+      : undefined;
+    focusLeftLink();
     const onScroll = () => { entry.top = panel.scrollTop; };
     // Save while the outgoing list still owns the panel. After the route
     // commit the shorter detail may already have clamped scrollTop to zero.
@@ -85,6 +103,7 @@ export function ScrollerNavigationReset({ scrollerId }: { scrollerId: string }) 
     panel.addEventListener("scroll", onScroll);
     document.addEventListener("click", onClick, true);
     return () => {
+      cancelAnimationFrame(frame);
       stop?.();
       panel.removeEventListener("scroll", onScroll);
       document.removeEventListener("click", onClick, true);

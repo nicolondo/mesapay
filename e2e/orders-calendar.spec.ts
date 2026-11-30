@@ -220,6 +220,19 @@ test("returning from an order restores the filtered list and its scroll", async 
     await page.screenshot({ path: info.outputPath(`${back}-return.png`) });
     await expect.poll(offset).toBe(top);
   }
+  // El foco vuelve al pedido del que se viene, y a la copia VISIBLE: el
+  // listado pinta tarjetas y tabla a la vez, una oculta según el ancho.
+  const focused = rows.nth(27);
+  const href = await focused.getAttribute("href");
+  await focused.evaluate(element => element.scrollIntoView({ block: "center" }));
+  await focused.click();
+  await scroller.locator('a[href="/operator/orders"]').first().click();
+  await expect(page).toHaveURL(listUrl);
+  await expect.poll(() => page.evaluate(() => {
+    const active = document.activeElement as HTMLElement | null;
+    return { href: active?.getAttribute("href") ?? null, visible: !!active && active.getClientRects().length > 0 };
+  })).toEqual({ href, visible: true });
+
   const direct = await rows.nth(22).getAttribute("href");
   await page.goto(direct!);
   await scroller.locator('a[href="/operator/orders"]').first().click();

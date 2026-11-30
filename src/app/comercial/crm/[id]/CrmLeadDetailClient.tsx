@@ -1644,13 +1644,22 @@ export function CrmLeadDetailClient({
     const slow = setTimeout(() => {
       if (seq === revalidateSeqRef.current) setFreshness("refreshing");
     }, 800);
+    // El aviso lo gobierna SIEMPRE la lectura más reciente, y se apaga pase lo
+    // que pase con ella: si no, al cancelarla una escritura el «Actualizando…»
+    // se quedaba encendido para siempre. Si ya salió otra lectura, ésta calla:
+    // la nueva se encarga.
+    const settle = (next: "ok" | "failed") => {
+      if (seq === revalidateSeqRef.current) setFreshness(next);
+    };
     try {
       const res = await fetch(`/api/crm/leads/${leadId}`, { signal: request.signal });
       if (!res.ok) throw new Error(String(res.status));
       const fresh: LeadDetailPayload = await res.json();
       if (seq !== revalidateSeqRef.current) return; // ya salió una petición posterior
-      if (writes !== writeSeqRef.current) return;   // se guardó algo mientras volaba
-      if (fresh.lead.id !== leadId) return;         // cinturón: nunca otro lead
+      // Se guardó algo mientras volaba: manda lo guardado, que ya está en
+      // pantalla, y no queda lectura pendiente de la que avisar.
+      if (writes !== writeSeqRef.current) return settle("ok");
+      if (fresh.lead.id !== leadId) return settle("ok"); // cinturón: nunca otro lead
       startTransition(() => {
         setLead(fresh.lead);
         setContacts(fresh.contacts);
@@ -1659,10 +1668,12 @@ export function CrmLeadDetailClient({
         setFreshness("ok");
       });
     } catch (error) {
-      // Cancelada: manda la petición nueva, no se avisa de nada.
-      if (error instanceof DOMException && error.name === "AbortError") return;
+      // Cancelada por una lectura posterior: ésa se encargará del aviso.
+      // Cancelada por otra cosa (cambio de ficha, salir): tampoco hay nada
+      // pendiente, así que el aviso se apaga.
+      if (error instanceof DOMException && error.name === "AbortError") return settle("ok");
       // Sin red o error del server: se queda lo que hay, pero dicho.
-      if (seq === revalidateSeqRef.current) setFreshness("failed");
+      settle("failed");
     } finally {
       clearTimeout(slow);
     }
@@ -1674,6 +1685,9 @@ export function CrmLeadDetailClient({
   // atrás/adelante y el que alimenta al listado cuando se vuelve a él.
   const saved = useCallback(() => {
     writeSeqRef.current++;
+    // Lo que esté leyéndose ya no sirve: lo guardado es más nuevo.
+    inFlightRef.current?.abort();
+    inFlightRef.current = null;
     router.refresh();
   }, [router]);
 

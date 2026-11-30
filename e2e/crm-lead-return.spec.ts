@@ -331,6 +331,100 @@ test("cambiar el origen y entrar a un lead antes de que cargue no deja filas de 
   expect(browserErrors).toEqual([]);
 });
 
+test("con el filtro de origen cargando 2 s, la vuelta recupera igual la posición", async ({ page }) => {
+  const { leads, browserErrors } = await fixture(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+
+  // El GET del filtro tarda 2 s.
+  await page.evaluate(() => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/api/crm/leads?") && url.includes("origin=manual")) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+      return original(input, init);
+    };
+  });
+
+  // Tarjeta profunda, se marca «Manual» y se entra ANTES de que llegue el GET:
+  // así la caché queda inservible y, al volver, el listado arranca VACÍO con la
+  // posición guardada fuera de alcance hasta que lleguen las filas. Sin la
+  // señal de «todavía cargando», la restauración se rendía y la vuelta caía a 0.
+  const card = leadLink(page, leads[25].id);
+  await card.evaluate(element => element.scrollIntoView({ block: "center" }));
+  const top = await offset(page);
+  expect(top).toBeGreaterThan(300);
+  await filter.selectOption("manual");
+  await card.click();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
+  await expect(returnToList(page)).toBeVisible();
+
+  await recordFrames(page);
+  await returnToList(page).click();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  // Hay que darle los 2 s del GET más margen.
+  await expect.poll(() => offset(page), { timeout: 15_000 }).toBe(top);
+
+  // Y sin posiciones intermedias por el camino: o 0 con la lista vacía, o ya
+  // la posición buena.
+  const painted = await paintedFrames(page);
+  expect(painted.length).toBeGreaterThan(0);
+  expect([...new Set(painted)].filter(value => value !== 0 && value !== top)).toEqual([]);
+  expect(browserErrors).toEqual([]);
+});
+
+test("el foco vuelve a la tarjeta visible, no a la copia oculta", async ({ page }) => {
+  const { leads, browserErrors } = await fixture(page);
+  const card = leadLink(page, leads[25].id);
+  await card.evaluate(element => element.scrollIntoView({ block: "center" }));
+  await card.click();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
+  await returnToList(page).click();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+
+  // El CRM pinta lista móvil y kanban a la vez, una oculta: el foco tiene que
+  // caer en la que se ve (en escritorio el primer <a> del DOM es el invisible).
+  await expect.poll(() => page.evaluate(() => {
+    const active = document.activeElement as HTMLElement | null;
+    return {
+      href: active?.getAttribute("href") ?? null,
+      visible: !!active && active.getClientRects().length > 0,
+    };
+  })).toEqual({ href: `/comercial/crm/${leads[25].id}`, visible: true });
+  expect(browserErrors).toEqual([]);
+});
+
+test("al guardar durante una lectura lenta, el aviso de actualizando se apaga", async ({ page }) => {
+  const { leads, browserErrors } = await fixture(page);
+  const lead = leads[9];
+  await leadLink(page, lead.id).click();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${lead.id}$`));
+
+  // Las lecturas de la ficha tardan 5 s; las escrituras siguen normales.
+  await page.evaluate(path => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const leyendo = url.includes(path) && (init?.method ?? "GET").toUpperCase() === "GET";
+      if (leyendo) await new Promise(resolve => setTimeout(resolve, 5000));
+      return original(input, init);
+    };
+  }, `/api/crm/leads/${lead.id}`);
+
+  await page.waitForTimeout(1600);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText("Actualizando…").filter({ visible: true })).toHaveCount(1);
+
+  // Se guarda con la lectura en vuelo: al cancelarla, el aviso debe apagarse.
+  await onScreen(page.getByRole("button", { name: /próxima acción|establecer próxima acción/i })).click();
+  await page.locator('input[type="date"]').first().fill("2027-02-20");
+  await page.getByRole("button", { name: /guardar/i }).first().click();
+  await expect(page.getByText("Actualizando…")).toHaveCount(0);
+  await expect(page.getByText("No se pudo actualizar")).toHaveCount(0);
+  expect(browserErrors).toEqual([]);
+});
+
 test("la tarjeta del listado refleja lo editado en la ficha al volver", async ({ page }) => {
   const { leads, browserErrors } = await fixture(page);
   const lead = leads[3];

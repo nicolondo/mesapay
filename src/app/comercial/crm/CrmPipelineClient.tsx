@@ -13,6 +13,7 @@ import { useTranslations, useFormatter } from "next-intl";
 import { openWhatsApp } from "@/lib/crm/openWhatsApp";
 import { applyDrop, applyDropCounts } from "@/lib/crm/kanbanDnd";
 import { navigateToLead } from "@/lib/crm/leadNavigation";
+import { SCROLL_PENDING_ATTR } from "@/components/scrollerHistory";
 import { leadListChanged } from "@/lib/crm/leadListDiff";
 import { CrmNewLeadSheet } from "./CrmNewLeadSheet";
 import { InstallCrmApp } from "../InstallCrmApp";
@@ -537,6 +538,10 @@ export function CrmPipelineClient({
   const [cursor, setCursor] = useState<string | undefined>(restored ? restored.cursor : awaitingRows ? undefined : initialCursor);
   const [hasMore, setHasMore] = useState(restored ? !!restored.cursor && restored.hasMore : !awaitingRows && !!initialCursor);
   const [loading, setLoading] = useState(awaitingRows);
+  // Mientras esto es true, el listado está vacío a la espera de sus filas y lo
+  // dice en el DOM: el mecanismo de scroll lo mira para no rendirse antes de
+  // tiempo (ver SCROLL_PENDING_ATTR).
+  const [rowsPending, setRowsPending] = useState(awaitingRows);
   const [showNewLead, setShowNewLead] = useState(false);
 
   // ── DnD state (desktop kanban only)
@@ -853,7 +858,8 @@ export function CrmPipelineClient({
       // En un timeout para no cambiar estado dentro del propio efecto.
       const pending = setTimeout(() => {
         void fetchLeads({ stage: activeStage, q, assignedTo, reset: true, includeCounts: true })
-          .then(nextCursor => startFilteredKanbanLoad(activeStage, q, assignedTo, nextCursor));
+          .then(nextCursor => startFilteredKanbanLoad(activeStage, q, assignedTo, nextCursor))
+          .finally(() => setRowsPending(false));
       }, 0);
       return () => clearTimeout(pending);
     }
@@ -1059,6 +1065,7 @@ export function CrmPipelineClient({
     // restaura el scroll del <main> compartido y e2e/crm-lead-return.spec.ts
     // mide el primer frame pintado del pipeline por acá.
     <div id="crm-pipeline" className="flex-1 flex flex-col">
+      {rowsPending && <span hidden {...{ [SCROLL_PENDING_ATTR]: "" }} />}
       {/* Config hint */}
       {showConfigHint && (
         <div className="mx-4 mt-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-800">

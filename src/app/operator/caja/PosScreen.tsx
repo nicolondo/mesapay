@@ -134,6 +134,10 @@ export function PosScreen({
   const [query, setQuery] = useState("");
   const [openItem, setOpenItem] = useState<PosMenuItem | null>(null);
   const [busy, setBusy] = useState(false);
+  // En una pantalla angosta el tiquete arranca PLEGADO: con fila de
+  // gente el cajero pasa el rato eligiendo productos, no mirando el
+  // total. En una caja ancha no aplica: ahí el tiquete es una columna.
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -199,8 +203,12 @@ export function PosScreen({
         searchRef.current?.select();
       } else if (e.key === "F3") {
         e.preventDefault();
-        nameRef.current?.focus();
-        nameRef.current?.select();
+        // En compacto el nombre vive dentro del cajón: primero se abre.
+        setSheetOpen(true);
+        requestAnimationFrame(() => {
+          nameRef.current?.focus();
+          nameRef.current?.select();
+        });
       } else if (e.key === "Escape" && typing) {
         (target as HTMLInputElement).blur();
       }
@@ -289,6 +297,7 @@ export function PosScreen({
       return [...saved, fresh];
     });
     setActiveKey(`local-${localTicketSeq}`);
+    setSheetOpen(false);
     router.refresh();
   }
 
@@ -322,6 +331,7 @@ export function PosScreen({
       setActiveKey(next[0].key);
       return next;
     });
+    setSheetOpen(false);
     router.refresh();
   }
 
@@ -329,7 +339,14 @@ export function PosScreen({
     x.customerName.trim() || (x.shortCode ? displayOrderCode(x.shortCode) : t("ticketNew"));
 
   return (
-    <div className="@container flex flex-1 min-h-0 flex-col overflow-hidden bg-op-bg">
+    <div
+      className="@container flex flex-1 min-h-0 flex-col overflow-hidden bg-op-bg"
+      // Alto de la barra del tiquete en compacto (resumen + «Cobrar» +
+      // zona segura): la rejilla reserva ese hueco para que la última
+      // fila de productos no quede debajo. `env()` existe en el
+      // Firefox 107 del datáfono; `calc` y las variables, también.
+      style={{ "--pos-dock": "calc(126px + env(safe-area-inset-bottom, 0px))" } as React.CSSProperties}
+    >
       {/* ── Tira de tiquetes ── */}
       <div className="shrink-0 flex items-center gap-2 px-3 h-[52px] py-2 bg-ink text-bone overflow-x-auto">
         <span className="font-mono text-[10px] tracking-[0.16em] uppercase opacity-60 shrink-0 pr-1">
@@ -342,7 +359,10 @@ export function PosScreen({
               key={x.key}
               type="button"
               aria-current={x.key === active.key}
-              onClick={() => setActiveKey(x.key)}
+              onClick={() => {
+                setActiveKey(x.key);
+                setSheetOpen(false);
+              }}
               className={
                 "shrink-0 h-9 px-3 rounded-[9px] text-sm inline-flex items-center gap-2 border transition-colors " +
                 (x.key === active.key
@@ -362,6 +382,7 @@ export function PosScreen({
             setTickets((prev) => [...prev, fresh]);
             setActiveKey(fresh.key);
             setQuery("");
+            setSheetOpen(false);
           }}
           className="shrink-0 h-9 px-3 rounded-[9px] text-sm border border-dashed border-bone/40 text-bone/85"
         >
@@ -369,7 +390,7 @@ export function PosScreen({
         </button>
       </div>
 
-      <div className="flex-1 min-h-0 grid grid-cols-1 grid-rows-[minmax(0,1fr)_auto] @[62rem]:grid-rows-1 @[62rem]:grid-cols-[150px_1fr_330px]">
+      <div className="flex-1 min-h-0 grid grid-cols-1 @[62rem]:grid-cols-[150px_1fr_330px]">
         {/* ── Categorías (sólo escritorio) ── */}
         <nav className="hidden @[62rem]:block border-r border-op-border bg-op-surface p-2.5 overflow-y-auto">
           <CategoryButton
@@ -437,11 +458,11 @@ export function PosScreen({
             ))}
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto p-3 @[62rem]:p-4">
+          <div className="flex-1 min-h-0 overflow-y-auto p-3 @[62rem]:p-4 pb-[var(--pos-dock)] @[62rem]:pb-4">
             {visible.length === 0 ? (
               <p className="text-sm text-op-muted py-8 text-center">{t("noResults")}</p>
             ) : (
-              <div className="grid gap-2.5 grid-cols-[repeat(auto-fill,minmax(140px,1fr))]">
+              <div data-pos-grid className="grid gap-2.5 grid-cols-[repeat(auto-fill,minmax(140px,1fr))]">
                 {visible.map((item) => {
                   const inCart = active.cart
                     .filter((l) => l.itemId === item.id)
@@ -486,8 +507,14 @@ export function PosScreen({
         </section>
 
         {/* ── El tiquete: columna a la derecha en ancho, pie en angosto ── */}
-        <aside className="min-h-0 flex flex-col border-t @[62rem]:border-t-0 @[62rem]:border-l border-op-border-2 @[62rem]:border-op-border bg-op-surface">
+        <aside
+          data-pos-dock
+          className="fixed inset-x-0 bottom-0 z-40 max-h-[85%] flex flex-col border-t border-op-border-2 bg-op-surface @[62rem]:static @[62rem]:max-h-none @[62rem]:min-h-0 @[62rem]:border-t-0 @[62rem]:border-l @[62rem]:border-op-border"
+          style={{ boxShadow: "0 -6px 20px rgba(26,22,19,.07)" }}
+        >
           <TicketPanel
+            sheetOpen={sheetOpen}
+            onToggleSheet={() => setSheetOpen((v) => !v)}
             ticket={active}
             money={money}
             total={total}
@@ -552,12 +579,15 @@ function CategoryButton({
 }
 
 /**
- * El tiquete. UN solo componente para los dos anchos: en una caja ancha
- * es la columna de la derecha con el detalle línea por línea; en un
- * teléfono o en el datáfono es el pie, con el detalle resumido en una
- * línea. Lo que no se duplica NUNCA es el campo del nombre ni los
- * botones: con dos copias en el DOM, F3 enfocaba la oculta y un lector
- * de pantalla leía dos veces lo mismo.
+ * El tiquete. UN solo componente y UN solo campo de nombre para los dos
+ * anchos: con dos copias en el DOM, F3 enfocaba la oculta y un lector de
+ * pantalla leía dos veces lo mismo.
+ *
+ * En una caja ancha es la columna de la derecha, siempre entera. En un
+ * teléfono o en el datáfono es una barra pegada abajo que arranca
+ * PLEGADA —«3 productos · $85.000» y «Cobrar»— para que la rejilla y el
+ * buscador se queden con la pantalla; al tocarla se despliega como hoja
+ * con el detalle, el nombre y el resto de acciones.
  */
 function TicketPanel({
   ticket,
@@ -569,6 +599,8 @@ function TicketPanel({
   busy,
   error,
   nameRef,
+  sheetOpen,
+  onToggleSheet,
   onName,
   onQty,
   onCharge,
@@ -584,6 +616,9 @@ function TicketPanel({
   busy: boolean;
   error: string | null;
   nameRef: React.RefObject<HTMLInputElement | null>;
+  /** Sólo manda en compacto; en ancho el tiquete está siempre entero. */
+  sheetOpen: boolean;
+  onToggleSheet: () => void;
   onName: (v: string) => void;
   onQty: (key: string, qty: number) => void;
   onCharge: () => void;
@@ -593,156 +628,193 @@ function TicketPanel({
   const t = useTranslations("opPos");
   const tCommon = useTranslations("common");
   const empty = lineCount === 0;
-  const allNames = [...ticket.saved.map((l) => l.name), ...ticket.cart.map((l) => l.name)];
+  const missingName = !ticket.customerName.trim();
+  // Plegado en compacto ⇒ el detalle no se muestra. En ancho, siempre.
+  const detail = (sheetOpen ? "" : "hidden ") + "@[62rem]:flex";
 
   return (
     <>
-      {/* Cabecera: el código y cuántos van. En angosto, además, el
-          resumen de lo marcado en una línea. */}
-      <div className="shrink-0 px-3 @[62rem]:px-4 pt-2.5 @[62rem]:pt-3.5 pb-2.5 border-b border-op-border">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-mono text-[10px] tracking-[0.16em] uppercase text-op-muted">
-            {ticket.shortCode ? displayOrderCode(ticket.shortCode) : t("ticketNew")}
+      {/* ── La barra: lo único que se ve plegado ── */}
+      <button
+        type="button"
+        onClick={onToggleSheet}
+        aria-expanded={sheetOpen}
+        aria-controls="pos-ticket-detail"
+        className="@[62rem]:hidden shrink-0 flex items-center gap-2.5 px-3 h-[52px] text-left border-b border-op-border"
+      >
+        <span
+          className={
+            "w-7 h-7 rounded-full font-mono text-[13px] font-semibold flex items-center justify-center shrink-0 " +
+            (missingName && !empty ? "bg-[#C98A2E]/25 text-[#8F6828]" : "bg-cream text-op-text")
+          }
+        >
+          {lineCount}
+        </span>
+        <span className="flex-1 min-w-0">
+          <span className="block text-[13px] font-medium truncate">
+            {empty ? t("emptyTitle") : t("itemCount", { count: lineCount })}
           </span>
-          <span className="font-mono text-[10px] tracking-[0.1em] uppercase px-2 py-0.5 rounded-full bg-op-bg text-op-muted">
-            {t("itemCount", { count: lineCount })}
-          </span>
-        </div>
-        {!empty && (
-          <p className="@[62rem]:hidden text-[13px] text-op-muted truncate mt-1.5">
-            {allNames.join(" · ")}
-          </p>
-        )}
-        <div className="mt-2.5">
-          <label
-            htmlFor="pos-customer-name"
-            className="flex items-center gap-1.5 font-mono text-[10px] tracking-[0.14em] uppercase text-op-muted mb-1.5"
-          >
-            {t("customerName")}
-            {/* El nombre de una tecla no se traduce. */}
-            <span className="font-mono text-[9px] border border-op-border-2 rounded px-1 tracking-normal">
-              {"F3"}
+          {missingName && !empty && (
+            <span className="block font-mono text-[10px] tracking-[0.1em] uppercase text-[#8F6828]">
+              {t("missingNameHint")}
             </span>
-          </label>
-          <input
-            id="pos-customer-name"
-            ref={nameRef}
-            type="text"
-            value={ticket.customerName}
-            maxLength={40}
-            onChange={(e) => onName(e.target.value)}
-            placeholder={t("customerNamePlaceholder")}
-            className={
-              "w-full h-12 px-3 rounded-[10px] border bg-op-bg text-[17px] font-medium focus:outline-none focus:ring-2 focus:ring-op-accent/40 " +
-              (ticket.customerName.trim()
-                ? "border-op-border-2"
-                : "border-[#C98A2E] bg-[#C98A2E]/[0.07]")
-            }
-          />
+          )}
+        </span>
+        <span className="font-mono text-[15px] font-semibold tabular shrink-0">{money(total)}</span>
+        <span aria-hidden className="text-op-muted text-xs shrink-0">
+          {sheetOpen ? "▾" : "▴"}
+        </span>
+      </button>
+
+      {/* ── El detalle: cabecera, nombre y líneas ── */}
+      <div id="pos-ticket-detail" className={detail + " min-h-0 flex-col"}>
+        <div className="shrink-0 px-3 @[62rem]:px-4 pt-2.5 @[62rem]:pt-3.5 pb-2.5 border-b border-op-border">
+          <div className="hidden @[62rem]:flex items-center justify-between gap-2">
+            <span className="font-mono text-[10px] tracking-[0.16em] uppercase text-op-muted">
+              {ticket.shortCode ? displayOrderCode(ticket.shortCode) : t("ticketNew")}
+            </span>
+            <span className="font-mono text-[10px] tracking-[0.1em] uppercase px-2 py-0.5 rounded-full bg-op-bg text-op-muted">
+              {t("itemCount", { count: lineCount })}
+            </span>
+          </div>
+          <div className="@[62rem]:mt-2.5">
+            <label
+              htmlFor="pos-customer-name"
+              className="flex items-center gap-1.5 font-mono text-[10px] tracking-[0.14em] uppercase text-op-muted mb-1.5"
+            >
+              {t("customerName")}
+              {/* El nombre de una tecla no se traduce. */}
+              <span className="font-mono text-[9px] border border-op-border-2 rounded px-1 tracking-normal">
+                {"F3"}
+              </span>
+            </label>
+            <input
+              id="pos-customer-name"
+              ref={nameRef}
+              type="text"
+              value={ticket.customerName}
+              maxLength={40}
+              onChange={(e) => onName(e.target.value)}
+              placeholder={t("customerNamePlaceholder")}
+              className={
+                "w-full h-12 px-3 rounded-[10px] border bg-op-bg text-[17px] font-medium focus:outline-none focus:ring-2 focus:ring-op-accent/40 " +
+                (missingName ? "border-[#C98A2E] bg-[#C98A2E]/[0.07]" : "border-op-border-2")
+              }
+            />
+          </div>
+        </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto py-1">
+          {empty && (
+            <p className="px-4 py-7 text-center text-[13px] text-op-muted">{t("emptyTitle")}</p>
+          )}
+          {ticket.saved.map((l) => (
+            <div key={l.id} className="px-3 @[62rem]:px-4 py-2.5 border-b border-hairline">
+              <div className="flex items-start justify-between gap-2.5">
+                <span className="text-sm font-medium">
+                  <span className="font-mono text-op-muted mr-1.5">{l.qty}×</span>
+                  {l.name}
+                </span>
+                <span className="font-mono text-sm tabular shrink-0">
+                  {money(l.unitCents * l.qty)}
+                </span>
+              </div>
+              <LineDetail notes={l.notes} selections={l.modifiers} definitions={l.menuItemModifiers} />
+              <span className="font-mono text-[10px] tracking-[0.1em] uppercase text-ok">
+                {t("lineSent")}
+              </span>
+            </div>
+          ))}
+          {ticket.cart.map((l) => (
+            <div key={l.key} className="px-3 @[62rem]:px-4 py-2.5 border-b border-hairline">
+              <div className="flex items-start justify-between gap-2.5">
+                <span className="text-sm font-medium">{l.name}</span>
+                <span className="font-mono text-sm tabular shrink-0">
+                  {money(l.unitCents * l.qty)}
+                </span>
+              </div>
+              {(l.notes || Object.keys(l.selections).length > 0) && (
+                <p className="text-[11.5px] text-op-muted leading-snug mt-0.5">
+                  {[
+                    ...Object.values(l.selections).flatMap((v) => (Array.isArray(v) ? v : [v])),
+                    ...(l.notes ? [`“${l.notes}”`] : []),
+                  ].join(" · ")}
+                </p>
+              )}
+              <div className="flex items-center gap-1.5 justify-end mt-1">
+                <button
+                  type="button"
+                  aria-label={t("qtyMinus")}
+                  onClick={() => onQty(l.key, l.qty - 1)}
+                  className="w-[34px] h-[34px] rounded-lg border border-op-border-2 bg-op-surface text-base leading-none"
+                >
+                  −
+                </button>
+                <span className="min-w-[22px] text-center font-mono text-sm font-semibold tabular">
+                  {l.qty}
+                </span>
+                <button
+                  type="button"
+                  aria-label={t("qtyPlus")}
+                  onClick={() => onQty(l.key, l.qty + 1)}
+                  className="w-[34px] h-[34px] rounded-lg border border-op-border-2 bg-op-surface text-base leading-none"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Impuesto, total y acciones secundarias: parte del detalle. */}
+        <div className="shrink-0 border-t border-op-border px-3 @[62rem]:px-4 pt-2.5 pb-2 bg-op-bg">
+          {salesTax.kind !== "none" && taxCents > 0 && (
+            <div className="flex items-baseline justify-between text-[13px] text-op-muted py-0.5">
+              <span>
+                {salesTax.kind === "inc"
+                  ? tCommon("taxIncludedInc", { pct: salesTax.pct })
+                  : tCommon("taxIncludedIva", { pct: salesTax.pct })}
+              </span>
+              <span className="font-mono tabular">{money(taxCents)}</span>
+            </div>
+          )}
+          <div className="flex items-baseline justify-between pt-1.5 mt-1 border-t border-op-border">
+            <span className="text-[15px] font-semibold">{t("total")}</span>
+            <span className="font-mono text-[24px] font-semibold tabular tracking-[-0.02em]">
+              {money(total)}
+            </span>
+          </div>
+          <div className="flex gap-2 mt-2">
+            <button
+              type="button"
+              disabled={empty || busy}
+              onClick={onSaveAndNext}
+              className="flex-1 h-9 rounded-[9px] border border-dashed border-op-border-2 text-xs text-op-muted disabled:opacity-40"
+            >
+              {t("saveAndNext")}
+            </button>
+            <button
+              type="button"
+              disabled={!empty || busy}
+              onClick={onDiscard}
+              className="flex-1 h-9 rounded-[9px] border border-dashed border-op-border-2 text-xs text-op-muted disabled:opacity-40"
+            >
+              {t("discard")}
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* El detalle línea por línea sólo cabe en una caja ancha. */}
-      <div className="hidden @[62rem]:block flex-1 min-h-0 overflow-y-auto py-1">
-        {empty && <p className="px-4 py-7 text-center text-[13px] text-op-muted">{t("emptyTitle")}</p>}
-        {ticket.saved.map((l) => (
-          <div key={l.id} className="px-4 py-2.5 border-b border-hairline">
-            <div className="flex items-start justify-between gap-2.5">
-              <span className="text-sm font-medium">
-                <span className="font-mono text-op-muted mr-1.5">{l.qty}×</span>
-                {l.name}
-              </span>
-              <span className="font-mono text-sm tabular shrink-0">{money(l.unitCents * l.qty)}</span>
-            </div>
-            <LineDetail notes={l.notes} selections={l.modifiers} definitions={l.menuItemModifiers} />
-            <span className="font-mono text-[10px] tracking-[0.1em] uppercase text-ok">
-              {t("lineSent")}
-            </span>
-          </div>
-        ))}
-        {ticket.cart.map((l) => (
-          <div key={l.key} className="px-4 py-2.5 border-b border-hairline">
-            <div className="flex items-start justify-between gap-2.5">
-              <span className="text-sm font-medium">{l.name}</span>
-              <span className="font-mono text-sm tabular shrink-0">{money(l.unitCents * l.qty)}</span>
-            </div>
-            {(l.notes || Object.keys(l.selections).length > 0) && (
-              <p className="text-[11.5px] text-op-muted leading-snug mt-0.5">
-                {[
-                  ...Object.values(l.selections).flatMap((v) => (Array.isArray(v) ? v : [v])),
-                  ...(l.notes ? [`“${l.notes}”`] : []),
-                ].join(" · ")}
-              </p>
-            )}
-            <div className="flex items-center gap-1.5 justify-end mt-1">
-              <button
-                type="button"
-                aria-label={t("qtyMinus")}
-                onClick={() => onQty(l.key, l.qty - 1)}
-                className="w-[30px] h-[30px] rounded-lg border border-op-border-2 bg-op-surface text-base leading-none"
-              >
-                −
-              </button>
-              <span className="min-w-[22px] text-center font-mono text-sm font-semibold tabular">
-                {l.qty}
-              </span>
-              <button
-                type="button"
-                aria-label={t("qtyPlus")}
-                onClick={() => onQty(l.key, l.qty + 1)}
-                className="w-[30px] h-[30px] rounded-lg border border-op-border-2 bg-op-surface text-base leading-none"
-              >
-                +
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Totales y acciones: una sola vez, en los dos anchos. */}
-      <div className="shrink-0 border-t border-op-border px-3 @[62rem]:px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] @[62rem]:pb-3 bg-op-bg">
-        {salesTax.kind !== "none" && taxCents > 0 && (
-          <div className="flex items-baseline justify-between text-[13px] text-op-muted py-0.5">
-            <span>
-              {salesTax.kind === "inc"
-                ? tCommon("taxIncludedInc", { pct: salesTax.pct })
-                : tCommon("taxIncludedIva", { pct: salesTax.pct })}
-            </span>
-            <span className="font-mono tabular">{money(taxCents)}</span>
-          </div>
-        )}
-        <div className="flex items-baseline justify-between pt-2 mt-1.5 border-t border-op-border">
-          <span className="text-[15px] font-semibold">{t("total")}</span>
-          <span className="font-mono text-[26px] font-semibold tabular tracking-[-0.02em]">
-            {money(total)}
-          </span>
-        </div>
+      {/* ── Cobrar: visible SIEMPRE, plegado o no ── */}
+      <div className="shrink-0 px-3 @[62rem]:px-4 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] @[62rem]:pb-3 bg-op-bg border-t border-op-border @[62rem]:border-t-0">
         <button
           type="button"
           disabled={empty || busy}
           onClick={onCharge}
-          className="w-full h-[54px] mt-3 rounded-[10px] bg-terracotta text-bone text-[17px] font-semibold disabled:opacity-40"
+          className="w-full h-[52px] rounded-[10px] bg-terracotta text-bone text-[17px] font-semibold disabled:opacity-40"
         >
           {busy ? t("working") : t("charge", { amount: money(total) })}
         </button>
-        <div className="flex gap-2 mt-2">
-          <button
-            type="button"
-            disabled={empty || busy}
-            onClick={onSaveAndNext}
-            className="flex-1 h-9 rounded-[9px] border border-dashed border-op-border-2 text-xs text-op-muted disabled:opacity-40"
-          >
-            {t("saveAndNext")}
-          </button>
-          <button
-            type="button"
-            disabled={!empty || busy}
-            onClick={onDiscard}
-            className="flex-1 h-9 rounded-[9px] border border-dashed border-op-border-2 text-xs text-op-muted disabled:opacity-40"
-          >
-            {t("discard")}
-          </button>
-        </div>
         {error && (
           <p role="alert" className="mt-2 text-xs text-danger">
             {error}

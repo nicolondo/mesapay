@@ -3230,6 +3230,7 @@
     "hasOptions": "Opções",
     "customerName": "Nome para chamar",
     "customerNamePlaceholder": "Escreva o nome do cliente",
+    "missingNameHint": "Falta o nome",
     "itemCount": "{count, plural, =0 {Sem itens} one {1 item} other {# itens}}",
     "emptyTitle": "Marque os produtos do cliente.",
     "lineSent": "Enviado",

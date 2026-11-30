@@ -136,11 +136,24 @@ const btn = (page: Page, name: RegExp) =>
   page.getByRole("button", { name }).locator("visible=true");
 
 /**
+ * En una pantalla angosta el tiquete arranca PLEGADO: el nombre y las
+ * acciones secundarias viven dentro. Esto lo abre si hace falta; en una
+ * caja ancha no hay nada que abrir.
+ */
+async function abrirCajon(page: Page) {
+  const nombre = page.locator("#pos-customer-name");
+  if (await nombre.isVisible()) return;
+  await page.locator("[data-pos-dock] button").first().click();
+  await expect(nombre).toBeVisible();
+}
+
+/**
  * «Guardar y seguir» y esperar a que el pedido haya VIAJADO. El rótulo
  * del tiquete sale del estado local, así que aparece al teclear el
  * nombre: esperar por él no probaría nada.
  */
 async function guardar(page: Page) {
+  await abrirCajon(page);
   const enviado = page.waitForResponse(
     (r) => /\/api\/tenant\/[^/]+\/orders$/.test(r.url()) && r.request().method() === "POST",
     { timeout: 30_000 },
@@ -174,6 +187,7 @@ test("el cajero arma un tiquete y la venta no toca el salón", async ({ page }) 
   // Un plato AGOTADO no se puede marcar.
   await expect(btn(page, /Affogato/)).toBeDisabled();
 
+  await abrirCajon(page);
   await nameField(page).fill("Laura");
   await guardar(page);
 
@@ -213,10 +227,12 @@ test("dos tiquetes a la vez: la fila de gente del mostrador", async ({ page }) =
   await caja(page);
 
   await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
   await nameField(page).fill("Laura");
   await btn(page, /Nuevo tiquete/).click();
 
   await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
   await nameField(page).fill("Carlos");
   await expect(btn(page, /Laura/)).toBeVisible();
   await expect(btn(page, /Carlos/)).toBeVisible();
@@ -252,6 +268,7 @@ test("«Cobrar» lleva al checkout del personal de siempre", async ({ page }) =>
   await caja(page);
 
   await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
   await nameField(page).fill("Laura");
   const enviado = page.waitForResponse(
     (r) => /\/api\/tenant\/[^/]+\/orders$/.test(r.url()) && r.request().method() === "POST",
@@ -283,4 +300,53 @@ test("con la caja apagada la pantalla no existe", async ({ page }) => {
   const api = await page.request.post("/api/operator/pos/tickets", { data: {} });
   expect(api.status()).toBe(404);
   expect(await db.table.count({ where: { restaurantId: restaurant.id, kind: "pos" } })).toBe(0);
+});
+
+/**
+ * El datáfono Sunmi P3: 360×640, el ancho más estrecho que soportamos.
+ * Con fila de gente el cajero pasa el rato ELIGIENDO productos, así que
+ * el tiquete arranca plegado y la rejilla se queda con la pantalla.
+ */
+test.describe("en el datáfono (360×640)", () => {
+  test.use({ viewport: { width: 360, height: 640 } });
+
+  test("plegado, se ven dos filas enteras de productos y el buscador", async ({ page }) => {
+    await fixture(page);
+    await caja(page);
+    await expect(search(page)).toBeVisible();
+
+    await btn(page, /Tinto campesino/).click();
+    await expect(page.locator("[data-pos-dock]")).toBeVisible();
+
+    const medidas = await page.evaluate(() => {
+      const dock = document.querySelector("[data-pos-dock]")!.getBoundingClientRect();
+      const grid = document.querySelector("[data-pos-grid]")!;
+      const scroller = grid.parentElement!.getBoundingClientRect();
+      const arriba = scroller.top;
+      const abajo = Math.min(scroller.bottom, dock.top);
+      const enteras = [...grid.children]
+        .map((c) => c.getBoundingClientRect())
+        .filter((r) => r.top >= arriba - 1 && r.bottom <= abajo + 1);
+      const buscador = document
+        .querySelector('[data-pos-grid]')!
+        .closest("section")!
+        .querySelector('input[type="search"]')!
+        .getBoundingClientRect();
+      return {
+        filas: new Set(enteras.map((r) => Math.round(r.top))).size,
+        altoDock: Math.round(dock.height),
+        buscadorVisible: buscador.top >= 0 && buscador.bottom <= window.innerHeight,
+      };
+    });
+    expect(medidas.filas).toBeGreaterThanOrEqual(2);
+    // El tiquete plegado no puede comerse la pantalla.
+    expect(medidas.altoDock).toBeLessThan(640 * 0.3);
+    expect(medidas.buscadorVisible).toBe(true);
+
+    // El nombre vive dentro del cajón: plegado no se ve, desplegado sí.
+    await expect(page.locator("#pos-customer-name")).toBeHidden();
+    await page.locator("[data-pos-dock] button").first().click();
+    await expect(page.locator("#pos-customer-name")).toBeVisible();
+    await expect(btn(page, /Guardar y seguir/)).toBeVisible();
+  });
 });

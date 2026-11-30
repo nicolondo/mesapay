@@ -3230,6 +3230,7 @@
     "hasOptions": "Options",
     "customerName": "Name to call out",
     "customerNamePlaceholder": "Type the customer's name",
+    "missingNameHint": "Name missing",
     "itemCount": "{count, plural, =0 {No items} one {1 item} other {# items}}",
     "emptyTitle": "Tap the customer's products.",
     "lineSent": "Sent",

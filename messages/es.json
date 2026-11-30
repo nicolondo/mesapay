@@ -3261,7 +3261,13 @@
     "errorTicketGone": "Ese tiquete ya no está abierto. Lo que marcaste sigue acá: vuelve a guardar y se abre uno nuevo.",
     "retrySend": "Reintentar el envío",
     "sendUncertain": "No sabemos si entró. Reintenta: si ya estaba, no se duplica.",
-    "sendUncertainShort": "Sin confirmar · toca para reintentar"
+    "sendUncertainShort": "Sin confirmar · toca para reintentar",
+    "errorSession": "Perdimos la sesión. Vuelve a entrar y toca Reintentar: lo que marcaste sigue acá.",
+    "errorItemsRejected": "Un producto ya no está disponible. Corrige el tiquete y vuelve a guardar.",
+    "totalChanged": "El total de la cuenta cambió: ahora son {now} (tenías {before}).",
+    "totalChangedShort": "El total cambió. Revísalo antes de cobrar.",
+    "navFailed": "No pudimos abrir el cobro.",
+    "retryCharge": "Reintentar el cobro"
   },
   "opPosCfg": {
     "noRestaurant": "No hay restaurante activo.",

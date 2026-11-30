@@ -11,6 +11,7 @@
 // sólo la pinta. Un evento que llega con el token de una operación que
 // ya no está (una respuesta vieja) no hace nada.
 import { cartSubtotalCents, type PosCartLine } from "./posCart";
+import type { OpStep } from "./posResponse";
 
 export type TicketLine = {
   id: string;
@@ -28,9 +29,13 @@ export type SavedTicket = {
   tableId: string;
   shortCode: string;
   customerName: string | null;
-  subtotalCents: number;
-  taxCents: number;
-  discountCents: number;
+  /**
+   * Lo que FALTA por cobrar de lo ya guardado, calculado por la página
+   * con el MISMO helper que el checkout (`outstandingSubtotalCents`).
+   * Si acá se sumara el bruto, cada cobro de una cuenta con un abono
+   * previo pediría confirmación del total.
+   */
+  outstandingCents: number;
   lines: TicketLine[];
   /** Los tokens de las rondas YA confirmadas de esta cuenta. */
   roundTokens: string[];
@@ -40,23 +45,43 @@ export type SavedTicket = {
 export type TicketThen = "stay" | "next" | "charge";
 
 /**
- * LA OPERACIÓN EN VUELO. `lines` es una copia inmutable: el reintento
- * manda exactamente esto, con el mismo token.
+ * LA OPERACIÓN EN VUELO — una SECUENCIA de pasos con memoria.
  *
- *   - `sending`:   viajando. La pantalla entera está congelada.
- *   - `uncertain`: no hubo respuesta (red, timeout, 5xx). El lote sigue
- *     congelado y la única acción es «Reintentar»: la petición original
- *     pudo confirmarse después, así que ni se devuelve al carrito ni se
- *     le da un token nuevo.
+ * `lines` es una copia inmutable: el reintento manda exactamente eso,
+ * con el mismo token. `done` es el último paso que el servidor CONFIRMÓ,
+ * y un reintento arranca en el siguiente, nunca desde el principio: sin
+ * eso, un reintento daba por resuelto un cambio de nombre cuyo PATCH no
+ * había llegado.
+ *
+ *   - `running`:    hay una petición en vuelo. TODA la caja congelada.
+ *   - `uncertain`:  no hubo respuesta del handler (red, plazo, 5xx, un
+ *     401 de sesión, un 200 que no es lo que esperábamos). El lote sigue
+ *     congelado y la única salida es «Reintentar» con el mismo token: la
+ *     petición original pudo confirmarse después.
+ *   - `confirming`: el total de la cuenta en el servidor no es el que el
+ *     cajero vio. No se navega hasta que lo acepte.
+ *   - `navigating`: el cobro está abierto. NO se descongela: la pantalla
+ *     se desmonta al navegar, y si la navegación no llega hay un aviso
+ *     con «Reintentar», nunca una caja editable.
  */
 export type TicketOp = {
-  state: "sending" | "uncertain";
+  /** Guardar/cobrar, o descartar: las dos congelan igual. */
+  kind: "save" | "discard";
+  state: "running" | "uncertain" | "confirming" | "navigating";
   token: string;
   lines: PosCartLine[];
   name: string | null;
   then: TicketThen;
-  /** Ya se reintentó solo una vez; a partir de ahí lo pide el cajero. */
+  /** El último paso CONFIRMADO por el servidor. */
+  done: OpStep | null;
+  /** El total que el cajero tenía a la vista al tocar Cobrar. */
+  shownTotalCents: number;
+  /** Lo que respondió el servidor, cuando difiere de lo anterior. */
+  serverTotalCents: number | null;
+  /** Ya se reintentó solo una vez; de ahí en adelante lo pide el cajero. */
   autoRetried: boolean;
+  /** La navegación al cobro no llegó: hay que ofrecer reintentarla. */
+  navFailed: boolean;
 };
 
 export type Ticket = {
@@ -112,7 +137,7 @@ export function ticketFromSaved(t: SavedTicket): Ticket {
     customerName: t.customerName ?? "",
     savedName: t.customerName ?? null,
     saved: t.lines,
-    savedSubtotalCents: Math.max(0, t.subtotalCents + t.taxCents - t.discountCents),
+    savedSubtotalCents: Math.max(0, t.outstandingCents),
   };
 }
 
@@ -170,27 +195,46 @@ export function cartLinesAsSaved(cart: readonly PosCartLine[]): TicketLine[] {
 
 export type TicketEvent =
   /** El cajero tocó Guardar o Cobrar: el carrito se congela. */
-  | { type: "begin"; token: string; name: string | null; then: TicketThen }
-  /**
-   * El tiquete ya existe en la base. Se guarda en cuanto se abre y no
-   * al confirmar el lote: si la ronda se rechaza después, el reintento
-   * tiene que usar ESTA cuenta y no abrir otra.
-   */
-  | { type: "opened"; orderId: string; tableId: string; shortCode: string | null }
-  /** El nombre quedó puesto en la base. */
-  | { type: "renamed"; name: string | null }
-  /** 2xx: lo enviado queda guardado. */
-  | { type: "confirmed"; token: string; orderId: string; tableId: string; shortCode?: string | null }
-  /** 4xx definitivo: el lote vuelve ÍNTEGRO al carrito, editable. */
+  | {
+      type: "begin";
+      token: string;
+      name: string | null;
+      then: TicketThen;
+      shownTotalCents: number;
+    }
+  /** El cajero tocó Descartar: también congela. */
+  | { type: "beginDiscard"; token: string }
+  /** Un paso que el servidor CONFIRMÓ. Avanza `done`. */
+  | { type: "stepDone"; token: string; step: "open"; orderId: string; tableId: string; shortCode: string | null }
+  | { type: "stepDone"; token: string; step: "rename" }
+  | { type: "stepDone"; token: string; step: "round" }
+  | { type: "stepDone"; token: string; step: "total"; outstandingCents: number }
+  /** La operación terminó sin más pasos. */
+  | { type: "finished"; token: string }
+  /** El cajero aceptó el total vigente. */
+  | { type: "confirmTotal"; token: string }
+  /** No lo aceptó: no se cobra, pero lo guardado sigue guardado. */
+  | { type: "cancelTotal"; token: string }
+  /** La navegación al cobro no llegó. */
+  | { type: "navigationFailed"; token: string }
+  /** 4xx del handler con código conocido: el lote vuelve al carrito. */
   | { type: "rejected"; token: string; reason: string }
-  /** Sin respuesta, timeout o 5xx: el lote se queda esperando. */
+  /** Sin respuesta del handler: el lote se queda esperando. */
   | { type: "uncertain"; token: string }
-  /** «Reintentar»: la MISMA copia con el MISMO token. */
+  /** «Reintentar»: la MISMA copia, el MISMO token, desde `done`. */
   | { type: "retry"; token: string }
-  /** La cuenta ya no está abierta: el lote vuelve y se pierde su id. */
+  /** La cuenta ya no está abierta. */
   | { type: "gone"; token: string; reason: string }
   /** El servidor dice qué tokens ya tiene confirmados esta cuenta. */
   | { type: "serverConfirmed"; tokens: readonly string[] };
+
+const FRESH_OP = {
+  state: "running" as const,
+  done: null,
+  serverTotalCents: null,
+  autoRetried: false,
+  navFailed: false,
+};
 
 export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
   switch (e.type) {
@@ -202,54 +246,105 @@ export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
         cart: [],
         rejected: null,
         op: {
-          state: "sending",
+          ...FRESH_OP,
+          kind: "save",
           token: e.token,
           lines: t.cart,
           name: e.name,
           then: e.then,
-          autoRetried: false,
+          shownTotalCents: e.shownTotalCents,
         },
       };
 
-    case "opened":
-      return { ...t, orderId: e.orderId, tableId: e.tableId, shortCode: e.shortCode };
-
-    case "renamed":
-      return { ...t, savedName: e.name, nameDirty: false };
-
-    case "confirmed": {
-      if (t.op?.token !== e.token) return t;
-      const { lines, name } = t.op;
+    case "beginDiscard":
+      if (t.op) return t;
       return {
         ...t,
-        orderId: e.orderId,
-        tableId: e.tableId,
-        shortCode: e.shortCode ?? t.shortCode,
-        // Sólo se limpia para la versión del nombre que el servidor
-        // confirmó; como no se puede editar durante la operación, es la
-        // que está en pantalla.
-        savedName: name,
-        nameDirty: false,
-        saved: [...t.saved, ...cartLinesAsSaved(lines)],
-        savedSubtotalCents: t.savedSubtotalCents + cartSubtotalCents(lines),
-        op: null,
+        rejected: null,
+        op: {
+          ...FRESH_OP,
+          kind: "discard",
+          token: e.token,
+          lines: [],
+          name: t.savedName,
+          then: "stay",
+          shownTotalCents: 0,
+        },
+      };
+
+    case "stepDone": {
+      if (t.op?.token !== e.token) return t;
+      const op = t.op;
+      if (e.step === "open") {
+        // La identidad se guarda YA: si un paso posterior se rechaza, el
+        // reintento usa esta cuenta en vez de abrir otra.
+        // La apertura ya llevaba el nombre, así que queda puesto.
+        return {
+          ...t,
+          orderId: e.orderId,
+          tableId: e.tableId,
+          shortCode: e.shortCode ?? t.shortCode,
+          savedName: op.name,
+          nameDirty: false,
+          op: { ...op, done: "open" },
+        };
+      }
+      if (e.step === "rename") {
+        return { ...t, savedName: op.name, nameDirty: false, op: { ...op, done: "rename" } };
+      }
+      if (e.step === "round") {
+        // Lo enviado pasa a guardado y SALE del lote, para que no se
+        // cuente dos veces mientras corren los pasos que faltan.
+        return {
+          ...t,
+          saved: [...t.saved, ...cartLinesAsSaved(op.lines)],
+          savedSubtotalCents: t.savedSubtotalCents + cartSubtotalCents(op.lines),
+          op: { ...op, done: "round", lines: [] },
+        };
+      }
+      // total: ¿lo que va a cobrar el checkout es lo que el cajero vio?
+      return {
+        ...t,
+        op:
+          e.outstandingCents === op.shownTotalCents
+            ? { ...op, done: "total", state: "navigating" }
+            : { ...op, done: "total", state: "confirming", serverTotalCents: e.outstandingCents },
       };
     }
 
-    case "rejected":
+    case "finished":
+      if (t.op?.token !== e.token) return t;
+      return { ...t, op: null };
+
+    case "confirmTotal":
+      if (t.op?.token !== e.token || t.op.state !== "confirming") return t;
+      return { ...t, op: { ...t.op, state: "navigating" } };
+
+    case "cancelTotal":
+      // No se cobra, pero la venta está guardada: sólo se suelta la caja.
+      if (t.op?.token !== e.token || t.op.state !== "confirming") return t;
+      return { ...t, op: null };
+
+    case "navigationFailed":
+      if (t.op?.token !== e.token || t.op.state !== "navigating") return t;
+      return { ...t, op: { ...t.op, navFailed: true } };
+
+    case "rejected": {
       if (t.op?.token !== e.token) return t;
       // Vuelve ENTERO y editable. El carrito está vacío por invariante
       // (no se puede marcar nada durante una operación), así que no hay
-      // nada que fusionar ni ninguna cantidad que recortar.
+      // nada que fusionar ni ninguna cantidad que recortar. Si la ronda
+      // ya se había confirmado, el lote está vacío y sólo queda el aviso.
       return { ...t, cart: t.op.lines, op: null, rejected: e.reason };
+    }
 
     case "uncertain":
-      if (t.op?.token !== e.token || t.op.state === "uncertain") return t;
+      if (t.op?.token !== e.token || t.op.state !== "running") return t;
       return { ...t, op: { ...t.op, state: "uncertain" } };
 
     case "retry":
       if (t.op?.token !== e.token) return t;
-      return { ...t, op: { ...t.op, state: "sending", autoRetried: true } };
+      return { ...t, op: { ...t.op, state: "running", autoRetried: true, navFailed: false } };
 
     case "gone": {
       if (t.op?.token !== e.token) return t;
@@ -273,7 +368,7 @@ export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
       // El refresco trae la verdad: si el lote que esperábamos ya está
       // guardado, se deja de esperar. Lo guardado llega por el merge, así
       // que no se vuelve a sumar.
-      if (!t.op || !e.tokens.includes(t.op.token)) return t;
+      if (!t.op || t.op.state !== "uncertain" || !e.tokens.includes(t.op.token)) return t;
       return { ...t, op: null, savedName: t.op.name, nameDirty: false };
   }
 }

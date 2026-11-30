@@ -29,7 +29,7 @@ test.use({ actionTimeout: 15_000, navigationTimeout: 60_000 });
 const db = new PrismaClient();
 const tenants = new Set<string>();
 
-async function fixture(page: Page) {
+async function fixture(page: Page, over: { salesTaxKind?: string; salesTaxPct?: number } = {}) {
   const uid = randomUUID();
   // Restaurante DE MESAS con la caja encendida: el caso que hay que cuidar.
   const restaurant = await db.restaurant.create({
@@ -38,8 +38,8 @@ async function fixture(page: Page) {
       slug: `pos-caja-${uid}`,
       serviceMode: "table",
       posEnabled: true,
-      salesTaxKind: "inc",
-      salesTaxPct: 8,
+      salesTaxKind: over.salesTaxKind ?? "inc",
+      salesTaxPct: over.salesTaxPct ?? 8,
       kitchenAutoFire: false,
       barPrintEnabled: false,
       kitchenPrintEnabled: false,
@@ -365,7 +365,7 @@ test("un plato agotado devuelve el lote al carrito y se puede quitar", async ({ 
 
   await abrirCajon(page);
   await btn(page, /Guardar y seguir/).click();
-  await expect(page.getByText(/No pudimos mandar el pedido/).first()).toBeVisible();
+  await expect(page.getByText(/ya no está disponible/).first()).toBeVisible();
 
   // El lote volvió entero y editable: se quita el agotado y se sigue.
   const quitar = page.getByRole("button", { name: "Quitar uno" }).locator("visible=true");
@@ -426,12 +426,11 @@ test("sin respuesta, reintentar confirma UNA sola ronda", async ({ page }) => {
 });
 
 /**
- * EL REFRESCO TRAE LOS TOKENS YA CONFIRMADOS. Si el lote que estábamos
- * esperando está entre ellos, se deja de esperar y no se suma dos veces.
- * Antes la ficha mostraba «Enviado» + «Sin confirmar» y ofrecía cobrar
- * el doble de lo que había en la base.
+ * UNA OPERACIÓN A LA VEZ EN TODA LA CAJA. Con un lote sin resolver no se
+ * abre otra ficha ni se marca nada: dejar las demás vivas fue lo que
+ * acabó ofreciendo cobrar el doble de lo que había en la base.
  */
-test("un lote incierto que ya estaba guardado no duplica el importe", async ({ page }) => {
+test("con un lote sin resolver, la caja entera queda bloqueada", async ({ page }) => {
   const { restaurant } = await fixture(page);
   await caja(page);
   await expect(search(page)).toBeVisible();
@@ -453,20 +452,18 @@ test("un lote incierto que ya estaba guardado no duplica el importe", async ({ p
   await btn(page, /Guardar y seguir/).click();
   await expect(btn(page, /Reintentar el envío/)).toBeVisible({ timeout: 20_000 });
 
-  // Otro tiquete que sí se guarda: su refresco trae los tokens de la
-  // cuenta de al lado, y con ellos el lote incierto se da por hecho.
-  await quieto(page);
+  // Nada se puede tocar: ni abrir otra ficha, ni marcar, ni cobrar.
+  await expect(btn(page, /Nuevo tiquete/)).toBeDisabled();
+  await expect(btn(page, /^Cobrar \$/)).toBeDisabled();
+  await expect(nameField(page).first()).toBeDisabled();
   await cerrarCajon(page);
-  await btn(page, /Nuevo tiquete/).click();
-  await btn(page, /Tinto campesino/).click();
-  await guardar(page);
+  await expect(btn(page, /Capuchino/)).toBeDisabled();
 
-  await quieto(page);
-  await cerrarCajon(page);
-  await page.getByRole("button", { name: /Red/ }).locator("visible=true").first().click();
-  await expect(btn(page, /Reintentar el envío/)).toHaveCount(0);
-  // Un solo café: el de la base, no dos.
-  await expect(btn(page, /^Cobrar \$ ?2.800/)).toBeVisible();
+  // Y en cuanto se resuelve, la caja vuelve: UNA sola ronda.
+  await abrirCajon(page);
+  await btn(page, /Reintentar el envío/).click();
+  await expect(btn(page, /Reintentar el envío/)).toBeHidden({ timeout: 20_000 });
+  await expect(btn(page, /Nuevo tiquete/)).toBeEnabled();
 
   const order = await db.order.findFirstOrThrow({
     where: { restaurantId: restaurant.id, customerName: "Red" },
@@ -474,6 +471,258 @@ test("un lote incierto que ya estaba guardado no duplica el importe", async ({ p
   });
   expect(order.rounds).toHaveLength(1);
   expect(order.subtotalCents).toBe(280_000);
+});
+
+/**
+ * EL IMPORTE VIGENTE. Antes de abrir el cobro, la caja le pregunta al
+ * servidor cuánto va a pedir el checkout. Un cobro NORMAL no puede
+ * pedir confirmación por eso: si el número de la caja y el del checkout
+ * no fueran la misma magnitud, cada venta la pediría.
+ */
+for (const [etiqueta, over] of [
+  ["con impuesto incluido", { salesTaxKind: "inc", salesTaxPct: 8 }],
+  ["con impuesto añadido", { salesTaxKind: "iva", salesTaxPct: 19 }],
+  ["sin impuesto", { salesTaxKind: "none", salesTaxPct: 0 }],
+] as const) {
+  test(`un cobro normal ${etiqueta} no pide confirmar el total`, async ({ page }) => {
+    const { restaurant } = await fixture(page, over);
+    await caja(page);
+    await expect(search(page)).toBeVisible();
+
+    await btn(page, /Tinto campesino/).click();
+    await btn(page, /^Cobrar \$/).click();
+    await page.waitForURL(/\/pay\//, { timeout: 20_000 });
+
+    const order = await db.order.findFirstOrThrow({
+      where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    });
+    expect(page.url()).toContain(order.id);
+  });
+}
+
+test("un cobro con un CARGO DE SERVICIO en la cuenta tampoco lo pide", async ({ page }) => {
+  const { restaurant, simple } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await guardar(page);
+
+  // Un cargo suelto entra en la cuenta por otro camino (una línea más).
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+  });
+  await db.orderItem.create({
+    data: {
+      orderId: order.id, menuItemId: simple.id, qty: 1,
+      nameSnapshot: "Servicio", priceCentsSnapshot: 100_000,
+    },
+  });
+  await db.order.update({
+    where: { id: order.id },
+    data: { subtotalCents: 380_000, totalCents: 380_000 },
+  });
+
+  // Al volver al tiquete, la caja ya muestra el importe del servidor.
+  await page.reload();
+  await quieto(page);
+  await page.getByRole("button", { name: /\$ ?3.800/ }).locator("visible=true").first().click();
+  await expect(btn(page, /^Cobrar \$ ?3.800/)).toBeVisible();
+  await btn(page, /^Cobrar \$ ?3.800/).click();
+  await page.waitForURL(/\/pay\//, { timeout: 20_000 });
+  await expect(page.getByText(/El total de la cuenta cambió/)).toHaveCount(0);
+});
+
+test("un cobro de una cuenta CON ABONO PREVIO cobra sólo lo que falta", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await guardar(page);
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+  });
+  // Abono de $1.100, de los cuales $100 son propina: faltan $1.800.
+  await db.payment.create({
+    data: {
+      orderId: order.id, amountCents: 110_000, tipCents: 10_000,
+      method: "cash", status: "approved",
+    },
+  });
+
+  await page.reload();
+  await quieto(page);
+  await page.getByRole("button", { name: /\$ ?1.800/ }).locator("visible=true").first().click();
+  await btn(page, /^Cobrar \$ ?1.800/).click();
+  await page.waitForURL(/\/pay\//, { timeout: 20_000 });
+  await expect(page.getByText(/El total de la cuenta cambió/)).toHaveCount(0);
+});
+
+test("si el precio cambia entre marcar y guardar, pide confirmar antes de cobrar", async ({ page }) => {
+  const { restaurant, simple } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  await btn(page, /Tinto campesino/).click();
+  // El dueño sube el precio justo antes del guardado.
+  await db.menuItem.update({ where: { id: simple.id }, data: { priceCents: 420_000 } });
+  await btn(page, /^Cobrar \$/).click();
+
+  await expect(page.getByText(/El total de la cuenta cambió/).first()).toBeVisible({ timeout: 20_000 });
+  // No se navegó: la caja sigue en la caja, y congelada.
+  expect(page.url()).toContain("/operator/caja");
+  await expect(btn(page, /Nuevo tiquete/)).toBeDisabled();
+
+  await btn(page, /^Cobrar \$ ?4.200/).click();
+  await page.waitForURL(/\/pay\//, { timeout: 20_000 });
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+  });
+  expect(order.subtotalCents).toBe(420_000);
+});
+
+test("si otra caja le agrega un café a la cuenta, también lo pide", async ({ page }) => {
+  const { restaurant, simple } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await guardar(page);
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+  });
+  // La otra caja le agrega otro café a la MISMA cuenta.
+  await db.orderItem.create({
+    data: {
+      orderId: order.id, menuItemId: simple.id, qty: 1,
+      nameSnapshot: "Tinto campesino", priceCentsSnapshot: 280_000,
+    },
+  });
+  await db.order.update({
+    where: { id: order.id },
+    data: { subtotalCents: 560_000, totalCents: 560_000 },
+  });
+
+  // Esta caja sigue creyendo que son $2.800 y no ha escrito nada.
+  await quieto(page);
+  await cerrarCajon(page);
+  await page.getByRole("button", { name: /\$ ?2.800/ }).locator("visible=true").first().click();
+  await btn(page, /^Cobrar \$ ?2.800/).click();
+  await expect(page.getByText(/El total de la cuenta cambió/).first()).toBeVisible({ timeout: 20_000 });
+  expect(page.url()).toContain("/operator/caja");
+});
+
+/**
+ * EL BLOQUEANTE DE LA SESIÓN CADUCADA. El envío se guarda, su respuesta
+ * se pierde, y el reintento recibe un 403 sin código. Ese 403 habla del
+ * reintento, no del lote: devolverlo a edición acabó cobrando dos veces.
+ */
+test("respuesta perdida + sesión caducada: el lote NO vuelve al carrito", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  let intento = 0;
+  await page.route(/\/api\/tenant\/[^/]+\/orders$/, async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    intento += 1;
+    if (intento === 1) {
+      // Llega al servidor y se guarda; la respuesta se pierde.
+      await route.fetch();
+      return route.abort("connectionreset");
+    }
+    if (intento === 2) {
+      // El reintento automático se topa con la sesión caducada.
+      return route.fulfill({
+        status: 403,
+        contentType: "text/html",
+        body: "<html>Inicia sesión</html>",
+      });
+    }
+    await route.continue();
+  });
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await btn(page, /Guardar y seguir/).click();
+
+  // Incierto, no rechazo: el lote sigue congelado con su token.
+  await expect(btn(page, /Reintentar el envío/)).toBeVisible({ timeout: 20_000 });
+  await expect(btn(page, /^Cobrar \$ ?2.800/)).toBeVisible();
+
+  // Sesión restaurada: el cajero reintenta.
+  await btn(page, /Reintentar el envío/).click();
+  await expect(btn(page, /Reintentar el envío/)).toBeHidden({ timeout: 20_000 });
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { rounds: true, items: true },
+  });
+  expect(order.rounds).toHaveLength(1);
+  expect(order.items).toHaveLength(1);
+  expect(order.subtotalCents).toBe(280_000);
+});
+
+test("…y si recarga tras reautenticar, manda el servidor: una sola ronda", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  let intento = 0;
+  await page.route(/\/api\/tenant\/[^/]+\/orders$/, async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    intento += 1;
+    if (intento <= 2) {
+      await route.fetch();
+      return route.abort("connectionreset");
+    }
+    await route.continue();
+  });
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await btn(page, /Guardar y seguir/).click();
+  await expect(btn(page, /Reintentar el envío/)).toBeVisible({ timeout: 20_000 });
+
+  // En vez de reintentar, recarga. El lote sin confirmar se descarta y
+  // manda lo que haya en la base: ni lote fantasma ni ronda de más.
+  await page.reload();
+  await quieto(page);
+  await expect(btn(page, /Reintentar el envío/)).toHaveCount(0);
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { rounds: true },
+  });
+  expect(order.rounds).toHaveLength(1);
+  await expect(btn(page, /^Cobrar \$ ?2.800/)).toBeVisible();
+});
+
+/** La caja NO se suelta mientras el cobro se está abriendo. */
+test("abriendo el cobro, la caja sigue congelada", async ({ page }) => {
+  await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  // El checkout tarda en cargar: la navegación está en curso.
+  await page.route(/\/t\/[^/]+\/pay\//, async (route) => {
+    await new Promise((r) => setTimeout(r, 2500));
+    await route.continue();
+  });
+
+  await btn(page, /Tinto campesino/).click();
+  await btn(page, /^Cobrar \$/).click();
+  await page.waitForTimeout(1200);
+
+  // Sigue en la caja, y nada se puede tocar.
+  expect(page.url()).toContain("/operator/caja");
+  await expect(btn(page, /Tinto campesino/)).toBeDisabled();
+  await expect(btn(page, /Nuevo tiquete/)).toBeDisabled();
+  await expect(btn(page, /^Cobrar \$/)).toBeDisabled();
 });
 
 /**

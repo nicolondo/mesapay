@@ -3261,7 +3261,13 @@
     "errorTicketGone": "That ticket is no longer open. What you rang up is still here: save again and a new one opens.",
     "retrySend": "Retry sending",
     "sendUncertain": "We do not know if it went through. Retry: if it was in, it will not duplicate.",
-    "sendUncertainShort": "Unconfirmed · tap to retry"
+    "sendUncertainShort": "Unconfirmed · tap to retry",
+    "errorSession": "We lost the session. Sign in again and tap Retry: what you rang up is still here.",
+    "errorItemsRejected": "An item is no longer available. Fix the ticket and save again.",
+    "totalChanged": "The account total changed: it is now {now} (you had {before}).",
+    "totalChangedShort": "The total changed. Check it before charging.",
+    "navFailed": "We could not open the checkout.",
+    "retryCharge": "Retry the checkout"
   },
   "opPosCfg": {
     "noRestaurant": "No active restaurant.",

@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { posAccess, posDenied } from "@/lib/pos/posPolicy";
 import { normalizeModifiers } from "@/lib/modifiers";
 import { ensureDefaultMenu } from "@/lib/menus";
-import { asSalesTaxKind } from "@/lib/checkoutTax";
+import { asSalesTaxKind, outstandingSubtotalCents } from "@/lib/checkoutTax";
 import { getCurrencyForCountry } from "@/lib/billing/countries";
 import { OPEN_POS_ORDER_FILTER } from "@/lib/pos/posTicket";
 import { topSellingMenuItemIds } from "@/lib/pos/posBestSellers";
@@ -83,6 +83,11 @@ export default async function CajaPage() {
         subtotalCents: true,
         taxCents: true,
         discountCents: true,
+        // Lo ya cobrado, para restarlo igual que el checkout.
+        payments: {
+          where: { status: "approved" },
+          select: { amountCents: true, tipCents: true },
+        },
         // Los tokens de las rondas YA confirmadas: con ellos la pantalla
         // sabe si el lote que estaba esperando llegó a guardarse, y no
         // lo suma dos veces. Ver src/app/operator/caja/posTickets.ts.
@@ -131,9 +136,14 @@ export default async function CajaPage() {
         tableId: o.tableId,
         shortCode: o.shortCode,
         customerName: o.customerName,
-        subtotalCents: o.subtotalCents,
-        taxCents: o.taxCents,
-        discountCents: o.discountCents,
+        // El MISMO número que ofrecerá el checkout: si la caja mostrara
+        // el bruto, cada cobro de una cuenta con un abono previo
+        // pediría confirmar un total que no cambió.
+        outstandingCents: outstandingSubtotalCents(
+          Math.max(0, o.subtotalCents + o.taxCents - o.discountCents),
+          o.payments.reduce((s, p) => s + p.amountCents, 0),
+          o.payments.reduce((s, p) => s + p.tipCents, 0),
+        ),
         roundTokens: o.rounds
           .map((r) => r.clientToken)
           .filter((x): x is string => typeof x === "string"),

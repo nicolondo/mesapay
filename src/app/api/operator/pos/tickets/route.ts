@@ -13,6 +13,7 @@ import {
   STALE_EMPTY_TICKET_MINUTES,
 } from "@/lib/pos/posTicket";
 import { customerNameSchema } from "@/lib/orders/customerNameSchema";
+import { outstandingSubtotalCents } from "@/lib/checkoutTax";
 
 /**
  * Tiquetes del POS de mostrador: abrir uno nuevo, renombrarlo y descartar
@@ -32,6 +33,67 @@ import { customerNameSchema } from "@/lib/orders/customerNameSchema";
  *
  * Los errores viajan como CÓDIGO, nunca como texto: el cliente traduce.
  */
+
+/**
+ * EL IMPORTE VIGENTE DE UN TIQUETE, de solo lectura.
+ *
+ * La caja lo consulta justo antes de abrir el cobro: entre que el cajero
+ * marcó los platos y toca Cobrar, el precio de uno pudo cambiar o la
+ * otra caja pudo agregarle algo a esta misma cuenta, y el checkout
+ * cobraría un importe distinto del que ofreció la pantalla.
+ *
+ * El número sale de `outstandingSubtotalCents`, EL MISMO helper y los
+ * mismos campos que el checkout (`PayFlow` le pasa al cliente
+ * `subtotal + impuesto − descuento`, lo aprobado y su propina). Si se
+ * calculara aparte, cada cobro normal pediría confirmación.
+ *
+ * No abre transacción, no escribe y no recalcula líneas: no toca el
+ * motor de órdenes compartido.
+ */
+async function GETHandler(req: Request) {
+  const access = await posAccess();
+  if (posDenied(access)) {
+    return NextResponse.json({ error: access.error }, { status: access.status });
+  }
+  const orderId = new URL(req.url).searchParams.get("orderId");
+  if (!orderId) return NextResponse.json({ error: "invalid" }, { status: 400 });
+
+  const order = await db.order.findUnique({
+    where: { id: orderId },
+    select: {
+      id: true,
+      restaurantId: true,
+      subtotalCents: true,
+      taxCents: true,
+      discountCents: true,
+      table: { select: { kind: true } },
+      items: { where: { cancelledAt: null }, select: { qty: true } },
+      payments: {
+        where: { status: "approved" },
+        select: { amountCents: true, tipCents: true },
+      },
+    },
+  });
+  if (!order || order.restaurantId !== access.restaurantId) {
+    return NextResponse.json({ error: "not_found" }, { status: 404 });
+  }
+  if (order.table.kind !== "pos") {
+    return NextResponse.json({ error: "not_a_pos_ticket" }, { status: 400 });
+  }
+
+  const netSubtotalCents = Math.max(
+    0,
+    order.subtotalCents + order.taxCents - order.discountCents,
+  );
+  const paidCents = order.payments.reduce((s, p) => s + p.amountCents, 0);
+  const paidTipCents = order.payments.reduce((s, p) => s + p.tipCents, 0);
+
+  return NextResponse.json({
+    orderId: order.id,
+    outstandingCents: outstandingSubtotalCents(netSubtotalCents, paidCents, paidTipCents),
+    itemCount: order.items.reduce((s, i) => s + i.qty, 0),
+  });
+}
 
 const openBody = z.object({ customerName: customerNameSchema.optional() });
 
@@ -194,6 +256,7 @@ async function DELETEHandler(req: Request) {
   return NextResponse.json({ ok: true });
 }
 
+export const GET = secureApi(GETHandler);
 export const POST = secureApi(POSTHandler);
 export const PATCH = secureApi(PATCHHandler);
 export const DELETE = secureApi(DELETEHandler);

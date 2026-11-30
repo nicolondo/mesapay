@@ -7,7 +7,7 @@ import {
 } from "./operatorNav";
 import { parseContabilidadTab } from "./erp/contabilidadTabs";
 
-const base = {
+const base = { posEnabled: false,
   enabledModules: [] as string[],
   hasBar: false,
   counterMode: false,

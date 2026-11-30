@@ -1,0 +1,286 @@
+import { test, expect, type Page } from "@playwright/test";
+import { PrismaClient } from "@prisma/client";
+import bcrypt from "bcryptjs";
+import { randomUUID } from "node:crypto";
+
+/**
+ * EL POS DE MOSTRADOR, de punta a punta, en un restaurante DE MESAS.
+ *
+ * Ese es el caso difícil: un comercio de mesas con la caja encendida.
+ * Lo que se verifica es que el cajero puede armar el tiquete y que esa
+ * venta NO se cuela en ninguna pantalla del salón.
+ *
+ * El interruptor se enciende escribiendo la columna `posEnabled` de este
+ * comercio de prueba. No hay ninguna otra forma: `POS_SCREEN_SHIPPED`
+ * sigue en false, así que la ruta que enciende el POS la rechaza, y en
+ * producción la pantalla es inalcanzable. Ver src/lib/pos/posTableKind.ts.
+ */
+const application = new URL(process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3411");
+const database = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
+test.skip(
+  !["localhost", "127.0.0.1"].includes(application.hostname) ||
+    !["localhost", "127.0.0.1"].includes(database.hostname) ||
+    !/^\/mesapay_.*validation$/.test(database.pathname),
+  "El POS de caja necesita servicios locales aislados",
+);
+test.setTimeout(120_000);
+test.use({ actionTimeout: 15_000, navigationTimeout: 60_000 });
+
+const db = new PrismaClient();
+const tenants = new Set<string>();
+
+async function fixture(page: Page) {
+  const uid = randomUUID();
+  // Restaurante DE MESAS con la caja encendida: el caso que hay que cuidar.
+  const restaurant = await db.restaurant.create({
+    data: {
+      name: "POS caja validation",
+      slug: `pos-caja-${uid}`,
+      serviceMode: "table",
+      posEnabled: true,
+      salesTaxKind: "inc",
+      salesTaxPct: 8,
+      kitchenAutoFire: false,
+      barPrintEnabled: false,
+      kitchenPrintEnabled: false,
+    },
+  });
+  tenants.add(restaurant.id);
+  const user = await db.user.create({
+    data: {
+      restaurantId: restaurant.id,
+      email: `pos-caja-${uid}@example.test`,
+      name: "Cajera de prueba",
+      role: "operator",
+      passwordHash: await bcrypt.hash(uid, 4),
+    },
+  });
+  // Una mesa del salón con su cuenta abierta: tiene que seguir saliendo.
+  const salonTable = await db.table.create({
+    data: { restaurantId: restaurant.id, number: 7, label: "Terraza", qrToken: randomUUID() },
+  });
+  const category = await db.category.create({
+    data: { restaurantId: restaurant.id, label: "Café", slug: `cafe-${uid}` },
+  });
+  const simple = await db.menuItem.create({
+    data: {
+      restaurantId: restaurant.id, categoryId: category.id,
+      name: "Tinto campesino", priceCents: 280_000,
+    },
+  });
+  const conOpciones = await db.menuItem.create({
+    data: {
+      restaurantId: restaurant.id, categoryId: category.id,
+      name: "Capuchino", priceCents: 720_000,
+      modifiers: [
+        {
+          id: "tam", label: "Tamaño", type: "radio", required: true,
+          opts: [{ label: "Mediano" }, { label: "Grande", priceDeltaCents: 140_000 }],
+        },
+      ],
+    },
+  });
+  const agotado = await db.menuItem.create({
+    data: {
+      restaurantId: restaurant.id, categoryId: category.id,
+      name: "Affogato", priceCents: 1_190_000, available: false,
+    },
+  });
+
+  await page.route(/^https?:\/\//, (route) =>
+    ["localhost", "127.0.0.1"].includes(new URL(route.request().url()).hostname)
+      ? route.continue()
+      : route.abort(),
+  );
+  const headers = {
+    "x-real-ip": `127.7.${parseInt(uid.slice(0, 2), 16)}.${parseInt(uid.slice(2, 4), 16)}`,
+  };
+  await page.setExtraHTTPHeaders(headers);
+  await page.context().addCookies([
+    { name: "MESAPAY_LOCALE", value: "es", domain: application.hostname, path: "/" },
+  ]);
+  const csrf = await (await page.request.get("/api/auth/csrf")).json();
+  const login = await page.request.post("/api/auth/callback/credentials", {
+    headers: { ...headers, "X-Auth-Return-Redirect": "1" },
+    form: {
+      csrfToken: csrf.csrfToken,
+      email: user.email,
+      password: uid,
+      callbackUrl: `${application.origin}/operator/caja`,
+    },
+  });
+  expect(login.ok()).toBe(true);
+  return { restaurant, salonTable, simple, conOpciones, agotado };
+}
+
+test.afterAll(async () => {
+  for (const id of tenants) {
+    await db.order.deleteMany({ where: { restaurantId: id } });
+    await db.table.deleteMany({ where: { restaurantId: id } });
+    await db.restaurant.deleteMany({ where: { id } });
+  }
+  await db.$disconnect();
+});
+
+const caja = (page: Page) => page.goto("/operator/caja");
+const search = (page: Page) =>
+  page.getByLabel("Buscar un producto").locator("visible=true");
+/**
+ * Todo se busca entre lo VISIBLE. Durante un `router.refresh()` el árbol
+ * viejo y el nuevo conviven un instante, así que una consulta a secas
+ * puede pescar dos copias del mismo campo; el usuario sólo ve una.
+ */
+const nameField = (page: Page) =>
+  page.getByPlaceholder("Escribe el nombre del cliente").locator("visible=true");
+const btn = (page: Page, name: RegExp) =>
+  page.getByRole("button", { name }).locator("visible=true");
+
+/**
+ * «Guardar y seguir» y esperar a que el pedido haya VIAJADO. El rótulo
+ * del tiquete sale del estado local, así que aparece al teclear el
+ * nombre: esperar por él no probaría nada.
+ */
+async function guardar(page: Page) {
+  const enviado = page.waitForResponse(
+    (r) => /\/api\/tenant\/[^/]+\/orders$/.test(r.url()) && r.request().method() === "POST",
+    { timeout: 30_000 },
+  );
+  await btn(page, /Guardar y seguir/).click();
+  expect((await enviado).ok()).toBe(true);
+  // Al guardar, la caja refresca los datos del servidor. Se le da tiempo
+  // a ese refresco para que no choque con la siguiente navegación.
+  await expect(btn(page, /Nuevo tiquete/)).toBeVisible();
+  await page.waitForTimeout(800);
+}
+
+test("el cajero arma un tiquete y la venta no toca el salón", async ({ page }) => {
+  const { restaurant, salonTable } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  // Un plato SIN opciones entra de un toque.
+  await btn(page, /Tinto campesino/).click();
+  await expect(btn(page, /^Cobrar \$/)).toBeEnabled();
+
+  // Un plato CON opciones abre la hoja y no entra hasta elegir.
+  await btn(page, /Capuchino/).click();
+  const hoja = page.locator('[role="dialog"]').locator("visible=true");
+  await expect(hoja).toBeVisible();
+  await expect(hoja.getByRole("button", { name: /^Elige/ }).locator("visible=true")).toBeDisabled();
+  await hoja.getByRole("radio", { name: /Grande/ }).locator("visible=true").click();
+  await hoja.getByRole("button", { name: /^Agregar ·/ }).locator("visible=true").click();
+  await expect(hoja).toBeHidden();
+
+  // Un plato AGOTADO no se puede marcar.
+  await expect(btn(page, /Affogato/)).toBeDisabled();
+
+  await nameField(page).fill("Laura");
+  await guardar(page);
+
+  // ── La venta existe, es de caja y es PREPAGO ──
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { table: true, rounds: true },
+  });
+  expect(order.customerName).toBe("Laura");
+  expect(order.table.number).toBeLessThanOrEqual(-1000);
+  expect(order.status).toBe("open");
+  // La ronda nace "open": la cocina no la ve hasta que entre la plata.
+  expect(order.rounds.every((r) => r.status === "open")).toBe(true);
+
+  // ── Y NO se cuela en ninguna pantalla del salón ──
+  await page.goto("/operator/tables");
+  // La mesa del salón sigue ahí; el tiquete de caja no aparece.
+  await expect(page.getByText("Terraza").first()).toBeVisible();
+  await expect(page.getByText(String(order.table.number))).toHaveCount(0);
+
+  await page.goto("/operator/serve");
+  await expect(page.getByText(String(order.table.number))).toHaveCount(0);
+
+  await page.goto("/terminal");
+  await expect(page.getByText(String(order.table.number))).toHaveCount(0);
+
+  // La mesa del salón sigue siendo la única del plano.
+  const floor = await db.table.findMany({
+    where: { restaurantId: restaurant.id, kind: "standard" },
+    select: { id: true },
+  });
+  expect(floor.map((t) => t.id)).toEqual([salonTable.id]);
+});
+
+test("dos tiquetes a la vez: la fila de gente del mostrador", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+
+  await btn(page, /Tinto campesino/).click();
+  await nameField(page).fill("Laura");
+  await btn(page, /Nuevo tiquete/).click();
+
+  await btn(page, /Tinto campesino/).click();
+  await nameField(page).fill("Carlos");
+  await expect(btn(page, /Laura/)).toBeVisible();
+  await expect(btn(page, /Carlos/)).toBeVisible();
+
+  await guardar(page);
+
+  // Cada tiquete guardado tiene SU fila: no comparten cuenta.
+  const orders = await db.order.findMany({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { table: true },
+  });
+  expect(orders.length).toBeGreaterThanOrEqual(1);
+  const rows = new Set(orders.map((o) => o.tableId));
+  expect(rows.size).toBe(orders.length);
+});
+
+test("sin nombre se cobra igual: el tiquete cae a su código corto", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+
+  await btn(page, /Tinto campesino/).click();
+  // Sin escribir nada en el nombre.
+  await guardar(page);
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+  });
+  expect(order.customerName).toBeNull();
+});
+
+test("«Cobrar» lleva al checkout del personal de siempre", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+
+  await btn(page, /Tinto campesino/).click();
+  await nameField(page).fill("Laura");
+  const enviado = page.waitForResponse(
+    (r) => /\/api\/tenant\/[^/]+\/orders$/.test(r.url()) && r.request().method() === "POST",
+    { timeout: 30_000 },
+  );
+  await btn(page, /^Cobrar \$/).click();
+  expect((await enviado).ok()).toBe(true);
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+  });
+  await page.waitForURL(new RegExp(`/pay/${order.id}\\?op=1`), { timeout: 30_000 });
+  // La pantalla de cobro es la misma que la de cualquier cuenta.
+  await expect(page.getByText(/Laura|Cobrar/).first()).toBeVisible();
+});
+
+test("con la caja apagada la pantalla no existe", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await db.restaurant.update({ where: { id: restaurant.id }, data: { posEnabled: false } });
+
+  const res = await page.goto("/operator/caja");
+  // En producción es un 404 seco; el servidor de desarrollo sirve su
+  // propia pantalla de «no encontrado» con 200. Lo que importa en los
+  // dos casos es que la caja NO esté.
+  expect(res?.status() === 404 || (await search(page).count()) === 0).toBe(true);
+  await expect(page.getByLabel("Buscar un producto")).toHaveCount(0);
+
+  // Y la ruta tampoco abre tiquetes.
+  const api = await page.request.post("/api/operator/pos/tickets", { data: {} });
+  expect(api.status()).toBe(404);
+  expect(await db.table.count({ where: { restaurantId: restaurant.id, kind: "pos" } })).toBe(0);
+});

@@ -88,6 +88,12 @@ async function POSTHandler(
   // sus platos nacen servidos, como una línea libre, y nunca llegan al
   // tablero de cocina ni a las impresoras.
   const isManual = table.kind === "manual";
+  // TIQUETE DE CAJA (POS de mostrador): sus platos SÍ van a cocina —a
+  // diferencia de una factura manual— pero la ronda es PREPAGO, también
+  // en un restaurante de mesas: en la caja se cobra antes de preparar.
+  // Nace "open" y la suelta `activateOpenRounds` al aprobarse el cobro,
+  // igual que en un comercio de mostrador. Ver src/lib/pos/posTicket.ts.
+  const isPosTicket = table.kind === "pos";
 
   // Resolve menu items + prices (snapshot at order time)
   const menuIds = Array.from(new Set(parsed.data.items.map((i) => i.menuItemId)));
@@ -147,11 +153,12 @@ async function POSTHandler(
     }
 
     const existingRounds = await tx.round.aggregate({ where: { orderId: order.id }, _max: { seq: true } });
-    // Counter-mode tenants (food trucks, mostrador) are prepay — the round is
-    // created in "open" state so the kitchen board (which filters on
-    // placed/in_kitchen/ready) doesn't pick it up until the payment approval
-    // path flips it to "placed".
-    const isCounter = tenant.serviceMode === "counter";
+    // PREPAGO — la ronda nace "open" para que el tablero de cocina (que
+    // filtra placed/in_kitchen/ready) no la vea hasta que el pago la
+    // suelte (`activateOpenRounds`). Son prepago dos cosas: el comercio
+    // entero cuando atiende en mostrador (food trucks, cafeterías), y un
+    // tiquete de caja suelto, aunque el comercio sea de mesas.
+    const isPrepaid = tenant.serviceMode === "counter" || isPosTicket;
     const now = new Date();
     // Una ronda de factura manual nace ya entregada: ninguna estación la
     // toca y el Salón (que busca "listo sin entregar") no la ve.
@@ -159,7 +166,7 @@ async function POSTHandler(
       data: {
         orderId: order.id,
         seq: (existingRounds._max.seq ?? 0) + 1,
-        status: isManual ? "served" : isCounter ? "open" : "placed",
+        status: isManual ? "served" : isPrepaid ? "open" : "placed",
         readyAt: isManual ? now : undefined,
         ...roundPlacedByData(placedBy),
       },
@@ -223,7 +230,7 @@ async function POSTHandler(
     // serve queue without anyone having to click "listo".
     const roundItems = items.filter((i) => i.roundId === round.id);
     if (
-      !isCounter &&
+      !isPrepaid &&
       !isManual &&
       roundItems.length > 0 &&
       roundItems.every((i) => i.kitchenStatus === "ready")
@@ -242,7 +249,7 @@ async function POSTHandler(
     // ninguna estación no lee ni escribe nada. Una factura manual tampoco
     // marcha: no hay nada que preparar ni comanda que imprimir.
     const fired =
-      isCounter || isManual
+      isPrepaid || isManual
         ? []
         : await autoFireRoundInTx(tx, {
             roundId: round.id,
@@ -256,17 +263,17 @@ async function POSTHandler(
     const updated = await tx.order.update({
       where: { id: order.id },
       data: {
-        // Counter-mode orders stay "open" until the payment path marks them
-        // paid — they must not reach the kitchen before cash hits the till.
+        // Una cuenta prepaga sigue "open" hasta que el cobro la marque
+        // pagada: no puede llegar a cocina antes de que entre la plata.
         status: manualServed
           ? "served"
-          : isCounter
+          : isPrepaid
             ? order.status
             : order.status === "open"
               ? "placed"
               : order.status,
         placedAt:
-          isCounter && !isManual ? order.placedAt : (order.placedAt ?? now),
+          isPrepaid && !isManual ? order.placedAt : (order.placedAt ?? now),
         servedAt: manualServed ? (order.servedAt ?? now) : undefined,
       },
     });

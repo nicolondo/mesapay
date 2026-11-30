@@ -13,6 +13,7 @@ import {
   ticketFromSaved,
   ticketBusy,
   ticketExits,
+  ticketFrozen,
   ticketIsEmpty,
   ticketPendingLines,
   ticketTotalCents,
@@ -39,6 +40,8 @@ const saved = (over: Partial<SavedTicket> = {}): SavedTicket => ({
   paidFoodCents: 0,
   frozenTotals: false,
   outstandingCents: 280_000,
+  awaitingPaymentCents: 0,
+  awaitingTerminal: false,
   roundTokens: [],
   lines: [{
     id: "i1", name: "Tinto campesino", qty: 1, unitCents: 280_000,
@@ -774,5 +777,41 @@ describe("ningún estado asentado sin salida", () => {
       (t) => t.op !== null && t.op.retryAt !== null && t.op.autoRetried,
     );
     expect(dosDueños.map((t) => t.op)).toEqual([]);
+  });
+});
+
+/**
+ * UN COBRO EN CURSO congela la ficha. No es una regla nueva de la
+ * pantalla: la cuenta está en `paying`, así que el servidor ya rebota
+ * una línea nueva (`order_closed`) y el descarte (`ticket_not_empty`).
+ * La caja lo dice antes del rebote.
+ */
+describe("un cobro en curso congela la ficha", () => {
+  it("con una solicitud pendiente, el tiquete no se toca", () => {
+    const conSolicitud = ticketFromSaved(
+      saved({ awaitingPaymentCents: 280_000, awaitingTerminal: true }),
+    );
+    expect(ticketFrozen(conSolicitud)).toBe(true);
+    // Y sin operación: cobrar sigue siendo posible, que es adónde hay
+    // que ir para cancelarla o retomarla.
+    expect(conSolicitud.op).toBeNull();
+    expect(ticketExits(conSolicitud)).toEqual(["edit"]);
+  });
+
+  it("sin solicitud, se toca como siempre", () => {
+    expect(ticketFrozen(ticketFromSaved(saved()))).toBe(false);
+  });
+
+  it("si la cuenta se fue, no queda ninguna solicitud que esperar", () => {
+    const conSolicitud = ticketFromSaved(
+      saved({ awaitingPaymentCents: 280_000, awaitingTerminal: true }),
+    );
+    const vuelo = reduceTicket({ ...conSolicitud, cart: addToCart([], tinto) }, {
+      type: "begin", token: "tok", name: null, then: "charge", shownTotalCents: 280_000,
+    });
+    const ida = reduceTicket(vuelo, { type: "gone", token: "tok", reason: "se fue" });
+    expect(ida.awaitingPaymentCents).toBe(0);
+    expect(ida.awaitingTerminal).toBe(false);
+    expect(ticketFrozen(ida)).toBe(false);
   });
 });

@@ -55,6 +55,15 @@ export type SavedTicket = {
   lines: TicketLine[];
   /** Los tokens de las rondas YA confirmadas de esta cuenta. */
   roundTokens: string[];
+  /**
+   * Hay un COBRO EN CURSO en esta cuenta (datáfono pedido, efectivo
+   * pedido), y cuánto. 0 = ninguno. Mientras viva, el servidor ya
+   * rebota las líneas nuevas y el descarte; esto es para decirlo antes
+   * de que el cajero se lleve el rebote. Ver src/lib/pos/posAwaiting.ts.
+   */
+  awaitingPaymentCents: number;
+  /** Ese cobro se está haciendo en un equipo (datáfono). */
+  awaitingTerminal: boolean;
 };
 
 /** Qué hacer cuando la operación se confirme. */
@@ -147,6 +156,9 @@ export type Ticket = {
   paidFoodCents: number;
   frozenTotals: boolean;
   outstandingCents: number;
+  /** Un cobro en curso en esta cuenta, y cuánto. 0 = ninguno. */
+  awaitingPaymentCents: number;
+  awaitingTerminal: boolean;
   /** La operación en vuelo, si la hay. */
   op: TicketOp | null;
   /** El último motivo de rechazo, para enseñarlo junto al carrito. */
@@ -174,6 +186,8 @@ export function newTicket(): Ticket {
     paidFoodCents: 0,
     frozenTotals: false,
     outstandingCents: 0,
+    awaitingPaymentCents: 0,
+    awaitingTerminal: false,
     op: null,
     rejected: null,
     rejectedCode: null,
@@ -196,6 +210,8 @@ export function ticketFromSaved(t: SavedTicket): Ticket {
     paidFoodCents: t.paidFoodCents,
     frozenTotals: t.frozenTotals,
     outstandingCents: t.outstandingCents,
+    awaitingPaymentCents: t.awaitingPaymentCents,
+    awaitingTerminal: t.awaitingTerminal,
   };
 }
 
@@ -252,9 +268,14 @@ export function canRunStep(t: Ticket | undefined, token: string): boolean {
   return t?.op?.token === token && t.op.state === "uncertain";
 }
 
-/** ¿Este tiquete se puede tocar? No, mientras tenga una operación. */
+/**
+ * ¿Este tiquete se puede tocar? No, mientras tenga una operación —y
+ * tampoco mientras tenga un cobro en curso: esa cuenta está en `paying`
+ * y el servidor rebota tanto una línea nueva (`order_closed`) como el
+ * descarte (`ticket_not_empty`). La caja lo dice antes del rebote.
+ */
 export function ticketFrozen(t: Ticket): boolean {
-  return t.op !== null;
+  return t.op !== null || t.awaitingPaymentCents > 0;
 }
 
 /**
@@ -562,6 +583,8 @@ export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
         paidFoodCents: 0,
         frozenTotals: false,
         outstandingCents: 0,
+        awaitingPaymentCents: 0,
+        awaitingTerminal: false,
         op: null,
         rejected: e.reason,
         rejectedCode: null,

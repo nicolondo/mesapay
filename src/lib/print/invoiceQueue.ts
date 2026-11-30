@@ -205,6 +205,14 @@ export async function enqueueInvoicePrintDetailed(
     reprint?: boolean;
     trigger?: InvoicePrintTrigger;
     requireReachable?: boolean;
+    /**
+     * Fuerza la decisión de impresión automática para esta cuenta. Lo
+     * usa el POS de caja: el dueño decide con `posPrintTicket` si cada
+     * venta de mostrador saca tiquete, y esa decisión es de LA CAJA, no
+     * del interruptor general de facturas del comercio.
+     * `undefined` = manda el del comercio, que es lo de siempre.
+     */
+    autoPrint?: boolean;
   },
 ): Promise<InvoicePrintResult> {
   const trigger: InvoicePrintTrigger =
@@ -224,7 +232,7 @@ export async function enqueueInvoicePrintDetailed(
 
   const decision = invoicePrintDecision({
     trigger,
-    autoPrint: restaurant.invoiceAutoPrint ?? true,
+    autoPrint: args.autoPrint ?? restaurant.invoiceAutoPrint ?? true,
     einvoicing: isModuleEnabled(restaurant.enabledModules, "einvoicing"),
     issuedBeforePayment: isIssuedBeforePayment(args.snapshot),
   });
@@ -324,7 +332,12 @@ export async function enqueueInvoicePrintDetailed(
  * usan los disparos automáticos.
  */
 export async function enqueueInvoicePrint(
-  args: InvoicePrintArgs & { reprint?: boolean; trigger?: InvoicePrintTrigger },
+  args: InvoicePrintArgs & {
+    reprint?: boolean;
+    trigger?: InvoicePrintTrigger;
+    /** Ver `enqueueInvoicePrintDetailed`: lo fuerza el POS de caja. */
+    autoPrint?: boolean;
+  },
 ): Promise<number> {
   const r = await enqueueInvoicePrintDetailed(args);
   return r.queued ? r.jobs : 0;

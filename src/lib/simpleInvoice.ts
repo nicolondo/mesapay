@@ -11,6 +11,8 @@ import { discountInLinesOf, saleLines } from "@/lib/dian/discountedLines";
 import { tipBaseOfSale } from "@/lib/tipBase";
 import { tipBasePolicyFor } from "@/lib/tips";
 import { enqueueInvoicePrintSafe } from "@/lib/print/invoiceQueue";
+import { isPosTableKind } from "@/lib/pos/posPrepaid";
+import { resolvePosSettings } from "@/lib/pos/posSettings";
 import { loadInvoicePaymentDetails } from "@/lib/print/invoicePayments";
 import { invoicePrintArgs } from "@/lib/print/routing";
 import { MANUAL_TABLE_LABEL } from "@/lib/manualInvoice";
@@ -93,6 +95,16 @@ export async function issueSimpleInvoice(opts: {
     where: { id: opts.orderId },
     include: {
       table: true,
+      // Los interruptores del POS, para el tiquete de una venta de caja.
+      // Van en el `include` que ya existe: ni una consulta más.
+      restaurant: {
+        select: {
+          posEnabled: true,
+          posTipSuggested: true,
+          posPrintTicket: true,
+          serviceMode: true,
+        },
+      },
       // Mismo criterio de "item vivo" que `syncOrderSubtotalFromLiveItems`:
       // sin cancelar Y sin ronda cancelada. Antes sólo miraba `cancelledAt`,
       // así que los platos de una ronda cancelada se imprimían en la tirilla
@@ -115,6 +127,17 @@ export async function issueSimpleInvoice(opts: {
     return { ok: false, error: "not_found" };
   }
 
+  /**
+   * TIQUETE DE CAJA: lo decide el interruptor del POS, no el general de
+   * facturas del comercio. Una cafetería puede querer papel en cada
+   * venta de mostrador sin imprimir cada factura de mesa, y al revés.
+   * Para cualquier otra cuenta va `undefined` y manda el comercio, que
+   * es exactamente lo de hoy.
+   */
+  const posAutoPrint = isPosTableKind(order.table?.kind)
+    ? resolvePosSettings(order.restaurant).printTicket
+    : undefined;
+
   // Idempotencia — ya emitida antes: devolvemos esa (no re-numeramos). Va
   // ANTES de mirar si está pagada: una factura emitida antes de cobrar es
   // LA factura de la cuenta, y el cobro que llega después la reutiliza.
@@ -133,6 +156,7 @@ export async function issueSimpleInvoice(opts: {
       await enqueueInvoicePrintSafe({
         ...invoicePrintArgs(order.simpleInvoice, order),
         trigger: "paid",
+        autoPrint: posAutoPrint,
       });
     }
     return {
@@ -355,6 +379,7 @@ export async function issueSimpleInvoice(opts: {
         order,
       ),
       trigger: "paid",
+      autoPrint: posAutoPrint,
     });
   }
 

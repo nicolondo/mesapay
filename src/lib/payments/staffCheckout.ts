@@ -17,6 +17,7 @@
  *
  * Archivo puro (sin servidor): se testea sin base de datos.
  */
+import { POS_HOME_HREF } from "@/lib/pos/posAwaiting";
 
 /** Roles que pueden cobrar una cuenta desde el checkout en modo staff. */
 export const CHECKOUT_STAFF_ROLES = [
@@ -54,7 +55,21 @@ export type StaffCheckoutRoutes = {
  */
 export function staffCheckoutRoutes(
   role: string | null | undefined,
-  { slug, orderId }: { slug: string; orderId: string },
+  {
+    slug,
+    orderId,
+    fromPos = false,
+  }: {
+    slug: string;
+    orderId: string;
+    /**
+     * La cuenta vive en una fila oculta `kind = "pos"` (un tiquete de
+     * caja). Lo decide SIEMPRE el servidor mirando la mesa de la orden,
+     * nunca un parámetro de la URL. Por defecto `false`: cualquier
+     * llamada que no lo pase se comporta exactamente como hoy.
+     */
+    fromPos?: boolean;
+  },
 ): StaffCheckoutRoutes {
   const view = staffCheckoutView(role);
   const opCheckout = `/t/${slug}/pay/${orderId}?op=1`;
@@ -78,8 +93,18 @@ export function staffCheckoutRoutes(
   return {
     checkoutHref: opCheckout,
     doneHref: opDone,
-    homeHref: "/operator/tables",
-    serveHref: "/operator/serve",
+    // Un tiquete de caja no vive en Mesas: su fila está oculta y esa
+    // pantalla ni la lista. Volver ahí deja al cajero en la pantalla
+    // equivocada con el siguiente cliente delante. Y no hace falta
+    // condicionarlo al resultado del cobro: el tiquete en blanco lo
+    // decide la caja al reconciliar con el servidor —una cuenta saldada
+    // desaparece de los tiquetes abiertos, una con abono parcial sigue
+    // en la tira con su saldo—.
+    homeHref: fromPos ? POS_HOME_HREF : "/operator/tables",
+    // Lo mismo con la solicitud pendiente (efectivo, datáfono): en el
+    // mostrador se espera EN LA CAJA, no en Salón, donde una ronda de
+    // caja sin cobrar ni siquiera aparece.
+    serveHref: fromPos ? POS_HOME_HREF : "/operator/serve",
   };
 }
 

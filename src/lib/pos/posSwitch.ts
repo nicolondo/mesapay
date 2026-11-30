@@ -6,21 +6,23 @@
 /**
  * ¿Se puede tocar el interruptor del POS?
  *
- * Mientras la pantalla de caja no exista no se puede ENCENDER... pero sí
- * APAGAR uno que ya esté encendido. Ese caso es real: si hay que echar
- * atrás la entrega que trae el POS, el dueño tiene que poder apagarlo
- * desde su panel sin esperar a nadie. El servidor sigue la misma regla
- * (rechaza `enabled: true`, acepta `enabled: false`).
+ * Quien no pueda ENCENDERLA (mientras la pantalla no se publica, sólo el
+ * `platform_admin`: ver `canEnablePos`) sí puede APAGAR una que ya esté
+ * encendida. Ese caso es real: si hay que echar atrás la caja, el dueño
+ * tiene que poder apagarla desde su panel sin esperar a nadie. El
+ * servidor sigue la misma regla (rechaza `enabled: true` de quien no
+ * puede, acepta `enabled: false` de cualquier administrador).
  */
 export function canTogglePos({
-  screenShipped,
+  canEnable,
   enabled,
 }: {
-  screenShipped: boolean;
+  /** Lo decide el SERVIDOR con la sesión real (`canEnablePos`). */
+  canEnable: boolean;
   /** El estado ACTUAL del interruptor en la pantalla, no el guardado. */
   enabled: boolean;
 }): boolean {
-  return screenShipped || enabled;
+  return canEnable || enabled;
 }
 
 export type PosSettingsPayload = {

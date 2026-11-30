@@ -97,6 +97,7 @@ export function PosScreen({
   categories,
   items,
   bestSellerIds,
+  posTipSuggested,
   initialTickets,
 }: {
   tenantSlug: string;
@@ -106,6 +107,8 @@ export function PosScreen({
   categories: { id: string; label: string; parentId: string | null }[];
   items: PosMenuItem[];
   bestSellerIds: string[];
+  /** El interruptor del dueño: ¿se ofrece propina al cobrar en la caja? */
+  posTipSuggested: boolean;
   initialTickets: SavedTicket[];
 }) {
   const t = useTranslations("opPos");
@@ -139,6 +142,18 @@ export function PosScreen({
    */
   const pendingTicket = tickets.find((x) => x.op !== null) ?? null;
   const frozen = pendingTicket !== null;
+  /**
+   * LA FICHA ACTIVA TIENE UN COBRO EN CURSO (datáfono pedido, efectivo
+   * pedido). Esa cuenta está en `paying`: el servidor ya rebota una
+   * línea nueva (`order_closed`) y el descarte (`ticket_not_empty`), así
+   * que la caja lo dice ANTES del rebote en vez de dejar al cajero
+   * marcar platos que se van a perder.
+   *
+   * Lo que NO bloquea: cambiar de ficha, abrir otra y «Cobrar» — el
+   * cobro es justo adónde hay que ir, porque la solicitud se cancela o
+   * se retoma en el checkout de esa cuenta.
+   */
+  const awaiting = active.awaitingPaymentCents > 0;
   /**
    * Hay alguien trabajando: una petición en vuelo, un reintento
    * automático esperando su turno o una navegación al cobro en camino.
@@ -248,7 +263,7 @@ export function PosScreen({
   // ── Agregar ───────────────────────────────────────────────────────
   function pick(item: PosMenuItem) {
     // Una operación a la vez: con una en curso no entra ni sale nada.
-    if (!item.available || frozen) return;
+    if (!item.available || frozen || awaiting) return;
     if (canQuickAdd(item)) {
       patchActive((x) => ({
         ...x,
@@ -628,7 +643,13 @@ export function PosScreen({
     void waitTurn(NAVIGATION_TIMEOUT_MS, gen).then((alive) => {
       if (alive) patchTicket(key, (x) => reduceTicket(x, { type: "navigationFailed", token }));
     });
-    router.push(`/t/${tenantSlug}/pay/${live.orderId}?op=1`);
+    // LA PROPINA LA DECIDE EL DUEÑO, y se respeta construyendo la URL:
+    // el checkout ya valida `?tip=<pct>` (entero 0..30). Con el
+    // interruptor apagado va `tip=0` y no sugiere nada; encendido no se
+    // manda el parámetro y ofrece su sugerencia de siempre. Cero líneas
+    // en el motor de propinas.
+    const tip = posTipSuggested ? "" : "&tip=0";
+    router.push(`/t/${tenantSlug}/pay/${live.orderId}?op=1${tip}`);
   }
 
   /**
@@ -661,7 +682,7 @@ export function PosScreen({
   }
 
   async function saveAndNext() {
-    if (lineCount === 0) return;
+    if (lineCount === 0 || awaiting) return;
     await operate("next");
   }
 
@@ -676,7 +697,7 @@ export function PosScreen({
   }
 
   async function discard() {
-    if (lineCount > 0 || frozen) return;
+    if (lineCount > 0 || frozen || awaiting) return;
     const key = active.key;
     const { orderId } = active;
     if (!orderId) {
@@ -735,6 +756,11 @@ export function PosScreen({
                   : "border-bone/25 text-bone")
               }
             >
+              {/* Cobro en curso en ESA ficha: un punto, sin texto, para
+                  no robarle alto al catálogo. El detalle lo explica. */}
+              {x.awaitingPaymentCents > 0 && (
+                <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-terracotta shrink-0" />
+              )}
               <span className="max-w-[10rem] truncate">{ticketLabel(x)}</span>
               <span className="font-mono text-[11px] opacity-60 tabular">{money(amount)}</span>
             </button>
@@ -890,6 +916,7 @@ export function PosScreen({
             salesTax={salesTax}
             lineCount={lineCount}
             busy={busy}
+            awaiting={awaiting}
             frozen={frozen}
             nameRef={nameRef}
             // `nameDirty`: sólo si el cajero lo TOCÓ manda sobre el
@@ -978,6 +1005,7 @@ function TicketPanel({
   lineCount,
   busy,
   frozen,
+  awaiting,
   nameRef,
   sheetOpen,
   onToggleSheet,
@@ -1000,6 +1028,12 @@ function TicketPanel({
   busy: boolean;
   /** Hay una operación sin resolver EN LA CAJA, no sólo en este tiquete. */
   frozen: boolean;
+  /**
+   * Este tiquete tiene un COBRO EN CURSO. No se edita ni se descarta
+   * —el servidor tampoco lo permitiría—, pero «Cobrar» sigue abierto:
+   * la solicitud se cancela o se retoma en el checkout de la cuenta.
+   */
+  awaiting: boolean;
   nameRef: React.RefObject<HTMLInputElement | null>;
   /** Sólo manda en compacto; en ancho el tiquete está siempre entero. */
   sheetOpen: boolean;
@@ -1061,7 +1095,11 @@ function TicketPanel({
           <span className="block text-[13px] font-medium truncate">
             {empty ? t("emptyTitle") : t("itemCount", { count: lineCount })}
           </span>
-          {waiting ? (
+          {awaiting ? (
+            <span className="block font-mono text-[10px] tracking-[0.1em] uppercase text-terracotta">
+              {ticket.awaitingTerminal ? t("awaitingTerminalShort") : t("awaitingPaymentShort")}
+            </span>
+          ) : waiting ? (
             <span className="block font-mono text-[10px] tracking-[0.1em] uppercase text-[#8F6828]">
               {retryAt === null ? t("sendUncertainShort") : t("sendUncertainWaitShort")}
             </span>
@@ -1110,7 +1148,7 @@ function TicketPanel({
               // El tope se aplica por PUNTOS DE CÓDIGO, como el servidor:
               // `maxLength` cuenta unidades UTF-16 y dejaba fuera nombres
               // válidos de 40 letras con caracteres suplementarios.
-              disabled={frozen}
+              disabled={frozen || awaiting}
               onChange={(e) => onName(limitCustomerNameInput(e.target.value))}
               placeholder={t("customerNamePlaceholder")}
               className={
@@ -1162,7 +1200,7 @@ function TicketPanel({
                 <button
                   type="button"
                   aria-label={t("qtyMinus")}
-                  disabled={frozen}
+                  disabled={frozen || awaiting}
                   onClick={() => onQty(l.key, l.qty - 1)}
                   className="w-[34px] h-[34px] rounded-lg border border-op-border-2 bg-op-surface text-base leading-none disabled:opacity-35"
                 >
@@ -1176,7 +1214,7 @@ function TicketPanel({
                   aria-label={t("qtyPlus")}
                   // Tope del servidor: pasarse hacía que el endpoint
                   // rebotara el tiquete entero sin decir qué línea sobraba.
-                  disabled={frozen || lineAtMaxQty(l.qty)}
+                  disabled={frozen || awaiting || lineAtMaxQty(l.qty)}
                   onClick={() => onQty(l.key, l.qty + 1)}
                   className="w-[34px] h-[34px] rounded-lg border border-op-border-2 bg-op-surface text-base leading-none disabled:opacity-35"
                 >
@@ -1250,6 +1288,20 @@ function TicketPanel({
               {t("reloadCaja")}
             </button>
           )}
+          {/* COBRO EN CURSO: el cajero tiene que saber qué se está
+              esperando y cuánto, y que se resuelve en el cobro —ahí se
+              cancela la solicitud o se retoma—. No se edita ni se
+              descarta: el servidor tampoco lo permitiría. */}
+          {awaiting && (
+            <p
+              role="status"
+              className="mt-2 rounded-[10px] border border-terracotta/60 bg-terracotta/[0.09] p-2.5 text-[13px] leading-snug"
+            >
+              {ticket.awaitingTerminal
+                ? t("awaitingTerminal", { amount: money(ticket.awaitingPaymentCents) })
+                : t("awaitingPayment", { amount: money(ticket.awaitingPaymentCents) })}
+            </p>
+          )}
           {/* La cuenta ya tiene factura: lo marcado se lleva a una ficha
               nueva en vez de quedarse atrapado. */}
           {ticket.rejectedCode === "order_invoiced" && (
@@ -1273,7 +1325,7 @@ function TicketPanel({
           <div className="flex gap-2 mt-2">
             <button
               type="button"
-              disabled={empty || busy || frozen}
+              disabled={empty || busy || frozen || awaiting}
               onClick={onSaveAndNext}
               className="flex-1 h-9 rounded-[9px] border border-dashed border-op-border-2 text-xs text-op-muted disabled:opacity-40"
             >
@@ -1281,7 +1333,7 @@ function TicketPanel({
             </button>
             <button
               type="button"
-              disabled={!empty || busy || frozen}
+              disabled={!empty || busy || frozen || awaiting}
               onClick={onDiscard}
               className="flex-1 h-9 rounded-[9px] border border-dashed border-op-border-2 text-xs text-op-muted disabled:opacity-40"
             >

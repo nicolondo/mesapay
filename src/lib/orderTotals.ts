@@ -256,6 +256,112 @@ export async function recomputeOrderTotalsInTx(
  * fetch. Idempotent — if values already match, no write happens. Skips paid
  * orders so we never re-touch a closed bill.
  */
+/** Lo mínimo de una línea viva para recalcular la cuenta. */
+export type LiveTotalsItem = {
+  qty: number;
+  priceCentsSnapshot: number;
+  taxKind: string | null;
+  taxPct: number | null;
+};
+
+/**
+ * LOS IMPORTES DE UNA CUENTA A PARTIR DE SUS LÍNEAS VIVAS. Puro.
+ *
+ * Es la única fórmula: la usan el saneo que corre al abrir el checkout
+ * (`syncOrderSubtotalFromLiveItems`) y la lectura que la caja hace antes
+ * de cobrar (`readLiveOrderTotals`). Tenerla dos veces hacía que la caja
+ * ofreciera el agregado almacenado —que puede estar desfasado— y el
+ * checkout mostrara otro número al reconciliar.
+ */
+export function liveOrderTotals(
+  items: readonly LiveTotalsItem[],
+  order: { discountPct: number | null; tipCents: number },
+): { subtotalCents: number; taxCents: number; discountCents: number; totalCents: number } {
+  const taxed = orderTaxTotals(
+    items.map((i) => ({
+      amountCents: i.priceCentsSnapshot * i.qty,
+      taxKind: i.taxKind,
+      taxPct: i.taxPct,
+    })),
+    // El tipo/tarifa del comercio sólo afecta el desglose por tipo, que acá
+    // no se usa: para el total sólo cuenta lo que las líneas libres suman.
+    { kind: "none", pct: 0 },
+  );
+  const subtotalCents = taxed.subtotalCents;
+  const taxCents = taxed.taxOnTopCents;
+  // El descuento es un PORCENTAJE, así que si el subtotal cambió (otro
+  // plato, una ronda cancelada) el valor en pesos tiene que seguirlo.
+  const discountCents = computeDiscountCents(subtotalCents, order.discountPct);
+  return {
+    subtotalCents,
+    taxCents,
+    discountCents,
+    totalCents: Math.max(0, subtotalCents - discountCents) + taxCents + order.tipCents,
+  };
+}
+
+/** El filtro de líneas VIVAS: ni canceladas ni de una ronda cancelada. */
+export const LIVE_ITEMS_FILTER = {
+  cancelledAt: null,
+  OR: [{ roundId: null }, { round: { status: { not: "cancelled" } } }],
+} satisfies Prisma.OrderItemWhereInput;
+
+/**
+ * Los mismos importes que vería el checkout, SIN escribir nada.
+ *
+ * Respeta las mismas exclusiones: una cuenta cobrada, cobrándose,
+ * cancelada o ya facturada no se "sana" contra sus líneas — lo cobrable
+ * quedó congelado— y se devuelven los valores almacenados.
+ */
+export async function readLiveOrderTotals(orderId: string): Promise<{
+  subtotalCents: number;
+  taxCents: number;
+  discountCents: number;
+  totalCents: number;
+  /** La cuenta no se recalcula: sus importes están congelados. */
+  frozen: boolean;
+} | null> {
+  const order = await db.order.findUnique({
+    where: { id: orderId },
+    select: {
+      status: true,
+      subtotalCents: true,
+      taxCents: true,
+      discountCents: true,
+      totalCents: true,
+      tipCents: true,
+      discountPct: true,
+      simpleInvoice: { select: { id: true } },
+      items: {
+        where: LIVE_ITEMS_FILTER,
+        select: { qty: true, priceCentsSnapshot: true, taxKind: true, taxPct: true },
+      },
+    },
+  });
+  if (!order) return null;
+  if (
+    order.status === "paid" ||
+    order.status === "paying" ||
+    order.status === "cancelled" ||
+    order.simpleInvoice
+  ) {
+    return {
+      subtotalCents: order.subtotalCents,
+      taxCents: order.taxCents,
+      discountCents: order.discountCents,
+      totalCents: order.totalCents,
+      frozen: true,
+    };
+  }
+  return {
+    ...liveOrderTotals(order.items, {
+      discountPct: order.discountPct,
+      tipCents: order.tipCents,
+    }),
+    frozen: false,
+  };
+}
+
 export async function syncOrderSubtotalFromLiveItems(
   orderId: string,
 ): Promise<{ subtotalCents: number; totalCents: number; changed: boolean }> {
@@ -296,11 +402,7 @@ export async function syncOrderSubtotalFromLiveItems(
   // y que tampoco fueron cancelados individualmente desde el detail sheet
   // del mesero (cancelledAt != null).
   const items = await tx.orderItem.findMany({
-    where: {
-      orderId,
-      cancelledAt: null,
-      OR: [{ roundId: null }, { round: { status: { not: "cancelled" } } }],
-    },
+    where: { orderId, ...LIVE_ITEMS_FILTER },
     select: {
       qty: true,
       priceCentsSnapshot: true,
@@ -308,23 +410,13 @@ export async function syncOrderSubtotalFromLiveItems(
       taxPct: true,
     },
   });
-  const taxed = orderTaxTotals(
-    items.map((i) => ({
-      amountCents: i.priceCentsSnapshot * i.qty,
-      taxKind: i.taxKind,
-      taxPct: i.taxPct,
-    })),
-    // El tipo/tarifa del comercio sólo afecta el desglose por tipo, que acá
-    // no se usa: para el total sólo cuenta lo que las líneas libres suman.
-    { kind: "none", pct: 0 },
-  );
-  const liveSubtotal = taxed.subtotalCents;
-  const liveTax = taxed.taxOnTopCents;
-  // El descuento es un PORCENTAJE, así que si el subtotal cambió (otro
-  // plato, una ronda cancelada) el valor en pesos tiene que seguirlo. El
-  // porcentaje pactado no se toca; solo se re-deriva el monto.
-  const liveDiscount = computeDiscountCents(liveSubtotal, order.discountPct);
-  const liveTotal = Math.max(0, liveSubtotal - liveDiscount) + liveTax + order.tipCents;
+  const live = liveOrderTotals(items, {
+    discountPct: order.discountPct,
+    tipCents: order.tipCents,
+  });
+  const { subtotalCents: liveSubtotal, taxCents: liveTax } = live;
+  const liveDiscount = live.discountCents;
+  const liveTotal = live.totalCents;
   if (
     liveSubtotal === order.subtotalCents &&
     liveTax === order.taxCents &&

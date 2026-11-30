@@ -19,7 +19,7 @@ import { GET as representation } from "@/app/api/operator/reports/gastos-represe
 
 const row: ServiceReportRow = {
   id: "row-1", eventAt: new Date("2026-10-13T18:00:00Z"), orderId: "order-1", shortCode: "ABC-123",
-  tableNumber: 4, tableLabel: null, name: "Historical dish", kind: "item_comp", reason: null, actorEmail: null,
+  tableNumber: 4, tableLabel: null, tableKind: "standard", orderType: "dineIn", pickupName: null, customerName: null, name: "Historical dish", kind: "item_comp", reason: null, actorEmail: null,
   quantity: 3, lineCount: 1, amountCents: 120000, detailAmountCents: 120000, missingDetail: false,
 };
 const result: ServiceReportResult = {

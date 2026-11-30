@@ -27,6 +27,11 @@ export type ServiceReportRow = {
   shortCode: string | null;
   tableNumber: number | null;
   tableLabel: string | null;
+  /** Lugar de la cuenta: una fila oculta no es «Mesa -1000». */
+  tableKind: string | null;
+  orderType: string | null;
+  pickupName: string | null;
+  customerName: string | null;
   name: string | null;
   kind: ServiceAdjustmentKind;
   reason: string | null;

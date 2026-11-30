@@ -1,4 +1,5 @@
 import { getTranslations } from "next-intl/server";
+import { waiterCallLabel, waiterCallTablesQuery } from "@/lib/tables/waiterCallPlace";
 import { db } from "@/lib/db";
 import { getActiveRestaurantId } from "@/lib/activeRestaurant";
 import { formatItemSelections } from "@/lib/modifiers";
@@ -18,6 +19,7 @@ export const dynamic = "force-dynamic";
 
 export default async function ServePage() {
   const tr = await getTranslations("serve");
+  const tPlace = await getTranslations("orderPlace");
   const restaurantId = await getActiveRestaurantId();
   if (!restaurantId) return <div className="p-6">{tr("noRestaurant")}</div>;
 
@@ -130,20 +132,15 @@ export default async function ServePage() {
     // Pending = waiterCalledAt != null && (ack null || ack < called).
     // Aplica el mesero-scope igual que las otras señales del Salón.
     db.table.findMany({
-      where: {
-        restaurantId,
-        waiterCalledAt: { not: null },
-        OR: [
-          { waiterAckedAt: null },
-          // Prisma no soporta column-vs-column comparison directo;
-          // hacemos el filtro fino abajo en JS.
-        ],
-        ...(tableWhere ?? {}),
-      },
+      // El `where` se arma en waiterCallPlace.ts y compone el alcance del
+      // mesero con AND, no con spreads: los dos traen un `kind` y uno
+      // pisaba al otro.
+      where: waiterCallTablesQuery(restaurantId, tableWhere ?? undefined),
       select: {
         id: true,
         number: true,
         label: true,
+        kind: true,
         waiterCalledAt: true,
         waiterAckedAt: true,
       },
@@ -208,9 +205,11 @@ export default async function ServePage() {
           id: r.order.id,
           shortCode: r.order.shortCode,
           tableNumber: r.order.table.number,
+          tableKind: r.order.table.kind,
           servingMode: r.order.servingMode,
           orderType: r.order.orderType as "dineIn" | "pickup",
           pickupName: r.order.pickupName,
+          customerName: r.order.customerName,
           etaMinutes: r.order.etaMinutes,
           readyEta: r.order.readyEta ? r.order.readyEta.toISOString() : null,
         },
@@ -240,6 +239,10 @@ export default async function ServePage() {
           id: p.order.id,
           shortCode: p.order.shortCode,
           tableNumber: p.order.table.number,
+          tableKind: p.order.table.kind,
+          orderType: p.order.orderType,
+          pickupName: p.order.pickupName,
+          customerName: p.order.customerName,
         },
       }))}
       waiterCalls={[
@@ -269,7 +272,7 @@ export default async function ServePage() {
             // ack handler sepa que tiene que pegarle al endpoint
             // de tables, no al de orders.
             id: `table:${t.id}`,
-            shortCode: t.label ?? tr("tableLabel", { number: t.number }),
+            shortCode: waiterCallLabel(t, tr, tPlace),
             tableNumber: t.number,
             calledAt: (t.waiterCalledAt as Date).toISOString(),
             scope: "table" as const,
@@ -284,8 +287,10 @@ export default async function ServePage() {
           id: r.order.id,
           shortCode: r.order.shortCode,
           tableNumber: r.order.table.number,
+          tableKind: r.order.table.kind,
           orderType: r.order.orderType as "dineIn" | "pickup",
           pickupName: r.order.pickupName,
+          customerName: r.order.customerName,
         },
         items: r.items.map((i) => ({
           id: i.id,
@@ -308,6 +313,10 @@ export default async function ServePage() {
           id: p.order.id,
           shortCode: p.order.shortCode,
           tableNumber: p.order.table.number,
+          tableKind: p.order.table.kind,
+          orderType: p.order.orderType,
+          pickupName: p.order.pickupName,
+          customerName: p.order.customerName,
         },
       }))}
       breBPending={breBPending.map((p) => ({
@@ -326,6 +335,10 @@ export default async function ServePage() {
           id: p.order.id,
           shortCode: p.order.shortCode,
           tableNumber: p.order.table.number,
+          tableKind: p.order.table.kind,
+          orderType: p.order.orderType,
+          pickupName: p.order.pickupName,
+          customerName: p.order.customerName,
         },
       }))}
       devices={devices}

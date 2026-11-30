@@ -39,7 +39,15 @@ import type {
 /** Lo mínimo del cliente Prisma que usa este módulo (vale `db` o uno aislado). */
 export type SalesDb = Pick<
   PrismaClient,
-  "$queryRaw" | "creditNote" | "kushkiTransaction" | "user" | "category" | "menuItem" | "table"
+  | "$queryRaw"
+  | "creditNote"
+  | "kushkiTransaction"
+  | "user"
+  | "category"
+  | "menuItem"
+  | "table"
+  // Sólo para saber si ofrecer el canal «Caja» en los filtros.
+  | "restaurant"
 >;
 
 type DbInt = bigint | number | null;
@@ -329,7 +337,7 @@ export async function loadReturnRows(
 
 /** Opciones de los filtros (nombres para los selectores y las migas). */
 export async function loadFilterOptions(client: SalesDb, restaurantId: string): Promise<FilterOptions> {
-  const [waiters, categories, products, tables] = await Promise.all([
+  const [waiters, categories, products, tables, tenant, posTable] = await Promise.all([
     client.user.findMany({
       where: { restaurantId, role: "mesero" },
       select: { id: true, name: true, email: true, disabledAt: true },
@@ -346,6 +354,18 @@ export async function loadFilterOptions(client: SalesDb, restaurantId: string): 
       where: { restaurantId, kind: "standard" },
       select: { id: true, number: true, label: true },
     }),
+    // ¿Ofrecer el canal «Caja»? Sólo con el POS encendido o con alguna
+    // fila de caja ya creada: un comercio que nunca lo usó no tiene por
+    // qué ver el filtro (y los históricos siguen filtrables si lo usó y
+    // después lo apagó).
+    client.restaurant.findUnique({
+      where: { id: restaurantId },
+      select: { posEnabled: true },
+    }),
+    client.table.findFirst({
+      where: { restaurantId, kind: "pos" },
+      select: { id: true },
+    }),
   ]);
   return {
     waiters: waiters.map((w) => ({
@@ -356,6 +376,7 @@ export async function loadFilterOptions(client: SalesDb, restaurantId: string): 
     categories: categories.map((c) => ({ id: c.id, label: c.label, parentId: c.parentId, parentLabel: c.parent?.label ?? null })),
     products,
     tables,
+    posChannel: tenant?.posEnabled === true || posTable !== null,
   };
 }
 

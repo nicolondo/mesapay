@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { serviceAdjustmentPlace } from "@/lib/reports/serviceAdjustmentsPlace";
 import { getLocale, getTranslations } from "next-intl/server";
 import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
@@ -18,7 +19,10 @@ const kindKeys = { order_comp: "kindOrderComp", item_comp: "kindItemComp", item_
 export default async function ServiceAdjustmentsReport({ report, searchParams }: {
   report: ServiceReport; searchParams: Promise<ServiceReportSearch>;
 }) {
-  const [t, localeValue, ctx, query] = await Promise.all([getTranslations("serviceReports"), getLocale(), getErpContext([]), searchParams]);
+  const [t, tPlace, localeValue, ctx, query] = await Promise.all([
+    getTranslations("serviceReports"), getTranslations("orderPlace"),
+    getLocale(), getErpContext([]), searchParams,
+  ]);
   if (isDenied(ctx)) return <div className="p-6" role="alert">{t("noRestaurant")}</div>;
   const restaurant = await db.restaurant.findUnique({ where: { id: ctx.restaurantId }, select: { businessDayCutoffHour: true } });
   if (!restaurant) return <div className="p-6" role="alert">{t("noRestaurant")}</div>;
@@ -107,7 +111,7 @@ export default async function ServiceAdjustmentsReport({ report, searchParams }:
             <article key={row.id} data-testid="service-report-row" className="grid min-w-0 gap-4 p-4 sm:p-5 lg:grid-cols-[1.05fr_1.3fr_1.6fr_.8fr] lg:gap-5">
               <div className="min-w-0 text-sm">
                 <time dateTime={row.eventAt.toISOString()} className="text-xs text-op-muted">{formatDate(row.eventAt, { locale })}</time>
-                <p className="mt-1 font-medium">{row.tableNumber === null ? t("noTable") : t("tableNumber", { number: row.tableNumber })}{row.tableLabel ? ` · ${row.tableLabel}` : ""}</p>
+                <p className="mt-1 font-medium">{serviceAdjustmentPlace(row, t, tPlace)}{row.tableLabel ? ` · ${row.tableLabel}` : ""}</p>
                 <Link prefetch={false} href={`/operator/orders/${row.orderId}`} title={row.shortCode ?? row.orderId} className="mt-1 inline-block text-xs underline underline-offset-4">{t("orderCode", { code: displayOrderCode(row.shortCode) || row.orderId.slice(0, 6) })}</Link>
               </div>
               <div className="min-w-0">

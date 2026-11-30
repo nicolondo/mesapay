@@ -42,7 +42,9 @@ const base: RoundTicket = {
     shortCode: "A4F2",
     orderType: "dineIn",
     tableNumber: 7,
+    tableKind: "standard",
     pickupName: null,
+    customerName: null,
     notes: null,
     servingMode: "asReady",
   },
@@ -92,5 +94,46 @@ describe("buildThermalTicket — quién montó la ronda", () => {
       "es",
     );
     expect(t.placedByLine).toBe("MONTÓ: JUAN");
+  });
+});
+
+describe("buildThermalTicket — a quién va la comanda", () => {
+  const posOrder = {
+    ...base.order,
+    tableNumber: -1000,
+    tableKind: "pos",
+    customerName: "Laura",
+  };
+
+  it("una mesa del salón imprime igual que siempre", async () => {
+    const t = await buildThermalTicket(base, 80, "es");
+    expect(t.destinationLine).toBe("MESA 7");
+    // La hora la formatea Intl según el entorno: sólo nos importa el prefijo.
+    expect(t.metaLine).toMatch(/^A4F2 · R2 · /);
+  });
+
+  it("una venta de caja pone el NOMBRE en la línea gigante y «CAJA» abajo", async () => {
+    const t = await buildThermalTicket({ ...base, order: posOrder }, 80, "es");
+    expect(t.destinationLine).toBe("LAURA");
+    expect(t.metaLine).toMatch(/^CAJA · A4F2 · R2 · /);
+  });
+
+  it("sin nombre, la venta de caja se identifica con el código corto", async () => {
+    const t = await buildThermalTicket(
+      { ...base, order: { ...posOrder, customerName: null } },
+      80,
+      "es",
+    );
+    expect(t.destinationLine).toBe("A4F2");
+    expect(t.metaLine).toMatch(/^CAJA · A4F2 · R2 · /);
+  });
+
+  it("nunca imprime un número de mesa negativo, en ningún idioma", async () => {
+    for (const locale of ["es", "en", "pt"] as const) {
+      const t = await buildThermalTicket({ ...base, order: posOrder }, 80, locale);
+      expect(t.destinationLine).toBe("LAURA");
+      expect(t.metaLine).not.toContain("-1000");
+      expect(t.metaLine).not.toMatch(/\{\w+\}/);
+    }
   });
 });

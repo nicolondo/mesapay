@@ -10,6 +10,7 @@ import Link from "next/link";
 import { fmtCOP } from "@/lib/format";
 import type { CashSnapshot } from "@/lib/cashBox";
 import type { SoldOutItem } from "@/lib/menuSoldOut";
+import { openOrderPlaceLabel, type OpenOrderPlace } from "@/lib/orders/openOrderPlace";
 import { ShiftConsumptionTax } from "@/components/ShiftConsumptionTax";
 import { TipReturnsBox, fmtSignedCOP, type TipReturnLineView } from "@/components/TipReturns";
 import { SoldOutDialog } from "./SoldOutDialog";
@@ -68,7 +69,10 @@ type OpenOrder = {
   status: string;
   subtotalCents: number;
   totalCents: number;
+  /** Texto ya armado del servidor. Respaldo del color anterior del deploy. */
   tableLabel: string;
+  /** Descriptor traducible (src/lib/orders/openOrderPlace.ts). */
+  place?: OpenOrderPlace;
 };
 
 export type ShiftPanelProps = {
@@ -286,12 +290,25 @@ function OpenPanel({
   onDismissSoldOut: () => void;
 }) {
   const t = useTranslations("opReports");
+  const tPlace = useTranslations("orderPlace");
   const tTips = useTranslations("tipReturns");
   const since = useMemo(
     () => relativeTime(state.shift.openedAt, t),
     [state.shift.openedAt, t],
   );
   const canClose = state.openOrders.length === 0;
+  /**
+   * El rótulo de una cuenta abierta. Con `place` (servidor al día) se
+   * traduce acá; sin él —la otra color del deploy— se usa el texto que ya
+   * venía armado. Una fila oculta nunca muestra su número negativo.
+   */
+  const placeLabel = (o: OpenOrder): string => {
+    if (!o.place) return o.tableLabel;
+    const { key, values } = openOrderPlaceLabel(o.place);
+    // `t` tipa las claves del catálogo; acá llegan ya validadas por
+    // `openOrderPlaceLabel`, que las devuelve de una lista cerrada.
+    return tPlace(key as Parameters<typeof tPlace>[0], values);
+  };
   return (
     <div className="bg-op-surface border border-op-border rounded-2xl p-5 mb-4">
       <div className="flex flex-wrap items-start justify-between gap-4 mb-4">
@@ -408,7 +425,7 @@ function OpenPanel({
                 className="py-2 flex items-center justify-between gap-3"
               >
                 <div className="min-w-0">
-                  <div className="text-sm font-medium truncate">{o.tableLabel}</div>
+                  <div className="text-sm font-medium truncate">{placeLabel(o)}</div>
                   <div className="text-[11px] text-op-muted font-mono">
                     {displayOrderCode(o.shortCode)} ·{" "}
                     {ORDER_STATUS_KEY[o.status] ? t(ORDER_STATUS_KEY[o.status]) : o.status}

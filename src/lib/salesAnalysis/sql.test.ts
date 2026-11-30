@@ -167,10 +167,14 @@ describe("capa de datos", () => {
     const creditNote = { findMany: vi.fn(none) };
     const kushkiTransaction = { findMany: vi.fn(none) };
     const findMany = () => ({ findMany: vi.fn(none) });
+    const table = { findMany: vi.fn(none), findFirst: vi.fn(none) };
+    const restaurant = {
+      findUnique: vi.fn(async (args: unknown) => (args ? { posEnabled: false } : null)),
+    };
     const client = {
       $queryRaw: vi.fn(async () => []),
-      creditNote, kushkiTransaction,
-      user: findMany(), category: findMany(), menuItem: findMany(), table: findMany(),
+      creditNote, kushkiTransaction, restaurant,
+      user: findMany(), category: findMany(), menuItem: findMany(), table,
     } as unknown as SalesDb;
     await loadReturnRows(client, scope());
     expect(creditNote.findMany.mock.calls[0]![0]).toMatchObject({ where: { restaurantId: RID } });
@@ -180,5 +184,10 @@ describe("capa de datos", () => {
       const fm = (client[model] as unknown as { findMany: ReturnType<typeof vi.fn> }).findMany;
       expect(fm.mock.calls[0]![0]).toMatchObject({ where: { restaurantId: RID } });
     }
+    // El canal «Caja» de los filtros también se consulta por comercio.
+    expect(restaurant.findUnique.mock.calls[0]![0]).toMatchObject({ where: { id: RID } });
+    expect(table.findFirst.mock.calls[0]![0]).toMatchObject({
+      where: { restaurantId: RID, kind: "pos" },
+    });
   });
 });

@@ -1,4 +1,5 @@
 import { requestTime } from "@/lib/requestTime";
+import { floorTablesQuery } from "@/lib/pos/posTableKind";
 import { getTranslations } from "next-intl/server";
 import { headers } from "next/headers";
 import { appOrigin } from "@/lib/http/publicOrigin";
@@ -122,7 +123,13 @@ export default async function TablesPage({
   const recentlyPaidSince = new Date(nowMs - recentWindowMs);
 
   const allTables = await db.table.findMany({
-    where: { restaurantId, ...tableNumberFilter },
+    // Lista EXPLÍCITA de lo que esta pantalla necesita: las mesas del
+    // salón, la fila de recogida y las de factura manual (para el contador
+    // de pendientes). Un tiquete del POS de caja no es una mesa y no tiene
+    // nada que hacer acá, así que se filtra en la CONSULTA y no en
+    // memoria: así tampoco viaja al cliente. La composición con el
+    // alcance del mesero va con AND, no con spreads (los dos traen `kind`).
+    where: floorTablesQuery(restaurantId, tableNumberFilter),
     orderBy: { number: "asc" },
     include: {
       orders: {

@@ -40,7 +40,11 @@ export type RoundTicket = {
     shortCode: string;
     orderType: "dineIn" | "pickup";
     tableNumber: number;
+    /** `Table.kind`: distingue la mesa del salón de la fila oculta del POS. */
+    tableKind: string;
     pickupName: string | null;
+    /** Nombre con el que se llama al cliente (POS de mostrador). */
+    customerName: string | null;
     notes: string | null;
     servingMode: "asReady" | "together";
   };
@@ -110,7 +114,9 @@ export async function loadRoundTicket(args: {
         shortCode: round.order.shortCode,
         orderType: round.order.orderType as "dineIn" | "pickup",
         tableNumber: round.order.table.number,
+        tableKind: round.order.table.kind,
         pickupName: round.order.pickupName,
+        customerName: round.order.customerName,
         notes: round.order.notes,
         servingMode: round.order.servingMode as "asReady" | "together",
       },

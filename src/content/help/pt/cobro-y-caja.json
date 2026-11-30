@@ -526,6 +526,37 @@
         }
       ],
       "updated": "2026-10-31"
+    },
+    {
+      "slug": "pos-de-mostrador",
+      "title": "Ligue o PDV de balcão",
+      "summary": "Ative a tela de caixa para estabelecimentos onde o cliente pede no balcão, decida se há gorjeta sugerida e cupom impresso, e entenda como o cliente é chamado pelo nome.",
+      "keywords": [
+        "pdv",
+        "ponto de venda",
+        "caixa",
+        "balcão",
+        "cafeteria",
+        "padaria",
+        "fast food",
+        "bar",
+        "para viagem",
+        "nome do cliente",
+        "cupom",
+        "gorjeta",
+        "operador de caixa"
+      ],
+      "audience": [
+        "operator"
+      ],
+      "links": [
+        {
+          "label": "Ir para Configurações → Caixa",
+          "href": "/operator/settings/caja"
+        }
+      ],
+      "updated": "2026-11-29",
+      "body": "Há estabelecimentos onde ninguém se senta: o cliente chega ao balcão, pede, paga e espera ser chamado. Para eles a MESAPAY tem o **PDV de balcão**: uma tela de caixa onde o operador monta o pedido, cobra e só então o pedido vai para o preparo.\n\n> **A tela de caixa chega na próxima entrega.** Por enquanto você pode deixar o estabelecimento configurado: o que escolher aqui fica pronto para quando ela aparecer, e ligar ainda não muda nada no dia a dia.\n\n## Ligue\n\n1. Entre em [Configurações → Caixa](/operator/settings/caja).\n2. Ative **Usar o PDV do caixa**.\n3. Toque em **Salvar**.\n\nVem desligado. Enquanto estiver desligado, seu estabelecimento continua exatamente como hoje.\n\n## Para que tipo de estabelecimento\n\n- **Você atende no balcão** (cafeteria, padaria, fast food): o PDV é a sua tela principal de venda e se cobra antes de preparar.\n- **Você atende em mesas** e também vende no balcão ou para viagem: pode ligar do mesmo jeito. Cada venda do caixa abre o próprio pedido e **não ocupa uma mesa do salão**: não aparece em [Mesas](/operator/tables) nem na planta.\n\n## As duas decisões que vêm junto\n\n**Sugerir gorjeta ao cobrar.** Desligado por padrão: no balcão não há serviço de mesa, então não se sugere gorjeta ao cliente. Se o seu estabelecimento recebe gorjeta, ligue e a cobrança volta a oferecer as porcentagens de sempre. Mesmo desligado, o operador pode adicionar uma gorjeta à mão quando o cliente deixa.\n\n**Cupom impresso.** Em **Automático**, um estabelecimento de balcão imprime o cupom do cliente em cada cobrança e um de mesas não. Você pode forçar com **Sempre** ou **Nunca**. Isso não mexe na comanda da cozinha nem na nota eletrônica: essas saem como sempre.\n\n## O cliente é chamado pelo nome\n\nO operador escreve o nome do cliente ao anotar o pedido — \"Laura\" — e esse nome é o que aparece **grande** onde faz falta:\n\n- na comanda impressa da cozinha e do bar,\n- no [painel da cozinha](/operator/kitchen) e no do [bar](/operator/bar),\n- no [painel de entrega](/operator/serve), onde o botão diz *Entregue para Laura*.\n\nSe o operador não chegar a escrever, a cobrança **não é bloqueada**: o pedido fica identificado pelo código curto (por exemplo `A4F2`) e é esse código que aparece em todas essas telas, apagado, para ficar claro que ninguém deu um nome.\n\n## Quem pode usar\n\nOs mesmos que já podem cobrar no seu estabelecimento: o administrador, o usuário de caixa ou maquininha e o garçom. Se você tem *só o administrador inicia a cobrança* ligado, o garçom continua sem poder cobrar pelo PDV.\n\n## O que não muda\n\nAs vendas do PDV passam pelo mesmo caminho de qualquer outra conta: os mesmos impostos, a mesma nota eletrônica, a mesma baixa de estoque, o mesmo turno de caixa e a mesma conciliação. Uma venda de caixa não cobrada conta como conta aberta e trava o fechamento do turno, igual a uma mesa não paga."
     }
   ]
 }

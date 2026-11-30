@@ -148,6 +148,11 @@ export function buildPrebillTicket(args: {
     if (dest.kind === "pickup") {
       return t("prebillPickup", { name: dest.name ?? code });
     }
+    // Venta de caja (POS de mostrador): el nombre con el que se llama al
+    // cliente; sin nombre, el código corto. Nunca un número de mesa.
+    if (dest.kind === "counter") {
+      return t("prebillCounter", { name: dest.name ?? code });
+    }
     // Factura manual: nada de "Mesa -100" en un papel que ve el cliente.
     return dest.label ?? code;
   })();

@@ -118,6 +118,7 @@ export default async function BarPage({
           servingMode: r.order.servingMode,
           orderType: r.order.orderType as "dineIn" | "pickup",
           pickupName: r.order.pickupName,
+          customerName: r.order.customerName,
           etaMinutes: r.order.etaMinutes,
           readyEta: r.order.readyEta ? r.order.readyEta.toISOString() : null,
         },

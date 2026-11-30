@@ -216,7 +216,10 @@ export async function listOpenOrders(restaurantId: string, since: Date) {
       totalCents: true,
       status: true,
       createdAt: true,
-      table: { select: { number: true, label: true } },
+      orderType: true,
+      pickupName: true,
+      customerName: true,
+      table: { select: { number: true, label: true, kind: true } },
       // Factura emitida ANTES de cobrar: la cuenta está "facturada,
       // pendiente de pago" — se cobra, o se anula con nota crédito si el
       // cliente se fue. El cierre la nombra para que no pase de largo.

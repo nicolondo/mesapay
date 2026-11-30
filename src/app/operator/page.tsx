@@ -1,4 +1,5 @@
 import { displayOrderCode } from "@/lib/orderCode";
+import { orderPlace, orderPlaceLabel } from "@/lib/orders/orderPlace";
 import Link from "next/link";
 import { Icon } from "@/components/ui/Icon";
 import { getTranslations, getLocale } from "next-intl/server";
@@ -48,6 +49,27 @@ export default async function OperatorHome() {
     },
   });
   const counterMode = tenant?.serviceMode === "counter";
+  const tPlace = await getTranslations("orderPlace");
+  /** Rótulo de una cuenta que no vive en una mesa del salón; null si sí. */
+  const placeLabel = (o: {
+    shortCode: string;
+    orderType: string;
+    pickupName: string | null;
+    customerName: string | null;
+    table: { number: number; kind: string };
+  }) => {
+    const place = orderPlace({
+      tableNumber: o.table.number,
+      tableKind: o.table.kind,
+      orderType: o.orderType,
+      customerName: o.customerName,
+      pickupName: o.pickupName,
+      shortCode: o.shortCode,
+    });
+    if (place.kind === "table") return null;
+    const { key, values } = orderPlaceLabel(place);
+    return tPlace(key as Parameters<typeof tPlace>[0], values);
+  };
   // Snapshot inicial de caja (el CashBox refresca en vivo por SSE).
   const cashSnap = await buildCashSnapshot(
     restaurantId,
@@ -284,9 +306,10 @@ export default async function OperatorHome() {
                 </span>
                 <span className="flex-1 min-w-0">
                   <span className="block text-sm font-semibold">
-                    {counterMode
-                      ? displayOrderCode(o.shortCode)
-                      : tr("tableLabel", { number: o.table.number })}
+                    {placeLabel(o) ??
+                      (counterMode
+                        ? displayOrderCode(o.shortCode)
+                        : tr("tableLabel", { number: o.table.number }))}
                   </span>
                   <span className="block text-xs text-op-muted mt-1">
                     {displayOrderCode(o.shortCode)} ·{" "}

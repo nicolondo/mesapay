@@ -45,8 +45,13 @@ export const TIME_AXES = ["pedido", "pago"] as const;
 export type TimeAxis = (typeof TIME_AXES)[number];
 export const DEFAULT_TIME_AXIS: TimeAxis = "pedido";
 
-/** Canal de la cuenta: salón (o mostrador), para llevar, o factura manual. */
-export const CHANNELS = ["salon", "llevar", "manual"] as const;
+/**
+ * Canal de la cuenta: salón (o mostrador), para llevar, venta del POS de
+ * caja, o factura manual. `caja` sale del `kind` de la fila oculta del
+ * tiquete, igual que `manual` — sin él, una venta de caja caería en
+ * `salon` y el informe la rotularía «Mesa -1000».
+ */
+export const CHANNELS = ["salon", "llevar", "caja", "manual"] as const;
 export type Channel = (typeof CHANNELS)[number];
 
 /**

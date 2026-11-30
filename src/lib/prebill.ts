@@ -28,6 +28,7 @@
  */
 
 import { computeDiscountCents } from "./dinerDiscount";
+import { orderCallName, orderPlace } from "./orders/orderPlace";
 import { formatItemSelections } from "./modifiers";
 import { groupInvoiceLines, invoiceLineKey } from "./invoiceLines";
 import { asSalesTaxKind } from "./checkoutTax";
@@ -75,6 +76,8 @@ export type PrebillOrder = {
   shortCode: string;
   orderType: string;
   pickupName?: string | null;
+  /** Nombre que capturó la caja en el POS de mostrador. */
+  customerName?: string | null;
   discountPct: number | null;
   discountCents: number;
   table: { number: number; label: string | null; kind: string } | null;
@@ -116,7 +119,9 @@ export type PrebillLine = {
 export type PrebillDestination =
   | { kind: "table"; number: number; label: string | null }
   | { kind: "manual"; label: string | null }
-  | { kind: "pickup"; name: string | null };
+  | { kind: "pickup"; name: string | null }
+  /** Venta del POS de caja: el nombre del cliente, o null si no lo dieron. */
+  | { kind: "counter"; name: string | null };
 
 export type PrebillData = {
   /** Razón social si está cargada; si no, el nombre comercial. */
@@ -181,16 +186,50 @@ export function isLiveItem(item: PrebillOrderItem): boolean {
 }
 
 function destinationOf(order: PrebillOrder): PrebillDestination {
+  // Una cuenta de RECOGIDA es de recogida aunque no se haya cargado su
+  // fila: así se resolvía antes y así conserva el nombre de quien recoge.
   if (order.orderType === "pickup") {
-    return { kind: "pickup", name: order.pickupName ?? null };
+    return { kind: "pickup", name: namedOrNull(orderCallName(callInput(order))) };
   }
   const table = order.table;
   if (!table) return { kind: "manual", label: null };
-  if (table.kind === "manual") return { kind: "manual", label: table.label };
-  if (table.kind === "pickup" || table.number < 0) {
-    return { kind: "pickup", name: order.pickupName ?? null };
+  // Una sola regla para todas las pantallas y papeles: número de mesa
+  // negativo ⇒ no es una mesa (src/lib/orders/orderPlace.ts).
+  const place = orderPlace({
+    tableNumber: table.number,
+    tableKind: table.kind,
+    orderType: order.orderType,
+    customerName: order.customerName,
+    pickupName: order.pickupName,
+    shortCode: order.shortCode,
+  });
+  switch (place.kind) {
+    case "pickup":
+      return { kind: "pickup", name: namedOrNull(place.call) };
+    case "counter":
+      return { kind: "counter", name: namedOrNull(place.call) };
+    case "manual":
+      return { kind: "manual", label: table.label };
+    case "table":
+      return { kind: "table", number: place.number, label: table.label };
   }
-  return { kind: "table", number: table.number, label: table.label };
+}
+
+/** Lo que `orderCallName` necesita de una cuenta de precuenta. */
+function callInput(order: PrebillOrder) {
+  return {
+    tableNumber: order.table?.number ?? -1,
+    tableKind: order.table?.kind,
+    orderType: order.orderType,
+    customerName: order.customerName,
+    pickupName: order.pickupName,
+    shortCode: order.shortCode,
+  };
+}
+
+/** El nombre sólo si alguien lo escribió; el papel ya cae solo al código. */
+function namedOrNull(call: { name: string; named: boolean }): string | null {
+  return call.named ? call.name : null;
 }
 
 export function buildPrebillData(

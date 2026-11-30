@@ -37,6 +37,8 @@ const groups: { key: string; icon: IconName; paths: string[] }[] = [
     key: "service",
     icon: "tables",
     paths: [
+      // El POS de mostrador va primero: es dónde se toma y se cobra.
+      "caja",
       "estaciones",
       "impresoras",
       "datafonos",

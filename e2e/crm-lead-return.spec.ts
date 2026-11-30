@@ -1581,3 +1581,58 @@ test("en error no quedan contadores ni «Cargar más» del filtro anterior", asy
   await expect(chipNuevo).toHaveText(/^Nuevo\s*0$/);
   expect(browserErrors).toEqual([]);
 });
+
+/** Una vez que el listado entró en error para un origen, las filas del origen
+ *  anterior siguen OCULTAS durante toda la recuperación: el reintento a mano,
+ *  el refoco de fondo o una búsqueda tecleada desde el error. Si no, al
+ *  refocar reaparecían las 48 manuales debajo de «Importado» —clicables, con
+ *  sus botones de WhatsApp y Llamar— hasta que llegaban los 12. */
+for (const comoSeReintenta of ["refoco", "búsqueda", "botón Reintentar"] as const) {
+  test(`tras un fallo de origen, la recuperación por ${comoSeReintenta} no devuelve las filas de antes`, async ({ page }) => {
+    const avanzar = await instalarReloj(page);
+    const { leads, browserErrors } = await fixture(page);
+    const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+    const cards = page.locator('[data-testid="crm-lead-card"]').filter({ visible: true });
+    const cargando = page.locator('[data-testid="crm-cargando"]').filter({ visible: true });
+    const importado = leads.filter((_lead, i) => esImportado(i))[0];
+
+    await filter.selectOption("manual");
+    await coherente(page, "manual", 48);
+    const lecturas = await controlarLecturas(page);
+
+    // Importado falla: error con «Reintentar» y cero tarjetas.
+    await lecturas.retener("import");
+    await filter.selectOption("import");
+    await page.waitForTimeout(250);
+    await lecturas.soltar("import", true);
+    await expect(bloqueDeError(page)).toBeVisible();
+    await expect.poll(() => cards.count()).toBe(0);
+
+    // Se retiene la respuesta del reintento y se dispara la recuperación.
+    await lecturas.retener("import");
+    await page.evaluate(() => { (window as never as { __pedidas: string[] }).__pedidas.length = 0; });
+    if (comoSeReintenta === "refoco") {
+      await avanzar(61_000);
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    } else if (comoSeReintenta === "búsqueda") {
+      await page.getByRole("searchbox").fill(importado.name);
+    } else {
+      await reintentar(page).click();
+    }
+    await expect.poll(() => pedidas(page), { timeout: 15_000 }).toContain("import");
+
+    // CON la lectura en vuelo: ni una tarjeta del origen anterior, ni visible
+    // ni clicable, y el indicador de carga a la vista (en móvil es el de la
+    // lista; en escritorio, el del kanban).
+    await expect.poll(() => cards.count()).toBe(0);
+    expect(await page.locator('a[href^="/comercial/crm/"]').filter({ visible: true }).count()).toBe(0);
+    await expect(cargando).toHaveCount(1);
+    await expect(filter).toHaveValue("import");
+    await expect(page).toHaveURL(/origin=import/);
+
+    // Y al llegar, los importados.
+    await lecturas.soltar("import");
+    await coherente(page, "import", comoSeReintenta === "búsqueda" ? 1 : 12);
+    expect(browserErrors).toEqual([]);
+  });
+}

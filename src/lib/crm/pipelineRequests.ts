@@ -132,8 +132,14 @@ export type EstadoDelListado =
    *  filas, eso —y sólo eso— es «no hay leads en este filtro». */
   | "filas"
   /** Las filas de la tupla pedida están en camino. Mientras llegan se siguen
-   *  viendo las de antes, si había. */
+   *  viendo las de antes, si había (cambiar de búsqueda o de etapa, o el
+   *  primer intento de un cambio de origen). */
   | "cargando"
+  /** En camino, pero SIN filas: la recuperación de un origen cuyo último
+   *  asentado es un fallo. Las del origen anterior no pueden reaparecer bajo
+   *  el filtro nuevo —el comercial las vería como suyas y las tocaría—, así
+   *  que se queda cargando y vacío hasta que llegue una respuesta buena. */
+  | "cargando-sin-filas"
   /** La última lectura de la tupla pedida falló y no hay filas que la
    *  respalden: se esconden las de la tupla anterior y se ofrece reintentar. */
   | "error";
@@ -149,8 +155,12 @@ export type EstadoDelListado =
  *   fallo de esa primera lectura es un error del listado, no un «no hay leads».
  * - Si lo pedido coincide con lo aplicado, se pintan sus filas aunque la última
  *   lectura haya fallado (un refresco que no llegó avisa y nada más).
- * - Si no coincide: manda la lectura en vuelo; si no hay y la última de esa
- *   tupla falló, es error; si no, se está esperando.
+ * - Si no coincide: si la tupla pedida falló y no hay nada en vuelo, es error.
+ * - Y mientras lo último asentado para el ORIGEN pedido sea un fallo, lo que
+ *   llegue después (el reintento, el refoco, una búsqueda o una etapa tecleada
+ *   desde el error) carga SIN filas: las del origen anterior no reaparecen
+ *   debajo del filtro nuevo. Vuelven sólo con una respuesta válida del origen
+ *   pedido o si el comercial vuelve a elegir el origen aplicado.
  */
 export function estadoDelListado<F extends ListFilters>(estado: {
   pedido: F;
@@ -162,7 +172,11 @@ export function estadoDelListado<F extends ListFilters>(estado: {
 }): EstadoDelListado {
   const { pedido, aplicado, falloDe, enVuelo } = estado;
   if (aplicado && sameListFilters(pedido, aplicado)) return "filas";
-  if (enVuelo) return "cargando";
-  if (falloDe && sameListFilters(pedido, falloDe)) return "error";
-  return "cargando";
+  // ¿Se está recuperando de un fallo de ESTE origen, con otro origen en
+  // pantalla? Entonces no hay filas que valgan.
+  const otroOrigen = !aplicado || (pedido.origin ?? "") !== (aplicado.origin ?? "");
+  const falloDeEsteOrigen = !!falloDe && (falloDe.origin ?? "") === (pedido.origin ?? "");
+  const recuperando = otroOrigen && falloDeEsteOrigen;
+  if (!enVuelo && falloDe && sameListFilters(pedido, falloDe)) return "error";
+  return recuperando ? "cargando-sin-filas" : "cargando";
 }

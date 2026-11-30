@@ -702,7 +702,8 @@ export function CrmPipelineClient({
       //     re-renderiza (y así no mueve nada mientras se restaura el scroll).
       if (page.stageCounts) setCounts(page.stageCounts);
       setApplied(prev => (prev && sameListFilters(prev, filters) ? prev : filters));
-      setFalloDe(prev => (prev && sameListFilters(prev, filters) ? null : prev));
+      // Una respuesta válida de ese ORIGEN cierra su recuperación.
+      setFalloDe(prev => (prev && (prev.origin ?? "") === (filters.origin ?? "") ? null : prev));
     });
     // Se guarda lo CONFIRMADO: un filtro que falló no debe volver a pedirse
     // en la siguiente carga.
@@ -720,9 +721,11 @@ export function CrmPipelineClient({
     // un callback olvidado). Ni se pide ni se escribe nada.
     if (!request.isCurrent()) return;
     setReading({ seq: request.seq, silent });
-    // Una lectura nueva de esa tupla deja sin efecto el fallo anterior de la
-    // misma: mientras vuela se está cargando, no en error.
-    setFalloDe(prev => (prev && sameListFilters(prev, next) ? null : prev));
+    // El fallo NO se borra al empezar la lectura: es lo último ASENTADO para
+    // ese origen, y mientras lo sea la recuperación carga SIN filas (si se
+    // borraba acá, el reintento y el refoco volvían a pintar las filas del
+    // origen anterior bajo el filtro nuevo). Que no se muestre «error»
+    // mientras vuela ya lo decide la derivación.
     try {
       // «Cargar más» es una lectura de primer plano más: misma tupla, una
       // página añadida. Así un refresco de fondo no la sustituye y su fallo
@@ -1080,10 +1083,19 @@ export function CrmPipelineClient({
   const modo = estadoDelListado({
     pedido: requested, aplicado: applied, falloDe, enVuelo: reading !== null,
   });
-  // En error no se muestran ni contadores ni paginación del filtro anterior:
-  // son de otra tupla.
-  const countsVisibles = modo === "error" ? {} : counts;
-  const kanbanHitCap = modo !== "error" && hasMore && leads.length >= KANBAN_CAP;
+  /** Ni una fila del origen anterior: en error, y también mientras se recupera
+   *  de un fallo de ese origen —el reintento, el refoco o una búsqueda tecleada
+   *  desde el error—. Si no, al refocar reaparecían las 48 manuales debajo de
+   *  «Importado», clicables. */
+  const sinFilas = modo === "error" || modo === "cargando-sin-filas";
+  // Sin filas tampoco se muestran contadores ni paginación del filtro
+  // anterior: son de otra tupla.
+  const countsVisibles = sinFilas ? {} : counts;
+  const kanbanHitCap = !sinFilas && hasMore && leads.length >= KANBAN_CAP;
+  /** El indicador de carga del listado. La recuperación la puede haber lanzado
+   *  el refoco, pero para el comercial es una carga de primer plano: la lista
+   *  está vacía mientras llega. */
+  const mostrarCargando = loading || modo === "cargando-sin-filas";
 
   // Defensa en profundidad para la búsqueda y el render:
   // 1. DEDUPE por id — las cargas concurrentes (mount + clear + búsqueda)
@@ -1100,7 +1112,7 @@ export function CrmPipelineClient({
   // Con el listado en error no se pinta ninguna fila: son del origen anterior
   // y el filtro que se ve es otro. El estado `leads` NO se toca, así la caché
   // sigue guardando la última tupla aplicada con las suyas.
-  const visibleLeads = (modo === "error" ? [] : leads).filter((l) => {
+  const visibleLeads = (sinFilas ? [] : leads).filter((l) => {
     if (seenIds.has(l.id)) return false;
     seenIds.add(l.id);
     return true;
@@ -1171,7 +1183,7 @@ export function CrmPipelineClient({
             vuelo, no de que falte confirmar: con una elección que falló,
             `settling` se quedaba en true y el selector seguía anunciándose
             ocupado con el aspa girando para siempre. */}
-        <OriginFilter value={requested.origin} loading={loading} onChange={handleOriginChange} />
+        <OriginFilter value={requested.origin} loading={mostrarCargando} onChange={handleOriginChange} />
 
         {/* Gerente: view selector */}
         {(role === "gerente_comercial" || role === "platform_admin") &&
@@ -1255,8 +1267,8 @@ export function CrmPipelineClient({
           ))
         )}
 
-        {loading && (
-          <div className="flex justify-center py-4">
+        {mostrarCargando && (
+          <div className="flex justify-center py-4" data-testid="crm-cargando">
             <Spinner />
           </div>
         )}
@@ -1300,7 +1312,7 @@ export function CrmPipelineClient({
       {(kanbanLoadingAll || kanbanHitCap) && (
         <div className="hidden lg:flex justify-center pb-3">
           {kanbanLoadingAll && (
-            <span className="flex items-center gap-2 text-xs text-op-muted">
+            <span className="flex items-center gap-2 text-xs text-op-muted" data-testid="crm-cargando">
               <Spinner />
               {t("kanbanLoadingAll")}
             </span>

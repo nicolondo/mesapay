@@ -177,10 +177,33 @@ describe("estadoDelListado", () => {
     expect(estadoDelListado({ pedido: manual, aplicado: manual, falloDe: manual, enVuelo: true })).toBe("filas");
   });
 
-  it("carga mientras llegan las filas de otra tupla", () => {
+  it("carga CON las filas de antes en el primer intento de otro origen", () => {
     expect(estadoDelListado({ pedido: importado, aplicado: manual, falloDe: null, enVuelo: true })).toBe("cargando");
-    // El reintento manda sobre el fallo anterior de la misma tupla.
-    expect(estadoDelListado({ pedido: importado, aplicado: manual, falloDe: importado, enVuelo: true })).toBe("cargando");
+    // Un fallo del origen que SÍ está en pantalla no esconde sus filas.
+    expect(estadoDelListado({ pedido: importado, aplicado: manual, falloDe: manual, enVuelo: true })).toBe("cargando");
+  });
+
+  it("carga SIN filas mientras se recupera de un fallo de ese origen", () => {
+    // El reintento (a mano, por refoco o por una búsqueda tecleada desde el
+    // error) no puede devolver a pantalla las filas del origen anterior.
+    expect(estadoDelListado({ pedido: importado, aplicado: manual, falloDe: importado, enVuelo: true }))
+      .toBe("cargando-sin-filas");
+    // Da igual que la tupla pedida no sea exactamente la que falló: lo que
+    // manda es que lo último asentado para ESE origen fuera un fallo.
+    const buscandoEnImportado = { ...importado, q: "pepe" };
+    expect(estadoDelListado({ pedido: buscandoEnImportado, aplicado: manual, falloDe: importado, enVuelo: true }))
+      .toBe("cargando-sin-filas");
+    const etapaEnImportado = { ...importado, stage: "ganado" };
+    expect(estadoDelListado({ pedido: etapaEnImportado, aplicado: manual, falloDe: importado, enVuelo: true }))
+      .toBe("cargando-sin-filas");
+    // Sin nada en vuelo y con otra tupla pedida del mismo origen fallido,
+    // tampoco hay filas.
+    expect(estadoDelListado({ pedido: buscandoEnImportado, aplicado: manual, falloDe: importado, enVuelo: false }))
+      .toBe("cargando-sin-filas");
+  });
+
+  it("las filas vuelven al re-elegir el origen aplicado, aunque su fallo siga apuntado", () => {
+    expect(estadoDelListado({ pedido: manual, aplicado: manual, falloDe: importado, enVuelo: true })).toBe("filas");
   });
 
   it("es error cuando la tupla pedida falló y no hay filas que la respalden", () => {
@@ -210,6 +233,18 @@ describe("estadoDelListado", () => {
     expect(estadoDelListado({ pedido: otraEtapa, aplicado: manual, falloDe: otraEtapa, enVuelo: false })).toBe("error");
   });
 
+  it("la recuperación de una búsqueda dentro del mismo origen fallido no pinta filas", () => {
+    const buscando = { ...importado, q: "pepe" };
+    for (const enVuelo of [false, true]) {
+      expect(estadoDelListado({ pedido: buscando, aplicado: manual, falloDe: importado, enVuelo }))
+        .toBe("cargando-sin-filas");
+      // Pero dentro del origen APLICADO, una búsqueda sigue cargando con sus
+      // filas a la vista (es el caso de siempre).
+      expect(estadoDelListado({ pedido: { ...manual, q: "pepe" }, aplicado: manual, falloDe: manual, enVuelo }))
+        .toBe("cargando");
+    }
+  });
+
   it("la tabla completa: pedido × aplicado × fallo × en vuelo", () => {
     const tuplas = [manual, importado];
     const filas: string[] = [];
@@ -229,20 +264,20 @@ describe("estadoDelListado", () => {
       "manual manual manual quieto filas", "manual manual manual vuelo filas",
       "manual manual import quieto filas", "manual manual import vuelo filas",
       "manual manual - quieto filas", "manual manual - vuelo filas",
-      "manual import manual quieto error", "manual import manual vuelo cargando",
+      "manual import manual quieto error", "manual import manual vuelo cargando-sin-filas",
       "manual import import quieto cargando", "manual import import vuelo cargando",
       "manual import - quieto cargando", "manual import - vuelo cargando",
-      "manual - manual quieto error", "manual - manual vuelo cargando",
+      "manual - manual quieto error", "manual - manual vuelo cargando-sin-filas",
       "manual - import quieto cargando", "manual - import vuelo cargando",
       "manual - - quieto cargando", "manual - - vuelo cargando",
       "import manual manual quieto cargando", "import manual manual vuelo cargando",
-      "import manual import quieto error", "import manual import vuelo cargando",
+      "import manual import quieto error", "import manual import vuelo cargando-sin-filas",
       "import manual - quieto cargando", "import manual - vuelo cargando",
       "import import manual quieto filas", "import import manual vuelo filas",
       "import import import quieto filas", "import import import vuelo filas",
       "import import - quieto filas", "import import - vuelo filas",
       "import - manual quieto cargando", "import - manual vuelo cargando",
-      "import - import quieto error", "import - import vuelo cargando",
+      "import - import quieto error", "import - import vuelo cargando-sin-filas",
       "import - - quieto cargando", "import - - vuelo cargando",
     ]);
   });

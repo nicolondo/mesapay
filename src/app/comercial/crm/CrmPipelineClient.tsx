@@ -560,6 +560,15 @@ export function CrmPipelineClient({
     | null;
   const [dndSheet, setDndSheet] = useState<DndSheet>(null);
   const [dndToast, setDndToast] = useState<{ msg: string; ok: boolean } | null>(null);
+  /** La lectura de un origen DISTINTO del aplicado falló. El origen pedido no
+   *  se revierte —ni el selector ni la URL se mueven—, pero las filas del
+   *  origen anterior no pueden quedarse bajo otro filtro: se esconden y en su
+   *  lugar va este aviso con «Reintentar». El estado de las filas NO se borra,
+   *  así que la caché sigue guardando la última tupla aplicada con las suyas
+   *  (y al volver, su etiqueta no coincide con la URL y se descarta: #665). */
+  const [listError, setListError] = useState<Filters | null>(null);
+  const listErrorRef = useRef<Filters | null>(null);
+  useEffect(() => { listErrorRef.current = listError; }, [listError]);
 
   // ── Kanban full-load state (desktop only)
   const KANBAN_CAP = 500;
@@ -568,7 +577,7 @@ export function CrmPipelineClient({
    *  quedó cursor—. Encendiéndola a mano, un «Cargar más» (que empieza
    *  apagándola y termina sin volver a encenderla) dejaba al kanban sin avisar
    *  de los leads que faltaban. */
-  const kanbanHitCap = hasMore && leads.length >= KANBAN_CAP;
+  const kanbanHitCap = listError === null && hasMore && leads.length >= KANBAN_CAP;
   // true cuando el estado inicial salió de pipelineCache: los efectos de mount
   // y de restauración se saltan (el cache ya trae datos + filtros correctos).
   const cacheAppliedRef = useRef(restored !== null);
@@ -584,18 +593,16 @@ export function CrmPipelineClient({
   useEffect(() => { leadsRef.current = leads; }, [leads]);
 
   /** La URL representa el origen PEDIDO y se escribe SÓLO de forma síncrona,
-   *  desde exactamente tres puntos (ninguna respuesta la toca):
+   *  desde exactamente DOS puntos (ninguna respuesta la toca, nunca):
    *   (1) el manejador del selector, dentro del gesto del comercial;
-   *   (2) el montaje, si la URL no trae `origin` y la caché restaurada sí;
-   *   (3) deshacer la propia escritura cuando la última lectura falla, y sólo
-   *       si en ese instante la URL sigue siendo la del pipeline con el valor
-   *       que falló.
-   *  Siempre deja la URL igual al origen pedido: por eso el efecto de abajo
-   *  puede dar por sentado que una URL distinta de lo pedido viene de una
-   *  navegación (atrás/adelante, `history.go`), y adoptarla. */
+   *   (2) el montaje, si la URL no trae `origin` y la caché restaurada sí.
+   *  No hay un tercer punto: el fallo de una lectura ya no deshace nada en la
+   *  URL (reescribía la entrada del historial a la que el comercial acababa de
+   *  volver). */
   const escribirOrigenEnLaUrl = useCallback((valor?: LeadOrigin) => {
     const enLaUrl = parseLeadOrigin(new URL(window.location.href).searchParams.get("origin"));
-    if ((enLaUrl ?? "") !== (valor ?? "")) setOriginParam(valor);
+    if ((enLaUrl ?? "") === (valor ?? "")) return;
+    setOriginParam(valor);
   }, []);
 
   function showToast(msg: string, ok: boolean) {
@@ -670,7 +677,7 @@ export function CrmPipelineClient({
    *  puede llegar con el pipeline todavía montado pero la URL ya cambiada
    *  (durante `popstate`): escribir entonces le metía `?origin=…` a la FICHA y
    *  le borraba la marca de procedencia del scroll. La URL se escribe sólo de
-   *  forma síncrona, en los tres puntos de `escribirOrigenEnLaUrl`. */
+   *  forma síncrona, en los DOS puntos de `escribirOrigenEnLaUrl`. */
   const apply = useCallback((request: ListRequest<Filters>, page: {
     leads: LeadCard[]; nextCursor?: string; stageCounts?: StageCounts;
   }, mode: "reset" | "append" | "sin-filas") => {
@@ -687,6 +694,7 @@ export function CrmPipelineClient({
       //     re-renderiza (y así no mueve nada mientras se restaura el scroll).
       if (page.stageCounts) setCounts(page.stageCounts);
       setApplied(prev => (sameListFilters(prev, filters) ? prev : filters));
+      setListError(null);
     });
     // Se guarda lo CONFIRMADO: un filtro que falló no debe volver a pedirse
     // en la siguiente carga.
@@ -752,36 +760,40 @@ export function CrmPipelineClient({
       if (error instanceof DOMException && error.name === "AbortError") return;
       // Una lectura ya descartada que falla tampoco toca nada.
       if (!request.isCurrent()) return;
-      // Si falla la ÚLTIMA se vuelve a lo aplicado, pero SÓLO en los filtros
-      // con los que esa lectura salió: lo que el comercial haya tocado
-      // después —el texto que está escribiendo y aún no se ha lanzado— es
-      // suyo y se conserva; su lectura saldrá luego, ya con el filtro
-      // revertido.
       const applied = appliedRef.current;
       const ahora = requestedRef.current;
+      if ((request.filters.origin ?? "") !== (applied.origin ?? "")) {
+        // El origen de la lectura fallida NO es el aplicado: salió de un gesto
+        // del comercial o de una URL adoptada, y las dos cosas viven en la
+        // URL. No se revierte nada —el selector y la URL se quedan en lo
+        // pedido—: se esconden las filas del origen anterior y se ofrece
+        // reintentar. Revertir el origen significaba reescribir la URL, y eso
+        // podía caer sobre la entrada del historial a la que el comercial
+        // acababa de volver.
+        setListError(request.filters);
+        if (!silent) showToast(t("loadError"), false);
+        return;
+      }
+      // Mismo origen (una búsqueda, una etapa, un comercial, un refresco): se
+      // vuelve a lo aplicado, pero SÓLO en los filtros con los que esa lectura
+      // salió: lo que el comercial haya tocado después —el texto que está
+      // escribiendo y aún no se ha lanzado— es suyo y se conserva; su lectura
+      // saldrá luego, ya con el filtro revertido. Nada de esto vive en la URL.
       const back: Filters = {
         stage: ahora.stage === request.filters.stage ? applied.stage : ahora.stage,
         q: ahora.q === request.filters.q ? applied.q : ahora.q,
         assignedTo: ahora.assignedTo === request.filters.assignedTo ? applied.assignedTo : ahora.assignedTo,
-        origin: (ahora.origin ?? "") === (request.filters.origin ?? "") ? applied.origin : ahora.origin,
+        origin: ahora.origin,
       };
       requestedRef.current = back;
       setRequested(back);
-      // (3) Deshacer la propia escritura: si la URL sigue siendo la de ESTE
-      // pipeline y sigue llevando el origen que falló, se corrige al que
-      // quedó pedido. Si ya es otra pantalla —o el comercial eligió otro
-      // origen mientras tanto— no se toca.
-      const url = new URL(window.location.href);
-      const enLaUrl = parseLeadOrigin(url.searchParams.get("origin"));
-      if (url.pathname === PIPELINE_PATH && (enLaUrl ?? "") === (request.filters.origin ?? "")
-        && (enLaUrl ?? "") !== (back.origin ?? "")) escribirOrigenEnLaUrl(back.origin);
       if (!silent) showToast(t("loadError"), false);
     } finally {
       // Sólo apaga el indicador quien lo encendió, y sólo si nadie lo
       // sustituyó: si otra lectura está en curso, es la suya la que manda.
       setReading(current => (current?.seq === request.seq ? null : current));
     }
-  }, [apply, escribirOrigenEnLaUrl, listRequests, readPage, t]);
+  }, [apply, listRequests, readPage, t]);
 
   /** Cambia lo PEDIDO y lanza su lectura. */
   const requestFilters = useCallback((patch: Partial<Filters>) => {
@@ -804,10 +816,13 @@ export function CrmPipelineClient({
     // Una elección pendiente, o una lectura de primer plano en vuelo, ya
     // están trayendo filas: el refresco de fondo no las sustituye. Y al
     // saltarse NO consume la ventana, para que el siguiente refoco sí lea.
-    if (!sameListFilters(requestedRef.current, appliedRef.current)) return;
     if (readingRef.current !== null && !readingRef.current.silent) return;
+    // Si la lectura del origen pedido falló, el refoco la REINTENTA (es lo
+    // único que hay que traer; las filas de antes están escondidas).
+    const reintento = listErrorRef.current !== null;
+    if (!reintento && !sameListFilters(requestedRef.current, appliedRef.current)) return;
     if (!refreshGate.take(Date.now())) return;
-    void loadList(appliedRef.current, { silent: true });
+    void loadList(reintento ? requestedRef.current : appliedRef.current, { silent: true });
   }, [dndSheet, loadList, refreshGate]);
 
   // Escribe el cache en cada cambio — asignación barata a una variable de módulo.
@@ -851,21 +866,38 @@ export function CrmPipelineClient({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // MANDA LA URL cuando cambia por navegación con el componente montado
-  // (atrás/adelante entre dos entradas del pipeline, `history.go(-2)`): dos
+  // MANDA LA URL cuando cambia por NAVEGACIÓN con el componente montado: dos
   // entradas del mismo pathname no remontan nada, así que el estado en memoria
-  // se quedaba con el origen de la entrada anterior. Como las tres escrituras
-  // propias dejan la URL IGUAL a lo pedido, una URL distinta sólo puede venir
-  // de una navegación: se adopta y se lanza su lectura, sin reescribir nada.
-  // Se lee la URL viva, no la del render: durante `popstate` el pipeline puede
-  // seguir montado con la URL ya cambiada, y entonces no es asunto suyo.
-  useEffect(() => {
+  // se quedaba con el origen de la entrada anterior.
+  //
+  // Se adopta por SEÑAL DE NAVEGACIÓN, no mirando la URL: `popstate` (atrás,
+  // adelante, `history.go`) y un payload nuevo del server con otro origen (un
+  // enlace que lleve al pipeline con otra query). Así la escritura propia no
+  // puede adoptarse jamás, porque no es una navegación.
+  // Vigilar la URL no servía ni registrando lo escrito: tras dos elecciones
+  // rápidas, el router reescribe la URL a la del gesto ANTERIOR antes de
+  // asentarla en la del último (medido en WebKit), y ese valor es
+  // indistinguible de una navegación hacia él. El efecto adoptaba esa URL
+  // intermedia, pedía una tercera lectura y el selector se quedaba en el
+  // origen viejo con la URL en el nuevo.
+  //
+  // Se lee la URL viva: durante `popstate` el pipeline puede seguir montado
+  // con la URL ya cambiada, y entonces no es asunto suyo.
+  const adoptarElOrigenDeLaUrl = useCallback(() => {
     const url = new URL(window.location.href);
     if (url.pathname !== PIPELINE_PATH) return;
     const enLaUrl = parseLeadOrigin(url.searchParams.get("origin"));
     if ((enLaUrl ?? "") === (requestedRef.current.origin ?? "")) return;
     requestFilters({ origin: enLaUrl });
-  }, [origin, requestFilters]);
+  }, [requestFilters]);
+
+  useEffect(() => {
+    adoptarElOrigenDeLaUrl();
+    window.addEventListener("popstate", adoptarElOrigenDeLaUrl);
+    return () => window.removeEventListener("popstate", adoptarElOrigenDeLaUrl);
+  // `appliedOrigin` es el origen con el que el server calculó el payload: si
+  // cambia sin remontar, hubo navegación.
+  }, [adoptarElOrigenDeLaUrl, appliedOrigin]);
 
   // On window focus / visibilitychange (covers returning to tab/PWA)
   useEffect(() => {
@@ -917,6 +949,12 @@ export function CrmPipelineClient({
   // selector value = specific member id → restrict to that member
   function handleAssignedToChange(val: string) {
     requestFilters({ assignedTo: val });
+  }
+
+  /** «Reintentar»: relanza la tupla PEDIDA (la que está en el selector y en la
+   *  URL), no la que falló, por si el comercial cambió algo mientras tanto. */
+  function handleRetry() {
+    void loadList(requestedRef.current);
   }
 
   // Load more
@@ -1008,7 +1046,10 @@ export function CrmPipelineClient({
   //    columnas coincidan exactamente con los conteos del server. Antes
   //    filtrábamos por l.name, lo que escondía los matches por contacto/tel.
   const seenIds = new Set<string>();
-  const visibleLeads = leads.filter((l) => {
+  // Con el listado en error no se pinta ninguna fila: son del origen anterior
+  // y el filtro que se ve es otro. El estado `leads` NO se toca, así la caché
+  // sigue guardando la última tupla aplicada con las suyas.
+  const visibleLeads = (listError ? [] : leads).filter((l) => {
     if (seenIds.has(l.id)) return false;
     seenIds.add(l.id);
     return true;
@@ -1119,9 +1160,29 @@ export function CrmPipelineClient({
         </div>
       </div>
 
+      {/* Listado en error: el aviso y «Reintentar» viven en la misma región
+          `status`, para que el lector de pantalla lea el problema y la salida
+          juntos. Vale para la lista móvil y para el kanban. */}
+      {listError && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mx-4 mb-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-800 flex items-center justify-between gap-3"
+        >
+          <span>{t("loadError")}</span>
+          <button
+            type="button"
+            onClick={handleRetry}
+            className="shrink-0 min-h-[44px] px-3 rounded-xl border border-rose-300 font-medium hover:bg-rose-100"
+          >
+            {t("retryLoad")}
+          </button>
+        </div>
+      )}
+
       {/* MOBILE: List view (<lg) */}
       <div className="lg:hidden flex-1 px-4 pb-4 space-y-3">
-        {visibleLeads.length === 0 && !loading ? (
+        {visibleLeads.length === 0 && !loading && !listError ? (
           <p className="text-sm text-op-muted py-6 text-center">
             {t("emptyLeads")}
           </p>

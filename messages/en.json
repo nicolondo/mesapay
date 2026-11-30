@@ -6233,6 +6233,7 @@
     "refreshing": "Refreshing…",
     "refreshFailed": "Couldn't refresh",
     "loadError": "Couldn't load the list",
+    "retryLoad": "Retry",
     "changeStageTitle": "Change stage",
     "lostReasonRequired": "Select a reason for lost stage",
     "lostReasonLabel": "Loss reason",

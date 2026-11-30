@@ -6233,6 +6233,7 @@
     "refreshing": "Atualizando…",
     "refreshFailed": "Não foi possível atualizar",
     "loadError": "Não foi possível carregar a lista",
+    "retryLoad": "Tentar de novo",
     "changeStageTitle": "Mudar etapa",
     "lostReasonRequired": "Selecione um motivo para etapa perdido",
     "lostReasonLabel": "Motivo de perda",

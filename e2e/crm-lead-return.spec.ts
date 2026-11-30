@@ -31,7 +31,10 @@ const esImportado = (index: number) => index % 5 === 4;
 async function fixture(page: Page, total = 60) {
   const browserErrors: string[] = [];
   page.on("pageerror", error => {
-    if (!error.message.endsWith("/api/version due to access control checks.")) browserErrors.push(error.message);
+    // WebKit reporta como error de página cualquier fetch que el navegador
+    // corta —el de /api/version del service worker, o uno del listado que
+    // quedaba en vuelo cuando la prueba navega—: no es un error del código.
+    if (!error.message.endsWith("due to access control checks.")) browserErrors.push(error.message);
   });
   await db.crmCountry.upsert({
     where: { code: "CO" },
@@ -93,6 +96,33 @@ const leadLink = (page: Page, id: string) =>
  *  escritorio) y sólo una es visible según el ancho. */
 const onScreen = (locator: Locator) => locator.filter({ visible: true }).first();
 const scroller = (page: Page) => page.locator("main#crm-content");
+/** La referencia de scroll se mide EN EL CLIC, en el mismo instante en que la
+ *  guarda el restaurador compartido (su manejador de clic en captura). Medida
+ *  antes, cualquier cambio de alto entre la medición y el clic —el indicador
+ *  de carga, p. ej.— la dejaba desfasada unos píxeles. */
+async function medirEnElClic(page: Page) {
+  await page.evaluate(() => {
+    const slot = window as unknown as { __topAlClic: number | null };
+    slot.__topAlClic = null;
+    document.addEventListener("click", () => {
+      const panel = document.getElementById("crm-content");
+      if (panel) slot.__topAlClic = panel.scrollTop;
+    }, true);
+  });
+  return async () => {
+    const top = await page.evaluate(() => (window as never as { __topAlClic: number | null }).__topAlClic);
+    expect(top).not.toBeNull();
+    return top as number;
+  };
+}
+
+/** El botón del estado de error del listado. */
+const reintentar = (page: Page) => page.getByRole("button", { name: "Reintentar", exact: true });
+/** El aviso del listado en error: comparte `role="status"` con el botón, que
+ *  es lo que lo distingue del toast (que trae el mismo texto). */
+const bloqueDeError = (page: Page) =>
+  page.getByRole("status").filter({ has: page.getByRole("button", { name: "Reintentar", exact: true }) });
+
 /** Un enlace del shell (nav inferior en móvil, cabecera en escritorio: los
  *  dos están en el DOM y sólo uno es visible). */
 const enlaceDelShell = (page: Page, nombre: string) =>
@@ -143,15 +173,16 @@ test.afterAll(() => db.$disconnect());
 test("volver de un lead deja el listado en su posición desde el primer frame", async ({ page }, info) => {
   const { leads, browserErrors } = await fixture(page);
   const listUrl = page.url();
+  const topAlClic = await medirEnElClic(page);
 
   for (const back of ["link", "browser"] as const) {
     const card = leadLink(page, leads[25].id);
     await card.evaluate(element => element.scrollIntoView({ block: "center" }));
-    const top = await offset(page);
-    expect(top).toBeGreaterThan(300);
     await page.screenshot({ path: info.outputPath(`${back}-1-listado.png`) });
 
     await card.click();
+    const top = await topAlClic();
+    expect(top).toBeGreaterThan(300);
     await expect(page).toHaveURL(`${new URL("/comercial/crm/", listUrl).href}${leads[25].id}`);
     const returnLink = returnToList(page);
     await expect(returnLink).toBeVisible();
@@ -265,11 +296,13 @@ async function controlarLecturas(page: Page, retenidosDeEntrada?: string[]) {
       __soltar: (origin: string, fail?: boolean) => Promise<void>;
       __retenidas: Record<string, Retenida[]>;
       __pedidas: string[];
+      __primeras: string[];
       __altas: number;
     };
     const retener = new Set<string>(iniciales);
     slot.__retenidas = {};
     slot.__pedidas = [];
+    slot.__primeras = [];
     slot.__altas = 0;
     slot.__retener = origin => retener.add(origin);
     slot.__soltar = async (origin, fail = false) => {
@@ -294,8 +327,11 @@ async function controlarLecturas(page: Page, retenidosDeEntrada?: string[]) {
         return original(input, init);
       }
       if (!url.includes("/api/crm/leads?")) return original(input, init);
-      const origin = new URL(url, location.href).searchParams.get("origin") ?? "todos";
+      const params = new URL(url, location.href).searchParams;
+      const origin = params.get("origin") ?? "todos";
       slot.__pedidas.push(origin);
+      // Sin cursor = una lectura nueva (las demás son páginas de ésa).
+      if (!params.get("cursor")) slot.__primeras.push(origin);
       if (retener.has(origin)) {
         const espera: Retenida = { resolve: () => undefined, fail: false };
         await new Promise<void>(resolve => {
@@ -364,8 +400,7 @@ test("elegir un origen y entrar a un lead antes de que cargue conserva la elecci
 
   const card = leadLink(page, leads[25].id);
   await card.evaluate(element => element.scrollIntoView({ block: "center" }));
-  const top = await offset(page);
-  expect(top).toBeGreaterThan(300);
+  const topAlClic = await medirEnElClic(page);
 
   // Se elige «Manual» y su respuesta no llega; la URL ya lo dice.
   const lecturas = await controlarLecturas(page);
@@ -373,6 +408,8 @@ test("elegir un origen y entrar a un lead antes de que cargue conserva la elecci
   await filter.selectOption("manual");
   await expect(page).toHaveURL(/origin=manual/);
   await card.click();
+  const top = await topAlClic();
+  expect(top).toBeGreaterThan(300);
   await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
   // La ficha no hereda el parámetro de la pantalla anterior.
   expect(new URL(page.url()).search).toBe("");
@@ -414,9 +451,10 @@ test("elegir un origen, esperar sus filas y entrar a un lead conserva filtro y p
 
   const card = leadLink(page, leads[25].id);
   await card.evaluate(element => element.scrollIntoView({ block: "center" }));
-  const top = await offset(page);
-  expect(top).toBeGreaterThan(300);
+  const topAlClic = await medirEnElClic(page);
   await card.click();
+  const top = await topAlClic();
+  expect(top).toBeGreaterThan(300);
   await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
 
   await recordFrames(page);
@@ -692,9 +730,12 @@ test("el fallo de la lectura anterior no borra la búsqueda recién tecleada", a
   await lecturas.soltar("manual", true); // falla la lectura anterior
   await page.waitForTimeout(1200);
 
-  // El texto es suyo: no se borra ni se pierde lo que estaba buscando.
+  // El texto es suyo: no se borra ni se pierde lo que estaba buscando. Y el
+  // origen elegido tampoco se revierte (ronda 9: revertirlo era escribir la
+  // URL desde una respuesta), así que la lectura del debounce sale con los dos
+  // —su búsqueda dentro de «Manual»— y es la que acaba en pantalla.
   await expect(buscador).toHaveValue(nombre);
-  await coherente(page, "", 1);
+  await coherente(page, "manual", 1);
   expect(await page.evaluate(() => {
     try { return JSON.parse(sessionStorage.getItem("crm.pipeline.filters") ?? "{}").q ?? null; }
     catch { return null; }
@@ -726,12 +767,16 @@ test("el indicador se apaga cuando termina la lectura que lo encendió", async (
   expect(browserErrors).toEqual([]);
 });
 
-test("si falla la última lectura, el selector vuelve a lo aplicado", async ({ page }) => {
+/** Si falla la lectura de un origen que el comercial acaba de elegir, el
+ *  origen pedido NO se revierte: revertirlo significaba reescribir la URL, y
+ *  esa escritura asíncrona podía caer sobre otra entrada del historial. El
+ *  selector y la URL se quedan en lo pedido, las filas del origen anterior se
+ *  esconden (no pueden quedar bajo otro filtro) y en su lugar va el aviso con
+ *  «Reintentar». */
+test("si falla un cambio de origen, el listado queda en error con «Reintentar»", async ({ page }) => {
   const { browserErrors } = await fixture(page);
-  // Con la lista entera ya cargada: así se ve que un fallo no se lleva por
-  // delante lo que estaba aplicado.
-  await expect.poll(() => page.locator('[data-testid="crm-lead-card"]').filter({ visible: true }).count(),
-    { timeout: 15_000 }).toBe(60);
+  const cards = page.locator('[data-testid="crm-lead-card"]').filter({ visible: true });
+  await expect.poll(() => cards.count(), { timeout: 15_000 }).toBe(60);
   const lecturas = await controlarLecturas(page);
   const filter = page.getByRole("combobox", { name: "Origen", exact: true });
 
@@ -740,10 +785,16 @@ test("si falla la última lectura, el selector vuelve a lo aplicado", async ({ p
   await page.waitForTimeout(300);
   await lecturas.soltar("import", true);
 
-  // Nunca llegaron sus filas: se vuelve a lo que sí está en pantalla, y se
-  // dice (antes revertía en silencio).
-  await expect(page.getByText("No se pudo cargar el listado")).toBeVisible();
-  await coherente(page, "", 60);
+  // Lo pedido se queda; de las filas de antes no se ve ninguna.
+  await expect(bloqueDeError(page)).toBeVisible();
+  await expect(filter).toHaveValue("import");
+  await expect(page).toHaveURL(/origin=import/);
+  await expect.poll(() => cards.count()).toBe(0);
+
+  // Y el botón lo reintenta: ahora sí llegan sus filas.
+  await reintentar(page).click();
+  await coherente(page, "import", 12);
+  await expect(bloqueDeError(page)).toHaveCount(0);
   expect(browserErrors).toEqual([]);
 });
 
@@ -1016,7 +1067,7 @@ test("tras «Cargar más» el kanban sigue avisando de los leads que faltan", as
  *  `popstate`, con el pipeline saliente todavía montado. */
 async function retenerLaUltimaPagina(page: Page, origin: string) {
   await page.evaluate(o => {
-    const slot = window as unknown as { __soltarPagina?: () => void; __pedidas: string[] };
+    const slot = window as unknown as { __soltarPagina?: () => void; __pedidas: string[]; __retenida?: boolean };
     slot.__pedidas ??= [];
     const original = window.fetch.bind(window);
     window.fetch = async (input, init) => {
@@ -1024,8 +1075,13 @@ async function retenerLaUltimaPagina(page: Page, origin: string) {
       if (url.includes("/api/crm/leads?")) {
         const params = new URL(url, location.href).searchParams;
         slot.__pedidas.push(params.get("origin") ?? "todos");
-        if ((params.get("origin") ?? "") === o && params.get("cursor")) {
+        if ((params.get("origin") ?? "") === o && params.get("cursor") && !slot.__retenida) {
           const respuesta = await original(input, init);
+          // El CUERPO ya leído: al soltar no queda ni red ni parseo pendiente,
+          // así que aplicar cae dentro de la ventana del `popstate`, con el
+          // pipeline saliente todavía montado (receta del revisor, R9).
+          await respuesta.clone().json();
+          slot.__retenida = true;
           await new Promise<void>(resolve => { slot.__soltarPagina = resolve; });
           return respuesta;
         }
@@ -1066,12 +1122,21 @@ const urlDeOtraPantalla = (page: Page, ruta: string) =>
  *  saliente sigue montado. */
 async function soltarDuranteElAtras(page: Page) {
   await page.evaluate(() => {
+    const slot = window as unknown as { __soltarPagina?: () => void; __alVolver: string | null };
+    slot.__alVolver = null;
+    // EN CAPTURA: así corre antes que el manejador del router, con el pipeline
+    // saliente todavía montado y la URL ya cambiada. Soltando en burbuja el
+    // router ya había desmontado el listado y no se veía el defecto.
     window.addEventListener("popstate", () => {
-      (window as unknown as { __soltarPagina?: () => void }).__soltarPagina?.();
-    }, { once: true });
+      slot.__alVolver = `${location.pathname} montado=${!!document.getElementById("crm-pipeline")}`;
+      slot.__soltarPagina?.();
+    }, { capture: true, once: true });
   });
   await page.goBack();
 }
+/** Qué se vio en el instante del `popstate` (para el informe). */
+const alVolver = (page: Page) =>
+  page.evaluate(() => (window as never as { __alVolver: string | null }).__alVolver);
 
 /** La marca de procedencia que deja ScrollerNavigationReset en la entrada del
  *  historial: es la que hace que «Volver al pipeline» vuelva ATRÁS (y con eso
@@ -1125,9 +1190,10 @@ test("una respuesta que llega durante el atrás no toca la URL de la ficha", asy
   // Bajar y entrar a una ficha: esa entrada queda con la procedencia puesta.
   const card = leadLink(page, leads[45].id);
   await card.evaluate(element => element.scrollIntoView({ block: "center" }));
-  const top = await offset(page);
-  expect(top).toBeGreaterThan(300);
+  const topAlClic = await medirEnElClic(page);
   await card.click();
+  const top = await topAlClic();
+  expect(top).toBeGreaterThan(300);
   await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[45].id}$`));
   expect(await procedencia(page)).toBe("/comercial/crm");
 
@@ -1243,5 +1309,88 @@ test("el fallo de la última lectura no toca la URL de la pantalla en la que est
 
   expect(new URL(page.url()).search).toBe("");
   expect(await procedencia(page)).toBe("/comercial/crm");
+  expect(browserErrors).toEqual([]);
+});
+
+/** Un fallo (503) de la lectura de un origen NO puede reescribir la entrada
+ *  del historial en la que está el comercial. Dos variantes: el origen lo
+ *  adoptó la propia vuelta atrás, y el origen lo eligió en la entrada de la
+ *  que se salta. En las dos, la URL histórica se conserva y una recarga
+ *  —con el servicio ya sano— trae las filas de ESE origen. */
+for (const variante of ["origen adoptado", "origen elegido en la otra entrada"] as const) {
+  test(`un fallo al volver atrás no reescribe la entrada del historial (${variante})`, async ({ page }) => {
+    const { browserErrors } = await fixture(page);
+    const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+
+    // Primera entrada: Importado.
+    await filter.selectOption("import");
+    await coherente(page, "import", 12);
+    const entradaImport = page.url();
+
+    // Segunda entrada del pipeline (por Hoy): Manual.
+    await enlaceDelShell(page, "Hoy").click();
+    await expect(page).toHaveURL(/\/comercial\/hoy$/);
+    await enlaceDelShell(page, "Pipeline").click();
+    await expect(page.locator("#crm-pipeline")).toBeVisible();
+    await filter.selectOption("manual");
+    await coherente(page, "manual", 48);
+
+    const lecturas = await controlarLecturas(page);
+    await lecturas.retener("import");
+    if (variante === "origen elegido en la otra entrada") {
+      // Se elige Importado AQUÍ y su lectura queda retenida.
+      await filter.selectOption("import");
+      await expect.poll(() => pedidas(page)).toContain("import");
+    }
+
+    // Dos atrás: a la entrada de Importado. (En la variante adoptada, es la
+    // propia vuelta la que pide ese origen.)
+    await page.evaluate(() => history.go(-2));
+    await expect(page).toHaveURL(entradaImport);
+    await expect.poll(() => pedidas(page)).toContain("import");
+    await page.waitForTimeout(350);
+
+    // Y ahí falla.
+    await lecturas.soltar("import", true);
+    await expect(bloqueDeError(page)).toBeVisible();
+    await page.waitForTimeout(650);
+
+    // La entrada del historial sigue siendo la suya...
+    expect(page.url()).toBe(entradaImport);
+    await expect(filter).toHaveValue("import");
+    // ...y al recargar, con el servicio sano, están sus 12 importados.
+    await page.reload();
+    await expect(page.locator("#crm-pipeline")).toBeVisible();
+    await coherente(page, "import", 12);
+    expect(browserErrors).toEqual([]);
+  });
+}
+
+/** Dos elecciones seguidas: una lectura por elección y ninguna de más. La
+ *  escritura propia de la URL no es una navegación y no puede hacer que el
+ *  listado vuelva a pedir lo que ya pidió. */
+test("elecciones rápidas: una lectura por elección, ocho veces", async ({ page }) => {
+  const { browserErrors } = await fixture(page);
+  await controlarLecturas(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+  const filas = { manual: 48, import: 12 } as const;
+
+  for (let vuelta = 0; vuelta < 8; vuelta++) {
+    const [primero, segundo] = vuelta % 2 === 0
+      ? (["manual", "import"] as const)
+      : (["import", "manual"] as const);
+    await page.evaluate(() => { (window as never as { __primeras: string[] }).__primeras.length = 0; });
+    // Dos gestos seguidos, cada uno con su render: es ahí donde el efecto que
+    // vigilaba la URL veía la reescritura del router y pedía de más.
+    await filter.selectOption(primero);
+    await filter.selectOption(segundo);
+    await coherente(page, segundo, filas[segundo]);
+    // Sin la revalidación del montaje, que no lleva origen y puede caer en
+    // medio de la primera vuelta (y es justo con ella en vuelo cuando el
+    // router reescribía la URL y aparecía la lectura de más).
+    const lecturas = (await page.evaluate(() => (window as never as { __primeras: string[] }).__primeras))
+      .filter(origen => origen !== "todos");
+    expect({ vuelta, lecturas }).toEqual({ vuelta, lecturas: [primero, segundo] });
+  }
   expect(browserErrors).toEqual([]);
 });

@@ -906,10 +906,69 @@ test("con un reintento programado no se ofrece el botón, y abre UNA cuenta", as
   await btn(page, /Guardar y seguir/).click();
 
   // Mientras el automático espera, el botón NO está.
-  await expect(page.getByText(/Reintentando en unos segundos/).first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(/Reintentando en \d+ s/).first()).toBeVisible({ timeout: 10_000 });
   await expect(btn(page, /Reintentar el envío/)).toHaveCount(0);
 
   // Y cuando entra, deja UNA sola cuenta con UNA ronda.
+  await expect.poll(
+    async () =>
+      db.order.count({ where: { restaurantId: restaurant.id, table: { kind: "pos" } } }),
+    { timeout: 25_000 },
+  ).toBe(1);
+  await page.waitForTimeout(1500);
+  const cuentas = await db.order.findMany({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { rounds: true, items: true },
+  });
+  expect(cuentas).toHaveLength(1);
+  expect(cuentas[0].rounds).toHaveLength(1);
+  expect(cuentas[0].items).toHaveLength(1);
+});
+
+/**
+ * NINGÚN ESTADO ASENTADO SIN SALIDA. Dos 429 seguidos: el primero
+ * programa el reintento automático, el segundo llega cuando ya se gastó.
+ * Antes ese segundo también anunciaba una espera —con nadie detrás— y
+ * la ficha quedaba «esperando» para siempre: sin botón, sin recarga y
+ * con la caja entera congelada, o sea sin forma de seguir cobrando.
+ */
+test("dos 429 seguidos dejan al cajero una salida, y al reintentar abre UNA cuenta", async ({
+  page,
+}) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  let rechazos = 0;
+  await page.route(/\/api\/operator\/pos\/tickets$/, async (route) => {
+    if (rechazos < 2 && route.request().method() === "POST") {
+      rechazos += 1;
+      return route.fulfill({
+        status: 429,
+        contentType: "application/json",
+        headers: { "retry-after": "2" },
+        body: JSON.stringify({ error: "rate_limited" }),
+      });
+    }
+    await route.continue();
+  });
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await btn(page, /Guardar y seguir/).click();
+
+  // Mientras el automático espera, con los segundos que faltan.
+  await expect(page.getByText(/Reintentando en \d+ s/).first()).toBeVisible({ timeout: 10_000 });
+
+  // Gastado el automático, el segundo 429 NO puede anunciar otra espera:
+  // el cajero recupera las dos salidas.
+  await expect(btn(page, /Reintentar el envío/)).toBeVisible({ timeout: 20_000 });
+  await expect(btn(page, /Recargar la caja/)).toBeVisible();
+  await expect(page.getByText(/Reintentando en \d+ s/)).toHaveCount(0);
+  expect(rechazos).toBe(2);
+
+  // Y el lote sigue entero: al reintentar a mano abre UNA cuenta.
+  await btn(page, /Reintentar el envío/).click();
   await expect.poll(
     async () =>
       db.order.count({ where: { restaurantId: restaurant.id, table: { kind: "pos" } } }),

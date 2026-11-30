@@ -3262,6 +3262,7 @@
     "retrySend": "Retry sending",
     "sendUncertain": "Unknown if it went in. Retry: it will not duplicate.",
     "sendUncertainShort": "Unconfirmed · tap to retry",
+    "sendUncertainWaitShort": "Unconfirmed · retrying",
     "errorSession": "We lost the session. Sign in again and tap Retry: what you rang up is still here.",
     "errorItemsRejected": "An item is no longer available. Fix the ticket and save again.",
     "totalChanged": "The account total changed: it is now {now} (you had {before}).",
@@ -3275,7 +3276,7 @@
     "uncertainSession": "Session lost. Sign in again and retry.",
     "uncertainPosOff": "The till went off. Retry when it is back.",
     "uncertainOffline": "No connection. Retry: it will not duplicate.",
-    "retryingSoon": "Retrying in a few seconds…",
+    "retryingIn": "Retrying in {seconds}s…",
     "uncertainItems": "An item is gone. Retry or reload.",
     "uncertainClosed": "The account closed. Retry or reload.",
     "uncertainInvoiced": "The account has an invoice. Retry or reload."

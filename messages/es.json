@@ -3262,6 +3262,7 @@
     "retrySend": "Reintentar el envío",
     "sendUncertain": "No sabemos si entró. Reintenta: no se duplica.",
     "sendUncertainShort": "Sin confirmar · toca para reintentar",
+    "sendUncertainWaitShort": "Sin confirmar · reintentando",
     "errorSession": "Perdimos la sesión. Vuelve a entrar y toca Reintentar: lo que marcaste sigue acá.",
     "errorItemsRejected": "Un producto ya no está disponible. Corrige el tiquete y vuelve a guardar.",
     "totalChanged": "El total de la cuenta cambió: ahora son {now} (tenías {before}).",
@@ -3275,7 +3276,7 @@
     "uncertainSession": "Perdimos la sesión. Vuelve a entrar y reintenta.",
     "uncertainPosOff": "La caja se apagó. Reintenta cuando vuelva.",
     "uncertainOffline": "Sin conexión. Reintenta: no se duplica.",
-    "retryingSoon": "Reintentando en unos segundos…",
+    "retryingIn": "Reintentando en {seconds} s…",
     "uncertainItems": "Un producto ya no está. Reintenta o recarga.",
     "uncertainClosed": "La cuenta se cerró. Reintenta o recarga.",
     "uncertainInvoiced": "La cuenta ya tiene factura. Reintenta o recarga."

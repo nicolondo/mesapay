@@ -32,17 +32,30 @@ export function servableRoundsWhere(
   return { AND: [where, { NOT: UNPAID_POS_ROUND }] };
 }
 
-/** Lo mínimo de un plato para saber si su ronda está cobrada. */
-export type ServableItem = {
-  round: { status: string } | null;
-  order: { table: { kind: string } };
-};
+// La regla para las ACCIONES (cocina, entrega) vive en posPrepaid.ts: la
+// lectura esconde el plato y la acción lo rechaza, pero el estado que
+// define «sin cobrar» —la ronda en `open`— se escribe una sola vez allí.
 
 /**
- * La misma regla para una ACCIÓN de entrega. La lectura y la escritura
- * tienen que coincidir: esconder el plato del Salón no basta si el
- * endpoint que lo marca entregado lo acepta igual.
+ * UN TIQUETE DE CAJA VACÍO NO ES UNA CUENTA ABIERTA.
+ *
+ * El tiquete nace en la base en cuanto el cajero guarda o cobra, y si la
+ * respuesta de esa apertura se pierde puede quedar una cuenta sin una
+ * sola línea. Eso no es comida en una mesa ni plata por cobrar: es un
+ * residuo, y frenaba el cierre de turno como si fuera una cuenta viva.
+ *
+ * Vacío = sin líneas vivas y sin ningún cobro. Con comida pedida sigue
+ * frenando el cierre exactamente igual que hoy.
  */
-export function isUnpaidPosItem(item: ServableItem): boolean {
-  return item.order.table.kind === "pos" && item.round?.status === "open";
+export const EMPTY_POS_TICKET = {
+  table: { kind: "pos" },
+  items: { none: { cancelledAt: null } },
+  payments: { none: {} },
+} as const satisfies Prisma.OrderWhereInput;
+
+/** Las cuentas que de verdad frenan un cierre: compone con AND. */
+export function blockingOrdersWhere(
+  where: Prisma.OrderWhereInput,
+): Prisma.OrderWhereInput {
+  return { AND: [where, { NOT: EMPTY_POS_TICKET }] };
 }

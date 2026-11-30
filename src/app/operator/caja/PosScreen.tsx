@@ -23,10 +23,14 @@ import {
 } from "./posCart";
 import {
   mergeServerTickets,
-  newRoundToken,
   newTicket,
+  nextSend,
   ticketAfterSend,
   ticketFromSaved,
+  ticketIsEmpty,
+  ticketTotalCents,
+  ticketUnitCount,
+  ticketWithPending,
   type SavedTicket,
   type Ticket,
 } from "./posTickets";
@@ -190,9 +194,10 @@ export function PosScreen({
   }, [openItem]);
 
   // ── Guardar y cobrar ──────────────────────────────────────────────
-  const cartSubtotal = cartSubtotalCents(active.cart);
-  const total = active.savedSubtotalCents + cartSubtotal;
-  const lineCount = cartItemCount(active.cart) + active.saved.reduce((s, l) => s + l.qty, 0);
+  // Lo que está EN VUELO cuenta como del tiquete: si no, al fallar un
+  // envío el cajero vería desaparecer la comida que acaba de marcar.
+  const total = ticketTotalCents(active);
+  const lineCount = ticketUnitCount(active);
   const taxCents =
     salesTax.kind === "none" || total === 0
       ? 0
@@ -200,20 +205,28 @@ export function PosScreen({
 
   /**
    * Deja el tiquete guardado en la base: abre la orden si hacía falta y
-   * manda lo que esté en el carrito por la ruta de siempre. Devuelve el
-   * id de la orden, o null si algo falló (el aviso ya quedó puesto).
+   * manda lo que falte por mandar. Devuelve el id de la orden, o null si
+   * algo falló (el aviso ya quedó puesto).
+   *
+   * Se manda por LOTES, cada uno con su token. Si quedó un envío en
+   * vuelo de un intento anterior, ese se reintenta TAL CUAL —la misma
+   * copia, el mismo token— y lo que el cajero marcó después sale en el
+   * lote siguiente con un token nuevo. Dar por guardado algo que no
+   * viajó en la copia confirmada fue exactamente el fallo anterior.
    */
-  async function persist(ticket: Ticket): Promise<string | null> {
+  async function persist(ticketKey: string): Promise<string | null> {
     setError(null);
-    const name = normalizeCustomerName(ticket.customerName);
-    // El MISMO token mientras el envío no se confirme: si la respuesta se
-    // pierde, el reintento manda éste y el servidor devuelve la ronda que
-    // ya creó en vez de duplicar los platos.
-    const token = ticket.roundToken ?? newRoundToken();
-    if (!ticket.roundToken) patchTicket(ticket.key, (x) => ({ ...x, roundToken: token }));
-    const sent = ticket.cart;
+    const first = tickets.find((x) => x.key === ticketKey);
+    if (!first) return null;
+    // Copia local que avanza con las MISMAS funciones puras que el
+    // estado de React: entre dos lotes no se puede leer `tickets`, que
+    // todavía no se re-renderizó, ni el ref, que se actualiza igual de
+    // tarde. Lo que el cajero marque mientras esto viaja se queda en el
+    // carrito y sale en el guardado siguiente, con su propio token.
+    let live = first;
+    const name = normalizeCustomerName(first.customerName);
     try {
-      let { orderId, tableId, shortCode } = ticket;
+      let { orderId, tableId, shortCode } = first;
       if (!orderId || !tableId) {
         const res = await fetch("/api/operator/pos/tickets", {
           method: "POST",
@@ -232,19 +245,20 @@ export function PosScreen({
         orderId = opened.orderId;
         tableId = opened.tableId;
         shortCode = opened.shortCode;
-        patchTicket(ticket.key, (x) => ({
+        patchTicket(ticketKey, (x) => ({
           ...x,
           orderId: opened.orderId,
           tableId: opened.tableId,
           shortCode: opened.shortCode,
           savedName: name,
+          nameDirty: false,
         }));
-      } else if (name !== ticket.savedName) {
+      } else if (first.nameDirty && name !== first.savedName) {
         // El cajero pudo escribir el nombre después de abrir el tiquete —o
         // BORRARLO. Borrarlo manda `null`: antes se omitía la llamada y la
         // cuenta se quedaba con el nombre viejo, que es el que sale en la
-        // comanda y en el tablero. Y si el cambio no entra, no se sigue:
-        // más vale no guardar que guardar a nombre de otra persona.
+        // comanda y en el tablero. Si no lo tocó, no se manda nada: así no
+        // le devuelve a la base el nombre que la otra caja acaba de poner.
         const res = await fetch("/api/operator/pos/tickets", {
           method: "PATCH",
           headers: { "content-type": "application/json" },
@@ -254,9 +268,16 @@ export function PosScreen({
           setError(t("errorName"));
           return null;
         }
-        patchTicket(ticket.key, (x) => ({ ...x, savedName: name }));
+        patchTicket(ticketKey, (x) => ({ ...x, savedName: name, nameDirty: false }));
       }
-      if (sent.length > 0) {
+
+      // Dos lotes como mucho: el que quedó en vuelo y lo marcado después.
+      for (let batch = 0; batch < 2; batch++) {
+        const send = nextSend(live);
+        if (!send) break;
+        live = ticketWithPending(live, send);
+        patchTicket(ticketKey, (x) => ticketWithPending(x, send));
+
         // La MISMA ruta que usa el mesero y el comensal: un solo motor de
         // órdenes, con sus impuestos, estaciones y descuentos.
         const res = await fetch(`/api/tenant/${tenantSlug}/orders`, {
@@ -265,22 +286,26 @@ export function PosScreen({
           body: JSON.stringify({
             tableId,
             orderId,
-            roundToken: token,
-            items: cartToOrderItems(sent),
+            roundToken: send.token,
+            items: cartToOrderItems(send.lines),
           }),
         });
         if (!res.ok) {
-          setError(t("errorSend"));
+          // 409 con este código = el token ya guardó OTRO cuerpo. No
+          // debería pasar con la copia inmutable; si pasa, la verdad es
+          // la del servidor y se recarga en vez de inventar un estado.
+          const code = await res.json().then((b) => b?.error).catch(() => null);
+          setError(t(code === "round_token_conflict" ? "errorSendConflict" : "errorSend"));
+          if (code === "round_token_conflict") {
+            patchTicket(ticketKey, (x) => ({ ...x, pending: null }));
+            router.refresh();
+          }
           return null;
         }
-        // Lo enviado pasa a GUARDADO. Lo que el cajero marcó mientras la
-        // petición viajaba se queda en el carrito.
-        const id = orderId;
-        const table = tableId;
-        const code = shortCode;
-        patchTicket(ticket.key, (x) =>
-          ticketAfterSend(x, sent, { orderId: id, tableId: table, shortCode: code }, name),
-        );
+        // SÓLO las líneas de la copia pasan a guardadas.
+        const opened = { orderId, tableId, shortCode };
+        live = ticketAfterSend(live, send, opened, name);
+        patchTicket(ticketKey, (x) => ticketAfterSend(x, send, opened, name));
       }
       return orderId;
     } catch {
@@ -292,7 +317,7 @@ export function PosScreen({
   async function saveAndNext() {
     if (lineCount === 0) return;
     setBusy(true);
-    const orderId = await persist(active);
+    const orderId = await persist(active.key);
     setBusy(false);
     if (!orderId) return;
     // El tiquete guardado se queda en la tira y se abre uno en blanco.
@@ -306,7 +331,7 @@ export function PosScreen({
   async function charge() {
     if (lineCount === 0) return;
     setBusy(true);
-    const orderId = await persist(active);
+    const orderId = await persist(active.key);
     if (!orderId) {
       setBusy(false);
       return;
@@ -536,7 +561,9 @@ export function PosScreen({
             busy={busy}
             error={error}
             nameRef={nameRef}
-            onName={(v) => patchActive((x) => ({ ...x, customerName: v }))}
+            // `nameDirty`: sólo si el cajero lo TOCÓ manda sobre el
+            // nombre que venga del servidor.
+            onName={(v) => patchActive((x) => ({ ...x, customerName: v, nameDirty: true }))}
             onQty={(key, qty) => patchActive((x) => ({ ...x, cart: setLineQty(x.cart, key, qty) }))}
             onCharge={charge}
             onSaveAndNext={saveAndNext}
@@ -736,6 +763,24 @@ function TicketPanel({
               <LineDetail notes={l.notes} selections={l.modifiers} definitions={l.menuItemModifiers} />
               <span className="font-mono text-[10px] tracking-[0.1em] uppercase text-ok">
                 {t("lineSent")}
+              </span>
+            </div>
+          ))}
+          {(ticket.pending?.lines ?? []).map((l) => (
+            <div key={`pending-${l.key}`} className="px-3 @[62rem]:px-4 py-2.5 border-b border-hairline">
+              <div className="flex items-start justify-between gap-2.5">
+                <span className="text-sm font-medium">
+                  <span className="font-mono text-op-muted mr-1.5">{l.qty}×</span>
+                  {l.name}
+                </span>
+                <span className="font-mono text-sm tabular shrink-0">
+                  {money(l.unitCents * l.qty)}
+                </span>
+              </div>
+              {/* Viajó y no volvió la confirmación. Ni se toca ni se da
+                  por guardado: el reintento manda esta misma copia. */}
+              <span className="font-mono text-[10px] tracking-[0.1em] uppercase text-[#8F6828]">
+                {t("linePending")}
               </span>
             </div>
           ))}

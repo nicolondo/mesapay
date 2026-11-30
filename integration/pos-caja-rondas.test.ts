@@ -39,6 +39,7 @@ vi.mock("../src/lib/orderReviewNotify", () => ({
   notifyMeserosIfReviewNeeded: vi.fn(async () => undefined),
 }));
 vi.mock("next-intl/server", () => ({ getLocale: async () => "es" }));
+vi.mock("../src/lib/push", () => ({ sendPushToMeserosForTable: vi.fn(async () => undefined) }));
 
 import { POST as crearRonda } from "../src/app/api/tenant/[slug]/orders/route";
 import {
@@ -46,6 +47,9 @@ import {
   POST as abrirTiquete,
 } from "../src/app/api/operator/pos/tickets/route";
 import { PATCH as tocarPlato } from "../src/app/api/operator/order-items/[id]/route";
+import { PATCH as tocarRonda } from "../src/app/api/operator/rounds/[id]/route";
+import { PATCH as tocarOrden } from "../src/app/api/operator/orders/[id]/route";
+import { listOpenOrders } from "../src/lib/shift";
 import { activateOpenRounds } from "../src/lib/prepaidRounds";
 import { servableRoundsWhere } from "../src/lib/pos/posServe";
 
@@ -334,5 +338,210 @@ describe("descartar no puede tumbar una venta viva", () => {
     expect(res.status).toBe(409);
     const order = await db.order.findUniqueOrThrow({ where: { id: ticket.orderId } });
     expect(order.status).toBe("paid");
+  });
+});
+
+describe("el token es SÓLO de la caja", () => {
+  beforeEach(fixture);
+
+  it("en una mesa del salón se ignora: el mismo token manda DOS rondas", async () => {
+    const primera = await mandarRonda({ tableId: salonTableId, items: linea() });
+    const { orderId } = (await primera.json()) as { orderId: string };
+
+    // El MISMO token, dos veces, sobre la misma cuenta. En la caja esto
+    // sería un reintento; en una mesa el campo ni se mira.
+    const cuerpo = { tableId: salonTableId, orderId, roundToken: "token-de-mesa-xx", items: linea() };
+    const a = await mandarRonda(cuerpo);
+    const b = await mandarRonda(cuerpo);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(await a.json()).not.toHaveProperty("replayed");
+    expect(await b.json()).not.toHaveProperty("replayed");
+
+    const order = await db.order.findUniqueOrThrow({
+      where: { id: orderId },
+      include: { rounds: true },
+    });
+    // PARIDAD con origin/main: tres rondas, y la columna ni se tocó.
+    expect(order.rounds).toHaveLength(3);
+    expect(order.rounds.every((r) => r.clientToken === null)).toBe(true);
+  });
+
+  it("en un tiquete de caja sí se guarda", async () => {
+    const ticket = await abrir();
+    await mandarRonda({ tableId: ticket.tableId, orderId: ticket.orderId, roundToken: "token-de-caja", items: linea() });
+    const round = await db.round.findFirstOrThrow({ where: { orderId: ticket.orderId } });
+    expect(round.clientToken).toBe("token-de-caja");
+  });
+});
+
+describe("el mismo token con otro cuerpo no es un reintento", () => {
+  beforeEach(fixture);
+
+  it("una unidad más con el token viejo da 409, nunca 200", async () => {
+    const ticket = await abrir();
+    const base = { tableId: ticket.tableId, orderId: ticket.orderId, roundToken: "token-reintento" };
+    expect((await mandarRonda({ ...base, items: linea() })).status).toBe(200);
+
+    // Esto es lo que hacía la pantalla antes: reintentar con lo que
+    // había en el carrito, que ya era otra cosa.
+    const res = await mandarRonda({ ...base, items: [{ menuItemId: itemId, qty: 2 }] });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "round_token_conflict" });
+    expect(await unidades(ticket.orderId)).toBe(1);
+  });
+
+  it("otra nota con el mismo token también da 409", async () => {
+    const ticket = await abrir();
+    const base = { tableId: ticket.tableId, orderId: ticket.orderId, roundToken: "token-con-nota" };
+    await mandarRonda({ ...base, items: [{ menuItemId: itemId, qty: 1, notes: "sin azúcar" }] });
+    const res = await mandarRonda({ ...base, items: [{ menuItemId: itemId, qty: 1, notes: "con azúcar" }] });
+    expect(res.status).toBe(409);
+  });
+});
+
+describe("un reintento legítimo no se cae por lo de alrededor", () => {
+  beforeEach(fixture);
+
+  it("aunque el plato se haya marcado AGOTADO entretanto", async () => {
+    const ticket = await abrir();
+    const cuerpo = { tableId: ticket.tableId, orderId: ticket.orderId, roundToken: "token-agotado", items: linea() };
+    expect((await mandarRonda(cuerpo)).status).toBe(200);
+    await db.menuItem.update({ where: { id: itemId }, data: { available: false } });
+
+    const res = await mandarRonda(cuerpo);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ replayed: true });
+    expect(await rondas(ticket.orderId)).toBe(1);
+  });
+
+  it("aunque la cuenta ya se haya COBRADO entretanto", async () => {
+    const ticket = await abrir();
+    const cuerpo = { tableId: ticket.tableId, orderId: ticket.orderId, roundToken: "token-cobrado", items: linea() };
+    expect((await mandarRonda(cuerpo)).status).toBe(200);
+    await db.order.update({ where: { id: ticket.orderId }, data: { status: "paid" } });
+
+    const res = await mandarRonda(cuerpo);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ replayed: true });
+  });
+});
+
+describe("una ronda de caja sin cobrar no avanza por ninguna ruta", () => {
+  beforeEach(fixture);
+
+  async function tiqueteConPlato() {
+    const ticket = await abrir();
+    await mandarRonda({ tableId: ticket.tableId, orderId: ticket.orderId, items: linea() });
+    const round = await db.round.findFirstOrThrow({ where: { orderId: ticket.orderId } });
+    const item = await db.orderItem.findFirstOrThrow({ where: { orderId: ticket.orderId } });
+    return { ...ticket, roundId: round.id, itemId: item.id };
+  }
+  const pagar = (orderId: string) =>
+    db.$transaction((tx) => activateOpenRounds(tx, orderId));
+
+  it("cocina plato por plato: 409 sin pagar, 200 pagada", async () => {
+    const t = await tiqueteConPlato();
+    const toca = () =>
+      tocarPlato(json({ kitchenStatus: "in_kitchen" }, "PATCH"), {
+        params: Promise.resolve({ id: t.itemId }),
+      });
+    const no = await toca();
+    expect(no.status).toBe(409);
+    expect(await no.json()).toEqual({ error: "pos_round_unpaid" });
+    expect((await db.round.findUniqueOrThrow({ where: { id: t.roundId } })).status).toBe("open");
+
+    await pagar(t.orderId);
+    expect((await toca()).status).toBe(200);
+  });
+
+  it("entrega plato por plato: 409 sin pagar, 200 pagada", async () => {
+    const t = await tiqueteConPlato();
+    const toca = () =>
+      tocarPlato(json({ served: true }, "PATCH"), { params: Promise.resolve({ id: t.itemId }) });
+    expect((await toca()).status).toBe(409);
+    await pagar(t.orderId);
+    expect((await toca()).status).toBe(200);
+  });
+
+  it("la ronda entera: 409 sin pagar, 200 pagada", async () => {
+    const t = await tiqueteConPlato();
+    const toca = () =>
+      tocarRonda(json({ status: "ready" }, "PATCH"), { params: Promise.resolve({ id: t.roundId }) });
+    const no = await toca();
+    expect(no.status).toBe(409);
+    expect(await no.json()).toEqual({ error: "pos_round_unpaid" });
+    expect((await db.round.findUniqueOrThrow({ where: { id: t.roundId } })).status).toBe("open");
+
+    await pagar(t.orderId);
+    expect((await toca()).status).toBe(200);
+  });
+
+  it("cancelar la ronda SÍ se puede sin pagar: un tiquete que nadie pagó se tira", async () => {
+    const t = await tiqueteConPlato();
+    const res = await tocarRonda(json({ status: "cancelled", reason: "se fue" }, "PATCH"), {
+      params: Promise.resolve({ id: t.roundId }),
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it("«servir toda la orden»: 409 sin pagar, 200 pagada", async () => {
+    const t = await tiqueteConPlato();
+    const toca = () =>
+      tocarOrden(json({ status: "served" }, "PATCH"), { params: Promise.resolve({ id: t.orderId }) });
+    const no = await toca();
+    expect(no.status).toBe(409);
+    expect(await no.json()).toEqual({ error: "pos_round_unpaid" });
+    expect((await db.order.findUniqueOrThrow({ where: { id: t.orderId } })).status).toBe("open");
+
+    await pagar(t.orderId);
+    expect((await toca()).status).toBe(200);
+  });
+
+  it("PARIDAD: en una mesa del salón las tres rutas siguen igual", async () => {
+    await mandarRonda({ tableId: salonTableId, items: linea() });
+    const order = await db.order.findFirstOrThrow({ where: { tableId: salonTableId } });
+    const round = await db.round.findFirstOrThrow({ where: { orderId: order.id } });
+    const item = await db.orderItem.findFirstOrThrow({ where: { orderId: order.id } });
+
+    expect((await tocarPlato(json({ kitchenStatus: "in_kitchen" }, "PATCH"), {
+      params: Promise.resolve({ id: item.id }),
+    })).status).toBe(200);
+    expect((await tocarRonda(json({ status: "ready" }, "PATCH"), {
+      params: Promise.resolve({ id: round.id }),
+    })).status).toBe(200);
+    expect((await tocarOrden(json({ status: "served" }, "PATCH"), {
+      params: Promise.resolve({ id: order.id }),
+    })).status).toBe(200);
+  });
+});
+
+describe("un tiquete de caja VACÍO no frena el cierre de turno", () => {
+  beforeEach(fixture);
+  const desde = () => new Date(Date.now() - 60 * 60 * 1000);
+
+  it("el residuo de una apertura perdida no cuenta como cuenta abierta", async () => {
+    const ticket = await abrir();
+    const abiertas = await listOpenOrders(scope.restaurantId, desde());
+    expect(abiertas.map((o) => o.id)).not.toContain(ticket.orderId);
+  });
+
+  it("con comida pedida sigue frenando, como hoy", async () => {
+    const ticket = await abrir();
+    await mandarRonda({ tableId: ticket.tableId, orderId: ticket.orderId, items: linea() });
+    const abiertas = await listOpenOrders(scope.restaurantId, desde());
+    expect(abiertas.map((o) => o.id)).toContain(ticket.orderId);
+  });
+
+  it("PARIDAD: una mesa del salón vacía sigue contando igual que antes", async () => {
+    const order = await db.order.create({
+      data: {
+        restaurantId: scope.restaurantId,
+        tableId: salonTableId,
+        status: "open",
+        shortCode: randomUUID().slice(0, 6),
+      },
+    });
+    const abiertas = await listOpenOrders(scope.restaurantId, desde());
+    expect(abiertas.map((o) => o.id)).toContain(order.id);
   });
 });

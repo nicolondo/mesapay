@@ -1,4 +1,5 @@
 import { lockOrder } from "@/lib/orderLock";
+import { POS_ROUND_UNPAID, posRoundUnpaidInTx } from "@/lib/pos/posPrepaid";
 import { requireMutableOrderInTx, recomputeOrderLinesInTx } from "@/lib/orders";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
@@ -61,7 +62,7 @@ async function PATCHHandler(
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
 
-  await db.$transaction(async (tx) => {
+  const blocked = await db.$transaction(async (tx) => {
     await lockOrder(tx, round.orderId);
     const current = await tx.round.findUniqueOrThrow({ where: { id: round.id }, include: { order: { include: { table: { select: { kind: true } } } } } });
     if (current.status === "cancelled") {
@@ -69,6 +70,19 @@ async function PATCHHandler(
       throw new Error("order_closed");
     }
     if (current.order.status === "cancelled") throw new Error("order_closed");
+    // UNA RONDA DE CAJA SIN COBRAR NO AVANZA. «Empezar todo» o «Marcar
+    // todo listo» la sacarían de `open` y la comida saldría sin haberse
+    // pagado. Cancelarla sí se puede: un tiquete que nadie pagó se tira.
+    // Mismo guard que las otras dos rutas. Ver src/lib/pos/posPrepaid.ts.
+    if (
+      parsed.data.status !== "cancelled" &&
+      (await posRoundUnpaidInTx(tx, {
+        tableKind: current.order.table.kind,
+        roundId: current.id,
+      }))
+    ) {
+      return POS_ROUND_UNPAID;
+    }
     const now = new Date();
 
     if (parsed.data.status === "cancelled") {
@@ -199,6 +213,10 @@ async function PATCHHandler(
       });
     }
   });
+
+  if (blocked === POS_ROUND_UNPAID) {
+    return NextResponse.json({ error: POS_ROUND_UNPAID }, { status: 409 });
+  }
 
   if (parsed.data.status === "cancelled") {
     publishOrderEvent(round.order.restaurantId, {

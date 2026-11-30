@@ -24,6 +24,7 @@ import {
 } from "@/lib/dinerDiscount";
 import { ROUND_ITEM_MAX_QTY } from "@/lib/orders/roundLimits";
 import { posAccess, posDenied } from "@/lib/pos/posPolicy";
+import { sameRoundBody } from "@/lib/pos/posRoundToken";
 
 const itemSchema = z.object({
   menuItemId: z.string().min(1),
@@ -48,10 +49,12 @@ const createSchema = z.object({
   // Serving preference. Only honoured on the first round (when the order is
   // created); subsequent rounds inherit the existing order's mode.
   servingMode: z.enum(["asReady", "together"]).optional(),
-  // IDEMPOTENCIA (opcional). Un token por INTENTO de envío: si esta cuenta
-  // ya tiene una ronda con él, se devuelve esa en vez de crear otra. Así
-  // un reintento tras perder la respuesta, o un doble toque, no duplican
-  // los platos. Sin token, el comportamiento es el de siempre.
+  // IDEMPOTENCIA, SÓLO EN LOS TIQUETES DE CAJA. Un token por INTENTO de
+  // envío: si esa cuenta ya tiene una ronda con él y el cuerpo coincide,
+  // se devuelve esa en vez de crear otra, así un reintento tras perder la
+  // respuesta no duplica los platos. En cualquier OTRA mesa el campo se
+  // ignora por completo: no se lee ni se guarda, y el flujo de mesas,
+  // recogida, factura manual y mostrador queda exactamente como antes.
   roundToken: z.string().trim().min(8).max(64).optional(),
 });
 
@@ -120,6 +123,47 @@ async function POSTHandler(
     }
   }
 
+  // El token SÓLO existe para la caja. Fuera de ahí ni se mira.
+  const roundToken = isPosTicket ? parsed.data.roundToken : undefined;
+
+  // ¿ESTE INTENTO YA SE GUARDÓ? Se resuelve ANTES de mirar el catálogo y
+  // antes de exigir que la cuenta siga abierta: un reintento legítimo no
+  // puede fallar porque entretanto alguien marcó agotado el plato que ya
+  // está guardado, ni porque la cuenta acabe de cobrarse. Identidad y
+  // pertenencia ya están comprobadas arriba.
+  if (roundToken && parsed.data.orderId) {
+    const already = await db.round.findFirst({
+      where: {
+        clientToken: roundToken,
+        orderId: parsed.data.orderId,
+        order: { restaurantId: tenant.id, tableId: table.id },
+      },
+      select: {
+        seq: true,
+        order: { select: { id: true, shortCode: true } },
+        items: { select: { menuItemId: true, qty: true, modifierSelections: true, notes: true } },
+      },
+    });
+    if (already) {
+      // El MISMO token con OTRO cuerpo no es un reintento: es un envío
+      // nuevo que reusó la clave. Devolver 200 le daría al cajero por
+      // guardada comida que la base nunca recibió.
+      if (!sameRoundBody(already.items, parsed.data.items)) {
+        return NextResponse.json({ error: "round_token_conflict" }, { status: 409 });
+      }
+      // El único efecto posterior al commit de una ronda de caja es este
+      // aviso (la comanda y el marchado esperan al pago), así que se
+      // vuelve a publicar: es idempotente y deja los tableros al día.
+      publishOrderEvent(tenant.id, { type: "order.updated", orderId: already.order.id });
+      return NextResponse.json({
+        orderId: already.order.id,
+        shortCode: already.order.shortCode,
+        roundSeq: already.seq,
+        replayed: true,
+      });
+    }
+  }
+
   // Resolve menu items + prices (snapshot at order time)
   const menuIds = Array.from(new Set(parsed.data.items.map((i) => i.menuItemId)));
   const menuItems = await db.menuItem.findMany({
@@ -156,11 +200,17 @@ async function POSTHandler(
     // sobre una cuenta que ya existía — sin `orderId` no hay nada contra
     // qué comparar, y ese caso lo cubre quien llama (la caja abre el
     // tiquete primero y manda siempre su id).
-    if (order && parsed.data.roundToken) {
+    if (order && roundToken) {
       const already = await tx.round.findFirst({
-        where: { orderId: order.id, clientToken: parsed.data.roundToken },
+        where: { orderId: order.id, clientToken: roundToken },
+        include: {
+          items: { select: { menuItemId: true, qty: true, modifierSelections: true, notes: true } },
+        },
       });
-      if (already) return { order, round: already, roundItems: [], fired: [], replayed: true };
+      if (already) {
+        if (!sameRoundBody(already.items, parsed.data.items)) return "token_conflict" as const;
+        return { order, round: already, roundItems: [], fired: [], replayed: true };
+      }
     }
     // Cuenta ya facturada (factura antes de cobrar): no se le suman platos.
     // 409 `order_invoiced` (secureApi) — lo nuevo va en otra cuenta.
@@ -205,7 +255,7 @@ async function POSTHandler(
         seq: (existingRounds._max.seq ?? 0) + 1,
         status: isManual ? "served" : isPrepaid ? "open" : "placed",
         readyAt: isManual ? now : undefined,
-        clientToken: parsed.data.roundToken ?? null,
+        clientToken: roundToken ?? null,
         ...roundPlacedByData(placedBy),
       },
     });
@@ -319,12 +369,16 @@ async function POSTHandler(
     return { order: recalculated, round, roundItems, fired, replayed: false };
   });
 
+  if (result === "token_conflict") {
+    return NextResponse.json({ error: "round_token_conflict" }, { status: 409 });
+  }
   if (!result) return NextResponse.json({ error: "order_closed" }, { status: 409 });
 
   // Reenvío del mismo intento: la ronda ya estaba, no cambió nada. Se
   // responde igual que la primera vez y se salta todo el efecto de
   // borde — imprimir la comanda dos veces es peor que no imprimirla.
   if (result.replayed) {
+    publishOrderEvent(tenant.id, { type: "order.updated", orderId: result.order.id });
     return NextResponse.json({
       orderId: result.order.id,
       shortCode: result.order.shortCode,

@@ -151,6 +151,25 @@ async function abrirCajon(page: Page) {
 }
 
 /**
+ * Espera a que la pantalla esté QUIETA. Durante un `router.refresh()`
+ * conviven el árbol viejo y el nuevo, y un toque puede caer en el que
+ * está a punto de desaparecer.
+ */
+async function quieto(page: Page) {
+  await expect.poll(() => page.locator("[data-pos-dock]").count(), { timeout: 15_000 }).toBe(1);
+}
+
+/** Lo contrario: vuelve a plegar el cajón para dejar ver la rejilla. */
+async function cerrarCajon(page: Page) {
+  const nombre = nameField(page).first();
+  if (!(await nombre.isVisible())) return;
+  const plegar = page.locator("[data-pos-dock] button").locator("visible=true").first();
+  if ((await plegar.getAttribute("aria-expanded")) !== "true") return;
+  await plegar.click();
+  await expect(nombre).toBeHidden();
+}
+
+/**
  * «Guardar y seguir» y esperar a que el pedido haya VIAJADO. El rótulo
  * del tiquete sale del estado local, así que aparece al teclear el
  * nombre: esperar por él no probaría nada.
@@ -282,6 +301,151 @@ test("retomar un tiquete guardado NO vuelve a mandar lo mismo", async ({ page })
   expect(despues.rounds).toHaveLength(1);
   expect(despues.items).toHaveLength(1);
   expect(despues.subtotalCents).toBe(order.subtotalCents);
+});
+
+/**
+ * LA RESPUESTA PERDIDA. El servidor guarda la ronda y el cajero no se
+ * entera; marca otro plato y reintenta. Antes viajaban 2 unidades con el
+ * token de la 1 ya guardada, el servidor devolvía la ronda vieja y la
+ * pantalla daba las dos por guardadas: la cuenta quedaba en la mitad.
+ */
+test("se pierde la respuesta, el cajero marca otro y reintenta: la cuenta cuadra", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  // El primer envío LLEGA al servidor, pero su respuesta no vuelve.
+  let perdido = false;
+  await page.route(/\/api\/tenant\/[^/]+\/orders$/, async (route) => {
+    if (!perdido && route.request().method() === "POST") {
+      perdido = true;
+      await route.fetch();
+      await route.abort("connectionreset");
+      return;
+    }
+    await route.continue();
+  });
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await btn(page, /Guardar y seguir/).click();
+  // El aviso de que algo falló (la petición se cortó: «Sin conexión»).
+  await expect(page.getByText(/Sin conexión|No pudimos/).first()).toBeVisible();
+
+  // El cajero marca OTRO tinto y vuelve a guardar.
+  await cerrarCajon(page);
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await btn(page, /Guardar y seguir/).click();
+  await expect.poll(
+    async () =>
+      (await db.orderItem.aggregate({
+        where: { order: { restaurantId: restaurant.id }, cancelledAt: null },
+        _sum: { qty: true },
+      }))._sum.qty ?? 0,
+    { timeout: 15_000 },
+  ).toBe(2);
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { rounds: true },
+  });
+  // Dos unidades, en dos rondas: la reintentada (replay) y la nueva.
+  expect(order.subtotalCents).toBe(560_000);
+  expect(order.rounds).toHaveLength(2);
+  expect(new Set(order.rounds.map((r) => r.clientToken)).size).toBe(2);
+});
+
+/**
+ * LA FICHA DUPLICADA. Con la confirmación del primer tinto todavía en el
+ * aire, el cajero marca otro; el refresco buscaba el tiquete por su clave
+ * local, no lo encontraba y pintaba una SEGUNDA ficha de la misma cuenta.
+ */
+test("una respuesta lenta no parte el tiquete en dos fichas", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  let lento = true;
+  await page.route(/\/api\/tenant\/[^/]+\/orders$/, async (route) => {
+    if (lento && route.request().method() === "POST") {
+      lento = false;
+      await new Promise((r) => setTimeout(r, 1200));
+    }
+    await route.continue();
+  });
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await nameField(page).fill("Red");
+  await btn(page, /Guardar y seguir/).click();
+  // Mientras la confirmación viaja, marca otro.
+  await page.waitForTimeout(300);
+  await cerrarCajon(page);
+  await btn(page, /Tinto campesino/).click();
+  await page.waitForTimeout(2500);
+
+  // UNA sola orden en la base y UNA sola ficha con ese nombre.
+  const orders = await db.order.findMany({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+  });
+  expect(orders).toHaveLength(1);
+  await expect(page.getByRole("button", { name: /Red/ }).locator("visible=true")).toHaveCount(1);
+});
+
+/**
+ * DOS PESTAÑAS DE LA MISMA CAJA. B renombra; A, que no estaba
+ * escribiendo, recibe el refresco y al guardar le devolvía a la base el
+ * nombre viejo.
+ */
+test("la caja que no estaba escribiendo no revive el nombre viejo", async ({ page, context }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await nameField(page).fill("Laura");
+  await guardar(page);
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+  });
+
+  // La otra pestaña renombra el tiquete.
+  const otra = await context.newPage();
+  await otra.goto("/operator/caja");
+  await otra.getByRole("button", { name: /Laura/ }).locator("visible=true").first().click();
+  await abrirCajon(otra);
+  await nameField(otra).fill("Camila");
+  await otra.locator("[data-pos-dock] button").locator("visible=true").first().click();
+  await btn(otra, /Tinto campesino/).click();
+  await abrirCajon(otra);
+  await guardar(otra);
+  expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).customerName).toBe("Camila");
+
+  // La primera NO recarga: sigue con su estado en memoria. Guarda OTRO
+  // tiquete, que es lo que dispara el refresco de la pantalla, y ahí
+  // recibe el nombre nuevo del servidor sin haber tocado el campo.
+  await quieto(page);
+  await cerrarCajon(page);
+  await btn(page, /Nuevo tiquete/).click();
+  await btn(page, /Tinto campesino/).click();
+  await expect(btn(page, /^Cobrar \$/)).toBeEnabled();
+  await guardar(page);
+
+  // Y ahora vuelve al tiquete de antes y le agrega algo, sin tocar el
+  // nombre. Antes, al guardar, le devolvía «Laura» a la base.
+  await quieto(page);
+  await cerrarCajon(page);
+  await page.getByRole("button", { name: /Camila|Laura/ }).locator("visible=true").first().click();
+  await cerrarCajon(page);
+  await btn(page, /Tinto campesino/).click();
+  await expect(btn(page, /^Cobrar \$/)).toBeEnabled();
+  await abrirCajon(page);
+  await btn(page, /Guardar y seguir/).click();
+  await page.waitForTimeout(2000);
+
+  expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).customerName).toBe("Camila");
+  await otra.close();
 });
 
 test("borrar el nombre lo borra también en la cuenta", async ({ page }) => {

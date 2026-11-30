@@ -26,6 +26,22 @@ export type SavedTicket = {
   lines: TicketLine[];
 };
 
+/**
+ * UN ENVÍO EN VUELO: una copia INMUTABLE de las líneas que viajaron y el
+ * token con el que viajaron.
+ *
+ * Es el corazón del reintento. Antes se reenviaba «lo que hubiera en el
+ * carrito», así que si el cajero agregaba un plato entre el envío perdido
+ * y el reintento, mandaba 2 unidades con el token de las 1 que ya estaban
+ * guardadas: el servidor devolvía la ronda vieja y la pantalla daba por
+ * guardado un plato que la base nunca recibió. La copia no cambia nunca;
+ * lo que se marque después sale en otro envío, con otro token.
+ */
+export type PendingSend = {
+  token: string;
+  lines: PosCartLine[];
+};
+
 /** Un tiquete en la pantalla: el que se arma y los que ya están guardados. */
 export type Ticket = {
   /** Clave local y estable, también para los guardados. */
@@ -37,20 +53,18 @@ export type Ticket = {
   shortCode: string | null;
   customerName: string;
   /**
-   * El nombre tal como quedó en la BASE. Se compara con el de arriba
-   * para saber si hay que mandar el PATCH — incluido el caso de borrarlo,
-   * que antes no se mandaba y dejaba el nombre viejo en la cuenta.
+   * ¿El cajero TOCÓ el nombre en esta pantalla? Sólo entonces lo suyo
+   * manda sobre el del servidor. Sin esta marca, una caja que recibía el
+   * refresco con el nombre que la otra acababa de poner se quedaba con
+   * el viejo y se lo devolvía a la base al guardar.
    */
+  nameDirty: boolean;
+  /** El nombre tal como quedó en la BASE. */
   savedName: string | null;
   /** Lo que todavía no se mandó al servidor. */
   cart: PosCartLine[];
-  /**
-   * Token de IDEMPOTENCIA del envío en curso. Nace con el primer intento
-   * y sobrevive a un fallo de red, así que el reintento manda el mismo:
-   * el servidor devuelve la ronda que ya creó en vez de duplicarla. Se
-   * borra en cuanto el envío se confirma.
-   */
-  roundToken: string | null;
+  /** El envío que viajó y no se confirmó. Se reintenta TAL CUAL. */
+  pending: PendingSend | null;
   /** Lo ya guardado (sólo lectura acá: se corrige desde el cobro). */
   saved: TicketLine[];
   savedSubtotalCents: number;
@@ -65,17 +79,13 @@ export function newTicket(): Ticket {
     tableId: null,
     shortCode: null,
     customerName: "",
+    nameDirty: false,
     savedName: null,
     cart: [],
-    roundToken: null,
+    pending: null,
     saved: [],
     savedSubtotalCents: 0,
   };
-}
-
-/** La clave que tendrá el próximo tiquete local (para activarlo). */
-export function lastTicketKey(): string {
-  return `local-${seq}`;
 }
 
 export function ticketFromSaved(t: SavedTicket): Ticket {
@@ -85,9 +95,10 @@ export function ticketFromSaved(t: SavedTicket): Ticket {
     tableId: t.tableId,
     shortCode: t.shortCode,
     customerName: t.customerName ?? "",
+    nameDirty: false,
     savedName: t.customerName ?? null,
     cart: [],
-    roundToken: null,
+    pending: null,
     saved: t.lines,
     savedSubtotalCents: Math.max(0, t.subtotalCents + t.taxCents - t.discountCents),
   };
@@ -103,13 +114,38 @@ export function newRoundToken(): string {
   return `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
 }
 
+/** Cuántas unidades tiene el tiquete a la vista: guardado + en vuelo + por mandar. */
+export function ticketUnitCount(t: Ticket): number {
+  const units = (lines: readonly { qty: number }[]) => lines.reduce((s, l) => s + l.qty, 0);
+  return units(t.saved) + units(t.pending?.lines ?? []) + units(t.cart);
+}
+
+/** El total a la vista, con lo que está en vuelo incluido. */
+export function ticketTotalCents(t: Ticket): number {
+  return (
+    t.savedSubtotalCents +
+    cartSubtotalCents(t.pending?.lines ?? []) +
+    cartSubtotalCents(t.cart)
+  );
+}
+
+export function ticketIsEmpty(t: Ticket): boolean {
+  return t.saved.length === 0 && t.cart.length === 0 && !t.pending;
+}
+
 /**
- * Quita del carrito lo que ACABA DE VIAJAR, sin tocar lo que el cajero
+ * El próximo envío del tiquete: el que quedó en vuelo si lo hay —tal
+ * cual, con su token— o uno nuevo con lo que haya en el carrito.
+ */
+export function nextSend(t: Ticket): PendingSend | null {
+  if (t.pending) return t.pending;
+  if (t.cart.length === 0) return null;
+  return { token: newRoundToken(), lines: t.cart.map((l) => ({ ...l })) };
+}
+
+/**
+ * Quita del carrito lo que ACABA DE SALIR, sin tocar lo que el cajero
  * marcó mientras la petición estaba en el aire.
- *
- * Vaciar el carrito entero perdería esos toques; dejarlo como estaba
- * —lo que hacía antes— vuelve a mandar la misma comida al retomar el
- * tiquete, y el cliente paga dos veces.
  */
 export function subtractSent(
   cart: readonly PosCartLine[],
@@ -124,6 +160,12 @@ export function subtractSent(
     if (left > 0) out.push({ ...line, qty: left });
   }
   return out;
+}
+
+/** El tiquete con el envío ya en vuelo: esas líneas salen del carrito. */
+export function ticketWithPending(t: Ticket, send: PendingSend): Ticket {
+  if (t.pending) return t;
+  return { ...t, pending: send, cart: subtractSent(t.cart, send.lines) };
 }
 
 /**
@@ -143,10 +185,13 @@ export function cartLinesAsSaved(cart: readonly PosCartLine[]): TicketLine[] {
   }));
 }
 
-/** El tiquete después de que su ronda viajó y el servidor la confirmó. */
+/**
+ * El tiquete después de que el servidor CONFIRMÓ el envío en vuelo.
+ * Sólo se dan por guardadas las líneas de esa copia.
+ */
 export function ticketAfterSend(
   ticket: Ticket,
-  sent: readonly PosCartLine[],
+  send: PendingSend,
   opened: { orderId: string; tableId: string; shortCode?: string | null },
   name: string | null,
 ): Ticket {
@@ -156,10 +201,9 @@ export function ticketAfterSend(
     tableId: opened.tableId,
     shortCode: opened.shortCode ?? ticket.shortCode,
     savedName: name,
-    cart: subtractSent(ticket.cart, sent),
-    roundToken: null,
-    saved: [...ticket.saved, ...cartLinesAsSaved(sent)],
-    savedSubtotalCents: ticket.savedSubtotalCents + cartSubtotalCents(sent),
+    pending: ticket.pending?.token === send.token ? null : ticket.pending,
+    saved: [...ticket.saved, ...cartLinesAsSaved(send.lines)],
+    savedSubtotalCents: ticket.savedSubtotalCents + cartSubtotalCents(send.lines),
   };
 }
 
@@ -167,36 +211,46 @@ export function ticketAfterSend(
  * Reconcilia lo que hay en pantalla con lo que manda el servidor en cada
  * refresco.
  *
- * El servidor manda la verdad de lo GUARDADO: líneas, importes y código
- * de cada tiquete abierto. Lo que sólo vive acá —el carrito sin enviar y
- * el nombre que el cajero está escribiendo— se conserva. Un tiquete que
- * el servidor ya no lista (cobrado o descartado desde otra caja) sale de
- * la tira salvo que tenga carrito propio sin enviar.
+ * Se empareja por `orderId`, no por la clave local: un tiquete que
+ * acababa de nacer en la base seguía con su clave `local-N`, así que el
+ * refresco no lo encontraba y pintaba una SEGUNDA ficha de la misma
+ * cuenta —una con el total viejo y otra con el nuevo—.
+ *
+ * El servidor manda la verdad de lo GUARDADO. Lo que sólo vive acá —el
+ * carrito, el envío en vuelo y el nombre que el cajero está escribiendo—
+ * se conserva. El nombre sólo se conserva si LO EDITÓ: si no lo tocó,
+ * adopta el del servidor, porque si no una caja le devolvía a la base el
+ * nombre viejo que la otra acababa de cambiar.
  */
 export function mergeServerTickets(
   current: readonly Ticket[],
   server: readonly SavedTicket[],
 ): Ticket[] {
-  const byKey = new Map(current.map((t) => [t.key, t]));
+  const byOrderId = new Map<string, Ticket>();
+  for (const t of current) if (t.orderId) byOrderId.set(t.orderId, t);
+  const used = new Set<string>();
+
   const out: Ticket[] = server.map((s) => {
-    const mine = byKey.get(s.id);
+    const mine = byOrderId.get(s.id);
     const fresh = ticketFromSaved(s);
     if (!mine) return fresh;
+    used.add(mine.key);
     return {
       ...fresh,
-      // Lo local manda sobre lo que todavía no viajó.
-      customerName: mine.customerName,
+      // La ficha no cambia de identidad: la pestaña activa sigue siéndolo.
+      key: mine.key,
+      customerName: mine.nameDirty ? mine.customerName : fresh.customerName,
+      nameDirty: mine.nameDirty,
       cart: mine.cart,
-      roundToken: mine.roundToken,
+      pending: mine.pending,
     };
   });
-  // Los puramente locales van después, en su orden.
-  const seen = new Set(server.map((s) => s.id));
+
   for (const t of current) {
-    if (seen.has(t.key)) continue;
+    if (used.has(t.key)) continue;
     // Un guardado que el servidor ya no lista: se fue (cobrado o
-    // descartado). Sólo se conserva si tiene algo sin enviar.
-    if (t.orderId && t.cart.length === 0) continue;
+    // descartado). Sólo se conserva si tiene algo sin confirmar.
+    if (t.orderId && t.cart.length === 0 && !t.pending) continue;
     out.push(t);
   }
   return out.length > 0 ? out : [newTicket()];

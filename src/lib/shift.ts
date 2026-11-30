@@ -13,6 +13,7 @@
 import type { Payment, PaymentMethod } from "@prisma/client";
 import { db } from "@/lib/db";
 import { NOT_MANUAL_INVOICE } from "@/lib/manualInvoice";
+import { blockingOrdersWhere } from "@/lib/pos/posServe";
 import { formatInvoiceNumber, type InvoiceSnapshot } from "@/lib/invoice";
 import { shiftCashToNumbers, type CashShift } from "@/lib/shiftCash";
 import { isCashMethod, reportingPaymentMethod } from "@/lib/payments/methods";
@@ -197,7 +198,12 @@ function rollUp(
  */
 export async function listOpenOrders(restaurantId: string, since: Date) {
   const rows = await db.order.findMany({
-    where: {
+    // Un tiquete de CAJA VACÍO tampoco frena el cierre: es el residuo de
+    // una apertura cuya respuesta se perdió, no una cuenta viva. Con
+    // comida pedida frena igual que siempre. Se compone con AND porque
+    // las dos condiciones hablan de `table` y con spread se pisarían.
+    // Ver src/lib/pos/posServe.ts.
+    where: blockingOrdersWhere({
       restaurantId,
       status: { notIn: ["paid", "cancelled"] },
       // Una factura manual no es una cuenta del salón: no frena el cierre
@@ -208,7 +214,7 @@ export async function listOpenOrders(restaurantId: string, since: Date) {
       // se fue) no puede quedar olvidada en una mesa. Se cobra o se anula
       // con nota crédito; MESAPAY no la anula sola.
       OR: [{ createdAt: { gte: since } }, { simpleInvoice: { isNot: null } }],
-    },
+    }),
     select: {
       id: true,
       shortCode: true,

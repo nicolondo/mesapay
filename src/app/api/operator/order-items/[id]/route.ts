@@ -14,7 +14,11 @@ import { notifyAcceptedRoundTicketSafe } from "@/lib/print/enqueue";
 import { itemKitchenStatusData } from "@/lib/kds/roundStatus";
 import { recomputeRoundStatusInTx } from "@/lib/kds/transition";
 import { compBlockedResponse, isCompBlocked } from "@/lib/compGuard";
-import { isUnpaidPosItem } from "@/lib/pos/posServe";
+import {
+  POS_ROUND_UNPAID,
+  POS_ROUND_UNPAID_ERROR,
+  posRoundUnpaidInTx,
+} from "@/lib/pos/posPrepaid";
 
 const schema = z
   .object({
@@ -228,19 +232,20 @@ async function PATCHHandler(
       });
     }
 
-    // ENTREGAR UN PLATO DE CAJA SIN COBRAR, NO. Su ronda es prepaga y
-    // sigue `open` hasta que entra la plata, pero el plato de mostrador
-    // nace `ready`, así que sin esto el Salón lo dejaba entregar. La
-    // lectura (la cola del Salón) ya lo esconde; esto cierra la ACCIÓN,
-    // que es la que de verdad regala el café. Ver src/lib/pos/posServe.ts.
-    if (parsed.data.served === true && currentItem.roundId) {
-      const round = await tx.round.findUnique({
-        where: { id: currentItem.roundId },
-        select: { status: true },
-      });
-      if (isUnpaidPosItem({ round, order: currentItem.order })) {
-        throw new Error("POS_ROUND_UNPAID");
-      }
+    // UN PLATO DE CAJA SIN COBRAR NO AVANZA. Ni en entrega (su ronda es
+    // prepaga y sigue `open`, pero el plato de mostrador nace `ready`,
+    // así que el Salón lo dejaba entregar) ni en preparación: el cambio
+    // de estado de cocina recalcula la ronda y puede sacarla de `open`
+    // sin que haya entrado un peso. Mismo guard que las otras dos rutas
+    // de transición. Ver src/lib/pos/posPrepaid.ts.
+    if (
+      (parsed.data.served === true || parsed.data.kitchenStatus !== undefined) &&
+      (await posRoundUnpaidInTx(tx, {
+        tableKind: currentItem.order.table.kind,
+        roundId: currentItem.roundId,
+      }))
+    ) {
+      throw new Error(POS_ROUND_UNPAID_ERROR);
     }
 
     if (parsed.data.served !== undefined) {
@@ -278,9 +283,9 @@ async function PATCHHandler(
     // elimina esa race.
     });
   } catch (err) {
-    if (err instanceof Error && err.message === "POS_ROUND_UNPAID") {
-      // Código, no texto: la pantalla traduce. Ver src/lib/pos/posServe.ts.
-      return NextResponse.json({ error: "pos_round_unpaid" }, { status: 409 });
+    if (err instanceof Error && err.message === POS_ROUND_UNPAID_ERROR) {
+      // Código, no texto: la pantalla traduce. Ver src/lib/pos/posPrepaid.ts.
+      return NextResponse.json({ error: POS_ROUND_UNPAID }, { status: 409 });
     }
     if (err instanceof Error && err.message === "CANCEL_AFTER_SERVED") {
       return NextResponse.json(

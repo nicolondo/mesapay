@@ -13,7 +13,6 @@ import { useTranslations, useFormatter } from "next-intl";
 import { openWhatsApp } from "@/lib/crm/openWhatsApp";
 import { applyDrop, applyDropCounts } from "@/lib/crm/kanbanDnd";
 import { navigateToLead } from "@/lib/crm/leadNavigation";
-import { contentReady } from "@/components/scrollerHistory";
 import { leadListChanged } from "@/lib/crm/leadListDiff";
 import { CrmNewLeadSheet } from "./CrmNewLeadSheet";
 import { InstallCrmApp } from "../InstallCrmApp";
@@ -87,14 +86,17 @@ type PipelineFilters = {
   origin?: LeadOrigin;
 };
 
-/** Filtros con los que sale una petición: los que pide quien llama más el
- *  origen que lleve la URL en ese momento (de ahí lo lee `originQueryParams`). */
-function requestFilters(opts: { stage?: Stage | "all"; q?: string; assignedTo?: string }): PipelineFilters {
+/** Filtros con los que sale una petición: los que pide quien llama. El origen
+ *  puede venir explícito (un filtro recién elegido, cuyas filas todavía no
+ *  llegaron y que por eso aún no está en la URL) o, si no, de la URL. */
+function requestFilters(opts: { stage?: Stage | "all"; q?: string; assignedTo?: string; origin?: LeadOrigin | null }): PipelineFilters {
   return {
     stage: opts.stage ?? "all",
     q: opts.q ?? "",
     assignedTo: opts.assignedTo ?? "",
-    origin: parseLeadOrigin(new URL(window.location.href).searchParams.get("origin")),
+    origin: opts.origin === undefined
+      ? parseLeadOrigin(new URL(window.location.href).searchParams.get("origin"))
+      : opts.origin ?? undefined,
   };
 }
 
@@ -538,6 +540,17 @@ export function CrmPipelineClient({
   const [cursor, setCursor] = useState<string | undefined>(restored ? restored.cursor : awaitingRows ? undefined : initialCursor);
   const [hasMore, setHasMore] = useState(restored ? !!restored.cursor && restored.hasMore : !awaitingRows && !!initialCursor);
   const [loading, setLoading] = useState(awaitingRows);
+  // Origen elegido cuyas filas todavía no llegaron. Mientras esto no es null,
+  // el selector muestra la elección con su indicador pero la URL y la caché
+  // siguen describiendo las filas que SÍ están en pantalla.
+  const [choosingOrigin, setChoosingOrigin] = useState<{ origin?: LeadOrigin } | null>(null);
+  // Todo lo que pide el listado cuelga de acá: al desmontarse (entrar a un
+  // lead, cambiar de pantalla) se cancela, y nada que llegue tarde toca la URL
+  // ni el estado de una pantalla que ya no está.
+  const aliveRef = useRef<AbortController | null>(null);
+  aliveRef.current ??= new AbortController();
+  const chosenOriginRef = useRef<LeadOrigin | undefined>(undefined);
+  chosenOriginRef.current = choosingOrigin ? choosingOrigin.origin : origin;
   const [showNewLead, setShowNewLead] = useState(false);
 
   // ── DnD state (desktop kanban only)
@@ -574,6 +587,12 @@ export function CrmPipelineClient({
   const rowFiltersRef = useRef<PipelineFilters>(restored?.rowFilters
     ?? { stage: "all", q: "", assignedTo: initialAssignedTo ?? "", origin });
 
+  useEffect(() => {
+    if (aliveRef.current?.signal.aborted) aliveRef.current = new AbortController();
+    const alive = aliveRef.current;
+    return () => alive?.abort();
+  }, []);
+
   function showDndToast(msg: string, ok: boolean) {
     setDndToast({ msg, ok });
     setTimeout(() => setDndToast(null), 3500);
@@ -590,6 +609,8 @@ export function CrmPipelineClient({
       q?: string;
       assignedTo?: string;
       cursor?: string;
+      /** Origen pedido. `undefined` = el de la URL; `null` = sin filtro. */
+      origin?: LeadOrigin | null;
       reset?: boolean;
       includeCounts?: boolean;
       /** When true, does not flip the loading spinner (silent background refresh). */
@@ -601,14 +622,14 @@ export function CrmPipelineClient({
       const applied = requestFilters(opts);
       if (!opts.silent) setLoading(true);
       try {
-        const params = originQueryParams();
+        const params = originQueryParams(opts.origin);
         if (opts.stage && opts.stage !== "all") params.set("stage", opts.stage);
         if (opts.q) params.set("q", opts.q);
         if (opts.assignedTo) params.set("assignedTo", opts.assignedTo);
         if (opts.cursor) params.set("cursor", opts.cursor);
         if (opts.includeCounts) params.set("counts", "1");
 
-        const res = await fetch(`/api/crm/leads?${params.toString()}`);
+        const res = await fetch(`/api/crm/leads?${params.toString()}`, { signal: aliveRef.current?.signal });
         const json = await res.json();
         // Filtros cambiaron mientras esta respuesta volaba — descartar.
         if (gen !== filterGenRef.current) return undefined;
@@ -630,6 +651,10 @@ export function CrmPipelineClient({
         });
 
         return nextCursor;
+      } catch (error) {
+        // Cancelada al desmontar: no hay nada que aplicar ni que avisar.
+        if (error instanceof DOMException && error.name === "AbortError") return undefined;
+        throw error;
       } finally {
         if (!opts.silent) setLoading(false);
       }
@@ -650,6 +675,8 @@ export function CrmPipelineClient({
       stage: Stage | "all";
       q: string;
       assignedTo: string;
+      /** Origen pedido, igual que en fetchLeads. */
+      origin?: LeadOrigin | null;
       startCursor: string | undefined;
       /** Page-1 leads already fetched — when provided, accumulates silently
        *  and does a single setState with all pages concatenated. */
@@ -680,7 +707,7 @@ export function CrmPipelineClient({
 
           while (localCursor && accumulated.length < KANBAN_CAP) {
             if (signal?.aborted) return;
-            const params = originQueryParams();
+            const params = originQueryParams(opts.origin);
             if (opts.stage && opts.stage !== "all") params.set("stage", opts.stage);
             if (opts.q) params.set("q", opts.q);
             if (opts.assignedTo) params.set("assignedTo", opts.assignedTo);
@@ -716,7 +743,7 @@ export function CrmPipelineClient({
 
           while (localCursor && localTotal < KANBAN_CAP) {
             if (signal?.aborted) return;
-            const params = originQueryParams();
+            const params = originQueryParams(opts.origin);
             if (opts.stage && opts.stage !== "all") params.set("stage", opts.stage);
             if (opts.q) params.set("q", opts.q);
             if (opts.assignedTo) params.set("assignedTo", opts.assignedTo);
@@ -855,9 +882,7 @@ export function CrmPipelineClient({
       const pending = setTimeout(() => {
         void fetchLeads({ stage: activeStage, q, assignedTo, reset: true, includeCounts: true })
           .then(nextCursor => startFilteredKanbanLoad(activeStage, q, assignedTo, nextCursor))
-          // Ya hay filas: el mecanismo de scroll puede volver a intentar la
-          // posición de esta entrada, que con la lista vacía era inalcanzable.
-          .finally(contentReady);
+          .finally(() => undefined);
       }, 0);
       return () => clearTimeout(pending);
     }
@@ -917,18 +942,37 @@ export function CrmPipelineClient({
     q: string,
     assignedTo: string,
     startCursor: string | undefined,
+    origin?: LeadOrigin | null,
   ) {
     kanbanAbortRef.current?.abort();
     const ctrl = new AbortController();
     kanbanAbortRef.current = ctrl;
     kanbanLoadingRef.current = false; // allow the new load to proceed
-    loadAllKanbanPages({ stage, q, assignedTo, startCursor, force: true, signal: ctrl.signal });
+    loadAllKanbanPages({ stage, q, assignedTo, origin, startCursor, force: true, signal: ctrl.signal });
   }
 
-  function reloadFilteredLeads(stage: Stage | "all") {
+  function reloadFilteredLeads(stage: Stage | "all", origin?: LeadOrigin | null) {
     filterGenRef.current++;
-    fetchLeads({ stage, q, assignedTo, reset: true, includeCounts: true })
-      .then((nextCursor) => startFilteredKanbanLoad(stage, q, assignedTo, nextCursor));
+    return fetchLeads({ stage, q, assignedTo, origin, reset: true, includeCounts: true })
+      .then((nextCursor) => startFilteredKanbanLoad(stage, q, assignedTo, nextCursor, origin));
+  }
+
+  /** Elegir un origen NO cambia la URL ni la caché todavía: primero se piden
+   *  sus filas y sólo cuando están en pantalla se confirma. Así, si el
+   *  comercial entra a un lead mientras carga, al volver encuentra el listado
+   *  tal como lo dejó —filtro anterior, sus filas y su posición— en vez de una
+   *  lista vacía, y la restauración de #645 funciona sola. */
+  function handleOriginChange(chosen?: LeadOrigin) {
+    setChoosingOrigin({ origin: chosen });
+    void reloadFilteredLeads(activeStage, chosen ?? null)
+      .then(() => {
+        if (aliveRef.current?.signal.aborted) return;   // ya no estamos en el listado
+        if (chosenOriginRef.current !== chosen) return; // eligió otra cosa mientras tanto
+        setOriginParam(chosen);
+        rowFiltersRef.current = { ...rowFiltersRef.current, origin: chosen };
+        setChoosingOrigin(null);
+      })
+      .catch(() => setChoosingOrigin(null));
   }
 
   function handleStageClick(stage: Stage | "all") {
@@ -1119,10 +1163,10 @@ export function CrmPipelineClient({
           )}
         </div>
 
-        <OriginFilter value={origin} onChange={value => {
-          setOriginParam(value);
-          reloadFilteredLeads(activeStage);
-        }} />
+        <OriginFilter
+          value={choosingOrigin ? choosingOrigin.origin : origin}
+          loading={!!choosingOrigin}
+          onChange={handleOriginChange} />
 
         {/* Gerente: view selector */}
         {(role === "gerente_comercial" || role === "platform_admin") &&

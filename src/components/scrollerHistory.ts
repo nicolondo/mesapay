@@ -1,57 +1,11 @@
 // Only the token travels with the browser history entry. Positions belong to
 // this mount, even when two entries have the same URL.
-export type ScrollEntry = {
-  href: string;
-  top: number;
-  from: string | null;
-  /** href del enlace por el que se salió de esta entrada: al volver se le
-   *  devuelve el foco, que si no se queda en el <body> y el teclado y el
-   *  lector de pantalla pierden el sitio. */
-  link?: string;
-};
+export type ScrollEntry = { href: string; top: number; from: string | null };
 
-// ── «Ya tengo mi contenido» ──────────────────────────────────────────────
-// Una pantalla puede arrancar SIN sus filas a propósito (las que recibió no
-// sirven para el filtro de la URL y hay que pedirlas). Mientras está vacía la
-// posición guardada es inalcanzable, y el plazo normal de reintentos —que no
-// se toca -- se agota antes de que lleguen. Cuando las tiene, lo dice, y el
-// mecanismo vuelve a aplicar la posición de esa entrada del historial: es un
-// intento NUEVO, no un plazo más largo.
-const waitingForContent = new Set<() => void>();
-
-/** Lo llama la pantalla en cuanto su contenido ya está pedido y pintado. */
-export function contentReady() {
-  for (const resume of [...waitingForContent]) resume();
-}
-
-/** Lo usa el mecanismo de scroll mientras le interese ese aviso. */
-export function onContentReady(resume: () => void): () => void {
-  waitingForContent.add(resume);
-  return () => { waitingForContent.delete(resume); };
-}
-
-/** Elige, entre las copias de un mismo enlace, la que de verdad se ve.
- *  El CRM pinta la lista móvil y el kanban a la vez (una oculta por CSS) y
- *  Órdenes hace lo mismo, así que el primero del DOM suele ser el invisible.
- *  Con varias visibles gana la más cercana al borde del panel, que tras
- *  restaurar el scroll es la tarjeta de la que se venía. */
-export function pickVisibleLink(panel: HTMLElement, href: string): HTMLElement | null {
-  const seen = panel.querySelectorAll<HTMLElement>(`a[href="${CSS.escape(href)}"]`);
-  const visible = Array.from(seen).filter(link => link.getClientRects().length > 0);
-  if (visible.length < 2) return visible[0] ?? null;
-  const anchor = panel.getBoundingClientRect().top;
-  const distance = (link: HTMLElement) => Math.abs(link.getBoundingClientRect().top - anchor);
-  return visible.reduce((best, link) => (distance(link) < distance(best) ? link : best));
-}
-
-/** `onApplied` corre tras cada intento, también el primero: así quien llama
- *  puede repetir lo que dependa de que el contenido ya esté (devolver el foco
- *  a la tarjeta, por ejemplo) sin montar su propio bucle de reintentos. */
-export function restoreScrollTop(panel: HTMLElement, top: number, onApplied?: () => void) {
+export function restoreScrollTop(panel: HTMLElement, top: number) {
   const apply = () => {
     const reachable = Math.min(top, Math.max(0, panel.scrollHeight - panel.clientHeight));
     if (panel.scrollTop !== reachable) panel.scrollTop = reachable;
-    onApplied?.();
     return panel.scrollTop;
   };
   let applied = apply();

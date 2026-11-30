@@ -404,17 +404,6 @@ input[type="time"] {
  * standalone 100vh SÍ cubre toda la pantalla (incl. la zona del home
  * indicator), así que el nav queda pegado al borde y su padding
  * safe-area-bottom rellena la zona del indicador. */
-/* El foco que ScrollerNavigationReset devuelve a la tarjeta al volver atrás
-   no debe dibujar el anillo si la vuelta fue con el dedo o el ratón: WebKit
-   pinta un recuadro de 2 px que nadie pidió. Con teclado el atributo no se
-   pone, así que el anillo se ve como siempre; y se quita al soltar el foco o
-   al tocar una tecla. `:focus-visible` existe en todo el piso de soporte
-   (Firefox 85+, Chrome 86+, Safari 15.4). */
-[data-mp-focus-silent]:focus,
-[data-mp-focus-silent]:focus-visible {
-  outline: none;
-}
-
 .crm-app-shell {
   height: 100dvh;
   /* La zona segura de arriba se reserva ACÁ, alrededor del shell, no dentro

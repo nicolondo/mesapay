@@ -239,190 +239,85 @@ test("la ficha nunca muestra datos viejos al volver a entrar", async ({ page }) 
   expect(browserErrors).toEqual([]);
 });
 
-test("el filtro de origen sobrevive a entrar a un lead y volver, con su posición", async ({ page }, info) => {
+/** Hace que el GET del listado con ese origen quede retenido hasta soltarlo. */
+async function retenerElFiltro(page: Page, origin: string) {
+  await page.evaluate(filtro => {
+    const original = window.fetch.bind(window);
+    const slot = window as unknown as { __soltar?: () => void };
+    window.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/api/crm/leads?") && url.includes(`origin=${filtro}`)) {
+        await new Promise<void>(resolve => { slot.__soltar = resolve; });
+      }
+      return original(input, init);
+    };
+  }, origin);
+  return () => page.evaluate(() => (window as unknown as { __soltar?: () => void }).__soltar?.());
+}
+
+test("elegir un origen y entrar a un lead antes de que cargue deja el listado como estaba", async ({ page }, info) => {
   const { leads, browserErrors } = await fixture(page);
   const filter = page.getByRole("combobox", { name: "Origen", exact: true });
-  const importedCard = page.locator(`a[href="/comercial/crm/${leads[4].id}"]`).filter({ visible: true });
-
-  await expect(importedCard).toHaveCount(1);
-  await filter.selectOption("manual");
-  await expect(page).toHaveURL(/origin=manual/);
-  await expect(importedCard).toHaveCount(0); // ya sólo se ven los "manual"
-  const listUrl = page.url();
+  const importado = page.locator(`a[href="/comercial/crm/${leads[4].id}"]`).filter({ visible: true });
+  await expect(importado).toHaveCount(1);
 
   const card = leadLink(page, leads[25].id);
   await card.evaluate(element => element.scrollIntoView({ block: "center" }));
   const top = await offset(page);
   expect(top).toBeGreaterThan(300);
-  await page.screenshot({ path: info.outputPath("origen-1-listado-filtrado.png") });
 
+  // Se elige «Manual» pero su respuesta no llega: el filtro NO se confirma.
+  const soltar = await retenerElFiltro(page, "manual");
+  await filter.selectOption("manual");
+  await expect(page).not.toHaveURL(/origin=/);
   await card.click();
-  await expect(page).toHaveURL(`${new URL("/comercial/crm/", listUrl).href}${leads[25].id}`);
-  await expect(returnToList(page)).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
 
   await recordFrames(page);
   await returnToList(page).click();
-  await expect(page).toHaveURL(listUrl);
   await expect(page.locator("#crm-pipeline")).toBeVisible();
-  await page.screenshot({ path: info.outputPath("origen-2-vuelta.png") });
+  await soltar();
+  await page.waitForTimeout(1200);
 
-  // Mismo filtro (en la URL y en el selector), misma lista y misma posición
-  // desde el primer fotograma.
-  await expect(filter).toHaveValue("manual");
-  await expect(importedCard).toHaveCount(0);
+  // Al volver está lo que había al hacer clic: sin filtro, con sus filas y en
+  // su posición desde el primer fotograma.
+  await expect(page).not.toHaveURL(/origin=/);
+  await expect(filter).toHaveValue("");
+  await expect(importado).toHaveCount(1);
   const painted = await paintedFrames(page);
   expect(painted.length).toBeGreaterThan(0);
   expect({ painted }).toEqual({ painted: painted.map(() => top) });
-  await expect.poll(() => offset(page)).toBe(top);
+  await page.screenshot({ path: info.outputPath("origen-sin-confirmar.png") });
   expect(browserErrors).toEqual([]);
 });
 
-test("cambiar el origen y entrar a un lead antes de que cargue no deja filas de otro origen", async ({ page }) => {
+test("elegir un origen, esperar sus filas y entrar a un lead conserva filtro y posición", async ({ page }) => {
   const { leads, browserErrors } = await fixture(page);
-  const importados = leads.filter((_lead, index) => esImportado(index)).map(lead => lead.id);
   const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+  const importado = page.locator(`a[href="/comercial/crm/${leads[4].id}"]`).filter({ visible: true });
 
-  // El fetch del filtro tarda: da tiempo a tocar un lead mientras vuela, que
-  // es cuando la caché guardaba las filas VIEJAS bajo el origen NUEVO.
-  await page.evaluate(() => {
-    const original = window.fetch.bind(window);
-    window.fetch = async (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (url.includes("/api/crm/leads?") && url.includes("origin=manual")) {
-        await new Promise(resolve => setTimeout(resolve, 3000));
-      }
-      return original(input, init);
-    };
-  });
-
+  // Ahora sí se deja llegar la respuesta: el filtro queda confirmado.
   await filter.selectOption("manual");
-  await leadLink(page, leads[2].id).click();
-  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[2].id}$`));
-
-  // Se cuenta, en cada fotograma del listado, cuántos leads importados hay.
-  await page.evaluate(ids => {
-    const samples: { listo: boolean; importados: number }[] = [];
-    (window as unknown as { __crmRows: typeof samples }).__crmRows = samples;
-    const tick = () => {
-      const panel = document.getElementById("crm-content");
-      if (panel && samples.length < 600) {
-        samples.push({
-          listo: !!panel.querySelector('input[type="search"]'),
-          importados: ids.filter(id => panel.querySelector(`a[href="/comercial/crm/${id}"]`)).length,
-        });
-      }
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  }, importados);
-
-  await returnToList(page).click();
   await expect(page).toHaveURL(/origin=manual/);
-  await expect(page.locator("#crm-pipeline")).toBeVisible();
-  await expect(filter).toHaveValue("manual");
-  await page.waitForTimeout(1500);
+  await expect(importado).toHaveCount(0);
 
-  // Con «Manual» puesto, en NINGÚN fotograma puede haber un lead importado.
-  const frames = (await page.evaluate(() =>
-    (window as unknown as { __crmRows: { listo: boolean; importados: number }[] }).__crmRows))
-    .filter(sample => sample.listo);
-  expect(frames.length).toBeGreaterThan(0);
-  expect(frames.map(sample => sample.importados)).toEqual(frames.map(() => 0));
-  expect(browserErrors).toEqual([]);
-});
-
-test("con el filtro de origen cargando 2 s, la vuelta recupera igual la posición", async ({ page }) => {
-  const { leads, browserErrors } = await fixture(page);
-  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
-
-  // El GET del filtro tarda 2 s.
-  await page.evaluate(() => {
-    const original = window.fetch.bind(window);
-    window.fetch = async (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (url.includes("/api/crm/leads?") && url.includes("origin=manual")) {
-        await new Promise(resolve => setTimeout(resolve, 2000));
-      }
-      return original(input, init);
-    };
-  });
-
-  // Tarjeta profunda, se marca «Manual» y se entra ANTES de que llegue el GET:
-  // así la caché queda inservible y, al volver, el listado arranca VACÍO con la
-  // posición guardada fuera de alcance hasta que lleguen las filas. Sin la
-  // señal de «todavía cargando», la restauración se rendía y la vuelta caía a 0.
   const card = leadLink(page, leads[25].id);
   await card.evaluate(element => element.scrollIntoView({ block: "center" }));
   const top = await offset(page);
   expect(top).toBeGreaterThan(300);
-  await filter.selectOption("manual");
   await card.click();
   await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
-  await expect(returnToList(page)).toBeVisible();
 
   await recordFrames(page);
   await returnToList(page).click();
   await expect(page.locator("#crm-pipeline")).toBeVisible();
-  // Hay que darle los 2 s del GET más margen.
-  await expect.poll(() => offset(page), { timeout: 15_000 }).toBe(top);
 
-  // Y sin posiciones intermedias por el camino: o 0 con la lista vacía, o ya
-  // la posición buena.
+  await expect(page).toHaveURL(/origin=manual/);
+  await expect(filter).toHaveValue("manual");
+  await expect(importado).toHaveCount(0);
   const painted = await paintedFrames(page);
   expect(painted.length).toBeGreaterThan(0);
-  expect([...new Set(painted)].filter(value => value !== 0 && value !== top)).toEqual([]);
-  expect(browserErrors).toEqual([]);
-});
-
-test("el foco vuelve a la tarjeta visible, no a la copia oculta", async ({ page }) => {
-  const { leads, browserErrors } = await fixture(page);
-  const card = leadLink(page, leads[25].id);
-  await card.evaluate(element => element.scrollIntoView({ block: "center" }));
-  await card.click();
-  await expect(page).toHaveURL(new RegExp(`/comercial/crm/${leads[25].id}$`));
-  await returnToList(page).click();
-  await expect(page.locator("#crm-pipeline")).toBeVisible();
-
-  // El CRM pinta lista móvil y kanban a la vez, una oculta: el foco tiene que
-  // caer en la que se ve (en escritorio el primer <a> del DOM es el invisible).
-  await expect.poll(() => page.evaluate(() => {
-    const active = document.activeElement as HTMLElement | null;
-    return {
-      href: active?.getAttribute("href") ?? null,
-      visible: !!active && active.getClientRects().length > 0,
-    };
-  })).toEqual({ href: `/comercial/crm/${leads[25].id}`, visible: true });
-  expect(browserErrors).toEqual([]);
-});
-
-test("volver con el dedo devuelve el foco sin dibujar el anillo; con teclado sí", async ({ page }) => {
-  const { leads, browserErrors } = await fixture(page);
-  const href = `/comercial/crm/${leads[25].id}`;
-  const anilloDelFoco = () => page.evaluate(() => {
-    const active = document.activeElement as HTMLElement | null;
-    if (!active) return null;
-    const style = getComputedStyle(active);
-    return {
-      href: active.getAttribute("href"),
-      silenciado: active.hasAttribute("data-mp-focus-silent"),
-      outline: style.outlineStyle === "none" || style.outlineWidth === "0px" ? "sin anillo" : "con anillo",
-    };
-  });
-
-  // Con el dedo / el ratón: foco sí, anillo no.
-  const card = leadLink(page, leads[25].id);
-  await card.evaluate(element => element.scrollIntoView({ block: "center" }));
-  await card.click();
-  await expect(page).toHaveURL(new RegExp(`${leads[25].id}$`));
-  await returnToList(page).click();
-  await expect(page.locator("#crm-pipeline")).toBeVisible();
-  await expect.poll(anilloDelFoco).toEqual({ href, silenciado: true, outline: "sin anillo" });
-
-  // En cuanto se toca una tecla, el enlace deja de estar silenciado.
-  await page.keyboard.press("Tab");
-  await expect.poll(() => page.evaluate(selector =>
-    document.querySelector(selector)?.hasAttribute("data-mp-focus-silent") ?? null,
-    `a[href="${href}"]`)).toBe(false);
+  expect({ painted }).toEqual({ painted: painted.map(() => top) });
   expect(browserErrors).toEqual([]);
 });
 

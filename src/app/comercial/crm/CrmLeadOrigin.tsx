@@ -15,16 +15,25 @@ export function LeadOriginBadge({ lead }: { lead: LeadProvenance }) {
   );
 }
 
-export function OriginFilter({ value, onChange }: { value?: LeadOrigin; onChange: (value?: LeadOrigin) => void }) {
+export function OriginFilter({ value, loading, onChange }: {
+  value?: LeadOrigin;
+  /** La elección está pedida pero sus filas aún no llegaron. */
+  loading?: boolean;
+  onChange: (value?: LeadOrigin) => void;
+}) {
   const t = useTranslations("crm.origin");
   return (
     <label className="inline-flex max-w-full items-center gap-2 text-sm text-op-muted">
       {t("label")}
       <select className="min-h-[44px] rounded-xl border border-op-border bg-op-bg px-3 text-op-text"
+        aria-busy={loading || undefined}
         value={value ?? ""} onChange={event => onChange(parseLeadOrigin(event.target.value))}>
         <option value="">{t("all")}</option>
         {leadOrigins.map(origin => <option key={origin} value={origin}>{t(origin)}</option>)}
       </select>
+      {loading && (
+        <span aria-hidden className="h-4 w-4 animate-spin rounded-full border-2 border-op-border border-t-terracotta" />
+      )}
     </label>
   );
 }
@@ -53,7 +62,12 @@ export function setOriginParam(origin?: LeadOrigin) {
   window.history.replaceState(null, "", url);
 }
 
-export function originQueryParams() {
-  const origin = parseLeadOrigin(new URL(window.location.href).searchParams.get("origin"));
+/** Los parámetros del origen de una petición. Sin argumento toma el de la URL;
+ *  con `chosen` (incluido `null`, para «todos») manda ese, que es el caso de un
+ *  filtro recién elegido: la URL sólo se actualiza cuando llegan sus filas. */
+export function originQueryParams(chosen?: LeadOrigin | null) {
+  const origin = chosen === undefined
+    ? parseLeadOrigin(new URL(window.location.href).searchParams.get("origin"))
+    : chosen ?? undefined;
   return new URLSearchParams(origin ? { origin } : {});
 }

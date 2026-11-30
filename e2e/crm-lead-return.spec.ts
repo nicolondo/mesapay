@@ -242,8 +242,11 @@ test("la ficha nunca muestra datos viejos al volver a entrar", async ({ page }) 
 /** Control de las lecturas del listado desde dentro de la página: se puede
  *  retener la de un origen concreto, soltarla cuando convenga o hacerla
  *  fallar. Sirve para forzar respuestas fuera de orden. */
-async function controlarLecturas(page: Page) {
-  await page.evaluate(() => {
+async function controlarLecturas(page: Page, retenidosDeEntrada?: string[]) {
+  const semilla = retenidosDeEntrada ?? [];
+  // Con semilla se instala ANTES de navegar (sobrevive a la carga) para poder
+  // retener la lectura que el listado lanza al montarse.
+  const cuerpo = (iniciales: string[]) => {
     type Retenida = { resolve: () => void; fail: boolean };
     const slot = window as unknown as {
       __retener: (origin: string) => void;
@@ -251,7 +254,7 @@ async function controlarLecturas(page: Page) {
       __retenidas: Record<string, Retenida[]>;
       __pedidas: string[];
     };
-    const retener = new Set<string>();
+    const retener = new Set<string>(iniciales);
     slot.__retenidas = {};
     slot.__pedidas = [];
     slot.__retener = origin => retener.add(origin);
@@ -277,7 +280,9 @@ async function controlarLecturas(page: Page) {
       }
       return original(input, init);
     };
-  });
+  };
+  if (semilla.length) await page.addInitScript(cuerpo, semilla);
+  else await page.evaluate(cuerpo, semilla);
   return {
     retener: (origin: string) => page.evaluate(o => (window as never as { __retener: (o: string) => void }).__retener(o), origin),
     soltar: (origin: string, fail = false) => page.evaluate(([o, f]) =>
@@ -655,22 +660,26 @@ test("el fallo de la lectura anterior no borra la búsqueda recién tecleada", a
 });
 
 test("el indicador se apaga cuando termina la lectura que lo encendió", async ({ page }) => {
+  // Empieza en móvil pase lo que pase: «Cargar más» es de la lista móvil y el
+  // aviso «Cargando leads…» es del kanban, y el caso cruza de una a otro.
+  await page.setViewportSize({ width: 390, height: 664 });
+  // Se instala ANTES de navegar para poder retener la lectura silenciosa del
+  // montaje, que es la que «Cargar más» sustituye.
+  const lecturas = await controlarLecturas(page, ["todos"]);
   const { browserErrors } = await fixture(page);
-  const lecturas = await controlarLecturas(page);
-  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
-  const cargando = page.getByText("Cargando leads…");
 
-  await lecturas.retener("manual");
-  await filter.selectOption("manual");
+  // «Cargar más» (lista móvil) mientras vuela la lectura de fondo: la
+  // sustituye. Quien deja de ser la vigente no puede apagar el indicador de
+  // otra, y la que sí lo es tiene que apagarlo al terminar.
+  await page.getByRole("button", { name: /cargar más/i }).click();
   await page.waitForTimeout(300);
-  // Un refoco mientras hay una lectura de primer plano no la sustituye.
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await page.waitForTimeout(400);
-  await lecturas.soltar("manual");
+  // Se pasa a escritorio, donde vive el aviso del kanban.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await lecturas.soltar("todos");
 
-  await coherente(page, "manual", 48);
-  await expect(filter).not.toHaveAttribute("aria-busy", "true");
-  await expect(cargando).toHaveCount(0);
+  await expect.poll(() => page.getByText("Cargando leads…").count(), { timeout: 15_000 }).toBe(0);
+  await expect(page.getByRole("combobox", { name: "Origen", exact: true }))
+    .not.toHaveAttribute("aria-busy", "true");
   expect(browserErrors).toEqual([]);
 });
 
@@ -688,7 +697,9 @@ test("si falla la última lectura, el selector vuelve a lo aplicado", async ({ p
   await page.waitForTimeout(300);
   await lecturas.soltar("import", true);
 
-  // Nunca llegaron sus filas: se vuelve a lo que sí está en pantalla.
+  // Nunca llegaron sus filas: se vuelve a lo que sí está en pantalla, y se
+  // dice (antes revertía en silencio).
+  await expect(page.getByText("No se pudo cargar el listado")).toBeVisible();
   await coherente(page, "", 60);
   expect(browserErrors).toEqual([]);
 });

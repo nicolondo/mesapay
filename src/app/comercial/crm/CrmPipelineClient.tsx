@@ -8,10 +8,13 @@ import Link from "next/link";
 import { LeadOriginBadge, OriginFilter, originQueryParams, setOriginParam } from "./CrmLeadOrigin";
 import { parseLeadOrigin, type LeadOrigin, type LeadProvenance } from "@/lib/crm/leadOrigin";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useTranslations, useFormatter } from "next-intl";
 import { openWhatsApp } from "@/lib/crm/openWhatsApp";
 import { applyDrop, applyDropCounts } from "@/lib/crm/kanbanDnd";
+import { navigateToLead } from "@/lib/crm/leadNavigation";
+import { leadListChanged } from "@/lib/crm/leadListDiff";
+import { closedListRequests, createListRequests, createRefreshGate, estadoDelListado, ocultarFilas, origenAlMontar, sameListFilters, type ListRequest, type ListRequests } from "@/lib/crm/pipelineRequests";
 import { CrmNewLeadSheet } from "./CrmNewLeadSheet";
 import { InstallCrmApp } from "../InstallCrmApp";
 
@@ -35,6 +38,10 @@ export type LeadCard = LeadProvenance & {
 
 type StageCounts = Record<string, number>;
 
+/** La tupla COMPLETA por la que se filtra el listado. Toda lectura sale para
+ *  una de éstas y toda respuesta se aplica con la suya. */
+type Filters = { stage: Stage | "all"; q: string; assignedTo: string; origin?: LeadOrigin };
+
 type TeamMember = { id: string; name: string | null; email: string };
 
 const STAGES = [
@@ -49,6 +56,35 @@ const STAGES = [
 ] as const;
 
 type Stage = (typeof STAGES)[number];
+
+/** La ruta del listado. Una escritura de URL sólo vale si la ventana sigue
+ *  aquí: durante `popstate` el pipeline puede estar montado con la URL ya
+ *  cambiada. */
+const PIPELINE_PATH = "/comercial/crm";
+
+/**
+ * ¿La última navegación de historial —atrás, adelante, `history.go`— aterrizó
+ * en el pipeline y nadie la ha atendido todavía? De eso depende si la entrada
+ * que se monta es RECIÉN CREADA (un push: el enlace del shell, un «Volver al
+ * pipeline» que empuja) o YA VISITADA, que es lo que decide si la caché puede
+ * devolverle su origen a la URL.
+ *
+ * No se usa una marca en `history.state`: durante un `popstate`, el router
+ * reescribe la URL un instante a la de la pantalla anterior, y el estado que
+ * se lee en ese momento puede ser de otra entrada —medido en Chromium, y era
+ * justo lo que volvía a escribir Manual en la entrada de «Todos»—. El evento,
+ * en cambio, llega con la URL del destino ya puesta.
+ *
+ * Se escribe en el propio `popstate` (en captura, antes que el router) y la
+ * consume quien la atiende: el montaje del listado, o su manejador de
+ * `popstate` cuando el salto es entre dos entradas del pipeline y no remonta.
+ */
+let volvimosPorHistorial = false;
+if (typeof window !== "undefined") {
+  window.addEventListener("popstate", () => {
+    volvimosPorHistorial = new URL(window.location.href).pathname === PIPELINE_PATH;
+  }, true);
+}
 
 // ── Persistencia de filtros del pipeline (sessionStorage) ──────────────────
 // Al entrar a un lead y volver, la página se remonta y el estado en memoria
@@ -69,35 +105,38 @@ function readStoredFilters(): StoredFilters {
 // al navegar lead ↔ pipeline, así que al volver el primer pintado ya muestra
 // la lista final (sin el parpadeo SSR → kanban completo → filtros del
 // remount). La revalidación llega en silencio justo después.
-let pipelineCache: {
-  leads: LeadCard[];
-  counts: StageCounts;
-  cursor: string | undefined;
-  hasMore: boolean;
+//
+// La POSICIÓN de scroll no se guarda acá: la restaura ScrollerNavigationReset
+// (src/components/ScrollerNavigationReset.tsx) por entrada del historial, ANTES
+// del primer pintado. Tener dos restauradores sobre el mismo <main> era el
+// motivo de la "animación" al volver de un lead: la lista aparecía arriba y
+// después viajaba hasta su sitio. Lo único que este cache tiene que garantizar
+// es que la lista esté completa en ese primer pintado, para que la posición
+// guardada sea alcanzable.
+type PipelineFilters = {
   stage: Stage | "all";
   q: string;
   assignedTo: string;
   origin?: LeadOrigin;
-  scrollTop: number;
-} | null = null;
+};
 
-// Al entrar a un lead, el detalle hace main.scrollTop = 0 mientras el listener
-// de scroll del pipeline TODAVÍA está montado (la limpieza de efectos pasivos
-// corre después de los efectos de layout). Ese scroll-a-0 disparaba un evento
-// que el listener guardaba como nueva posición → al volver "restauraba" a 0.
-// Congelamos la captura desde que se toca un lead hasta que el pipeline vuelve
-// a montarse y lee la posición guardada.
-let pipelineScrollFrozen = false;
-
-// Captura la posición de scroll actual y congela la captura. Se llama justo
-// antes de navegar a un lead, así la posición guardada es la real (el listener
-// solo refresca en cambios de estado, no en cada scroll) y queda blindada
-// contra el scroll-a-0 del detalle.
-function freezePipelineScroll() {
-  const m = document.querySelector("main");
-  if (m && pipelineCache) pipelineCache.scrollTop = m.scrollTop;
-  pipelineScrollFrozen = true;
+/** ¿Son los mismos filtros? (`origin` sin valor y `undefined` son lo mismo.) */
+function sameFilters(a: PipelineFilters, b: PipelineFilters): boolean {
+  return a.stage === b.stage && a.q === b.q && a.assignedTo === b.assignedTo
+    && (a.origin ?? "") === (b.origin ?? "");
 }
+
+let pipelineCache: ({
+  leads: LeadCard[];
+  counts: StageCounts;
+  cursor: string | undefined;
+  hasMore: boolean;
+  /** Los filtros con los que se pidieron ESTAS filas. Mientras una carga está
+   *  en vuelo, los filtros de la pantalla ya cambiaron pero las filas son las
+   *  de antes: guardar sólo los de la pantalla hacía que al volver se vieran,
+   *  p. ej., leads importados con «Manual» ya seleccionado. */
+  rowFilters: PipelineFilters;
+} & PipelineFilters) | null = null;
 
 /** Une páginas de leads sin duplicar ids. Cargas concurrentes (mount +
  *  clear + búsqueda) pueden traer la misma página dos veces, y las keys
@@ -458,6 +497,7 @@ export function CrmPipelineClient({
   showConfigHint,
   configHintText,
   initialAssignedTo,
+  appliedOrigin,
 }: {
   initialLeads: LeadCard[];
   nextCursor: string | undefined;
@@ -471,24 +511,89 @@ export function CrmPipelineClient({
   configHintText: string;
   /** Pre-selected assignedTo value from query param (e.g. from /equipo link). */
   initialAssignedTo?: string;
+  /** Origen con el que el server filtró ESTAS filas (puede no ser el de la URL). */
+  appliedOrigin?: LeadOrigin;
 }) {
   const t = useTranslations("crm");
   const relTime = useRelTime();
 
-  const origin = parseLeadOrigin(useSearchParams().get("origin"));
+  const searchParams = useSearchParams();
+  const origin = parseLeadOrigin(searchParams.get("origin"));
+  /** La query tal como la ve el router. Sólo se usa como DISPARADOR de la
+   *  reconciliación de abajo; el valor que manda es el de la URL viva. */
+  const cadenaDeLaQuery = searchParams.toString();
 
-  // ── Filters state
-  const [activeStage, setActiveStage] = useState<Stage | "all">("all");
-  const [q, setQ] = useState("");
-  // "" = full visible scope (used for "Todo mi equipo")
-  // userId = only current user's leads (used for "Yo")
-  // specific member id = only that member's leads
-  const [assignedTo, setAssignedTo] = useState<string>(initialAssignedTo ?? "");
-  const [leads, setLeads] = useState<LeadCard[]>(initialLeads);
-  const [counts, setCounts] = useState<StageCounts>(initialStageCounts);
-  const [cursor, setCursor] = useState<string | undefined>(initialCursor);
-  const [hasMore, setHasMore] = useState(!!initialCursor);
-  const [loading, setLoading] = useState(false);
+  // Si volvemos de un lead, el cache del módulo ya tiene la lista final: se usa
+  // como estado INICIAL para que el primer pintado tenga ya su altura
+  // definitiva. Así ScrollerNavigationReset deja el scroll donde estaba de una
+  // sola vez; sembrándolo en un efecto, la lista se pintaba corta y el scroll
+  // quedaba recortado y después saltaba.
+  // El cache sólo vale si (a) su origen es el de la URL —con otro filtro la
+  // lista sería distinta, guarda de #665— y (b) sus filas se pidieron con los
+  // mismos filtros con los que se van a pintar. Sin (b), tocar un lead
+  // mientras vuela el fetch del filtro nuevo dejaba guardadas las filas VIEJAS
+  // bajo el filtro NUEVO, y al volver se veían leads de otro origen con
+  // «Manual» ya seleccionado hasta que terminara el refresco.
+  // Si la URL perdió el origen y el cache lo tiene, el efecto de abajo se lo
+  // devuelve a la URL.
+  // En el server NO se lee: es una variable de módulo compartida entre
+  // peticiones (y en una carga completa de la página siempre arranca vacía,
+  // así que no hay desajuste de hidratación).
+  // ¿Se llegó a esta entrada por el historial? Si sí, la entrada ya se había
+  // visitado: una URL sin query significa «Todos». Si se llegó por un push,
+  // la ausencia de query es falta de información y la caché recupera el filtro.
+  const entradaYaVisitada = volvimosPorHistorial;
+  // La caché sólo vale si sus filas se pidieron con los mismos filtros con los
+  // que se van a pintar: sin eso, tocar un lead mientras vuela el fetch del
+  // filtro nuevo dejaba guardadas las filas VIEJAS bajo el filtro NUEVO.
+  const cacheCoherente = typeof window === "undefined" || !pipelineCache
+    || !sameFilters(pipelineCache.rowFilters, pipelineCache) ? null : pipelineCache;
+  const alMontar = origenAlMontar({
+    origenUrl: origin,
+    entradaYaVisitada,
+    cache: cacheCoherente ? { origen: cacheCoherente.origin } : null,
+  });
+  const restored = alMontar.usarCache ? cacheCoherente : null;
+
+  // Las props tampoco son de fiar por sí solas: el selector de origen sólo
+  // reescribe la query, así que una entrada del historial puede llevar
+  // `?origin=manual` y un payload calculado SIN filtro — y al volver atrás el
+  // router lo reproduce tal cual. Si el server dice que filtró por otro
+  // origen, se arranca en blanco y cargando hasta que llegue el fetch: mejor
+  // un instante vacío que una lista de otro origen con el filtro puesto.
+  const serverRowsMatch = (appliedOrigin ?? "") === (alMontar.origen ?? "");
+  const awaitingRows = !restored && !serverRowsMatch;
+
+  // ── Filtros: uno PEDIDO y uno APLICADO ───────────────────────────────────
+  // «Pedido» es lo que el comercial eligió y muestran los controles.
+  // «Aplicado» es lo que describen las filas que hay en pantalla, la URL y la
+  // caché. Se separan porque un filtro tarda en traer sus filas: hasta que
+  // llegan, la URL y la caché siguen hablando de lo que SÍ se está viendo.
+  const [requested, setRequested] = useState<Filters>(restored
+    ? { stage: restored.stage, q: restored.q, assignedTo: restored.assignedTo, origin: restored.origin }
+    : { stage: "all", q: "", assignedTo: initialAssignedTo ?? "", origin: alMontar.origen });
+  // «Aplicado» sólo existe si hay una respuesta VÁLIDA detrás: las filas del
+  // cache (que salieron de una) o las del server. Al montar esperando filas es
+  // `null`, y entonces no hay nada asentado que pintar — dar por aplicado lo
+  // pedido sin respuesta hacía que un fallo de esa primera lectura se leyera
+  // como «no hay leads en este filtro».
+  const [applied, setApplied] = useState<Filters | null>(awaitingRows ? null : requested);
+  // Alias para el render: los controles enseñan lo pedido.
+  const { stage: activeStage, q, assignedTo } = requested;
+  /** Hay una elección cuyas filas todavía no llegaron. */
+  const settling = !applied || !sameListFilters(requested, applied);
+
+  const [leads, setLeads] = useState<LeadCard[]>(restored?.leads ?? (awaitingRows ? [] : initialLeads));
+  const [counts, setCounts] = useState<StageCounts>(restored?.counts ?? (awaitingRows ? {} : initialStageCounts));
+  const [cursor, setCursor] = useState<string | undefined>(restored ? restored.cursor : awaitingRows ? undefined : initialCursor);
+  const [hasMore, setHasMore] = useState(restored ? !!restored.cursor && restored.hasMore : !awaitingRows && !!initialCursor);
+  // El indicador NO es un booleano que cada camino enciende y apaga: se deriva
+  // de la lectura vigente. Así una lectura que sustituye a otra no deja el
+  // spinner colgado ni lo apaga antes de tiempo.
+  const [reading, setReading] = useState<{ seq: number; silent: boolean } | null>(
+    awaitingRows ? { seq: 0, silent: false } : null);
+  const loading = reading !== null && !reading.silent;
+  const kanbanLoadingAll = reading !== null;
   const [showNewLead, setShowNewLead] = useState(false);
 
   // ── DnD state (desktop kanban only)
@@ -500,375 +605,325 @@ export function CrmPipelineClient({
     | null;
   const [dndSheet, setDndSheet] = useState<DndSheet>(null);
   const [dndToast, setDndToast] = useState<{ msg: string; ok: boolean } | null>(null);
+  /** ¿Están ocultas las filas aplicadas? Es la regla general, no un registro
+   *  de qué tupla falló (con dos orígenes fallidos, el último borraba al
+   *  anterior y las filas del origen aplicado volvían a pantalla debajo del
+   *  filtro nuevo). Sus transiciones son puras: `ocultarFilas`. Lo que se
+   *  pinta se deriva de esto con `estadoDelListado`. */
+  const [ocultas, setOcultas] = useState(false);
 
   // ── Kanban full-load state (desktop only)
   const KANBAN_CAP = 500;
-  const [kanbanLoadingAll, setKanbanLoadingAll] = useState(false);
-  const [kanbanHitCap, setKanbanHitCap] = useState(false);
-  // Ref so loadAllKanbanPages can check whether it's already running
-  const kanbanLoadingRef = useRef(false);
-  // AbortController for the current kanban page-chain — replaced on every new filter-driven load
-  const kanbanAbortRef = useRef<AbortController | null>(null);
-  // Ref to track whether a silent background refresh is in-flight
-  const refreshInFlightRef = useRef(false);
-  // Generación de filtros: se incrementa en cada cambio explícito (búsqueda,
-  // chip de etapa, assignedTo). Los loaders asíncronos la capturan al arrancar
-  // y descartan su resultado si cambió — evita que una carga vieja (mount o
-  // refresh silencioso sin filtro) pise la lista ya filtrada al llegar tarde.
-  const filterGenRef = useRef(0);
-  // true cuando el pre-paint aplicó pipelineCache: los efectos de mount y de
-  // restauración se saltan (el cache ya trae datos + filtros correctos).
-  const cacheAppliedRef = useRef(false);
-  // Raíz del pipeline — desde aquí encontramos el contenedor de scroll real
-  // (<main> del layout) para guardar/restaurar la posición al volver de un lead.
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const scrollElRef = useRef<HTMLElement | null>(null);
-  const getScrollEl = useCallback((): HTMLElement | null => {
-    if (scrollElRef.current) return scrollElRef.current;
-    const el = rootRef.current?.closest("main") as HTMLElement | null;
-    scrollElRef.current = el;
-    return el;
+  /** El aviso «Mostrando los primeros N leads» NO es una marca que cada camino
+   *  enciende y apaga: se DERIVA de la lectura aplicada —hay filas de sobra y
+   *  quedó cursor—. Encendiéndola a mano, un «Cargar más» (que empieza
+   *  apagándola y termina sin volver a encenderla) dejaba al kanban sin avisar
+   *  de los leads que faltaban. */
+
+  // true cuando el estado inicial salió de pipelineCache: los efectos de mount
+  // y de restauración se saltan (el cache ya trae datos + filtros correctos).
+  const cacheAppliedRef = useRef(restored !== null);
+
+  // Últimos valores, para que los manejadores no trabajen con copias viejas.
+  const requestedRef = useRef(requested);
+  const appliedRef = useRef<Filters | null>(applied);
+  useEffect(() => { requestedRef.current = requested; }, [requested]);
+  useEffect(() => { appliedRef.current = applied; }, [applied]);
+  const ocultasRef = useRef(ocultas);
+  useEffect(() => { ocultasRef.current = ocultas; }, [ocultas]);
+  const readingRef = useRef(reading);
+  useEffect(() => { readingRef.current = reading; }, [reading]);
+  const leadsRef = useRef<LeadCard[]>(leads);
+  useEffect(() => { leadsRef.current = leads; }, [leads]);
+
+  /** La URL representa el origen PEDIDO y se escribe SÓLO de forma síncrona,
+   *  desde exactamente DOS puntos (ninguna respuesta la toca, nunca):
+   *   (1) el manejador del selector, dentro del gesto del comercial;
+   *   (2) el montaje, si la URL no trae `origin` y la caché restaurada sí.
+   *  No hay un tercer punto: el fallo de una lectura ya no deshace nada en la
+   *  URL (reescribía la entrada del historial a la que el comercial acababa de
+   *  volver). */
+  const escribirOrigenEnLaUrl = useCallback((valor?: LeadOrigin) => {
+    const enLaUrl = parseLeadOrigin(new URL(window.location.href).searchParams.get("origin"));
+    if ((enLaUrl ?? "") === (valor ?? "")) return;
+    setOriginParam(valor);
   }, []);
 
-  function showDndToast(msg: string, ok: boolean) {
+  function showToast(msg: string, ok: boolean) {
     setDndToast({ msg, ok });
     setTimeout(() => setDndToast(null), 3500);
   }
 
   // Debounce ref for search
   const searchRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // El debounce no puede sobrevivir a la pantalla: si no, el componente ya
+  // desmontado lanzaba una lectura que, al llegar, escribía el filtro en la
+  // URL de la FICHA.
+  useEffect(() => () => { if (searchRef.current) clearTimeout(searchRef.current); }, []);
   const [, startTransition] = useTransition();
 
-  // ── Fetch function — returns the nextCursor so callers can chain loadAllKanbanPages
-  const fetchLeads = useCallback(
-    async (opts: {
-      stage?: Stage | "all";
-      q?: string;
-      assignedTo?: string;
-      cursor?: string;
-      reset?: boolean;
-      includeCounts?: boolean;
-      /** When true, does not flip the loading spinner (silent background refresh). */
-      silent?: boolean;
-    }): Promise<string | undefined> => {
-      const gen = filterGenRef.current;
-      if (!opts.silent) setLoading(true);
-      try {
-        const params = originQueryParams();
-        if (opts.stage && opts.stage !== "all") params.set("stage", opts.stage);
-        if (opts.q) params.set("q", opts.q);
-        if (opts.assignedTo) params.set("assignedTo", opts.assignedTo);
-        if (opts.cursor) params.set("cursor", opts.cursor);
-        if (opts.includeCounts) params.set("counts", "1");
-
-        const res = await fetch(`/api/crm/leads?${params.toString()}`);
-        const json = await res.json();
-        // Filtros cambiaron mientras esta respuesta volaba — descartar.
-        if (gen !== filterGenRef.current) return undefined;
-        const newLeads: LeadCard[] = json.leads ?? [];
-        const nextCursor: string | undefined = json.nextCursor;
-
-        startTransition(() => {
-          if (opts.reset) {
-            setLeads(newLeads);
-          } else {
-            setLeads((prev) => mergeLeads(prev, newLeads));
-          }
-          setCursor(nextCursor);
-          setHasMore(!!nextCursor);
-          if (opts.includeCounts && json.stageCounts) {
-            setCounts(json.stageCounts);
-          }
-        });
-
-        return nextCursor;
-      } finally {
-        if (!opts.silent) setLoading(false);
-      }
-    },
-    [],
-  );
-
-  // ── Kanban: load ALL remaining pages after initial fetch (desktop only)
-  // Silently fetches sequential pages (no spinner on existing content) until
-  // nextCursor is null or KANBAN_CAP leads have been loaded.
-  // `startCursor` is the cursor returned by the preceding reset fetch.
-  // `seedLeads` is the page-1 array already fetched (passed on refresh so we
-  //  can accumulate everything locally and do ONE setState at the end instead
-  //  of per-page repaints). On first mount, seedLeads is undefined and we fall
-  //  back to progressive appending (acceptable; cards not yet visible).
-  const loadAllKanbanPages = useCallback(
-    async (opts: {
-      stage: Stage | "all";
-      q: string;
-      assignedTo: string;
-      startCursor: string | undefined;
-      /** Page-1 leads already fetched — when provided, accumulates silently
-       *  and does a single setState with all pages concatenated. */
-      seedLeads?: LeadCard[];
-      /** When true, aborts any in-flight load and starts fresh (used by
-       *  explicit filter changes: search, stage chip, assignedTo). */
-      force?: boolean;
-      /** AbortSignal from the caller — if aborted mid-loop, exits quietly. */
-      signal?: AbortSignal;
-    }) => {
-      if (!opts.startCursor) return; // nothing to load
-      // Guard: skip duplicate background loads; force overrides for filter changes
-      if (kanbanLoadingRef.current && !opts.force) return;
-      if (opts.signal?.aborted) return;
-      const gen = filterGenRef.current;
-      kanbanLoadingRef.current = true;
-      setKanbanLoadingAll(true);
-      setKanbanHitCap(false);
-      try {
-        let localCursor: string | undefined = opts.startCursor;
-        const signal = opts.signal;
-
-        if (opts.seedLeads !== undefined) {
-          // ── Silent refresh path: accumulate all pages locally, single swap ──
-          const accumulated: LeadCard[] = [...opts.seedLeads];
-          let lastCursor: string | undefined = opts.startCursor;
-
-          while (localCursor && accumulated.length < KANBAN_CAP) {
-            if (signal?.aborted) return;
-            const params = originQueryParams();
-            if (opts.stage && opts.stage !== "all") params.set("stage", opts.stage);
-            if (opts.q) params.set("q", opts.q);
-            if (opts.assignedTo) params.set("assignedTo", opts.assignedTo);
-            params.set("cursor", localCursor);
-
-            const res = await fetch(`/api/crm/leads?${params.toString()}`, { signal });
-            const json = await res.json();
-            const newLeads: LeadCard[] = json.leads ?? [];
-            const nextCur: string | undefined = json.nextCursor;
-
-            accumulated.push(...newLeads);
-            localCursor = nextCur;
-            lastCursor = nextCur;
-          }
-
-          if (signal?.aborted) return;
-          if (gen !== filterGenRef.current) return; // filtros cambiaron — descartar
-          // Single state swap — no intermediate repaints
-          startTransition(() => {
-            setLeads(mergeLeads([], accumulated));
-            setCursor(lastCursor);
-            setHasMore(!!lastCursor);
-          });
-
-          if (accumulated.length >= KANBAN_CAP && localCursor) {
-            setKanbanHitCap(true);
-          }
-        } else {
-          // ── First-mount path: progressive append (cards scroll in naturally) ──
-          let localTotal = 0;
-          setLeads((current) => { localTotal = current.length; return current; });
-
-          while (localCursor && localTotal < KANBAN_CAP) {
-            if (signal?.aborted) return;
-            const params = originQueryParams();
-            if (opts.stage && opts.stage !== "all") params.set("stage", opts.stage);
-            if (opts.q) params.set("q", opts.q);
-            if (opts.assignedTo) params.set("assignedTo", opts.assignedTo);
-            params.set("cursor", localCursor);
-
-            const res = await fetch(`/api/crm/leads?${params.toString()}`, { signal });
-            const json = await res.json();
-            const newLeads: LeadCard[] = json.leads ?? [];
-            const nextCur: string | undefined = json.nextCursor;
-
-            if (signal?.aborted) return;
-            if (gen !== filterGenRef.current) return; // filtros cambiaron — descartar
-            startTransition(() => {
-              setLeads((prev) => mergeLeads(prev, newLeads));
-              setCursor(nextCur);
-              setHasMore(!!nextCur);
-            });
-
-            localCursor = nextCur;
-            localTotal += newLeads.length;
-          }
-
-          if (localTotal >= KANBAN_CAP && localCursor) {
-            setKanbanHitCap(true);
-          }
-        }
-      } catch (err) {
-        // Fetch aborted — silently ignore
-        if (err instanceof Error && err.name === "AbortError") return;
-        throw err;
-      } finally {
-        kanbanLoadingRef.current = false;
-        setKanbanLoadingAll(false);
-      }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
-
-  // ── Silent background refresh (covers back-nav stale router-cache props)
-  // Throttled to at most once every 60 s; skipped while a dnd sheet is open,
-  // a drag is in progress, or a refresh fetch is already in-flight.
-  const lastRefreshRef = useRef<number>(0);
-
-  // Ref to current leads so the identity guard can compare without a dep
-  const leadsRef = useRef<LeadCard[]>(leads);
-  useEffect(() => { leadsRef.current = leads; }, [leads]);
-
-  const refreshAll = useCallback(() => {
-    // Skip if a dnd sheet is open, a drag is active, or already fetching
-    if (dndSheet !== null || dragRef.current !== null) return;
-    if (refreshInFlightRef.current) return;
-    const now = Date.now();
-    if (now - lastRefreshRef.current < 60_000) return;
-    lastRefreshRef.current = now;
-    refreshInFlightRef.current = true;
-    const refreshGen = filterGenRef.current;
-
-    // Re-fetch page 1 with current filters + counts silently (no spinner over
-    // existing content — data swaps in when the full load completes).
-    fetch(`/api/crm/leads?${(() => {
-      const p = originQueryParams();
-      if (activeStage && activeStage !== "all") p.set("stage", activeStage);
-      if (q) p.set("q", q);
-      if (assignedTo) p.set("assignedTo", assignedTo);
-      p.set("counts", "1");
-      return p.toString();
-    })()}`)
-      .then(async (res) => {
-        const json = await res.json();
-        // Filtros cambiaron mientras el refresh volaba — descartar todo.
-        if (refreshGen !== filterGenRef.current) return;
-        const page1Leads: LeadCard[] = json.leads ?? [];
-        const nextCursor: string | undefined = json.nextCursor;
-
-        if (json.stageCounts) {
-          startTransition(() => setCounts(json.stageCounts));
-        }
-
-        if (!nextCursor) {
-          // Only one page — identity guard before swapping
-          type Projection = { id: string; stage: string; lastActivityAt: string | null };
-          const project = (arr: LeadCard[]): Projection[] =>
-            arr.map((l) => ({ id: l.id, stage: l.stage, lastActivityAt: l.lastActivityAt ? String(l.lastActivityAt) : null }));
-          if (JSON.stringify(project(page1Leads)) !== JSON.stringify(project(leadsRef.current))) {
-            startTransition(() => {
-              setLeads(page1Leads);
-              setCursor(undefined);
-              setHasMore(false);
-            });
-          }
-        } else {
-          // Multi-page: accumulate silently via loadAllKanbanPages
-          await loadAllKanbanPages({
-            stage: activeStage,
-            q,
-            assignedTo,
-            startCursor: nextCursor,
-            seedLeads: page1Leads,
-          });
-        }
-      })
-      .catch(() => {/* silent — stale data stays */})
-      .finally(() => { refreshInFlightRef.current = false; });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeStage, q, assignedTo, dndSheet, loadAllKanbanPages]);
-
-  // On mount: refreshAll fires (throttle gate is open at t=0) — it fetches
-  // page 1 + full kanban silently. The fallback loadAllKanbanPages call below
-  // covers the edge case where refreshAll is somehow skipped (gate closed),
-  // using the SSR cursor so the initial kanban still loads.
-  // Pre-paint: si hay cache (volvemos de un lead), pinta YA el estado final —
-  // useLayoutEffect corre ANTES de que el navegador pinte, así el usuario
-  // nunca ve la transición SSR → kanban → filtros (el parpadeo del remount).
-  // La revalidación silenciosa sale en un timeout inmediatamente después.
-  useLayoutEffect(() => {
-    // El pipeline vuelve a estar montado: la captura de scroll se descongela
-    // (se había congelado al tocar un lead para que el scroll-a-0 del detalle
-    // no pisara la posición guardada).
-    pipelineScrollFrozen = false;
-    const c = pipelineCache;
-    if (!c || (origin && c.origin !== origin)) return;
-    if (!origin && c.origin) setOriginParam(c.origin);
-    cacheAppliedRef.current = true;
-    // Invalida las cargas del mount (corren con filtros default del SSR).
-    filterGenRef.current++;
-    /* eslint-disable react-hooks/set-state-in-effect -- aplicar el cache
-       ANTES del primer pintado es exactamente el objetivo de este efecto. */
-    setLeads(c.leads);
-    setCounts(c.counts);
-    setCursor(c.cursor);
-    setHasMore(!!c.cursor && c.hasMore);
-    setActiveStage(c.stage);
-    setQ(c.q);
-    setAssignedTo(c.assignedTo);
-    /* eslint-enable react-hooks/set-state-in-effect */
-    // Restaura el scroll una vez que las cards están en el DOM: reintenta por
-    // rAF hasta que el contenedor sea lo bastante alto (la lista se pinta en
-    // el commit siguiente a este efecto).
-    const wantTop = c.scrollTop;
-    if (wantTop > 0) {
-      // Reaplica el scroll durante ~12 frames: si el contenido aún no es lo
-      // bastante alto se clampa, pero al crecer (cache + revalidación) los
-      // frames siguientes lo dejan en su sitio. Defiende contra reflows.
-      let frames = 0;
-      const restore = () => {
-        const el = getScrollEl();
-        if (el) el.scrollTop = wantTop;
-        if (frames++ < 12) requestAnimationFrame(restore);
-      };
-      requestAnimationFrame(restore);
-    }
-    const gen = filterGenRef.current;
-    setTimeout(() => {
-      if (gen !== filterGenRef.current) return; // el usuario ya tocó filtros
-      fetchLeads({ stage: c.stage, q: c.q, assignedTo: c.assignedTo, reset: true, includeCounts: true, silent: true })
-        .then((nextCursor) => startFilteredKanbanLoad(c.stage, c.q, c.assignedTo, nextCursor));
-    }, 0);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // ── Lecturas del listado ────────────────────────────────────────────────
+  // Una sola noción de «última petición»: cada lectura sale para una tupla
+  // COMPLETA de filtros y lleva su número. Sólo la última lanzada puede
+  // aplicarse; las demás se abortan y, si aun así llegan, se descartan. Al
+  // aplicarse se escriben JUNTAS las filas, la tupla aplicada, la URL y la
+  // caché, todas de esa misma respuesta: así nunca se confirma un origen con
+  // filas que salieron pidiendo otro.
+  const requestsRef = useRef<ListRequests<Filters> | null>(null);
+  const [muerto] = useState(() => closedListRequests<Filters>());
+  /** CONSULTA el control vigente; nunca abre ni reabre. Sin pantalla montada
+   *  devuelve uno cerrado, así que la lectura nace muerta: una respuesta
+   *  tardía de un POST no puede resucitar nada ni escribir en la pantalla que
+   *  haya ahora. Abrir es cosa del efecto de montaje, y de nadie más. */
+  const listRequests = useCallback(() => requestsRef.current ?? muerto, [muerto]);
+  useEffect(() => {
+    // ABRIR: sólo acá. En dev (Strict Mode) el remontaje abre uno nuevo.
+    const alive = createListRequests<Filters>();
+    requestsRef.current = alive;
+    return () => {
+      alive.abort();
+      if (requestsRef.current === alive) requestsRef.current = null;
+    };
   }, []);
 
-  // Escribe el cache en cada cambio — asignación barata a una variable de módulo.
-  useEffect(() => {
-    pipelineCache = {
-      leads, counts, cursor, hasMore, stage: activeStage, q, assignedTo, origin,
-      scrollTop: scrollElRef.current?.scrollTop ?? pipelineCache?.scrollTop ?? 0,
+  const readPage = useCallback(async (request: ListRequest<Filters>, cursor?: string, withCounts?: boolean) => {
+    const params = originQueryParams(request.filters.origin ?? null);
+    if (request.filters.stage !== "all") params.set("stage", request.filters.stage);
+    if (request.filters.q) params.set("q", request.filters.q);
+    if (request.filters.assignedTo) params.set("assignedTo", request.filters.assignedTo);
+    if (cursor) params.set("cursor", cursor);
+    if (withCounts) params.set("counts", "1");
+    const res = await fetch(`/api/crm/leads?${params.toString()}`, { signal: request.signal });
+    if (!res.ok) throw new Error(`crm/leads ${res.status}`);
+    const json = await res.json();
+    return {
+      leads: (json.leads ?? []) as LeadCard[],
+      nextCursor: json.nextCursor as string | undefined,
+      stageCounts: json.stageCounts as StageCounts | undefined,
     };
-  }, [leads, counts, cursor, hasMore, activeStage, q, assignedTo, origin]);
+  }, []);
 
-  // Mantiene pipelineCache.scrollTop al día — listener pasivo, throttled por rAF.
-  useEffect(() => {
-    const el = getScrollEl();
-    if (!el) return;
-    let raf = 0;
-    const onScroll = () => {
-      if (raf) return;
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        if (!pipelineScrollFrozen && pipelineCache) pipelineCache.scrollTop = el.scrollTop;
-      });
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      el.removeEventListener("scroll", onScroll);
-      if (raf) cancelAnimationFrame(raf);
-    };
-  }, [getScrollEl]);
+  /** ÚNICO punto que escribe filas, tupla aplicada, URL y sessionStorage —
+   *  la caché del módulo sale de la tupla aplicada, en su efecto. Exige una
+   *  lectura VIGENTE de un control abierto: ninguna otra ruta de código
+   *  escribe nada de esto.
+   *
+   *  Tiene DOS partes:
+   *   (1) pintar filas (`mode: "sin-filas"` la salta, cuando la respuesta trae
+   *       exactamente lo que ya hay: así no se re-renderiza ni se mueve el
+   *       scroll recién restaurado), y
+   *   (2) confirmar la tupla —conteos, tupla aplicada, etiqueta de la caché y
+   *       sessionStorage—, que se ejecuta SIEMPRE que una lectura vigente
+   *       termina bien (la caché sale de la tupla aplicada, en su efecto). Es
+   *       idempotente: confirmar lo ya confirmado no re-renderiza.
+   *
+   *  La URL NO se escribe acá. Una respuesta llega cuando quiere, y en WebKit
+   *  puede llegar con el pipeline todavía montado pero la URL ya cambiada
+   *  (durante `popstate`): escribir entonces le metía `?origin=…` a la FICHA y
+   *  le borraba la marca de procedencia del scroll. La URL se escribe sólo de
+   *  forma síncrona, en los DOS puntos de `escribirOrigenEnLaUrl`. */
+  const apply = useCallback((request: ListRequest<Filters>, page: {
+    leads: LeadCard[]; nextCursor?: string; stageCounts?: StageCounts;
+  }, mode: "reset" | "append" | "sin-filas") => {
+    if (!request.isCurrent()) return;
+    const filters = request.filters;
+    startTransition(() => {
+      // (1) Filas.
+      if (mode !== "sin-filas") {
+        setLeads(prev => (mode === "reset" ? page.leads : mergeLeads(prev, page.leads)));
+        setCursor(page.nextCursor);
+        setHasMore(!!page.nextCursor);
+      }
+      // (2) Tupla. Idempotente: confirmar lo que ya estaba confirmado no
+      //     re-renderiza (y así no mueve nada mientras se restaura el scroll).
+      if (page.stageCounts) setCounts(page.stageCounts);
+      setApplied(prev => (prev && sameListFilters(prev, filters) ? prev : filters));
+      // Hay filas nuevas: ya no hay nada que ocultar.
+      setOcultas(prev => ocultarFilas({ ocultas: prev, aplicado: null }, { tipo: "aplicada", filtros: filters }));
+    });
+    // Se guarda lo CONFIRMADO: un filtro que falló no debe volver a pedirse
+    // en la siguiente carga.
+    persistFilters({ stage: filters.stage, q: filters.q, assignedTo: filters.assignedTo });
+  }, []);
 
-  useEffect(() => {
-    if (cacheAppliedRef.current) return; // el pre-paint ya revalida por su cuenta
-    refreshAll();
-    if (initialCursor) {
-      // Runs only if refreshAll was skipped (kanbanLoadingRef guards double-run).
-      startTransition(() => { void loadAllKanbanPages({ stage: activeStage, q, assignedTo, startCursor: initialCursor }); });
+  /** Carga el listado para una tupla. `silent` es la revalidación de fondo:
+   *  junta todas las páginas y cambia el estado una sola vez (un reset por
+   *  página dejaría la lista corta un instante y el navegador recortaría el
+   *  scroll recién restaurado), y no repinta si nada cambió. */
+  const loadList = useCallback(async (next: Filters, opts?: { silent?: boolean; desdeCursor?: string }) => {
+    const silent = !!opts?.silent;
+    const request = listRequests().start(next);
+    // Nace muerta: no hay pantalla montada (una respuesta tardía de un POST,
+    // un callback olvidado). Ni se pide ni se escribe nada.
+    if (!request.isCurrent()) return;
+    setReading({ seq: request.seq, silent });
+    // Que las filas estén ocultas NO se toca acá: lanzar una lectura —un
+    // reintento, el refoco— no destapa nada, y que no se muestre «error»
+    // mientras vuela ya lo decide la derivación.
+    try {
+      // «Cargar más» es una lectura de primer plano más: misma tupla, una
+      // página añadida. Así un refresco de fondo no la sustituye y su fallo
+      // avisa igual que el resto.
+      if (opts?.desdeCursor) {
+        const page = await readPage(request, opts.desdeCursor);
+        apply(request, page, "append");
+        return;
+      }
+
+      const first = await readPage(request, undefined, true);
+      if (!request.isCurrent()) return;
+
+      if (silent) {
+        const all = [...first.leads];
+        let cursor = first.nextCursor;
+        while (cursor && all.length < KANBAN_CAP) {
+          const page = await readPage(request, cursor);
+          if (!request.isCurrent()) return;
+          all.push(...page.leads);
+          cursor = page.nextCursor;
+        }
+        if (!request.isCurrent()) return;
+        // Aunque las filas sean las mismas, la tupla se confirma: es el caso
+        // normal al volver al listado sin ediciones, y es ahí donde la URL
+        // recupera su `?origin=…`.
+        const yaAplicado = appliedRef.current;
+        const iguales = !leadListChanged(leadsRef.current, all)
+          && !!yaAplicado && sameListFilters(yaAplicado, next);
+        apply(request, { leads: all, nextCursor: cursor, stageCounts: first.stageCounts },
+          iguales ? "sin-filas" : "reset");
+        return;
+      }
+
+      apply(request, first, "reset");
+      let cursor = first.nextCursor;
+      let total = first.leads.length;
+      while (cursor && total < KANBAN_CAP) {
+        const page = await readPage(request, cursor);
+        if (!request.isCurrent()) return;
+        apply(request, page, "append");
+        total += page.leads.length;
+        cursor = page.nextCursor;
+      }
+    } catch (error) {
+      // Abortada (otra lectura la sustituyó, o se salió del listado): nada que
+      // aplicar.
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      // Una lectura ya descartada que falla tampoco toca nada.
+      if (!request.isCurrent()) return;
+      const applied = appliedRef.current;
+      const ahora = requestedRef.current;
+      // Transición pura: un fallo de un origen distinto del aplicado esconde
+      // sus filas, y siguen ocultas hasta que haya filas nuevas o el origen
+      // pedido vuelva a ser el aplicado.
+      setOcultas(prev => ocultarFilas({ ocultas: prev, aplicado: applied },
+        { tipo: "fallo", filtros: request.filters }));
+      if (!applied || (request.filters.origin ?? "") !== (applied.origin ?? "")) {
+        // Sin nada aplicado (montaje esperando filas), o con un origen que no
+        // es el de las filas que hay: no se revierte nada —el selector y la
+        // URL se quedan en lo pedido— y el listado queda en error, con su
+        // aviso y «Reintentar». Revertir el origen significaba reescribir la
+        // URL, y eso podía caer sobre la entrada del historial a la que el
+        // comercial acababa de volver. El aviso lo da el propio estado de
+        // error, así que acá no se saca además el toast: un solo anuncio.
+        return;
+      }
+      // Mismo origen (una búsqueda, una etapa, un comercial, un refresco): se
+      // vuelve a lo aplicado, pero SÓLO en los filtros con los que esa lectura
+      // salió: lo que el comercial haya tocado después —el texto que está
+      // escribiendo y aún no se ha lanzado— es suyo y se conserva; su lectura
+      // saldrá luego, ya con el filtro revertido. Nada de esto vive en la URL.
+      const back: Filters = {
+        stage: ahora.stage === request.filters.stage ? applied.stage : ahora.stage,
+        q: ahora.q === request.filters.q ? applied.q : ahora.q,
+        assignedTo: ahora.assignedTo === request.filters.assignedTo ? applied.assignedTo : ahora.assignedTo,
+        origin: ahora.origin,
+      };
+      requestedRef.current = back;
+      setRequested(back);
+      if (!silent) showToast(t("loadError"), false);
+    } finally {
+      // Sólo apaga el indicador quien lo encendió, y sólo si nadie lo
+      // sustituyó: si otra lectura está en curso, es la suya la que manda.
+      setReading(current => (current?.seq === request.seq ? null : current));
     }
+  }, [apply, listRequests, readPage, t]);
+
+  /** Lo PEDIDO cambió: si vuelve al origen de las filas que hay, se destapan.
+   *  (Las transiciones viven en `ocultarFilas`, que es pura.) */
+  const pedir = useCallback((pedido: Filters) => {
+    setOcultas(prev => ocultarFilas({ ocultas: prev, aplicado: appliedRef.current },
+      { tipo: "pedir", pedido }));
+  }, []);
+
+  /** Cambia lo PEDIDO y lanza su lectura. */
+  const requestFilters = useCallback((patch: Partial<Filters>) => {
+    // Un callback que llega tarde (la respuesta de un alta, p. ej.) no mueve
+    // los controles de una pantalla que ya no está.
+    if (listRequests().closed()) return;
+    const next = { ...requestedRef.current, ...patch };
+    requestedRef.current = next;
+    setRequested(next);
+    pedir(next);
+    void loadList(next);
+  }, [listRequests, loadList, pedir]);
+
+  // ── Revalidación de fondo (cubre props viejas del router al volver atrás)
+  // Como mucho una cada 60 s; se salta con una hoja de dnd abierta, con un
+  // arrastre en curso o mientras hay una elección sin confirmar.
+  const [refreshGate] = useState(() => createRefreshGate(60_000));
+
+  const refreshAll = useCallback(() => {
+    if (dndSheet !== null || dragRef.current !== null) return;
+    // Una elección pendiente, o una lectura de primer plano en vuelo, ya
+    // están trayendo filas: el refresco de fondo no las sustituye. Y al
+    // saltarse NO consume la ventana, para que el siguiente refoco sí lea.
+    if (readingRef.current !== null && !readingRef.current.silent) return;
+    // Si la lectura del origen pedido falló, el refoco la REINTENTA (es lo
+    // único que hay que traer; las filas de antes están escondidas).
+    const pedido = requestedRef.current;
+    const aplicado = appliedRef.current;
+    // Si lo pedido no está asentado —nunca llegó, o su lectura falló— el
+    // refoco REINTENTA esa tupla; si está asentado, la refresca.
+    const asentado = !!aplicado && sameListFilters(pedido, aplicado);
+    const reintentable = !asentado && (ocultasRef.current || !aplicado);
+    if (!asentado && !reintentable) return;
+    if (!refreshGate.take(Date.now())) return;
+    void loadList(asentado ? aplicado! : pedido, { silent: true });
+  }, [dndSheet, loadList, refreshGate]);
+
+  // Escribe el cache en cada cambio — asignación barata a una variable de módulo.
+  // Filas y tupla van siempre juntas: `rowFilters` es la tupla con la que se
+  // pidieron esas filas, que es exactamente la aplicada.
+  useEffect(() => {
+    // Sin tupla aplicada no hay nada que guardar: la caché sólo contiene
+    // combinaciones que una respuesta válida respaldó. Tampoco se borra la que
+    // haya —es de otra entrada y sus filas eran buenas para su etiqueta.
+    if (!applied) return;
+    pipelineCache = { leads, counts, cursor, hasMore, ...applied, rowFilters: applied };
+  }, [leads, counts, cursor, hasMore, applied]);
+
+  // Al montar: si el estado inicial no sirve (filas de otro origen) se piden
+  // las de la URL; si viene del cache o del server, se revalida en silencio.
+  useEffect(() => {
+    // (2) En una entrada RECIÉN CREADA sin query, la caché recupera el filtro
+    // que el comercial tenía y se le devuelve a la URL, de forma síncrona: es
+    // el caso de volver al pipeline por la navegación del shell. En una
+    // entrada ya visitada esto NO corre: ahí la ausencia de query significa
+    // «Todos» y escribir el origen de la caché se lo llevaba por delante.
+    if (alMontar.escribirEnLaUrl) escribirOrigenEnLaUrl(alMontar.origen);
+    // Señal consumida: la atendió este montaje.
+    volvimosPorHistorial = false;
+    // En un timeout para no cambiar estado dentro del propio efecto.
+    const pending = setTimeout(() => {
+      void loadList(requestedRef.current, { silent: !awaitingRows });
+    }, 0);
+    return () => clearTimeout(pending);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Restaura los filtros guardados (etapa / búsqueda / comercial) al montar —
-  // p. ej. al volver de un lead. Va DESPUÉS del efecto de refreshAll: el bump
-  // de filterGenRef invalida esa carga sin filtros y la nuestra es la que
-  // aplica. El query param (?assignedTo= desde Equipo) tiene prioridad.
+  // p. ej. al volver de un lead. Su lectura sustituye a la de arriba.
+  // El query param (?assignedTo= desde Equipo) tiene prioridad.
   useEffect(() => {
     if (cacheAppliedRef.current) return; // el cache ya trae filtros + datos
     const f = readStoredFilters();
@@ -879,19 +934,64 @@ export function CrmPipelineClient({
     const storedQ = f.q ?? "";
     const storedAssigned = initialAssignedTo ?? f.assignedTo ?? "";
     if (stage === "all" && storedQ === "" && storedAssigned === (initialAssignedTo ?? "")) return;
-
-    filterGenRef.current++;
-    // setState diferido: evita renders en cascada dentro del cuerpo del efecto.
-    const tid = setTimeout(() => {
-      setActiveStage(stage);
-      setQ(storedQ);
-      setAssignedTo(storedAssigned);
-      fetchLeads({ stage, q: storedQ, assignedTo: storedAssigned, reset: true, includeCounts: true })
-        .then((nextCursor) => startFilteredKanbanLoad(stage, storedQ, storedAssigned, nextCursor));
-    }, 0);
+    const tid = setTimeout(() => requestFilters({ stage, q: storedQ, assignedTo: storedAssigned }), 0);
     return () => clearTimeout(tid);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // MANDA LA URL cuando cambia por NAVEGACIÓN con el componente montado: dos
+  // entradas del mismo pathname no remontan nada, así que el estado en memoria
+  // se quedaba con el origen de la entrada anterior.
+  //
+  // Se adopta por SEÑAL DE NAVEGACIÓN, no mirando la URL: `popstate` (atrás,
+  // adelante, `history.go`) y un payload nuevo del server con otro origen (un
+  // enlace que lleve al pipeline con otra query). Así la escritura propia no
+  // puede adoptarse jamás, porque no es una navegación.
+  // Vigilar la URL no servía ni registrando lo escrito: tras dos elecciones
+  // rápidas, el router reescribe la URL a la del gesto ANTERIOR antes de
+  // asentarla en la del último (medido en WebKit), y ese valor es
+  // indistinguible de una navegación hacia él. El efecto adoptaba esa URL
+  // intermedia, pedía una tercera lectura y el selector se quedaba en el
+  // origen viejo con la URL en el nuevo.
+  //
+  // Se lee la URL viva: durante `popstate` el pipeline puede seguir montado
+  // con la URL ya cambiada, y entonces no es asunto suyo.
+  const adoptarElOrigenDeLaUrl = useCallback(() => {
+    const url = new URL(window.location.href);
+    if (url.pathname !== PIPELINE_PATH) return;
+    const enLaUrl = parseLeadOrigin(url.searchParams.get("origin"));
+    if ((enLaUrl ?? "") === (requestedRef.current.origin ?? "")) return;
+    requestFilters({ origin: enLaUrl });
+  }, [requestFilters]);
+
+  // `popstate` adopta en el acto: atrás, adelante y `history.go`. Y consume la
+  // señal: este salto ya lo atendió la pantalla montada, así que no puede
+  // confundir a un montaje posterior que venga de un push.
+  useEffect(() => {
+    const atender = () => {
+      volvimosPorHistorial = false;
+      adoptarElOrigenDeLaUrl();
+    };
+    window.addEventListener("popstate", atender);
+    return () => window.removeEventListener("popstate", atender);
+  }, [adoptarElOrigenDeLaUrl]);
+
+  // Y una RECONCILIACIÓN ASENTADA para las navegaciones que no disparan
+  // `popstate`: el enlace «Pipeline» del propio shell estando ya en el
+  // pipeline, que lleva a `/comercial/crm` sin query sin remontar nada ni
+  // cambiar el payload del server (el efecto anterior, que esperaba a que
+  // cambiara `appliedOrigin`, no se enteraba: la URL perdía el filtro y el
+  // listado seguía mostrando el anterior, hasta que una recarga lo delataba).
+  //
+  // El disparador es la query del router, pero la decisión se toma al
+  // ASENTARSE, leyendo la URL viva y comparándola con lo pedido en ESE
+  // momento: así las reescrituras transitorias del router durante los propios
+  // gestos (medidas en WebKit) se asientan en el valor del último gesto y no
+  // disparan ninguna lectura de más.
+  useEffect(() => {
+    const pendiente = setTimeout(adoptarElOrigenDeLaUrl, 150);
+    return () => clearTimeout(pendiente);
+  }, [cadenaDeLaQuery, adoptarElOrigenDeLaUrl]);
 
   // On window focus / visibilitychange (covers returning to tab/PWA)
   useEffect(() => {
@@ -907,44 +1007,34 @@ export function CrmPipelineClient({
     };
   }, [refreshAll]);
 
-  /** Abort any in-flight kanban page-chain and start a fresh one with new filters. */
-  function startFilteredKanbanLoad(
-    stage: Stage | "all",
-    q: string,
-    assignedTo: string,
-    startCursor: string | undefined,
-  ) {
-    kanbanAbortRef.current?.abort();
-    const ctrl = new AbortController();
-    kanbanAbortRef.current = ctrl;
-    kanbanLoadingRef.current = false; // allow the new load to proceed
-    loadAllKanbanPages({ stage, q, assignedTo, startCursor, force: true, signal: ctrl.signal });
-  }
-
-  function reloadFilteredLeads(stage: Stage | "all") {
-    filterGenRef.current++;
-    fetchLeads({ stage, q, assignedTo, reset: true, includeCounts: true })
-      .then((nextCursor) => startFilteredKanbanLoad(stage, q, assignedTo, nextCursor));
-  }
-
   function handleStageClick(stage: Stage | "all") {
-    persistFilters({ stage });
-    setActiveStage(stage);
-    reloadFilteredLeads(stage);
+    requestFilters({ stage });
+  }
+
+  /** (1) Elegir un origen escribe la URL en el acto —dentro del gesto— y
+   *  lanza su lectura. Las filas, la tupla aplicada y la caché siguen
+   *  esperando a la respuesta: hasta que llegue, lo que se ve es lo de antes.
+   *  Si el comercial entra a un lead antes de que carguen, al volver manda la
+   *  URL (su elección) y el listado arranca vacío y arriba: la caché del
+   *  origen anterior se descarta por la guarda de #665. Se conserva la
+   *  elección; la posición no está garantizada en ese caso, aunque el
+   *  restaurador compartido la suele alcanzar al llegar las filas. */
+  function handleOriginChange(chosen?: LeadOrigin) {
+    escribirOrigenEnLaUrl(chosen);
+    requestFilters({ origin: chosen });
   }
 
   // Search input
   function handleSearchChange(val: string) {
-    // Invalida de inmediato cualquier carga en vuelo (mount/refresh sin filtro)
-    // para que no pise el resultado filtrado al llegar tarde.
-    filterGenRef.current++;
-    setQ(val);
+    // El input responde ya; la lectura va con debounce y lleva el origen
+    // PEDIDO, no el aplicado: si hay una elección sin confirmar, manda ésa.
+    const next = { ...requestedRef.current, q: val };
+    requestedRef.current = next;
+    setRequested(next);
+    pedir(next);
     if (searchRef.current) clearTimeout(searchRef.current);
     searchRef.current = setTimeout(() => {
-      filterGenRef.current++;
-      persistFilters({ q: val });
-      fetchLeads({ stage: activeStage, q: val, assignedTo, reset: true, includeCounts: true })
-        .then((nextCursor) => startFilteredKanbanLoad(activeStage, val, assignedTo, nextCursor));
+      void loadList(requestedRef.current);
     }, 350);
   }
 
@@ -953,23 +1043,27 @@ export function CrmPipelineClient({
   // selector value userId = "Yo" → restrict to own leads
   // selector value = specific member id → restrict to that member
   function handleAssignedToChange(val: string) {
-    filterGenRef.current++;
-    persistFilters({ assignedTo: val });
-    setAssignedTo(val);
-    fetchLeads({ stage: activeStage, q, assignedTo: val, reset: true, includeCounts: true })
-      .then((nextCursor) => startFilteredKanbanLoad(activeStage, q, val, nextCursor));
+    requestFilters({ assignedTo: val });
+  }
+
+  /** «Reintentar»: relanza la tupla PEDIDA (la que está en el selector y en la
+   *  URL), no la que falló, por si el comercial cambió algo mientras tanto. */
+  function handleRetry() {
+    void loadList(requestedRef.current);
   }
 
   // Load more
   function handleLoadMore() {
     if (!cursor) return;
-    fetchLeads({ stage: activeStage, q, assignedTo, cursor });
+    const aplicado = appliedRef.current;
+    if (!aplicado || settling) return; // hay una elección cargando: su lectura manda
+    void loadList(aplicado, { desdeCursor: cursor });
   }
 
   // New lead created callback
   function onLeadCreated() {
     setShowNewLead(false);
-    reloadFilteredLeads(activeStage);
+    requestFilters({});
   }
 
   // ── DnD drop handler (desktop only)
@@ -1008,17 +1102,17 @@ export function CrmPipelineClient({
     })
       .then((res) => {
         if (res.ok) {
-          showDndToast(t("dndToastMoved", { stage: stageLabel[toStage] ?? toStage }), true);
+          showToast(t("dndToastMoved", { stage: stageLabel[toStage] ?? toStage }), true);
         } else {
           setLeads(prevLeads);
           setCounts(prevCounts);
-          showDndToast(t("dndErrorStage"), false);
+          showToast(t("dndErrorStage"), false);
         }
       })
       .catch(() => {
         setLeads(prevLeads);
         setCounts(prevCounts);
-        showDndToast(t("dndErrorStage"), false);
+        showToast(t("dndErrorStage"), false);
       });
   }
 
@@ -1036,6 +1130,27 @@ export function CrmPipelineClient({
 
   // ── Render ─────────────────────────────────────────────────────────────
 
+  // Qué pinta el listado: se DERIVA de lo pedido, lo aplicado (que sólo existe
+  // con una respuesta válida detrás), la tupla que falló y la lectura en
+  // vuelo. Ver `estadoDelListado` y su tabla completa en
+  // src/lib/crm/pipelineRequests.test.ts.
+  const modo = estadoDelListado({
+    pedido: requested, aplicado: applied, ocultas, enVuelo: reading !== null,
+  });
+  /** Ni una fila del origen anterior: en error, y también mientras se recupera
+   *  de un fallo de ese origen —el reintento, el refoco o una búsqueda tecleada
+   *  desde el error—. Si no, al refocar reaparecían las 48 manuales debajo de
+   *  «Importado», clicables. */
+  const sinFilas = modo === "error" || modo === "cargando-sin-filas";
+  // Sin filas tampoco se muestran contadores ni paginación del filtro
+  // anterior: son de otra tupla.
+  const countsVisibles = sinFilas ? {} : counts;
+  const kanbanHitCap = !sinFilas && hasMore && leads.length >= KANBAN_CAP;
+  /** El indicador de carga del listado. La recuperación la puede haber lanzado
+   *  el refoco, pero para el comercial es una carga de primer plano: la lista
+   *  está vacía mientras llega. */
+  const mostrarCargando = loading || modo === "cargando-sin-filas";
+
   // Defensa en profundidad para la búsqueda y el render:
   // 1. DEDUPE por id — las cargas concurrentes (mount + clear + búsqueda)
   //    pueden dejar el mismo lead repetido en `leads`; con keys duplicadas
@@ -1048,14 +1163,20 @@ export function CrmPipelineClient({
   //    columnas coincidan exactamente con los conteos del server. Antes
   //    filtrábamos por l.name, lo que escondía los matches por contacto/tel.
   const seenIds = new Set<string>();
-  const visibleLeads = leads.filter((l) => {
+  // Con el listado en error no se pinta ninguna fila: son del origen anterior
+  // y el filtro que se ve es otro. El estado `leads` NO se toca, así la caché
+  // sigue guardando la última tupla aplicada con las suyas.
+  const visibleLeads = (sinFilas ? [] : leads).filter((l) => {
     if (seenIds.has(l.id)) return false;
     seenIds.add(l.id);
     return true;
   });
 
   return (
-    <div ref={rootRef} className="flex-1 flex flex-col">
+    // id: marca de que el listado ya está montado — ScrollerNavigationReset
+    // restaura el scroll del <main> compartido y e2e/crm-lead-return.spec.ts
+    // mide el primer frame pintado del pipeline por acá.
+    <div id="crm-pipeline" className="flex-1 flex flex-col">
       {/* Config hint */}
       {showConfigHint && (
         <div className="mx-4 mt-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-800">
@@ -1112,10 +1233,11 @@ export function CrmPipelineClient({
           )}
         </div>
 
-        <OriginFilter value={origin} onChange={value => {
-          setOriginParam(value);
-          reloadFilteredLeads(activeStage);
-        }} />
+        {/* El indicador se deriva de que haya una lectura de primer plano en
+            vuelo, no de que falte confirmar: con una elección que falló,
+            `settling` se quedaba en true y el selector seguía anunciándose
+            ocupado con el aspa girando para siempre. */}
+        <OriginFilter value={requested.origin} loading={mostrarCargando} onChange={handleOriginChange} />
 
         {/* Gerente: view selector */}
         {(role === "gerente_comercial" || role === "platform_admin") &&
@@ -1151,7 +1273,7 @@ export function CrmPipelineClient({
             <StageChip
               key={s}
               label={stageLabel[s] ?? s}
-              count={counts[s] ?? 0}
+              count={countsVisibles[s] ?? 0}
               active={activeStage === s}
               onClick={() => handleStageClick(s)}
             />
@@ -1159,9 +1281,31 @@ export function CrmPipelineClient({
         </div>
       </div>
 
+      {/* Listado en error: el aviso y «Reintentar» viven en la misma región
+          `status`, para que el lector de pantalla lea el problema y la salida
+          juntos. Vale para la lista móvil y para el kanban. */}
+      {modo === "error" && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mx-4 mb-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-800 flex items-center justify-between gap-3"
+        >
+          <span>{t("loadError")}</span>
+          <button
+            type="button"
+            onClick={handleRetry}
+            className="shrink-0 min-h-[44px] px-3 rounded-xl border border-rose-300 font-medium hover:bg-rose-100"
+          >
+            {t("retryLoad")}
+          </button>
+        </div>
+      )}
+
       {/* MOBILE: List view (<lg) */}
       <div className="lg:hidden flex-1 px-4 pb-4 space-y-3">
-        {visibleLeads.length === 0 && !loading ? (
+        {/* «No hay leads» SÓLO con una respuesta válida y vacía para la tupla
+            pedida: cargando o en error, no se afirma que no haya nada. */}
+        {visibleLeads.length === 0 && modo === "filas" ? (
           <p className="text-sm text-op-muted py-6 text-center">
             {t("emptyLeads")}
           </p>
@@ -1177,13 +1321,13 @@ export function CrmPipelineClient({
           ))
         )}
 
-        {loading && (
-          <div className="flex justify-center py-4">
+        {mostrarCargando && (
+          <div className="flex justify-center py-4" data-testid="crm-cargando">
             <Spinner />
           </div>
         )}
 
-        {hasMore && !loading && (
+        {modo === "filas" && hasMore && !loading && (
           <button
             onClick={handleLoadMore}
             className="w-full py-3 text-sm text-op-muted hover:text-op-text border border-op-border rounded-xl min-h-[44px]"
@@ -1205,7 +1349,8 @@ export function CrmPipelineClient({
               leads={colLeads}
               relTime={relTime}
               t={t}
-              kanbanColumnHeader={t("kanbanColumnHeader", { count: counts[s] ?? 0 })}
+              kanbanColumnHeader={t("kanbanColumnHeader", { count: countsVisibles[s] ?? 0 })}
+              vacioConfirmado={modo === "filas"}
               isDragOver={dropTarget === s}
               onDragOverColumn={(e) => { e.preventDefault(); setDropTarget(s); }}
               onDragLeaveColumn={() => setDropTarget(null)}
@@ -1221,7 +1366,7 @@ export function CrmPipelineClient({
       {(kanbanLoadingAll || kanbanHitCap) && (
         <div className="hidden lg:flex justify-center pb-3">
           {kanbanLoadingAll && (
-            <span className="flex items-center gap-2 text-xs text-op-muted">
+            <span className="flex items-center gap-2 text-xs text-op-muted" data-testid="crm-cargando">
               <Spinner />
               {t("kanbanLoadingAll")}
             </span>
@@ -1259,6 +1404,8 @@ export function CrmPipelineClient({
       {/* DnD toast */}
       {dndToast && (
         <div
+          role="status"
+          aria-live="polite"
           className={
             "fixed bottom-24 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl shadow-lg text-sm font-medium whitespace-nowrap " +
             (dndToast.ok ? "bg-green-600 text-white" : "bg-rose-600 text-white")
@@ -1285,7 +1432,7 @@ export function CrmPipelineClient({
             );
             setCounts((prev) => applyDropCounts(prev, fromStage, "ganado"));
             setDndSheet(null);
-            showDndToast(t("dndToastMoved", { stage: stageLabel["ganado"] ?? "ganado" }), true);
+            showToast(t("dndToastMoved", { stage: stageLabel["ganado"] ?? "ganado" }), true);
           }}
         />
       )}
@@ -1304,7 +1451,7 @@ export function CrmPipelineClient({
             );
             setCounts((prev) => applyDropCounts(prev, fromStage, "perdido"));
             setDndSheet(null);
-            showDndToast(
+            showToast(
               t("dndToastMoved", { stage: stageLabel["perdido"] ?? "perdido" }),
               true,
             );
@@ -1404,8 +1551,7 @@ function LeadListCard({
   // botón o link (WhatsApp, Llamar), que manejan lo suyo.
   function handleCardClick(e: React.MouseEvent) {
     if ((e.target as HTMLElement).closest("a,button")) return;
-    freezePipelineScroll();
-    router.push(`/comercial/crm/${lead.id}`);
+    navigateToLead(e.currentTarget as HTMLElement, lead.id, href => router.push(href));
   }
 
   function handleWhatsApp(e: React.MouseEvent) {
@@ -1427,7 +1573,6 @@ function LeadListCard({
       <div className="flex items-start justify-between gap-2">
         <Link
           href={`/comercial/crm/${lead.id}`}
-          onClick={freezePipelineScroll}
           className="font-medium text-sm flex-1 min-w-0 hover:text-terracotta"
         >
           <span className="flex items-center gap-1.5">
@@ -1504,6 +1649,7 @@ function KanbanColumn({
   relTime,
   t,
   kanbanColumnHeader,
+  vacioConfirmado,
   isDragOver,
   onDragOverColumn,
   onDragLeaveColumn,
@@ -1518,6 +1664,9 @@ function KanbanColumn({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   t: (key: string, vars?: Record<string, any>) => string;
   kanbanColumnHeader: string;
+  /** ¿Hay una respuesta válida y vacía para el filtro? Sólo entonces se puede
+   *  decir «no hay leads»; cargando o en error, la columna se queda callada. */
+  vacioConfirmado: boolean;
   isDragOver: boolean;
   onDragOverColumn: (e: React.DragEvent) => void;
   onDragLeaveColumn: () => void;
@@ -1533,8 +1682,7 @@ function KanbanColumn({
   function handleCardClick(e: React.MouseEvent, leadId: string) {
     if (justDraggedRef.current) return;
     if ((e.target as HTMLElement).closest("a,button")) return;
-    freezePipelineScroll();
-    router.push(`/comercial/crm/${leadId}`);
+    navigateToLead(e.currentTarget as HTMLElement, leadId, href => router.push(href));
   }
 
   return (
@@ -1562,7 +1710,9 @@ function KanbanColumn({
 
       {/* Cards */}
       {leads.length === 0 ? (
-        <div className="flex-1 text-xs text-op-muted text-center py-4">{t("emptyLeads")}</div>
+        <div className="flex-1 text-xs text-op-muted text-center py-4">
+          {vacioConfirmado ? t("emptyLeads") : ""}
+        </div>
       ) : (
         leads.map((lead) => (
           <div
@@ -1585,7 +1735,6 @@ function KanbanColumn({
           >
             <Link
               href={`/comercial/crm/${lead.id}`}
-              onClick={freezePipelineScroll}
               className="font-medium text-sm hover:text-terracotta flex items-center gap-1.5"
             >
               <span

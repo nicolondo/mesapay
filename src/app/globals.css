@@ -406,6 +406,18 @@ input[type="time"] {
  * safe-area-bottom rellena la zona del indicador. */
 .crm-app-shell {
   height: 100dvh;
+  /* La zona segura de arriba se reserva ACÁ, alrededor del shell, no dentro
+     del scroller. Con el relleno en <main>, el listado pasaba POR DEBAJO de
+     la barra de estado en la PWA de iOS y se le veían las tarjetas detrás del
+     reloj (reporte del dueño del 2026-11-29): un padding dentro del área que
+     scrollea sólo corre el contenido al principio, no tapa nada. Acá la
+     franja queda fuera del scroll y la pinta el fondo del shell, que es el
+     mismo del buscador fijo. Mismo patrón que `.op-app-shell`.
+     Los lados protegen el apaisado; la franja del indicador de inicio (abajo)
+     la pone el nav, que ya vive fuera del scroller. */
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
 }
 @media all and (display-mode: standalone) {
   .crm-app-shell {

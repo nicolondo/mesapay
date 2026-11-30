@@ -22,10 +22,12 @@ import {
 import {
   getActiveDiscountPct,
 } from "@/lib/dinerDiscount";
+import { ROUND_ITEM_MAX_QTY } from "@/lib/orders/roundLimits";
+import { posAccess, posDenied } from "@/lib/pos/posPolicy";
 
 const itemSchema = z.object({
   menuItemId: z.string().min(1),
-  qty: z.number().int().min(1).max(20),
+  qty: z.number().int().min(1).max(ROUND_ITEM_MAX_QTY),
   // A radio modifier's value is the chosen option label (string).
   // A checkbox modifier's value is an array of zero or more labels.
   // The server validates types and ignores unknown options.
@@ -46,6 +48,11 @@ const createSchema = z.object({
   // Serving preference. Only honoured on the first round (when the order is
   // created); subsequent rounds inherit the existing order's mode.
   servingMode: z.enum(["asReady", "together"]).optional(),
+  // IDEMPOTENCIA (opcional). Un token por INTENTO de envío: si esta cuenta
+  // ya tiene una ronda con él, se devuelve esa en vez de crear otra. Así
+  // un reintento tras perder la respuesta, o un doble toque, no duplican
+  // los platos. Sin token, el comportamiento es el de siempre.
+  roundToken: z.string().trim().min(8).max(64).optional(),
 });
 
 
@@ -95,6 +102,24 @@ async function POSTHandler(
   // igual que en un comercio de mostrador. Ver src/lib/pos/posTicket.ts.
   const isPosTicket = table.kind === "pos";
 
+  // TIQUETE DE CAJA: esta ruta la comparten el comensal, el mesero y la
+  // caja, y su guard genérico sólo pregunta por el acceso al comercio y a
+  // la mesa. Para una fila `pos` eso no alcanza: con la caja APAGADA, o
+  // desde un rol que ni siquiera puede abrir la pantalla, la fila ya
+  // existente seguía aceptando platos. Acá se le aplica la MISMA política
+  // que a la caja, y se exige que la cuenta sea el tiquete que abrió el
+  // pool — una fila `pos` nunca estrena cuenta por este camino.
+  // El resto de las mesas no pasa por nada de esto.
+  if (isPosTicket) {
+    const access = await posAccess(tenant.id);
+    if (posDenied(access)) {
+      return NextResponse.json({ error: access.error }, { status: access.status });
+    }
+    if (!parsed.data.orderId) {
+      return NextResponse.json({ error: "pos_ticket_required" }, { status: 403 });
+    }
+  }
+
   // Resolve menu items + prices (snapshot at order time)
   const menuIds = Array.from(new Set(parsed.data.items.map((i) => i.menuItemId)));
   const menuItems = await db.menuItem.findMany({
@@ -124,6 +149,18 @@ async function POSTHandler(
     if (parsed.data.orderId && (!order || ["paid", "cancelled", "paying"].includes(order.status))) return null;
     if (order && (order.restaurantId !== tenant.id || order.tableId !== table.id)) {
       return null;
+    }
+    // EL MISMO ENVÍO OTRA VEZ. Con la cuenta ya bloqueada, si el token de
+    // este intento ya dejó una ronda, se devuelve esa: nada se crea, nada
+    // se recalcula y no se vuelve a imprimir ni a avisar. Sólo aplica
+    // sobre una cuenta que ya existía — sin `orderId` no hay nada contra
+    // qué comparar, y ese caso lo cubre quien llama (la caja abre el
+    // tiquete primero y manda siempre su id).
+    if (order && parsed.data.roundToken) {
+      const already = await tx.round.findFirst({
+        where: { orderId: order.id, clientToken: parsed.data.roundToken },
+      });
+      if (already) return { order, round: already, roundItems: [], fired: [], replayed: true };
     }
     // Cuenta ya facturada (factura antes de cobrar): no se le suman platos.
     // 409 `order_invoiced` (secureApi) — lo nuevo va en otra cuenta.
@@ -168,6 +205,7 @@ async function POSTHandler(
         seq: (existingRounds._max.seq ?? 0) + 1,
         status: isManual ? "served" : isPrepaid ? "open" : "placed",
         readyAt: isManual ? now : undefined,
+        clientToken: parsed.data.roundToken ?? null,
         ...roundPlacedByData(placedBy),
       },
     });
@@ -278,10 +316,22 @@ async function POSTHandler(
       },
     });
     const recalculated = await recomputeOrderLinesInTx(tx, updated.id);
-    return { order: recalculated, round, roundItems, fired };
+    return { order: recalculated, round, roundItems, fired, replayed: false };
   });
 
   if (!result) return NextResponse.json({ error: "order_closed" }, { status: 409 });
+
+  // Reenvío del mismo intento: la ronda ya estaba, no cambió nada. Se
+  // responde igual que la primera vez y se salta todo el efecto de
+  // borde — imprimir la comanda dos veces es peor que no imprimirla.
+  if (result.replayed) {
+    return NextResponse.json({
+      orderId: result.order.id,
+      shortCode: result.order.shortCode,
+      roundSeq: result.round.seq,
+      replayed: true,
+    });
+  }
 
   publishOrderEvent(tenant.id, { type: "order.updated", orderId: result.order.id });
 

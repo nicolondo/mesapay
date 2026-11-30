@@ -57,9 +57,22 @@ const CONTROL_CHARS = /[\u0000-\u0008\u000E-\u001F\u007F-\u009F]/g;
  * partirse en sus piezas, que es feo pero es UTF-8 válido y no rompe
  * nada; un par sustituto partido sí rompía.
  */
-function truncateByCodePoints(value: string, max: number): string {
+export function truncateByCodePoints(value: string, max: number): string {
   const points = Array.from(value);
   return points.length <= max ? value : points.slice(0, max).join("");
+}
+
+/**
+ * El tope MIENTRAS SE ESCRIBE, para el campo del nombre.
+ *
+ * `maxLength` del input cuenta unidades UTF-16, así que con caracteres
+ * suplementarios (emoji, alfabetos fuera del BMP) frenaba antes que el
+ * servidor y había nombres válidos que no se podían teclear. Acá se
+ * cuenta igual que al persistir, y sólo se recorta: normalizar en cada
+ * tecla se comería el espacio entre dos palabras.
+ */
+export function limitCustomerNameInput(raw: string): string {
+  return truncateByCodePoints(raw, CUSTOMER_NAME_MAX_LENGTH);
 }
 
 /**

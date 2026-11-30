@@ -13,7 +13,10 @@ export const BEST_SELLERS_LIMIT = 24;
  * marcar el café de siempre.
  *
  * Se cuenta por UNIDADES vendidas, no por número de líneas: dos
- * capuchinos en una línea valen dos. Se excluyen los cancelados.
+ * capuchinos en una línea valen dos. VENDIDAS quiere decir COBRADAS:
+ * sólo cuentan las cuentas en `paid`. Antes entraban también las
+ * abandonadas y las canceladas cuyas líneas seguían vivas, así que un
+ * tiquete que nadie pagó podía empujar un plato a la primera pestaña.
  */
 export async function topSellingMenuItemIds(
   db: BestSellersDb,
@@ -24,7 +27,7 @@ export async function topSellingMenuItemIds(
   const rows = await db.orderItem.groupBy({
     by: ["menuItemId"],
     where: {
-      order: { restaurantId, createdAt: { gte: since } },
+      order: { restaurantId, createdAt: { gte: since }, status: "paid" },
       cancelledAt: null,
     },
     _sum: { qty: true },

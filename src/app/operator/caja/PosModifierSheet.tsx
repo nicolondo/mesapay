@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
+import { isTypingTarget } from "./posKeyboard";
 import {
+  clampQty,
   defaultSelections,
   missingRequiredGroups,
   unitPriceCents,
@@ -61,10 +63,25 @@ export function PosModifierSheet({
     return Array.isArray(current) ? current.includes(label) : current === label;
   }
 
-  // El foco entra a la hoja para que el teclado funcione de inmediato.
+  // El foco entra a la hoja para que el teclado funcione de inmediato, y
+  // vuelve al salir a donde estaba: cerrar la hoja con Esc tiene que
+  // dejar al cajero donde la abrió, no al principio de la página.
   useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
     dialogRef.current?.focus();
+    return () => before?.focus?.();
   }, []);
+
+  /** Lo enfocable de la hoja, en orden, para que Tab no se escape. */
+  function focusables(): HTMLElement[] {
+    const root = dialogRef.current;
+    if (!root) return [];
+    return [
+      ...root.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), textarea, input, select, [href], [tabindex]:not([tabindex="-1"])',
+      ),
+    ].filter((el) => el.offsetParent !== null || el === document.activeElement);
+  }
 
   function onKeyDown(e: React.KeyboardEvent) {
     if (e.key === "Escape") {
@@ -72,6 +89,29 @@ export function PosModifierSheet({
       onClose();
       return;
     }
+    // FOCO CONTENIDO. La hoja dice `aria-modal`, así que el Tab no puede
+    // llevarse a la persona a la pantalla de atrás —que sigue ahí,
+    // tapada— y menos a un lector de pantalla.
+    if (e.key === "Tab") {
+      const list = focusables();
+      if (list.length === 0) return;
+      const first = list[0];
+      const last = list[list.length - 1];
+      const current = document.activeElement as HTMLElement | null;
+      if (e.shiftKey && (current === first || current === dialogRef.current)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && current === last) {
+        e.preventDefault();
+        first.focus();
+      }
+      return;
+    }
+    // LOS ATAJOS NO ENTRAN EN UN CAMPO DE TEXTO. Escribir «2» en la nota
+    // elegía la segunda opción del tamaño —y le sumaba su recargo— y la
+    // nota se quedaba vacía; Enter desde el textarea agregaba el plato en
+    // vez de hacer un salto de línea.
+    if (isTypingTarget(e.target as HTMLElement | null)) return;
     if (e.key === "Enter" && canAdd) {
       e.preventDefault();
       onAdd({ selections, notes: notes.trim() || null, qty });
@@ -185,7 +225,7 @@ export function PosModifierSheet({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => setQty((q) => Math.max(1, q - 1))}
+              onClick={() => setQty((q) => clampQty(q - 1))}
               aria-label={t("qtyMinus")}
               className="w-11 h-11 rounded-[10px] border border-op-border-2 bg-op-surface text-lg"
             >
@@ -196,7 +236,7 @@ export function PosModifierSheet({
             </span>
             <button
               type="button"
-              onClick={() => setQty((q) => Math.min(20, q + 1))}
+              onClick={() => setQty((q) => clampQty(q + 1))}
               aria-label={t("qtyPlus")}
               className="w-11 h-11 rounded-[10px] border border-op-border-2 bg-op-surface text-lg"
             >

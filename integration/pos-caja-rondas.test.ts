@@ -1,0 +1,338 @@
+// EL POS DE CAJA CONTRA POSTGRESQL: las tres cosas que el revisor
+// reprodujo a mano.
+//
+//   1. Cobrar dos veces el mismo plato al retomar un tiquete o al
+//      reintentar un envío que perdió la respuesta.
+//   2. Entregar en el Salón un café de caja que nadie pagó.
+//   3. Escribir sobre una fila `pos` saltándose la política de la caja.
+//
+// Se llama a los HANDLERS de verdad; lo único mockeado es la sesión.
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { db } from "../src/lib/db";
+
+const scope = vi.hoisted(() => ({
+  restaurantId: "",
+  userId: "",
+  role: "operator" as string,
+}));
+vi.mock("../src/lib/secureApi", () => ({ secureApi: (handler: unknown) => handler }));
+vi.mock("../src/auth", () => ({
+  auth: async () => ({
+    user: { id: scope.userId, role: scope.role, restaurantId: scope.restaurantId },
+  }),
+}));
+vi.mock("../src/lib/activeRestaurant", () => ({
+  getActiveRestaurantId: async () => scope.restaurantId,
+  getActiveContext: async () => ({
+    restaurantId: scope.restaurantId,
+    session: { user: { id: scope.userId, role: scope.role } },
+  }),
+}));
+vi.mock("../src/lib/dinerSession", () => ({ getDiner: async () => null }));
+vi.mock("../src/lib/events", () => ({ publishOrderEvent: vi.fn() }));
+vi.mock("../src/lib/auditLog", () => ({ recordAuditEvent: vi.fn(async () => undefined) }));
+vi.mock("../src/lib/kds/autoFireTickets", () => ({
+  notifyAutoFiredTickets: vi.fn(async () => undefined),
+}));
+vi.mock("../src/lib/orderReviewNotify", () => ({
+  notifyMeserosIfReviewNeeded: vi.fn(async () => undefined),
+}));
+vi.mock("next-intl/server", () => ({ getLocale: async () => "es" }));
+
+import { POST as crearRonda } from "../src/app/api/tenant/[slug]/orders/route";
+import {
+  DELETE as descartarTiquete,
+  POST as abrirTiquete,
+} from "../src/app/api/operator/pos/tickets/route";
+import { PATCH as tocarPlato } from "../src/app/api/operator/order-items/[id]/route";
+import { activateOpenRounds } from "../src/lib/prepaidRounds";
+import { servableRoundsWhere } from "../src/lib/pos/posServe";
+
+const url = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
+if (!["127.0.0.1", "localhost"].includes(url.hostname) || !/^\/mesapay_.*(?:test|validation)$/.test(url.pathname)) {
+  throw new Error("Isolated local database required");
+}
+
+const tenants: string[] = [];
+let slug = "";
+let itemId = "";
+let salonTableId = "";
+
+async function fixture(opts: { posEnabled?: boolean; serviceMode?: "table" | "counter" } = {}) {
+  const uid = randomUUID();
+  const restaurant = await db.restaurant.create({
+    data: {
+      name: "Caja integración",
+      slug: `caja-${uid}`,
+      serviceMode: opts.serviceMode ?? "table",
+      posEnabled: opts.posEnabled ?? true,
+      hasBar: false,
+    },
+  });
+  tenants.push(restaurant.id);
+  scope.restaurantId = restaurant.id;
+  scope.role = "operator";
+  slug = restaurant.slug;
+  const user = await db.user.create({
+    data: {
+      restaurantId: restaurant.id,
+      email: `caja-${uid}@example.test`,
+      name: "Cajera",
+      role: "operator",
+      passwordHash: "x",
+    },
+  });
+  scope.userId = user.id;
+  // Categoría de MOSTRADOR: sus platos nacen `ready`. Es justo el caso
+  // que dejaba entregar sin cobrar.
+  const category = await db.category.create({
+    data: {
+      restaurantId: restaurant.id,
+      label: "Café",
+      slug: `cafe-${uid}`,
+      prepStation: "counter",
+    },
+  });
+  const item = await db.menuItem.create({
+    data: {
+      restaurantId: restaurant.id,
+      categoryId: category.id,
+      name: "Tinto campesino",
+      priceCents: 280_000,
+    },
+  });
+  itemId = item.id;
+  const salon = await db.table.create({
+    data: { restaurantId: restaurant.id, number: 7, qrToken: randomUUID() },
+  });
+  salonTableId = salon.id;
+  return restaurant;
+}
+
+const json = (body: unknown, method = "POST") =>
+  new Request("http://x/api", { method, body: JSON.stringify(body) });
+
+async function abrir() {
+  const res = await abrirTiquete(json({}));
+  expect(res.status).toBe(201);
+  return (await res.json()) as { orderId: string; tableId: string };
+}
+
+const mandarRonda = (body: Record<string, unknown>) =>
+  crearRonda(json(body), { params: Promise.resolve({ slug }) });
+
+const linea = () => [{ menuItemId: itemId, qty: 1 }];
+
+const rondas = (orderId: string) => db.round.count({ where: { orderId } });
+const unidades = async (orderId: string) =>
+  (await db.orderItem.aggregate({ where: { orderId, cancelledAt: null }, _sum: { qty: true } }))
+    ._sum.qty ?? 0;
+
+afterAll(async () => {
+  await db.restaurant.deleteMany({ where: { id: { in: tenants } } });
+  await db.$disconnect();
+});
+
+describe("el mismo envío no se cobra dos veces", () => {
+  beforeEach(fixture);
+
+  it("reintentar con el mismo token deja UNA ronda y UN plato", async () => {
+    const ticket = await abrir();
+    const cuerpo = { tableId: ticket.tableId, orderId: ticket.orderId, roundToken: "token-mismo-1", items: linea() };
+
+    const primera = await mandarRonda(cuerpo);
+    expect(primera.status).toBe(200);
+    // La respuesta se perdió y el cajero reintentó: mismo token.
+    const reintento = await mandarRonda(cuerpo);
+    expect(reintento.status).toBe(200);
+    expect(await reintento.json()).toMatchObject({ replayed: true });
+
+    expect(await rondas(ticket.orderId)).toBe(1);
+    expect(await unidades(ticket.orderId)).toBe(1);
+    const order = await db.order.findUniqueOrThrow({ where: { id: ticket.orderId } });
+    expect(order.subtotalCents).toBe(280_000);
+  });
+
+  it("…y con OTRO token sí entra otra ronda: el freno no es ciego", async () => {
+    const ticket = await abrir();
+    const base = { tableId: ticket.tableId, orderId: ticket.orderId, items: linea() };
+    await mandarRonda({ ...base, roundToken: "token-mismo-1" });
+    await mandarRonda({ ...base, roundToken: "token-otro-2" });
+    expect(await rondas(ticket.orderId)).toBe(2);
+    expect(await unidades(ticket.orderId)).toBe(2);
+  });
+
+  it("dos envíos simultáneos del mismo token no duplican nada", async () => {
+    const ticket = await abrir();
+    const cuerpo = { tableId: ticket.tableId, orderId: ticket.orderId, roundToken: "token-paralelo", items: linea() };
+    const res = await Promise.all([mandarRonda(cuerpo), mandarRonda(cuerpo)]);
+    expect(res.map((r) => r.status)).toEqual([200, 200]);
+    expect(await rondas(ticket.orderId)).toBe(1);
+    expect(await unidades(ticket.orderId)).toBe(1);
+  });
+
+  it("sin token, el comportamiento es el de siempre", async () => {
+    const ticket = await abrir();
+    const base = { tableId: ticket.tableId, orderId: ticket.orderId, items: linea() };
+    await mandarRonda(base);
+    await mandarRonda(base);
+    expect(await rondas(ticket.orderId)).toBe(2);
+  });
+});
+
+describe("un café de caja sin cobrar no se entrega", () => {
+  beforeEach(fixture);
+
+  /** La MISMA consulta que arma la cola del Salón. */
+  const colaDelSalon = (restaurantId: string) =>
+    db.round.findMany({
+      where: servableRoundsWhere({
+        order: { restaurantId, status: { not: "cancelled" } },
+        items: { some: { kitchenStatus: "ready", servedAt: null, cancelledAt: null } },
+      }),
+      select: { id: true },
+    });
+
+  it("no aparece en el Salón hasta que entra la plata", async () => {
+    const r = scope.restaurantId;
+    const ticket = await abrir();
+    await mandarRonda({ tableId: ticket.tableId, orderId: ticket.orderId, items: linea() });
+
+    // El plato nació `ready` (estación mostrador) con la ronda `open`.
+    const plato = await db.orderItem.findFirstOrThrow({ where: { orderId: ticket.orderId } });
+    expect(plato.kitchenStatus).toBe("ready");
+    expect(await colaDelSalon(r)).toEqual([]);
+
+    // Se cobra: el pago suelta la ronda y ahí sí hay que entregarlo.
+    await db.$transaction(async (tx) => {
+      await tx.order.update({ where: { id: ticket.orderId }, data: { status: "paid" } });
+      await activateOpenRounds(tx, ticket.orderId);
+    });
+    expect(await colaDelSalon(r)).toHaveLength(1);
+  });
+
+  it("tampoco se puede marcar entregado por la API", async () => {
+    const ticket = await abrir();
+    await mandarRonda({ tableId: ticket.tableId, orderId: ticket.orderId, items: linea() });
+    const plato = await db.orderItem.findFirstOrThrow({ where: { orderId: ticket.orderId } });
+
+    const res = await tocarPlato(json({ served: true }, "PATCH"), {
+      params: Promise.resolve({ id: plato.id }),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "pos_round_unpaid" });
+    expect((await db.orderItem.findUniqueOrThrow({ where: { id: plato.id } })).servedAt).toBeNull();
+
+    await db.$transaction((tx) => activateOpenRounds(tx, ticket.orderId));
+    const despues = await tocarPlato(json({ served: true }, "PATCH"), {
+      params: Promise.resolve({ id: plato.id }),
+    });
+    expect(despues.status).toBe(200);
+    expect((await db.orderItem.findUniqueOrThrow({ where: { id: plato.id } })).servedAt).not.toBeNull();
+  });
+
+  it("PARIDAD: una mesa del salón se entrega exactamente como antes", async () => {
+    const r = scope.restaurantId;
+    const res = await mandarRonda({ tableId: salonTableId, items: linea() });
+    expect(res.status).toBe(200);
+    // Mesa normal: la ronda nace `placed` y el plato de mostrador `ready`.
+    expect(await colaDelSalon(r)).toHaveLength(1);
+    const plato = await db.orderItem.findFirstOrThrow({ where: { menuItemId: itemId } });
+    const entregado = await tocarPlato(json({ served: true }, "PATCH"), {
+      params: Promise.resolve({ id: plato.id }),
+    });
+    expect(entregado.status).toBe(200);
+  });
+});
+
+describe("PARIDAD: un comercio de MOSTRADOR no cambia", () => {
+  it("su ronda prepaga sigue viéndose en el Salón como en origin/main", async () => {
+    await fixture({ serviceMode: "counter", posEnabled: false });
+    const r = scope.restaurantId;
+    const res = await mandarRonda({ tableId: salonTableId, items: linea() });
+    expect(res.status).toBe(200);
+    const ronda = await db.round.findFirstOrThrow({ where: { order: { restaurantId: r } } });
+    // Prepaga: nace `open`, igual que antes de este PR…
+    expect(ronda.status).toBe("open");
+    // …y el Salón la sigue mostrando: el filtro nuevo sólo mira `pos`.
+    const cola = await db.round.findMany({
+      where: servableRoundsWhere({
+        order: { restaurantId: r, status: { not: "cancelled" } },
+        items: { some: { kitchenStatus: "ready", servedAt: null, cancelledAt: null } },
+      }),
+      select: { id: true },
+    });
+    expect(cola).toHaveLength(1);
+  });
+});
+
+describe("la ruta compartida no se salta la política de la caja", () => {
+  beforeEach(fixture);
+
+  it("con la caja APAGADA, una fila `pos` que ya existe deja de aceptar platos", async () => {
+    const ticket = await abrir();
+    await db.restaurant.update({
+      where: { id: scope.restaurantId },
+      data: { posEnabled: false },
+    });
+    const res = await mandarRonda({ tableId: ticket.tableId, orderId: ticket.orderId, items: linea() });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "pos_disabled" });
+    expect(await rondas(ticket.orderId)).toBe(0);
+  });
+
+  it.each(["mesero", "terminal", "kitchen"])("un %s no escribe en un tiquete de caja", async (role) => {
+    const ticket = await abrir();
+    scope.role = role;
+    const res = await mandarRonda({ tableId: ticket.tableId, orderId: ticket.orderId, items: linea() });
+    expect(res.status).toBe(403);
+    expect(await rondas(ticket.orderId)).toBe(0);
+  });
+
+  it("una fila `pos` nunca estrena cuenta por este camino", async () => {
+    const ticket = await abrir();
+    await db.order.update({ where: { id: ticket.orderId }, data: { status: "paid" } });
+    // Sin `orderId`: sería una cuenta nueva sobre la fila, sin pasar por el pool.
+    const res = await mandarRonda({ tableId: ticket.tableId, items: linea() });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "pos_ticket_required" });
+  });
+
+  it("PARIDAD: una mesa del salón no pasa por nada de esto", async () => {
+    scope.role = "mesero";
+    const res = await mandarRonda({ tableId: salonTableId, items: linea() });
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("descartar no puede tumbar una venta viva", () => {
+  beforeEach(fixture);
+
+  it("si entró una ronda en el ínterin, el descarte se rechaza", async () => {
+    const ticket = await abrir();
+    await mandarRonda({ tableId: ticket.tableId, orderId: ticket.orderId, items: linea() });
+    const res = await descartarTiquete(json({ orderId: ticket.orderId }, "DELETE"));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "ticket_not_empty" });
+    const order = await db.order.findUniqueOrThrow({ where: { id: ticket.orderId } });
+    expect(order.status).toBe("open");
+  });
+
+  it("vacío sí, y queda cancelado", async () => {
+    const ticket = await abrir();
+    const res = await descartarTiquete(json({ orderId: ticket.orderId }, "DELETE"));
+    expect(res.status).toBe(200);
+    const order = await db.order.findUniqueOrThrow({ where: { id: ticket.orderId } });
+    expect(order.status).toBe("cancelled");
+  });
+
+  it("una cuenta ya cobrada no se descarta", async () => {
+    const ticket = await abrir();
+    await db.order.update({ where: { id: ticket.orderId }, data: { status: "paid" } });
+    const res = await descartarTiquete(json({ orderId: ticket.orderId }, "DELETE"));
+    expect(res.status).toBe(409);
+    const order = await db.order.findUniqueOrThrow({ where: { id: ticket.orderId } });
+    expect(order.status).toBe("paid");
+  });
+});

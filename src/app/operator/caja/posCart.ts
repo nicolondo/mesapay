@@ -4,6 +4,7 @@
 // precio con modificadores, el agrupado de líneas repetidas, qué falta
 // elegir antes de poder agregar) sin montar la pantalla entera.
 import { computeSelectionsPriceDelta, type ModifierDef } from "@/lib/modifiers";
+import { ROUND_ITEM_MAX_QTY } from "@/lib/orders/roundLimits";
 
 export type PosSelections = Record<string, string | string[]>;
 
@@ -59,7 +60,13 @@ export function cartLineKey(
   return `${itemId}::${stable}::${notes ?? ""}`;
 }
 
-/** Agrega un plato al carrito, sumando a la línea igual si ya está. */
+/**
+ * Agrega un plato al carrito, sumando a la línea igual si ya está.
+ *
+ * La cantidad se topa en `ROUND_ITEM_MAX_QTY`, el mismo máximo que valida
+ * el servidor: pasarse hacía que el endpoint rebotara el tiquete ENTERO
+ * sin decir qué línea sobraba, y el cajero no tenía cómo adivinarlo.
+ */
 export function addToCart(
   cart: readonly PosCartLine[],
   item: PosMenuItem,
@@ -67,11 +74,11 @@ export function addToCart(
 ): PosCartLine[] {
   const selections = args.selections ?? {};
   const notes = args.notes?.trim() ? args.notes.trim() : null;
-  const qty = Math.max(1, args.qty ?? 1);
+  const qty = clampQty(args.qty ?? 1);
   const key = cartLineKey(item.id, selections, notes);
   const existing = cart.find((l) => l.key === key);
   if (existing) {
-    return cart.map((l) => (l.key === key ? { ...l, qty: l.qty + qty } : l));
+    return cart.map((l) => (l.key === key ? { ...l, qty: clampQty(l.qty + qty) } : l));
   }
   return [
     ...cart,
@@ -87,6 +94,16 @@ export function addToCart(
   ];
 }
 
+/** Cantidad válida de una línea: entre 1 y el máximo del servidor. */
+export function clampQty(qty: number): number {
+  return Math.min(ROUND_ITEM_MAX_QTY, Math.max(1, Math.floor(qty)));
+}
+
+/** ¿Esta línea ya llegó al tope? La pantalla apaga su «+». */
+export function lineAtMaxQty(qty: number): boolean {
+  return qty >= ROUND_ITEM_MAX_QTY;
+}
+
 /** Cambia la cantidad de una línea. Llegar a 0 la borra. */
 export function setLineQty(
   cart: readonly PosCartLine[],
@@ -94,7 +111,7 @@ export function setLineQty(
   qty: number,
 ): PosCartLine[] {
   if (qty <= 0) return cart.filter((l) => l.key !== key);
-  return cart.map((l) => (l.key === key ? { ...l, qty } : l));
+  return cart.map((l) => (l.key === key ? { ...l, qty: clampQty(qty) } : l));
 }
 
 /** Σ de las líneas del carrito (sin enviar). */

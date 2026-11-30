@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { randomBytes } from "node:crypto";
 import { shortCode } from "@/lib/shortCode";
+import { lockManualInvoices } from "@/lib/manualInvoice";
 
 /**
  * TIQUETE DE CAJA — la cuenta que arma el cajero en el POS de mostrador.
@@ -58,6 +59,27 @@ export async function lockPosTickets(
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${restaurantId}), 911)`;
 }
 
+/**
+ * Serializa el REPARTO DE NÚMEROS de fila oculta del comercio.
+ *
+ * Caja y factura manual numeran desde el mismo lado —las dos bajan desde
+ * el mínimo de TODAS las mesas— pero cada una tenía su propio lock, así
+ * que podían calcular el mismo número a la vez y una se estrellaba contra
+ * la unique `(restaurantId, number)` con P2002. Con -1000 ocupada, la
+ * manual siguiente y la de caja siguiente son las dos -1001.
+ *
+ * El lock compartido es el de las facturas manuales, que ya existía: así
+ * la manual sola se comporta EXACTAMENTE igual que antes y la caja se
+ * suma a su turno. El orden de toma es siempre el mismo (primero el
+ * compartido, después el del pool de caja), así que no hay cruce posible.
+ */
+export async function lockHiddenTableNumbers(
+  tx: Prisma.TransactionClient,
+  restaurantId: string,
+): Promise<void> {
+  await lockManualInvoices(tx, restaurantId);
+}
+
 export type OpenedPosTicket = {
   orderId: string;
   shortCode: string;
@@ -81,8 +103,21 @@ export type OpenedPosTicket = {
 export async function openPosTicketInTx(
   tx: Prisma.TransactionClient,
   args: { restaurantId: string; locale: string | null; customerName?: string | null },
-): Promise<OpenedPosTicket> {
+): Promise<OpenedPosTicket | null> {
+  await lockHiddenTableNumbers(tx, args.restaurantId);
   await lockPosTickets(tx, args.restaurantId);
+
+  // EL INTERRUPTOR, OTRA VEZ Y BAJO EL LOCK. La ruta ya lo comprobó, pero
+  // entre esa lectura y este insert cabe un apagado: con dos cajeros y el
+  // dueño apagando la caja, una apertura que esperaba el lock creaba la
+  // fila `pos` DESPUÉS del apagado, y esa fila ya no se puede borrar
+  // (FK `Order.tableId` con RESTRICT). Quien apaga toma este mismo lock
+  // (ver la ruta de ajustes), así que acá se ve su decisión ya commiteada.
+  const tenant = await tx.restaurant.findUnique({
+    where: { id: args.restaurantId },
+    select: { posEnabled: true },
+  });
+  if (!tenant?.posEnabled) return null;
 
   // La más "alta" (-1000 antes que -1001) para que el pool no crezca por
   // el fondo cuando la de arriba ya se liberó.
@@ -151,4 +186,40 @@ export function canDiscardPosTicket(order: {
   if (order.status === "paid" || order.status === "cancelled") return false;
   if (order.payments.length > 0) return false;
   return order.items.every((i) => i.cancelledAt !== null);
+}
+
+/** Por qué no se pudo descartar, en el código que traduce la pantalla. */
+export type DiscardFailure = "not_found" | "not_a_pos_ticket" | "ticket_not_empty";
+
+/**
+ * Descarta un tiquete de caja vacío DENTRO de la transacción y bajo el
+ * lock de la cuenta.
+ *
+ * Antes se leía fuera y se actualizaba sólo por id: entre las dos cosas
+ * el otro cajero podía guardar una ronda o entrar un pago, y el descarte
+ * los cancelaba igual. Ahora la lectura que decide es la de adentro.
+ */
+export async function discardPosTicketInTx(
+  tx: Prisma.TransactionClient,
+  orderId: string,
+  restaurantId: string,
+): Promise<{ ok: true; shortCode: string } | { ok: false; error: DiscardFailure }> {
+  const order = await tx.order.findUnique({
+    where: { id: orderId },
+    select: {
+      id: true,
+      status: true,
+      restaurantId: true,
+      shortCode: true,
+      table: { select: { kind: true } },
+      items: { select: { cancelledAt: true } },
+      payments: { select: { id: true } },
+    },
+  });
+  if (!order || order.restaurantId !== restaurantId) return { ok: false, error: "not_found" };
+  // Sólo tiquetes de caja: esta ruta no descarta mesas ni facturas.
+  if (order.table.kind !== "pos") return { ok: false, error: "not_a_pos_ticket" };
+  if (!canDiscardPosTicket(order)) return { ok: false, error: "ticket_not_empty" };
+  await tx.order.update({ where: { id: order.id }, data: { status: "cancelled" } });
+  return { ok: true, shortCode: order.shortCode };
 }

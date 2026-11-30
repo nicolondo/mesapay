@@ -3253,7 +3253,10 @@
     "sheetPickFirst": "Pick {group}",
     "errorOpen": "We couldn't open the ticket. Try again.",
     "errorSend": "We couldn't send the order. Try again.",
-    "errorNetwork": "No connection. Check the network and try again."
+    "errorNetwork": "No connection. Check the network and try again.",
+    "errorName": "We could not save the name. Check it and try again.",
+    "errorDiscard": "We could not discard the ticket.",
+    "errorDiscardBusy": "This ticket already has activity: it cannot be discarded."
   },
   "opPosCfg": {
     "noRestaurant": "No active restaurant.",

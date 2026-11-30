@@ -3253,7 +3253,10 @@
     "sheetPickFirst": "Escolha {group}",
     "errorOpen": "Não conseguimos abrir o pedido. Tente de novo.",
     "errorSend": "Não conseguimos enviar o pedido. Tente de novo.",
-    "errorNetwork": "Sem conexão. Verifique a rede e tente de novo."
+    "errorNetwork": "Sem conexão. Verifique a rede e tente de novo.",
+    "errorName": "Não conseguimos salvar o nome. Confira e tente de novo.",
+    "errorDiscard": "Não conseguimos descartar o tíquete.",
+    "errorDiscardBusy": "Este tíquete já teve movimento: não dá para descartar."
   },
   "opPosCfg": {
     "noRestaurant": "Nenhum restaurante ativo.",

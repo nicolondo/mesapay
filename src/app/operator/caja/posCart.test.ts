@@ -6,12 +6,15 @@ import {
   cartLineKey,
   cartSubtotalCents,
   cartToOrderItems,
+  clampQty,
   defaultSelections,
+  lineAtMaxQty,
   missingRequiredGroups,
   setLineQty,
   unitPriceCents,
   type PosMenuItem,
 } from "./posCart";
+import { ROUND_ITEM_MAX_QTY } from "@/lib/orders/roundLimits";
 
 const capuchino: PosMenuItem = {
   id: "cap", categoryId: "cafe", name: "Capuchino", priceCents: 7200, available: true,
@@ -174,5 +177,39 @@ describe("cartToOrderItems — el cuerpo que espera la API de siempre", () => {
       { menuItemId: "cap", qty: 2, selections: { tam: "Grande" } },
       { menuItemId: "tinto", qty: 1, selections: {}, notes: "frío" },
     ]);
+  });
+});
+
+describe("el tope de cantidad es el del servidor", () => {
+  const cafe: PosMenuItem = {
+    id: "m9", categoryId: "c1", name: "Americano",
+    priceCents: 450_000, available: true, modifiers: [],
+  };
+
+  it("sumar de a toques se frena en el máximo, no lo pasa", () => {
+    let cart = addToCart([], cafe);
+    for (let i = 0; i < 40; i++) cart = addToCart(cart, cafe);
+    expect(cart[0].qty).toBe(ROUND_ITEM_MAX_QTY);
+    expect(lineAtMaxQty(cart[0].qty)).toBe(true);
+  });
+
+  it("pedir 50 de una vez tampoco: el endpoint rebotaba el tiquete entero", () => {
+    expect(addToCart([], cafe, { qty: 50 })[0].qty).toBe(ROUND_ITEM_MAX_QTY);
+  });
+
+  it("corregir la cantidad a mano respeta el mismo tope", () => {
+    const cart = addToCart([], cafe);
+    expect(setLineQty(cart, cart[0].key, 99)[0].qty).toBe(ROUND_ITEM_MAX_QTY);
+  });
+
+  it("bajar a cero sigue borrando la línea", () => {
+    const cart = addToCart([], cafe);
+    expect(setLineQty(cart, cart[0].key, 0)).toEqual([]);
+  });
+
+  it("clampQty redondea y acota", () => {
+    expect(clampQty(0)).toBe(1);
+    expect(clampQty(2.7)).toBe(2);
+    expect(clampQty(ROUND_ITEM_MAX_QTY + 1)).toBe(ROUND_ITEM_MAX_QTY);
   });
 });

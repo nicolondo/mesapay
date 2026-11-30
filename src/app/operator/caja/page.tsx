@@ -1,10 +1,7 @@
 import { notFound } from "next/navigation";
 import { getLocale } from "next-intl/server";
 import { db } from "@/lib/db";
-import { getActiveRestaurantId } from "@/lib/activeRestaurant";
-import { staffForRestaurant } from "@/lib/staffAccess";
-import { CHECKOUT_STAFF_ROLES } from "@/lib/payments/staffCheckout";
-import { isChargeBlocked } from "@/lib/chargeGuard";
+import { posAccess, posDenied } from "@/lib/pos/posPolicy";
 import { normalizeModifiers } from "@/lib/modifiers";
 import { ensureDefaultMenu } from "@/lib/menus";
 import { asSalesTaxKind } from "@/lib/checkoutTax";
@@ -28,19 +25,18 @@ export const dynamic = "force-dynamic";
  * pueda dejar puesta en el servidor. Ver src/lib/pos/posTableKind.ts.
  */
 export default async function CajaPage() {
-  const restaurantId = await getActiveRestaurantId();
-  if (!restaurantId) notFound();
-
-  // Los mismos que pueden cobrar: un tiquete de caja nace para cobrarse.
-  const session = await staffForRestaurant(restaurantId, [...CHECKOUT_STAFF_ROLES]);
-  if (!session?.user) notFound();
-  if (await isChargeBlocked(session.user.role, restaurantId)) notFound();
+  // LA MISMA política que las rutas que escriben tiquetes, en un solo
+  // sitio (src/lib/pos/posPolicy.ts): rol, «solo el administrador cobra»
+  // y el interruptor del comercio. Cualquier negativa es un 404 — la
+  // pantalla no existe para quien no la tiene.
+  const access = await posAccess();
+  if (posDenied(access)) notFound();
+  const { restaurantId } = access;
 
   const tenant = await db.restaurant.findUnique({
     where: { id: restaurantId },
     select: {
       slug: true,
-      posEnabled: true,
       posTipSuggested: true,
       serviceMode: true,
       salesTaxKind: true,
@@ -48,8 +44,7 @@ export default async function CajaPage() {
       country: true,
     },
   });
-  // Apagado ⇒ la pantalla no existe para este comercio.
-  if (!tenant?.posEnabled) notFound();
+  if (!tenant) notFound();
 
   await ensureDefaultMenu(restaurantId);
   const locale = (await getLocale()) as Locale;

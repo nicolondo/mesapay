@@ -141,9 +141,12 @@ const btn = (page: Page, name: RegExp) =>
  * caja ancha no hay nada que abrir.
  */
 async function abrirCajon(page: Page) {
-  const nombre = page.locator("#pos-customer-name");
+  // Entre lo VISIBLE y la primera, como todo acá: durante un
+  // `router.refresh()` (el Salón refresca solo) el árbol viejo y el
+  // nuevo conviven un instante y hay dos copias del mismo cajón.
+  const nombre = nameField(page).first();
   if (await nombre.isVisible()) return;
-  await page.locator("[data-pos-dock] button").first().click();
+  await page.locator("[data-pos-dock] button").locator("visible=true").first().click();
   await expect(nombre).toBeVisible();
 }
 
@@ -249,6 +252,101 @@ test("dos tiquetes a la vez: la fila de gente del mostrador", async ({ page }) =
   expect(rows.size).toBe(orders.length);
 });
 
+test("retomar un tiquete guardado NO vuelve a mandar lo mismo", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await nameField(page).fill("Laura");
+  await guardar(page);
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { rounds: true, items: true },
+  });
+  expect(order.rounds).toHaveLength(1);
+
+  // Se vuelve al tiquete guardado y se guarda otra vez. Antes, el
+  // carrito seguía creyendo que su Tinto estaba sin mandar y lo mandaba
+  // de nuevo: dos rondas del mismo plato y el doble de plata.
+  await page.getByRole("button", { name: /Laura/ }).locator("visible=true").first().click();
+  await abrirCajon(page);
+  await btn(page, /Guardar y seguir/).click();
+  await page.waitForTimeout(1200);
+
+  const despues = await db.order.findUniqueOrThrow({
+    where: { id: order.id },
+    include: { rounds: true, items: true },
+  });
+  expect(despues.rounds).toHaveLength(1);
+  expect(despues.items).toHaveLength(1);
+  expect(despues.subtotalCents).toBe(order.subtotalCents);
+});
+
+test("borrar el nombre lo borra también en la cuenta", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await nameField(page).fill("Laura");
+  await guardar(page);
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+  });
+  expect(order.customerName).toBe("Laura");
+
+  // Se retoma, se borra el nombre y se guarda: antes el PATCH no se
+  // mandaba y la cuenta se quedaba llamando «Laura» a otra persona.
+  await page.getByRole("button", { name: /Laura/ }).locator("visible=true").first().click();
+  await abrirCajon(page);
+  await nameField(page).fill("");
+  await btn(page, /Guardar y seguir/).click();
+  await page.waitForTimeout(1200);
+
+  const despues = await db.order.findUniqueOrThrow({ where: { id: order.id } });
+  expect(despues.customerName).toBeNull();
+});
+
+test("un dígito en la nota no cambia el precio del plato", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+
+  await btn(page, /Capuchino/).click();
+  const hoja = page.locator('[role="dialog"]').locator("visible=true");
+  await expect(hoja).toBeVisible();
+  // Mediano elegido a mano; «Grande» cuesta $1.400 más.
+  await hoja.getByRole("radio", { name: /Mediano/ }).locator("visible=true").click();
+  const agregar = hoja.getByRole("button", { name: /^Agregar ·/ }).locator("visible=true");
+  const antes = await agregar.innerText();
+
+  const nota = hoja.getByRole("textbox").locator("visible=true");
+  await nota.fill("");
+  await nota.type("2 sin azúcar");
+
+  // La nota quedó como se escribió y el precio no se movió.
+  await expect(nota).toHaveValue("2 sin azúcar");
+  expect(await agregar.innerText()).toBe(antes);
+  await expect(hoja.getByRole("radio", { name: /Grande/ })).toHaveAttribute("aria-checked", "false");
+
+  // Y Enter desde la nota tampoco agrega el plato a la fuerza.
+  await nota.press("Enter");
+  await expect(hoja).toBeVisible();
+
+  await agregar.click();
+  await abrirCajon(page);
+  await guardar(page);
+
+  const item = await db.orderItem.findFirstOrThrow({
+    where: { order: { restaurantId: restaurant.id, table: { kind: "pos" } } },
+  });
+  expect(item.notes).toContain("2 sin azúcar");
+  // 720.000 = el capuchino mediano, sin el recargo del grande.
+  expect(item.priceCentsSnapshot).toBe(720_000);
+});
+
 test("sin nombre se cobra igual: el tiquete cae a su código corto", async ({ page }) => {
   const { restaurant } = await fixture(page);
   await caja(page);
@@ -316,6 +414,9 @@ test.describe("en el datáfono (360×640)", () => {
     await expect(search(page)).toBeVisible();
 
     await btn(page, /Tinto campesino/).click();
+    // Se mide con la pantalla QUIETA: durante un `router.refresh()` el
+    // árbol viejo y el nuevo conviven y habría dos cajones que medir.
+    await expect.poll(() => page.locator("[data-pos-dock]").count()).toBe(1);
     await expect(page.locator("[data-pos-dock]")).toBeVisible();
 
     const medidas = await page.evaluate(() => {

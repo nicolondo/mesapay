@@ -3,22 +3,22 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getLocale } from "next-intl/server";
 import { db } from "@/lib/db";
-import { getActiveRestaurantId } from "@/lib/activeRestaurant";
+import { lockOrder } from "@/lib/orderLock";
 import { publishOrderEvent } from "@/lib/events";
 import { recordAuditEvent } from "@/lib/auditLog";
-import { staffForRestaurant } from "@/lib/staffAccess";
-import { CHECKOUT_STAFF_ROLES } from "@/lib/payments/staffCheckout";
-import { isChargeBlocked } from "@/lib/chargeGuard";
-import { canDiscardPosTicket, openPosTicketInTx } from "@/lib/pos/posTicket";
+import { posAccess, posDenied } from "@/lib/pos/posPolicy";
+import { discardPosTicketInTx, openPosTicketInTx } from "@/lib/pos/posTicket";
 import { customerNameSchema } from "@/lib/orders/customerNameSchema";
 
 /**
- * Tiquetes del POS de mostrador: abrir uno nuevo y descartar uno vacío.
+ * Tiquetes del POS de mostrador: abrir uno nuevo, renombrarlo y descartar
+ * uno vacío.
  *
- * Quién: los mismos que pueden COBRAR en el comercio
- * (`CHECKOUT_STAFF_ROLES`), porque un tiquete de caja nace para cobrarse.
- * Con «solo el administrador inicia el cobro» encendido, el mesero queda
- * fuera, igual que en el resto de los caminos de cobro.
+ * Quién: `posAccess` — LA MISMA política que la pantalla
+ * (src/lib/pos/posPolicy.ts). Tenerla en un solo sitio es el punto: antes
+ * la página y esta ruta admitían conjuntos de roles distintos y a un
+ * mesero la pantalla le daba 404 mientras la API le dejaba abrir y
+ * descartar tiquetes del comercio entero.
  *
  * El POS tiene que estar ENCENDIDO en el comercio (`Restaurant.posEnabled`).
  * Ese es el freno que impide que exista una fila `kind = pos` antes de
@@ -29,32 +29,11 @@ import { customerNameSchema } from "@/lib/orders/customerNameSchema";
  * Los errores viajan como CÓDIGO, nunca como texto: el cliente traduce.
  */
 
-/** Acceso común a las dos operaciones. */
-async function requirePos() {
-  const restaurantId = await getActiveRestaurantId();
-  if (!restaurantId) return { error: "no_restaurant" as const, status: 400 };
-  const session = await staffForRestaurant(restaurantId, [...CHECKOUT_STAFF_ROLES]);
-  if (!session?.user) return { error: "forbidden" as const, status: 403 };
-  // «Solo el administrador inicia el cobro»: un tiquete de caja ES el
-  // inicio de un cobro, así que vale el mismo guard que el resto.
-  if (await isChargeBlocked(session.user.role, restaurantId)) {
-    return { error: "charge_admin_only" as const, status: 403 };
-  }
-  const tenant = await db.restaurant.findUnique({
-    where: { id: restaurantId },
-    select: { posEnabled: true },
-  });
-  // Apagado ⇒ la ruta no existe para este comercio. 404 y no 403: no es un
-  // permiso que le falte a esta persona, es una función que no tiene.
-  if (!tenant?.posEnabled) return { error: "pos_disabled" as const, status: 404 };
-  return { restaurantId, userId: session.user.id };
-}
-
 const openBody = z.object({ customerName: customerNameSchema.optional() });
 
 async function POSTHandler(req: Request) {
-  const access = await requirePos();
-  if ("error" in access) {
+  const access = await posAccess();
+  if (posDenied(access)) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
   const parsed = openBody.safeParse(await req.json().catch(() => ({})));
@@ -72,6 +51,11 @@ async function POSTHandler(req: Request) {
       customerName: parsed.data.customerName ?? null,
     }),
   );
+  // El dueño apagó la caja mientras esta apertura esperaba el lock del
+  // pool. No se creó nada: se responde como si la ruta no existiera.
+  if (!opened) {
+    return NextResponse.json({ error: "pos_disabled" }, { status: 404 });
+  }
 
   await recordAuditEvent({
     kind: "order.pos_ticket.open",
@@ -113,8 +97,8 @@ const renameBody = z.object({
  * así que tiene que poder llegar a un tiquete ya abierto.
  */
 async function PATCHHandler(req: Request) {
-  const access = await requirePos();
-  if ("error" in access) {
+  const access = await posAccess();
+  if (posDenied(access)) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
   const parsed = renameBody.safeParse(await req.json().catch(() => null));
@@ -154,8 +138,8 @@ const discardBody = z.object({ orderId: z.string().min(1) });
  * deja rastro de qué se canceló y por qué.
  */
 async function DELETEHandler(req: Request) {
-  const access = await requirePos();
-  if ("error" in access) {
+  const access = await posAccess();
+  if (posDenied(access)) {
     return NextResponse.json({ error: access.error }, { status: access.status });
   }
   const parsed = discardBody.safeParse(await req.json().catch(() => null));
@@ -163,44 +147,28 @@ async function DELETEHandler(req: Request) {
     return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
 
-  const order = await db.order.findUnique({
-    where: { id: parsed.data.orderId },
-    select: {
-      id: true,
-      status: true,
-      restaurantId: true,
-      shortCode: true,
-      table: { select: { kind: true } },
-      items: { select: { cancelledAt: true } },
-      payments: { select: { id: true } },
-    },
+  // Validar y cancelar en la MISMA transacción, con la cuenta bloqueada:
+  // entre la lectura y el update cabía una ronda guardada por el otro
+  // cajero o un pago, y el descarte los cancelaba igual.
+  const discarded = await db.$transaction(async (tx) => {
+    await lockOrder(tx, parsed.data.orderId);
+    return discardPosTicketInTx(tx, parsed.data.orderId, access.restaurantId);
   });
-  if (!order || order.restaurantId !== access.restaurantId) {
-    return NextResponse.json({ error: "not_found" }, { status: 404 });
+  if (!discarded.ok) {
+    const status = discarded.error === "not_found" ? 404 : discarded.error === "not_a_pos_ticket" ? 400 : 409;
+    return NextResponse.json({ error: discarded.error }, { status });
   }
-  // Sólo tiquetes de caja: esta ruta no descarta mesas ni facturas.
-  if (order.table.kind !== "pos") {
-    return NextResponse.json({ error: "not_a_pos_ticket" }, { status: 400 });
-  }
-  if (!canDiscardPosTicket(order)) {
-    return NextResponse.json({ error: "ticket_not_empty" }, { status: 409 });
-  }
-
-  await db.order.update({
-    where: { id: order.id },
-    data: { status: "cancelled" },
-  });
 
   await recordAuditEvent({
     kind: "order.pos_ticket.discard",
     restaurantId: access.restaurantId,
-    target: { type: "order", id: order.id },
-    summary: `Descartó el tiquete de caja vacío ${order.shortCode}`,
+    target: { type: "order", id: parsed.data.orderId },
+    summary: `Descartó el tiquete de caja vacío ${discarded.shortCode}`,
   });
 
   publishOrderEvent(access.restaurantId, {
     type: "order.updated",
-    orderId: order.id,
+    orderId: parsed.data.orderId,
   });
 
   return NextResponse.json({ ok: true });

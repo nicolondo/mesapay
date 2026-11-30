@@ -8,7 +8,9 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { db } from "../src/lib/db";
-import { openPosTicketInTx, nextPosTableNumber } from "../src/lib/pos/posTicket";
+import { lockPosTickets, openPosTicketInTx, nextPosTableNumber } from "../src/lib/pos/posTicket";
+import { openManualInvoiceInTx } from "../src/lib/manualInvoice";
+import { topSellingMenuItemIds } from "../src/lib/pos/posBestSellers";
 
 const url = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
 if (!["127.0.0.1", "localhost"].includes(url.hostname) || !/^\/mesapay_.*(?:test|validation)$/.test(url.pathname)) {
@@ -32,7 +34,11 @@ async function openTicketLikeRoute(restaurantId: string) {
     select: { posEnabled: true },
   });
   if (!tenant?.posEnabled) return { error: "pos_disabled" as const };
-  return db.$transaction((tx) => openPosTicketInTx(tx, { restaurantId, locale: "es" }));
+  const opened = await db.$transaction((tx) =>
+    openPosTicketInTx(tx, { restaurantId, locale: "es" }),
+  );
+  // `null` = el interruptor se apagó mientras esperábamos el lock.
+  return opened ?? { error: "pos_disabled" as const };
 }
 
 const posRows = (restaurantId: string) =>
@@ -117,7 +123,7 @@ describe("con el POS encendido", () => {
       openPosTicketInTx(tx, { restaurantId, locale: "es", customerName: "  Laura\n Gómez " }),
     );
     const order = await db.order.findUniqueOrThrow({
-      where: { id: opened.orderId },
+      where: { id: opened!.orderId },
       select: { customerName: true },
     });
     // La ruta lo pasa por `customerNameSchema`; acá se guarda lo que llega.
@@ -146,5 +152,114 @@ describe("con el POS encendido", () => {
       select: { reservable: true, floorX: true, floorY: true, kind: true },
     });
     expect(table).toMatchObject({ kind: "pos", reservable: false, floorX: null, floorY: null });
+  });
+});
+
+describe("apagar la caja y abrir un tiquete no se pisan", () => {
+  // La carrera del revisor: el guard lee `posEnabled` ANTES de la
+  // transacción, así que una apertura que espera el lock del pool podía
+  // crear su fila DESPUÉS del apagado. Y una fila `pos` no se borra: la
+  // FK `Order.tableId` es RESTRICT.
+  it("la apertura que esperaba el lock ve el apagado y no crea nada", async () => {
+    const restaurantId = await newTenant(true);
+
+    // A: toma el lock, se demora y apaga la caja.
+    const apagar = db.$transaction(
+      async (tx) => {
+        await lockPosTickets(tx, restaurantId);
+        await new Promise((r) => setTimeout(r, 300));
+        await tx.restaurant.update({ where: { id: restaurantId }, data: { posEnabled: false } });
+      },
+      { timeout: 15_000 },
+    );
+
+    // B: arranca con la caja todavía encendida y se queda esperando.
+    await new Promise((r) => setTimeout(r, 60));
+    const abrir = db.$transaction(
+      (tx) => openPosTicketInTx(tx, { restaurantId, locale: "es" }),
+      { timeout: 15_000 },
+    );
+
+    const [, opened] = await Promise.all([apagar, abrir]);
+    expect(opened).toBeNull();
+    expect(await posRows(restaurantId)).toBe(0);
+    expect(await db.order.count({ where: { restaurantId } })).toBe(0);
+  });
+
+  it("si el apagado llega DESPUÉS, el tiquete abierto sigue siendo válido", async () => {
+    const restaurantId = await newTenant(true);
+    const opened = await openTicketLikeRoute(restaurantId);
+    if ("error" in opened) throw new Error(opened.error);
+    await db.restaurant.update({ where: { id: restaurantId }, data: { posEnabled: false } });
+    expect(await posRows(restaurantId)).toBe(1);
+  });
+});
+
+describe("caja y factura manual no se pelean el número de fila", () => {
+  it("abiertas EN PARALELO, ninguna choca con la unique", async () => {
+    const restaurantId = await newTenant(true);
+    // -1000 ya ocupada: a partir de acá las dos bajan desde el mismo
+    // mínimo y, con locks distintos, calculaban las dos -1001 (P2002).
+    const primera = await openTicketLikeRoute(restaurantId);
+    if ("error" in primera) throw new Error(primera.error);
+
+    const [manual, pos] = await Promise.all([
+      db.$transaction((tx) => openManualInvoiceInTx(tx, { restaurantId, locale: "es" })),
+      db.$transaction((tx) => openPosTicketInTx(tx, { restaurantId, locale: "es" })),
+    ]);
+    expect(pos).not.toBeNull();
+    expect(manual.tableNumber).not.toBe(pos!.tableNumber);
+
+    const numbers = (await db.table.findMany({ where: { restaurantId }, select: { number: true } }))
+      .map((t) => t.number);
+    expect(new Set(numbers).size).toBe(numbers.length);
+  });
+
+  it("intercaladas en serie tampoco repiten número", async () => {
+    const restaurantId = await newTenant(true);
+    for (let i = 0; i < 3; i++) {
+      await db.$transaction((tx) => openManualInvoiceInTx(tx, { restaurantId, locale: "es" }));
+      await db.$transaction((tx) => openPosTicketInTx(tx, { restaurantId, locale: "es" }));
+    }
+    const numbers = (await db.table.findMany({ where: { restaurantId }, select: { number: true } }))
+      .map((t) => t.number);
+    expect(numbers).toHaveLength(6);
+    expect(new Set(numbers).size).toBe(6);
+  });
+});
+
+describe("«Más vendidos» cuenta ventas COBRADAS", () => {
+  it("un pedido abandonado o cancelado no empuja un plato a la primera pestaña", async () => {
+    const restaurantId = await newTenant(true);
+    const category = await db.category.create({
+      data: { restaurantId, label: "Café", slug: `cafe-${randomUUID()}` },
+    });
+    const mk = (name: string) =>
+      db.menuItem.create({ data: { restaurantId, categoryId: category.id, name, priceCents: 1000 } });
+    const cobrado = await mk("Cobrado");
+    const abandonado = await mk("Abandonado");
+    const cancelado = await mk("Cancelado");
+
+    const table = await db.table.create({
+      data: { restaurantId, number: 1, qrToken: randomUUID() },
+    });
+    const order = (status: "paid" | "open" | "cancelled") =>
+      db.order.create({
+        data: { restaurantId, tableId: table.id, status, shortCode: randomUUID().slice(0, 6) },
+      });
+    const pagada = await order("paid");
+    const abierta = await order("open");
+    const anulada = await order("cancelled");
+
+    const line = (orderId: string, menuItemId: string, qty: number) =>
+      db.orderItem.create({
+        data: { orderId, menuItemId, qty, nameSnapshot: "x", priceCentsSnapshot: 1000 },
+      });
+    await line(pagada.id, cobrado.id, 1);
+    // Diez unidades cada uno: si contaran, irían primero.
+    await line(abierta.id, abandonado.id, 10);
+    await line(anulada.id, cancelado.id, 10);
+
+    expect(await topSellingMenuItemIds(db, restaurantId)).toEqual([cobrado.id]);
   });
 });

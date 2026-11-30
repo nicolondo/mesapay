@@ -14,6 +14,7 @@ import { toTerminalAttemptView } from "@/lib/payments/terminalAttempt";
 import { asBreBState } from "@/lib/payments/breB/view";
 import { ServeBoard } from "./ServeBoard";
 import { staffPrintAccessFor } from "@/lib/print/staffPrint";
+import { servableRoundsWhere } from "@/lib/pos/posServe";
 
 export const dynamic = "force-dynamic";
 
@@ -57,7 +58,11 @@ export default async function ServePage() {
     breBPending,
   ] = await Promise.all([
     db.round.findMany({
-      where: {
+      // Una ronda de CAJA sin cobrar no se entrega: sus platos de
+      // mostrador nacen "ready" aunque el cliente todavía no haya
+      // pagado. Se compone con AND para que ningún spread de acá la
+      // pise. Ver src/lib/pos/posServe.ts.
+      where: servableRoundsWhere({
         order: {
           restaurantId,
           // IMPORTANTE: incluimos órdenes pagas. Si el cliente paga
@@ -73,7 +78,7 @@ export default async function ServePage() {
         items: {
           some: { kitchenStatus: "ready", servedAt: null, cancelledAt: null },
         },
-      },
+      }),
       include: {
         order: { include: { table: true } },
         items: {

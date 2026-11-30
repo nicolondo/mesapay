@@ -1,5 +1,9 @@
 // Tiquetes de caja: quién puede abrirlos, el freno del interruptor y qué
 // se puede descartar.
+//
+// El acceso se deja correr DE VERDAD (`posPolicy`), con la sesión y el
+// comercio mockeados: lo que hay que proteger es justamente que la ruta
+// no se desvíe de la política de la pantalla.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
@@ -13,22 +17,23 @@ const m = vi.hoisted(() => ({
   audit: vi.fn(),
   publish: vi.fn(),
   openTicket: vi.fn(),
+  discard: vi.fn(),
 }));
 vi.mock("@/lib/secureApi", () => ({ secureApi: (h: unknown) => h }));
-vi.mock("@/lib/staffAccess", async (orig) => ({
-  ...(await orig<Record<string, unknown>>()),
-  staffForRestaurant: async () => (m.role ? { user: { id: "u1", role: m.role } } : null),
-}));
 vi.mock("@/lib/activeRestaurant", () => ({
   getActiveRestaurantId: async () => m.restaurantId,
+  getActiveContext: async () =>
+    m.role ? { restaurantId: m.restaurantId, session: { user: { id: "u1", role: m.role } } } : null,
 }));
 vi.mock("@/lib/chargeGuard", () => ({ isChargeBlocked: async () => m.chargeBlocked }));
 vi.mock("@/lib/auditLog", () => ({ recordAuditEvent: m.audit }));
 vi.mock("@/lib/events", () => ({ publishOrderEvent: m.publish }));
+vi.mock("@/lib/orderLock", () => ({ lockOrder: async () => undefined }));
 vi.mock("next-intl/server", () => ({ getLocale: async () => "es" }));
 vi.mock("@/lib/pos/posTicket", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   openPosTicketInTx: m.openTicket,
+  discardPosTicketInTx: m.discard,
 }));
 vi.mock("@/lib/db", () => ({
   db: {
@@ -58,16 +63,26 @@ beforeEach(() => {
   m.audit.mockReset().mockResolvedValue(undefined);
   m.publish.mockReset();
   m.openTicket.mockReset().mockResolvedValue(m.opened);
+  m.discard.mockReset().mockResolvedValue({ ok: true, shortCode: "AAA111" });
 });
 
 describe("abrir un tiquete: quién", () => {
-  it.each(["operator", "platform_admin", "group_admin", "mesero", "terminal"])(
-    "%s puede: son los mismos que cobran",
+  it.each(["operator", "platform_admin", "group_admin"])(
+    "%s puede: son los mismos que entran a la pantalla",
     async (role) => {
       m.role = role;
       expect((await call(POST, "POST", {})).status).toBe(201);
     },
   );
+
+  // La regresión: el layout de /operator los manda a la calle, así que la
+  // API tampoco puede abrirles tiquetes del comercio entero.
+  it.each(["mesero", "terminal", "kitchen", "bar"])("%s NO puede", async (role) => {
+    m.role = role;
+    const res = await call(POST, "POST", {});
+    expect(res.status).toBe(403);
+    expect(m.openTicket).not.toHaveBeenCalled();
+  });
 
   it("sin sesión del comercio, no", async () => {
     m.role = null;
@@ -87,6 +102,15 @@ describe("abrir un tiquete: quién", () => {
     m.restaurantId = null;
     expect((await call(POST, "POST", {})).status).toBe(400);
   });
+
+  it("renombrar y descartar usan la MISMA puerta", async () => {
+    m.role = "mesero";
+    m.order = { id: "o1", restaurantId: "r1", status: "open", table: { kind: "pos" } };
+    expect((await call(PATCH, "PATCH", { orderId: "o1", customerName: "X" })).status).toBe(403);
+    expect((await call(DELETE, "DELETE", { orderId: "o1" })).status).toBe(403);
+    expect(m.orderUpdate).not.toHaveBeenCalled();
+    expect(m.discard).not.toHaveBeenCalled();
+  });
 });
 
 describe("abrir un tiquete: el freno del interruptor", () => {
@@ -97,6 +121,17 @@ describe("abrir un tiquete: el freno del interruptor", () => {
     expect(await res.json()).toEqual({ error: "pos_disabled" });
     expect(m.openTicket).not.toHaveBeenCalled();
     expect(m.audit).not.toHaveBeenCalled();
+  });
+
+  // Se apagó mientras la apertura esperaba el lock del pool: adentro de la
+  // transacción se vuelve a mirar y no se crea la fila.
+  it("si se apaga en el camino, se responde como inexistente", async () => {
+    m.openTicket.mockResolvedValue(null);
+    const res = await call(POST, "POST", {});
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "pos_disabled" });
+    expect(m.audit).not.toHaveBeenCalled();
+    expect(m.publish).not.toHaveBeenCalled();
   });
 
   it("encendido, devuelve la orden y su fila, y deja rastro", async () => {
@@ -152,6 +187,14 @@ describe("renombrar", () => {
     });
   });
 
+  it("mandar null explícito también lo borra", async () => {
+    await call(PATCH, "PATCH", { orderId: "o1", customerName: null });
+    expect(m.orderUpdate).toHaveBeenCalledWith({
+      where: { id: "o1" },
+      data: { customerName: null },
+    });
+  });
+
   it("una cuenta de otro comercio no se toca", async () => {
     m.order = { ...m.order, restaurantId: "otro" };
     expect((await call(PATCH, "PATCH", { orderId: "o1", customerName: "X" })).status).toBe(404);
@@ -172,53 +215,40 @@ describe("renombrar", () => {
 });
 
 describe("descartar", () => {
-  const base = {
-    id: "o1",
-    restaurantId: "r1",
-    status: "open",
-    shortCode: "AAA111",
-    table: { kind: "pos" },
-    items: [],
-    payments: [],
-  };
-
-  it("un tiquete vacío se descarta y queda cancelado", async () => {
-    m.order = base;
+  it("un tiquete vacío se descarta bajo el lock de la cuenta", async () => {
     const res = await call(DELETE, "DELETE", { orderId: "o1" });
     expect(res.status).toBe(200);
-    expect(m.orderUpdate).toHaveBeenCalledWith({
-      where: { id: "o1" },
-      data: { status: "cancelled" },
-    });
+    // La decisión la toma la lectura de ADENTRO de la transacción.
+    expect(m.discard).toHaveBeenCalledWith(expect.anything(), "o1", "r1");
     expect(m.audit).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "order.pos_ticket.discard" }),
     );
   });
 
   it("con comida pedida NO: eso se cancela por el camino de siempre", async () => {
-    m.order = { ...base, items: [{ cancelledAt: null }] };
+    m.discard.mockResolvedValue({ ok: false, error: "ticket_not_empty" });
     const res = await call(DELETE, "DELETE", { orderId: "o1" });
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: "ticket_not_empty" });
-    expect(m.orderUpdate).not.toHaveBeenCalled();
-  });
-
-  it("con un cobro encima, tampoco", async () => {
-    m.order = { ...base, payments: [{ id: "p1" }] };
-    expect((await call(DELETE, "DELETE", { orderId: "o1" })).status).toBe(409);
+    expect(m.audit).not.toHaveBeenCalled();
+    expect(m.publish).not.toHaveBeenCalled();
   });
 
   it("una mesa del salón no se descarta por acá", async () => {
-    m.order = { ...base, table: { kind: "standard" } };
+    m.discard.mockResolvedValue({ ok: false, error: "not_a_pos_ticket" });
     const res = await call(DELETE, "DELETE", { orderId: "o1" });
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "not_a_pos_ticket" });
   });
 
+  it("de otro comercio, no existe", async () => {
+    m.discard.mockResolvedValue({ ok: false, error: "not_found" });
+    expect((await call(DELETE, "DELETE", { orderId: "o1" })).status).toBe(404);
+  });
+
   it("con el POS apagado no se descarta nada", async () => {
     m.posEnabled = false;
-    m.order = base;
     expect((await call(DELETE, "DELETE", { orderId: "o1" })).status).toBe(404);
-    expect(m.orderUpdate).not.toHaveBeenCalled();
+    expect(m.discard).not.toHaveBeenCalled();
   });
 });

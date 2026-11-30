@@ -1787,9 +1787,17 @@ model Round {
   placedByName   String?
   placedByRole   String?
 
+  /// Token de IDEMPOTENCIA del envío, puesto por el cliente (opcional).
+  /// Dos envíos con el mismo token sobre la misma cuenta son el MISMO
+  /// intento: el segundo devuelve esta ronda en vez de crear otra. Sirve
+  /// para el reintento tras perder la respuesta y para el doble toque.
+  /// null en todo lo que no lo manda (la carta del comensal, por ahora).
+  clientToken String?
+
   items OrderItem[]
 
   @@unique([orderId, seq])
+  @@unique([orderId, clientToken])
   @@index([orderId])
   @@index([placedByUserId])
 }

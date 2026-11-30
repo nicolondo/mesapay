@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
+  lock: vi.fn(async () => undefined),
   role: "operator" as string | null,
   restaurantId: "r1" as string | null,
   update: vi.fn(),
@@ -16,7 +17,17 @@ vi.mock("@/lib/activeRestaurant", () => ({
   getActiveRestaurantId: async () => m.restaurantId,
 }));
 vi.mock("@/lib/auditLog", () => ({ recordAuditEvent: m.audit }));
-vi.mock("@/lib/db", () => ({ db: { restaurant: { update: m.update } } }));
+// El interruptor se escribe DENTRO de una transacción que toma el lock
+// del pool de tiquetes: así una apertura que estaba esperando ese lock no
+// puede crear su fila `pos` después del apagado (la fila ya no se borra).
+vi.mock("@/lib/pos/posTicket", () => ({ lockPosTickets: m.lock }));
+vi.mock("@/lib/db", () => ({
+  db: {
+    restaurant: { update: m.update },
+    $transaction: async (fn: (tx: unknown) => unknown) =>
+      fn({ restaurant: { update: m.update } }),
+  },
+}));
 
 import { PUT } from "./route";
 import { POS_SCREEN_SHIPPED } from "@/lib/pos/posSettings";
@@ -33,6 +44,7 @@ beforeEach(() => {
   m.role = "operator";
   m.restaurantId = "r1";
   m.update.mockReset().mockResolvedValue({});
+  m.lock.mockClear();
   m.audit.mockReset().mockResolvedValue(undefined);
 });
 
@@ -50,6 +62,19 @@ describe("quién puede tocar el interruptor", () => {
     m.restaurantId = null;
     expect((await put({ tipSuggested: true })).status).toBe(400);
     expect(m.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("cambiar el interruptor se serializa con abrir tiquetes", () => {
+  it("apagar toma el lock del pool antes de escribir", async () => {
+    expect((await put({ enabled: false })).status).toBe(200);
+    expect(m.lock).toHaveBeenCalledTimes(1);
+    expect(m.update).toHaveBeenCalled();
+  });
+
+  it("tocar sólo la propina no necesita el lock", async () => {
+    expect((await put({ tipSuggested: true })).status).toBe(200);
+    expect(m.lock).not.toHaveBeenCalled();
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CUSTOMER_NAME_MAX_LENGTH, normalizeCustomerName } from "./customerName";
+import { CUSTOMER_NAME_MAX_LENGTH, limitCustomerNameInput, normalizeCustomerName } from "./customerName";
 
 describe("normalizeCustomerName", () => {
   it("deja en paz un nombre normal", () => {
@@ -108,5 +108,26 @@ describe("normalizeCustomerName — los separadores no pegan palabras", () => {
   it("los controles invisibles sí desaparecen, sin dejar espacio", () => {
     expect(normalizeCustomerName("Laura\u0000Gómez")).toBe("LauraGómez");
     expect(normalizeCustomerName("Laura\u0007Gómez")).toBe("LauraGómez");
+  });
+});
+
+describe("el tope MIENTRAS SE ESCRIBE", () => {
+  it("cuenta puntos de código, no unidades UTF-16", () => {
+    // 39 letras + un emoji = 40 puntos de código, 41 unidades UTF-16.
+    const name = "a".repeat(39) + "😀";
+    expect([...name]).toHaveLength(CUSTOMER_NAME_MAX_LENGTH);
+    expect(limitCustomerNameInput(name)).toBe(name);
+    // `maxLength=40` del input lo cortaba acá y dejaba medio par sustituto.
+    expect(name.length).toBe(CUSTOMER_NAME_MAX_LENGTH + 1);
+  });
+
+  it("de ahí en adelante sí recorta, y por puntos de código", () => {
+    const largo = "a".repeat(39) + "😀" + "b";
+    expect([...limitCustomerNameInput(largo)]).toHaveLength(CUSTOMER_NAME_MAX_LENGTH);
+    expect(limitCustomerNameInput(largo).endsWith("😀")).toBe(true);
+  });
+
+  it("no normaliza: el espacio entre dos palabras sigue ahí al teclear", () => {
+    expect(limitCustomerNameInput("Laura ")).toBe("Laura ");
   });
 });

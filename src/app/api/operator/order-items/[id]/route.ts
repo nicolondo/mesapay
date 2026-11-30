@@ -14,6 +14,7 @@ import { notifyAcceptedRoundTicketSafe } from "@/lib/print/enqueue";
 import { itemKitchenStatusData } from "@/lib/kds/roundStatus";
 import { recomputeRoundStatusInTx } from "@/lib/kds/transition";
 import { compBlockedResponse, isCompBlocked } from "@/lib/compGuard";
+import { isUnpaidPosItem } from "@/lib/pos/posServe";
 
 const schema = z
   .object({
@@ -227,6 +228,21 @@ async function PATCHHandler(
       });
     }
 
+    // ENTREGAR UN PLATO DE CAJA SIN COBRAR, NO. Su ronda es prepaga y
+    // sigue `open` hasta que entra la plata, pero el plato de mostrador
+    // nace `ready`, así que sin esto el Salón lo dejaba entregar. La
+    // lectura (la cola del Salón) ya lo esconde; esto cierra la ACCIÓN,
+    // que es la que de verdad regala el café. Ver src/lib/pos/posServe.ts.
+    if (parsed.data.served === true && currentItem.roundId) {
+      const round = await tx.round.findUnique({
+        where: { id: currentItem.roundId },
+        select: { status: true },
+      });
+      if (isUnpaidPosItem({ round, order: currentItem.order })) {
+        throw new Error("POS_ROUND_UNPAID");
+      }
+    }
+
     if (parsed.data.served !== undefined) {
       await tx.orderItem.update({
         where: { id: currentItem.id },
@@ -262,6 +278,10 @@ async function PATCHHandler(
     // elimina esa race.
     });
   } catch (err) {
+    if (err instanceof Error && err.message === "POS_ROUND_UNPAID") {
+      // Código, no texto: la pantalla traduce. Ver src/lib/pos/posServe.ts.
+      return NextResponse.json({ error: "pos_round_unpaid" }, { status: 409 });
+    }
     if (err instanceof Error && err.message === "CANCEL_AFTER_SERVED") {
       return NextResponse.json(
         {

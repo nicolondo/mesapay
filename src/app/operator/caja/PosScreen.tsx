@@ -9,6 +9,7 @@ import type { Locale } from "@/i18n/config";
 import type { RestaurantTax } from "@/lib/salesTax";
 import { formatItemSelections } from "@/lib/modifiers";
 import { PosModifierSheet } from "./PosModifierSheet";
+import { isTypingTarget } from "./posKeyboard";
 import {
   addToCart,
   canQuickAdd,
@@ -16,10 +17,22 @@ import {
   cartSubtotalCents,
   cartToOrderItems,
   defaultSelections,
+  lineAtMaxQty,
   setLineQty,
-  type PosCartLine,
   type PosMenuItem,
 } from "./posCart";
+import {
+  mergeServerTickets,
+  newRoundToken,
+  newTicket,
+  ticketAfterSend,
+  ticketFromSaved,
+  type SavedTicket,
+  type Ticket,
+} from "./posTickets";
+import { limitCustomerNameInput, normalizeCustomerName } from "@/lib/orders/customerName";
+
+export type { SavedTicket };
 
 /**
  * LA CAJA — el POS de mostrador.
@@ -39,67 +52,6 @@ import {
  * comercio: el checkout del personal (`/t/[slug]/pay/[orderId]?op=1`).
  * Acá no hay un segundo motor de cobro.
  */
-
-type TicketLine = {
-  id: string;
-  name: string;
-  qty: number;
-  unitCents: number;
-  notes: string | null;
-  modifiers: unknown;
-  menuItemModifiers: unknown;
-};
-
-export type SavedTicket = {
-  id: string;
-  tableId: string;
-  shortCode: string;
-  customerName: string | null;
-  subtotalCents: number;
-  taxCents: number;
-  discountCents: number;
-  lines: TicketLine[];
-};
-
-/** Un tiquete en la pantalla: el que se arma y los que ya están guardados. */
-type Ticket = {
-  /** Clave local y estable, también para los guardados. */
-  key: string;
-  /** Null mientras el tiquete sólo exista en esta pantalla. */
-  orderId: string | null;
-  /** La fila oculta `kind = pos` sobre la que vive la orden. */
-  tableId: string | null;
-  shortCode: string | null;
-  customerName: string;
-  /** Lo que todavía no se mandó al servidor. */
-  cart: PosCartLine[];
-  /** Lo ya guardado (sólo lectura acá: se corrige desde el cobro). */
-  saved: TicketLine[];
-  savedSubtotalCents: number;
-};
-
-let localTicketSeq = 0;
-const newTicket = (): Ticket => ({
-  key: `local-${++localTicketSeq}`,
-  orderId: null,
-  tableId: null,
-  shortCode: null,
-  customerName: "",
-  cart: [],
-  saved: [],
-  savedSubtotalCents: 0,
-});
-
-const ticketFromSaved = (t: SavedTicket): Ticket => ({
-  key: t.id,
-  orderId: t.id,
-  tableId: t.tableId,
-  shortCode: t.shortCode,
-  customerName: t.customerName ?? "",
-  cart: [],
-  saved: t.lines,
-  savedSubtotalCents: Math.max(0, t.subtotalCents + t.taxCents - t.discountCents),
-});
 
 export function PosScreen({
   tenantSlug,
@@ -144,8 +96,29 @@ export function PosScreen({
 
   const active = tickets.find((x) => x.key === activeKey) ?? tickets[0];
 
+  function patchTicket(key: string, patch: (t: Ticket) => Ticket) {
+    setTickets((prev) => prev.map((x) => (x.key === key ? patch(x) : x)));
+  }
   function patchActive(patch: (t: Ticket) => Ticket) {
-    setTickets((prev) => prev.map((x) => (x.key === active.key ? patch(x) : x)));
+    patchTicket(active.key, patch);
+  }
+
+  /**
+   * CADA REFRESCO DEL SERVIDOR MANDA SOBRE LO GUARDADO. Sin esto, los
+   * tiquetes sólo se leían al montar: al retomar uno ya enviado, la
+   * pantalla seguía creyendo que su carrito estaba sin mandar y lo
+   * volvía a mandar al cobrar — el cliente pagaba el plato dos veces.
+   * El carrito sin enviar y el nombre a medio escribir se conservan.
+   *
+   * Se ajusta DURANTE el render, comparando con el último paquete que
+   * llegó, y no en un efecto: React rehace el render enseguida, sin
+   * pintar el estado viejo y sin la cascada de commits que provoca un
+   * `setState` dentro de `useEffect`.
+   */
+  const [lastServerTickets, setLastServerTickets] = useState(initialTickets);
+  if (lastServerTickets !== initialTickets) {
+    setLastServerTickets(initialTickets);
+    setTickets((prev) => mergeServerTickets(prev, initialTickets));
   }
 
   // ── Catálogo ──────────────────────────────────────────────────────
@@ -195,8 +168,7 @@ export function PosScreen({
     function onKey(e: KeyboardEvent) {
       if (openItem) return; // la hoja tiene su propio teclado
       const target = e.target as HTMLElement | null;
-      const typing =
-        target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
+      const typing = isTypingTarget(target);
       if (e.key === "F2" || (e.key === "/" && !typing)) {
         e.preventDefault();
         searchRef.current?.focus();
@@ -233,9 +205,15 @@ export function PosScreen({
    */
   async function persist(ticket: Ticket): Promise<string | null> {
     setError(null);
-    const name = ticket.customerName.trim() || null;
+    const name = normalizeCustomerName(ticket.customerName);
+    // El MISMO token mientras el envío no se confirme: si la respuesta se
+    // pierde, el reintento manda éste y el servidor devuelve la ronda que
+    // ya creó en vez de duplicar los platos.
+    const token = ticket.roundToken ?? newRoundToken();
+    if (!ticket.roundToken) patchTicket(ticket.key, (x) => ({ ...x, roundToken: token }));
+    const sent = ticket.cart;
     try {
-      let { orderId, tableId } = ticket;
+      let { orderId, tableId, shortCode } = ticket;
       if (!orderId || !tableId) {
         const res = await fetch("/api/operator/pos/tickets", {
           method: "POST",
@@ -246,21 +224,39 @@ export function PosScreen({
           setError(t("errorOpen"));
           return null;
         }
-        const opened = (await res.json()) as { orderId: string; tableId: string };
+        const opened = (await res.json()) as {
+          orderId: string;
+          tableId: string;
+          shortCode: string;
+        };
         orderId = opened.orderId;
         tableId = opened.tableId;
-        const id = orderId;
-        const table = tableId;
-        patchActive((x) => ({ ...x, orderId: id, tableId: table }));
-      } else if (name !== null) {
-        // El cajero pudo escribir el nombre después de abrirlo.
-        await fetch("/api/operator/pos/tickets", {
+        shortCode = opened.shortCode;
+        patchTicket(ticket.key, (x) => ({
+          ...x,
+          orderId: opened.orderId,
+          tableId: opened.tableId,
+          shortCode: opened.shortCode,
+          savedName: name,
+        }));
+      } else if (name !== ticket.savedName) {
+        // El cajero pudo escribir el nombre después de abrir el tiquete —o
+        // BORRARLO. Borrarlo manda `null`: antes se omitía la llamada y la
+        // cuenta se quedaba con el nombre viejo, que es el que sale en la
+        // comanda y en el tablero. Y si el cambio no entra, no se sigue:
+        // más vale no guardar que guardar a nombre de otra persona.
+        const res = await fetch("/api/operator/pos/tickets", {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ orderId, customerName: name }),
-        }).catch(() => undefined);
+        });
+        if (!res.ok) {
+          setError(t("errorName"));
+          return null;
+        }
+        patchTicket(ticket.key, (x) => ({ ...x, savedName: name }));
       }
-      if (ticket.cart.length > 0) {
+      if (sent.length > 0) {
         // La MISMA ruta que usa el mesero y el comensal: un solo motor de
         // órdenes, con sus impuestos, estaciones y descuentos.
         const res = await fetch(`/api/tenant/${tenantSlug}/orders`, {
@@ -269,13 +265,22 @@ export function PosScreen({
           body: JSON.stringify({
             tableId,
             orderId,
-            items: cartToOrderItems(ticket.cart),
+            roundToken: token,
+            items: cartToOrderItems(sent),
           }),
         });
         if (!res.ok) {
           setError(t("errorSend"));
           return null;
         }
+        // Lo enviado pasa a GUARDADO. Lo que el cajero marcó mientras la
+        // petición viajaba se queda en el carrito.
+        const id = orderId;
+        const table = tableId;
+        const code = shortCode;
+        patchTicket(ticket.key, (x) =>
+          ticketAfterSend(x, sent, { orderId: id, tableId: table, shortCode: code }, name),
+        );
       }
       return orderId;
     } catch {
@@ -291,12 +296,9 @@ export function PosScreen({
     setBusy(false);
     if (!orderId) return;
     // El tiquete guardado se queda en la tira y se abre uno en blanco.
-    setTickets((prev) => {
-      const saved = prev.map((x) => (x.key === active.key ? { ...x, orderId } : x));
-      const fresh = newTicket();
-      return [...saved, fresh];
-    });
-    setActiveKey(`local-${localTicketSeq}`);
+    const fresh = newTicket();
+    setTickets((prev) => [...prev, fresh]);
+    setActiveKey(fresh.key);
     setSheetOpen(false);
     router.refresh();
   }
@@ -315,18 +317,28 @@ export function PosScreen({
 
   async function discard() {
     if (lineCount > 0) return;
-    const { orderId } = active;
+    setError(null);
+    const { orderId, key } = active;
     if (orderId) {
       setBusy(true);
-      await fetch("/api/operator/pos/tickets", {
+      // SÓLO SE SACA DE LA PANTALLA SI EL SERVIDOR LO CONFIRMÓ. Antes se
+      // quitaba pasara lo que pasara: si el otro cajero le había guardado
+      // una ronda en el ínterin (409) o la red fallaba, la cuenta seguía
+      // viva en la base y acá había desaparecido.
+      const res = await fetch("/api/operator/pos/tickets", {
         method: "DELETE",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ orderId }),
-      }).catch(() => undefined);
+      }).catch(() => null);
       setBusy(false);
+      if (!res || !res.ok) {
+        setError(t(res?.status === 409 ? "errorDiscardBusy" : "errorDiscard"));
+        router.refresh();
+        return;
+      }
     }
     setTickets((prev) => {
-      const rest = prev.filter((x) => x.key !== active.key);
+      const rest = prev.filter((x) => x.key !== key);
       const next = rest.length > 0 ? rest : [newTicket()];
       setActiveKey(next[0].key);
       return next;
@@ -693,8 +705,10 @@ function TicketPanel({
               ref={nameRef}
               type="text"
               value={ticket.customerName}
-              maxLength={40}
-              onChange={(e) => onName(e.target.value)}
+              // El tope se aplica por PUNTOS DE CÓDIGO, como el servidor:
+              // `maxLength` cuenta unidades UTF-16 y dejaba fuera nombres
+              // válidos de 40 letras con caracteres suplementarios.
+              onChange={(e) => onName(limitCustomerNameInput(e.target.value))}
               placeholder={t("customerNamePlaceholder")}
               className={
                 "w-full h-12 px-3 rounded-[10px] border bg-op-bg text-[17px] font-medium focus:outline-none focus:ring-2 focus:ring-op-accent/40 " +
@@ -756,8 +770,11 @@ function TicketPanel({
                 <button
                   type="button"
                   aria-label={t("qtyPlus")}
+                  // Tope del servidor: pasarse hacía que el endpoint
+                  // rebotara el tiquete entero sin decir qué línea sobraba.
+                  disabled={lineAtMaxQty(l.qty)}
                   onClick={() => onQty(l.key, l.qty + 1)}
-                  className="w-[34px] h-[34px] rounded-lg border border-op-border-2 bg-op-surface text-base leading-none"
+                  className="w-[34px] h-[34px] rounded-lg border border-op-border-2 bg-op-surface text-base leading-none disabled:opacity-35"
                 >
                   +
                 </button>

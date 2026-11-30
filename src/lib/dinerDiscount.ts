@@ -9,28 +9,15 @@
  *   - El mesero lo puede quitar.
  */
 
+import { computeDiscountCents, MAX_DISCOUNT_PCT } from "./discountMath";
 import { lockOrder } from "./orderLock";
 import { db } from "./db";
 
 export const MIN_DISCOUNT_PCT = 1;
-export const MAX_DISCOUNT_PCT = 100;
-
-/**
- * Valor en centavos de un descuento porcentual sobre el subtotal.
- *
- * Pura (sin DB) para poder probarla. Redondea al peso más cercano y nunca
- * devuelve más que el subtotal — un descuento no puede volver la cuenta
- * negativa ni siquiera con un 100 % sobre un subtotal raro.
- */
-export function computeDiscountCents(
-  subtotalCents: number,
-  percent: number | null | undefined,
-): number {
-  if (!percent || percent <= 0) return 0;
-  if (subtotalCents <= 0) return 0;
-  const capped = Math.min(percent, MAX_DISCOUNT_PCT);
-  return Math.min(subtotalCents, Math.round((subtotalCents * capped) / 100));
-}
+// La aritmética vive en `discountMath.ts`, sin imports de servidor, para
+// que la caja pueda proyectar con la MISMA fórmula. Se re-exporta para no
+// cambiarle el sitio a nadie.
+export { computeDiscountCents, MAX_DISCOUNT_PCT };
 
 /** true si el porcentaje está en el rango aceptado. */
 export function isValidDiscountPct(percent: number): boolean {

@@ -3258,8 +3258,10 @@
     "errorDiscard": "No pudimos descartar el tiquete.",
     "errorDiscardBusy": "Este tiquete ya tiene movimiento: no se puede descartar.",
     "errorSendConflict": "Ese envío ya había quedado guardado con otros platos. Recargamos el tiquete.",
-    "linePending": "Sin confirmar",
-    "errorTicketGone": "Ese tiquete ya no está abierto. Lo que marcaste sigue acá: vuelve a guardar y se abre uno nuevo."
+    "errorTicketGone": "Ese tiquete ya no está abierto. Lo que marcaste sigue acá: vuelve a guardar y se abre uno nuevo.",
+    "retrySend": "Reintentar el envío",
+    "sendUncertain": "No sabemos si entró. Reintenta: si ya estaba, no se duplica.",
+    "sendUncertainShort": "Sin confirmar · toca para reintentar"
   },
   "opPosCfg": {
     "noRestaurant": "No hay restaurante activo.",

@@ -3258,8 +3258,10 @@
     "errorDiscard": "We could not discard the ticket.",
     "errorDiscardBusy": "This ticket already has activity: it cannot be discarded.",
     "errorSendConflict": "That submission was already saved with different items. We reloaded the ticket.",
-    "linePending": "Unconfirmed",
-    "errorTicketGone": "That ticket is no longer open. What you rang up is still here: save again and a new one opens."
+    "errorTicketGone": "That ticket is no longer open. What you rang up is still here: save again and a new one opens.",
+    "retrySend": "Retry sending",
+    "sendUncertain": "We do not know if it went through. Retry: if it was in, it will not duplicate.",
+    "sendUncertainShort": "Unconfirmed · tap to retry"
   },
   "opPosCfg": {
     "noRestaurant": "No active restaurant.",

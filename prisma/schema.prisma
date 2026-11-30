@@ -1794,6 +1794,11 @@ model Round {
   /// null en todo lo que no lo manda (la carta del comensal, por ahora).
   clientToken String?
 
+  /// SHA-256 del cuerpo canónico del intento que creó esta ronda. El
+  /// replay compara huellas y nada más: así no depende del catálogo ni
+  /// de lo que pase después con los platos. null fuera del POS.
+  clientBodyHash String?
+
   items OrderItem[]
 
   @@unique([orderId, seq])

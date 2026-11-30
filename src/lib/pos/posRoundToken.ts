@@ -1,19 +1,27 @@
+import { createHash } from "node:crypto";
+
 /**
- * EL TOKEN DE RONDA — la clave de idempotencia del POS de caja.
+ * LA IDENTIDAD DE UN INTENTO DE ENVÍO, guardada y no reconstruida.
  *
- * Sólo se usa en los tiquetes de caja (`kind = "pos"`). En cualquier otra
- * mesa el campo se ignora por completo: no se lee ni se guarda, así que
- * mesas, recogida, factura manual y mostrador clásico se comportan byte a
- * byte como antes aunque alguien mande el token.
+ * El token sólo existe en los tiquetes de caja (`kind = "pos"`). Dos
+ * envíos con el mismo token son el MISMO intento, pero «el mismo
+ * intento» tiene que significar «el mismo cuerpo»: si el cajero agrega
+ * un plato y reintenta con el token viejo, devolver 200 le daría por
+ * guardado algo que la base nunca recibió.
  *
- * Dos envíos con el mismo token son el MISMO intento. Pero «el mismo
- * intento» tiene que significar «el mismo cuerpo»: si el cajero agrega un
- * plato y reintenta con el token viejo, devolver 200 de la ronda vieja le
- * daría por guardado algo que la base nunca recibió. Por eso se compara,
- * y si no coincide se responde 409 en vez de 200.
+ * Antes eso se comprobaba reconstruyendo la firma desde los
+ * `OrderItem`, y fallaba en los dos sentidos: dos opciones «A» y «B»
+ * daban la misma firma que una sola llamada «A|B» (con otro precio), y
+ * borrar físicamente un plato dejaba `menuItemId` en null y convertía un
+ * reintento legítimo en 409.
+ *
+ * Ahora se guarda al crear la ronda el SHA-256 del cuerpo canónico y el
+ * replay compara hashes. El reintento manda la copia inmutable, así que
+ * coincide por construcción, y el hash no depende del catálogo ni de lo
+ * que pase después con los platos.
  */
 
-/** Una línea tal como viaja en el cuerpo del envío. */
+/** Una línea tal como viaja en el cuerpo del envío, ya validada. */
 export type RoundTokenLine = {
   menuItemId: string;
   qty: number;
@@ -21,64 +29,34 @@ export type RoundTokenLine = {
   notes?: string | null;
 };
 
-/** Una línea tal como quedó guardada en la ronda. */
-export type StoredRoundLine = {
-  menuItemId: string | null;
-  qty: number;
-  modifierSelections: unknown;
-  notes: string | null;
-};
-
-/**
- * Firma canónica de una línea: el plato, la cantidad, las opciones y la
- * nota. Las opciones se ordenan —tanto las claves como los valores de una
- * casilla múltiple— para que el orden en que el cajero las tocó no cambie
- * la firma. Una nota vacía y una nota ausente son lo mismo.
- */
-function lineSignature(
-  menuItemId: string | null,
-  qty: number,
-  selections: unknown,
-  notes: string | null | undefined,
-): string {
-  const sel = selections && typeof selections === "object" ? (selections as Record<string, unknown>) : {};
-  const flat = Object.keys(sel)
-    .sort()
-    .map((k) => {
-      const v = sel[k];
-      const list = Array.isArray(v) ? [...v].map(String).sort() : [String(v)];
-      return `${k}=${list.join("|")}`;
-    })
-    .join(";");
-  return `${menuItemId ?? ""}·${qty}·${flat}·${(notes ?? "").trim()}`;
+/** JSON canónico: claves ordenadas, listas en el orden recibido. */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(value as Record<string, unknown>).sort()) {
+      out[k] = canonical((value as Record<string, unknown>)[k]);
+    }
+    return out;
+  }
+  return value;
 }
 
-/** Las firmas de un cuerpo, ordenadas: el orden de los platos no importa. */
-export function roundBodySignature(lines: readonly RoundTokenLine[]): string[] {
-  return lines
-    .map((l) => lineSignature(l.menuItemId, l.qty, l.selections, l.notes))
-    .sort();
+/** El cuerpo canónico del intento, como texto estable. */
+export function canonicalRoundBody(lines: readonly RoundTokenLine[]): string {
+  return JSON.stringify(
+    canonical(
+      lines.map((l) => ({
+        menuItemId: l.menuItemId,
+        qty: l.qty,
+        selections: l.selections ?? null,
+        notes: l.notes ?? null,
+      })),
+    ),
+  );
 }
 
-/** Las firmas de lo que de verdad quedó guardado en la ronda. */
-export function storedRoundSignature(lines: readonly StoredRoundLine[]): string[] {
-  return lines
-    .map((l) => lineSignature(l.menuItemId, l.qty, l.modifierSelections, l.notes))
-    .sort();
-}
-
-/**
- * ¿El reintento manda exactamente lo mismo que ya se guardó?
- *
- * Se comparan TODAS las líneas de la ronda, incluidas las que alguien
- * canceló después: cancelar no borra la fila, así que la firma de un
- * envío no cambia porque más tarde se anule un plato.
- */
-export function sameRoundBody(
-  stored: readonly StoredRoundLine[],
-  body: readonly RoundTokenLine[],
-): boolean {
-  const a = storedRoundSignature(stored);
-  const b = roundBodySignature(body);
-  return a.length === b.length && a.every((x, i) => x === b[i]);
+/** La huella que se guarda en `Round.clientBodyHash`. */
+export function roundBodyHash(lines: readonly RoundTokenLine[]): string {
+  return createHash("sha256").update(canonicalRoundBody(lines)).digest("hex");
 }

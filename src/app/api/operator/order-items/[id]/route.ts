@@ -232,14 +232,20 @@ async function PATCHHandler(
       });
     }
 
-    // UN PLATO DE CAJA SIN COBRAR NO AVANZA. Ni en entrega (su ronda es
-    // prepaga y sigue `open`, pero el plato de mostrador nace `ready`,
-    // así que el Salón lo dejaba entregar) ni en preparación: el cambio
-    // de estado de cocina recalcula la ronda y puede sacarla de `open`
-    // sin que haya entrado un peso. Mismo guard que las otras dos rutas
-    // de transición. Ver src/lib/pos/posPrepaid.ts.
+    // UN PLATO DE CAJA SIN COBRAR NO ADMITE NINGUNA MUTACIÓN, salvo
+    // cancelarlo. No basta con frenar la entrega y el cambio de estado
+    // de cocina: «apurar» y el desmarcado también pasan por el recálculo
+    // de la ronda, que deriva placed/in_kitchen/ready y pisa el `open`
+    // del que depende el prepago. Así que se bloquea todo lo que no sea
+    // una cancelación. Mismo guard que las otras dos rutas de
+    // transición. Ver src/lib/pos/posPrepaid.ts.
+    const soloCancela =
+      parsed.data.cancel !== undefined &&
+      parsed.data.served === undefined &&
+      parsed.data.kitchenStatus === undefined &&
+      parsed.data.expedite === undefined;
     if (
-      (parsed.data.served === true || parsed.data.kitchenStatus !== undefined) &&
+      !soloCancela &&
       (await posRoundUnpaidInTx(tx, {
         tableKind: currentItem.order.table.kind,
         roundId: currentItem.roundId,

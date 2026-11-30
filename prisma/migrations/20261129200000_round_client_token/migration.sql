@@ -33,4 +33,12 @@ SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE "Round" ADD COLUMN "clientToken" TEXT;
 
+-- La IDENTIDAD del intento, guardada y no reconstruida: SHA-256 del
+-- cuerpo canónico de las líneas que se confirmaron. Compararlo contra
+-- los `OrderItem` fallaba en los dos sentidos —dos opciones «A» y «B»
+-- daban la misma firma que una llamada «A|B», y borrar un plato dejaba
+-- `menuItemId` en null y rompía un reintento legítimo—. Ver
+-- src/lib/pos/posRoundToken.ts.
+ALTER TABLE "Round" ADD COLUMN "clientBodyHash" TEXT;
+
 CREATE UNIQUE INDEX "Round_orderId_clientToken_key" ON "Round"("orderId", "clientToken");

@@ -24,7 +24,7 @@ import {
 } from "@/lib/dinerDiscount";
 import { ROUND_ITEM_MAX_QTY } from "@/lib/orders/roundLimits";
 import { posAccess, posDenied } from "@/lib/pos/posPolicy";
-import { sameRoundBody } from "@/lib/pos/posRoundToken";
+import { roundBodyHash } from "@/lib/pos/posRoundToken";
 
 const itemSchema = z.object({
   menuItemId: z.string().min(1),
@@ -52,11 +52,19 @@ const createSchema = z.object({
   // IDEMPOTENCIA, SÓLO EN LOS TIQUETES DE CAJA. Un token por INTENTO de
   // envío: si esa cuenta ya tiene una ronda con él y el cuerpo coincide,
   // se devuelve esa en vez de crear otra, así un reintento tras perder la
-  // respuesta no duplica los platos. En cualquier OTRA mesa el campo se
-  // ignora por completo: no se lee ni se guarda, y el flujo de mesas,
-  // recogida, factura manual y mostrador queda exactamente como antes.
-  roundToken: z.string().trim().min(8).max(64).optional(),
+  // respuesta no duplica los platos.
+  //
+  // Acá se acepta SIN VALIDAR a propósito. El esquema corre antes de
+  // saber de qué mesa se trata, así que validarlo acá hacía que una mesa
+  // del salón rechazara con 400 un campo que `origin/main` ignoraba sin
+  // mirarlo —y eso le pasaba también a los comercios con la caja
+  // apagada—. La forma se comprueba dentro de la rama POS; fuera de
+  // ella el campo no se lee ni se guarda.
+  roundToken: z.unknown().optional(),
 });
+
+/** La forma que sí se exige, pero sólo en un tiquete de caja. */
+const posRoundToken = z.string().trim().min(8).max(64);
 
 
 
@@ -124,7 +132,15 @@ async function POSTHandler(
   }
 
   // El token SÓLO existe para la caja. Fuera de ahí ni se mira.
-  const roundToken = isPosTicket ? parsed.data.roundToken : undefined;
+  let roundToken: string | undefined;
+  if (isPosTicket && parsed.data.roundToken !== undefined) {
+    const token = posRoundToken.safeParse(parsed.data.roundToken);
+    if (!token.success) {
+      return NextResponse.json({ error: "invalid payload" }, { status: 400 });
+    }
+    roundToken = token.data;
+  }
+  const bodyHash = roundToken ? roundBodyHash(parsed.data.items) : null;
 
   // ¿ESTE INTENTO YA SE GUARDÓ? Se resuelve ANTES de mirar el catálogo y
   // antes de exigir que la cuenta siga abierta: un reintento legítimo no
@@ -140,15 +156,17 @@ async function POSTHandler(
       },
       select: {
         seq: true,
+        clientBodyHash: true,
         order: { select: { id: true, shortCode: true } },
-        items: { select: { menuItemId: true, qty: true, modifierSelections: true, notes: true } },
       },
     });
     if (already) {
       // El MISMO token con OTRO cuerpo no es un reintento: es un envío
       // nuevo que reusó la clave. Devolver 200 le daría al cajero por
-      // guardada comida que la base nunca recibió.
-      if (!sameRoundBody(already.items, parsed.data.items)) {
+      // guardada comida que la base nunca recibió. Se comparan HUELLAS:
+      // una ronda de caja sin huella no puede existir, así que si falta
+      // tampoco se confirma nada.
+      if (already.clientBodyHash !== bodyHash) {
         return NextResponse.json({ error: "round_token_conflict" }, { status: 409 });
       }
       // El único efecto posterior al commit de una ronda de caja es este
@@ -203,12 +221,9 @@ async function POSTHandler(
     if (order && roundToken) {
       const already = await tx.round.findFirst({
         where: { orderId: order.id, clientToken: roundToken },
-        include: {
-          items: { select: { menuItemId: true, qty: true, modifierSelections: true, notes: true } },
-        },
       });
       if (already) {
-        if (!sameRoundBody(already.items, parsed.data.items)) return "token_conflict" as const;
+        if (already.clientBodyHash !== bodyHash) return "token_conflict" as const;
         return { order, round: already, roundItems: [], fired: [], replayed: true };
       }
     }
@@ -256,6 +271,7 @@ async function POSTHandler(
         status: isManual ? "served" : isPrepaid ? "open" : "placed",
         readyAt: isManual ? now : undefined,
         clientToken: roundToken ?? null,
+        clientBodyHash: bodyHash,
         ...roundPlacedByData(placedBy),
       },
     });

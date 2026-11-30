@@ -12,8 +12,10 @@ import {
   lockPosTickets,
   openPosTicketInTx,
   nextPosTableNumber,
+  STALE_COLLECT_LIMIT,
   STALE_EMPTY_TICKET_MINUTES,
 } from "../src/lib/pos/posTicket";
+import { commercialCancelsWhere } from "../src/lib/pos/posServe";
 import { listOpenOrders } from "../src/lib/shift";
 import { openManualInvoiceInTx } from "../src/lib/manualInvoice";
 import { topSellingMenuItemIds } from "../src/lib/pos/posBestSellers";
@@ -437,5 +439,94 @@ describe("el recolector de residuos de apertura", () => {
       select: { qrToken: true, number: true },
     });
     expect(despues).toEqual(antes);
+  });
+});
+
+describe("el recolector no puede atascar la caja", () => {
+  const minutosAtras = (m: number) => new Date(Date.now() - m * 60_000);
+
+  it("con 50 residuos recoge como mucho el tope, y los más antiguos", async () => {
+    const restaurantId = await newTenant(true);
+    const ids: string[] = [];
+    // 50 residuos sembrados directamente: abrirlos uno a uno dispararía
+    // el recolector y la prueba no tendría acumulación que medir.
+    for (let i = 0; i < 50; i++) {
+      const table = await db.table.create({
+        data: {
+          restaurantId, number: -2000 - i, kind: "pos",
+          qrToken: randomUUID(), reservable: false,
+        },
+      });
+      const order = await db.order.create({
+        data: {
+          restaurantId, tableId: table.id, status: "open",
+          shortCode: randomUUID().slice(0, 6),
+          createdAt: minutosAtras(STALE_EMPTY_TICKET_MINUTES + 100 - i),
+        },
+      });
+      ids.push(order.id);
+    }
+
+    const primera = await db.$transaction((tx) =>
+      openPosTicketInTx(tx, { restaurantId, locale: "es", now: new Date() }),
+    );
+    expect(primera!.collected).toHaveLength(STALE_COLLECT_LIMIT);
+    // Los más antiguos primero: los sembrados con más minutos encima.
+    expect(primera!.collected.map((c) => c.orderId)).toEqual(ids.slice(0, STALE_COLLECT_LIMIT));
+
+    // El resto queda para las aperturas siguientes, no se pierde.
+    const quedan = await db.order.count({
+      where: { restaurantId, status: "open", table: { kind: "pos" }, items: { none: {} } },
+    });
+    expect(quedan).toBe(50 - STALE_COLLECT_LIMIT + 1); // +1: el recién abierto
+  }, 30_000);
+});
+
+describe("recoger un vacío no es una cancelación comercial", () => {
+  const cancelled = (restaurantId: string) =>
+    db.order.count({
+      where: commercialCancelsWhere({ restaurantId, status: "cancelled" }),
+    });
+
+  it("un tiquete de caja que nunca tuvo platos no cuenta", async () => {
+    const restaurantId = await newTenant(true);
+    const abierto = await openTicketLikeRoute(restaurantId);
+    if ("error" in abierto) throw new Error(abierto.error);
+    await db.order.update({ where: { id: abierto.orderId }, data: { status: "cancelled" } });
+    expect(await cancelled(restaurantId)).toBe(0);
+  });
+
+  it("uno con platos cancelados SÍ cuenta: es una venta perdida", async () => {
+    const restaurantId = await newTenant(true);
+    const abierto = await openTicketLikeRoute(restaurantId);
+    if ("error" in abierto) throw new Error(abierto.error);
+    const category = await db.category.create({
+      data: { restaurantId, label: "Café", slug: `cafe-${randomUUID()}` },
+    });
+    const item = await db.menuItem.create({
+      data: { restaurantId, categoryId: category.id, name: "Tinto", priceCents: 1000 },
+    });
+    await db.orderItem.create({
+      data: {
+        orderId: abierto.orderId, menuItemId: item.id, qty: 1,
+        nameSnapshot: "Tinto", priceCentsSnapshot: 1000, cancelledAt: new Date(),
+      },
+    });
+    await db.order.update({ where: { id: abierto.orderId }, data: { status: "cancelled" } });
+    expect(await cancelled(restaurantId)).toBe(1);
+  });
+
+  it("PARIDAD: una mesa del salón cancelada cuenta igual que antes", async () => {
+    const restaurantId = await newTenant(true);
+    const mesa = await db.table.create({
+      data: { restaurantId, number: 3, qrToken: randomUUID() },
+    });
+    await db.order.create({
+      data: {
+        restaurantId, tableId: mesa.id, status: "cancelled",
+        shortCode: randomUUID().slice(0, 6),
+      },
+    });
+    expect(await cancelled(restaurantId)).toBe(1);
   });
 });

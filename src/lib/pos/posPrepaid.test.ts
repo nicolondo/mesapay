@@ -9,7 +9,7 @@ import {
   posRoundUnpaidInTx,
 } from "./posPrepaid";
 
-const tx = (round: { status: string } | null, openRounds = 0) =>
+const tx = (round: { status: string } | null) =>
   ({
     round: { findUnique: vi.fn(async () => round) },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

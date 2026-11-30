@@ -49,6 +49,8 @@ import {
 import { PATCH as tocarPlato } from "../src/app/api/operator/order-items/[id]/route";
 import { PATCH as tocarRonda } from "../src/app/api/operator/rounds/[id]/route";
 import { PATCH as tocarOrden } from "../src/app/api/operator/orders/[id]/route";
+import { POST as moverPlato } from "../src/app/api/operator/order-items/[id]/move/route";
+import { POST as moverCuenta } from "../src/app/api/operator/orders/[id]/move/route";
 import { listOpenOrders } from "../src/lib/shift";
 import { activateOpenRounds } from "../src/lib/prepaidRounds";
 import { servableRoundsWhere } from "../src/lib/pos/posServe";
@@ -436,8 +438,12 @@ describe("una ronda de caja sin cobrar no avanza por ninguna ruta", () => {
     const item = await db.orderItem.findFirstOrThrow({ where: { orderId: ticket.orderId } });
     return { ...ticket, roundId: round.id, itemId: item.id };
   }
+  /** Lo que deja un cobro aprobado: la cuenta en `paid` y las rondas sueltas. */
   const pagar = (orderId: string) =>
-    db.$transaction((tx) => activateOpenRounds(tx, orderId));
+    db.$transaction(async (tx) => {
+      await activateOpenRounds(tx, orderId);
+      await tx.order.update({ where: { id: orderId }, data: { status: "paid", paidAt: new Date() } });
+    });
 
   it("cocina plato por plato: 409 sin pagar, 200 pagada", async () => {
     const t = await tiqueteConPlato();
@@ -463,6 +469,39 @@ describe("una ronda de caja sin cobrar no avanza por ninguna ruta", () => {
     expect((await toca()).status).toBe(200);
   });
 
+  // Las otras dos ramas del PATCH de un plato: «apurar» y el
+  // desmarcado. Las dos llegan al recálculo de la ronda, que deriva
+  // placed/in_kitchen/ready y pisaba el `open` del que vive el prepago.
+  it("«apurar» un plato de caja sin cobrar: 409 y la ronda sigue abierta", async () => {
+    const t = await tiqueteConPlato();
+    const res = await tocarPlato(json({ expedite: true }, "PATCH"), {
+      params: Promise.resolve({ id: t.itemId }),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "pos_round_unpaid" });
+    expect((await db.round.findUniqueOrThrow({ where: { id: t.roundId } })).status).toBe("open");
+  });
+
+  it("DESMARCAR la entrega de un plato de caja sin cobrar: 409", async () => {
+    const t = await tiqueteConPlato();
+    const res = await tocarPlato(json({ served: false }, "PATCH"), {
+      params: Promise.resolve({ id: t.itemId }),
+    });
+    expect(res.status).toBe(409);
+    expect((await db.round.findUniqueOrThrow({ where: { id: t.roundId } })).status).toBe("open");
+  });
+
+  it("CANCELAR un plato de caja sin cobrar sí se puede", async () => {
+    const t = await tiqueteConPlato();
+    const res = await tocarPlato(
+      json({ cancel: { kind: "cancel", reason: "se arrepintió" } }, "PATCH"),
+      { params: Promise.resolve({ id: t.itemId }) },
+    );
+    expect(res.status).toBe(200);
+    expect((await db.orderItem.findUniqueOrThrow({ where: { id: t.itemId } })).cancelledAt)
+      .not.toBeNull();
+  });
+
   it("la ronda entera: 409 sin pagar, 200 pagada", async () => {
     const t = await tiqueteConPlato();
     const toca = () =>
@@ -484,7 +523,14 @@ describe("una ronda de caja sin cobrar no avanza por ninguna ruta", () => {
     expect(res.status).toBe(200);
   });
 
-  it("«servir toda la orden»: 409 sin pagar, 200 pagada", async () => {
+  /**
+   * La acción ANTIGUA de «servir toda la orden». Sin pagar la frena el
+   * prepago; una vez pagada la frena el guard heredado de cuenta
+   * cerrada, que ya estaba en main. Nunca marca servida una cuenta de
+   * caja: antes del pago porque no se ha cobrado, después porque está
+   * cerrada. La entrega real se hace plato por plato desde el Salón.
+   */
+  it("«servir toda la orden»: 409 sin pagar por prepago, 409 pagada por cuenta cerrada", async () => {
     const t = await tiqueteConPlato();
     const toca = () =>
       tocarOrden(json({ status: "served" }, "PATCH"), { params: Promise.resolve({ id: t.orderId }) });
@@ -494,7 +540,11 @@ describe("una ronda de caja sin cobrar no avanza por ninguna ruta", () => {
     expect((await db.order.findUniqueOrThrow({ where: { id: t.orderId } })).status).toBe("open");
 
     await pagar(t.orderId);
-    expect((await toca()).status).toBe(200);
+    const despues = await toca();
+    expect(despues.status).toBe(409);
+    // El código heredado de «la cuenta ya está cerrada», no el del POS.
+    expect(await despues.json()).not.toEqual({ error: "pos_round_unpaid" });
+    expect((await db.order.findUniqueOrThrow({ where: { id: t.orderId } })).status).toBe("paid");
   });
 
   it("PARIDAD: en una mesa del salón las tres rutas siguen igual", async () => {
@@ -543,5 +593,153 @@ describe("un tiquete de caja VACÍO no frena el cierre de turno", () => {
     });
     const abiertas = await listOpenOrders(scope.restaurantId, desde());
     expect(abiertas.map((o) => o.id)).toContain(order.id);
+  });
+});
+
+describe("la huella del intento no depende del catálogo", () => {
+  beforeEach(fixture);
+
+  /** El falso 200: «A» y «B» frente a una opción llamada «A|B». */
+  it("dos opciones y una llamada «A|B» NO son el mismo intento", async () => {
+    const conOpciones = await db.menuItem.create({
+      data: {
+        restaurantId: scope.restaurantId,
+        categoryId: (await db.category.findFirstOrThrow({ where: { restaurantId: scope.restaurantId } })).id,
+        name: "Capuchino",
+        priceCents: 700_000,
+        modifiers: [
+          {
+            id: "g", label: "Extras", type: "checkbox",
+            opts: [{ label: "A" }, { label: "B" }, { label: "A|B", priceDeltaCents: 200_000 }],
+          },
+        ],
+      },
+    });
+    const ticket = await abrir();
+    const base = { tableId: ticket.tableId, orderId: ticket.orderId, roundToken: "token-opciones" };
+    const dos = await mandarRonda({
+      ...base,
+      items: [{ menuItemId: conOpciones.id, qty: 1, selections: { g: ["A", "B"] } }],
+    });
+    expect(dos.status).toBe(200);
+
+    const una = await mandarRonda({
+      ...base,
+      items: [{ menuItemId: conOpciones.id, qty: 1, selections: { g: ["A|B"] } }],
+    });
+    expect(una.status).toBe(409);
+    expect(await una.json()).toEqual({ error: "round_token_conflict" });
+  });
+
+  /** El falso 409: borrar el plato dejaba `menuItemId` en null. */
+  it("un reintento sigue valiendo aunque borren el plato del menú", async () => {
+    const ticket = await abrir();
+    const cuerpo = { tableId: ticket.tableId, orderId: ticket.orderId, roundToken: "token-borrado", items: linea() };
+    expect((await mandarRonda(cuerpo)).status).toBe(200);
+
+    await db.orderItem.updateMany({ where: { menuItemId: itemId }, data: { menuItemId: null } });
+    await db.menuItem.delete({ where: { id: itemId } });
+
+    const res = await mandarRonda(cuerpo);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ replayed: true });
+    expect(await rondas(ticket.orderId)).toBe(1);
+  });
+});
+
+describe("PARIDAD: un token mal formado no rompe una mesa del salón", () => {
+  beforeEach(fixture);
+
+  // `origin/main` ni miraba el campo. Validarlo en el esquema hacía que
+  // una mesa —y un comercio con la caja apagada— respondiera 400.
+  it.each([
+    ["corto", "abc"],
+    ["nulo", null],
+    ["objeto", { a: 1 }],
+    ["de 65 caracteres", "x".repeat(65)],
+  ])("un token %s en mesa 7 sigue dando 200", async (_etiqueta, roundToken) => {
+    const res = await mandarRonda({ tableId: salonTableId, roundToken, items: linea() });
+    expect(res.status).toBe(200);
+    const round = await db.round.findFirstOrThrow({ where: { order: { tableId: salonTableId } } });
+    expect(round.clientToken).toBeNull();
+    expect(round.clientBodyHash).toBeNull();
+  });
+
+  it("pero en un tiquete de caja sí se exige la forma", async () => {
+    const ticket = await abrir();
+    const res = await mandarRonda({
+      tableId: ticket.tableId, orderId: ticket.orderId, roundToken: "abc", items: linea(),
+    });
+    expect(res.status).toBe(400);
+  });
+});
+
+describe("un tiquete de caja no se traslada", () => {
+  beforeEach(fixture);
+
+  async function tiqueteConPlato() {
+    const ticket = await abrir();
+    await mandarRonda({ tableId: ticket.tableId, orderId: ticket.orderId, items: linea() });
+    const item = await db.orderItem.findFirstOrThrow({ where: { orderId: ticket.orderId } });
+    return { ...ticket, itemId: item.id };
+  }
+
+  it("un plato NO sale de una fila `pos`", async () => {
+    const t = await tiqueteConPlato();
+    const res = await moverPlato(json({ targetTableId: salonTableId }), {
+      params: Promise.resolve({ id: t.itemId }),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "pos_move_not_allowed" });
+    expect((await db.orderItem.findUniqueOrThrow({ where: { id: t.itemId } })).orderId)
+      .toBe(t.orderId);
+  });
+
+  it("y tampoco ENTRA uno a una fila `pos`", async () => {
+    const t = await tiqueteConPlato();
+    await mandarRonda({ tableId: salonTableId, items: linea() });
+    const delSalon = await db.orderItem.findFirstOrThrow({
+      where: { order: { tableId: salonTableId } },
+    });
+    const res = await moverPlato(json({ targetTableId: t.tableId }), {
+      params: Promise.resolve({ id: delSalon.id }),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "pos_move_not_allowed" });
+  });
+
+  it("la cuenta entera tampoco cambia de mesa", async () => {
+    const t = await tiqueteConPlato();
+    const res = await moverCuenta(json({ targetTableId: salonTableId }), {
+      params: Promise.resolve({ id: t.orderId }),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "pos_move_not_allowed" });
+    expect((await db.order.findUniqueOrThrow({ where: { id: t.orderId } })).tableId)
+      .toBe(t.tableId);
+  });
+
+  it("ni una cuenta del salón se muda a una fila `pos`", async () => {
+    const t = await abrir();
+    await mandarRonda({ tableId: salonTableId, items: linea() });
+    const delSalon = await db.order.findFirstOrThrow({ where: { tableId: salonTableId } });
+    const res = await moverCuenta(json({ targetTableId: t.tableId }), {
+      params: Promise.resolve({ id: delSalon.id }),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "pos_move_not_allowed" });
+  });
+
+  it("PARIDAD: entre dos mesas del salón el traslado sigue funcionando", async () => {
+    const otra = await db.table.create({
+      data: { restaurantId: scope.restaurantId, number: 8, qrToken: randomUUID() },
+    });
+    await mandarRonda({ tableId: salonTableId, items: linea() });
+    const cuenta = await db.order.findFirstOrThrow({ where: { tableId: salonTableId } });
+    const res = await moverCuenta(json({ targetTableId: otra.id }), {
+      params: Promise.resolve({ id: cuenta.id }),
+    });
+    expect(res.status).toBe(200);
+    expect((await db.order.findUniqueOrThrow({ where: { id: cuenta.id } })).tableId).toBe(otra.id);
   });
 });

@@ -1,21 +1,22 @@
-// EL COBRO DOBLE y lo que vino después de arreglarlo: el reintento que
-// confirmaba platos que la base nunca recibió, la ficha duplicada y el
-// nombre de la otra caja.
+// LA MÁQUINA DE LA CAJA: estado + evento → estado. Una operación a la
+// vez, y mientras tanto el tiquete está congelado. Tres rondas de
+// revisión encontraron fallos distintos que salían de dejar editar con
+// algo en vuelo; acá se fija cada transición.
 import { describe, expect, it } from "vitest";
 import { addToCart, type PosMenuItem } from "./posCart";
 import {
   mergeServerTickets,
   newRoundToken,
   newTicket,
-  nextSend,
-  subtractSent,
-  ticketAfterSend,
+  reduceTicket,
   ticketFromSaved,
-  ticketReopened,
+  ticketFrozen,
+  ticketIsEmpty,
+  ticketPendingLines,
   ticketTotalCents,
   ticketUnitCount,
-  ticketWithPending,
   type SavedTicket,
+  type Ticket,
 } from "./posTickets";
 
 const tinto: PosMenuItem = {
@@ -30,6 +31,7 @@ const pan: PosMenuItem = {
 const saved = (over: Partial<SavedTicket> = {}): SavedTicket => ({
   id: "o1", tableId: "t1", shortCode: "AAA111", customerName: "Laura",
   subtotalCents: 280_000, taxCents: 0, discountCents: 0,
+  roundTokens: [],
   lines: [{
     id: "i1", name: "Tinto campesino", qty: 1, unitCents: 280_000,
     notes: null, modifiers: null, menuItemModifiers: null,
@@ -37,190 +39,240 @@ const saved = (over: Partial<SavedTicket> = {}): SavedTicket => ({
   ...over,
 });
 
-describe("la copia inmutable del envío", () => {
-  it("sale del carrito y se puede reintentar tal cual", () => {
-    const t = { ...newTicket(), cart: addToCart([], tinto) };
-    const send = nextSend(t)!;
-    const enVuelo = ticketWithPending(t, send);
-    expect(enVuelo.cart).toEqual([]);
-    expect(enVuelo.pending).toBe(send);
-    // Reintentar devuelve EXACTAMENTE la misma copia y el mismo token.
-    expect(nextSend(enVuelo)).toBe(send);
+/** Un tiquete con un tinto en el carrito y una operación empezada. */
+function enVuelo(extra: Partial<Ticket> = {}) {
+  const t: Ticket = { ...newTicket(), cart: addToCart([], tinto), ...extra };
+  return reduceTicket(t, { type: "begin", token: "tok", name: "Laura", then: "next" });
+}
+
+describe("empezar una operación congela el carrito", () => {
+  it("lo que había pasa al lote y el carrito queda vacío", () => {
+    const t = enVuelo();
+    expect(t.op).toMatchObject({ state: "sending", token: "tok", then: "next" });
+    expect(t.op!.lines.map((l) => l.name)).toEqual(["Tinto campesino"]);
+    expect(t.cart).toEqual([]);
+    expect(ticketFrozen(t)).toBe(true);
   });
 
-  /**
-   * La regresión: se perdió la respuesta del primer tinto, el cajero
-   * marcó otro y reintentó. Antes viajaban 2 unidades con el token de 1,
-   * el servidor devolvía la ronda vieja y la pantalla daba las dos por
-   * guardadas: la cuenta quedaba en $2.800 en vez de $5.600.
-   */
-  it("lo marcado DESPUÉS del envío perdido no viaja en el reintento", () => {
-    const t = { ...newTicket(), cart: addToCart([], tinto) };
-    const primero = nextSend(t)!;
-    let enVuelo = ticketWithPending(t, primero);
-    // El cajero marca otro tinto mientras no vuelve la respuesta.
-    enVuelo = { ...enVuelo, cart: addToCart(enVuelo.cart, tinto) };
-
-    const reintento = nextSend(enVuelo)!;
-    expect(reintento.token).toBe(primero.token);
-    expect(reintento.lines.map((l) => l.qty)).toEqual([1]);
-
-    // Al confirmarse, sólo cuenta como guardada la unidad de la copia.
-    const tras = ticketAfterSend(enVuelo, reintento, { orderId: "o1", tableId: "t1" }, null);
-    expect(tras.savedSubtotalCents).toBe(280_000);
-    expect(tras.pending).toBeNull();
-    // Y la otra sigue pendiente de mandar, con un token NUEVO.
-    const segundo = nextSend(tras)!;
-    expect(segundo.token).not.toBe(primero.token);
-    expect(segundo.lines.map((l) => l.qty)).toEqual([1]);
-    const fin = ticketAfterSend(ticketWithPending(tras, segundo), segundo, { orderId: "o1", tableId: "t1" }, null);
-    expect(fin.savedSubtotalCents).toBe(560_000);
-  });
-
-  it("lo que está en vuelo sigue contando en el total y en las unidades", () => {
-    const t = ticketWithPending({ ...newTicket(), cart: addToCart([], tinto) }, {
-      token: "tok", lines: addToCart([], tinto),
-    });
-    expect(ticketUnitCount(t)).toBe(1);
+  it("el total y las unidades siguen contando el lote", () => {
+    const t = enVuelo();
     expect(ticketTotalCents(t)).toBe(280_000);
+    expect(ticketUnitCount(t)).toBe(1);
+    expect(ticketPendingLines(t)).toHaveLength(1);
   });
 
-  it("sin nada que mandar no hay envío", () => {
-    expect(nextSend(newTicket())).toBeNull();
-  });
-
-  it("restar lo enviado nunca deja cantidades negativas", () => {
-    const enviado = addToCart(addToCart([], tinto), tinto);
-    expect(subtractSent(addToCart([], tinto), enviado)).toEqual([]);
-  });
-
-  it("dos tokens seguidos no se repiten", () => {
-    expect(newRoundToken()).not.toBe(newRoundToken());
+  it("una segunda operación no empieza: una a la vez", () => {
+    const t = enVuelo();
+    const otra = reduceTicket(t, { type: "begin", token: "otro", name: null, then: "charge" });
+    expect(otra).toBe(t);
   });
 });
 
-describe("el servidor manda sobre lo guardado", () => {
-  it("retomar un tiquete ya enviado NO deja nada por mandar otra vez", () => {
-    const viejo = { ...ticketFromSaved(saved()), cart: addToCart([], tinto) };
-    const [x] = mergeServerTickets([viejo], [saved()]);
-    expect(x.saved).toHaveLength(1);
-    expect(x.savedSubtotalCents).toBe(280_000);
-    expect(x.cart).toHaveLength(1);
+describe("desenlace 2xx: confirmado", () => {
+  it("el lote pasa a guardado y el tiquete se descongela", () => {
+    const t = reduceTicket(enVuelo(), {
+      type: "confirmed", token: "tok", orderId: "o1", tableId: "t1", shortCode: "AAA111",
+    });
+    expect(t.op).toBeNull();
+    expect(ticketFrozen(t)).toBe(false);
+    expect(t.saved).toHaveLength(1);
+    expect(t.savedSubtotalCents).toBe(280_000);
+    expect(t.orderId).toBe("o1");
+    expect(t.savedName).toBe("Laura");
+    expect(t.nameDirty).toBe(false);
+    expect(ticketTotalCents(t)).toBe(280_000);
   });
 
-  /**
-   * La ficha duplicada: el tiquete nació local (`local-1`), la respuesta
-   * tardó y el refresco llegó después. Buscando por la clave local no lo
-   * encontraba y pintaba una SEGUNDA ficha de la misma cuenta.
-   */
-  it("un tiquete local que acaba de nacer en la base NO se duplica", () => {
-    const reciénNacido = {
-      ...newTicket(),
-      orderId: "o1",
-      tableId: "t1",
-      cart: addToCart([], pan),
+  it("una confirmación con OTRO token no toca nada", () => {
+    const t = enVuelo();
+    expect(reduceTicket(t, { type: "confirmed", token: "viejo", orderId: "o9", tableId: "t9" }))
+      .toBe(t);
+  });
+});
+
+describe("desenlace 4xx definitivo: el lote vuelve entero", () => {
+  it("vuelve al carrito, editable y con el motivo a la vista", () => {
+    const t = reduceTicket(enVuelo(), { type: "rejected", token: "tok", reason: "Agotado" });
+    expect(t.op).toBeNull();
+    expect(ticketFrozen(t)).toBe(false);
+    expect(t.cart.map((l) => l.qty)).toEqual([1]);
+    expect(t.rejected).toBe("Agotado");
+    expect(t.saved).toEqual([]);
+  });
+
+  /** El recorte de 30 a 20 que encontró la revisión: ya no puede pasar. */
+  it("no se recorta ninguna unidad: el carrito estaba vacío por invariante", () => {
+    const quince = { ...newTicket(), cart: addToCart([], tinto, { qty: 15 }) };
+    const vuelo = reduceTicket(quince, { type: "begin", token: "tok", name: null, then: "next" });
+    // No se puede marcar nada más mientras hay operación.
+    const t = reduceTicket(vuelo, { type: "rejected", token: "tok", reason: "x" });
+    expect(t.cart.map((l) => l.qty)).toEqual([15]);
+  });
+
+  it("empezar de nuevo borra el motivo anterior", () => {
+    const rechazado = reduceTicket(enVuelo(), { type: "rejected", token: "tok", reason: "Agotado" });
+    const otra = reduceTicket(rechazado, { type: "begin", token: "tok2", name: null, then: "next" });
+    expect(otra.rejected).toBeNull();
+  });
+});
+
+describe("desenlace incierto: el lote espera", () => {
+  it("se queda congelado, con el mismo token y la misma copia", () => {
+    const t = reduceTicket(enVuelo(), { type: "uncertain", token: "tok" });
+    expect(t.op).toMatchObject({ state: "uncertain", token: "tok" });
+    expect(t.op!.lines.map((l) => l.qty)).toEqual([1]);
+    expect(t.cart).toEqual([]);
+    expect(ticketFrozen(t)).toBe(true);
+  });
+
+  it("«Reintentar» no cambia la copia ni el token, y marca el intento", () => {
+    const esperando = reduceTicket(enVuelo(), { type: "uncertain", token: "tok" });
+    const t = reduceTicket(esperando, { type: "retry", token: "tok" });
+    expect(t.op).toMatchObject({ state: "sending", token: "tok", autoRetried: true });
+    expect(t.op!.lines).toEqual(esperando.op!.lines);
+  });
+
+  it("y si el reintento confirma, se guarda UNA vez", () => {
+    const esperando = reduceTicket(enVuelo(), { type: "uncertain", token: "tok" });
+    const t = reduceTicket(reduceTicket(esperando, { type: "retry", token: "tok" }), {
+      type: "confirmed", token: "tok", orderId: "o1", tableId: "t1",
+    });
+    expect(t.saved).toHaveLength(1);
+    expect(t.savedSubtotalCents).toBe(280_000);
+  });
+});
+
+describe("la cuenta ya no está", () => {
+  it("el lote vuelve tal cual y el tiquete pierde su identidad", () => {
+    const t = reduceTicket(enVuelo(), { type: "gone", token: "tok", reason: "Ya no está" });
+    expect(t.orderId).toBeNull();
+    expect(t.tableId).toBeNull();
+    expect(t.shortCode).toBeNull();
+    expect(t.cart.map((l) => l.qty)).toEqual([1]);
+    expect(t.saved).toEqual([]);
+    expect(t.savedSubtotalCents).toBe(0);
+    expect(t.op).toBeNull();
+  });
+
+  it("el nombre escrito se conserva y vuelve a viajar", () => {
+    const t = reduceTicket(enVuelo(), { type: "gone", token: "tok", reason: "Ya no está" });
+    expect(t.nameDirty).toBe(true);
+  });
+});
+
+describe("el refresco dice qué tokens ya están guardados", () => {
+  /** El importe duplicado que encontró la revisión. */
+  it("un lote incierto que YA estaba confirmado deja de esperar", () => {
+    const esperando = reduceTicket(enVuelo(), { type: "uncertain", token: "tok" });
+    const t = reduceTicket(esperando, { type: "serverConfirmed", tokens: ["tok"] });
+    expect(t.op).toBeNull();
+    // No se suma dos veces: lo guardado llega por el merge del servidor.
+    expect(t.saved).toEqual([]);
+    expect(ticketTotalCents(t)).toBe(0);
+  });
+
+  it("si no está en la lista, sigue esperando", () => {
+    const esperando = reduceTicket(enVuelo(), { type: "uncertain", token: "tok" });
+    expect(reduceTicket(esperando, { type: "serverConfirmed", tokens: ["otro"] })).toBe(esperando);
+  });
+
+  it("en el merge, el lote confirmado no duplica el importe", () => {
+    const local = {
+      ...ticketFromSaved(saved()),
+      op: {
+        state: "uncertain" as const, token: "tok", lines: addToCart([], tinto),
+        name: null, then: "next" as const, autoRetried: true,
+      },
     };
+    const [x] = mergeServerTickets([local], [saved({ roundTokens: ["tok"] })]);
+    expect(x.op).toBeNull();
+    expect(ticketTotalCents(x)).toBe(280_000);
+  });
+
+  it("y si el servidor todavía no lo tiene, el lote sobrevive al refresco", () => {
+    const local = {
+      ...ticketFromSaved(saved()),
+      op: {
+        state: "uncertain" as const, token: "tok", lines: addToCart([], pan),
+        name: null, then: "next" as const, autoRetried: true,
+      },
+    };
+    const [x] = mergeServerTickets([local], [saved()]);
+    expect(x.op?.token).toBe("tok");
+    expect(ticketTotalCents(x)).toBe(280_000 + 350_000);
+  });
+});
+
+describe("el refresco y las fichas", () => {
+  it("un tiquete local que acaba de nacer en la base NO se duplica", () => {
+    const reciénNacido = { ...newTicket(), orderId: "o1", tableId: "t1", cart: addToCart([], pan) };
     const out = mergeServerTickets([reciénNacido], [saved()]);
     expect(out).toHaveLength(1);
-    // Conserva su identidad local (la pestaña activa no se mueve)…
     expect(out[0].key).toBe(reciénNacido.key);
-    // …los importes del servidor y lo suyo sin mandar.
     expect(out[0].savedSubtotalCents).toBe(280_000);
     expect(out[0].cart).toHaveLength(1);
   });
 
-  it("un envío en vuelo sobrevive al refresco", () => {
-    const enVuelo = {
-      ...ticketFromSaved(saved()),
-      pending: { token: "tok", lines: addToCart([], pan) },
-    };
-    const [x] = mergeServerTickets([enVuelo], [saved()]);
-    expect(x.pending?.token).toBe("tok");
-  });
-
-  it("los importes y las líneas vienen del servidor, no del estado viejo", () => {
-    const viejo = { ...ticketFromSaved(saved()), saved: [], savedSubtotalCents: 0 };
-    const [x] = mergeServerTickets([viejo], [saved({ subtotalCents: 630_000 })]);
-    expect(x.savedSubtotalCents).toBe(630_000);
-  });
-
   it("el nombre a medio escribir no lo pisa el refresco", () => {
     const editando = { ...ticketFromSaved(saved()), customerName: "Laurita", nameDirty: true };
-    const [x] = mergeServerTickets([editando], [saved()]);
-    expect(x.customerName).toBe("Laurita");
-    expect(x.savedName).toBe("Laura");
+    expect(mergeServerTickets([editando], [saved()])[0].customerName).toBe("Laurita");
   });
 
-  /**
-   * Dos cajas: B renombró, A recibió el refresco sin estar escribiendo y
-   * al guardar le devolvía a la base el nombre viejo.
-   */
-  it("si NO lo estaba escribiendo, adopta el nombre que puso la otra caja", () => {
+  it("si NO lo estaba escribiendo, adopta el de la otra caja", () => {
     const quieto = ticketFromSaved(saved({ customerName: "Laura" }));
     const [x] = mergeServerTickets([quieto], [saved({ customerName: "Camila" })]);
     expect(x.customerName).toBe("Camila");
     expect(x.savedName).toBe("Camila");
-    expect(x.nameDirty).toBe(false);
   });
 
   it("un tiquete cobrado en otra caja sale de la tira", () => {
-    const vivo = ticketFromSaved(saved());
-    const out = mergeServerTickets([vivo], []);
+    const out = mergeServerTickets([ticketFromSaved(saved())], []);
     expect(out).toHaveLength(1);
     expect(out[0].orderId).toBeNull();
   });
 
-  it("…salvo que tenga algo sin mandar o en vuelo: eso no se tira", () => {
+  it("…salvo que tenga algo sin mandar o en vuelo", () => {
     const conCarrito = { ...ticketFromSaved(saved()), cart: addToCart([], pan) };
     expect(mergeServerTickets([conCarrito], [])[0].cart).toHaveLength(1);
-    const enVuelo = { ...ticketFromSaved(saved()), pending: { token: "t", lines: addToCart([], pan) } };
-    expect(mergeServerTickets([enVuelo], [])[0].pending).not.toBeNull();
-  });
-
-  it("un tiquete que sólo vive acá sobrevive al refresco", () => {
-    const local = { ...newTicket(), cart: addToCart([], pan) };
-    const out = mergeServerTickets([local], [saved()]);
-    expect(out.map((x) => x.orderId)).toEqual(["o1", null]);
+    const vuelo = enVuelo();
+    expect(mergeServerTickets([{ ...vuelo, orderId: "o1" }], [])[0].op).not.toBeNull();
   });
 
   it("sin nada abierto queda un tiquete en blanco, nunca cero", () => {
     expect(mergeServerTickets([], [])).toHaveLength(1);
+    expect(ticketIsEmpty(mergeServerTickets([], [])[0])).toBe(true);
   });
 });
 
-describe("el recolector se llevó el tiquete", () => {
-  it("lo marcado vuelve al carrito y el tiquete queda sin identidad", () => {
-    const t = {
-      ...ticketFromSaved(saved()),
-      cart: addToCart([], pan),
-      pending: { token: "tok", lines: addToCart([], tinto) },
-    };
-    const x = ticketReopened(t);
-    expect(x.orderId).toBeNull();
-    expect(x.tableId).toBeNull();
-    expect(x.shortCode).toBeNull();
-    expect(x.pending).toBeNull();
-    // Nada se pierde: lo del carrito y lo que estaba en vuelo.
-    expect(x.cart.map((l) => l.name).sort()).toEqual(["Almojábana", "Tinto campesino"]);
-    // Lo que el servidor tenía guardado sí desaparece: ya no existe.
-    expect(x.saved).toEqual([]);
-    expect(x.savedSubtotalCents).toBe(0);
+describe("el token", () => {
+  it("dos seguidos no se repiten", () => {
+    expect(newRoundToken()).not.toBe(newRoundToken());
+  });
+});
+
+describe("la identidad se guarda en cuanto el tiquete existe", () => {
+  it("un rechazo posterior NO borra el id de la cuenta ya abierta", () => {
+    const abierto = reduceTicket(enVuelo(), {
+      type: "opened", orderId: "o1", tableId: "t1", shortCode: "AAA111",
+    });
+    const t = reduceTicket(abierto, { type: "rejected", token: "tok", reason: "Agotado" });
+    // El reintento usa ESTA cuenta en vez de abrir otra y dejar residuo.
+    expect(t.orderId).toBe("o1");
+    expect(t.tableId).toBe("t1");
+    expect(t.cart).toHaveLength(1);
   });
 
-  it("si la misma línea estaba en los dos lados, se suman", () => {
-    const t = {
-      ...newTicket(),
-      cart: addToCart([], tinto),
-      pending: { token: "tok", lines: addToCart([], tinto) },
-    };
-    expect(ticketReopened(t).cart.map((l) => l.qty)).toEqual([2]);
+  it("un desenlace incierto tampoco", () => {
+    const abierto = reduceTicket(enVuelo(), {
+      type: "opened", orderId: "o1", tableId: "t1", shortCode: null,
+    });
+    expect(reduceTicket(abierto, { type: "uncertain", token: "tok" }).orderId).toBe("o1");
   });
 
-  it("el nombre escrito se conserva y viaja al abrir el nuevo", () => {
-    const t = { ...ticketFromSaved(saved({ customerName: "Laura" })), cart: addToCart([], pan) };
-    const x = ticketReopened(t);
-    expect(x.customerName).toBe("Laura");
-    expect(x.nameDirty).toBe(true);
-    expect(x.savedName).toBeNull();
+  it("el nombre confirmado deja de estar sucio", () => {
+    const sucio = { ...enVuelo(), nameDirty: true };
+    const t = reduceTicket(sucio, { type: "renamed", name: "Laura" });
+    expect(t.savedName).toBe("Laura");
+    expect(t.nameDirty).toBe(false);
   });
 });

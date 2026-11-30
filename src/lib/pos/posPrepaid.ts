@@ -67,3 +67,20 @@ export async function posOrderUnpaidInTx(
   });
   return pending > 0;
 }
+
+/** El código de un traslado que toca una fila de caja. */
+export const POS_MOVE_NOT_ALLOWED = "pos_move_not_allowed";
+
+/**
+ * UN TIQUETE DE CAJA NO SE TRASLADA. Ni un plato ni la cuenta entera
+ * salen de una fila `pos`, y nada entra en una: la condición de prepago
+ * cuelga del `kind` de la mesa, así que un traslado la haría desaparecer
+ * —o se la pegaría a una cuenta del salón que nadie pagó por adelantado—.
+ * Mismo criterio que la factura manual, que ya estaba vetada.
+ */
+export function posMoveBlocked(
+  sourceKind: string | null | undefined,
+  targetKind: string | null | undefined,
+): boolean {
+  return isPosTableKind(sourceKind) || isPosTableKind(targetKind);
+}

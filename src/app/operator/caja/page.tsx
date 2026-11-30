@@ -83,6 +83,10 @@ export default async function CajaPage() {
         subtotalCents: true,
         taxCents: true,
         discountCents: true,
+        // Los tokens de las rondas YA confirmadas: con ellos la pantalla
+        // sabe si el lote que estaba esperando llegó a guardarse, y no
+        // lo suma dos veces. Ver src/app/operator/caja/posTickets.ts.
+        rounds: { where: { clientToken: { not: null } }, select: { clientToken: true } },
         items: {
           where: { cancelledAt: null },
           orderBy: { id: "asc" },
@@ -130,6 +134,9 @@ export default async function CajaPage() {
         subtotalCents: o.subtotalCents,
         taxCents: o.taxCents,
         discountCents: o.discountCents,
+        roundTokens: o.rounds
+          .map((r) => r.clientToken)
+          .filter((x): x is string => typeof x === "string"),
         lines: o.items.map((i) => ({
           id: i.id,
           name: i.nameSnapshot,

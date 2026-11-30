@@ -59,3 +59,25 @@ export function blockingOrdersWhere(
 ): Prisma.OrderWhereInput {
   return { AND: [where, { NOT: EMPTY_POS_TICKET }] };
 }
+
+/**
+ * UN TIQUETE DE CAJA QUE NUNCA TUVO COMIDA NO ES UNA CANCELACIÓN.
+ *
+ * Cancelar es la única forma de soltar una fila `pos`, así que tanto el
+ * descarte del cajero como el recolector de residuos dejan la cuenta en
+ * `cancelled`. Eso es un cierre TÉCNICO: contarlo en el indicador de
+ * «Canceladas» del día hacía que recoger un vacío pareciera una venta
+ * perdida. Un tiquete que sí llegó a tener platos y se canceló cuenta
+ * como siempre.
+ */
+export const TECHNICAL_POS_CANCEL = {
+  table: { kind: "pos" },
+  items: { none: {} },
+} as const satisfies Prisma.OrderWhereInput;
+
+/** Cancelaciones que cuentan como comerciales: compone con AND. */
+export function commercialCancelsWhere(
+  where: Prisma.OrderWhereInput,
+): Prisma.OrderWhereInput {
+  return { AND: [where, { NOT: TECHNICAL_POS_CANCEL }] };
+}

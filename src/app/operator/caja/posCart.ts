@@ -42,8 +42,13 @@ export function unitPriceCents(item: PosMenuItem, selections: PosSelections): nu
 /**
  * Identidad de una línea. Dos capuchinos grandes con la misma nota son
  * UNA línea de 2; si cambia una opción o la nota, son dos líneas.
- * Las claves de las opciones se ordenan para que el orden en que el
- * cajero las tocó no parta la línea.
+ *
+ * La representación es ESTRUCTURADA (JSON), no texto pegado con
+ * separadores: con `A|B` se podía dar el caso de que dos opciones
+ * llamadas «A» y «B» y una sola llamada «A|B» —con otro precio— dieran
+ * la misma clave y acabaran sumadas en una línea. Las claves de los
+ * grupos se ordenan para que el orden en que el cajero las tocó no
+ * parta la línea; dentro de un grupo de casillas, las opciones también.
  */
 export function cartLineKey(
   itemId: string,
@@ -54,10 +59,9 @@ export function cartLineKey(
     .sort()
     .map((k) => {
       const v = selections[k];
-      return `${k}=${Array.isArray(v) ? [...v].sort().join("|") : v}`;
-    })
-    .join(";");
-  return `${itemId}::${stable}::${notes ?? ""}`;
+      return [k, Array.isArray(v) ? [...v].sort() : v] as const;
+    });
+  return JSON.stringify([itemId, stable, notes ?? ""]);
 }
 
 /**

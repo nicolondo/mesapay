@@ -1,8 +1,16 @@
-// Los tiquetes de la caja como ESTADO: qué es un tiquete, qué pasa con
-// él cuando una ronda viaja y cómo se reconcilia con lo que manda el
-// servidor. Puro, sin React: es donde estuvo el cobro doble y hay que
-// poder probarlo sin montar la pantalla.
-import { cartSubtotalCents, clampQty, type PosCartLine } from "./posCart";
+// LA CAJA HACE UNA OPERACIÓN A LA VEZ.
+//
+// Guardar, cobrar, abrir, renombrar y descartar son síncronas para el
+// cajero: mientras una está en vuelo no se marca ni se quita nada, no se
+// edita el nombre y no se cobra. Lo que se mandó ES el carrito,
+// congelado — no conviven «líneas sin confirmar» con un carrito que
+// sigue aceptando cambios. Tres rondas de revisión encontraron fallos
+// distintos que salían todos de ahí.
+//
+// La máquina es esta función pura: estado + evento → estado. La pantalla
+// sólo la pinta. Un evento que llega con el token de una operación que
+// ya no está (una respuesta vieja) no hace nada.
+import { cartSubtotalCents, type PosCartLine } from "./posCart";
 
 export type TicketLine = {
   id: string;
@@ -24,25 +32,33 @@ export type SavedTicket = {
   taxCents: number;
   discountCents: number;
   lines: TicketLine[];
+  /** Los tokens de las rondas YA confirmadas de esta cuenta. */
+  roundTokens: string[];
 };
+
+/** Qué hacer cuando la operación se confirme. */
+export type TicketThen = "stay" | "next" | "charge";
 
 /**
- * UN ENVÍO EN VUELO: una copia INMUTABLE de las líneas que viajaron y el
- * token con el que viajaron.
+ * LA OPERACIÓN EN VUELO. `lines` es una copia inmutable: el reintento
+ * manda exactamente esto, con el mismo token.
  *
- * Es el corazón del reintento. Antes se reenviaba «lo que hubiera en el
- * carrito», así que si el cajero agregaba un plato entre el envío perdido
- * y el reintento, mandaba 2 unidades con el token de las 1 que ya estaban
- * guardadas: el servidor devolvía la ronda vieja y la pantalla daba por
- * guardado un plato que la base nunca recibió. La copia no cambia nunca;
- * lo que se marque después sale en otro envío, con otro token.
+ *   - `sending`:   viajando. La pantalla entera está congelada.
+ *   - `uncertain`: no hubo respuesta (red, timeout, 5xx). El lote sigue
+ *     congelado y la única acción es «Reintentar»: la petición original
+ *     pudo confirmarse después, así que ni se devuelve al carrito ni se
+ *     le da un token nuevo.
  */
-export type PendingSend = {
+export type TicketOp = {
+  state: "sending" | "uncertain";
   token: string;
   lines: PosCartLine[];
+  name: string | null;
+  then: TicketThen;
+  /** Ya se reintentó solo una vez; a partir de ahí lo pide el cajero. */
+  autoRetried: boolean;
 };
 
-/** Un tiquete en la pantalla: el que se arma y los que ya están guardados. */
 export type Ticket = {
   /** Clave local y estable, también para los guardados. */
   key: string;
@@ -52,22 +68,19 @@ export type Ticket = {
   tableId: string | null;
   shortCode: string | null;
   customerName: string;
-  /**
-   * ¿El cajero TOCÓ el nombre en esta pantalla? Sólo entonces lo suyo
-   * manda sobre el del servidor. Sin esta marca, una caja que recibía el
-   * refresco con el nombre que la otra acababa de poner se quedaba con
-   * el viejo y se lo devolvía a la base al guardar.
-   */
+  /** ¿El cajero TOCÓ el nombre? Sólo entonces lo suyo manda. */
   nameDirty: boolean;
   /** El nombre tal como quedó en la BASE. */
   savedName: string | null;
-  /** Lo que todavía no se mandó al servidor. */
+  /** Lo que todavía no se mandó. Vacío mientras hay operación. */
   cart: PosCartLine[];
-  /** El envío que viajó y no se confirmó. Se reintenta TAL CUAL. */
-  pending: PendingSend | null;
   /** Lo ya guardado (sólo lectura acá: se corrige desde el cobro). */
   saved: TicketLine[];
   savedSubtotalCents: number;
+  /** La operación en vuelo, si la hay. */
+  op: TicketOp | null;
+  /** El último motivo de rechazo, para enseñarlo junto al carrito. */
+  rejected: string | null;
 };
 
 let seq = 0;
@@ -82,23 +95,22 @@ export function newTicket(): Ticket {
     nameDirty: false,
     savedName: null,
     cart: [],
-    pending: null,
     saved: [],
     savedSubtotalCents: 0,
+    op: null,
+    rejected: null,
   };
 }
 
 export function ticketFromSaved(t: SavedTicket): Ticket {
   return {
+    ...newTicket(),
     key: t.id,
     orderId: t.id,
     tableId: t.tableId,
     shortCode: t.shortCode,
     customerName: t.customerName ?? "",
-    nameDirty: false,
     savedName: t.customerName ?? null,
-    cart: [],
-    pending: null,
     saved: t.lines,
     savedSubtotalCents: Math.max(0, t.subtotalCents + t.taxCents - t.discountCents),
   };
@@ -114,65 +126,34 @@ export function newRoundToken(): string {
   return `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
 }
 
-/** Cuántas unidades tiene el tiquete a la vista: guardado + en vuelo + por mandar. */
-export function ticketUnitCount(t: Ticket): number {
-  const units = (lines: readonly { qty: number }[]) => lines.reduce((s, l) => s + l.qty, 0);
-  return units(t.saved) + units(t.pending?.lines ?? []) + units(t.cart);
+// ── Lo que se ve ─────────────────────────────────────────────────────
+
+/** Las líneas que el cajero ve como «por cobrar»: carrito u operación. */
+export function ticketPendingLines(t: Ticket): PosCartLine[] {
+  return t.op ? t.op.lines : t.cart;
 }
 
-/** El total a la vista, con lo que está en vuelo incluido. */
+/** Unidades a la vista. UNA sola suma, la misma para la ficha y el detalle. */
+export function ticketUnitCount(t: Ticket): number {
+  const units = (lines: readonly { qty: number }[]) => lines.reduce((s, l) => s + l.qty, 0);
+  return units(t.saved) + units(ticketPendingLines(t));
+}
+
+/** Total a la vista. UNA sola suma, la misma para la ficha y el detalle. */
 export function ticketTotalCents(t: Ticket): number {
-  return (
-    t.savedSubtotalCents +
-    cartSubtotalCents(t.pending?.lines ?? []) +
-    cartSubtotalCents(t.cart)
-  );
+  return t.savedSubtotalCents + cartSubtotalCents(ticketPendingLines(t));
 }
 
 export function ticketIsEmpty(t: Ticket): boolean {
-  return t.saved.length === 0 && t.cart.length === 0 && !t.pending;
+  return t.saved.length === 0 && t.cart.length === 0 && !t.op;
 }
 
-/**
- * El próximo envío del tiquete: el que quedó en vuelo si lo hay —tal
- * cual, con su token— o uno nuevo con lo que haya en el carrito.
- */
-export function nextSend(t: Ticket): PendingSend | null {
-  if (t.pending) return t.pending;
-  if (t.cart.length === 0) return null;
-  return { token: newRoundToken(), lines: t.cart.map((l) => ({ ...l })) };
+/** ¿Este tiquete se puede tocar? No, mientras tenga una operación. */
+export function ticketFrozen(t: Ticket): boolean {
+  return t.op !== null;
 }
 
-/**
- * Quita del carrito lo que ACABA DE SALIR, sin tocar lo que el cajero
- * marcó mientras la petición estaba en el aire.
- */
-export function subtractSent(
-  cart: readonly PosCartLine[],
-  sent: readonly PosCartLine[],
-): PosCartLine[] {
-  // Las claves de línea son únicas en los dos lados (`addToCart` suma
-  // sobre la línea igual), así que basta restar por clave.
-  const sentQty = new Map(sent.map((l) => [l.key, l.qty]));
-  const out: PosCartLine[] = [];
-  for (const line of cart) {
-    const left = line.qty - (sentQty.get(line.key) ?? 0);
-    if (left > 0) out.push({ ...line, qty: left });
-  }
-  return out;
-}
-
-/** El tiquete con el envío ya en vuelo: esas líneas salen del carrito. */
-export function ticketWithPending(t: Ticket, send: PendingSend): Ticket {
-  if (t.pending) return t;
-  return { ...t, pending: send, cart: subtractSent(t.cart, send.lines) };
-}
-
-/**
- * Las líneas enviadas, vistas como ya guardadas. Es lo que se muestra
- * entre que el servidor confirma y el refresco trae las de verdad; sus
- * importes salen del mismo cálculo que el servidor repite al recibirlas.
- */
+/** Las líneas enviadas, vistas como guardadas hasta el próximo refresco. */
 export function cartLinesAsSaved(cart: readonly PosCartLine[]): TicketLine[] {
   return cart.map((l) => ({
     id: `sent-${l.key}`,
@@ -185,82 +166,127 @@ export function cartLinesAsSaved(cart: readonly PosCartLine[]): TicketLine[] {
   }));
 }
 
-/**
- * El tiquete después de que el servidor CONFIRMÓ el envío en vuelo.
- * Sólo se dan por guardadas las líneas de esa copia.
- */
-export function ticketAfterSend(
-  ticket: Ticket,
-  send: PendingSend,
-  opened: { orderId: string; tableId: string; shortCode?: string | null },
-  name: string | null,
-): Ticket {
-  return {
-    ...ticket,
-    orderId: opened.orderId,
-    tableId: opened.tableId,
-    shortCode: opened.shortCode ?? ticket.shortCode,
-    savedName: name,
-    pending: ticket.pending?.token === send.token ? null : ticket.pending,
-    saved: [...ticket.saved, ...cartLinesAsSaved(send.lines)],
-    savedSubtotalCents: ticket.savedSubtotalCents + cartSubtotalCents(send.lines),
-  };
-}
+// ── La máquina ───────────────────────────────────────────────────────
 
-/** Suma líneas al carrito respetando el tope por línea del servidor. */
-function mergeLines(
-  cart: readonly PosCartLine[],
-  extra: readonly PosCartLine[],
-): PosCartLine[] {
-  const out = cart.map((l) => ({ ...l }));
-  for (const line of extra) {
-    const i = out.findIndex((l) => l.key === line.key);
-    if (i >= 0) out[i] = { ...out[i], qty: clampQty(out[i].qty + line.qty) };
-    else out.push({ ...line });
+export type TicketEvent =
+  /** El cajero tocó Guardar o Cobrar: el carrito se congela. */
+  | { type: "begin"; token: string; name: string | null; then: TicketThen }
+  /**
+   * El tiquete ya existe en la base. Se guarda en cuanto se abre y no
+   * al confirmar el lote: si la ronda se rechaza después, el reintento
+   * tiene que usar ESTA cuenta y no abrir otra.
+   */
+  | { type: "opened"; orderId: string; tableId: string; shortCode: string | null }
+  /** El nombre quedó puesto en la base. */
+  | { type: "renamed"; name: string | null }
+  /** 2xx: lo enviado queda guardado. */
+  | { type: "confirmed"; token: string; orderId: string; tableId: string; shortCode?: string | null }
+  /** 4xx definitivo: el lote vuelve ÍNTEGRO al carrito, editable. */
+  | { type: "rejected"; token: string; reason: string }
+  /** Sin respuesta, timeout o 5xx: el lote se queda esperando. */
+  | { type: "uncertain"; token: string }
+  /** «Reintentar»: la MISMA copia con el MISMO token. */
+  | { type: "retry"; token: string }
+  /** La cuenta ya no está abierta: el lote vuelve y se pierde su id. */
+  | { type: "gone"; token: string; reason: string }
+  /** El servidor dice qué tokens ya tiene confirmados esta cuenta. */
+  | { type: "serverConfirmed"; tokens: readonly string[] };
+
+export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
+  switch (e.type) {
+    case "begin":
+      // Una a la vez: si ya hay operación, el evento no existe.
+      if (t.op) return t;
+      return {
+        ...t,
+        cart: [],
+        rejected: null,
+        op: {
+          state: "sending",
+          token: e.token,
+          lines: t.cart,
+          name: e.name,
+          then: e.then,
+          autoRetried: false,
+        },
+      };
+
+    case "opened":
+      return { ...t, orderId: e.orderId, tableId: e.tableId, shortCode: e.shortCode };
+
+    case "renamed":
+      return { ...t, savedName: e.name, nameDirty: false };
+
+    case "confirmed": {
+      if (t.op?.token !== e.token) return t;
+      const { lines, name } = t.op;
+      return {
+        ...t,
+        orderId: e.orderId,
+        tableId: e.tableId,
+        shortCode: e.shortCode ?? t.shortCode,
+        // Sólo se limpia para la versión del nombre que el servidor
+        // confirmó; como no se puede editar durante la operación, es la
+        // que está en pantalla.
+        savedName: name,
+        nameDirty: false,
+        saved: [...t.saved, ...cartLinesAsSaved(lines)],
+        savedSubtotalCents: t.savedSubtotalCents + cartSubtotalCents(lines),
+        op: null,
+      };
+    }
+
+    case "rejected":
+      if (t.op?.token !== e.token) return t;
+      // Vuelve ENTERO y editable. El carrito está vacío por invariante
+      // (no se puede marcar nada durante una operación), así que no hay
+      // nada que fusionar ni ninguna cantidad que recortar.
+      return { ...t, cart: t.op.lines, op: null, rejected: e.reason };
+
+    case "uncertain":
+      if (t.op?.token !== e.token || t.op.state === "uncertain") return t;
+      return { ...t, op: { ...t.op, state: "uncertain" } };
+
+    case "retry":
+      if (t.op?.token !== e.token) return t;
+      return { ...t, op: { ...t.op, state: "sending", autoRetried: true } };
+
+    case "gone": {
+      if (t.op?.token !== e.token) return t;
+      const { lines, name } = t.op;
+      return {
+        ...t,
+        orderId: null,
+        tableId: null,
+        shortCode: null,
+        savedName: null,
+        nameDirty: (name ?? "").length > 0,
+        cart: lines,
+        saved: [],
+        savedSubtotalCents: 0,
+        op: null,
+        rejected: e.reason,
+      };
+    }
+
+    case "serverConfirmed":
+      // El refresco trae la verdad: si el lote que esperábamos ya está
+      // guardado, se deja de esperar. Lo guardado llega por el merge, así
+      // que no se vuelve a sumar.
+      if (!t.op || !e.tokens.includes(t.op.token)) return t;
+      return { ...t, op: null, savedName: t.op.name, nameDirty: false };
   }
-  return out;
 }
 
 /**
- * LA CUENTA YA NO ESTÁ. El recolector se llevó este tiquete por quedar
- * vacío media hora (una apertura cuya respuesta se perdió), o alguien lo
- * descartó desde otra caja.
+ * Reconcilia lo que hay en pantalla con lo que manda el servidor.
  *
- * No se pierde nada de lo que el cajero tenga marcado: lo guardado por
- * el servidor sí desaparece —ya no existe—, pero el carrito y lo que
- * estuviera en vuelo vuelven a estar por mandar, y el tiquete queda sin
- * identidad para que el siguiente guardado abra uno nuevo.
- */
-export function ticketReopened(t: Ticket): Ticket {
-  return {
-    ...t,
-    orderId: null,
-    tableId: null,
-    shortCode: null,
-    savedName: null,
-    // El nombre que tenga escrito se conserva y viaja al abrir el nuevo.
-    nameDirty: t.customerName.trim().length > 0,
-    cart: mergeLines(t.cart, t.pending?.lines ?? []),
-    pending: null,
-    saved: [],
-    savedSubtotalCents: 0,
-  };
-}
-
-/**
- * Reconcilia lo que hay en pantalla con lo que manda el servidor en cada
- * refresco.
- *
- * Se empareja por `orderId`, no por la clave local: un tiquete que
- * acababa de nacer en la base seguía con su clave `local-N`, así que el
- * refresco no lo encontraba y pintaba una SEGUNDA ficha de la misma
- * cuenta —una con el total viejo y otra con el nuevo—.
- *
- * El servidor manda la verdad de lo GUARDADO. Lo que sólo vive acá —el
- * carrito, el envío en vuelo y el nombre que el cajero está escribiendo—
- * se conserva. El nombre sólo se conserva si LO EDITÓ: si no lo tocó,
- * adopta el del servidor, porque si no una caja le devolvía a la base el
- * nombre viejo que la otra acababa de cambiar.
+ * Se empareja por `orderId`, no por la clave local, y la ficha conserva
+ * su identidad para que la pestaña activa no se mueva. El servidor manda
+ * sobre lo guardado; el carrito, la operación en vuelo y el nombre que
+ * el cajero esté escribiendo se conservan. El nombre sólo se conserva si
+ * LO EDITÓ: si está limpio adopta el del servidor, porque si no una caja
+ * le devolvía a la base el nombre que la otra acababa de poner.
  */
 export function mergeServerTickets(
   current: readonly Ticket[],
@@ -275,22 +301,23 @@ export function mergeServerTickets(
     const fresh = ticketFromSaved(s);
     if (!mine) return fresh;
     used.add(mine.key);
-    return {
+    const merged: Ticket = {
       ...fresh,
-      // La ficha no cambia de identidad: la pestaña activa sigue siéndolo.
       key: mine.key,
       customerName: mine.nameDirty ? mine.customerName : fresh.customerName,
       nameDirty: mine.nameDirty,
       cart: mine.cart,
-      pending: mine.pending,
+      op: mine.op,
+      rejected: mine.rejected,
     };
+    return reduceTicket(merged, { type: "serverConfirmed", tokens: s.roundTokens });
   });
 
   for (const t of current) {
     if (used.has(t.key)) continue;
     // Un guardado que el servidor ya no lista: se fue (cobrado o
     // descartado). Sólo se conserva si tiene algo sin confirmar.
-    if (t.orderId && t.cart.length === 0 && !t.pending) continue;
+    if (t.orderId && t.cart.length === 0 && !t.op) continue;
     out.push(t);
   }
   return out.length > 0 ? out : [newTicket()];

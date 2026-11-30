@@ -13,7 +13,6 @@ import { isTypingTarget } from "./posKeyboard";
 import {
   addToCart,
   canQuickAdd,
-  cartItemCount,
   cartSubtotalCents,
   cartToOrderItems,
   defaultSelections,
@@ -23,17 +22,19 @@ import {
 } from "./posCart";
 import {
   mergeServerTickets,
+  newRoundToken,
   newTicket,
-  nextSend,
-  ticketAfterSend,
+  reduceTicket,
   ticketFromSaved,
-  ticketIsEmpty,
-  ticketReopened,
+  ticketFrozen,
+  ticketPendingLines,
   ticketTotalCents,
   ticketUnitCount,
-  ticketWithPending,
   type SavedTicket,
   type Ticket,
+  type TicketEvent,
+  type TicketOp,
+  type TicketThen,
 } from "./posTickets";
 import { limitCustomerNameInput, normalizeCustomerName } from "@/lib/orders/customerName";
 
@@ -154,7 +155,8 @@ export function PosScreen({
 
   // ── Agregar ───────────────────────────────────────────────────────
   function pick(item: PosMenuItem) {
-    if (!item.available) return;
+    // Una operación a la vez: con una en curso no entra ni sale nada.
+    if (!item.available || busy || active.op) return;
     if (canQuickAdd(item)) {
       patchActive((x) => ({
         ...x,
@@ -204,64 +206,58 @@ export function PosScreen({
       ? 0
       : Math.round((total * salesTax.pct) / (100 + salesTax.pct));
 
-  /**
-   * Deja el tiquete guardado en la base: abre la orden si hacía falta y
-   * manda lo que falte por mandar. Devuelve el id de la orden, o null si
-   * algo falló (el aviso ya quedó puesto).
-   *
-   * Se manda por LOTES, cada uno con su token. Si quedó un envío en
-   * vuelo de un intento anterior, ese se reintenta TAL CUAL —la misma
-   * copia, el mismo token— y lo que el cajero marcó después sale en el
-   * lote siguiente con un token nuevo. Dar por guardado algo que no
-   * viajó en la copia confirmada fue exactamente el fallo anterior.
-   */
   /** Códigos con los que el servidor dice «esa cuenta ya no está». */
-  function ticketGoneCode(code: unknown): boolean {
-    return code === "order_closed" || code === "ticket_closed" || code === "not_found";
+  const GONE = ["order_closed", "ticket_closed", "not_found"];
+
+  async function errorCode(res: Response): Promise<string | null> {
+    return res.json().then((b) => (typeof b?.error === "string" ? b.error : null)).catch(() => null);
   }
+
+  /** Lo que la operación necesita saber de la cuenta, y va resolviendo. */
+  type OpIds = { orderId: string | null; tableId: string | null; shortCode: string | null };
+  type OpOutcome =
+    | { ok: true; orderId: string }
+    /** `uncertain`: la petición pudo confirmarse igual; se reintenta. */
+    | { ok: false; uncertain: boolean; ids: OpIds };
 
   /**
-   * El recolector se llevó este tiquete (quedó vacío media hora porque
-   * su apertura se perdió) o lo descartaron desde otra caja. No se
-   * pierde lo marcado: vuelve al carrito y el siguiente guardado abre un
-   * tiquete nuevo.
+   * CORRE LA OPERACIÓN: abre el tiquete si hace falta, pone el nombre y
+   * manda el lote. La pantalla está congelada mientras tanto.
+   *
+   * Cada desenlace es un evento de la máquina (`posTickets.ts`):
+   * confirmado, rechazado definitivo —el lote vuelve al carrito
+   * editable—, incierto —se queda esperando con «Reintentar»— o la
+   * cuenta ya no está. Devuelve además los ids que alcanzó a resolver,
+   * para que el reintento no vuelva a abrir un tiquete.
    */
-  function reopenTicket(ticketKey: string) {
-    patchTicket(ticketKey, ticketReopened);
-    setError(t("errorTicketGone"));
-    router.refresh();
-  }
-
-  /** ¿La respuesta dice que la cuenta ya no está? Si sí, la recupera. */
-  async function recoveredIfGone(ticketKey: string, res: Response): Promise<boolean> {
-    const code = await res.json().then((b) => b?.error).catch(() => null);
-    if (!ticketGoneCode(code)) return false;
-    reopenTicket(ticketKey);
-    return true;
-  }
-
-  async function persist(ticketKey: string): Promise<string | null> {
-    setError(null);
-    const first = tickets.find((x) => x.key === ticketKey);
-    if (!first) return null;
-    // Copia local que avanza con las MISMAS funciones puras que el
-    // estado de React: entre dos lotes no se puede leer `tickets`, que
-    // todavía no se re-renderizó, ni el ref, que se actualiza igual de
-    // tarde. Lo que el cajero marque mientras esto viaja se queda en el
-    // carrito y sale en el guardado siguiente, con su propio token.
-    let live = first;
-    const name = normalizeCustomerName(first.customerName);
+  async function runOp(
+    ticket: { key: string; nameDirty: boolean; savedName: string | null },
+    ids: OpIds,
+    op: TicketOp,
+  ): Promise<OpOutcome> {
+    const send = (e: TicketEvent) => patchTicket(ticket.key, (x) => reduceTicket(x, e));
+    const token = op.token;
+    const name = op.name;
+    let { orderId, tableId, shortCode } = ids;
+    const fail = (uncertain: boolean): OpOutcome => ({
+      ok: false,
+      uncertain,
+      ids: { orderId, tableId, shortCode },
+    });
     try {
-      let { orderId, tableId, shortCode } = first;
       if (!orderId || !tableId) {
         const res = await fetch("/api/operator/pos/tickets", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ customerName: name }),
         });
+        if (res.status >= 500) {
+          send({ type: "uncertain", token });
+          return fail(true);
+        }
         if (!res.ok) {
-          setError(t("errorOpen"));
-          return null;
+          send({ type: "rejected", token, reason: t("errorOpen") });
+          return fail(false);
         }
         const opened = (await res.json()) as {
           orderId: string;
@@ -271,40 +267,37 @@ export function PosScreen({
         orderId = opened.orderId;
         tableId = opened.tableId;
         shortCode = opened.shortCode;
-        patchTicket(ticketKey, (x) => ({
-          ...x,
-          orderId: opened.orderId,
-          tableId: opened.tableId,
-          shortCode: opened.shortCode,
-          savedName: name,
-          nameDirty: false,
-        }));
-      } else if (first.nameDirty && name !== first.savedName) {
-        // El cajero pudo escribir el nombre después de abrir el tiquete —o
-        // BORRARLO. Borrarlo manda `null`: antes se omitía la llamada y la
-        // cuenta se quedaba con el nombre viejo, que es el que sale en la
-        // comanda y en el tablero. Si no lo tocó, no se manda nada: así no
-        // le devuelve a la base el nombre que la otra caja acaba de poner.
+        // La identidad se guarda YA: si el lote se rechaza después, el
+        // reintento usa esta cuenta en vez de abrir otra y dejar un
+        // residuo vacío.
+        send({ type: "opened", orderId, tableId, shortCode });
+      } else if (ticket.nameDirty && name !== ticket.savedName) {
+        // El cajero pudo escribir el nombre después de abrir el tiquete
+        // —o BORRARLO, y entonces va `null`—. Si no lo tocó no se manda
+        // nada, así no le devuelve a la base el nombre que la otra caja
+        // acaba de poner.
         const res = await fetch("/api/operator/pos/tickets", {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ orderId, customerName: name }),
         });
-        if (!res.ok) {
-          if (await recoveredIfGone(ticketKey, res)) return null;
-          setError(t("errorName"));
-          return null;
+        if (res.status >= 500) {
+          send({ type: "uncertain", token });
+          return fail(true);
         }
-        patchTicket(ticketKey, (x) => ({ ...x, savedName: name, nameDirty: false }));
+        if (!res.ok) {
+          const code = await errorCode(res);
+          if (GONE.includes(code ?? "")) {
+            send({ type: "gone", token, reason: t("errorTicketGone") });
+            return fail(false);
+          }
+          send({ type: "rejected", token, reason: t("errorName") });
+          return fail(false);
+        }
+        send({ type: "renamed", name });
       }
 
-      // Dos lotes como mucho: el que quedó en vuelo y lo marcado después.
-      for (let batch = 0; batch < 2; batch++) {
-        const send = nextSend(live);
-        if (!send) break;
-        live = ticketWithPending(live, send);
-        patchTicket(ticketKey, (x) => ticketWithPending(x, send));
-
+      if (op.lines.length > 0) {
         // La MISMA ruta que usa el mesero y el comensal: un solo motor de
         // órdenes, con sus impuestos, estaciones y descuentos.
         const res = await fetch(`/api/tenant/${tenantSlug}/orders`, {
@@ -313,45 +306,82 @@ export function PosScreen({
           body: JSON.stringify({
             tableId,
             orderId,
-            roundToken: send.token,
-            items: cartToOrderItems(send.lines),
+            roundToken: token,
+            items: cartToOrderItems(op.lines),
           }),
         });
-        if (!res.ok) {
-          const code = await res.json().then((b) => b?.error).catch(() => null);
-          if (ticketGoneCode(code)) {
-            reopenTicket(ticketKey);
-            return null;
-          }
-          // 409 con este código = el token ya guardó OTRO cuerpo. No
-          // debería pasar con la copia inmutable; si pasa, la verdad es
-          // la del servidor y se recarga en vez de inventar un estado.
-          setError(t(code === "round_token_conflict" ? "errorSendConflict" : "errorSend"));
-          if (code === "round_token_conflict") {
-            patchTicket(ticketKey, (x) => ({ ...x, pending: null }));
-            router.refresh();
-          }
-          return null;
+        if (res.status >= 500) {
+          send({ type: "uncertain", token });
+          return fail(true);
         }
-        // SÓLO las líneas de la copia pasan a guardadas.
-        const opened = { orderId, tableId, shortCode };
-        live = ticketAfterSend(live, send, opened, name);
-        patchTicket(ticketKey, (x) => ticketAfterSend(x, send, opened, name));
+        if (!res.ok) {
+          const code = await errorCode(res);
+          if (GONE.includes(code ?? "")) {
+            send({ type: "gone", token, reason: t("errorTicketGone") });
+            return fail(false);
+          }
+          send({
+            type: "rejected",
+            token,
+            reason: t(code === "round_token_conflict" ? "errorSendConflict" : "errorSend"),
+          });
+          return fail(false);
+        }
       }
-      return orderId;
+      send({ type: "confirmed", token, orderId: orderId!, tableId: tableId!, shortCode });
+      return { ok: true, orderId: orderId! };
     } catch {
-      setError(t("errorNetwork"));
-      return null;
+      // Sin respuesta: la petición pudo confirmarse igual, así que el
+      // lote NO vuelve al carrito ni cambia de token.
+      send({ type: "uncertain", token });
+      return fail(true);
     }
   }
 
-  async function saveAndNext() {
-    if (lineCount === 0) return;
+  /**
+   * Arranca una operación sobre el tiquete activo y la lleva hasta el
+   * final, con UN reintento automático si el desenlace es incierto.
+   */
+  async function operate(then: TicketThen): Promise<string | null> {
+    if (busy || active.op) return null;
+    const token = newRoundToken();
+    const name = normalizeCustomerName(active.customerName);
+    const begun = reduceTicket(active, { type: "begin", token, name, then });
+    if (!begun.op) return null;
+    patchTicket(active.key, () => begun);
     setBusy(true);
-    const orderId = await persist(active.key);
+    let out = await runOp(begun, begun, begun.op);
+    if (!out.ok && out.uncertain) {
+      // Un reintento automático, con la MISMA copia y el MISMO token;
+      // y sin volver a abrir el tiquete si ya se abrió.
+      patchTicket(active.key, (x) => reduceTicket(x, { type: "retry", token }));
+      out = await runOp(
+        { ...begun, nameDirty: false, savedName: name },
+        out.ids,
+        { ...begun.op, state: "sending", autoRetried: true },
+      );
+    }
     setBusy(false);
-    if (!orderId) return;
-    // El tiquete guardado se queda en la tira y se abre uno en blanco.
+    return out.ok ? out.orderId : null;
+  }
+
+  /** «Reintentar» del lote incierto: la misma copia, el mismo token. */
+  async function retryOp() {
+    const op = active.op;
+    if (busy || !op || op.state !== "uncertain") return;
+    patchTicket(active.key, (x) => reduceTicket(x, { type: "retry", token: op.token }));
+    setBusy(true);
+    const out = await runOp(active, active, { ...op, state: "sending" });
+    setBusy(false);
+    if (out.ok && op.then !== "stay") await afterSaved(out.orderId, op.then);
+  }
+
+  /** Lo que toca después de un guardado confirmado. */
+  async function afterSaved(orderId: string, then: TicketThen) {
+    if (then === "charge") {
+      router.push(`/t/${tenantSlug}/pay/${orderId}?op=1`);
+      return;
+    }
     const fresh = newTicket();
     setTickets((prev) => [...prev, fresh]);
     setActiveKey(fresh.key);
@@ -359,16 +389,21 @@ export function PosScreen({
     router.refresh();
   }
 
+  async function saveAndNext() {
+    if (lineCount === 0) return;
+    const orderId = await operate("next");
+    if (orderId) await afterSaved(orderId, "next");
+  }
+
+  /**
+   * COBRAR = guardar y, SÓLO con el guardado confirmado, navegar. Antes
+   * se navegaba con ediciones aceptadas sin confirmar y el checkout
+   * abría con menos platos de los que mostraba la caja.
+   */
   async function charge() {
     if (lineCount === 0) return;
-    setBusy(true);
-    const orderId = await persist(active.key);
-    if (!orderId) {
-      setBusy(false);
-      return;
-    }
-    // El cobro es el del personal, el mismo de cualquier cuenta.
-    router.push(`/t/${tenantSlug}/pay/${orderId}?op=1`);
+    const orderId = await operate("charge");
+    if (orderId) await afterSaved(orderId, "charge");
   }
 
   async function discard() {
@@ -427,6 +462,7 @@ export function PosScreen({
               key={x.key}
               type="button"
               aria-current={x.key === active.key}
+              disabled={busy}
               onClick={() => {
                 setActiveKey(x.key);
                 setSheetOpen(false);
@@ -445,6 +481,7 @@ export function PosScreen({
         })}
         <button
           type="button"
+          disabled={busy}
           onClick={() => {
             const fresh = newTicket();
             setTickets((prev) => [...prev, fresh]);
@@ -594,11 +631,18 @@ export function PosScreen({
             nameRef={nameRef}
             // `nameDirty`: sólo si el cajero lo TOCÓ manda sobre el
             // nombre que venga del servidor.
-            onName={(v) => patchActive((x) => ({ ...x, customerName: v, nameDirty: true }))}
+            onName={(v) =>
+              patchActive((x) =>
+                // El nombre tampoco se edita durante una operación: así
+                // una respuesta vieja no puede borrar una corrección.
+                ticketFrozen(x) ? x : { ...x, customerName: v, nameDirty: true },
+              )
+            }
             onQty={(key, qty) => patchActive((x) => ({ ...x, cart: setLineQty(x.cart, key, qty) }))}
             onCharge={charge}
             onSaveAndNext={saveAndNext}
             onDiscard={discard}
+            onRetry={retryOp}
           />
         </aside>
       </div>
@@ -676,6 +720,7 @@ function TicketPanel({
   onCharge,
   onSaveAndNext,
   onDiscard,
+  onRetry,
 }: {
   ticket: Ticket;
   money: (cents: number) => string;
@@ -694,10 +739,14 @@ function TicketPanel({
   onCharge: () => void;
   onSaveAndNext: () => void;
   onDiscard: () => void;
+  onRetry: () => void;
 }) {
   const t = useTranslations("opPos");
   const tCommon = useTranslations("common");
   const empty = lineCount === 0;
+  // Una operación a la vez: con una en curso el tiquete no se toca.
+  const frozen = ticketFrozen(ticket);
+  const waiting = ticket.op?.state === "uncertain";
   const missingName = !ticket.customerName.trim();
   // Plegado en compacto ⇒ el detalle no se muestra. En ancho, siempre.
   const detail = (sheetOpen ? "" : "hidden ") + "@[62rem]:flex";
@@ -724,10 +773,17 @@ function TicketPanel({
           <span className="block text-[13px] font-medium truncate">
             {empty ? t("emptyTitle") : t("itemCount", { count: lineCount })}
           </span>
-          {missingName && !empty && (
+          {waiting ? (
             <span className="block font-mono text-[10px] tracking-[0.1em] uppercase text-[#8F6828]">
-              {t("missingNameHint")}
+              {t("sendUncertainShort")}
             </span>
+          ) : (
+            missingName &&
+            !empty && (
+              <span className="block font-mono text-[10px] tracking-[0.1em] uppercase text-[#8F6828]">
+                {t("missingNameHint")}
+              </span>
+            )
           )}
         </span>
         <span className="font-mono text-[15px] font-semibold tabular shrink-0">{money(total)}</span>
@@ -766,6 +822,7 @@ function TicketPanel({
               // El tope se aplica por PUNTOS DE CÓDIGO, como el servidor:
               // `maxLength` cuenta unidades UTF-16 y dejaba fuera nombres
               // válidos de 40 letras con caracteres suplementarios.
+              disabled={frozen}
               onChange={(e) => onName(limitCustomerNameInput(e.target.value))}
               placeholder={t("customerNamePlaceholder")}
               className={
@@ -797,25 +854,7 @@ function TicketPanel({
               </span>
             </div>
           ))}
-          {(ticket.pending?.lines ?? []).map((l) => (
-            <div key={`pending-${l.key}`} className="px-3 @[62rem]:px-4 py-2.5 border-b border-hairline">
-              <div className="flex items-start justify-between gap-2.5">
-                <span className="text-sm font-medium">
-                  <span className="font-mono text-op-muted mr-1.5">{l.qty}×</span>
-                  {l.name}
-                </span>
-                <span className="font-mono text-sm tabular shrink-0">
-                  {money(l.unitCents * l.qty)}
-                </span>
-              </div>
-              {/* Viajó y no volvió la confirmación. Ni se toca ni se da
-                  por guardado: el reintento manda esta misma copia. */}
-              <span className="font-mono text-[10px] tracking-[0.1em] uppercase text-[#8F6828]">
-                {t("linePending")}
-              </span>
-            </div>
-          ))}
-          {ticket.cart.map((l) => (
+          {ticketPendingLines(ticket).map((l) => (
             <div key={l.key} className="px-3 @[62rem]:px-4 py-2.5 border-b border-hairline">
               <div className="flex items-start justify-between gap-2.5">
                 <span className="text-sm font-medium">{l.name}</span>
@@ -835,8 +874,9 @@ function TicketPanel({
                 <button
                   type="button"
                   aria-label={t("qtyMinus")}
+                  disabled={frozen}
                   onClick={() => onQty(l.key, l.qty - 1)}
-                  className="w-[34px] h-[34px] rounded-lg border border-op-border-2 bg-op-surface text-base leading-none"
+                  className="w-[34px] h-[34px] rounded-lg border border-op-border-2 bg-op-surface text-base leading-none disabled:opacity-35"
                 >
                   −
                 </button>
@@ -848,7 +888,7 @@ function TicketPanel({
                   aria-label={t("qtyPlus")}
                   // Tope del servidor: pasarse hacía que el endpoint
                   // rebotara el tiquete entero sin decir qué línea sobraba.
-                  disabled={lineAtMaxQty(l.qty)}
+                  disabled={frozen || lineAtMaxQty(l.qty)}
                   onClick={() => onQty(l.key, l.qty + 1)}
                   className="w-[34px] h-[34px] rounded-lg border border-op-border-2 bg-op-surface text-base leading-none disabled:opacity-35"
                 >
@@ -877,10 +917,23 @@ function TicketPanel({
               {money(total)}
             </span>
           </div>
+          {/* Lote sin respuesta: la petición pudo confirmarse igual, así
+              que la única salida es reenviar la MISMA copia. Vive acá
+              dentro, no bajo «Cobrar», para no comerse el catálogo con
+              el tiquete plegado. */}
+          {waiting && !busy && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="w-full h-10 mt-2 rounded-[10px] border border-[#C98A2E] bg-[#C98A2E]/[0.09] text-sm font-medium"
+            >
+              {t("retrySend")}
+            </button>
+          )}
           <div className="flex gap-2 mt-2">
             <button
               type="button"
-              disabled={empty || busy}
+              disabled={empty || busy || frozen}
               onClick={onSaveAndNext}
               className="flex-1 h-9 rounded-[9px] border border-dashed border-op-border-2 text-xs text-op-muted disabled:opacity-40"
             >
@@ -888,7 +941,7 @@ function TicketPanel({
             </button>
             <button
               type="button"
-              disabled={!empty || busy}
+              disabled={!empty || busy || frozen}
               onClick={onDiscard}
               className="flex-1 h-9 rounded-[9px] border border-dashed border-op-border-2 text-xs text-op-muted disabled:opacity-40"
             >
@@ -902,15 +955,17 @@ function TicketPanel({
       <div className="shrink-0 px-3 @[62rem]:px-4 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] @[62rem]:pb-3 bg-op-bg border-t border-op-border @[62rem]:border-t-0">
         <button
           type="button"
-          disabled={empty || busy}
+          disabled={empty || busy || frozen}
           onClick={onCharge}
           className="w-full h-[52px] rounded-[10px] bg-terracotta text-bone text-[17px] font-semibold disabled:opacity-40"
         >
           {busy ? t("working") : t("charge", { amount: money(total) })}
         </button>
-        {error && (
-          <p role="alert" className="mt-2 text-xs text-danger">
-            {error}
+        {/* UNA sola línea, y sin botón: el aviso no puede comerse el
+            catálogo con el tiquete plegado. La acción vive en la hoja. */}
+        {(waiting || ticket.rejected || error) && (
+          <p role="alert" className="mt-2 text-xs text-danger leading-tight">
+            {waiting ? t("sendUncertain") : (ticket.rejected ?? error)}
           </p>
         )}
       </div>

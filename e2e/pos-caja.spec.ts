@@ -304,21 +304,100 @@ test("retomar un tiquete guardado NO vuelve a mandar lo mismo", async ({ page })
 });
 
 /**
- * LA RESPUESTA PERDIDA. El servidor guarda la ronda y el cajero no se
- * entera; marca otro plato y reintenta. Antes viajaban 2 unidades con el
- * token de la 1 ya guardada, el servidor devolvía la ronda vieja y la
- * pantalla daba las dos por guardadas: la cuenta quedaba en la mitad.
+ * UNA OPERACIÓN A LA VEZ. Con el guardado en vuelo la caja está
+ * congelada: no entra ni sale nada. Antes aceptaba un segundo café,
+ * mostraba $5.600 y abría el checkout con uno de $2.800.
  */
-test("se pierde la respuesta, el cajero marca otro y reintenta: la cuenta cuadra", async ({ page }) => {
+test("cobrar con el guardado lento cobra exactamente lo que muestra", async ({ page }) => {
   const { restaurant } = await fixture(page);
   await caja(page);
   await expect(search(page)).toBeVisible();
 
-  // El primer envío LLEGA al servidor, pero su respuesta no vuelve.
-  let perdido = false;
+  let lento = true;
   await page.route(/\/api\/tenant\/[^/]+\/orders$/, async (route) => {
-    if (!perdido && route.request().method() === "POST") {
-      perdido = true;
+    if (lento && route.request().method() === "POST") {
+      lento = false;
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    await route.continue();
+  });
+
+  await btn(page, /Tinto campesino/).click();
+  await abrirCajon(page);
+  await nameField(page).fill("Red");
+  const mostrado = await btn(page, /^Cobrar \$/).innerText();
+  await btn(page, /^Cobrar \$/).click();
+
+  // Mientras viaja: nada se puede tocar.
+  await page.waitForTimeout(400);
+  await btn(page, /Tinto campesino/).click({ force: true }).catch(() => undefined);
+  await expect(page.locator("#pos-customer-name")).toBeDisabled();
+
+  // Sólo con el guardado confirmado se navega al cobro.
+  await page.waitForURL(/\/pay\//, { timeout: 20_000 });
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { items: true },
+  });
+  expect(order.items).toHaveLength(1);
+  expect(order.subtotalCents).toBe(280_000);
+  // Lo que ofrecía cobrar la caja es lo que hay en la base.
+  expect(mostrado.replace(/\D/g, "")).toBe("2800");
+  expect(page.url()).toContain(order.id);
+});
+
+/**
+ * UN RECHAZO DEFINITIVO devuelve el lote al carrito, editable y con el
+ * motivo a la vista. Antes quedaba atrapado: no había forma de quitarlo
+ * y cada guardado repetía el mismo 400.
+ */
+test("un plato agotado devuelve el lote al carrito y se puede quitar", async ({ page }) => {
+  const { restaurant, agotado } = await fixture(page);
+  // Disponible al cargar la pantalla…
+  await db.menuItem.update({ where: { id: agotado.id }, data: { available: true } });
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  await btn(page, /Tinto campesino/).click();
+  await btn(page, /Affogato/).click();
+  // …y agotado DESPUÉS de marcarlo: el servidor rebota el envío entero.
+  await db.menuItem.update({ where: { id: agotado.id }, data: { available: false } });
+
+  await abrirCajon(page);
+  await btn(page, /Guardar y seguir/).click();
+  await expect(page.getByText(/No pudimos mandar el pedido/).first()).toBeVisible();
+
+  // El lote volvió entero y editable: se quita el agotado y se sigue.
+  const quitar = page.getByRole("button", { name: "Quitar uno" }).locator("visible=true");
+  await expect(quitar).toHaveCount(2);
+  await quitar.last().click();
+  await guardar(page);
+
+  // Y en UNA sola cuenta: el rechazo no deja un tiquete huérfano.
+  const posOrders = await db.order.findMany({
+    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+    include: { items: true },
+  });
+  expect(posOrders).toHaveLength(1);
+  expect(posOrders[0].items.map((i) => i.nameSnapshot)).toEqual(["Tinto campesino"]);
+});
+
+/**
+ * UN DESENLACE INCIERTO no devuelve el lote al carrito —la petición
+ * pudo confirmarse igual— y la única salida es reenviar la MISMA copia
+ * con el MISMO token. Nunca dos rondas.
+ */
+test("sin respuesta, reintentar confirma UNA sola ronda", async ({ page }) => {
+  const { restaurant } = await fixture(page);
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+
+  // Las dos primeras llegan al servidor y su respuesta se pierde: el
+  // intento y su reintento automático. La tercera es la del cajero.
+  let perdidas = 0;
+  await page.route(/\/api\/tenant\/[^/]+\/orders$/, async (route) => {
+    if (perdidas < 2 && route.request().method() === "POST") {
+      perdidas += 1;
       await route.fetch();
       await route.abort("connectionreset");
       return;
@@ -329,48 +408,41 @@ test("se pierde la respuesta, el cajero marca otro y reintenta: la cuenta cuadra
   await btn(page, /Tinto campesino/).click();
   await abrirCajon(page);
   await btn(page, /Guardar y seguir/).click();
-  // El aviso de que algo falló (la petición se cortó: «Sin conexión»).
-  await expect(page.getByText(/Sin conexión|No pudimos/).first()).toBeVisible();
 
-  // El cajero marca OTRO tinto y vuelve a guardar.
-  await cerrarCajon(page);
-  await btn(page, /Tinto campesino/).click();
-  await abrirCajon(page);
-  await btn(page, /Guardar y seguir/).click();
-  await expect.poll(
-    async () =>
-      (await db.orderItem.aggregate({
-        where: { order: { restaurantId: restaurant.id }, cancelledAt: null },
-        _sum: { qty: true },
-      }))._sum.qty ?? 0,
-    { timeout: 15_000 },
-  ).toBe(2);
+  const reintentar = btn(page, /Reintentar el envío/);
+  await expect(reintentar).toBeVisible({ timeout: 20_000 });
+  // El lote NO volvió al carrito: sigue congelado y contando.
+  await expect(btn(page, /^Cobrar \$ ?2.800/)).toBeVisible();
+  await reintentar.click();
+  await expect(reintentar).toBeHidden({ timeout: 20_000 });
 
   const order = await db.order.findFirstOrThrow({
     where: { restaurantId: restaurant.id, table: { kind: "pos" } },
-    include: { rounds: true },
+    include: { rounds: true, items: true },
   });
-  // Dos unidades, en dos rondas: la reintentada (replay) y la nueva.
-  expect(order.subtotalCents).toBe(560_000);
-  expect(order.rounds).toHaveLength(2);
-  expect(new Set(order.rounds.map((r) => r.clientToken)).size).toBe(2);
+  expect(order.rounds).toHaveLength(1);
+  expect(order.items).toHaveLength(1);
+  expect(order.subtotalCents).toBe(280_000);
 });
 
 /**
- * LA FICHA DUPLICADA. Con la confirmación del primer tinto todavía en el
- * aire, el cajero marca otro; el refresco buscaba el tiquete por su clave
- * local, no lo encontraba y pintaba una SEGUNDA ficha de la misma cuenta.
+ * EL REFRESCO TRAE LOS TOKENS YA CONFIRMADOS. Si el lote que estábamos
+ * esperando está entre ellos, se deja de esperar y no se suma dos veces.
+ * Antes la ficha mostraba «Enviado» + «Sin confirmar» y ofrecía cobrar
+ * el doble de lo que había en la base.
  */
-test("una respuesta lenta no parte el tiquete en dos fichas", async ({ page }) => {
+test("un lote incierto que ya estaba guardado no duplica el importe", async ({ page }) => {
   const { restaurant } = await fixture(page);
   await caja(page);
   await expect(search(page)).toBeVisible();
 
-  let lento = true;
+  let perdidas = 0;
   await page.route(/\/api\/tenant\/[^/]+\/orders$/, async (route) => {
-    if (lento && route.request().method() === "POST") {
-      lento = false;
-      await new Promise((r) => setTimeout(r, 1200));
+    if (perdidas < 2 && route.request().method() === "POST") {
+      perdidas += 1;
+      await route.fetch();
+      await route.abort("connectionreset");
+      return;
     }
     await route.continue();
   });
@@ -379,18 +451,29 @@ test("una respuesta lenta no parte el tiquete en dos fichas", async ({ page }) =
   await abrirCajon(page);
   await nameField(page).fill("Red");
   await btn(page, /Guardar y seguir/).click();
-  // Mientras la confirmación viaja, marca otro.
-  await page.waitForTimeout(300);
-  await cerrarCajon(page);
-  await btn(page, /Tinto campesino/).click();
-  await page.waitForTimeout(2500);
+  await expect(btn(page, /Reintentar el envío/)).toBeVisible({ timeout: 20_000 });
 
-  // UNA sola orden en la base y UNA sola ficha con ese nombre.
-  const orders = await db.order.findMany({
-    where: { restaurantId: restaurant.id, table: { kind: "pos" } },
+  // Otro tiquete que sí se guarda: su refresco trae los tokens de la
+  // cuenta de al lado, y con ellos el lote incierto se da por hecho.
+  await quieto(page);
+  await cerrarCajon(page);
+  await btn(page, /Nuevo tiquete/).click();
+  await btn(page, /Tinto campesino/).click();
+  await guardar(page);
+
+  await quieto(page);
+  await cerrarCajon(page);
+  await page.getByRole("button", { name: /Red/ }).locator("visible=true").first().click();
+  await expect(btn(page, /Reintentar el envío/)).toHaveCount(0);
+  // Un solo café: el de la base, no dos.
+  await expect(btn(page, /^Cobrar \$ ?2.800/)).toBeVisible();
+
+  const order = await db.order.findFirstOrThrow({
+    where: { restaurantId: restaurant.id, customerName: "Red" },
+    include: { rounds: true },
   });
-  expect(orders).toHaveLength(1);
-  await expect(page.getByRole("button", { name: /Red/ }).locator("visible=true")).toHaveCount(1);
+  expect(order.rounds).toHaveLength(1);
+  expect(order.subtotalCents).toBe(280_000);
 });
 
 /**
@@ -440,7 +523,9 @@ test("la caja que no estaba escribiendo no revive el nombre viejo", async ({ pag
   await cerrarCajon(page);
   await btn(page, /Tinto campesino/).click();
   await expect(btn(page, /^Cobrar \$/)).toBeEnabled();
+  await quieto(page);
   await abrirCajon(page);
+  await expect(btn(page, /Guardar y seguir/)).toBeEnabled();
   await btn(page, /Guardar y seguir/).click();
   await page.waitForTimeout(2000);
 

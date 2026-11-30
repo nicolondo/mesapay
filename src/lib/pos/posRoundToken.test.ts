@@ -1,60 +1,55 @@
-// El mismo token con otro cuerpo NO es un reintento.
+// La identidad de un intento: se guarda, no se reconstruye.
 import { describe, expect, it } from "vitest";
-import { roundBodySignature, sameRoundBody } from "./posRoundToken";
+import { canonicalRoundBody, roundBodyHash } from "./posRoundToken";
 
-const guardado = [
-  { menuItemId: "m1", qty: 1, modifierSelections: { tam: "Grande" }, notes: "sin azúcar" },
-];
-const cuerpo = [
-  { menuItemId: "m1", qty: 1, selections: { tam: "Grande" }, notes: "sin azúcar" },
-];
+const unaLinea = [{ menuItemId: "m1", qty: 1, selections: { tam: "Grande" }, notes: "sin azúcar" }];
 
-describe("comparar el reintento con lo guardado", () => {
-  it("el mismo cuerpo coincide", () => {
-    expect(sameRoundBody(guardado, cuerpo)).toBe(true);
+describe("la huella del intento", () => {
+  it("el mismo cuerpo da la misma huella", () => {
+    expect(roundBodyHash(unaLinea)).toBe(roundBodyHash([{ ...unaLinea[0] }]));
   });
 
-  it("una unidad más NO coincide: eso es un envío nuevo", () => {
-    expect(sameRoundBody(guardado, [{ ...cuerpo[0], qty: 2 }])).toBe(false);
+  it("el orden en que llegaron las CLAVES no cambia nada", () => {
+    const a = [{ menuItemId: "m1", qty: 1, selections: { a: "1", b: "2" } }];
+    const b = [{ menuItemId: "m1", qty: 1, selections: { b: "2", a: "1" } }];
+    expect(roundBodyHash(a)).toBe(roundBodyHash(b));
   });
 
-  it("un plato más tampoco", () => {
-    expect(sameRoundBody(guardado, [...cuerpo, { menuItemId: "m2", qty: 1 }])).toBe(false);
+  /** El falso 200 que encontró la revisión. */
+  it("«A» y «B» NO dan la misma huella que una opción llamada «A|B»", () => {
+    const dos = [{ menuItemId: "m1", qty: 1, selections: { g: ["A", "B"] } }];
+    const una = [{ menuItemId: "m1", qty: 1, selections: { g: ["A|B"] } }];
+    expect(roundBodyHash(dos)).not.toBe(roundBodyHash(una));
   });
 
-  it("otra opción tampoco", () => {
-    expect(sameRoundBody(guardado, [{ ...cuerpo[0], selections: { tam: "Mediano" } }])).toBe(false);
+  it("el orden DENTRO de una lista de opciones sí cuenta: llega tal cual", () => {
+    const ab = [{ menuItemId: "m1", qty: 1, selections: { g: ["A", "B"] } }];
+    const ba = [{ menuItemId: "m1", qty: 1, selections: { g: ["B", "A"] } }];
+    // La copia inmutable reenvía exactamente lo que viajó, así que esto
+    // nunca se da en un reintento; se fija para que quede explícito.
+    expect(roundBodyHash(ab)).not.toBe(roundBodyHash(ba));
   });
 
-  it("otra nota tampoco", () => {
-    expect(sameRoundBody(guardado, [{ ...cuerpo[0], notes: "con azúcar" }])).toBe(false);
+  it("una unidad más cambia la huella", () => {
+    expect(roundBodyHash(unaLinea)).not.toBe(roundBodyHash([{ ...unaLinea[0], qty: 2 }]));
   });
 
-  it("el ORDEN de los platos no cambia nada", () => {
-    const a = [
-      { menuItemId: "m1", qty: 1, modifierSelections: null, notes: null },
-      { menuItemId: "m2", qty: 2, modifierSelections: null, notes: null },
-    ];
-    const b = [
-      { menuItemId: "m2", qty: 2 },
-      { menuItemId: "m1", qty: 1 },
-    ];
-    expect(sameRoundBody(a, b)).toBe(true);
+  it("otra nota cambia la huella", () => {
+    expect(roundBodyHash(unaLinea)).not.toBe(roundBodyHash([{ ...unaLinea[0], notes: "con azúcar" }]));
   });
 
-  it("el orden en que se tocaron las opciones tampoco", () => {
-    const a = [{ menuItemId: "m1", qty: 1, modifierSelections: { extras: ["leche", "canela"] }, notes: null }];
-    const b = [{ menuItemId: "m1", qty: 1, selections: { extras: ["canela", "leche"] } }];
-    expect(sameRoundBody(a, b)).toBe(true);
+  it("una nota ausente y una nula son lo mismo", () => {
+    const sin = [{ menuItemId: "m1", qty: 1 }];
+    const nula = [{ menuItemId: "m1", qty: 1, notes: null }];
+    expect(roundBodyHash(sin)).toBe(roundBodyHash(nula));
   });
 
-  it("una nota vacía y una nota ausente son lo mismo", () => {
-    const a = [{ menuItemId: "m1", qty: 1, modifierSelections: null, notes: "  " }];
-    expect(sameRoundBody(a, [{ menuItemId: "m1", qty: 1 }])).toBe(true);
+  it("el cuerpo canónico es texto estable y ordenado", () => {
+    expect(canonicalRoundBody([{ menuItemId: "m1", qty: 2 }]))
+      .toBe('[{"menuItemId":"m1","notes":null,"qty":2,"selections":null}]');
   });
 
-  it("la firma es estable y ordenada", () => {
-    expect(roundBodySignature([{ menuItemId: "b", qty: 1 }, { menuItemId: "a", qty: 1 }]))
-      .toEqual(roundBodySignature([{ menuItemId: "a", qty: 1 }, { menuItemId: "b", qty: 1 }]));
+  it("es un sha-256 en hexadecimal", () => {
+    expect(roundBodyHash(unaLinea)).toMatch(/^[0-9a-f]{64}$/);
   });
 });

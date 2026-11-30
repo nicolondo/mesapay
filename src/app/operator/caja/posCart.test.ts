@@ -213,3 +213,37 @@ describe("el tope de cantidad es el del servidor", () => {
     expect(clampQty(ROUND_ITEM_MAX_QTY + 1)).toBe(ROUND_ITEM_MAX_QTY);
   });
 });
+
+describe("la identidad de una línea no se puede falsificar con separadores", () => {
+  const base = { id: "m1", categoryId: "c1", name: "Capuchino", priceCents: 1000, available: true };
+  const dosOpciones: PosMenuItem = {
+    ...base,
+    modifiers: [{ id: "g", label: "Extras", type: "checkbox", opts: [{ label: "A" }, { label: "B" }] }],
+  };
+  const unaOpcion: PosMenuItem = {
+    ...base,
+    modifiers: [{ id: "g", label: "Extras", type: "checkbox", opts: [{ label: "A|B", priceDeltaCents: 200 }] }],
+  };
+
+  it("«A» y «B» no son lo mismo que una opción llamada «A|B»", () => {
+    const dos = cartLineKey("m1", { g: ["A", "B"] }, null);
+    const una = cartLineKey("m1", { g: ["A|B"] }, null);
+    expect(dos).not.toBe(una);
+  });
+
+  it("y por eso no se suman en una sola línea del carrito", () => {
+    let cart = addToCart([], dosOpciones, { selections: { g: ["A", "B"] } });
+    cart = addToCart(cart, unaOpcion, { selections: { g: ["A|B"] } });
+    expect(cart).toHaveLength(2);
+    // Cada una con su precio: la segunda lleva el recargo de $2.
+    expect(cart.map((l) => l.unitCents).sort()).toEqual([1000, 1200]);
+  });
+
+  it("el orden en que se tocaron las opciones sigue sin partir la línea", () => {
+    expect(cartLineKey("m1", { g: ["B", "A"] }, null)).toBe(cartLineKey("m1", { g: ["A", "B"] }, null));
+  });
+
+  it("una nota con separadores tampoco confunde nada", () => {
+    expect(cartLineKey("m1", {}, "a::b")).not.toBe(cartLineKey("m1", { "": "b" }, "a"));
+  });
+});

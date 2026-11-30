@@ -42,6 +42,17 @@ export const POS_TABLE_FIRST_NUMBER = -1000;
  */
 export const STALE_EMPTY_TICKET_MINUTES = 30;
 
+/**
+ * Cuántos residuos recoge COMO MUCHO una apertura.
+ *
+ * Con 2.400 candidatas acumuladas la transacción tardó cinco segundos y
+ * Prisma la abortó (P2028): no recogía nada y la siguiente apertura se
+ * encontraba el mismo montón. Se recogen los más antiguos primero y el
+ * resto queda para las aperturas siguientes, que es el ritmo natural de
+ * una caja.
+ */
+export const STALE_COLLECT_LIMIT = 20;
+
 /** Rótulo de la fila. Es contenido de DB (como "Pickup"), no un catálogo. */
 export const POS_TABLE_LABEL = "Caja";
 
@@ -211,7 +222,9 @@ export type CollectedTicket = { orderId: string; shortCode: string };
  * de dos clientes que guardan a la vez—, así que se recoge después.
  *
  * Corre dentro de la apertura siguiente, bajo el lock del pool que ya
- * está tomado, así que no hace falta ningún cron. Cada candidata se
+ * está tomado, así que no hace falta ningún cron. Como mucho recoge
+ * `STALE_COLLECT_LIMIT` por vez: si se acumularon miles, recogerlos
+ * todos de golpe tumbaba la transacción y no se recogía ninguno. Cada candidata se
  * cancela por EL MISMO camino que el descarte del cajero
  * (`discardPosTicketInTx`, bajo el lock de su cuenta y con su misma
  * comprobación de «vacío»): si justo en ese instante le entró una ronda
@@ -234,6 +247,7 @@ export async function collectStaleTicketsInTx(
     },
     select: { id: true },
     orderBy: { createdAt: "asc" },
+    take: STALE_COLLECT_LIMIT,
   });
 
   const collected: CollectedTicket[] = [];

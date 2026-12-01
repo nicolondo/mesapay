@@ -1,87 +1,87 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  clasificarNavegacion, claveDeNavegacion, marcarPopstate, navegacionActual,
-  olvidarPopstate, registrarNavegacion, reiniciarNavegacion,
+  caducarDestinoPendiente, caducarSiFueUnEnlace, esTravesia, llegamosPorTravesiaA,
+  marcarPopstate, rutaDeNavegacion, rutaPendienteDelPopstate,
 } from "./navegacionDelCrm";
 
-describe("la clasificación de una navegación", () => {
-  it("es travesía sólo si se confirma el destino al que iba el `popstate`", () => {
-    expect(clasificarNavegacion("/comercial/crm?origin=manual", "/comercial/crm?origin=manual")).toBe("travesia");
-    expect(clasificarNavegacion("/comercial/crm?origin=manual", "/comercial/crm?")).toBe("push");
-    expect(clasificarNavegacion(null, "/comercial/crm?")).toBe("push");
-  });
+const EN = (ruta: string) => `http://local.test${ruta}`;
 
-  it("la clave de una URL es su ruta y su query normalizada", () => {
-    expect(claveDeNavegacion("http://x.test/comercial/crm?origin=manual")).toBe("/comercial/crm?origin=manual");
-    expect(claveDeNavegacion("http://x.test/comercial/crm")).toBe("/comercial/crm?");
+describe("la ruta de una navegación", () => {
+  it("es la ruta sola: ni query ni hash", () => {
+    expect(rutaDeNavegacion(EN("/comercial/crm?origin=manual"))).toBe("/comercial/crm");
+    expect(rutaDeNavegacion(EN("/comercial/crm"))).toBe("/comercial/crm");
+    expect(rutaDeNavegacion(EN("/comercial/crm#x"))).toBe("/comercial/crm");
+    expect(rutaDeNavegacion(EN("/comercial/crm/lead-1"))).toBe("/comercial/crm/lead-1");
   });
 });
 
-describe("la señal de navegación del área comercial", () => {
-  beforeEach(() => reiniciarNavegacion());
+describe("esTravesia", () => {
+  it("es travesía si el `popstate` pendiente iba a esa pantalla", () => {
+    expect(esTravesia("/comercial/crm", "/comercial/crm")).toBe(true);
+    expect(esTravesia("/comercial/crm", "/comercial/hoy")).toBe(false);
+    expect(esTravesia("/comercial/crm", "/comercial/crm/lead-1")).toBe(false);
+    expect(esTravesia(null, "/comercial/crm")).toBe(false);
+  });
+});
 
-  /** Una navegación confirmada: su commit publica y olvida la marca. */
-  const navegar = (clave: string, porHistorial = false) => {
-    if (porHistorial) marcarPopstate(clave);
-    registrarNavegacion(clave); // render
-    olvidarPopstate();          // commit
-  };
+describe("la marca del `popstate`", () => {
+  beforeEach(() => caducarDestinoPendiente());
 
-  it("una carga de la página no es travesía", () => {
-    expect(navegacionActual()).toBe("push");
+  it("leerla no la consume: el render puede leerla las veces que haga falta", () => {
+    marcarPopstate("/comercial/crm");
+    expect(llegamosPorTravesiaA("/comercial/crm")).toBe(true);
+    expect(llegamosPorTravesiaA("/comercial/crm")).toBe(true);
+    // Y una lectura de otra URL tampoco la borra: leer no escribe. Es lo que
+    // hace que un render descartado por React no deje rastro.
+    expect(llegamosPorTravesiaA("/comercial/hoy")).toBe(false);
+    expect(rutaPendienteDelPopstate()).toBe("/comercial/crm");
+    expect(llegamosPorTravesiaA("/comercial/crm")).toBe(true);
   });
 
-  it("distingue el push de la travesía", () => {
-    navegar("/comercial/crm?origin=manual");
-    expect(navegacionActual()).toBe("push");
-    navegar("/comercial/crm/lead-1?");
-    expect(navegacionActual()).toBe("push");
-    navegar("/comercial/crm?origin=manual", true);
-    expect(navegacionActual()).toBe("travesia");
+  it("un `popstate` a una pantalla de fuera del CRM no es travesía del listado", () => {
+    marcarPopstate("/admin/restaurants");
+    expect(llegamosPorTravesiaA("/comercial/crm")).toBe(false);
   });
 
-  it("un re-render sin cambio de ruta no sustituye la clasificación", () => {
-    navegar("/comercial/crm?", true);
-    expect(navegacionActual()).toBe("travesia");
-    registrarNavegacion("/comercial/crm?"); // otro render de lo mismo
-    expect(navegacionActual()).toBe("travesia");
+  it("sin marca —primera carga o recarga— es push", () => {
+    expect(rutaPendienteDelPopstate()).toBeNull();
+    expect(llegamosPorTravesiaA("/comercial/crm")).toBe(false);
   });
 
-  it("un Atrás que NO llega a confirmarse no contamina la navegación siguiente", () => {
-    // Es el defecto: se pulsa Atrás y, antes de que el listado monte, el
-    // comercial pulsa Calendario y después Pipeline. Ese último push tiene
-    // que leerse como push, no como travesía.
-    navegar("/comercial/crm?origin=manual");
-    navegar("/comercial/hoy?");
-    // Atrás a la entrada de Manual... que no llega a confirmarse.
-    marcarPopstate("/comercial/crm?origin=manual");
-    navegar("/comercial/calendario?");      // el clic gana: push confirmado
-    expect(navegacionActual()).toBe("push");
-    navegar("/comercial/crm?");
-    expect(navegacionActual()).toBe("push");
+  it("el montaje del listado la cierra", () => {
+    marcarPopstate("/comercial/crm");
+    expect(llegamosPorTravesiaA("/comercial/crm")).toBe(true);
+    caducarDestinoPendiente();
+    expect(llegamosPorTravesiaA("/comercial/crm")).toBe(false);
+  });
+});
+
+/** El clic en un enlace caduca la marca. La decisión está separada del
+ *  listener para poder probarla sin DOM (los unitarios corren en node). */
+describe("un clic en un enlace caduca la marca", () => {
+  /** Lo que llega del evento: algo con `closest`, como un elemento. */
+  const objetivo = (enlaceCercano: boolean) => ({
+    closest: (selector: string) => (enlaceCercano && selector === "a[href]" ? {} : null),
+  }) as unknown as EventTarget;
+
+  beforeEach(() => caducarDestinoPendiente());
+
+  it("un Atrás interrumpido por un clic en un enlace no se lee como travesía", () => {
+    marcarPopstate("/comercial/crm");
+    caducarSiFueUnEnlace(objetivo(true));
+    expect(rutaPendienteDelPopstate()).toBeNull();
+    expect(llegamosPorTravesiaA("/comercial/crm")).toBe(false);
   });
 
-  it("y tampoco si el clic interrumpido lleva directo al pipeline", () => {
-    navegar("/comercial/crm?origin=manual");
-    navegar("/comercial/hoy?");
-    marcarPopstate("/comercial/crm?origin=manual");
-    // El enlace del shell lleva a `/comercial/crm` SIN query: no es el destino
-    // del Atrás, así que es un push y la caché recupera el filtro.
-    navegar("/comercial/crm?");
-    expect(navegacionActual()).toBe("push");
+  it("un clic que no cae en un enlace no la toca", () => {
+    marcarPopstate("/comercial/crm");
+    caducarSiFueUnEnlace(objetivo(false));
+    expect(llegamosPorTravesiaA("/comercial/crm")).toBe(true);
   });
 
-  it("y un Atrás de verdad sigue siendo travesía aunque venga de un push", () => {
-    navegar("/comercial/crm?origin=manual");
-    navegar("/comercial/hoy?");
-    navegar("/comercial/crm?origin=manual", true);
-    expect(navegacionActual()).toBe("travesia");
-  });
-
-  it("la marca sólo vale para una navegación", () => {
-    navegar("/comercial/crm?", true);
-    expect(navegacionActual()).toBe("travesia");
-    navegar("/comercial/crm/lead-1?");
-    expect(navegacionActual()).toBe("push");
+  it("y un clic sin objetivo tampoco", () => {
+    marcarPopstate("/comercial/crm");
+    caducarSiFueUnEnlace(null);
+    expect(llegamosPorTravesiaA("/comercial/crm")).toBe(true);
   });
 });

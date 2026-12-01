@@ -6,7 +6,6 @@ import { auth, signOut } from "@/auth";
 import { ComercialBottomNav } from "./ComercialBottomNav";
 import { PushSetup } from "@/app/mesero/PushSetup";
 import { ScrollerNavigationReset } from "@/components/ScrollerNavigationReset";
-import { CrmNavegacion } from "./CrmNavegacion";
 import { FullIntlProvider } from "@/i18n/IntlProviders";
 
 /**
@@ -95,10 +94,6 @@ async function ComercialLayoutContent({
       {/* El scroller vive en el layout y conservaría el scroll de la
           pantalla anterior al navegar: se devuelve al inicio por ruta. */}
       <ScrollerNavigationReset scrollerId="crm-content" />
-      {/* Clasifica cada navegación confirmada (travesía o push) para el
-          listado. Va antes de `{children}`: su render precede al del listado
-          en el mismo commit, que es cuando el listado lo lee. */}
-      <CrmNavegacion />
       <main
         id="crm-content"
         className="flex flex-1 flex-col overflow-y-auto overscroll-contain"

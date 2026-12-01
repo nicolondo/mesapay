@@ -1853,3 +1853,66 @@ for (const demora of [0, 150, 700] as const) {
     expect(browserErrors).toEqual([]);
   });
 }
+
+/** Cruzar a Administración y volver: el `popstate` de regreso llega con el
+ *  layout comercial desmontado, así que la marca la tiene que poner un
+ *  listener de módulo. Si no, la vuelta se lee como push y la caché impone el
+ *  último filtro con filas válidas sobre la entrada de «Todos». */
+test("volver del área de Administración a la entrada de Todos conserva Todos", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const { browserErrors } = await fixture(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+  await coherente(page, "", 60);
+  const entradaTodos = page.url();
+
+  // Pipeline (Todos) → Admin → de vuelta al área comercial por su menú.
+  await onScreen(page.getByRole("link", { name: "Admin", exact: true })).click();
+  // /admin redirige a su primera pantalla.
+  await expect(page).toHaveURL(/\/admin\//);
+  await page.locator('a[href="/comercial"]').filter({ visible: true }).first().click();
+  await expect(page).toHaveURL(/\/comercial$/);
+
+  // Pipeline otra vez (entrada nueva) y se elige Manual.
+  await enlaceDelShell(page, "Pipeline").click();
+  await expect(page.locator("#crm-pipeline")).toBeVisible();
+  await filter.selectOption("manual");
+  await coherente(page, "manual", 48);
+
+  // Atrás hasta Administración y una vez más, hasta la entrada original.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/comercial$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/admin\//);
+  await page.goBack();
+  await expect(page).toHaveURL(entradaTodos);
+
+  await coherente(page, "", 60);
+  expect(browserErrors).toEqual([]);
+});
+
+test("un solo Atrás desde Administración tras un Todos que falló conserva Todos", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const { browserErrors } = await fixture(page);
+  const filter = page.getByRole("combobox", { name: "Origen", exact: true });
+  await filter.selectOption("manual");
+  await coherente(page, "manual", 48);
+
+  // Se elige Todos y su lectura falla: error, con la caché todavía en Manual.
+  const lecturas = await controlarLecturas(page);
+  await lecturas.retener("todos");
+  await filter.selectOption("");
+  await page.waitForTimeout(250);
+  await lecturas.soltar("todos", true);
+  await expect(bloqueDeError(page)).toBeVisible();
+  const entradaTodos = page.url();
+  expect(new URL(entradaTodos).search).toBe("");
+
+  await onScreen(page.getByRole("link", { name: "Admin", exact: true })).click();
+  // /admin redirige a su primera pantalla.
+  await expect(page).toHaveURL(/\/admin\//);
+  await page.goBack();
+  await expect(page).toHaveURL(entradaTodos);
+
+  await coherente(page, "", 60);
+  expect(browserErrors).toEqual([]);
+});

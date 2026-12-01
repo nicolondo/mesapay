@@ -14,7 +14,7 @@ import { openWhatsApp } from "@/lib/crm/openWhatsApp";
 import { applyDrop, applyDropCounts } from "@/lib/crm/kanbanDnd";
 import { navigateToLead } from "@/lib/crm/leadNavigation";
 import { leadListChanged } from "@/lib/crm/leadListDiff";
-import { navegacionActual } from "@/lib/crm/navegacionDelCrm";
+import { caducarDestinoPendiente, llegamosPorTravesiaA } from "@/lib/crm/navegacionDelCrm";
 import { closedListRequests, createListRequests, createRefreshGate, estadoDelListado, ocultarFilas, origenAlMontar, sameListFilters, type ListRequest, type ListRequests } from "@/lib/crm/pipelineRequests";
 import { CrmNewLeadSheet } from "./CrmNewLeadSheet";
 import { InstallCrmApp } from "../InstallCrmApp";
@@ -519,7 +519,11 @@ export function CrmPipelineClient({
   // ¿Se llegó a esta entrada por el historial? Si sí, la entrada ya se había
   // visitado: una URL sin query significa «Todos». Si se llegó por un push,
   // la ausencia de query es falta de información y la caché recupera el filtro.
-  const entradaYaVisitada = navegacionActual() === "travesia";
+  // LECTURA pura del estado del módulo: nada se escribe durante el render. Se
+  // pregunta por la ruta del listado, no por `window.location`: durante un
+  // `popstate` el router puede dejar la URL de la pantalla anterior un
+  // instante, y leerla ahí convertía una travesía real en push.
+  const entradaYaVisitada = llegamosPorTravesiaA(PIPELINE_PATH);
   // La caché sólo vale si sus filas se pidieron con los mismos filtros con los
   // que se van a pintar: sin eso, tocar un lead mientras vuela el fetch del
   // filtro nuevo dejaba guardadas las filas VIEJAS bajo el filtro NUEVO.
@@ -888,6 +892,8 @@ export function CrmPipelineClient({
     // entrada ya visitada esto NO corre: ahí la ausencia de query significa
     // «Todos» y escribir el origen de la caché se lo llevaba por delante.
     if (alMontar.escribirEnLaUrl) escribirOrigenEnLaUrl(alMontar.origen);
+    // Commit del listado: la marca del `popstate` ya la atendió este montaje.
+    caducarDestinoPendiente();
     // En un timeout para no cambiar estado dentro del propio efecto.
     const pending = setTimeout(() => {
       void loadList(requestedRef.current, { silent: !awaitingRows });

@@ -1,76 +1,80 @@
 /**
- * De qué tipo fue la última navegación CONFIRMADA dentro del área comercial.
+ * ¿La entrada del historial que el listado está montando se alcanzó por
+ * TRAVESÍA (atrás, adelante, `history.go`) o por un PUSH?
  *
- * El listado necesita saberlo al montarse: una entrada a la que se llega por
- * TRAVESÍA (atrás, adelante, `history.go`) ya se había visitado, así que una
- * URL sin `origin` significa «Todos»; una entrada que nace de un PUSH (el
- * enlace del shell, un «Volver al pipeline» que empuja) no trae esa
+ * El listado lo necesita: en una entrada ya visitada, una URL sin `origin`
+ * significa «Todos»; en una entrada que nace de un push (el enlace del shell,
+ * un «Volver al pipeline» que empuja) la ausencia de query es falta de
  * información, y entonces la caché recupera el filtro que el comercial tenía.
  *
- * La señal pertenece a UNA navegación: la publica la navegación confirmada y
- * la sustituye la siguiente. Eso es lo que le faltaba a la versión anterior,
- * que marcaba la señal en el propio `popstate` y la consumía el montaje del
- * listado: un Atrás interrumpido por un clic antes de que el listado montara
- * dejaba la señal puesta, y el push siguiente se leía como travesía — se
- * perdía el filtro recordado.
+ * El único estado es la RUTA a la que iba el último `popstate` sin atender, y
+ * las escrituras son todas desde manejadores de evento o desde un commit —
+ * nunca desde un render, así que un render que React descarte no deja rastro:
  *
- * El estado vive en el módulo (una carga de la página, un único área
- * comercial) y lo alimenta `CrmNavegacion`, en el layout del área.
+ *  - `popstate` (en captura) apunta la ruta del destino. El listener es de
+ *    MÓDULO y no se retira nunca: al entrar en Admin, el layout comercial se
+ *    desmonta y el `popstate` de regreso llegaría sin nadie escuchando.
+ *  - un clic en un enlace la CADUCA: ese clic va a empujar una entrada nueva,
+ *    así que el Atrás anterior quedó superado. Es lo que distingue «Atrás
+ *    interrumpido y clic en el shell» (push) de «Atrás de verdad» (travesía),
+ *    que llegan los dos a la misma ruta y no se pueden separar comparando
+ *    URLs.
+ *  - el montaje del listado la caduca cuando ya la ha leído.
+ *
+ * Se compara la RUTA del destino con la ruta de la pantalla que pregunta, y
+ * nunca con `window.location`: durante un `popstate` el router puede dejar un
+ * instante la URL de la pantalla anterior —medido en Chromium: tras el
+ * `popstate` a `/comercial/crm` hay un `replaceState` suyo a `/comercial/hoy`
+ * y vuelta—, y si el listado monta en ese hueco, leer la URL viva convierte
+ * una travesía real en push.
  */
-export type TipoDeNavegacion = "push" | "travesia";
 
-/**
- * Es travesía si lo que se confirma es EXACTAMENTE el destino al que iba un
- * `popstate` pendiente. Comparar el destino, y no un simple «hubo popstate»,
- * es lo que hace que un Atrás interrumpido no contamine: si el comercial pulsa
- * otra cosa antes de que confirme, lo que se confirma es otra URL.
- */
-export function clasificarNavegacion(destinoDelPopstate: string | null, clave: string): TipoDeNavegacion {
-  return destinoDelPopstate === clave ? "travesia" : "push";
+/** La ruta de una URL, sin query ni hash. */
+export function rutaDeNavegacion(href: string): string {
+  return new URL(href, "http://local.test").pathname;
 }
 
-/** Una carga completa de la página no es una travesía: nace sin historial
- *  propio y, además, sin caché del módulo que recuperar. */
-let ultima: TipoDeNavegacion = "push";
-let claveAnterior: string | null = null;
-let destinoDelPopstate: string | null = null;
-
-/** La clave de una URL: ruta y query, en el mismo formato que publica el
- *  componente (la query normalizada por `URLSearchParams`). */
-export function claveDeNavegacion(href: string): string {
-  const url = new URL(href);
-  return `${url.pathname}?${url.searchParams.toString()}`;
+/** PURA: ¿el `popstate` pendiente iba a esta pantalla? */
+export function esTravesia(rutaPendiente: string | null, rutaDeLaPantalla: string): boolean {
+  return rutaPendiente !== null && rutaPendiente === rutaDeLaPantalla;
 }
 
-/** Lo llama el manejador de `popstate`, antes de que el router confirme nada:
- *  en ese momento la URL del destino ya está puesta. */
-export function marcarPopstate(destino: string): void {
-  destinoDelPopstate = destino;
-}
+let rutaPendiente: string | null = null;
 
-/** Lo llama el commit de la navegación: el destino pendiente valía para ésa. */
-export function olvidarPopstate(): void {
-  destinoDelPopstate = null;
+if (typeof window !== "undefined") {
+  window.addEventListener("popstate", () => {
+    rutaPendiente = rutaDeNavegacion(window.location.href);
+  }, true);
+  window.addEventListener("click", evento => caducarSiFueUnEnlace(evento.target), true);
 }
 
 /**
- * Publica la clasificación de la navegación que se está renderizando. Sólo
- * cuenta como navegación nueva si la ruta o la query cambian: así un
- * re-render cualquiera no sustituye la clasificación vigente.
+ * Un clic en un enlace va a empujar una entrada nueva: el `popstate` anterior
+ * quedó superado y su marca caduca. Recibe el objetivo del clic (se separa del
+ * listener para poder probarla sin DOM).
  */
-export function registrarNavegacion(clave: string): void {
-  if (claveAnterior === clave) return;
-  claveAnterior = clave;
-  ultima = clasificarNavegacion(destinoDelPopstate, clave);
+export function caducarSiFueUnEnlace(objetivo: EventTarget | null): void {
+  // Por pato, no por `instanceof Element`: así se puede probar sin DOM.
+  const closest = (objetivo as { closest?: (selector: string) => unknown } | null)?.closest;
+  if (typeof closest !== "function") return;
+  if (closest.call(objetivo, "a[href]")) rutaPendiente = null;
 }
 
-export function navegacionActual(): TipoDeNavegacion {
-  return ultima;
+/** LECTURA (no escribe nada): la usa el listado en su primer render, con su
+ *  propia ruta. */
+export function llegamosPorTravesiaA(rutaDeLaPantalla: string): boolean {
+  return esTravesia(rutaPendiente, rutaDeLaPantalla);
+}
+
+/** Lo llama el commit del listado al montarse: ya la atendió. */
+export function caducarDestinoPendiente(): void {
+  rutaPendiente = null;
 }
 
 /** Sólo para las pruebas. */
-export function reiniciarNavegacion(): void {
-  ultima = "push";
-  claveAnterior = null;
-  destinoDelPopstate = null;
+export function marcarPopstate(ruta: string): void {
+  rutaPendiente = ruta;
+}
+export function rutaPendienteDelPopstate(): string | null {
+  return rutaPendiente;
 }

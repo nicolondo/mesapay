@@ -5371,6 +5371,7 @@
     "rowLastOrder": "Last order",
     "rowPaid": "Paid",
     "daysLeftExpiredAgo": "expired {days}d ago",
+    "unconfirmedDebit": "Automatic payment unconfirmed · {date}",
     "daysLeftToday": "expires today",
     "daysLeftValue": "{days} days",
     "renameTitle": "Edit",
@@ -6583,6 +6584,7 @@
     "statusCanceled": "Debit canceled",
     "nextChargeLabel": "Next charge",
     "renewsLabel": "Renews",
+    "autoDebitFailed": "The last automatic payment failed. Check your card.",
     "autoDebitActive": "Automatic debit is active",
     "noAutoDebit": "No automatic debit",
     "historyKicker": "Payment history",
@@ -11266,7 +11268,7 @@
     "currentLabel": "Up to date",
     "trialLabel": "On trial",
     "attentionLabel": "To review",
-    "attentionHint": "Expiring, overdue or suspended",
+    "attentionHint": "Expirations, suspensions and unconfirmed payments",
     "viewScope": "These figures cover the restaurants in this view.",
     "resultsCount": "{count, plural, one {# restaurant} other {# restaurants}}",
     "resultsHelp": "Open a restaurant to manage its account and services.",
@@ -11285,7 +11287,7 @@
     "quickAuditBody": "Review changes made on the platform.",
     "subscriptionsSection": "Subscriptions",
     "merchantActivitySection": "Merchant activity",
-    "attentionIntro": "Review expiring, overdue or suspended accounts.",
+    "attentionIntro": "Review upcoming or overdue renewals, suspensions and unconfirmed automatic payments.",
     "noRecentRestaurants": "New restaurants will appear here once you create the first one."
   },
   "walletIncoming": {

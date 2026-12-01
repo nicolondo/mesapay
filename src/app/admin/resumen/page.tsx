@@ -1,3 +1,4 @@
+import { UnconfirmedDebitBadge } from "../UnconfirmedDebitBadge";
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { Icon, type IconName } from "@/components/ui/Icon";
@@ -7,6 +8,7 @@ import { fmtBogotaDateTime } from "@/lib/bogota";
 import {
   billingHealthSelection,
   deriveMembershipStatus,
+  unconfirmedDebitAt,
   type MembershipStatus,
 } from "@/lib/membership";
 import { getPlanCatalog } from "@/lib/planCatalog";
@@ -182,6 +184,7 @@ export default async function AdminDashboard() {
   const needsAttention = restaurants
     .map((r) => ({
       ...r,
+      unconfirmedAt: unconfirmedDebitAt(r.billingSubscription, now),
       status: deriveMembershipStatus({ ...r, now }),
       daysLeft:
         r.periodEndsAt &&
@@ -189,12 +192,14 @@ export default async function AdminDashboard() {
     }))
     .filter(
       (r) =>
-        r.status === "por_vencer" ||
+        r.unconfirmedAt || r.status === "por_vencer" ||
         r.status === "vencido" ||
         r.status === "suspendido",
     )
     .sort((a, b) => {
-      // Vencidos primero, luego por_vencer por daysLeft ascendente.
+      if (a.unconfirmedAt && b.unconfirmedAt) return +a.unconfirmedAt - +b.unconfirmedAt;
+      if (a.unconfirmedAt) return -1;
+      if (b.unconfirmedAt) return 1;
       const order: Record<MembershipStatus, number> = {
         suspendido: 0,
         vencido: 1,
@@ -204,7 +209,7 @@ export default async function AdminDashboard() {
       };
       return order[a.status] - order[b.status];
     })
-    .slice(0, 6);
+    .filter((r, index) => r.unconfirmedAt || index < 6);
 
   const planLabelOf = (tier: string) =>
     planCatalog.find((p) => p.tier === tier)?.name ?? tier;
@@ -423,6 +428,7 @@ export default async function AdminDashboard() {
                           : t("noPeriod")}
                     </div>
                   </Link>
+                  {r.unconfirmedAt && <UnconfirmedDebitBadge date={r.unconfirmedAt} />}
                   <StatusPillSmall status={r.status} label={t("ms_" + r.status)} />
                 </li>
               ))}

@@ -11,22 +11,24 @@ vi.mock("@/lib/auditLog", () => ({ recordAuditEvent: vi.fn() }));
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.resetAllMocks(); });
 
 it.each([
-  [7, "T-7"], [3, "T-3"], [0, "T-0"], [-1, "overdue"], [-7, "suspended"],
-] as const)("keeps the %i day reminder only where appropriate", async (days, kind) => {
+  ["2026-11-29T10:30:00Z", "T-7", true], ["2026-12-03T10:30:00Z", "T-3", true],
+  ["2026-12-06T10:30:00Z", "T-0", true], ["2026-12-06T23:59:00Z", "T-0", true],
+  ["2026-12-07T23:00:00Z", "overdue", true], ["2026-12-08T01:00:00Z", "overdue", false],
+  ["2026-12-13T10:30:00Z", "suspended", false],
+] as const)("at %s sends %s to the appropriate tenants", async (timestamp, kind, covered) => {
   vi.useFakeTimers();
-  const now = new Date("2026-12-10T12:00:00Z");
-  vi.setSystemTime(now);
+  vi.setSystemTime(new Date(timestamp));
   vi.stubEnv("CRON_SECRET", "demo");
-  const periodEndsAt = new Date(+now + days * 86400000);
+  const periodEndsAt = new Date("2026-12-06T00:00:00Z");
   const base = { periodEndsAt, plan: "pro", monthlyPriceCents: 1000, users: [{ email: "demo@example.test" }] };
   m.findMany.mockResolvedValue([
     { ...base, id: "manual", billingSubscription: null },
-    { ...base, id: "debit", billingSubscription: { status: "active", canceledAt: null, failedAttempts: 0, nextChargeAt: periodEndsAt } },
+    { ...base, id: "debit", billingSubscription: { status: "active", kushkiSubscriptionId: "sub", canceledAt: null, failedAttempts: 0, nextChargeAt: periodEndsAt } },
   ]);
   m.render.mockResolvedValue({ subject: "", html: "", text: "" });
   const request = new Request("http://localhost", { method: "POST", headers: { "x-cron-secret": "demo" } });
   const response = await (POST as (req: Request) => Promise<Response>)(request);
-  const sent = days >= 0 ? 1 : 2;
-  expect(await response.json()).toMatchObject({ sent, byKind: { [kind]: sent }, suspended: days === -7 ? 2 : 0 });
-  expect(m.update.mock.calls.map(([args]) => args.where.id)).toEqual(days >= 0 ? ["manual"] : ["manual", "debit"]);
+  const sent = covered ? 1 : 2;
+  expect(await response.json()).toMatchObject({ sent, byKind: { [kind]: sent }, suspended: kind === "suspended" ? 2 : 0 });
+  expect(m.update.mock.calls.map(([args]) => args.where.id)).toEqual(covered ? ["manual"] : ["manual", "debit"]);
 });

@@ -174,8 +174,8 @@ export function SubscriptionClient({
   const [selectedPlan] = useState<string>(plan);
 
   const i18nKey = statusI18nKey(statusKey);
-  const hasActiveSubscription =
-    subscription != null && subscription.status === "active";
+  const hasExistingDebit =
+    subscription?.status === "active" || subscription?.status === "past_due";
 
   function fmtMoney(cents: number) {
     return formatMoney(cents, { currency, locale });
@@ -340,10 +340,10 @@ export function SubscriptionClient({
 
         {mode === "idle" && (
           <>
-            {hasActiveSubscription ? (
+            {hasExistingDebit ? (
               <div className="text-sm text-op-text mb-4">
-                {t("autoDebitActive")}
-                {subscription.cardBrand && ` · ${subscription.cardBrand}`}
+                {t(subscription.status === "past_due" ? "autoDebitFailed" : "autoDebitActive")}
+                {subscription.cardBrand && ` · ${subscription.cardBrand[0].toUpperCase()}${subscription.cardBrand.slice(1)}`}
                 {subscription.cardLast4 && ` •••• ${subscription.cardLast4}`}
                 {subscription.cardExpMonth != null && subscription.cardExpYear != null ? (
                   <span className="text-op-muted ml-2">
@@ -359,7 +359,7 @@ export function SubscriptionClient({
             )}
 
             {/* Botones de acción */}
-            {hasActiveSubscription ? (
+            {hasExistingDebit ? (
               <div className="flex gap-2 flex-wrap">
                 <button
                   type="button"

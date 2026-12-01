@@ -5371,6 +5371,7 @@
     "rowLastOrder": "Último pedido",
     "rowPaid": "Pagos",
     "daysLeftExpiredAgo": "venceu há {days}d",
+    "unconfirmedDebit": "Cobrança automática sem confirmação · {date}",
     "daysLeftToday": "vence hoje",
     "daysLeftValue": "{days} dias",
     "renameTitle": "Editar",
@@ -6583,6 +6584,7 @@
     "statusCanceled": "Débito cancelado",
     "nextChargeLabel": "Próxima cobrança",
     "renewsLabel": "Vence",
+    "autoDebitFailed": "A última cobrança automática falhou. Verifique seu cartão.",
     "autoDebitActive": "Débito automático ativo",
     "noAutoDebit": "Sem débito automático",
     "historyKicker": "Histórico de pagamentos",
@@ -11266,7 +11268,7 @@
     "currentLabel": "Em dia",
     "trialLabel": "Em teste",
     "attentionLabel": "Para revisar",
-    "attentionHint": "A vencer, vencidos ou suspensos",
+    "attentionHint": "Vencimentos, suspensões e cobranças sem confirmação",
     "viewScope": "Os números correspondem aos restaurantes desta visualização.",
     "resultsCount": "{count, plural, one {# restaurante} other {# restaurantes}}",
     "resultsHelp": "Abra um restaurante para gerenciar sua conta e seus serviços.",
@@ -11285,7 +11287,7 @@
     "quickAuditBody": "Consulte as alterações realizadas na plataforma.",
     "subscriptionsSection": "Assinaturas",
     "merchantActivitySection": "Atividade dos estabelecimentos",
-    "attentionIntro": "Revise as contas a vencer, vencidas ou suspensas.",
+    "attentionIntro": "Confira os vencimentos, as suspensões e as cobranças automáticas que aguardam confirmação.",
     "noRecentRestaurants": "Os novos restaurantes aparecerão aqui quando você criar o primeiro."
   },
   "walletIncoming": {

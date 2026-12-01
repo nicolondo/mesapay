@@ -67,8 +67,7 @@ async function POSTHandler(req: Request) {
   }
 
   const now = new Date();
-  // Trabajamos en días enteros. Truncamos `now` a medianoche local
-  // (Bogotá UTC-5) para que el cálculo de daysFromEnd sea estable
+  // Trabajamos en días enteros. Truncamos `now` a medianoche UTC para que el cálculo de daysFromEnd sea estable
   // independiente de la hora exacta a la que corra el cron.
   const todayMs = Math.floor(now.getTime() / 86400000) * 86400000;
   const today = new Date(todayMs);
@@ -150,7 +149,7 @@ async function POSTHandler(req: Request) {
       continue;
     }
 
-    if (daysFromEnd >= 0 && hasScheduledRenewal(rest.billingSubscription, rest.periodEndsAt, now)) {
+    if (!shouldSuspend && hasScheduledRenewal(rest.billingSubscription, rest.periodEndsAt, now)) {
       result.skipped += 1;
       continue;
     }

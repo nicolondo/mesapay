@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   open: false,
-  billingSubscription: null as { status: string; failedAttempts: number; nextChargeAt: Date; canceledAt: null } | null,
+  billingSubscription: null as { kushkiSubscriptionId: string; status: string; failedAttempts: number; nextChargeAt: Date; canceledAt: null } | null,
   periodEndsAt: new Date(Date.now() + 864000000),
   pathname: "/operator/settings/insumos",
   links: [] as { href: string; prefetch: boolean | null | undefined }[],
@@ -167,7 +167,7 @@ describe("staff navigation does not refetch every visible route on live refresh"
     h.periodEndsAt = new Date(Date.now() + 3 * 86400000);
     const render = async () => renderToStaticMarkup(await OperatorLayout({ children: null }));
     expect(await render()).toContain("membershipDueSoonDate");
-    h.billingSubscription = { status: "active", failedAttempts: 0, canceledAt: null, nextChargeAt: h.periodEndsAt };
+    h.billingSubscription = { kushkiSubscriptionId: "sub", status: "active", failedAttempts: 0, canceledAt: null, nextChargeAt: h.periodEndsAt };
     expect(await render()).not.toContain("membershipDueSoonDate");
     h.periodEndsAt = new Date(Date.now() - 1);
     expect(await render()).toContain("membershipOverdue");

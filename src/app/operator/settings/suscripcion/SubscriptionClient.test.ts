@@ -16,9 +16,16 @@ function render(subscription: ComponentProps<typeof SubscriptionClient>["subscri
 it("labels active automatic debit with or without stored card details", () => {
   expect(render(active)).toContain("autoDebitActive");
   expect(render(active)).not.toContain("noAutoDebit");
-  const html = render({ ...active, cardBrand: "Visa", cardLast4: "0012" });
+  const html = render({ ...active, cardBrand: "visa", cardLast4: "0012" });
   expect(html).toContain("Visa");
   expect(html).toContain("0012");
+});
+it("offers a card change for a failed debit without offering activation", () => {
+  const html = render({ ...active, status: "past_due" });
+  expect(html).toContain("autoDebitFailed");
+  expect(html).toContain("changeCardBtn");
+  expect(html).not.toContain("activateBtn");
+  expect(html).not.toContain("noAutoDebit");
 });
 it("labels absent and canceled subscriptions as having no automatic debit", () => {
   expect(render(null)).toContain("noAutoDebit");

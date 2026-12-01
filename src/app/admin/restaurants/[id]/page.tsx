@@ -561,7 +561,7 @@ function DaysLeft({
   t: Awaited<ReturnType<typeof getTranslations<"opAdmin">>>;
 }) {
   const days = Math.floor((date.getTime() - now) / 86400000);
-  if (days < 0)
+  if (days < 0 && status !== "al_dia")
     return (
       <span className="text-danger font-mono tabular">
         {t("daysLeftExpiredAgo", { days: Math.abs(days) })}
@@ -574,7 +574,7 @@ function DaysLeft({
       </span>
     );
   return (
-    <span className="font-mono tabular">{t("daysLeftValue", { days })}</span>
+    <span className="font-mono tabular">{t("daysLeftValue", { days: Math.max(0, days) })}</span>
   );
 }
 

@@ -14,6 +14,12 @@ function integerInRange(value: number | null, min: number, max: number) {
   return value !== null && Number.isInteger(value) && value >= min && value <= max;
 }
 
+function expiryYear(value: number | null) {
+  if (value === null) return null;
+  if (integerInRange(value, 1, 99)) return 2000 + value;
+  return integerInRange(value, 2001, 2099) ? value : null;
+}
+
 export function resolveCardDisplay(card: CardMeta, submitted?: CardDisplay): CardMeta {
   const last4 = typeof card.last4 === "string" && /^\d{4}$/.test(card.last4) ? card.last4 : null;
   const fallback = last4 && last4 !== submitted?.last4 ? undefined : submitted;
@@ -22,6 +28,6 @@ export function resolveCardDisplay(card: CardMeta, submitted?: CardDisplay): Car
     last4: last4 ?? fallback?.last4 ?? null,
     expMonth: integerInRange(card.expMonth, 1, 12)
       ? card.expMonth : fallback?.expMonth ?? null,
-    expYear: integerInRange(card.expYear, 0, 99) || integerInRange(card.expYear, 2000, 2099) ? card.expYear : fallback?.expYear ?? null,
+    expYear: expiryYear(card.expYear) ?? expiryYear(fallback?.expYear ?? null),
   };
 }

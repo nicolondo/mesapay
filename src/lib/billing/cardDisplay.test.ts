@@ -20,3 +20,9 @@ it("only accepts display fields and discards malformed provider metadata", () =>
   expect(resolveCardDisplay({ brand: "0".repeat(16), last4: "0".repeat(16), expMonth: 123, expYear: 345 }))
     .toEqual(empty);
 });
+
+it.each([[31, 2031], [2031, 2031], [0, null], [2000, null], [345, null], [-1, null], [30.5, null]])(
+  "normalizes provider expiry year %s to %s", (expYear, expected) => {
+    expect(resolveCardDisplay({ ...empty, expYear }).expYear).toBe(expected);
+  },
+);

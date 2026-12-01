@@ -217,6 +217,7 @@ const MIGRATED = [
   "src/app/operator/shifts/\\[id\\]/**/*.{ts,tsx}",
   "src/app/admin/layout.tsx",
   "src/app/admin/AdminShell.tsx",
+  "src/app/admin/UnconfirmedDebitBadge.tsx",
   "src/app/admin/resumen/page.tsx",
   "src/app/admin/page.tsx",
   "src/app/admin/KushkiModeSwitcher.tsx",

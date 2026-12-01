@@ -13,10 +13,36 @@ export const STATUS_LABEL: Record<MembershipStatus, string> = {
   suspendido: "Suspendido",
 };
 
+export const billingHealthSelection = {
+  select: { status: true, failedAttempts: true, canceledAt: true, nextChargeAt: true },
+} as const;
+
+type BillingHealth = {
+  status: string;
+  failedAttempts: number;
+  canceledAt: Date | null;
+  nextChargeAt: Date | null;
+};
+
+export function hasScheduledRenewal(
+  subscription: BillingHealth | null | undefined,
+  periodEndsAt: Date | null,
+  now: Date,
+): boolean {
+  return subscription?.status === "active" &&
+    subscription.failedAttempts === 0 &&
+    subscription.canceledAt === null &&
+    subscription.nextChargeAt !== null &&
+    periodEndsAt !== null &&
+    subscription.nextChargeAt >= now &&
+    subscription.nextChargeAt <= periodEndsAt;
+}
+
 export function deriveMembershipStatus(input: {
   plan: "trial" | "basic" | "pro";
   periodEndsAt: Date | null;
   suspended: boolean;
+  billingSubscription?: BillingHealth | null;
   now?: Date;
 }): MembershipStatus {
   if (input.suspended) return "suspendido";
@@ -27,7 +53,7 @@ export function deriveMembershipStatus(input: {
     (input.periodEndsAt.getTime() - now.getTime()) / 86400000,
   );
   if (daysLeft < 0) return "vencido";
-  if (daysLeft <= 5) return "por_vencer";
+  if (daysLeft <= 5 && !hasScheduledRenewal(input.billingSubscription, input.periodEndsAt, now)) return "por_vencer";
   return "al_dia";
 }
 

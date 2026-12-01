@@ -1,5 +1,6 @@
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
+import { cardDisplaySchema, resolveCardDisplay } from "@/lib/billing/cardDisplay";
 import { z } from "zod";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
@@ -18,6 +19,7 @@ function guard(role?: string | null) {
 
 const bodySchema = z.object({
   token: z.string().min(1),
+  cardDisplay: cardDisplaySchema.optional(),
 });
 
 async function PATCHHandler(req: Request) {
@@ -72,7 +74,7 @@ async function PATCHHandler(req: Request) {
     );
   }
 
-  const { card } = result;
+  const card = resolveCardDisplay(result.card, parsed.data.cardDisplay);
   await db.billingSubscription.update({
     where: { restaurantId },
     data: {

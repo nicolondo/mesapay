@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { Icon } from "@/components/ui/Icon";
 import { fmtBogotaDateTime } from "@/lib/bogota";
 import {
+  billingHealthSelection,
   deriveMembershipStatus,
   type MembershipStatus,
 } from "@/lib/membership";
@@ -46,6 +47,7 @@ export default async function RestaurantsAdmin({
         where,
         orderBy: { createdAt: "desc" },
         include: {
+          billingSubscription: billingHealthSelection,
           _count: {
             select: { tables: true, menuItems: true, orders: true },
           },
@@ -118,9 +120,7 @@ export default async function RestaurantsAdmin({
   const opsByRest = new Map(
     operatorCounts.map((o) => [o.restaurantId, o._count._all]),
   );
-  const membershipByRest = new Map(restaurants.map((r) => [r.id, deriveMembershipStatus({
-    plan: r.plan, periodEndsAt: r.periodEndsAt, suspended: r.suspended, now: new Date(now),
-  })]));
+  const membershipByRest = new Map(restaurants.map((r) => [r.id, deriveMembershipStatus({ ...r, now: new Date(now) })]));
   const membershipCounts = Array.from(membershipByRest.values()).reduce(
     (counts, status) => ({ ...counts, [status]: counts[status] + 1 }),
     { al_dia: 0, trial: 0, por_vencer: 0, vencido: 0, suspendido: 0 },

@@ -6583,6 +6583,7 @@
     "statusCanceled": "Debit canceled",
     "nextChargeLabel": "Next charge",
     "renewsLabel": "Renews",
+    "autoDebitActive": "Automatic debit is active",
     "noAutoDebit": "No automatic debit",
     "historyKicker": "Payment history",
     "historyEmpty": "No payments recorded yet.",

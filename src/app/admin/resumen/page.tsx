@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { fmtCOP } from "@/lib/format";
 import { fmtBogotaDateTime } from "@/lib/bogota";
 import {
+  billingHealthSelection,
   deriveMembershipStatus,
   type MembershipStatus,
 } from "@/lib/membership";
@@ -61,6 +62,7 @@ export default async function AdminDashboard() {
         plan: true,
         monthlyPriceCents: true,
         periodEndsAt: true,
+        billingSubscription: billingHealthSelection,
         suspended: true,
         createdAt: true,
       },
@@ -124,12 +126,7 @@ export default async function AdminDashboard() {
   let mrrCents = 0; // suma monthlyPriceCents de comercios al_dia o por_vencer (no trial, no vencido, no suspendido)
   const byPlan: Record<string, { count: number; mrr: number }> = {};
   for (const r of restaurants) {
-    const status = deriveMembershipStatus({
-      plan: r.plan,
-      periodEndsAt: r.periodEndsAt,
-      suspended: r.suspended,
-      now,
-    });
+    const status = deriveMembershipStatus({ ...r, now });
     statusCount[status] += 1;
     if (status === "al_dia" || status === "por_vencer") {
       mrrCents += r.monthlyPriceCents;
@@ -185,12 +182,7 @@ export default async function AdminDashboard() {
   const needsAttention = restaurants
     .map((r) => ({
       ...r,
-      status: deriveMembershipStatus({
-        plan: r.plan,
-        periodEndsAt: r.periodEndsAt,
-        suspended: r.suspended,
-        now,
-      }),
+      status: deriveMembershipStatus({ ...r, now }),
       daysLeft:
         r.periodEndsAt &&
         Math.floor((r.periodEndsAt.getTime() - now.getTime()) / 86400000),

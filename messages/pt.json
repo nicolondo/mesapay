@@ -6583,6 +6583,7 @@
     "statusCanceled": "Débito cancelado",
     "nextChargeLabel": "Próxima cobrança",
     "renewsLabel": "Vence",
+    "autoDebitActive": "Débito automático ativo",
     "noAutoDebit": "Sem débito automático",
     "historyKicker": "Histórico de pagamentos",
     "historyEmpty": "Nenhum pagamento registrado ainda.",

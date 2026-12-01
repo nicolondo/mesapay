@@ -1,5 +1,6 @@
 "use client";
 
+import type { CardDisplay } from "@/lib/billing/cardDisplay";
 import { useState } from "react";
 import { useTranslations, useLocale } from "next-intl";
 import { useRouter } from "next/navigation";
@@ -194,7 +195,7 @@ export function SubscriptionClient({
   }
 
   // Tokenización exitosa → POST al endpoint correspondiente
-  async function handleToken(token: string) {
+  async function handleToken(token: string, cardDisplay: CardDisplay) {
     setActionErr(null);
     setBusy(true);
     try {
@@ -202,7 +203,7 @@ export function SubscriptionClient({
         const res = await fetch("/api/operator/subscription/activate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ token, planTier: selectedPlan }),
+          body: JSON.stringify({ token, cardDisplay, planTier: selectedPlan }),
         });
         const json = await res.json().catch(() => ({})) as ActionErrorJson;
         if (!res.ok) {
@@ -221,7 +222,7 @@ export function SubscriptionClient({
         const res = await fetch("/api/operator/subscription/card", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ token }),
+          body: JSON.stringify({ token, cardDisplay }),
         });
         const json = await res.json().catch(() => ({})) as ActionErrorJson;
         if (!res.ok) {
@@ -339,14 +340,11 @@ export function SubscriptionClient({
 
         {mode === "idle" && (
           <>
-            {hasActiveSubscription && subscription?.cardLast4 ? (
+            {hasActiveSubscription ? (
               <div className="text-sm text-op-text mb-4">
-                {subscription.cardBrand
-                  ? subscription.cardBrand.charAt(0).toUpperCase() +
-                    subscription.cardBrand.slice(1)
-                  : ""}
-                {" •••• "}
-                {subscription.cardLast4}
+                {t("autoDebitActive")}
+                {subscription.cardBrand && ` · ${subscription.cardBrand}`}
+                {subscription.cardLast4 && ` •••• ${subscription.cardLast4}`}
                 {subscription.cardExpMonth != null && subscription.cardExpYear != null ? (
                   <span className="text-op-muted ml-2">
                     {"· "}

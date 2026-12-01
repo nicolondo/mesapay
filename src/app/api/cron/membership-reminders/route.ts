@@ -1,5 +1,6 @@
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
+import { billingHealthSelection, hasScheduledRenewal } from "@/lib/membership";
 import { db } from "@/lib/db";
 import { renderMembershipReminderEmail, sendEmail } from "@/lib/mailer";
 import { recordAuditEvent } from "@/lib/auditLog";
@@ -88,6 +89,7 @@ async function POSTHandler(req: Request) {
       periodEndsAt: { not: null },
     },
     include: {
+      billingSubscription: billingHealthSelection,
       // Para mandar el recordatorio buscamos un operator/admin con
       // email. Si hay varios, primero el platform_admin (raro pero
       // posible), si no el operator más viejo.
@@ -144,6 +146,11 @@ async function POSTHandler(req: Request) {
       kind = "T-7";
     } else {
       // Días intermedios (1, 2, 4, 5, 6, 8+) — no se manda nada.
+      result.skipped += 1;
+      continue;
+    }
+
+    if (daysFromEnd >= 0 && hasScheduledRenewal(rest.billingSubscription, rest.periodEndsAt, now)) {
       result.skipped += 1;
       continue;
     }

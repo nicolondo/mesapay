@@ -316,6 +316,34 @@ async function measureContrast(page: Page) {
 
 const bandOf = (page: Page) => page.locator('a[href="/operator/settings/suscripcion"]').first();
 
+test("débito activo sin tarjeta guardada en las dos pantallas", async ({ browser, browserName }) => {
+  const restaurantId = sessions.porVencer!.restaurantId;
+  const { periodEndsAt } = await db.restaurant.findUniqueOrThrow({ where: { id: restaurantId } });
+  await db.billingSubscription.create({ data: {
+    restaurantId, plan: "basic", amountCents: 10000, currency: "COP", status: "active",
+    kushkiSubscriptionId: "mock-subscription", nextChargeAt: periodEndsAt,
+  } });
+  try {
+    const { context, page } = await openOperator(browser, {
+      storage: sessions.admin!, width: 390, lang: "es",
+      cookies: [{ name: "mesapay_act_as", value: restaurantId }],
+    });
+    try {
+      await expect(page.getByText(es.operator.impImpersonating, { exact: true }).first()).toBeVisible();
+      await expect(page.getByRole("link", { name: new RegExp(es.operator.membershipViewPlan) })).toHaveCount(0);
+      await page.screenshot({ path: join(OUT, `operador-390-${browserName}.png`) });
+      await page.goto("/operator/settings/suscripcion");
+      await expect(page.getByText(es.opSubscription.autoDebitActive, { exact: true })).toBeVisible();
+      await expect(page.getByText(es.opSubscription.noAutoDebit)).toHaveCount(0);
+      await page.screenshot({ path: join(OUT, `suscripcion-390-${browserName}.png`) });
+    } finally {
+      await context.close();
+    }
+  } finally {
+    await db.billingSubscription.delete({ where: { restaurantId } });
+  }
+});
+
 // ── Casos ───────────────────────────────────────────────────────────────
 
 for (const status of ["por_vencer", "vencido"] as const) {

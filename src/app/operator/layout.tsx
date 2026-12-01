@@ -7,7 +7,7 @@ import { db } from "@/lib/db";
 import { localeTag } from "@/lib/format";
 import { type Locale } from "@/i18n/config";
 import { IMPERSONATE_COOKIE, getActiveContext } from "@/lib/activeRestaurant";
-import { deriveMembershipStatus } from "@/lib/membership";
+import { billingHealthSelection, deriveMembershipStatus } from "@/lib/membership";
 import { buildOperatorNav } from "@/lib/operatorNav";
 import { OperatorMobileMenu, type NavEntry } from "./OperatorMobileMenu";
 import { OperatorCockpit } from "./OperatorCockpit";
@@ -91,7 +91,7 @@ async function OperatorLayoutContent({
   }
 
   const tenant = restaurantId
-    ? await db.restaurant.findUnique({ where: { id: restaurantId } })
+    ? await db.restaurant.findUnique({ where: { id: restaurantId }, include: { billingSubscription: billingHealthSelection } })
     : null;
 
   // Aviso "algo nuevo entró" por tablero (Cocina / Bar / Salón) para el punto
@@ -102,11 +102,7 @@ async function OperatorLayoutContent({
     : { kitchen: 0, bar: 0, floor: 0 };
 
   const membership = tenant
-    ? deriveMembershipStatus({
-        plan: tenant.plan,
-        periodEndsAt: tenant.periodEndsAt,
-        suspended: tenant.suspended,
-      })
+    ? deriveMembershipStatus(tenant)
     : null;
 
   // Real operators hit the lock page when suspended.

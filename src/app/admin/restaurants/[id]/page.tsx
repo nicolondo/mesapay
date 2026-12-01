@@ -9,6 +9,7 @@ import { fmtBogotaDateTime } from "@/lib/bogota";
 import { fmtCOP } from "@/lib/format";
 import { IMPERSONATE_COOKIE } from "@/lib/activeRestaurant";
 import {
+  billingHealthSelection,
   deriveMembershipStatus,
   type MembershipStatus,
 } from "@/lib/membership";
@@ -56,7 +57,7 @@ export default async function RestaurantDetail({
   };
   const [rest, operators, counts, lastOrder, firstOrder, payments, planCatalog, allGroups, currentLegalEntity, comerciales, platformConfig] =
     await Promise.all([
-      db.restaurant.findUnique({ where: { id } }),
+      db.restaurant.findUnique({ where: { id }, include: { billingSubscription: billingHealthSelection } }),
       db.user.findMany({
         where: {
           restaurantId: id,
@@ -152,11 +153,7 @@ export default async function RestaurantDetail({
     where: { restaurantId: id, status: "paid" },
   });
 
-  const status = deriveMembershipStatus({
-    plan: rest.plan,
-    periodEndsAt: rest.periodEndsAt,
-    suspended: rest.suspended,
-  });
+  const status = deriveMembershipStatus(rest);
 
   async function impersonate() {
     "use server";
@@ -282,7 +279,7 @@ export default async function RestaurantDetail({
             <MiniStat
               label={t("daysLeft")}
               value={
-                rest.periodEndsAt ? <DaysLeft now={await requestTime()} date={rest.periodEndsAt} t={t} /> : "—"
+                rest.periodEndsAt ? <DaysLeft now={await requestTime()} date={rest.periodEndsAt} status={status} t={t} /> : "—"
               }
             />
           </div>
@@ -553,10 +550,12 @@ function Row({
 }
 
 function DaysLeft({
+  status,
   now,
   date,
   t,
 }: {
+  status: MembershipStatus;
   now: number;
   date: Date;
   t: Awaited<ReturnType<typeof getTranslations<"opAdmin">>>;
@@ -568,7 +567,7 @@ function DaysLeft({
         {t("daysLeftExpiredAgo", { days: Math.abs(days) })}
       </span>
     );
-  if (days === 0)
+  if (days === 0 && status !== "al_dia")
     return (
       <span className="text-[#7F5A1F] font-mono tabular">
         {t("daysLeftToday")}

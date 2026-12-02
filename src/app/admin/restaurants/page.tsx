@@ -2,10 +2,13 @@ import { requestTime } from "@/lib/requestTime";
 import Link from "next/link";
 import { getTranslations, getLocale } from "next-intl/server";
 import { db } from "@/lib/db";
+import { UnconfirmedDebitBadge } from "../UnconfirmedDebitBadge";
 import { Icon } from "@/components/ui/Icon";
 import { fmtBogotaDateTime } from "@/lib/bogota";
 import {
+  billingHealthSelection,
   deriveMembershipStatus,
+  unconfirmedDebitAt,
   type MembershipStatus,
 } from "@/lib/membership";
 
@@ -46,6 +49,7 @@ export default async function RestaurantsAdmin({
         where,
         orderBy: { createdAt: "desc" },
         include: {
+          billingSubscription: billingHealthSelection,
           _count: {
             select: { tables: true, menuItems: true, orders: true },
           },
@@ -118,13 +122,16 @@ export default async function RestaurantsAdmin({
   const opsByRest = new Map(
     operatorCounts.map((o) => [o.restaurantId, o._count._all]),
   );
-  const membershipByRest = new Map(restaurants.map((r) => [r.id, deriveMembershipStatus({
-    plan: r.plan, periodEndsAt: r.periodEndsAt, suspended: r.suspended, now: new Date(now),
-  })]));
-  const membershipCounts = Array.from(membershipByRest.values()).reduce(
-    (counts, status) => ({ ...counts, [status]: counts[status] + 1 }),
-    { al_dia: 0, trial: 0, por_vencer: 0, vencido: 0, suspendido: 0 },
-  );
+  const observedAt = new Date(now);
+  const membershipByRest = new Map(restaurants.map(r => [r.id, {
+    status: deriveMembershipStatus({ ...r, now: observedAt }),
+    unconfirmedAt: unconfirmedDebitAt(r.billingSubscription, observedAt),
+  }]));
+  const memberships = [...membershipByRest.values()];
+  const currentCount = memberships.filter(m => m.status === "al_dia" && !m.unconfirmedAt).length;
+  const trialCount = memberships.filter(m => m.status === "trial").length;
+  const attentionCount = memberships.filter(m => m.unconfirmedAt ||
+    ["por_vencer", "vencido", "suspendido"].includes(m.status)).length;
 
   return (
     <div className="mp-page">
@@ -233,9 +240,9 @@ export default async function RestaurantsAdmin({
       <section aria-label={ui("resultsLabel")} className="mb-7">
         <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-op-border bg-op-border lg:grid-cols-4 print:grid-cols-4">
           <DirectoryStat label={ui("resultsLabel")} value={restaurants.length} />
-          <DirectoryStat label={ui("currentLabel")} value={membershipCounts.al_dia} />
-          <DirectoryStat label={ui("trialLabel")} value={membershipCounts.trial} />
-          <DirectoryStat label={ui("attentionLabel")} value={membershipCounts.por_vencer + membershipCounts.vencido + membershipCounts.suspendido} hint={ui("attentionHint")} />
+          <DirectoryStat label={ui("currentLabel")} value={currentCount} />
+          <DirectoryStat label={ui("trialLabel")} value={trialCount} />
+          <DirectoryStat label={ui("attentionLabel")} value={attentionCount} hint={ui("attentionHint")} />
         </dl>
         <p className="mt-2 text-xs leading-relaxed text-op-muted">{ui("viewScope")}</p>
       </section>
@@ -301,7 +308,8 @@ export default async function RestaurantsAdmin({
                     /{r.slug}
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                    <MembershipPill status={membership} plan={r.plan} t={t} inline />
+                    <MembershipPill status={membership.status} plan={r.plan} t={t} inline />
+                    {membership.unconfirmedAt && <UnconfirmedDebitBadge date={membership.unconfirmedAt} />}
                     <StatePill state={state} t={t} />
                   </div>
                 </Link>
@@ -414,7 +422,8 @@ export default async function RestaurantsAdmin({
                       )}
                     </Td>
                     <Td>
-                      <MembershipPill status={membership} plan={r.plan} t={t} />
+                      <MembershipPill status={membership.status} plan={r.plan} t={t} />
+                      {membership.unconfirmedAt && <UnconfirmedDebitBadge date={membership.unconfirmedAt} />}
                     </Td>
                     <Td>
                       <StatePill state={state} t={t} />

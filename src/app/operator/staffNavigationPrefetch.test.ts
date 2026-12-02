@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   open: false,
+  billingSubscription: null as { kushkiSubscriptionId: string; status: string; failedAttempts: number; nextChargeAt: Date; canceledAt: null } | null,
+  periodEndsAt: new Date(Date.now() + 864000000),
   pathname: "/operator/settings/insumos",
   links: [] as { href: string; prefetch: boolean | null | undefined }[],
   orderFindMany: vi.fn(),
@@ -41,7 +43,7 @@ vi.mock("next/headers", () => ({ cookies: async () => ({
 }) }));
 vi.mock("next-intl", () => ({ useTranslations: () => (key: string) => key, useLocale: () => "es" }));
 vi.mock("next-intl/server", () => ({
-  getTranslations: async () => (key: string) => key,
+  getTranslations: async () => Object.assign((key: string) => key, { rich: (key: string) => key }),
   getLocale: async () => "es",
 }));
 vi.mock("@/auth", () => ({
@@ -55,6 +57,7 @@ vi.mock("@/lib/activeRestaurant", () => ({
 }));
 vi.mock("@/lib/db", () => ({ db: {
   restaurant: { findUnique: async () => ({
+    plan: "pro", periodEndsAt: h.periodEndsAt, billingSubscription: h.billingSubscription,
     name: "Test restaurant", slug: "test", hasBar: true, serviceMode: "table",
     enabledModules: ["inventory"], suspended: false, adminOnlyCharge: false,
   }) },
@@ -67,7 +70,6 @@ vi.mock("@/lib/db", () => ({ db: {
   orderItem: { groupBy: async () => [] },
   table: { findMany: async () => [] },
 } }));
-vi.mock("@/lib/membership", () => ({ deriveMembershipStatus: () => "activo" }));
 vi.mock("./boardActivity", () => ({ computeBoardActivity: async () => ({ kitchen: 0, bar: 0, floor: 0 }) }));
 vi.mock("./GroupSwitcher", () => ({ GroupSwitcher: () => null }));
 vi.mock("./BillRequestAlert", () => ({ BillRequestAlert: () => null }));
@@ -121,6 +123,8 @@ function expectNavigationOnly(html: string, expectedHrefs: string[]) {
 
 beforeEach(() => {
   h.open = false;
+  h.billingSubscription = null;
+  h.periodEndsAt = new Date(Date.now() + 10 * 86400000);
   h.pathname = "/operator/settings/insumos";
   h.links = [];
   vi.stubGlobal("localStorage", { getItem: () => null });
@@ -157,6 +161,16 @@ describe("staff navigation does not refetch every visible route on live refresh"
   it("keeps the classic desktop links and admin destination navigable", async () => {
     const html = renderToStaticMarkup(await OperatorLayout({ children: null }));
     expectNavigationOnly(html, ["/operator", "/operator/kitchen", "/operator/bar", "/operator/serve", "/admin"]);
+  });
+
+  it("shows the amber banner only for uncovered periods and the red banner after expiry", async () => {
+    h.periodEndsAt = new Date(Date.now() + 3 * 86400000);
+    const render = async () => renderToStaticMarkup(await OperatorLayout({ children: null }));
+    expect(await render()).toContain("membershipDueSoonDate");
+    h.billingSubscription = { kushkiSubscriptionId: "sub", status: "active", failedAttempts: 0, canceledAt: null, nextChargeAt: h.periodEndsAt };
+    expect(await render()).not.toContain("membershipDueSoonDate");
+    h.periodEndsAt = new Date(Date.now() - 1);
+    expect(await render()).toContain("membershipOverdue");
   });
 
   it("keeps every open mobile drawer destination navigable", () => {

@@ -1,5 +1,6 @@
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
+import { billingHealthSelection, hasScheduledRenewal } from "@/lib/membership";
 import { db } from "@/lib/db";
 import { renderMembershipReminderEmail, sendEmail } from "@/lib/mailer";
 import { recordAuditEvent } from "@/lib/auditLog";
@@ -66,8 +67,7 @@ async function POSTHandler(req: Request) {
   }
 
   const now = new Date();
-  // Trabajamos en días enteros. Truncamos `now` a medianoche local
-  // (Bogotá UTC-5) para que el cálculo de daysFromEnd sea estable
+  // Trabajamos en días enteros. Truncamos `now` a medianoche UTC para que el cálculo de daysFromEnd sea estable
   // independiente de la hora exacta a la que corra el cron.
   const todayMs = Math.floor(now.getTime() / 86400000) * 86400000;
   const today = new Date(todayMs);
@@ -88,6 +88,7 @@ async function POSTHandler(req: Request) {
       periodEndsAt: { not: null },
     },
     include: {
+      billingSubscription: billingHealthSelection,
       // Para mandar el recordatorio buscamos un operator/admin con
       // email. Si hay varios, primero el platform_admin (raro pero
       // posible), si no el operator más viejo.
@@ -144,6 +145,11 @@ async function POSTHandler(req: Request) {
       kind = "T-7";
     } else {
       // Días intermedios (1, 2, 4, 5, 6, 8+) — no se manda nada.
+      result.skipped += 1;
+      continue;
+    }
+
+    if (!shouldSuspend && hasScheduledRenewal(rest.billingSubscription, rest.periodEndsAt, now)) {
       result.skipped += 1;
       continue;
     }

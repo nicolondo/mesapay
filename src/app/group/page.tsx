@@ -9,6 +9,7 @@ import {
   getActiveGroupShellContext,
 } from "@/lib/activeRestaurant";
 import {
+  billingHealthSelection,
   deriveMembershipStatus,
   type MembershipStatus,
 } from "@/lib/membership";
@@ -55,6 +56,7 @@ export default async function GroupHome() {
       plan: true,
       monthlyPriceCents: true,
       periodEndsAt: true,
+      billingSubscription: billingHealthSelection,
       suspended: true,
       logoUrl: true,
     },
@@ -203,12 +205,7 @@ export default async function GroupHome() {
           {restaurants.map((r) => {
             const stats =
               statsByRest.get(r.id) ?? { salesCents: 0, transactionCount: 0 };
-            const status = deriveMembershipStatus({
-              plan: r.plan,
-              periodEndsAt: r.periodEndsAt,
-              suspended: r.suspended,
-              now,
-            });
+            const status = deriveMembershipStatus({ ...r, now });
             return (
               <RestaurantCard
                 key={r.id}

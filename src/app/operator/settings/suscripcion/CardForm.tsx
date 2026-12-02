@@ -1,5 +1,6 @@
 "use client";
 
+import type { CardDisplay } from "@/lib/billing/cardDisplay";
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 
@@ -12,7 +13,7 @@ type Props = {
   kushkiMode: KushkiMode;
   currency: "COP" | "MXN";
   busy?: boolean;
-  onToken: (token: string) => void;
+  onToken: (token: string, cardDisplay: CardDisplay) => void;
   onCancel: () => void;
 };
 
@@ -69,9 +70,11 @@ export function CardForm({ kushkiPublicKey, kushkiMode, currency, busy, onToken,
       return;
     }
 
+    const cardDisplay = { last4: digits.slice(-4), expMonth: Number(expMonth), expYear: 2000 + Number(expYear) };
+
     // Mock path: no llamada a Kushki — el mock provider acepta cualquier token.
     if (kushkiMode === "mock" || !kushkiPublicKey) {
-      onToken(`mock-sub-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+      onToken(`mock-sub-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, cardDisplay);
       return;
     }
 
@@ -143,7 +146,7 @@ export function CardForm({ kushkiPublicKey, kushkiMode, currency, busy, onToken,
         return;
       }
 
-      onToken(json.token);
+      onToken(json.token, cardDisplay);
     } catch (e) {
       console.error("[billing] CardForm: tokenize error", e);
       setErr(t("errTokenize"));

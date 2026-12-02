@@ -316,6 +316,54 @@ async function measureContrast(page: Page) {
 
 const bandOf = (page: Page) => page.locator('a[href="/operator/settings/suscripcion"]').first();
 
+test("débito activo sin tarjeta guardada en las dos pantallas", async ({ browser, browserName }) => {
+  const restaurantId = sessions.porVencer!.restaurantId;
+  const { periodEndsAt } = await db.restaurant.findUniqueOrThrow({ where: { id: restaurantId } });
+  const chargeAt = new Date(Date.now() - 2 * 3600000);
+  await db.restaurant.update({ where: { id: restaurantId }, data: {
+    periodEndsAt: chargeAt,
+    billingSubscription: { create: {
+      plan: "basic", amountCents: 10000, currency: "COP", status: "active",
+      kushkiSubscriptionId: "mock-subscription", nextChargeAt: chargeAt,
+    } },
+  } });
+  try {
+    const { context, page } = await openOperator(browser, {
+      storage: sessions.admin!, width: 390, lang: "es",
+      cookies: [{ name: "mesapay_act_as", value: restaurantId }],
+    });
+    try {
+      await expect(page.getByText(es.operator.impImpersonating, { exact: true }).first()).toBeVisible();
+      await expect(page.getByRole("link", { name: new RegExp(es.operator.membershipViewPlan) })).toHaveCount(0);
+      await expect(page.getByRole("link", { name: new RegExp(es.operator.membershipPayNow) })).toHaveCount(0);
+      await page.screenshot({ path: join(OUT, `operador-390-${browserName}.png`) });
+      await page.goto("/operator/settings/suscripcion");
+      await expect(page.getByText(es.opSubscription.autoDebitActive, { exact: true })).toBeVisible();
+      await expect(page.getByText(es.opSubscription.noAutoDebit)).toHaveCount(0);
+      await page.screenshot({ path: join(OUT, `suscripcion-390-${browserName}.png`) });
+
+      const pendingLabel = es.opAdmin.unconfirmedDebit.split("{date}")[0];
+      await expect(page.getByText(pendingLabel)).toHaveCount(0);
+      for (const route of ["/admin/resumen", "/admin/restaurants"]) {
+        await page.goto(route);
+        await expect(page.getByText(pendingLabel).filter({ visible: true }).first()).toBeVisible();
+      }
+
+      const staleCharge = new Date(Date.now() - 49 * 3600000);
+      await db.restaurant.update({ where: { id: restaurantId }, data: {
+        periodEndsAt: staleCharge, billingSubscription: { update: { nextChargeAt: staleCharge } },
+      } });
+      await page.goto("/operator");
+      await expect(page.getByRole("link", { name: new RegExp(es.operator.membershipPayNow) })).toBeVisible();
+
+    } finally {
+      await context.close();
+    }
+  } finally {
+    await db.restaurant.update({ where: { id: restaurantId }, data: { periodEndsAt, billingSubscription: { delete: true } } });
+  }
+});
+
 // ── Casos ───────────────────────────────────────────────────────────────
 
 for (const status of ["por_vencer", "vencido"] as const) {

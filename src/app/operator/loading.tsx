@@ -7,6 +7,7 @@ export default async function Loading() {
       className="mp-page"
       role="status"
       aria-label={t("loading")}
+      data-scroll-loading
       aria-busy="true"
     >
       <span className="sr-only">{t("loading")}</span>

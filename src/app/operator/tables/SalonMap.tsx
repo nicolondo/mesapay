@@ -95,6 +95,7 @@ const TONES: Record<ToneKey, TableTone> = {
   phone_paid: { fill: "var(--ok)", stroke: "var(--ok)", text: "var(--bone)", dot: "var(--bone)" },
   cooking: { fill: AMBER, fillOpacity: 0.1, stroke: AMBER, strokeOpacity: 0.45, text: TEXT, dot: AMBER },
   ready_to_serve: { fill: AMBER, fillOpacity: 0.2, stroke: AMBER, strokeWidth: ACTION, text: TEXT, subText: "#6E4D19", dot: AMBER },
+  empty: { fill: "var(--op-surface)", stroke: "var(--op-text)", strokeOpacity: 0.3, text: TEXT },
   eating: { fill: "var(--ink)", fillOpacity: 0.06, stroke: "var(--ink)", strokeOpacity: 0.3, text: TEXT, dot: "var(--ink)" },
   eating_at_risk: { fill: AMBER, fillOpacity: 0.14, stroke: AMBER, strokeWidth: ACTION, text: TEXT, subText: "#7F5A1F", dot: AMBER },
   needs_payment: { fill: "var(--terracotta)", fillOpacity: 0.14, stroke: "var(--terracotta)", strokeWidth: ACTION, text: TEXT, subText: "var(--terracotta-2)", dot: "var(--terracotta)" },

@@ -2089,6 +2089,12 @@
     "actionComplete": "Marcar concluída"
   },
   "opTables": {
+    "tileStateEmpty": "Sem itens",
+    "releaseEmpty": "Liberar mesa",
+    "releaseAllEmpty": "Liberar todas as mesas vazias",
+    "emptyTables": "Mesas sem itens",
+    "releaseEmptyError": "A conta mudou ou não pôde ser liberada. Confira o estado.",
+    "releaseEmptyAudit": "Liberou a mesa da conta vazia {code}",
     "noRestaurant": "Sem restaurante.",
     "restaurantNotFound": "Restaurante não encontrado.",
     "headerCounter": "Balcão",

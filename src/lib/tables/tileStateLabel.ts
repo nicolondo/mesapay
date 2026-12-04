@@ -10,6 +10,7 @@ import { isCashMethod } from "@/lib/payments/methods";
  * ya muestra su estado con texto propio (libre, recién pagada).
  */
 export type TileStateLabelKey =
+  | "tileStateEmpty"
   | "tileStateCooking"
   | "tileStateReady"
   | "tileStateEating"
@@ -30,6 +31,8 @@ export function tileStateLabelKey(
     case "free":
     case "recently_paid":
       return null;
+    case "empty":
+      return "tileStateEmpty";
     case "cooking":
       return "tileStateCooking";
     case "ready_to_serve":

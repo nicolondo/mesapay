@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KitchenState, Prisma, Role } from "@prisma/client";
 import { db } from "../src/lib/db";
+import { listOpenOrders } from "../src/lib/shift";
 import { lockOrder } from "../src/lib/orderLock";
 import { autoFireRoundInTx } from "../src/lib/kds/autoFire";
 
@@ -13,7 +14,7 @@ vi.mock("@/lib/activeRestaurant", () => ({
   getActiveRestaurantId: async () => h.restaurantId,
   getActiveContext: async () => ({ restaurantId: h.restaurantId, session: { user: { id: h.staffId, role: h.role, email: "staff@example.test" } } }),
 }));
-vi.mock("next-intl/server", () => ({ getLocale: async () => "es" }));
+vi.mock("next-intl/server", () => ({ getLocale: async () => "es", getTranslations: async () => () => "Released empty table" }));
 vi.mock("@/lib/rateLimit", () => ({ rateLimit: async () => true }));
 vi.mock("@/lib/guestAccess", () => ({ canAccessOrder: async () => h.access, canAccessTable: async () => h.access }));
 vi.mock("@/lib/events", () => ({ publishOrderEvent: h.event }));
@@ -87,6 +88,44 @@ afterAll(async () => {
 });
 
 describe("prepared dish cancellation permissions on PostgreSQL", () => {
+  it.each(["served comp", "in_kitchen cancel", "ready cancel", "multiple", "round"] as const)(
+    "releases an empty table after %s without recording a sale", async (scenario) => {
+      h.role = "operator";
+      const served = scenario === "served comp";
+      const states: KitchenState[] = scenario === "multiple" ? ["placed", "ready"] :
+        [served || scenario === "ready cancel" ? "ready" : scenario === "round" ? "placed" : "in_kitchen"];
+      const f = await fixture(states, { served });
+      if (served) await db.order.update({ where: { id: f.order.id }, data: { status: "served", servedAt: new Date() } });
+      if (scenario === "round") {
+        expect((await patchRound(f.round.id, { status: "cancelled", reason: "Test" })).status).toBe(200);
+        expect((await db.order.findUniqueOrThrow({ where: { id: f.order.id } })).status).toBe("cancelled");
+        expect((await listOpenOrders(tenantId, f.order.createdAt)).some(o => o.id === f.order.id)).toBe(false);
+        return;
+      } else {
+        for (const item of f.items) expect((await patchItem(item.id, served ? comp : cancel)).status).toBe(200);
+      }
+      const openOrders = () => listOpenOrders(tenantId, f.order.createdAt);
+      expect((await openOrders()).find(o => o.id === f.order.id)).toMatchObject({ totalCents: 0, canRelease: true });
+      expect((await db.round.findUniqueOrThrow({ where: { id: f.round.id } })).status).toBe("cancelled");
+      h.role = "mesero";
+      expect((await patchOrder(f.order.id, "release_empty")).status).toBe(200);
+      expect((await openOrders()).some(o => o.id === f.order.id)).toBe(false);
+      expect(await db.order.findUniqueOrThrow({ where: { id: f.order.id } })).toMatchObject({status:"cancelled", paidAt:null, compedAt:null});
+      expect(await db.payment.count({where:{orderId:f.order.id}})).toBe(0);
+      expect(await db.simpleInvoice.count({where:{orderId:f.order.id}})).toBe(0);
+      expect(await db.auditEvent.count({where:{targetId:f.order.id,kind:"order.cancel",actorUserId:h.staffId}})).toBe(1);
+    });
+  it("rechecks live dishes and approved or pending money before release", async () => {
+    for (const blocker of ["dish", "pending", "approved", "amount"] as const) {
+      const f = await fixture(blocker === "dish" ? ["placed"] : []);
+      if (blocker === "pending" || blocker === "approved") await db.payment.create({
+        data:{orderId:f.order.id,method:"cash",status:blocker,amountCents:100,tipCents:100},
+      });
+      if (blocker === "amount") await db.order.update({where:{id:f.order.id},data:{totalCents:100}});
+      expect((await patchOrder(f.order.id, "release_empty")).status).toBe(409);
+      expect((await listOpenOrders(tenantId, f.order.createdAt)).find(o=>o.id===f.order.id)).toMatchObject({canRelease:false});
+    }
+  });
   it("backfills legacy preparation evidence, excluding technical manual/free lines and untouched siblings", async () => {
     const started = await fixture();
     const legacy = await fixture(["ready"], { served: true });

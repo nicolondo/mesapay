@@ -320,3 +320,64 @@ describe("descuento del cliente y aviso «Revisar» en el cobro del staff", () =
     expect(m.auditFindFirst).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * LA VUELTA DEL QUE COBRA, POR TIPO DE CUENTA.
+ *
+ * `fromPos` lo decide el SERVIDOR mirando la mesa de la orden, que esta
+ * pantalla ya carga: nunca la URL. Para todo lo que no es caja —mesa de
+ * salón, mostrador clásico, recogida, factura manual— las cuatro rutas
+ * tienen que salir idénticas a `origin/main`, por rol.
+ */
+describe("adónde vuelve el que cobra, según la mesa de la cuenta", () => {
+  const conMesa = (kind: string) => {
+    m.order.mockResolvedValue({
+      id: "o1", restaurantId: "r1", shortCode: "TEST", subtotalCents: 10000, taxCents: 1900,
+      discountCents: 1000, discountPct: 10, status: "paying",
+      table: { id: "t1", number: 1, kind }, items: [], payments: [approved, pending],
+      simpleInvoiceEmail: null,
+    });
+  };
+
+  // `standard` cubre la mesa de salón y el mostrador clásico (que es una
+  // mesa `standard` con número 0, no un tipo aparte).
+  it.each(["standard", "pickup", "manual"])(
+    "una cuenta de mesa %s mantiene las pantallas del panel",
+    async (kind) => {
+      conMesa(kind);
+      for (const role of ["operator", "platform_admin", "group_admin"]) {
+        m.session = { user: { id: "u1", role, restaurantId: "r1" } };
+        expect((await flow()).props).toMatchObject({
+          staffHomeHref: "/operator/tables",
+          staffServeHref: "/operator/serve",
+          doneHref: "/t/sample/pay/o1/done?op=1",
+        });
+      }
+      // Y el mesero y el datáfono siguen en lo suyo.
+      m.session = { user: { id: "u2", role: "mesero", restaurantId: "r1" } };
+      expect((await flow()).props).toMatchObject({
+        staffHomeHref: "/mesero/mesas", staffServeHref: "/mesero/salon",
+      });
+      m.session = { user: { id: "u3", role: "terminal", restaurantId: "r1" } };
+      expect((await flow()).props).toMatchObject({
+        staffHomeHref: "/terminal", staffServeHref: "/terminal",
+      });
+    },
+  );
+
+  it.each(["operator", "platform_admin", "group_admin"])(
+    "un TIQUETE DE CAJA manda a %s de vuelta a la caja, y su pendiente también",
+    async (role) => {
+      conMesa("pos");
+      m.session = { user: { id: "u1", role, restaurantId: "r1" } };
+      expect((await flow()).props).toMatchObject({
+        staffHomeHref: "/operator/caja",
+        // La solicitud pendiente se espera EN LA CAJA: una ronda de caja
+        // sin cobrar no aparece en Salón.
+        staffServeHref: "/operator/caja",
+        // Y el cobro es el mismo: no hay un segundo motor.
+        doneHref: "/t/sample/pay/o1/done?op=1",
+      });
+    },
+  );
+});

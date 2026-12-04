@@ -60,6 +60,27 @@ export function resolvePosSettings(input: PosSettingsInput): PosSettings {
 export const POS_SCREEN_SHIPPED = false;
 
 /**
+ * EL PILOTO. ¿Puede este rol ENCENDER la caja?
+ *
+ * Mientras `POS_SCREEN_SHIPPED` sea false, sólo un `platform_admin` —el
+ * equipo de MESAPAY, también cuando entra impersonando a un comercio—
+ * puede encenderla. Así la caja se pilota en un comercio real sin
+ * abrírsela a todo el mundo, y ninguna fila `pos` nace en un comercio
+ * que nadie está acompañando.
+ *
+ * APAGARLA no pasa por acá: sigue siendo la palanca de emergencia de
+ * cualquier administrador del comercio, sin esperar a nadie.
+ *
+ * El rol sale SIEMPRE de la sesión real (`session.user.role`), nunca de
+ * un parámetro ni del cliente: impersonar cambia el comercio activo con
+ * una cookie, no el rol de quien entra (src/lib/activeRestaurant.ts),
+ * así que un `group_admin` que impersona sigue siendo `group_admin`.
+ */
+export function canEnablePos(role: string | null | undefined): boolean {
+  return POS_SCREEN_SHIPPED || role === "platform_admin";
+}
+
+/**
  * Código que devuelve el servidor cuando alguien intenta ENCENDER el POS
  * antes de que exista la pantalla. Va como código y no como texto: las
  * APIs de MESAPAY no mandan copy en español (ver AGENTS.md).

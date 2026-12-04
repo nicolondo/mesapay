@@ -80,7 +80,8 @@ describe("cambiar el interruptor se serializa con abrir tiquetes", () => {
 
 describe("activación bloqueada hasta que exista la pantalla de caja", () => {
   it("la pantalla todavía no salió", () => {
-    // La entrega que trae el POS pone esto en true y descarta el bloqueo.
+    // La entrega que la publique pone esto en true; mientras sea false,
+    // encenderla es un PILOTO y sólo lo abre el admin de plataforma.
     expect(POS_SCREEN_SHIPPED).toBe(false);
   });
 
@@ -105,6 +106,77 @@ describe("activación bloqueada hasta que exista la pantalla de caja", () => {
       data: { posEnabled: false },
     });
   });
+});
+
+/**
+ * EL PILOTO. Mientras la pantalla no se publique, encender la caja lo
+ * decide el ROL REAL DE LA SESIÓN: sólo el admin de plataforma, para
+ * poder pilotarla en un comercio de verdad sin abrírsela a todo el
+ * mundo. Impersonar NO cambia el rol —cambia el comercio activo, que es
+ * una cookie—, así que el admin de plataforma puede encenderla en el
+ * comercio piloto y un `group_admin` sigue sin poder en ninguno.
+ */
+describe("el piloto: quién puede ENCENDER la caja sin pantalla publicada", () => {
+  it("el admin de plataforma sí, en su propio contexto", async () => {
+    m.role = "platform_admin";
+    expect((await put({ enabled: true })).status).toBe(200);
+    expect(m.update).toHaveBeenCalledWith({
+      where: { id: "r1" },
+      data: { posEnabled: true },
+    });
+  });
+
+  it("y también IMPERSONANDO al comercio piloto: manda el rol, no la cookie", async () => {
+    // Impersonar sólo cambia el comercio activo (`getActiveRestaurantId`).
+    m.role = "platform_admin";
+    m.restaurantId = "piloto";
+    expect((await put({ enabled: true })).status).toBe(200);
+    expect(m.update).toHaveBeenCalledWith({
+      where: { id: "piloto" },
+      data: { posEnabled: true },
+    });
+  });
+
+  it("el DUEÑO del comercio todavía no: 409 y la columna intacta", async () => {
+    m.role = "operator";
+    const res = await put({ enabled: true });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "pos_screen_not_shipped" });
+    expect(m.update).not.toHaveBeenCalled();
+  });
+
+  it("el admin de grupo tampoco, ni impersonando un local de su grupo", async () => {
+    for (const restaurantId of ["r1", "local-del-grupo"]) {
+      m.role = "group_admin";
+      m.restaurantId = restaurantId;
+      m.update.mockClear();
+      expect((await put({ enabled: true })).status).toBe(409);
+      expect(m.update).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each(["mesero", "terminal", "kitchen", "bar", null])(
+    "%s sigue en 403: esto no es un permiso de configuración",
+    async (role) => {
+      m.role = role;
+      expect((await put({ enabled: true })).status).toBe(403);
+      expect(m.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["operator", "platform_admin", "group_admin"])(
+    "%s SÍ puede apagarla: la palanca de emergencia no cambia",
+    async (role) => {
+      m.role = role;
+      expect((await put({ enabled: false })).status).toBe(200);
+      expect(m.update).toHaveBeenCalledWith({
+        where: { id: "r1" },
+        data: { posEnabled: false },
+      });
+      // Y se serializa con abrir tiquetes, como cualquier apagado.
+      expect(m.lock).toHaveBeenCalledTimes(1);
+    },
+  );
 });
 
 describe("qué guarda", () => {

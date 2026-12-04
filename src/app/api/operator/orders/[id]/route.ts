@@ -1,3 +1,4 @@
+import { consumeStockInTx } from "@/lib/erp/consumption";
 import { canReleaseEmptyTable, emptyTableCounts } from "@/lib/orders/emptyTable";
 import { getTranslations } from "next-intl/server";
 import { secureApi } from "@/lib/secureApi";
@@ -74,6 +75,7 @@ async function PATCHHandler(
           cancellationReason: reason, cancellationAckedAt: now, cancellationAckedByEmail: session.user.email },
       });
       await tx.order.update({ where: { id }, data: { status: "cancelled", paidAt: null } });
+      await consumeStockInTx(tx, id, "cancelled");
       await tx.auditEvent.create({ data: {
         kind: "order.cancel", actorUserId: session.user.id, actorEmail: session.user.email ?? "",
         actorRole: session.user.role, restaurantId: current.restaurantId, targetType: "order", targetId: id,

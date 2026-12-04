@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KitchenState, Prisma, Role } from "@prisma/client";
 import { db } from "../src/lib/db";
+import { consumeOrderStock, sweepUnconsumedOrders } from "../src/lib/erp/consumption";
 import { listOpenOrders } from "../src/lib/shift";
 import { lockOrder } from "../src/lib/orderLock";
 import { autoFireRoundInTx } from "../src/lib/kds/autoFire";
@@ -124,6 +125,36 @@ describe("prepared dish cancellation permissions on PostgreSQL", () => {
       if (blocker === "amount") await db.order.update({where:{id:f.order.id},data:{totalCents:100}});
       expect((await patchOrder(f.order.id, "release_empty")).status).toBe(409);
       expect((await listOpenOrders(tenantId, f.order.createdAt)).find(o=>o.id===f.order.id)).toMatchObject({canRelease:false});
+    }
+  });
+  it("consumes explicit comps once on release, on payment and via the paid sweep", async () => {
+    h.role = "operator";
+    await db.restaurant.update({ where: { id: tenantId }, data: { enabledModules: ["inventory", "recipes"] } });
+    const ingredient = await db.ingredient.create({ data: { restaurantId: tenantId, name: "Arroz", measureKind: "mass",
+      stockLevel: { create: { restaurantId: tenantId, qtyBase: 1000, totalValueCents: 10000 } } } });
+    const recipe = await db.recipe.create({ data: { restaurantId: tenantId, menuItemId,
+      items: { create: { ingredientId: ingredient.id, qtyBase: 20 } } } });
+    try {
+      for (const path of ["release", "paid", "sweep"]) {
+        const f = await fixture(["ready", "placed"]);
+        expect((await patchItem(f.items[0].id, comp)).status).toBe(200);
+        expect((await patchItem(f.items[1].id, cancel)).status).toBe(200);
+        if (path === "release") {
+          expect((await patchOrder(f.order.id, "release_empty")).status).toBe(200);
+        } else {
+          await db.orderItem.create({ data: { orderId: f.order.id, menuItemId, qty: 1, nameSnapshot: "Plato adicional", priceCentsSnapshot: 10000 } });
+          await db.order.update({ where: { id: f.order.id }, data: { status: "paid", paidAt: new Date(), subtotalCents:10000, totalCents:10000 } });
+          if (path === "paid") expect(await consumeOrderStock(f.order.id)).toMatchObject({status:"consumed"});
+        }
+        await sweepUnconsumedOrders();
+        await consumeOrderStock(f.order.id);
+        expect((await db.order.findUniqueOrThrow({ where: { id: f.order.id } })).stockConsumedAt).toBeInstanceOf(Date);
+        const movements = await db.stockMovement.findMany({where:{orderId:f.order.id}});
+        expect(movements).toHaveLength(1);
+        expect(Math.abs(movements[0].qtyBase)).toBe(path === "release" ? 20 : 40);
+      }
+    } finally {
+      await db.recipe.delete({where:{id:recipe.id}});
     }
   });
   it("backfills legacy preparation evidence, excluding technical manual/free lines and untouched siblings", async () => {

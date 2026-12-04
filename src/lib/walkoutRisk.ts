@@ -158,6 +158,7 @@ export type TableVisualState =
   | "recently_paid"
   | "cooking"
   | "ready_to_serve"
+  | "empty"
   | "eating"
   | "eating_at_risk"
   | "needs_payment"
@@ -166,6 +167,7 @@ export type TableVisualState =
 
 export type VisualStateInput = {
   hasActiveOrder: boolean;
+  canRelease?: boolean;
   recentlyPaid: boolean;
   // Si hay Payment.pending (cash/terminal request) o needsWaiter.
   // El walkout-risk uses these to compute risk level, pero acá
@@ -185,6 +187,8 @@ export function computeVisualState(
   if (!input.hasActiveOrder) {
     return input.recentlyPaid ? "recently_paid" : "free";
   }
+
+  if (input.canRelease) return "empty";
 
   // Walkout danger sobre-escribe TODO. Es la señal más urgente.
   if (input.riskLevel === "danger") return "danger";
@@ -318,6 +322,7 @@ export function tileTokensForState(state: TableVisualState): {
         textAccent: "text-[#6E4D19]",
         pulse: false,
       };
+    case "empty":
     case "eating":
       // Ink suave — mesa ocupada sin acción urgente. Diferente del
       // "free" pero sin alarma.

@@ -1,5 +1,6 @@
 "use client";
 
+import { ReleaseEmptyTable } from "@/components/orders/ReleaseEmptyTable";
 import { displayOrderCode } from "@/lib/orderCode";
 import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
@@ -164,6 +165,7 @@ export function TableDetailSheet({
   moveLocked,
   compPolicy,
   viewerRole = null,
+  canRelease = false,
   manual = false,
   invoiceRequest = null,
   invoiceIntent = null,
@@ -268,6 +270,7 @@ export function TableDetailSheet({
   // La ficha entonces no ofrece mover (ni la cuenta ni un plato), trata
   // "quitar un plato" como cancelación (no como cortesía) y deja
   // descartar la factura entera aunque los ítems figuren "ready".
+  canRelease?: boolean;
   manual?: boolean;
   // Pagos `pending` de la cuenta. Si el comensal pidió pagar (datáfono del
   // comercio, efectivo) la ficha lo muestra ARRIBA con "Confirmar pago
@@ -1126,6 +1129,8 @@ export function TableDetailSheet({
                 )}
               </div>
             )}
+
+            {canRelease && <ReleaseEmptyTable ids={[orderId]} onRefresh={() => startTx(() => router.refresh())} />}
 
             {/* Acciones: todas full-width, h-11, rounded-full. Ritmo
                 visual uniforme. Ink para la primaria (Agregar),

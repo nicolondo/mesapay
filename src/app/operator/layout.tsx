@@ -7,7 +7,7 @@ import { db } from "@/lib/db";
 import { localeTag } from "@/lib/format";
 import { type Locale } from "@/i18n/config";
 import { IMPERSONATE_COOKIE, getActiveContext } from "@/lib/activeRestaurant";
-import { deriveMembershipStatus } from "@/lib/membership";
+import { billingHealthSelection, deriveMembershipStatus } from "@/lib/membership";
 import { buildOperatorNav } from "@/lib/operatorNav";
 import { OperatorMobileMenu, type NavEntry } from "./OperatorMobileMenu";
 import { OperatorCockpit } from "./OperatorCockpit";
@@ -21,6 +21,7 @@ import { TerminalHealthBanner } from "./TerminalHealthBanner";
 import { BillRequestAlert } from "./BillRequestAlert";
 import { LocaleSwitcher } from "@/components/LocaleSwitcher";
 import { ImpersonationBar } from "@/components/ImpersonationBar";
+import { MembershipBanner } from "@/components/MembershipBanner";
 import { FullIntlProvider } from "@/i18n/IntlProviders";
 import { Icon } from "@/components/ui/Icon";
 
@@ -90,7 +91,7 @@ async function OperatorLayoutContent({
   }
 
   const tenant = restaurantId
-    ? await db.restaurant.findUnique({ where: { id: restaurantId } })
+    ? await db.restaurant.findUnique({ where: { id: restaurantId }, include: { billingSubscription: billingHealthSelection } })
     : null;
 
   // Aviso "algo nuevo entró" por tablero (Cocina / Bar / Salón) para el punto
@@ -101,11 +102,7 @@ async function OperatorLayoutContent({
     : { kitchen: 0, bar: 0, floor: 0 };
 
   const membership = tenant
-    ? deriveMembershipStatus({
-        plan: tenant.plan,
-        periodEndsAt: tenant.periodEndsAt,
-        suspended: tenant.suspended,
-      })
+    ? deriveMembershipStatus(tenant)
     : null;
 
   // Real operators hit the lock page when suspended.
@@ -283,34 +280,29 @@ async function OperatorLayoutContent({
         </ImpersonationBar>
       )}
       {membership === "vencido" && (
-        <div className="print:hidden shrink-0 bg-danger/15 border-b border-danger/30 text-danger px-4 md:px-6 py-2 text-sm flex items-center justify-between gap-3 flex-wrap">
-          <span className="min-w-0">
-            {t.rich("membershipOverdue", { b: (chunks) => <strong>{chunks}</strong> })}
-          </span>
-          {/* Lleva a Configuración → Suscripción: ahí se activa el débito
-              con tarjeta y, sin período vigente, se cobra en el momento. */}
-          <Link
-            href="/operator/settings/suscripcion"
-            className="shrink-0 font-semibold underline underline-offset-2"
-          >
-            {t("membershipPayNow")}
-          </Link>
-        </div>
+        /* Lleva a Configuración → Suscripción: ahí se activa el débito con
+           tarjeta y, sin período vigente, se cobra en el momento. El texto
+           "Pagar ahora" se queda a la vista también en el celular — es el
+           llamado urgente de esta franja. */
+        <MembershipBanner
+          tone="danger"
+          message={t.rich("membershipOverdue", { b: (chunks) => <strong>{chunks}</strong> })}
+          actionLabel={t("membershipPayNow")}
+          href="/operator/settings/suscripcion"
+          keepActionVisible
+        />
       )}
       {membership === "por_vencer" && (
-        <div className="print:hidden shrink-0 bg-[#C98A2E]/15 border-b border-[#C98A2E]/40 text-[#7F5A1F] px-4 md:px-6 py-2 text-sm flex items-center justify-between gap-3 flex-wrap">
-          <span className="min-w-0">
-            {dueDateStr
+        <MembershipBanner
+          tone="warn"
+          message={
+            dueDateStr
               ? t("membershipDueSoonDate", { date: dueDateStr })
-              : t("membershipDueSoon")}
-          </span>
-          <Link
-            href="/operator/settings/suscripcion"
-            className="shrink-0 font-semibold underline underline-offset-2"
-          >
-            {t("membershipViewPlan")}
-          </Link>
-        </div>
+              : t("membershipDueSoon")
+          }
+          actionLabel={t("membershipViewPlan")}
+          href="/operator/settings/suscripcion"
+        />
       )}
     </>
   );

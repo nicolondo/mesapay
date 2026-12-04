@@ -1,5 +1,6 @@
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
+import { cardDisplaySchema, resolveCardDisplay } from "@/lib/billing/cardDisplay";
 import { z } from "zod";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
@@ -26,6 +27,7 @@ function guard(role?: string | null) {
 
 const bodySchema = z.object({
   token: z.string().min(1),
+  cardDisplay: cardDisplaySchema.optional(),
   planTier: z.enum(["trial", "basic", "pro"]),
 });
 
@@ -154,7 +156,8 @@ async function POSTHandler(req: Request) {
     );
   }
 
-  const { subscriptionId, card } = createResult;
+  const { subscriptionId } = createResult;
+  const card = resolveCardDisplay(createResult.card, parsed.data.cardDisplay);
   console.log("[billing] activate: subscription created", {
     subscriptionId,
     cardLast4: card.last4,

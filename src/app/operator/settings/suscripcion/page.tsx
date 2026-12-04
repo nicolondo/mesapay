@@ -1,3 +1,4 @@
+import { hasScheduledRenewal } from "@/lib/membership";
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { db } from "@/lib/db";
@@ -37,6 +38,10 @@ export default async function SubscriptionPage() {
   // DB-first con fallback a env.KUSHKI_BILLING_PUBLIC_KEY.
   const { publicKey: kushkiPublicKey } = await getBillingCredentials();
 
+  const now = new Date();
+  const overdue = tenant.periodEndsAt && tenant.periodEndsAt < now &&
+    !hasScheduledRenewal(tenant.billingSubscription, tenant.periodEndsAt, now);
+
   return (
     <div className="p-6 max-w-3xl mx-auto w-full">
       <Link
@@ -57,7 +62,7 @@ export default async function SubscriptionPage() {
             ? "suspended"
             : tenant.billingSubscription?.status === "canceled"
               ? "canceled"
-              : tenant.periodEndsAt && tenant.periodEndsAt < new Date()
+              : overdue
                 ? "overdue"
                 : "active"
         }

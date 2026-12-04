@@ -42,8 +42,15 @@ export default async function CrmPipelinePage({
       ? { assignedToUserId: { in: ctx.visibleUserIds } }
       : {};
 
+  // El origen con el que se filtró ESTA respuesta. El cliente lo necesita para
+  // saber si las filas que recibe son las del filtro que marca la URL: el
+  // selector de origen sólo reescribe la query (replaceState, #665), así que
+  // una entrada del historial puede tener `?origin=manual` y un payload
+  // calculado sin filtro, y al volver atrás se reproduce tal cual.
+  const appliedOrigin = parseLeadOrigin(sp.origin);
+
   const filteredScope: Prisma.CrmLeadWhereInput = {
-    AND: [scopeFilter, originFilter(parseLeadOrigin(sp.origin)), ...(initialAssignedTo ? [{ assignedToUserId: initialAssignedTo }] : [])],
+    AND: [scopeFilter, originFilter(appliedOrigin), ...(initialAssignedTo ? [{ assignedToUserId: initialAssignedTo }] : [])],
   };
 
   // Check if any CrmCountry is enabled (to show config hint to admin)
@@ -135,6 +142,7 @@ export default async function CrmPipelinePage({
       showConfigHint={showConfigHint}
       configHintText={t("configureCountries")}
       initialAssignedTo={initialAssignedTo}
+      appliedOrigin={appliedOrigin}
     />
   );
 }

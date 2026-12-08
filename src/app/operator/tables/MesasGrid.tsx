@@ -150,6 +150,7 @@ export type ActiveOrder = {
   shortCode: string;
   status: string;
   itemCount: number;
+  canRelease?: boolean;
   /** Cobrable: el subtotal ya con el descuento del comensal restado. */
   subtotalCents: number;
   /** Subtotal antes del descuento — solo para el desglose. */
@@ -1232,6 +1233,7 @@ function ActiveTile({
           está abierto para no inflar el DOM con N sheets cerrados. */}
       {open && (
         <TableDetailSheet
+          canRelease={tile.order.canRelease}
           orderId={tile.order.id}
           shortCode={tile.order.shortCode}
           tableLabel={tableLabel}

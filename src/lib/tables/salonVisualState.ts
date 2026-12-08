@@ -26,6 +26,7 @@ import {
  * Sin dependencias de servidor: recibe fechas ya cargadas y el `now`.
  */
 export type SalonOrderSignals = {
+  canRelease: boolean;
   /** Lo que falta por cobrar. Con 0 o menos no hay riesgo de fuga. */
   outstandingCents: number;
   /** Ítems vivos de la cuenta (los cancelados pueden venir: se ignoran). */
@@ -81,6 +82,7 @@ export function salonVisualStateOf(
   const liveItems = order.items.filter((i) => i.cancelledAt == null);
   const visualState = computeVisualState({
     hasActiveOrder: true,
+    canRelease: order.canRelease,
     recentlyPaid: false,
     hasPendingRequest: pendingForRisk.length > 0 || order.needsWaiter === true,
     hasReadyItems: liveItems.some(

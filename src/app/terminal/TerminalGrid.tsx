@@ -358,8 +358,11 @@ const STATE_LABEL_KEY: Record<TableState, string> = {
   paid: "statePaid",
 };
 
-function stateLabel(state: TableState, tr: Translator): string {
-  return tr(STATE_LABEL_KEY[state]);
+function useStateLabel(table: TableCard): string {
+  const t = useTranslations();
+  return table.visualState === "empty"
+    ? t("opTables.tileStateEmpty")
+    : t(`opTerminal.${STATE_LABEL_KEY[table.state]}`);
 }
 
 function TableTile({
@@ -377,6 +380,7 @@ function TableTile({
 }) {
   const tr = useTranslations("opTerminal");
   const disabled = t.state === "free";
+  const stateLabel = useStateLabel(t);
   const isTerminalReq = t.state === "terminal_requested";
   const isCashReq = t.state === "cash_requested";
   const tone: TileTone = highlight
@@ -436,7 +440,7 @@ function TableTile({
           </span>
         ) : (
           <div className={"font-mono text-[10px] tracking-wider uppercase" + stateText}>
-            {stateLabel(t.state, tr)}
+            {stateLabel}
           </div>
         )}
       </div>
@@ -535,6 +539,7 @@ function DetailSheet({
 }) {
   const tr = useTranslations("opTerminal");
   const tAttempt = useTranslations("terminalAttempt");
+  const stateLabel = useStateLabel(table);
   const apiError = useApiError();
   const [busyPaymentId, setBusyPaymentId] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -611,7 +616,7 @@ function DetailSheet({
         <div className="p-5 border-b border-hairline flex items-center justify-between">
           <div>
             <div className="font-mono text-[10px] tracking-wider uppercase text-muted">
-              {stateLabel(table.state, tr)}
+              {stateLabel}
               {table.shortCode ? tr("guestSuffix", { name: displayOrderCode(table.shortCode) }) : ""}
             </div>
             <div className="font-display text-xl">

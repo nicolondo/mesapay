@@ -1,5 +1,6 @@
 "use client";
 
+import { ReleaseEmptyTable } from "@/components/orders/ReleaseEmptyTable";
 import { displayOrderCode } from "@/lib/orderCode";
 import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
@@ -165,6 +166,7 @@ export function TableDetailSheet({
   moveLocked,
   compPolicy,
   viewerRole = null,
+  canRelease = false,
   manual = false,
   invoiceRequest = null,
   invoiceIntent = null,
@@ -269,6 +271,7 @@ export function TableDetailSheet({
   // La ficha entonces no ofrece mover (ni la cuenta ni un plato), trata
   // "quitar un plato" como cancelación (no como cortesía) y deja
   // descartar la factura entera aunque los ítems figuren "ready".
+  canRelease?: boolean;
   manual?: boolean;
   // Pagos `pending` de la cuenta. Si el comensal pidió pagar (datáfono del
   // comercio, efectivo) la ficha lo muestra ARRIBA con "Confirmar pago
@@ -1356,6 +1359,7 @@ export function TableDetailSheet({
                 !canMove &&
                 !canSelectToMove &&
                 !canCancelOrder &&
+                !canRelease &&
                 !canAddFreeLine &&
                 !canPrebill
               )
@@ -1394,6 +1398,9 @@ export function TableDetailSheet({
                     >
                       {tr("addFreeLine")}
                     </button>
+                  )}
+                  {canRelease && (
+                    <ReleaseEmptyTable block ids={[orderId]} onRefresh={() => startTx(() => router.refresh())} />
                   )}
                   {/* Con "solo el administrador cobra", el mesero NO ve
                       Cobrar: ve "Pedir la cuenta", que avisa a caja. El

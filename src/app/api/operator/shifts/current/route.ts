@@ -59,6 +59,7 @@ async function GETHandler() {
       status: o.status,
       subtotalCents: o.subtotalCents,
       totalCents: o.totalCents,
+      canRelease: o.canRelease,
       invoiceDocumentNumber: o.invoiceDocumentNumber,
       // `tableLabel` se conserva para la versión anterior del panel
       // (blue/green); `place` es lo que traduce la nueva.

@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type Request } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
@@ -1507,6 +1507,21 @@ async function clienteConCafe(page: Page, f: Awaited<ReturnType<typeof fixture>>
   return orderId as string;
 }
 
+test("Nuevo tiquete reutiliza la ficha en blanco incluso al volver desde otra cuenta", async ({ page }) => {
+  const f = await fixture(page);
+  await clienteConCafe(page, f, "Bernardo");
+  await caja(page);
+  const blank = btn(page, /^Tiquete nuevo/);
+  await expect(blank).toHaveAttribute("aria-current", "true");
+  await btn(page, /Nuevo tiquete$/).click();
+  await expect(blank).toHaveCount(1);
+  await btn(page, /^Bernardo/).click();
+  await btn(page, /Nuevo tiquete$/).click();
+  await expect(blank).toHaveCount(1);
+  await expect(blank).toHaveAttribute("aria-current", "true");
+  await expect(btn(page, /^Bernardo/)).toBeVisible();
+});
+
 for (const partial of [false, true]) {
   test(`dos clientes: volver tras ${partial ? "abonar" : "saldar"} a Alicia`, async ({ page }, info) => {
     const mobile = info.project.name === "mobile";
@@ -1518,6 +1533,12 @@ for (const partial of [false, true]) {
     await db.shift.create({ data: { restaurantId: f.restaurant.id, openedById: f.user.id, openingCashCents: 0 } });
     const bernardo = await clienteConCafe(page, f, "Bernardo");
     const alicia = await clienteConCafe(page, f, "Alicia");
+    // Next puede precargar el enlace antes del clic. Observamos también esa petición.
+    const returnRequests: Request[] = [];
+    if (partial) page.on("request", request => {
+      const url = new URL(request.url());
+      if (url.pathname === "/operator/caja" && url.searchParams.get("de") === alicia) returnRequests.push(request);
+    });
     await caja(page);
     await btn(page, /^Alicia/).click();
     await btn(page, /^Cobrar \$/).click();
@@ -1541,6 +1562,10 @@ for (const partial of [false, true]) {
     await expect(active, `vuelta desde ${backHref}`).toContainText(partial ? "Alicia" : "Tiquete nuevo");
     expect(backLabel.toLowerCase()).toContain("volver a la caja");
     expect(backHref).toBe(`/operator/caja?de=${alicia}`);
+    if (partial) {
+      const referers = await Promise.all(returnRequests.map(request => request.headerValue("referer")));
+      expect(referers.map(value => value && new URL(value).pathname)).toContain(`/t/${f.restaurant.slug}/pay/${alicia}`);
+    }
     await expect(btn(page, /^Bernardo/)).toBeVisible();
     await expect(btn(page, /^Cobrar \$/)).toHaveText(partial ? /1,800/ : /\$\s*0/);
     const capture = info.outputPath(`caja-${partial ? "abono" : "saldo"}-${mobile ? "390x844" : "1440x900"}.png`);
@@ -1605,7 +1630,7 @@ test("Retry-After de tres segundos empieza en tres aunque la caja lleve abierta 
   await page.clock.install({ time: new Date("2026-12-01T12:00:00Z") });
   await caja(page);
   await expect(search(page)).toBeVisible();
-  await page.clock.pauseAt(new Date("2026-12-01T12:01:00Z"));
+  await page.clock.runFor(60_000);
   await page.route("**/api/operator/pos/tickets", route => route.fulfill({
     status: 429, contentType: "application/json", headers: { "retry-after": "3" },
     body: JSON.stringify({ error: "rate_limited" }),

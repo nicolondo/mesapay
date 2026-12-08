@@ -30,12 +30,13 @@ import {
   type PosMenuItem,
 } from "./posCart";
 import {
-  mergeServerTickets,
+  patchPosTicket,
+  reconcilePosSelection,
+  selectBlankTicket,
   newRoundToken,
   newTicket,
   canRunStep,
   reduceTicket,
-  initialPosTickets,
   ticketBusy,
   ticketExits,
   ticketFrozen,
@@ -133,17 +134,21 @@ export function PosScreen({
   const router = useRouter();
   const money = (cents: number) => formatMoney(cents, { currency, locale });
 
-  const [tickets, setTickets] = useState(() => initialPosTickets(initialTickets, returnOrderId));
-  const [activeKey, setActiveKey] = useState(tickets[0].key);
+  const [selection, setSelection] = useState(() => reconcilePosSelection(null, initialTickets, returnOrderId));
+  const { tickets, activeKey } = selection;
   const entryOrder = useSyncExternalStore(subscribeToHistory, currentEntryOrder, serverEntry);
   const [entryRead, setEntryRead] = useState(false);
-  if (!entryRead && entryOrder !== undefined) {
-    setEntryRead(true);
-    if (entryOrder !== false && entryOrder !== returnOrderId) {
-      const restored = initialPosTickets(initialTickets, entryOrder);
-      setTickets(restored);
-      setActiveKey(restored[0].key);
-    }
+  const [lastServerTickets, setLastServerTickets] = useState(initialTickets);
+  const readingEntry = !entryRead && entryOrder !== undefined;
+  const restoreOrderId = readingEntry && entryOrder !== false && entryOrder !== returnOrderId
+    ? entryOrder : undefined;
+  if (readingEntry) setEntryRead(true);
+  // Cada refresco manda sobre lo guardado: una ronda ya confirmada no puede
+  // volver al carrito. React rehace el render antes de pintar. Si el historial
+  // llega a la vez, selecciona su cuenta sobre ese mismo paquete del servidor.
+  if (restoreOrderId !== undefined || (entryRead && lastServerTickets !== initialTickets)) {
+    setLastServerTickets(initialTickets);
+    setSelection(reconcilePosSelection(selection, initialTickets, restoreOrderId));
   }
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -248,38 +253,10 @@ export function PosScreen({
   );
 
   function patchTicket(key: string, patch: (t: Ticket) => Ticket) {
-    setTickets((prev) => prev.map((x) => (x.key === key ? patch(x) : x)));
+    setSelection(prev => ({ ...prev, tickets: patchPosTicket(prev.tickets, key, patch) }));
   }
   function patchActive(patch: (t: Ticket) => Ticket) {
     patchTicket(active.key, patch);
-  }
-
-  /**
-   * CADA REFRESCO DEL SERVIDOR MANDA SOBRE LO GUARDADO. Sin esto, los
-   * tiquetes sólo se leían al montar: al retomar uno ya enviado, la
-   * pantalla seguía creyendo que su carrito estaba sin mandar y lo
-   * volvía a mandar al cobrar — el cliente pagaba el plato dos veces.
-   * El carrito sin enviar y el nombre a medio escribir se conservan.
-   *
-   * Se ajusta DURANTE el render, comparando con el último paquete que
-   * llegó, y no en un efecto: React rehace el render enseguida, sin
-   * pintar el estado viejo y sin la cascada de commits que provoca un
-   * `setState` dentro de `useEffect`.
-   */
-  const [lastServerTickets, setLastServerTickets] = useState(initialTickets);
-  if (lastServerTickets !== initialTickets) {
-    setLastServerTickets(initialTickets);
-    const merged = mergeServerTickets(tickets, initialTickets);
-    if (merged.some((ticket) => ticket.key === activeKey)) {
-      setTickets(merged);
-    } else {
-      // Un refresco también puede enterarse del saldo después de mostrar la
-      // ficha anterior. No trasladar la selección a otro cliente de la fila.
-      const empty = merged.find((ticket) => !ticket.orderId && !ticket.cart.length && !ticket.op && !ticket.customerName);
-      const blank = empty ?? newTicket();
-      setTickets(empty ? merged : [blank, ...merged]);
-      setActiveKey(blank.key);
-    }
   }
 
   // ── Catálogo ──────────────────────────────────────────────────────
@@ -575,10 +552,9 @@ export function PosScreen({
    *
    * Mientras espera, la máquina lleva el plazo puesto y la pantalla no
    * ofrece el botón: pulsarlo y que además saltara el automático abrió
-   * dos cuentas y registró el mismo café en las dos. Al despertar se
-   * comprueba contra el dueño VIGENTE —no contra la copia de antes de
-   * dormirse— y, si perdimos la vez, la espera se deja de anunciar para
-   * que el cajero recupere su salida.
+   * dos cuentas y registró el mismo café en las dos. Al despertar, sólo
+   * la generación vigente puede despachar el reintento. El trabajo de
+   * una generación relevada termina sin cambiar la ficha.
    *
    * Vale igual para los cinco pasos, descarte incluido: el DELETE
    * también puede volver con un 429.
@@ -596,8 +572,7 @@ export function PosScreen({
     const espera = live.op.retryAt === null ? 0 : Math.max(0, live.op.retryAt - Date.now());
     if (espera > 0) await waitTurn(espera, gen);
     if (gen !== timerGen.current) return live;
-    // El lote tiene que SEGUIR esperando con este token: mientras el
-    // temporizador dormía, un refresco pudo confirmarlo.
+    // Sólo se reintenta un lote incierto identificado por el mismo token.
     if (!canRunStep(live, token)) return live;
     live = send(key, live, { type: "retry", token });
     return live.op ? run(live, live.op) : live;
@@ -675,9 +650,7 @@ export function PosScreen({
 
   /** Abre un tiquete en blanco; si `remove`, saca el anterior de la tira. */
   function openBlankTicket(remove: boolean, key: string) {
-    const fresh = newTicket();
-    setTickets((prev) => [...(remove ? prev.filter((x) => x.key !== key) : prev), fresh]);
-    setActiveKey(fresh.key);
+    setSelection(({ tickets }) => selectBlankTicket(remove ? tickets.filter(t => t.key !== key) : tickets));
     setSheetOpen(false);
     router.refresh();
   }
@@ -714,8 +687,7 @@ export function PosScreen({
     if (lineas.length === 0) return;
     patchTicket(active.key, (x) => ({ ...x, cart: [], rejected: null, rejectedCode: null }));
     const fresh = { ...newTicket(), cart: lineas };
-    setTickets((prev) => [...prev, fresh]);
-    setActiveKey(fresh.key);
+    setSelection(({ tickets }) => ({ tickets: [...tickets, fresh], activeKey: fresh.key }));
     router.refresh();
   }
 
@@ -799,7 +771,7 @@ export function PosScreen({
               aria-current={x.key === active.key}
               disabled={frozen}
               onClick={() => {
-                setActiveKey(x.key);
+                setSelection(prev => ({ ...prev, activeKey: x.key }));
                 setSheetOpen(false);
               }}
               className={
@@ -823,9 +795,7 @@ export function PosScreen({
           type="button"
           disabled={frozen}
           onClick={() => {
-            const fresh = newTicket();
-            setTickets((prev) => [...prev, fresh]);
-            setActiveKey(fresh.key);
+            setSelection(({ tickets }) => selectBlankTicket(tickets));
             setQuery("");
             setSheetOpen(false);
           }}

@@ -215,11 +215,52 @@ export function ticketFromSaved(t: SavedTicket): Ticket {
   };
 }
 
+type TicketSelection = { tickets: Ticket[]; activeKey: string };
+
+function isBlankDraft(t: Ticket): boolean {
+  return t.orderId === null && !t.customerName.trim() && ticketIsEmpty(t);
+}
+
+/** Abrir, guardar y descartar comparten la misma ficha en blanco. */
+export function selectBlankTicket(tickets: Ticket[], position: "start" | "end" = "end"): TicketSelection {
+  const blank = tickets.find(isBlankDraft);
+  if (blank) return { tickets, activeKey: blank.key };
+  const fresh = newTicket();
+  return { tickets: position === "start" ? [fresh, ...tickets] : [...tickets, fresh], activeKey: fresh.key };
+}
+
+/** Si el cajero borra el último dato de una ficha, conserva esa y retira la vacía aparcada. */
+export function patchPosTicket(tickets: Ticket[], key: string, patch: (t: Ticket) => Ticket): Ticket[] {
+  const current = tickets.find(t => t.key === key);
+  if (!current) return tickets;
+  const updated = patch(current);
+  if (updated === current) return tickets;
+  const next = tickets.map(t => t === current ? updated : t);
+  return isBlankDraft(updated) ? next.filter(t => t === updated || !isBlankDraft(t)) : next;
+}
+
 /** La primera ficha queda activa. Sólo se retoma una cuenta abierta identificada. */
 export function initialPosTickets(saved: readonly SavedTicket[], returnOrderId: string | null): Ticket[] {
   const tickets = saved.map(ticketFromSaved);
   const resumed = tickets.find((ticket) => ticket.orderId === returnOrderId);
   return resumed ? [resumed, ...tickets.filter((t) => t !== resumed)] : [newTicket(), ...tickets];
+}
+
+/** El historial puede resolverse en el mismo render que un refresco del servidor. */
+export function reconcilePosSelection(
+  current: TicketSelection | null,
+  saved: readonly SavedTicket[],
+  historyOrderId?: string | null,
+): TicketSelection {
+  if (current === null || historyOrderId !== undefined) {
+    const tickets = initialPosTickets(saved, historyOrderId ?? null);
+    return { tickets, activeKey: tickets[0].key };
+  }
+  const tickets = mergeServerTickets(current.tickets, saved);
+  // Si el refresco retira la cuenta saldada, el siguiente pedido empieza en blanco.
+  return tickets.some(t => t.key === current.activeKey)
+    ? { tickets, activeKey: current.activeKey }
+    : selectBlankTicket(tickets, "start");
 }
 
 /** Un identificador único para el token de idempotencia del envío. */
@@ -390,12 +431,6 @@ export type TicketEvent =
   | { type: "moveToNewTicket"; token: string }
   /** «Reintentar»: la MISMA copia, el MISMO token, desde `done`. */
   | { type: "retry"; token: string }
-  /**
-   * El dueño del reintento soltó la vez sin ejecutarlo (la caja se
-   * desmontó, o lo relevó otra operación). Sin temporizador vivo la
-   * espera no puede seguir anunciada: el botón vuelve a ofrecerse.
-   */
-  | { type: "retryReleased"; token: string }
   /** Se vuelve a intentar ABRIR el cobro: el aviso de fallo se va. */
   | { type: "retryNavigation"; token: string }
   /** La cuenta ya no está abierta. */
@@ -563,10 +598,6 @@ export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
       // reintento del envío sino otra cosa (cada una tiene su evento).
       if (t.op?.token !== e.token || t.op.state !== "uncertain") return t;
       return { ...t, op: { ...t.op, state: "running", autoRetried: true, retryAt: null } };
-
-    case "retryReleased":
-      if (t.op?.token !== e.token || t.op.state !== "uncertain") return t;
-      return { ...t, op: { ...t.op, retryAt: null } };
 
     case "retryNavigation":
       if (t.op?.token !== e.token || t.op.state !== "navigating") return t;

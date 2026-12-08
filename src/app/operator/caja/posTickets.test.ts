@@ -8,6 +8,9 @@ import {
   canRunStep,
   initialPosTickets,
   mergeServerTickets,
+  patchPosTicket,
+  reconcilePosSelection,
+  selectBlankTicket,
   newRoundToken,
   newTicket,
   reduceTicket,
@@ -662,17 +665,6 @@ describe("ningún estado asentado sin salida", () => {
     expect(ticketExits(segundo)).toEqual(["retry", "reload"]);
   });
 
-  it("si el dueño suelta la vez, la espera deja de anunciarse", () => {
-    const esperando = reduceTicket(enVuelo(), {
-      type: "uncertain", token: "tok", step: "round", reason: "offline", scheduledUntil: PLAZO,
-    });
-    const soltado = reduceTicket(esperando, { type: "retryReleased", token: "tok" });
-    expect(soltado.op).toMatchObject({ state: "uncertain", retryAt: null });
-    expect(ticketExits(soltado)).toEqual(["retry"]);
-    // Y con otro token no toca nada.
-    expect(reduceTicket(esperando, { type: "retryReleased", token: "otro" })).toBe(esperando);
-  });
-
   it("volver a abrir el cobro borra el aviso mientras se intenta", () => {
     const navegando = reduceTicket(conRonda("charge"), {
       type: "stepDone", token: "tok", step: "total", outstandingCents: 280_000,
@@ -734,7 +726,6 @@ describe("ningún estado asentado sin salida", () => {
       { type: "uncertain", token: "tok", step: "open", reason: "unknown", scheduledUntil: PLAZO },
       { type: "moveToNewTicket", token: "tok" },
       { type: "retry", token: "tok" },
-      { type: "retryReleased", token: "tok" },
       { type: "gone", token: "tok", reason: "se fue" },
       { type: "serverConfirmed", tokens: ["tok"] },
     ];
@@ -833,5 +824,37 @@ describe("la ficha activa al volver del cobro", () => {
     expect(active.customerName).toBe("Alicia");
     expect(ticketTotalCents(active)).toBe(180_000);
     expect(other.customerName).toBe("Bernardo");
+  });
+});
+
+describe("selección de fichas", () => {
+  it("Nuevo reutiliza la misma ficha y conserva las que tienen nombre, líneas, cuenta u operación", () => {
+    const others = [
+      { ...newTicket(), customerName: "Alicia" },
+      { ...newTicket(), cart: addToCart([], tinto) },
+      ticketFromSaved(saved({ customerName: null, lines: [] })),
+      enVuelo(),
+    ];
+    const first = selectBlankTicket(others);
+    expect(first.tickets).toHaveLength(others.length + 1);
+    expect(selectBlankTicket(first.tickets)).toEqual(first);
+    expect(first.tickets.slice(0, -1)).toEqual(others);
+  });
+
+  it("al vaciar una ficha conserva su clave y retira la vacía aparcada", () => {
+    const active = { ...newTicket(), cart: addToCart([], tinto) };
+    const named = { ...newTicket(), customerName: "Alicia" };
+    const tickets = patchPosTicket([newTicket(), active, named], active.key, t => ({ ...t, cart: [] }));
+    expect(tickets.map(t => t.key)).toEqual([active.key, named.key]);
+    expect(selectBlankTicket(tickets).activeKey).toBe(active.key);
+  });
+
+  it("restaura la cuenta del historial sobre el refresco que llega a la vez", () => {
+    const bernardo = saved({ id: "b", customerName: "Bernardo" });
+    const alicia = saved({ id: "a", customerName: "Alicia" });
+    const initial = reconcilePosSelection(null, [bernardo], null);
+    const update = reconcilePosSelection(initial, [bernardo, alicia], alicia.id);
+    expect(update.activeKey).toBe(alicia.id);
+    expect(update.tickets.map(t => t.orderId)).toEqual([alicia.id, bernardo.id]);
   });
 });

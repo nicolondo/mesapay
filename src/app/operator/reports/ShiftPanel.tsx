@@ -427,14 +427,14 @@ function OpenPanel({
             {empty.map(o => (
               <li key={o.id} className="py-2 flex items-center justify-between gap-3">
                 <span>{placeLabel(o)} · {displayOrderCode(o.shortCode)}</span>
-                <ReleaseEmptyTable ids={[o.id]} onRefresh={onRefresh} />
+                <ReleaseEmptyTable ids={[o.id]} onRefresh={onRefresh} onError={setReleaseError} />
               </li>
             ))}
           </ul>
           {empty.length > 1 && <ReleaseEmptyTable all ids={empty.map(o => o.id)} onRefresh={onRefresh} onError={setReleaseError} />}
+          {releaseError && <p role="alert" className="mt-2 text-sm text-danger">{releaseError}</p>}
         </section>
       )}
-      {releaseError && <p role="alert" className="mt-2 text-sm text-danger">{releaseError}</p>}
       {blocking.length > 0 && (
         <div className="mt-5 border border-op-border rounded-xl p-4 bg-op-surface">
           <div className="font-display text-base mb-1">

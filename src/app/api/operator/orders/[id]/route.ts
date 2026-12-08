@@ -12,7 +12,9 @@ import { recordAuditEvent } from "@/lib/auditLog";
 import { lockOrder } from "@/lib/orderLock";
 import { POS_ROUND_UNPAID, posOrderUnpaidInTx } from "@/lib/pos/posPrepaid";
 import { requireMutableOrderInTx } from "@/lib/orders";
-import { assertCancellationAllowed, canCancelPreparedItems, hasPreparationStarted } from "@/lib/orders/cancellationPolicy";
+import { assertCancellationAllowed, hasPreparationStarted } from "@/lib/orders/cancellationPolicy";
+
+const ORDER_STATUS_ROLES = new Set(["operator", "platform_admin", "group_admin", "mesero"]);
 
 const schema = z.object({
   status: z.enum(["served", "cancelled", "release_empty"]),
@@ -28,7 +30,7 @@ async function PATCHHandler(
   if (!session?.user) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
-  if (!canCancelPreparedItems(session.user.role) && session.user.role !== "mesero") {
+  if (!ORDER_STATUS_ROLES.has(session.user.role)) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
 

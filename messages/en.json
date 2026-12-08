@@ -2090,7 +2090,7 @@
   },
   "opTables": {
     "releaseToCloseShift": "Release these tables to close the shift.",
-    "releaseAllEmptyError": "{released, plural, one {# table was released} other {# tables were released}}. {failed, plural, one {# table could not be released} other {# tables could not be released}}.",
+    "releaseAllEmptyError": "{released, plural, =0 {} one {# table was released. } other {# tables were released. }}{failed, plural, one {# table could not be released} other {# tables could not be released}}.",
     "releaseRefreshError": "The table list could not be refreshed.",
     "tileStateEmpty": "No items",
     "releaseEmpty": "Release table",

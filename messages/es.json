@@ -2090,7 +2090,7 @@
   },
   "opTables": {
     "releaseToCloseShift": "Libera estas mesas para poder cerrar el turno.",
-    "releaseAllEmptyError": "{released, plural, one {Se liberó # mesa} other {Se liberaron # mesas}}. {failed, plural, one {No se pudo liberar # mesa} other {No se pudieron liberar # mesas}}.",
+    "releaseAllEmptyError": "{released, plural, =0 {} one {Se liberó # mesa. } other {Se liberaron # mesas. }}{failed, plural, one {No se pudo liberar # mesa} other {No se pudieron liberar # mesas}}.",
     "releaseRefreshError": "No se pudo actualizar la lista de mesas.",
     "tileStateEmpty": "Sin platos",
     "releaseEmpty": "Liberar mesa",

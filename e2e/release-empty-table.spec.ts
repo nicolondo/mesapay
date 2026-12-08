@@ -88,9 +88,15 @@ for (const width of [390, 1440]) {
         const single = page.getByRole("button", {name: es.opTables.releaseEmpty, exact:true});
         await expect(page.getByText(es.opTables.releaseToCloseShift, { exact: true }).filter({ visible: true })).toBeVisible();
         await expect(single).toHaveCount(3);
+        const all = page.getByRole("button", {name: es.opTables.releaseAllEmpty});
+        const releaseAlert = page.getByRole("alert").filter({ hasText: /liberar/ });
+        await page.route("**/api/operator/orders/*", route => route.abort(), { times: 3 });
+        await all.click();
+        await expect(releaseAlert).toHaveText("No se pudieron liberar 3 mesas.");
+        await expect(all).toBeEnabled();
         await single.first().click();
         await expect(single).toHaveCount(2);
-        const all = page.getByRole("button", {name: es.opTables.releaseAllEmpty});
+        await expect(releaseAlert).toHaveCount(0);
         // The first PATCH fails in transit. The second still releases its table.
         await page.route("**/api/operator/orders/*", route => route.abort(), { times: 1 });
         let resumeRefresh!: () => void;
@@ -106,9 +112,11 @@ for (const width of [390, 1440]) {
           resumeRefresh();
         }
         await expect(single).toHaveCount(1);
-        await expect(page.getByRole("alert").filter({ hasText: "Se liberó 1 mesa. No se pudo liberar 1 mesa." })).toBeVisible();
+        await expect(releaseAlert).toHaveText("Se liberó 1 mesa. No se pudo liberar 1 mesa.");
         await single.click();
         await expect(single).toHaveCount(0);
+        await expect(releaseAlert).toHaveCount(0);
+        await expect(page.getByRole("button", { name: es.opReports.closeShift, exact: true })).toBeEnabled();
         const closed = await close();
         expect(closed.status()).toBe(200);
         expect((await closed.json()).breakdown.ordersClosed).toBe(0);

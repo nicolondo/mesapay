@@ -2,7 +2,7 @@ import { getTranslations } from "next-intl/server";
 import type { Locale } from "@/i18n/config";
 import { formatMoney, formatNumber, formatPercent } from "@/lib/format";
 import { COMPARATIVA_CONTACT_EMAIL, ESTUDIO, copToCents } from "@/content/competencia";
-import { fecha as fechaLarga } from "./CostoSoftware";
+import { fecha as fechaLarga } from "./fecha";
 import { SECCION } from "./secciones";
 import {
   Evidencia,
@@ -41,7 +41,7 @@ export async function Metodologia({ locale }: { locale: Locale }) {
           <div>
             <h3 className={h3}>{t("method.rules.title")}</h3>
             <ol className="mt-4 space-y-3">
-              {(["one", "two", "three", "four", "five"] as const).map((k, i) => (
+              {(["one", "two", "three", "four", "five", "six"] as const).map((k, i) => (
                 <li key={k} className="flex gap-3 text-[15px] leading-relaxed text-ink-3">
                   <span className={`${code} shrink-0 pt-1 text-muted-2`}>{formatNumber(i + 1, { locale })}</span>
                   <span>{t(`method.rules.${k}`)}</span>
@@ -51,14 +51,17 @@ export async function Metodologia({ locale }: { locale: Locale }) {
           </div>
 
           <div>
-            <h3 className={h3}>{t("method.scope.title")}</h3>
-            <div className="mt-4 space-y-3">
-              {(["included", "excluded", "vat", "payments"] as const).map((k) => (
-                <p key={k} className="text-[15px] leading-relaxed text-ink-3">
-                  {t(`method.scope.${k}`)}
-                </p>
+            <h3 className={h3}>{t("method.limits.title")}</h3>
+            <ul className="mt-4 space-y-2.5">
+              {(["one", "two", "three", "four", "five", "six"] as const).map((k) => (
+                <li key={k} className="flex gap-2.5 text-[15px] leading-relaxed text-ink-3">
+                  <span aria-hidden className="shrink-0 pt-2 text-muted-2">
+                    {"—"}
+                  </span>
+                  <span>{t(`method.limits.${k}`, { fecha: corte })}</span>
+                </li>
               ))}
-            </div>
+            </ul>
           </div>
         </div>
 
@@ -70,7 +73,7 @@ export async function Metodologia({ locale }: { locale: Locale }) {
               <caption className={caption}>{t("method.profiles.caption")}</caption>
               <thead>
                 <tr>
-                  <th scope="col" className={`${th} sticky left-0 z-10 min-w-[9rem] border-r border-hairline-2 text-left`}>
+                  <th scope="col" className={`${th} sticky left-0 z-10 min-w-[9rem] cmp-sticky text-left`}>
                     {t("method.profiles.colProfile")}
                   </th>
                   {(
@@ -94,7 +97,7 @@ export async function Metodologia({ locale }: { locale: Locale }) {
               <tbody>
                 {ESTUDIO.perfiles.map((p) => (
                   <tr key={p.id}>
-                    <th scope="row" className={`${td} sticky left-0 z-10 border-r border-hairline-2 bg-bone font-normal`}>
+                    <th scope="row" className={`${td} sticky left-0 z-10 cmp-sticky bg-bone font-normal`}>
                       <span className={`${code} mr-2 text-muted`}>{p.id}</span>
                       {t(`method.profiles.names.${p.id}`)}
                     </th>
@@ -117,7 +120,12 @@ export async function Metodologia({ locale }: { locale: Locale }) {
               </tbody>
             </table>
           </TableScroll>
+          <p className="mt-3 max-w-[72ch] text-[13.5px] leading-relaxed text-muted">
+            {t("method.profiles.note")}
+          </p>
         </div>
+
+        <Cobertura locale={locale} />
 
         <div className="mt-14 grid gap-x-12 gap-y-12 lg:grid-cols-2">
           <div>
@@ -137,22 +145,6 @@ export async function Metodologia({ locale }: { locale: Locale }) {
             </dl>
           </div>
 
-          <div>
-            <h3 className={h3}>{t("method.limits.title")}</h3>
-            <ul className="mt-4 space-y-2.5">
-              {(["one", "two", "three", "four", "five"] as const).map((k) => (
-                <li key={k} className="flex gap-2.5 text-[15px] leading-relaxed text-ink-3">
-                  <span aria-hidden className="shrink-0 pt-2 text-muted-2">
-                    {"—"}
-                  </span>
-                  <span>{t(`method.limits.${k}`, { fecha: corte })}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-
-        <div className="mt-14 grid gap-x-12 gap-y-12 lg:grid-cols-2">
           <div>
             <h3 className={h3}>{t("method.pending.title")}</h3>
             <p className={`${prose} mt-3`}>{t("method.pending.intro")}</p>
@@ -213,5 +205,77 @@ export async function Metodologia({ locale }: { locale: Locale }) {
         </div>
       </div>
     </section>
+  );
+}
+
+/**
+ * Cuánto de la matriz quedó sostenido por una fuente pública. Describe el
+ * trabajo hecho, no a los proveedores: una celda sin documentación no dice
+ * nada sobre el producto, sólo sobre lo que no encontramos publicado.
+ */
+async function Cobertura({ locale }: { locale: Locale }) {
+  const t = await getTranslations("comparativa.method.coverage");
+  const { celdasWeb, coberturaBloques } = ESTUDIO.resumen;
+  const acreditadas = celdasWeb.total - celdasWeb.no_verificado;
+
+  return (
+    <div className="mt-14">
+      <h3 className={h3}>{t("title")}</h3>
+      <p className={`${prose} mt-3`}>{t("intro")}</p>
+      <p className="mt-2 text-[15px] text-ink-3">
+        {t("total", {
+          acreditadas: formatNumber(acreditadas, { locale }),
+          celdas: formatNumber(celdasWeb.total, { locale }),
+          porcentaje: formatPercent(acreditadas / Math.max(celdasWeb.total, 1), { locale }),
+        })}
+      </p>
+      <div className="mt-4 overflow-x-auto">
+        <table className={table}>
+          <caption className={caption}>{t("caption")}</caption>
+          <thead>
+            <tr>
+              <th scope="col" className={`${th} text-left`}>
+                {t("colBlock")}
+              </th>
+              <th scope="col" className={`${th} text-right`}>
+                {t("colAccredited")}
+              </th>
+              <th scope="col" className={`${th} text-right`}>
+                {t("colUnverified")}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {coberturaBloques.map((b) => (
+              <FilaCobertura key={b.bloque} cobertura={b} locale={locale} />
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+async function FilaCobertura({
+  cobertura,
+  locale,
+}: {
+  cobertura: (typeof ESTUDIO.resumen.coberturaBloques)[number];
+  locale: Locale;
+}) {
+  const tb = await getTranslations("comparativa.bloques");
+  return (
+    <tr>
+      <th scope="row" className={`${td} font-normal`}>
+        <span className={`${code} mr-2 text-muted`}>{cobertura.bloque}</span>
+        {tb(cobertura.bloque)}
+      </th>
+      <td className={`${td} text-right font-mono tabular`}>
+        {formatNumber(cobertura.acreditadas, { locale })}
+      </td>
+      <td className={`${td} text-right font-mono tabular text-muted`}>
+        {formatNumber(cobertura.noVerificadas, { locale })}
+      </td>
+    </tr>
   );
 }

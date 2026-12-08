@@ -1,25 +1,24 @@
 import { getTranslations } from "next-intl/server";
 import type { Locale } from "@/i18n/config";
-import { formatMoney } from "@/lib/format";
 import {
-  type PerfilId,
+  ESTUDIO,
   type ProveedorComision,
-  cifraCosto,
-  comisionesPagos,
-  copToCents,
+  type ReporteComision,
+  competidoresWeb,
+  dominio,
+  reportesComision,
 } from "@/content/competencia";
-import { fecha } from "./CostoSoftware";
+import { fecha as fechaLarga } from "./fecha";
 import { SECCION } from "./secciones";
 import {
   Evidencia,
-  FuenteLink,
+  EvidenciaConEnlace,
   SectionHead,
   TableScroll,
   caption,
   code,
   container,
   h3,
-  money,
   prose,
   section,
   table,
@@ -28,37 +27,44 @@ import {
 } from "./ui";
 
 /**
- * Capa de cobro: lo que cobra quien procesa la tarjeta.
+ * Comisiones de pago.
  *
- * Va aparte a propósito y se dice en el texto: no se suma al costo del
- * software, porque el restaurante contrata un software y un procesador y
- * cualquier combinación es posible.
+ * Se publican TAL COMO las publica cada proveedor: el estudio no les añade
+ * ningún impuesto. Lo que el proveedor declara sobre impuestos va en su
+ * propia columna, con sus palabras.
  *
- * El IVA y el plazo de abono se muestran una sola vez por proveedor cuando
- * todas sus filas coinciden, y como columnas cuando difieren: la tabla no
- * repite el mismo dato quince veces ni lo esconde cuando cambia.
+ * Las observaciones del reporte regulatorio son otra cosa y van aparte: son
+ * la comisión promedio ponderada que una entidad reportó para un trimestre,
+ * una red, un producto y un segmento. No se promedian entre sí, no se
+ * ordenan como ranking y no se comparan con una tarifa comercial.
  */
-export async function Comisiones({ perfil, locale }: { perfil: PerfilId; locale: Locale }) {
-  const t = await getTranslations("comparativa");
-  const proveedores = comisionesPagos();
+export async function Comisiones({ locale }: { locale: Locale }) {
+  const t = await getTranslations("comparativa.payments");
+  const enWeb = new Set(competidoresWeb().map((c) => c.id));
+  const proveedores = ESTUDIO.comisiones.proveedores
+    .filter((p) => enWeb.has(p.competidorId) && p.filas.length > 0)
+    .sort((a, b) => a.proveedor.localeCompare(b.proveedor, "es"));
 
   return (
     <section className={section}>
       <div className={container}>
-        <SectionHead id={SECCION.comisiones} eyebrow={t("payments.eyebrow")} title={t("payments.title")}>
-          <p className={prose}>{t("payments.intro")}</p>
+        <SectionHead id={SECCION.comisiones} eyebrow={t("eyebrow")} title={t("title")}>
+          <p className={prose}>{t("intro")}</p>
         </SectionHead>
 
         <div className="mt-10 space-y-12">
           {proveedores.map((p) => (
-            <Proveedor key={p.competidorId} proveedor={p} perfil={perfil} locale={locale} />
+            <Proveedor key={p.competidorId} proveedor={p} locale={locale} />
           ))}
-
-          <div className="border-t border-hairline pt-5">
-            <h3 className={h3}>{t("payments.mesapayTitle")}</h3>
-            <p className={`${prose} mt-2`}>{t("payments.mesapay")}</p>
-          </div>
         </div>
+
+        <Reportes locale={locale} />
+
+        <div className="mt-12 border-t border-hairline pt-5">
+          <h3 className={h3}>{t("mesapayTitle")}</h3>
+          <p className={`${prose} mt-2`}>{t("mesapay")}</p>
+        </div>
+        <p className="mt-8 max-w-[62ch] text-[14px] leading-relaxed text-muted">{t("taxes")}</p>
       </div>
     </section>
   );
@@ -66,20 +72,15 @@ export async function Comisiones({ perfil, locale }: { perfil: PerfilId; locale:
 
 async function Proveedor({
   proveedor,
-  perfil,
   locale,
 }: {
   proveedor: ProveedorComision;
-  perfil: PerfilId;
   locale: Locale;
 }) {
   const t = await getTranslations("comparativa.payments");
-  const costo = proveedor.costos[perfil];
-  const cifra = cifraCosto(costo);
-  const cerrado = !!costo?.calculable && costo.total !== null;
-
-  const ivas = [...new Set(proveedor.filas.map((f) => f.iva))];
-  const plazos = [...new Set(proveedor.filas.map((f) => f.plazoAbono))];
+  const ivas = [...new Set(proveedor.filas.map((f) => f.iva).filter(Boolean))];
+  const plazos = [...new Set(proveedor.filas.map((f) => f.plazoAbono).filter(Boolean))];
+  const equipos = [...new Set(proveedor.filas.map((f) => f.hardware).filter(Boolean))];
   const ivaUnico = ivas.length === 1 ? ivas[0] : null;
   const plazoUnico = plazos.length === 1 ? plazos[0] : null;
   const columnas = [
@@ -89,55 +90,37 @@ async function Proveedor({
 
   return (
     <article>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
-        <h3 className={h3}>{proveedor.proveedor}</h3>
-        {cifra !== null ? (
-          <p className="text-right">
-            <span className={`${code} block text-muted`}>{t("colCost", { perfil })}</span>
-            <span className={`${money} mt-1 block text-[17px] text-ink`}>
-              {cerrado
-                ? formatMoney(copToCents(cifra), { currency: "COP", locale })
-                : `≈ ${formatMoney(copToCents(cifra), { currency: "COP", locale })}`}
-            </span>
-          </p>
+      <h3 className={h3}>{proveedor.proveedor}</h3>
+
+      <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-1 text-[13.5px]">
+        {ivaUnico ? (
+          <div className="max-w-[62ch]">
+            <dt className="inline text-muted">{t("colVat")}: </dt>
+            <dd className="inline text-ink-3">
+              <EvidenciaConEnlace texto={ivaUnico} />
+            </dd>
+          </div>
         ) : null}
-      </div>
-
-      {(ivaUnico || plazoUnico) ? (
-        <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-1 text-[13.5px]">
-          {ivaUnico ? (
-            <div>
-              <dt className="inline text-muted">{t("colVat")}: </dt>
-              <dd className="inline text-ink-3">
-                <Evidencia>{ivaUnico}</Evidencia>
-              </dd>
-            </div>
-          ) : null}
-          {plazoUnico ? (
-            <div>
-              <dt className="inline text-muted">{t("colSettlement")}: </dt>
-              <dd className="inline text-ink-3">
-                <Evidencia>{plazoUnico}</Evidencia>
-              </dd>
-            </div>
-          ) : null}
-        </dl>
-      ) : null}
-
-      {costo?.desglose ? (
-        <p className="mt-3 max-w-[70ch] text-[13.5px] leading-relaxed text-muted">
-          <Evidencia>{costo.desglose}</Evidencia>
+        {plazoUnico ? (
+          <div>
+            <dt className="inline text-muted">{t("colSettlement")}: </dt>
+            <dd className="inline text-ink-3">
+              <Evidencia>{plazoUnico}</Evidencia>
+            </dd>
+          </div>
+        ) : null}
+      </dl>
+      {equipos.map((e) => (
+        <p key={e} className="mt-1.5 max-w-[80ch] text-[13px] leading-relaxed text-muted">
+          <Evidencia>{e}</Evidencia>
         </p>
-      ) : null}
-      {!cerrado && costo?.motivoNoCalculable ? (
-        <p className="mt-1.5 max-w-[70ch] text-[13.5px] leading-relaxed text-ink-3">
-          <Evidencia>{costo.motivoNoCalculable}</Evidencia>
-        </p>
-      ) : null}
+      ))}
 
-      <TableScroll label={t("caption", { perfil })}>
+      <TableScroll label={t("caption", { proveedor: proveedor.proveedor })}>
         <table className={table}>
-          <caption className={caption}>{t("caption", { perfil })}</caption>
+          <caption className={caption}>
+            {t("caption", { proveedor: proveedor.proveedor })}
+          </caption>
           <thead>
             <tr>
               <th scope="col" className={`${th} min-w-[13rem] text-left`}>
@@ -165,37 +148,38 @@ async function Proveedor({
             {proveedor.filas.map((f, i) => (
               <tr key={i}>
                 <th scope="row" className={`${td} font-normal`}>
-                  <FuenteLink
-                    url={f.url}
-                    label={`${proveedor.proveedor} — ${f.medio}`}
-                    title={f.citaTextual || undefined}
-                  >
+                  {f.url ? (
+                    <a
+                      href={f.url}
+                      target="_blank"
+                      rel="noopener noreferrer nofollow"
+                      className="cmp-src"
+                      title={f.citaTextual || undefined}
+                    >
+                      <Evidencia>{f.medio}</Evidencia>
+                    </a>
+                  ) : (
                     <Evidencia>{f.medio}</Evidencia>
-                  </FuenteLink>
+                  )}
                   <span className="mt-0.5 block text-[12.5px] leading-snug text-muted">
                     <Evidencia>{f.canal}</Evidencia>
                   </span>
-                  {f.fecha ? (
-                    <span className="mt-0.5 block text-[12px] text-muted-2">
-                      {fecha(f.fecha, locale)}
-                    </span>
-                  ) : null}
                 </th>
                 <td className={`${td} text-right font-mono tabular text-[13.5px]`}>
                   <Evidencia>{f.tasa}</Evidencia>
                 </td>
                 <td className={`${td} text-right font-mono tabular text-[13.5px]`}>
-                  {f.fijo === "0" || f.fijo === "" ? (
-                    <span className="text-muted">{t("none")}</span>
-                  ) : (
+                  {f.fijo ? (
                     <Evidencia>
                       {f.fijo} {f.monedaFija}
                     </Evidencia>
+                  ) : (
+                    <span className="text-muted">{t("none")}</span>
                   )}
                 </td>
                 {columnas.includes("vat") ? (
                   <td className={`${td} text-[13px] text-ink-3`}>
-                    <Evidencia>{f.iva}</Evidencia>
+                    <EvidenciaConEnlace texto={f.iva} />
                   </td>
                 ) : null}
                 {columnas.includes("settlement") ? (
@@ -208,6 +192,125 @@ async function Proveedor({
           </tbody>
         </table>
       </TableScroll>
+
+      <p className="mt-2 text-[12.5px] text-muted">
+        {proveedor.filas[0]?.url && proveedor.filas[0]?.fecha ? (
+          <a
+            href={proveedor.filas[0].url}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            className="cmp-src underline"
+          >
+            {`${dominio(proveedor.filas[0].url)} · ${fechaLarga(proveedor.filas[0].fecha, locale)}`}
+          </a>
+        ) : null}
+      </p>
     </article>
+  );
+}
+
+/** Las observaciones del Excel de Credibanco, una por entidad. */
+async function Reportes({ locale }: { locale: Locale }) {
+  const t = await getTranslations("comparativa.payments.reports");
+  const grupos = [
+    ["bank", reportesComision("reporte de banco")] as const,
+    ["aggregator", reportesComision("reporte de agregador")] as const,
+  ].filter(([, filas]) => filas.length > 0);
+  if (!grupos.length) return null;
+  const primero = grupos[0][1][0];
+
+  return (
+    <div className="mt-14 border-t border-hairline pt-8">
+      <h3 className={h3}>{t("title")}</h3>
+      <p className={`${prose} mt-3`}>{t("intro")}</p>
+      <p className="mt-2 max-w-[62ch] text-[13.5px] leading-relaxed text-muted">
+        <Evidencia>
+          {[primero.red, primero.producto, primero.segmento, primero.periodo, primero.metrica]
+            .filter(Boolean)
+            .join(" · ")}
+        </Evidencia>
+      </p>
+
+      <div className="mt-6 space-y-10">
+        {grupos.map(([clave, filas]) => (
+          <div key={clave}>
+            <p className={`${code} text-muted`}>{t(clave)}</p>
+            <TableScroll label={t("caption", { segmento: primero.segmento, periodo: primero.periodo })}>
+              <table className={table}>
+                <caption className={caption}>
+                  {t("caption", { segmento: primero.segmento, periodo: primero.periodo })}
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col" className={`${th} min-w-[12rem] text-left`}>
+                      {t("colEntity")}
+                    </th>
+                    <th scope="col" className={`${th} text-right`}>
+                      {t("colCredit")}
+                    </th>
+                    <th scope="col" className={`${th} text-right`}>
+                      {t("colDebit")}
+                    </th>
+                    <th scope="col" className={`${th} hidden text-left lg:table-cell`}>
+                      {t("colContext")}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filas.map((r) => (
+                    <FilaReporte key={`${r.entidad}-${r.hoja}-${r.celdasCredito}`} reporte={r} />
+                  ))}
+                </tbody>
+              </table>
+            </TableScroll>
+          </div>
+        ))}
+      </div>
+      <p className="mt-3 text-[12.5px] text-muted">
+        {primero.url && primero.fecha ? (
+          <a
+            href={primero.url}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            className="cmp-src underline"
+          >
+            {`${dominio(primero.url)} · ${fechaLarga(primero.fecha, locale)}`}
+          </a>
+        ) : null}
+      </p>
+    </div>
+  );
+}
+
+async function FilaReporte({ reporte }: { reporte: ReporteComision }) {
+  const t = await getTranslations("comparativa.payments.reports");
+  const trio = (x: { min: string; max: string; promedio: string }) =>
+    [x.min, x.max, x.promedio].filter(Boolean).join(" / ") || t("noData");
+  return (
+    <tr>
+      <th scope="row" className={`${td} font-normal`}>
+        <Evidencia>{reporte.entidad}</Evidencia>
+        {reporte.bancoReportante && reporte.bancoReportante !== reporte.entidad ? (
+          <span className="mt-0.5 block text-[12.5px] leading-snug text-muted">
+            <Evidencia>{reporte.bancoReportante}</Evidencia>
+          </span>
+        ) : null}
+      </th>
+      <td className={`${td} text-right font-mono tabular text-[13px]`}>
+        <Evidencia>{trio(reporte.credito)}</Evidencia>
+      </td>
+      <td className={`${td} text-right font-mono tabular text-[13px]`}>
+        <Evidencia>{trio(reporte.debito)}</Evidencia>
+      </td>
+      <td className={`${td} hidden text-[12.5px] leading-snug text-muted lg:table-cell`}>
+        <Evidencia>
+          {t("sheet", {
+            hoja: reporte.hoja,
+            credito: reporte.celdasCredito,
+            debito: reporte.celdasDebito,
+          })}
+        </Evidencia>
+      </td>
+    </tr>
   );
 }

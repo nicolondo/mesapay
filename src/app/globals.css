@@ -158,6 +158,10 @@ body {
 }
 .cmp-src:hover { text-decoration-line: underline; }
 .cmp-src:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+/* Columna fija de las tablas anchas. El borde derecho va acá porque
+   `border-r` de Tailwind sólo fija ancho y color: sin `border-style` el
+   navegador no pinta nada y el contenido parece colarse por debajo. */
+.cmp-sticky { border-right: 1px solid var(--hairline-2); }
 .cmp-g { font-size: 15px; line-height: 1; }
 .cmp-g-si { color: var(--terracotta-2); }
 .cmp-g-parcial { color: var(--gold); }

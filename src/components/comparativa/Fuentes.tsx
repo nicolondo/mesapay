@@ -2,7 +2,7 @@ import { getTranslations } from "next-intl/server";
 import type { Locale } from "@/i18n/config";
 import { formatNumber } from "@/lib/format";
 import { ESTUDIO } from "@/content/competencia";
-import { fecha as fechaLarga } from "./CostoSoftware";
+import { fecha as fechaLarga } from "./fecha";
 import { SECCION } from "./secciones";
 import {
   SectionHead,

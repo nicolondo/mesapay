@@ -48,6 +48,8 @@ export type Funcionalidad = {
   nombre: string;
   /** `texto` = celda descriptiva (G10..G13), no un sí/no. */
   tipo: FuncionalidadTipo;
+  /** Entra en la matriz destacada. La lista vive en `taxonomia.csv`. */
+  prioritaria: boolean;
 };
 
 export type Bloque = {
@@ -59,7 +61,11 @@ export type Bloque = {
 export type Celda = {
   /** En celdas `texto` trae la descripción publicada por la fuente. */
   valor: string;
+  /** Matiz de un «parcial»: «vía tercero», «solo para llevar», «módulo de pago». */
+  alcance: string;
   evidencia: string;
+  /** Literal de la fuente. Sólo esto se publica entrecomillado. */
+  citaTextual: string;
   url: string | null;
   fecha: string | null;
 };
@@ -69,6 +75,8 @@ export type Plan = {
   pais: string;
   /** Pesos. `null` cuando el proveedor no publica la tarifa. */
   precio: number | null;
+  /** Lo que decía la celda cuando no hay cifra («no verificado»). */
+  precioTexto: string;
   moneda: string;
   precioCopEquiv: number | null;
   tasaUsada: string;
@@ -82,17 +90,38 @@ export type Plan = {
   ivaIncluido: string;
   citaTextual: string;
   url: string | null;
+  urlAdicional: string | null;
   fecha: string | null;
   nivelFuente: "primaria" | "secundaria";
   notas: string;
+  /** `confirmado`, `corregido` o `no_verificable` tras la revisión. */
+  verificacion: string;
+  /** Condiciones que acompañan al importe. */
+  notaVerificacion: string;
+  /** `lista`, `desde`, `fuentes en conflicto`, `componente Wompi`… */
+  tipoPrecio: string;
 };
 
+/**
+ * Estado publicable de una fila de costo tras la verificación independiente.
+ * El estudio ya no publica un «costo total mensual» por competidor: publica
+ * ejemplos bajo supuestos declarados, o nada.
+ */
+export type EstadoCosto = "ejemplo_confirmado" | "ejemplo_condicional" | "no_calculable";
+
+/** Capa de servicio del ejemplo. Nunca se suman entre sí. */
+export type Capa = "software" | "pagos";
+
 export type Costo = {
-  calculable: boolean;
-  /** Pesos/mes. `null` cuando falta un componente obligatorio del perfil. */
-  total: number | null;
-  /** Piso verificable cuando el total no se puede cerrar («desde $X»). */
-  cota: number | null;
+  estado: EstadoCosto;
+  esEjemplo: boolean;
+  capa: Capa;
+  /** Pesos/mes del ejemplo. `null` en las filas que no son ejemplo. */
+  monto: number | null;
+  /** Aritmética que reproduce el ejemplo. */
+  formula: string;
+  /** Segunda hipótesis del mismo ejemplo, con sus propias condiciones. */
+  alternativa: { monto: number | null; condiciones: string; formula: string } | null;
   software: number | null;
   documentos: number | null;
   /** Cobro variable: % sobre ventas del software, o comisión del procesador. */
@@ -100,10 +129,12 @@ export type Costo = {
   hardware: number | null;
   ivaEstado: string;
   plan: string;
-  desglose: string;
-  supuestos: string;
-  motivoNoCalculable: string;
+  /** Supuestos del ejemplo. Van SIEMPRE a la vista junto al monto. */
+  condiciones: string;
+  /** Por qué no se puede calcular con información pública. */
+  motivo: string;
   url: string | null;
+  urlAdicional: string | null;
   fecha: string | null;
 };
 
@@ -113,6 +144,8 @@ export type Competidor = {
   razonSocial: string;
   grupo: Grupo;
   clasificacion: Clasificacion;
+  /** Si la ficha va en la comparación colombiana de la página. */
+  enWeb: boolean;
   operaColombia: Disponibilidad;
   operaMexico: Disponibilidad;
   paisOrigen: string;
@@ -129,12 +162,18 @@ export type Competidor = {
 };
 
 export type FilaComision = {
+  /** `tarifa comercial`, `cargo de software sobre venta neta`… */
+  tipo: string;
+  pais: string;
   canal: string;
   medio: string;
   /** Texto, no número: varias filas traen rango o promedio ponderado. */
   tasa: string;
   fijo: string;
   monedaFija: string;
+  /** Equipos que publica el proveedor, textual. */
+  hardware: string;
+  /** Lo que el proveedor declara sobre impuestos. El estudio no añade ninguno. */
   iva: string;
   plazoAbono: string;
   retenciones: string;
@@ -143,6 +182,31 @@ export type FilaComision = {
   fecha: string | null;
   nivelFuente: "primaria" | "secundaria";
   notas: string;
+  verificacion: string;
+};
+
+/**
+ * Observación del reporte regulatorio de Credibanco: lo que una entidad
+ * reportó para un trimestre, una red, un producto y un segmento. No es una
+ * tarifa ofrecida a un restaurante y no se promedia con las demás.
+ */
+export type ReporteComision = {
+  tipo: string;
+  entidad: string;
+  bancoReportante: string;
+  red: string;
+  producto: string;
+  segmento: string;
+  periodo: string;
+  metrica: string;
+  hoja: string;
+  celdasCredito: string;
+  celdasDebito: string;
+  credito: { min: string; max: string; promedio: string };
+  debito: { min: string; max: string; promedio: string };
+  notas: string;
+  url: string | null;
+  fecha: string | null;
 };
 
 export type ProveedorComision = {
@@ -154,12 +218,21 @@ export type ProveedorComision = {
 };
 
 export type RangoCosto = {
-  calculables: number;
+  ejemplos: number;
   noCalculables: number;
-  min: number | null;
-  max: number | null;
-  /** Mínimo contando también las cotas «desde $X». */
-  minConCotas: number | null;
+};
+
+/** Hallazgo publicable: texto ya redactado y aprobado, con su fuente. */
+export type Afirmacion = {
+  id: string;
+  texto: string;
+  /** Alcance bajo el que la afirmación es cierta. Va pegada al texto. */
+  condicion: string;
+  fuente: string;
+  url: string | null;
+  urlAdicional: string | null;
+  fecha: string | null;
+  orden: number;
 };
 
 export type ConteoCeldas = {
@@ -173,23 +246,12 @@ export type ConteoCeldas = {
 export type CoberturaBloque = {
   bloque: string;
   funcionalidades: number;
-  porGrupo: Record<Grupo, { competidores: number; celdas: number; si: number }>;
-  mesapaySi: number;
-};
-
-export type BrechaPortada = {
-  competidorId: string;
-  nombre: string;
-  perfil: PerfilId;
-  /** Plan publicado más barato, en pesos. */
-  portada: number;
-  /** Costo o piso verificable del mismo proveedor en ese perfil. */
-  piso: number;
-  veces: number;
-  calculable: boolean;
-  plan: string;
-  motivo: string;
-  url: string | null;
+  competidores: number;
+  celdas: number;
+  /** Celdas con un sí, un parcial o un no sostenido por una fuente. */
+  acreditadas: number;
+  /** Celdas sin documentación pública que lo confirme o lo descarte. */
+  noVerificadas: number;
 };
 
 export type Resumen = {
@@ -201,8 +263,19 @@ export type Resumen = {
   celdasTodas: ConteoCeldas;
   mesapay: { si: number; parcial: number; no: number; total: number };
   coberturaBloques: CoberturaBloque[];
-  costosPorPerfil: Record<PerfilId, { software: RangoCosto; pagos: RangoCosto }>;
-  brechaPortada: BrechaPortada | null;
+  costosPorPerfil: Record<PerfilId, RangoCosto>;
+  /**
+   * Matriz destacada: las funcionalidades marcadas como prioritarias y los
+   * competidores que llegan al umbral de celdas documentadas. Sale de los
+   * datos (`taxonomia.csv` y `meta.csv`), no de una lista de nombres.
+   */
+  destacada: {
+    umbral: number;
+    funcionalidades: string[];
+    competidores: string[];
+    celdas: number;
+    acreditadas: number;
+  };
 };
 
 export type Tasa = {
@@ -225,6 +298,12 @@ export type Estudio = {
    * con `noindex` y su aviso, y el PDF con la marca de BORRADOR.
    */
   verificado: boolean;
+  /**
+   * `true` mientras los CSV sean los de la investigación y no el conjunto
+   * publicable verificado. La página lo dice en lugar de presentar como
+   * verificado algo que nadie verificó.
+   */
+  provisional: boolean;
   fechaCorte: string;
   tasas: Tasa[];
   perfiles: Perfil[];
@@ -239,7 +318,10 @@ export type Estudio = {
   comisiones: {
     proveedores: ProveedorComision[];
     excluidas: { proveedor: string; motivo: string }[];
+    reportes: ReporteComision[];
   };
+  /** Hallazgos publicables; vacío mientras no haya texto aprobado. */
+  afirmaciones: Afirmacion[];
   /** Ids de los temas abiertos; el texto vive en `comparativa.pendientes.<id>`. */
   pendientes: string[];
   descartados: { nombre: string; motivo: string }[];

@@ -21,13 +21,12 @@ import {
   ESTUDIO,
   VALORES,
   celdasEnum,
-  cifraCosto,
-  competidoresPagos,
   competidoresReferencia,
-  competidoresSoftware,
   competidoresWeb,
+  ejemplosDeCosto,
   perfilIds,
   resolvePerfil,
+  sinCifra,
 } from "./index";
 
 const ROOT = join(import.meta.dirname ?? __dirname, "../../..");
@@ -59,47 +58,95 @@ describe("estudio de competencia: forma del JSON", () => {
   it("cada competidor trae las 51 celdas y un costo por perfil", () => {
     for (const c of ESTUDIO.competidores) {
       expect(Object.keys(c.funcionalidades).sort(), c.nombre).toEqual([...ids].sort());
-      for (const p of perfilIds()) expect(c.costos[p], `${c.nombre}/${p}`).toBeDefined();
-      expect(c.planes.length, c.nombre).toBeGreaterThan(0);
+      // Los escenarios de costo son opcionales (puede no haberse publicado
+      // ninguno), pero o están los tres perfiles o no está ninguno.
+      const conCosto = perfilIds().filter((p) => c.costos[p]);
+      expect([0, perfilIds().length], `${c.nombre}: ${conCosto.join(", ")}`).toContain(
+        conCosto.length,
+      );
     }
   });
 
-  it("toda celda de sí/parcial/no/no verificado trae fuente con fecha", () => {
+  it("toda celda acreditada trae fuente con fecha; una sin dato no la finge", () => {
     const problems: string[] = [];
     for (const c of ESTUDIO.competidores) {
       for (const b of ESTUDIO.bloques) {
         for (const f of celdasEnum(b)) {
           const cell = c.funcionalidades[f.id];
+          const donde = `${c.nombre}/${f.id}`;
           if (!VALORES.includes(cell.valor as (typeof VALORES)[number])) {
-            problems.push(`${c.nombre}/${f.id}: valor "${cell.valor}"`);
+            problems.push(`${donde}: valor "${cell.valor}"`);
           }
-          if (!cell.url || !cell.fecha) problems.push(`${c.nombre}/${f.id}: sin fuente`);
+          if (cell.valor === "no_verificado") continue;
+          if (!cell.url || !cell.fecha) problems.push(`${donde}: celda acreditada sin fuente`);
+          // Un «no» sólo existe con exclusión expresa de la fuente.
+          if (cell.valor === "no" && !cell.citaTextual && !cell.evidencia) {
+            problems.push(`${donde}: «no» sin exclusión expresa`);
+          }
         }
       }
     }
     expect(problems).toEqual([]);
   });
 
-  it("todo costo cerrado cuadra con su desglose y todo abierto explica el motivo", () => {
+  it("los ejemplos de costo llevan sus condiciones y no mezclan capas", () => {
     const problems: string[] = [];
     for (const c of ESTUDIO.competidores) {
       for (const p of perfilIds()) {
         const x = c.costos[p];
-        const where = `${c.nombre}/${p}`;
-        if (x.calculable) {
-          const suma =
-            (x.software ?? 0) + (x.documentos ?? 0) + (x.variable ?? 0) + (x.hardware ?? 0);
-          if (x.total !== suma) problems.push(`${where}: ${x.total} ≠ desglose ${suma}`);
+        if (!x) continue;
+        const donde = `${c.nombre}/${p}`;
+        if (x.esEjemplo) {
+          if (x.monto === null) problems.push(`${donde}: ejemplo sin monto`);
+          if (!x.condiciones) problems.push(`${donde}: ejemplo sin condiciones`);
+          if (!["software", "pagos"].includes(x.capa)) problems.push(`${donde}: capa "${x.capa}"`);
+          if (!x.url || !x.fecha) problems.push(`${donde}: ejemplo sin fuente`);
+          if (x.alternativa && !x.alternativa.condiciones) {
+            problems.push(`${donde}: variante sin condiciones propias`);
+          }
         } else {
-          if (x.total !== null) problems.push(`${where}: «no calculable» con total`);
-          if (!x.motivoNoCalculable) problems.push(`${where}: sin motivo`);
-        }
-        if (cifraCosto(x) !== null && (!x.url || !x.fecha)) {
-          problems.push(`${where}: cifra sin fuente`);
+          // Una fila sin ejemplo NO publica cifras: ni total ni componentes.
+          for (const [campo, v] of Object.entries({
+            monto: x.monto,
+            software: x.software,
+            documentos: x.documentos,
+            variable: x.variable,
+            hardware: x.hardware,
+          })) {
+            if (v !== null) problems.push(`${donde}: «no calculable» con ${campo}`);
+          }
+          if (!x.motivo) problems.push(`${donde}: «no calculable» sin motivo`);
         }
       }
     }
     expect(problems).toEqual([]);
+  });
+
+  it("los ejemplos se listan por nombre, nunca por monto: no hay ranking", () => {
+    for (const p of perfilIds()) {
+      for (const capa of ["software", "pagos"] as const) {
+        const nombres = ejemplosDeCosto(p, capa).map((x) => x.competidor.nombre);
+        expect(nombres, `${p}/${capa}`).toEqual([...nombres].sort((a, b) => a.localeCompare(b, "es")));
+        for (const { costo } of ejemplosDeCosto(p, capa)) expect(costo.capa).toBe(capa);
+      }
+      // Ningún competidor de la página aparece en dos listas a la vez, y el
+      // total nunca supera a los publicados.
+      const total =
+        ejemplosDeCosto(p, "software").length +
+        ejemplosDeCosto(p, "pagos").length +
+        sinCifra(p).length;
+      expect(total, p).toBeLessThanOrEqual(competidoresWeb().length);
+      const conEscenario = competidoresWeb().filter((c) => c.costos[p]).length;
+      expect(total, p).toBe(conEscenario);
+    }
+  });
+
+  it("las afirmaciones publicables llevan texto, condición y fuente", () => {
+    for (const a of ESTUDIO.afirmaciones) {
+      expect(a.texto.trim().length, a.id).toBeGreaterThan(0);
+      expect(a.url, a.id).toMatch(/^https?:\/\//);
+      expect(a.fecha, a.id).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    }
   });
 
   it("MESAPAY tiene las 51 celdas con nota pública y sin rutas de código", () => {
@@ -127,22 +174,60 @@ describe("estudio de competencia: forma del JSON", () => {
     expect(ESTUDIO.mesapay.comisionPagos).toBeNull();
   });
 
-  it("la página publica sólo lo que opera en Colombia", () => {
-    for (const c of competidoresWeb()) expect(c.clasificacion).not.toBe("referencia");
-    for (const c of competidoresReferencia()) expect(c.clasificacion).toBe("referencia");
+  it("la página publica sólo las fichas marcadas para la web", () => {
+    for (const c of competidoresWeb()) expect(c.enWeb, c.nombre).toBe(true);
+    for (const c of competidoresReferencia()) expect(c.enWeb, c.nombre).toBe(false);
     expect(competidoresWeb().length + competidoresReferencia().length).toBe(
       ESTUDIO.competidores.length,
     );
-    expect(competidoresSoftware().length + competidoresPagos().length).toBe(
-      competidoresWeb().length,
-    );
   });
 
-  it("la comisión del procesador de MESAPAY no se publica, y queda dicho por qué", () => {
-    const nombres = ESTUDIO.comisiones.proveedores.map((p) => p.proveedor.toLowerCase());
-    expect(nombres.some((n) => n.includes("kushki"))).toBe(false);
-    expect(ESTUDIO.comisiones.excluidas.length).toBeGreaterThan(0);
-    for (const e of ESTUDIO.comisiones.excluidas) expect(e.motivo.length).toBeGreaterThan(20);
+  it("a las comisiones no se les añade ningún impuesto por nuestra cuenta", () => {
+    // La tasa se publica tal como la publica el proveedor; lo que él declara
+    // sobre impuestos va en su propia columna, con sus palabras.
+    for (const p of ESTUDIO.comisiones.proveedores) {
+      for (const f of p.filas) {
+        expect(f.tasa, `${p.proveedor}: la tasa no puede venir calculada`).not.toMatch(/×\s*1[.,]19/);
+      }
+    }
+  });
+
+  it("cada observación del reporte regulatorio dice de quién, de qué y de cuándo", () => {
+    for (const r of ESTUDIO.comisiones.reportes) {
+      const donde = `${r.entidad}/${r.hoja}`;
+      for (const campo of ["bancoReportante", "red", "producto", "segmento", "periodo", "metrica"] as const) {
+        expect(r[campo].trim().length, `${donde}: ${campo}`).toBeGreaterThan(0);
+      }
+      expect(r.url, donde).toMatch(/^https?:\/\//);
+    }
+  });
+
+  it("la matriz destacada sale de los datos, no de una lista de nombres", () => {
+    const { destacada } = ESTUDIO.resumen;
+    const prioritarias = ESTUDIO.bloques
+      .flatMap((b) => b.funcionalidades)
+      .filter((f) => f.prioritaria)
+      .map((f) => f.id);
+    expect(destacada.funcionalidades.sort()).toEqual([...prioritarias].sort());
+    expect(destacada.funcionalidades.length).toBeGreaterThan(0);
+    const web = new Set(competidoresWeb().map((c) => c.id));
+    for (const id of destacada.competidores) {
+      expect(web, `${id} no está en la página`).toContain(id);
+      const c = competidoresWeb().find((x) => x.id === id)!;
+      const acreditadas = destacada.funcionalidades.filter((f) => {
+        const v = c.funcionalidades[f]?.valor;
+        return v && v !== "no_verificado";
+      }).length;
+      expect(acreditadas, `${id}: ${acreditadas} celdas`).toBeGreaterThanOrEqual(destacada.umbral);
+    }
+    // Y nadie que no llegue al umbral se cuela.
+    for (const c of competidoresWeb()) {
+      const acreditadas = destacada.funcionalidades.filter((f) => {
+        const v = c.funcionalidades[f]?.valor;
+        return v && v !== "no_verificado";
+      }).length;
+      if (acreditadas >= destacada.umbral) expect(destacada.competidores).toContain(c.id);
+    }
   });
 
   it("el selector de perfil sólo acepta perfiles del estudio", () => {

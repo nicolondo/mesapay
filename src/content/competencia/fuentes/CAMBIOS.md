@@ -1,0 +1,19 @@
+# Cambios frente a la v2
+
+## Fase 1 · 8 de diciembre de 2026
+
+- Precios. Se conservan importes y condiciones con evidencia por campo. Se retiraron el supuesto plan gratuito de OlaClick y el alquiler indicativo sin tarifa bancaria. Se muestran las dos fuentes incompatibles de Waro. Restaurant.pe usa su tabla visible con región Colombia e IVA incluido.
+- Comisiones. Se transcriben las tarifas comerciales por canal, condiciones y plazo. El Excel de Credibanco se presenta por entidad, producto y reportante en bares y restaurantes, con hoja y celdas. Las entidades sin dato permanecen en el archivo. Se retiraron el ranking y las extrapolaciones a la tarifa de un comercio.
+- Ejemplos mensuales. De 90 escenarios quedan cinco ejemplos confirmados y once condicionales, uno con dos hipótesis fiscales de emisor. Los 74 restantes carecen de importe publicable. Las condiciones son obligatorias y se mantiene separada cada capa de servicio.
+- Funcionalidades. De 1.530 celdas, 95 quedan acreditadas: 72 sí, 20 parciales y tres negativas expresas. Las otras 1.435 se muestran como no verificadas. Se retiraron los negativos por silencio y las afirmaciones de exclusividad.
+- Fichas y redacción. Las cifras de clientela, avales y reseñas quedan vacías. El texto de la v2 se sustituye por una nota metodológica y un catálogo de afirmaciones respaldadas. Se retiró el bloque tributario.
+
+
+## Fase 2 · 8 de diciembre de 2026
+
+- Se añadieron Kreski y Nauta Colombia. La matriz pasó de 30 a 32 competidores incluidos, con 51 celdas por competidor. Los dos proveedores publican tarifas. Nauta distingue el montaje del primer mes de la mensualidad posterior. Hay siete filas nuevas entre planes con tarifa y ofertas sujetas a cotización. [Kreski](https://www.kreski.co/precios) · [Nauta](https://nautacolombia.co/productos)
+- Se revisaron las 21 funcionalidades prioritarias en los 18 productos solicitados. En la primera entrega, 69 de las 336 celdas de los 16 productos ya presentes tenían evidencia. Las dos nuevas fichas añadieron 42 celdas prioritarias. Ahora 245 de 378 están acreditadas (159 sí, 83 parciales y 3 negativas expresas); 133 quedan sin verificar. En la matriz completa se pasó de 95/1.530 a 271/1.632.
+- Loggro documenta el envío del importe a una terminal Credibanco y un flujo con Bold. Kreski especifica el envío del importe y el retorno del resultado con Bold Smart y Smart Pro. [Loggro + Credibanco](https://universidad.loggro.com/loggro-restobar/como-realizar-la-instalaci%C3%B3n-de-loggro-restobar-en-dat%C3%A1fonos-de-credibanco-cco) · [Loggro + Bold](https://universidad.loggro.com/loggro-restobar/c%C3%B3mo-realizar-integraci%C3%B3n-entre-loggro-restobar-y-bold) · [Kreski](https://www.kreski.co/industrias/restaurantes)
+- Gestro documenta el pedido del comensal desde el celular en la mesa. Menüpp anuncia traducción automática de la carta y Nauta especifica hasta siete idiomas desde Profesional. [Gestro](https://somosgestro.com/preguntas-frecuentes/) · [Menüpp](https://home.menupp.co/menu-digital-para-restaurantes/) · [Nauta](https://nautacolombia.co/productos)
+- Los alcances sin conexión varían. Loggro describe la operación local, OlaClick las comandas del mesero y Restaurant.pe su tomador de pedidos. La matriz conserva esa precisión. [Loggro](https://universidad.loggro.com/loggro-restobar/restobar-funciona-sin-internet) · [OlaClick](https://olaclick.com/es/app-para-pedidos-de-restaurante/) · [Restaurant.pe](https://restaurant.pe/tomador-pedidos)
+- En facturación colombiana, Poster ofrece sHUB. Para Loyverse, AlphaPOS clasifica Colombia «En desarrollo». E1 de Loyverse queda sin verificar y H07 remite a las dos fuentes. [Poster](https://joinposter.com/applications/facturacion-electronica-colombia) · [AlphaPOS](https://loyverse.alphapos.biz/) · [Loyverse](https://loyverse.com/marketplace/latam)

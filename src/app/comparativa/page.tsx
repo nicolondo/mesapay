@@ -3,14 +3,16 @@ import { getLocale, getTranslations } from "next-intl/server";
 import { FinalCta } from "@/components/landing/FinalCta";
 import { SiteFooter } from "@/components/landing/SiteFooter";
 import { SiteHeader } from "@/components/landing/SiteHeader";
+import { Afirmaciones } from "@/components/comparativa/Afirmaciones";
 import { Comisiones } from "@/components/comparativa/Comisiones";
-import { CostoSoftware, fecha as fechaLarga } from "@/components/comparativa/CostoSoftware";
+import { Ejemplos } from "@/components/comparativa/Ejemplos";
 import { Encabezado } from "@/components/comparativa/Encabezado";
+import { fecha as fechaLarga } from "@/components/comparativa/fecha";
 import { Fuentes } from "@/components/comparativa/Fuentes";
-import { Hallazgos } from "@/components/comparativa/Hallazgos";
 import { Matriz } from "@/components/comparativa/Matriz";
 import { Metodologia } from "@/components/comparativa/Metodologia";
-import { PERFIL_PARAM, SECCION } from "@/components/comparativa/secciones";
+import { Precios } from "@/components/comparativa/Precios";
+import { MATRIZ_PARAM, PERFIL_PARAM, SECCION } from "@/components/comparativa/secciones";
 import { COMPARATIVA_PATH, ESTUDIO, resolvePerfil } from "@/content/competencia";
 import type { Locale } from "@/i18n/config";
 
@@ -41,11 +43,15 @@ export async function generateMetadata(): Promise<Metadata> {
  * selector de perfil— son enlaces con `?perfil=`, así que funciona con el
  * JavaScript apagado y cada perfil tiene su propio enlace para compartir.
  *
- * Reglas de contenido (es publicidad comparativa): sólo hechos con cifra,
- * fuente y fecha; ningún adjetivo ni juicio sobre un competidor; ningún «no
- * tiene» sin fuente —si no hay evidencia es «no verificado»—; marcas de
- * terceros sólo como texto, sin logos ni colores ajenos; y ninguna cifra de
- * MESAPAY que no esté en su inventario.
+ * Reglas de contenido (es publicidad comparativa). Tras la verificación
+ * independiente: los hallazgos salen de `afirmaciones.csv` y el estudio no
+ * redacta conclusiones propias sobre un competidor; no se publica un «costo
+ * total» por competidor, sino precios tal como están y ejemplos con sus
+ * condiciones a la vista; a las comisiones no se les añade ningún impuesto;
+ * un «no» de la matriz exige exclusión expresa de la fuente y «no
+ * verificado» no es un «no»; las marcas de terceros van sólo como texto, sin
+ * logos ni colores ajenos; y no se publica ninguna cifra de MESAPAY que no
+ * esté en su inventario.
  */
 export default async function ComparativaPage({
   searchParams,
@@ -53,7 +59,9 @@ export default async function ComparativaPage({
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
   const locale = (await getLocale()) as Locale;
-  const perfil = resolvePerfil((await searchParams)[PERFIL_PARAM]);
+  const params = await searchParams;
+  const perfil = resolvePerfil(params[PERFIL_PARAM]);
+  const matrizCompleta = params[MATRIZ_PARAM] === "completa";
   const fechaCorte = fechaLarga(ESTUDIO.fechaCorte, locale);
 
   return (
@@ -61,10 +69,11 @@ export default async function ComparativaPage({
       <SiteHeader homeAnchors />
       <main id={SECCION.contenido} className="flex-1">
         <Encabezado fechaCorte={fechaCorte} />
-        <Hallazgos perfil={perfil} locale={locale} />
-        <CostoSoftware perfil={perfil} locale={locale} />
-        <Comisiones perfil={perfil} locale={locale} />
-        <Matriz />
+        <Afirmaciones locale={locale} />
+        <Precios locale={locale} />
+        <Ejemplos perfil={perfil} locale={locale} />
+        <Comisiones locale={locale} />
+        <Matriz completa={matrizCompleta} locale={locale} />
         <Metodologia locale={locale} />
         <Fuentes locale={locale} />
         <FinalCta />

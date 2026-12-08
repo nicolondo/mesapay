@@ -31,6 +31,12 @@ export async function Encabezado({ fechaCorte }: { fechaCorte: string }) {
           <dd className={`${prose} text-[15px]`}>{t("methodLine")}</dd>
         </dl>
 
+        {ESTUDIO.provisional ? (
+          <div className="mt-8 max-w-[62ch] border-l-2 border-hairline-2 bg-ivory px-4 py-3.5">
+            <p className="text-[14px] font-medium text-ink">{t("provisional.title")}</p>
+            <p className="mt-1 text-[14px] leading-relaxed text-ink-3">{t("provisional.body")}</p>
+          </div>
+        ) : null}
         {!ESTUDIO.verificado ? (
           <div className="mt-8 max-w-[62ch] border-l-2 border-terracotta-2 bg-ivory px-4 py-3.5">
             <p className="text-[14px] font-medium text-ink">{t("draft.title")}</p>
@@ -51,7 +57,8 @@ export async function Encabezado({ fechaCorte }: { fechaCorte: string }) {
             {(
               [
                 ["findings", SECCION.hallazgos],
-                ["software", SECCION.software],
+                ["prices", SECCION.precios],
+                ["examples", SECCION.ejemplos],
                 ["payments", SECCION.comisiones],
                 ["matrix", SECCION.matriz],
                 ["method", SECCION.metodologia],

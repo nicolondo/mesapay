@@ -150,3 +150,31 @@ export function Evidencia({
     </span>
   );
 }
+
+/**
+ * Texto de evidencia que trae su URL pegada al final («… https://x/y»).
+ * Se publica la frase y el enlace aparte, para no imprimir una URL cruda
+ * dentro de una tabla.
+ */
+export function EvidenciaConEnlace({ texto }: { texto: string }) {
+  const urls = texto.match(/https?:\/\/\S+/g) ?? [];
+  const limpio = texto.replace(/https?:\/\/\S+/g, "").replace(/\s*\|\s*$/, "").trim();
+  return (
+    <>
+      <Evidencia>{limpio}</Evidencia>
+      {urls.map((u) => (
+        <span key={u}>
+          {" "}
+          <a
+            href={u}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            className="cmp-src text-[12.5px] underline"
+          >
+            {u.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}
+          </a>
+        </span>
+      ))}
+    </>
+  );
+}

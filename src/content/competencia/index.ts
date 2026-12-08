@@ -8,8 +8,8 @@
 import datos from "./estudio.json";
 import type {
   Bloque,
+  Capa,
   Competidor,
-  Costo,
   Estudio,
   Grupo,
   PerfilId,
@@ -50,14 +50,18 @@ export function resolvePerfil(value: string | string[] | undefined): PerfilId {
   return first && ids.includes(first) ? first : ids[0];
 }
 
-/** Competidores que van en la página pública: los que operan en Colombia. */
+/** Competidores que van en la página pública (`en_web` del conjunto publicable). */
 export function competidoresWeb(): Competidor[] {
-  return ESTUDIO.competidores.filter((c) => c.clasificacion !== "referencia");
+  return [...ESTUDIO.competidores.filter((c) => c.enWeb)].sort((a, b) =>
+    a.nombre.localeCompare(b.nombre, "es"),
+  );
 }
 
-/** Competidores de referencia internacional: sólo en el anexo del PDF. */
+/** Fichas que no van en la comparación colombiana: sólo en el anexo del PDF. */
 export function competidoresReferencia(): Competidor[] {
-  return ESTUDIO.competidores.filter((c) => c.clasificacion === "referencia");
+  return [...ESTUDIO.competidores.filter((c) => !c.enWeb)].sort((a, b) =>
+    a.nombre.localeCompare(b.nombre, "es"),
+  );
 }
 
 /** Proveedores de software (POS y carta QR): su costo es la capa de software. */
@@ -70,34 +74,39 @@ export function competidoresPagos(lista = competidoresWeb()): Competidor[] {
   return lista.filter((c) => c.grupo === "pagos");
 }
 
-/** Plan publicado más barato, en pesos. `null` si no publica tarifas. */
-export function precioPortada(c: Competidor): number | null {
-  const precios = c.planes
-    .map((p) => p.precioCopEquiv ?? p.precio)
-    .filter((v): v is number => typeof v === "number" && v > 0);
-  return precios.length ? Math.min(...precios) : null;
-}
-
 /**
- * Cifra con la que se ordena y se muestra un costo: el total cuando está
- * cerrado, la cota («desde $X») cuando no. `null` si no hay ninguna de las dos.
+ * Ejemplos de costo recurrente de un perfil, por capa de servicio. Se ordenan
+ * por nombre, nunca por monto: el estudio no publica un ranking de precios
+ * y dos ejemplos con supuestos distintos no son comparables entre sí.
  */
-export function cifraCosto(costo: Costo | undefined): number | null {
-  if (!costo) return null;
-  if (costo.calculable && costo.total !== null) return costo.total;
-  return costo.cota;
+export function ejemplosDeCosto(perfil: PerfilId, capa: Capa) {
+  return competidoresWeb()
+    .map((c) => ({ competidor: c, costo: c.costos[perfil] }))
+    .filter((x) => x.costo?.esEjemplo && x.costo.capa === capa)
+    .sort((a, b) => a.competidor.nombre.localeCompare(b.competidor.nombre, "es"));
 }
 
-/** Ordena por costo ascendente; lo que no tiene cifra va al final. */
-export function porCosto(perfil: PerfilId) {
-  return (a: Competidor, b: Competidor) => {
-    const ca = cifraCosto(a.costos[perfil]);
-    const cb = cifraCosto(b.costos[perfil]);
-    if (ca === null && cb === null) return a.nombre.localeCompare(b.nombre, "es");
-    if (ca === null) return 1;
-    if (cb === null) return -1;
-    return ca - cb;
-  };
+/** Competidores sin cifra publicable en ese perfil, con su motivo. */
+export function sinCifra(perfil: PerfilId) {
+  return competidoresWeb()
+    .map((c) => ({ competidor: c, costo: c.costos[perfil] }))
+    .filter((x) => x.costo && !x.costo.esEjemplo)
+    .sort((a, b) => a.competidor.nombre.localeCompare(b.competidor.nombre, "es"));
+}
+
+/** Dominio de una URL, para citar la fuente sin pegar el enlace entero. */
+export function dominio(url: string | null): string {
+  if (!url) return "";
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+/** Observaciones del reporte regulatorio, agrupadas por tipo de entidad. */
+export function reportesComision(tipo: "reporte de banco" | "reporte de agregador") {
+  return ESTUDIO.comisiones.reportes.filter((r) => r.tipo === tipo);
 }
 
 /** Comisiones de un competidor (las del grupo de cobro y las variables de software). */
@@ -113,8 +122,39 @@ export function comisionesPagos(): ProveedorComision[] {
   );
 }
 
+/** ¿Este competidor entra en la matriz destacada? */
+export function esDestacado(id: string): boolean {
+  return ESTUDIO.resumen.destacada.competidores.includes(id);
+}
+
+/** ¿Esta funcionalidad entra en la matriz destacada? */
+export function esPrioritaria(id: string): boolean {
+  return ESTUDIO.resumen.destacada.funcionalidades.includes(id);
+}
+
 export function bloque(id: string): Bloque | undefined {
   return ESTUDIO.bloques.find((b) => b.id === id);
+}
+
+/**
+ * Importe con su moneda. `formatMoney` usa Intl, que sólo acepta códigos ISO
+ * 4217: la UF chilena de una tarifa de referencia lo haría reventar, así que
+ * cuando el código no es ISO se imprime el número y el código tal cual.
+ */
+export function montoConMoneda(
+  valor: number,
+  moneda: string,
+  fmt: { money: (cents: number, currency: string) => string; number: (v: number) => string },
+): string {
+  const codigo = moneda.trim().toUpperCase();
+  if (/^[A-Z]{3}$/.test(codigo)) {
+    try {
+      return `${fmt.money(copToCents(valor), codigo)} ${codigo}`;
+    } catch {
+      /* código de tres letras que Intl no conoce: se cae al número suelto */
+    }
+  }
+  return `${fmt.number(valor)}${codigo ? ` ${codigo}` : ""}`;
 }
 
 /** Pesos → centavos, que es lo que recibe `formatMoney`. */

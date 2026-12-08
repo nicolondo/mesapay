@@ -19,16 +19,38 @@
  *     (A1..G9) o está vacía (G10..G13, que son texto libre);
  *   - una cifra publicada (precio, comisión, costo) no trae URL y fecha de
  *     consulta, o la fecha no es ISO o es futura;
- *   - un costo «calculable» no cuadra con la suma de su desglose;
- *   - un costo «no calculable» no explica el motivo;
+ *   - un ejemplo de costo no trae condiciones visibles o no cuadra con su
+ *     desglose;
+ *   - una fila «no calculable» no explica el motivo;
  *   - un nombre de competidor de un CSV no existe en competidores.csv;
  *   - la nota pública de MESAPAY filtra una ruta de código interna.
+ *
+ * COSTOS. Tras la verificación independiente, el estudio NO publica un
+ * «costo total mensual» por competidor. Publica (a) los precios tal como los
+ * publica cada proveedor y (b) ejemplos de costo recurrente bajo supuestos
+ * declarados, sólo para las filas marcadas `ejemplo_confirmado` o
+ * `ejemplo_condicional`, cada una con su texto de `condiciones` a la vista
+ * junto al monto. Todo lo demás es «no calculable con información pública»
+ * con su motivo. No se suma software con comisiones de pago.
+ *
+ * COMISIONES. Se publican tal como las publica el proveedor. El script NO
+ * añade IVA a ninguna tarifa: la columna `iva_sobre_comision` se publica
+ * como «IVA según el proveedor».
+ *
+ * HALLAZGOS. Salen de `afirmaciones.csv` (texto ya redactado y aprobado, con
+ * fuente). El script no deriva ni redacta titulares sobre competidores.
+ *
+ * COLUMNAS NUEVAS (las trae el conjunto `publicable/`; si faltan, el script
+ * las deriva de forma conservadora y marca el estudio como provisional):
+ *   costo_total.csv       estado, condiciones
+ *   funcionalidades.csv   alcance (el matiz de un «parcial»)
+ *   afirmaciones.csv      id, titulo, texto, fuente_url, fecha_consulta, orden
  *
  * El guardarraíl de vitest (src/content/competencia/competencia.test.ts)
  * corre este mismo script con --check, así que un CSV roto o un JSON viejo
  * rompen el build antes de publicarse.
  */
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -39,6 +61,15 @@ const FUENTES = join(CONTENT, "fuentes");
 const OUT = join(CONTENT, "estudio.json");
 
 const VALORES = ["si", "parcial", "no", "no_verificado"];
+/** Estados de una fila de costo tras la verificación. */
+const ESTADOS_COSTO = ["ejemplo_confirmado", "ejemplo_condicional", "no_calculable"];
+/** Veredictos del verificador → estado publicable, cuando el CSV los trae. */
+const VERIFICACION = ["confirmado", "corregido", "no_verificable"];
+const VEREDICTO_A_ESTADO = {
+  confirmado: "ejemplo_confirmado",
+  discrepancia: "no_calculable",
+  no_verificable: "no_calculable",
+};
 /**
  * Grupos del estudio. El número lo trae la columna `grupo` de
  * competidores.csv («1. POS / gestión…»); el nombre publicado también sale de
@@ -119,10 +150,22 @@ function parseCsv(text) {
   return rows.filter((r) => r.some((v) => v.trim() !== ""));
 }
 
-function readCsv(name) {
+/** Columnas que trajo cada CSV leído: sirve para saber si el conjunto ya es el publicable. */
+const columnas = new Map();
+
+function existeCsv(name) {
+  return existsSync(join(FUENTES, name));
+}
+
+function readCsv(name, { opcional = false } = {}) {
+  if (opcional && !existeCsv(name)) {
+    columnas.set(name, []);
+    return [];
+  }
   const rows = parseCsv(readFileSync(join(FUENTES, name), "utf8"));
   const [header, ...body] = rows;
   const cols = header.map((h) => h.trim());
+  columnas.set(name, cols);
   return body.map((r, idx) => {
     const obj = { __row: idx + 2, __file: name };
     cols.forEach((c, j) => {
@@ -216,6 +259,13 @@ export function buildEstudio() {
     fail(`meta.csv (verificado): se esperaba "si" o "no" y vino "${meta.verificado}"`);
   }
   const verificado = clean(meta.verificado) === "si";
+  // Cuántas celdas acreditadas entre las funcionalidades prioritarias tiene
+  // que tener un competidor para entrar en la matriz destacada. Vive en
+  // meta.csv, no en el código: cuando crezca la cobertura se sube ahí.
+  const umbralDestacada = Number(clean(meta.umbral_matriz_destacada) || 0);
+  if (!Number.isFinite(umbralDestacada) || umbralDestacada < 0) {
+    fail(`meta.csv (umbral_matriz_destacada): "${meta.umbral_matriz_destacada}" no es un entero`);
+  }
 
   /* --- taxonomía --- */
   const taxRows = readCsv("taxonomia.csv");
@@ -225,12 +275,23 @@ export function buildEstudio() {
     const where = `taxonomia.csv:${r.__row}`;
     if (!["enum", "texto"].includes(r.tipo)) fail(`${where}: tipo "${r.tipo}" no es enum|texto`);
     if (taxById.has(r.id)) fail(`${where}: la funcionalidad ${r.id} está repetida`);
-    const f = { id: r.id, nombre: r.nombre, tipo: r.tipo, bloque: r.bloque };
+    if (clean(r.prioritaria) && !["si", "no"].includes(clean(r.prioritaria))) {
+      fail(`${where}: prioritaria "${r.prioritaria}" no es si|no`);
+    }
+    // «Prioritaria» marca las funcionalidades de la matriz destacada. La
+    // lista vive aquí y en ningún otro sitio: ni el JSX ni el PDF la repiten.
+    const prioritaria = clean(r.prioritaria) === "si";
+    const f = { id: r.id, nombre: r.nombre, tipo: r.tipo, bloque: r.bloque, prioritaria };
     taxById.set(r.id, f);
     if (!bloquesMap.has(r.bloque)) {
       bloquesMap.set(r.bloque, { id: r.bloque, nombre: r.bloque_nombre, funcionalidades: [] });
     }
-    bloquesMap.get(r.bloque).funcionalidades.push({ id: f.id, nombre: f.nombre, tipo: f.tipo });
+    bloquesMap.get(r.bloque).funcionalidades.push({
+      id: f.id,
+      nombre: f.nombre,
+      tipo: f.tipo,
+      prioritaria,
+    });
   }
   const bloques = [...bloquesMap.values()];
   const TOTAL_CELDAS = taxById.size;
@@ -280,16 +341,20 @@ export function buildEstudio() {
           `capa de cobro) y agrégalo a GRUPOS en scripts/build-competencia.mjs`,
       );
     }
-    if (!["directo", "parcial", "referencia"].includes(r.clasificacion)) {
-      fail(`${where}: clasificacion "${r.clasificacion}" no es directo|parcial|referencia`);
+    if (!["directo", "parcial", "referencia", "descartado"].includes(r.clasificacion)) {
+      fail(`${where}: clasificacion "${r.clasificacion}" no es directo|parcial|referencia|descartado`);
     }
+    // Celda vacía = no hay dato aprobado. No se pinta como «no» ni como cero.
     for (const [campo, valor] of [
       ["opera_colombia", r.opera_colombia],
       ["opera_mexico", r.opera_mexico],
     ]) {
-      if (!["si", "no", "parcial", "no_verificado"].includes(valor)) {
+      if (valor && !["si", "no", "parcial", "no_verificado"].includes(valor)) {
         fail(`${where}: ${campo} "${valor}" no es si|no|parcial|no_verificado`);
       }
+    }
+    if (clean(r.en_web) && !["si", "no"].includes(clean(r.en_web))) {
+      fail(`${where}: en_web "${r.en_web}" no es si|no`);
     }
     const c = {
       id: r.competidor_id,
@@ -297,15 +362,18 @@ export function buildEstudio() {
       razonSocial: clean(r.razon_social),
       grupo,
       clasificacion: r.clasificacion,
-      operaColombia: r.opera_colombia,
-      operaMexico: r.opera_mexico,
+      operaColombia: clean(r.opera_colombia) || "no_verificado",
+      operaMexico: clean(r.opera_mexico) || "no_verificado",
+      // `en_web` decide qué fichas salen en la comparación colombiana. Si la
+      // columna no viene, se cae a la clasificación anterior.
+      enWeb: clean(r.en_web) ? clean(r.en_web) === "si" : r.clasificacion !== "referencia",
       paisOrigen: clean(r.pais_origen),
       paisesOperacion: clean(r.paises_operacion),
       segmento: clean(r.segmento_objetivo),
       mensajePrincipal: clean(r.mensaje_principal),
-      urlOficial: checkUrl(r.url_oficial, where),
+      urlOficial: clean(r.url_oficial) ? checkUrl(r.url_oficial, where) : null,
       fuentesFicha: urlList(r.fuentes_ficha),
-      fechaConsulta: checkFecha(r.fecha_consulta, where),
+      fechaConsulta: clean(r.fecha_consulta) ? checkFecha(r.fecha_consulta, where) : null,
       planes: [],
       costos: {},
       funcionalidades: {},
@@ -322,26 +390,38 @@ export function buildEstudio() {
     return c ?? null;
   };
 
-  /* --- precios (planes publicados) --- */
+  /* --- precios publicados --- */
   for (const r of readCsv("precios.csv")) {
     const where = `precios.csv:${r.__row} (${r.competidor} / ${r.plan})`;
     const c = resolve(r.competidor, where);
     if (!c) continue;
-    const publicado = !/^no publicado/i.test(clean(r.precio)) && clean(r.precio) !== "";
-    const precio = publicado ? money(r.precio, where, { required: true }) : null;
-    const fecha = checkFecha(r.fecha_consulta, where);
-    // Toda cifra publicada necesita URL y fecha de consulta.
-    const url = checkUrl(r.url, where);
+    // Una tarifa que el proveedor no publica NO se convierte en cero: se
+    // publica como «no publica la tarifa», con su motivo si lo hay.
+    const bruto = clean(r.precio);
+    const hayCifra = bruto !== "" && /\d/.test(bruto) && !/^no\b/i.test(bruto);
+    const precio = hayCifra ? money(bruto, where, { required: true }) : null;
+    const fecha = clean(r.fecha_consulta) ? checkFecha(r.fecha_consulta, where) : null;
+    const url = clean(r.url) ? checkUrl(r.url, where) : null;
     if (precio !== null && (!url || !fecha)) {
       fail(`${where}: precio publicado sin URL o sin fecha de consulta`);
     }
-    if (!["primaria", "secundaria"].includes(r.nivel_fuente)) {
+    // Moneda y periodo acompañan SIEMPRE a la cantidad.
+    if (precio !== null && !clean(r.moneda)) fail(`${where}: un precio necesita su moneda`);
+    if (precio !== null && precio > 0 && !clean(r.periodo)) {
+      fail(`${where}: un precio necesita su periodicidad`);
+    }
+    if (clean(r.nivel_fuente) && !["primaria", "secundaria"].includes(r.nivel_fuente)) {
       fail(`${where}: nivel_fuente "${r.nivel_fuente}" no es primaria|secundaria`);
+    }
+    if (clean(r.verificacion) && !VERIFICACION.includes(clean(r.verificacion))) {
+      fail(`${where}: verificacion "${r.verificacion}" no es ${VERIFICACION.join("|")}`);
     }
     c.planes.push({
       plan: clean(r.plan),
       pais: clean(r.pais),
       precio,
+      /** Texto tal como viene cuando no hay cifra («no verificado», «no publicado»). */
+      precioTexto: hayCifra ? "" : bruto,
       moneda: clean(r.moneda),
       precioCopEquiv: money(r.precio_cop_equiv, where),
       tasaUsada: clean(r.trm_o_tasa_usada),
@@ -355,13 +435,19 @@ export function buildEstudio() {
       ivaIncluido: clean(r.iva_incluido),
       citaTextual: clean(r.cita_textual),
       url,
+      urlAdicional: clean(r.url_adicional) ? checkUrl(r.url_adicional, where) : null,
       fecha,
-      nivelFuente: r.nivel_fuente,
+      nivelFuente: clean(r.nivel_fuente) || "primaria",
       notas: clean(r.notas),
+      verificacion: clean(r.verificacion),
+      /** Condiciones que se muestran junto al importe. */
+      notaVerificacion: clean(r.nota_verificacion),
+      /** `lista`, `desde`, `fuentes en conflicto`, `componente Wompi`… */
+      tipoPrecio: clean(r.tipo_precio),
     });
   }
 
-  /* --- costo total por perfil --- */
+  /* --- costo recurrente por perfil: ejemplos y no calculables --- */
   for (const r of readCsv("costo_total.csv")) {
     const where = `costo_total.csv:${r.__row} (${r.competidor} / ${r.perfil})`;
     const c = resolve(r.competidor, where);
@@ -370,51 +456,120 @@ export function buildEstudio() {
       fail(`${where}: perfil "${r.perfil}" no está en perfiles.csv`);
       continue;
     }
-    if (!["si", "no"].includes(r.calculable)) {
-      fail(`${where}: calculable "${r.calculable}" no es si|no`);
+
+    // Estado publicable. Con el conjunto verificado viene en la columna
+    // `estado` (o `veredicto`); con los CSV de investigación se deriva de
+    // forma conservadora: nada se publica como ejemplo confirmado si nadie
+    // lo confirmó, y un «calculable» de la investigación es, como mucho,
+    // un ejemplo condicional.
+    let estado = clean(r.estado) || clean(r.calculable);
+    if (!ESTADOS_COSTO.includes(estado) && clean(r.veredicto)) {
+      estado = VEREDICTO_A_ESTADO[clean(r.veredicto)] ?? "";
     }
-    const calculable = r.calculable === "si";
+    // Conjuntos anteriores a la verificación traían `calculable` en si|no.
+    if (estado === "si") estado = "ejemplo_condicional";
+    if (estado === "no" || !estado) estado = "no_calculable";
+    if (!ESTADOS_COSTO.includes(estado)) {
+      fail(`${where}: estado "${estado}" no es ${ESTADOS_COSTO.join("|")}`);
+      continue;
+    }
+    const esEjemplo = estado !== "no_calculable";
+
     const software = money(r.software_cop, where);
     const documentos = money(r.documentos_dian_cop, where);
     const variable = money(r.comisiones_pago_cop, where);
     const hardware = money(r.hardware_amort_24m_cop, where);
-    const total = calculable ? money(r.costo_total_mensual_cop, where, { required: true }) : null;
-    const cota = money(r.cota_minima_o_referencia_cop, where);
+    const monto = esEjemplo ? money(r.costo_total_mensual_cop, where, { required: true }) : null;
+    // Se lee para validar que sea numérica, pero NO se publica.
+    money(r.cota_minima_o_referencia_cop, where);
     const fecha = checkFecha(r.fecha_consulta, where);
     const url = checkUrl(r.url_fuente, where);
-    if (!clean(r.desglose)) fail(`${where}: falta el desglose`);
-    if (calculable) {
-      const suma = (software ?? 0) + (documentos ?? 0) + (variable ?? 0) + (hardware ?? 0);
-      if (total !== null && suma !== total) {
+
+    // Las condiciones van SIEMPRE junto al monto, nunca en un tooltip: un
+    // ejemplo sin sus condiciones se lee como un precio y no lo es.
+    const condiciones = clean(r.condiciones) || [clean(r.supuestos), clean(r.desglose)].filter(Boolean).join(" ");
+    if (esEjemplo && !condiciones) {
+      fail(`${where}: un ejemplo de costo necesita su texto de condiciones`);
+    }
+    if (!esEjemplo && !clean(r.motivo_no_calculable) && !clean(r.nota)) {
+      fail(`${where}: fila «no calculable» sin motivo`);
+    }
+    // La aritmética del ejemplo vive en `formula`; los componentes son
+    // opcionales y, cuando están todos, tienen que sumar el monto.
+    if (esEjemplo && monto !== null) {
+      const componentes = [software, documentos, variable, hardware].filter((x) => x !== null);
+      const suma = componentes.reduce((a, b) => a + b, 0);
+      if (componentes.length > 1 && suma !== monto) {
         fail(
-          `${where}: el costo calculable ${total} no cuadra con su desglose ` +
-            `(software ${software ?? 0} + documentos ${documentos ?? 0} + ` +
-            `variable ${variable ?? 0} + hardware ${hardware ?? 0} = ${suma})`,
+          `${where}: el ejemplo ${monto} no cuadra con sus componentes ` +
+            `(${componentes.join(" + ")} = ${suma})`,
         );
       }
-    } else if (!clean(r.motivo_no_calculable)) {
-      fail(`${where}: costo «no calculable» sin motivo_no_calculable`);
+      if (!clean(r.formula) && !clean(r.desglose)) {
+        fail(`${where}: un ejemplo necesita la fórmula o el desglose que lo reproduce`);
+      }
     }
-    if ((total !== null || cota !== null) && (!url || !fecha)) {
+    if (monto !== null && (!url || !fecha)) {
       fail(`${where}: cifra de costo sin URL o sin fecha de consulta`);
     }
     if (c.costos[r.perfil]) fail(`${where}: el perfil ${r.perfil} está repetido`);
-    c.costos[r.perfil] = {
-      calculable,
-      total,
-      cota,
-      software,
-      documentos,
-      variable,
-      hardware,
-      ivaEstado: clean(r.iva_estado),
-      plan: clean(r.plan_seleccionado),
-      desglose: clean(r.desglose),
-      supuestos: clean(r.supuestos),
-      motivoNoCalculable: clean(r.motivo_no_calculable),
-      url,
-      fecha,
-    };
+    // Una fila que no es ejemplo NO publica cifras. Ni total, ni «desde $X»,
+    // ni componentes: la verificación retiró esos montos y una cota se lee
+    // como un precio. Queda el plan considerado, el motivo y la fuente.
+    const capa = clean(r.capa) || (c.grupo === "pagos" ? "pagos" : "software");
+    if (!["software", "pagos"].includes(capa)) {
+      fail(`${where}: capa "${capa}" no es software|pagos`);
+    }
+    const alternativa =
+      esEjemplo && clean(r.monto_alternativo_cop)
+        ? {
+            monto: money(r.monto_alternativo_cop, where, { required: true }),
+            condiciones: clean(r.condiciones_alternativas),
+            formula: clean(r.formula_alternativa),
+          }
+        : null;
+    if (alternativa && !alternativa.condiciones) {
+      fail(`${where}: la variante alternativa necesita sus propias condiciones`);
+    }
+    c.costos[r.perfil] = esEjemplo
+      ? {
+          estado,
+          esEjemplo: true,
+          capa,
+          monto,
+          formula: clean(r.formula) || clean(r.desglose),
+          alternativa,
+          software,
+          documentos,
+          variable,
+          hardware,
+          ivaEstado: clean(r.iva_estado),
+          plan: clean(r.plan_seleccionado),
+          condiciones,
+          motivo: "",
+          url,
+          urlAdicional: clean(r.url_adicional) ? checkUrl(r.url_adicional, where) : null,
+          fecha,
+        }
+      : {
+          estado,
+          esEjemplo: false,
+          capa,
+          monto: null,
+          formula: "",
+          alternativa: null,
+          software: null,
+          documentos: null,
+          variable: null,
+          hardware: null,
+          ivaEstado: clean(r.iva_estado),
+          plan: clean(r.plan_seleccionado),
+          condiciones: "",
+          motivo: clean(r.motivo_no_calculable) || clean(r.nota) || clean(r.condiciones),
+          url,
+          urlAdicional: clean(r.url_adicional) ? checkUrl(r.url_adicional, where) : null,
+          fecha,
+        };
   }
 
   /* --- matriz de funcionalidades --- */
@@ -427,22 +582,43 @@ export function buildEstudio() {
       fail(`${where}: la funcionalidad "${r.funcionalidad_id}" no está en taxonomia.csv`);
       continue;
     }
-    const valor = clean(r.valor);
+    let valor = clean(r.valor) || "no_verificado";
     if (tax.tipo === "enum") {
       if (!VALORES.includes(valor)) {
         fail(`${where}: valor "${valor}" no es ${VALORES.join("|")}`);
       }
     } else if (!valor) {
-      fail(`${where}: ${r.funcionalidad_id} es de texto libre y vino vacío`);
+      // Texto libre sin dato aprobado: se trata como «no verificado».
+      r.valor = "no_verificado";
     }
-    const fecha = checkFecha(r.fecha_consulta, where);
-    const url = checkUrl(r.url, where);
+    // Una celda sin dato aprobado («no verificado») no tiene fuente que
+    // citar: exigírsela convertiría el hueco en un error. Las acreditadas sí.
+    const acreditada = valor !== "no_verificado" && valor !== "";
+    const fecha = clean(r.fecha_consulta) ? checkFecha(r.fecha_consulta, where) : null;
+    const url = clean(r.url) ? checkUrl(r.url, where) : null;
+    if (acreditada && tax.tipo === "enum" && (!url || !fecha)) {
+      fail(`${where}: una celda acreditada necesita URL y fecha de consulta`);
+    }
+    if (valor === "no" && !clean(r.cita_textual) && !clean(r.evidencia)) {
+      fail(`${where}: un «no» necesita la exclusión expresa de la fuente`);
+    }
+    if (clean(r.verificacion) && !VERIFICACION.includes(clean(r.verificacion))) {
+      fail(`${where}: verificacion "${r.verificacion}" no es ${VERIFICACION.join("|")}`);
+    }
     if (c.funcionalidades[r.funcionalidad_id]) {
       fail(`${where}: la celda ${r.funcionalidad_id} está repetida`);
     }
+    const alcance = clean(r.alcance);
+    if (valor === "parcial" && !alcance && !clean(r.cita_textual) && !clean(r.evidencia)) {
+      fail(`${where}: un «parcial» necesita su alcance, su cita o su evidencia`);
+    }
     c.funcionalidades[r.funcionalidad_id] = {
       valor,
+      // Matiz de un «parcial»: «vía tercero», «solo para llevar», «módulo de
+      // pago»… Va a la vista junto al glifo, no escondido en la evidencia.
+      alcance,
       evidencia: clean(r.evidencia),
+      citaTextual: clean(r.cita_textual),
       url,
       fecha,
     };
@@ -457,10 +633,17 @@ export function buildEstudio() {
     }
     const extra = Object.keys(c.funcionalidades).length - TOTAL_CELDAS;
     if (extra > 0) fail(`funcionalidades.csv: ${c.nombre} tiene ${extra} celda(s) de más`);
-    for (const p of perfilIds) {
-      if (!c.costos[p]) fail(`costo_total.csv: a ${c.nombre} le falta el perfil ${p}`);
+    // Un competidor puede no tener escenarios de costo (no se publicó
+    // ninguno para él): entonces no aparece en esa sección y ya. Lo que no
+    // se admite es tener unos perfiles sí y otros no, que se leería como un
+    // hueco en la tabla.
+    const conCosto = perfilIds.filter((p) => c.costos[p]);
+    if (conCosto.length && conCosto.length !== perfilIds.length) {
+      fail(
+        `costo_total.csv: ${c.nombre} tiene escenario para ${conCosto.join(", ")} ` +
+          `pero no para los demás perfiles`,
+      );
     }
-    if (!c.planes.length) fail(`precios.csv: ${c.nombre} no tiene ninguna fila de plan`);
   }
 
   /* --- MESAPAY --- */
@@ -485,6 +668,34 @@ export function buildEstudio() {
     if (!mesapayFuncs[id]) fail(`mesapay_funcionalidades.csv: falta la celda ${id}`);
   }
 
+  /* --- afirmaciones: los hallazgos publicables, ya redactados --- */
+  const afirmaciones = [];
+  for (const r of readCsv("afirmaciones.csv", { opcional: true })) {
+    const where = `afirmaciones.csv:${r.__row} (${r.id})`;
+    if (!clean(r.id)) {
+      fail(`${where}: falta el id`);
+      continue;
+    }
+    // El texto y su condición forman la unidad publicable: no se separan.
+    const texto = clean(r.texto_es) || clean(r.texto);
+    if (!texto) fail(`${where}: falta el texto`);
+    const url = clean(r.url) ? checkUrl(r.url, where) : null;
+    const fecha = clean(r.fecha_consulta) ? checkFecha(r.fecha_consulta, where) : null;
+    if (!url || !fecha) fail(`${where}: una afirmación publicable necesita fuente y fecha`);
+    if (afirmaciones.some((a) => a.id === clean(r.id))) fail(`${where}: id repetido`);
+    afirmaciones.push({
+      id: clean(r.id),
+      texto,
+      /** Alcance bajo el que la afirmación es cierta. Va pegada al texto. */
+      condicion: clean(r["condición"]) || clean(r.condicion),
+      fuente: clean(r.fuente),
+      url,
+      urlAdicional: clean(r.url_adicional) ? checkUrl(r.url_adicional, where) : null,
+      fecha,
+      orden: afirmaciones.length + 1,
+    });
+  }
+
   /* --- huecos declarados: lo que falta verificar --- */
   const pendientes = [];
   for (const r of readCsv("pendientes.csv")) {
@@ -498,10 +709,61 @@ export function buildEstudio() {
   }
 
   /* --- comisiones de pago --- */
+  //
+  // Dos cosas distintas en el mismo archivo, y así se publican:
+  //   · tarifas comerciales: lo que el proveedor publica en su propia página;
+  //   · observaciones del reporte regulatorio de Credibanco: la comisión
+  //     promedio ponderada que cada entidad reportó para un trimestre, una
+  //     red, un producto y un segmento. No es una tarifa ofrecida y no se
+  //     promedia ni se ordena como ranking.
   const comisionesMap = new Map();
   const comisionesExcluidas = [];
+  const reportes = [];
   for (const r of readCsv("comisiones_pago.csv")) {
     const where = `comisiones_pago.csv:${r.__row} (${r.proveedor})`;
+    const tipoFila = clean(r.tipo_fila);
+    const esReporte = /^reporte de /.test(tipoFila);
+    const fecha = clean(r.fecha_consulta) ? checkFecha(r.fecha_consulta, where) : null;
+    const url = clean(r.url) ? checkUrl(r.url, where) : null;
+    if (clean(r.verificacion) && !VERIFICACION.includes(clean(r.verificacion))) {
+      fail(`${where}: verificacion "${r.verificacion}" no es ${VERIFICACION.join("|")}`);
+    }
+
+    if (esReporte) {
+      // Una observación del Excel: entidad + hoja la identifican.
+      for (const campo of ["banco_reportante", "red", "producto", "segmento", "periodo_reporte", "metrica"]) {
+        if (!clean(r[campo])) fail(`${where}: la observación del reporte no identifica ${campo}`);
+      }
+      if (!url || !fecha) fail(`${where}: la observación del reporte necesita fuente y fecha`);
+      reportes.push({
+        tipo: tipoFila,
+        entidad: clean(r.proveedor),
+        bancoReportante: clean(r.banco_reportante),
+        red: clean(r.red),
+        producto: clean(r.producto),
+        segmento: clean(r.segmento),
+        periodo: clean(r.periodo_reporte),
+        metrica: clean(r.metrica),
+        hoja: clean(r.hoja),
+        celdasCredito: clean(r.celdas_credito),
+        celdasDebito: clean(r.celdas_debito),
+        credito: {
+          min: clean(r.min_credito),
+          max: clean(r.max_credito),
+          promedio: clean(r.prom_credito),
+        },
+        debito: {
+          min: clean(r.min_debito),
+          max: clean(r.max_debito),
+          promedio: clean(r.prom_debito),
+        },
+        notas: clean(r.notas),
+        url,
+        fecha,
+      });
+      continue;
+    }
+
     const excluido = COMISIONES_NO_PUBLICADAS.find((x) => fold(r.proveedor).startsWith(x.prefijo));
     if (excluido) {
       if (!comisionesExcluidas.some((e) => e.proveedor === clean(r.proveedor))) {
@@ -510,47 +772,52 @@ export function buildEstudio() {
       continue;
     }
     const c = byNombre.get(clean(r.proveedor));
-    const fecha = checkFecha(r.fecha_consulta, where);
-    const url = checkUrl(r.url, where);
-    if (!clean(r.tasa_porcentual)) fail(`${where}: falta la tasa`);
-    if (!["primaria", "secundaria"].includes(r.nivel_fuente)) {
-      fail(`${where}: nivel_fuente "${r.nivel_fuente}" no es primaria|secundaria`);
-    }
-    // Un proveedor sin ficha de competidor no se publica en silencio.
     if (!c) {
       fail(
-        `${where}: "${r.proveedor}" no está en competidores.csv ni en la lista de ` +
-          `proveedores no publicados de scripts/build-competencia.mjs`,
+        `${where}: "${r.proveedor}" no está en competidores.csv. Si es una ` +
+          `observación de un reporte regulatorio, márcala con tipo_fila ` +
+          `«reporte de banco» o «reporte de agregador»`,
       );
       continue;
+    }
+    if (clean(r.tasa_porcentual) && (!url || !fecha)) {
+      fail(`${where}: una tarifa publicada necesita fuente y fecha`);
     }
     const key = c.id;
     if (!comisionesMap.has(key)) {
       comisionesMap.set(key, { competidorId: c.id, proveedor: c.nombre, filas: [] });
     }
     comisionesMap.get(key).filas.push({
+      tipo: tipoFila,
+      pais: clean(r.pais),
       canal: clean(r.canal_o_plan),
       medio: clean(r.medio_de_pago),
       tasa: clean(r.tasa_porcentual),
       fijo: clean(r.tarifa_fija),
       monedaFija: clean(r.moneda_fija),
-      iva: clean(r.iva_sobre_comision),
+      hardware: clean(r.costo_equipo_hardware),
+      // Lo que el proveedor DECLARA sobre impuestos. El estudio no añade
+      // ninguno: la tasa se publica tal como está.
+      iva: clean(r.iva_segun_proveedor) || clean(r.iva_sobre_comision),
       plazoAbono: clean(r.plazo_abono),
       retenciones: clean(r.retenciones_ley),
       citaTextual: clean(r.cita_textual),
       url,
       fecha,
-      nivelFuente: r.nivel_fuente,
+      nivelFuente: clean(r.nivel_fuente) || "primaria",
       notas: clean(r.notas),
+      verificacion: clean(r.verificacion),
     });
   }
+
   const comisiones = [...comisionesMap.values()].map((p) => {
     const c = competidores.find((x) => x.id === p.competidorId);
     return { ...p, grupo: c?.grupo ?? null, costos: c?.costos ?? {} };
   });
 
   /* --- resumen calculado (los hallazgos de la página salen de acá) --- */
-  const web = competidores.filter((c) => c.clasificacion !== "referencia");
+  // `en_web` del conjunto publicable decide qué fichas van en la página.
+  const web = competidores.filter((c) => c.enWeb);
   const enumIds = [...taxById.values()].filter((f) => f.tipo === "enum").map((f) => f.id);
 
   const contarCeldas = (lista) => {
@@ -566,87 +833,55 @@ export function buildEstudio() {
     return out;
   };
 
-  /** Cobertura «sí» por bloque y por grupo de proveedor. */
+  /**
+   * Cobertura del propio estudio por bloque: cuántas celdas quedaron
+   * acreditadas (sí/parcial/no con fuente) y cuántas sin documentación
+   * pública. Describe el trabajo hecho, no compara competidores.
+   */
   const coberturaBloques = bloques.map((b) => {
     const ids = b.funcionalidades.filter((f) => f.tipo === "enum").map((f) => f.id);
-    const porGrupo = {};
-    for (const grupo of ["pos", "qr", "pagos"]) {
-      const lista = web.filter((c) => c.grupo === grupo);
-      let si = 0;
-      for (const c of lista) for (const id of ids) if (c.funcionalidades[id]?.valor === "si") si++;
-      porGrupo[grupo] = {
-        competidores: lista.length,
-        celdas: lista.length * ids.length,
-        si,
-      };
+    let acreditadas = 0;
+    let noVerificadas = 0;
+    for (const c of web) {
+      for (const id of ids) {
+        if (c.funcionalidades[id]?.valor === "no_verificado") noVerificadas++;
+        else acreditadas++;
+      }
     }
-    let mesapaySi = 0;
-    for (const id of ids) if (mesapayFuncs[id]?.valor === "si") mesapaySi++;
-    return { bloque: b.id, funcionalidades: ids.length, porGrupo, mesapaySi };
+    return {
+      bloque: b.id,
+      funcionalidades: ids.length,
+      competidores: web.length,
+      celdas: web.length * ids.length,
+      acreditadas,
+      noVerificadas,
+    };
   });
 
-  /** Costos del software (grupos 1 y 2) y de los pagos (grupo 3), por perfil. */
-  const rango = (lista, perfil) => {
-    const totales = lista
-      .map((c) => c.costos[perfil])
-      .filter((x) => x && x.calculable && x.total !== null)
-      .map((x) => x.total);
-    const cotas = lista
-      .map((c) => c.costos[perfil])
-      .filter((x) => x && !x.calculable && x.cota !== null)
-      .map((x) => x.cota);
-    return {
-      calculables: totales.length,
-      noCalculables: lista.length - totales.length,
-      min: totales.length ? Math.min(...totales) : null,
-      max: totales.length ? Math.max(...totales) : null,
-      minConCotas: [...totales, ...cotas].length ? Math.min(...totales, ...cotas) : null,
-    };
-  };
-  const softwareWeb = web.filter((c) => c.grupo !== "pagos");
-  const pagosWeb = web.filter((c) => c.grupo === "pagos");
+  /** Cuántos ejemplos de costo y cuántas filas sin cifra hay por perfil. */
   const costosPorPerfil = {};
   for (const p of perfilIds) {
-    costosPorPerfil[p] = { software: rango(softwareWeb, p), pagos: rango(pagosWeb, p) };
+    const filas = web.map((c) => c.costos[p]).filter(Boolean);
+    costosPorPerfil[p] = {
+      ejemplos: filas.filter((x) => x.esEjemplo).length,
+      noCalculables: filas.filter((x) => !x.esEjemplo).length,
+    };
   }
 
-  /**
-   * Brecha entre el precio de portada (el plan publicado más barato) y el
-   * piso verificable del mismo proveedor en el mismo perfil. Se elige por
-   * cálculo —la brecha mayor— y no a dedo, para que siga siendo cierto
-   * cuando cambien los CSV.
-   *
-   * Sólo se miran los perfiles de UNA sede: comparar el precio de un local
-   * contra el costo de tres sería contar tres veces la misma tarifa y la
-   * comparación no diría nada sobre la letra chica, que es el punto.
-   */
-  const perfilesUnaSede = perfiles.filter((p) => p.sedes === 1).map((p) => p.id);
-  const brechas = [];
-  for (const c of softwareWeb) {
-    const publicados = c.planes
-      .map((p) => p.precioCopEquiv ?? p.precio)
-      .filter((v) => typeof v === "number" && v > 0);
-    if (!publicados.length) continue;
-    const portada = Math.min(...publicados);
-    for (const p of perfilesUnaSede) {
-      const costo = c.costos[p];
-      const piso = costo?.calculable ? costo.total : costo?.cota;
-      if (typeof piso !== "number" || piso <= portada) continue;
-      brechas.push({
-        competidorId: c.id,
-        nombre: c.nombre,
-        perfil: p,
-        portada,
-        piso,
-        veces: piso / portada,
-        calculable: !!costo.calculable,
-        plan: costo.plan,
-        motivo: costo.motivoNoCalculable,
-        url: costo.url,
-      });
-    }
-  }
-  brechas.sort((a, b) => b.veces - a.veces);
+  // Matriz destacada: funcionalidades marcadas como prioritarias y los
+  // competidores de la página que llegan al umbral de celdas acreditadas.
+  // Se deriva de los datos, nunca de una lista de nombres.
+  const idsPrioritarios = [...taxById.values()]
+    .filter((f) => f.tipo === "enum" && f.prioritaria)
+    .map((f) => f.id);
+  const acreditadasEn = (c, ids) =>
+    ids.filter((id) => {
+      const v = c.funcionalidades[id]?.valor;
+      return v && v !== "no_verificado";
+    }).length;
+  const destacados = web
+    .filter((c) => acreditadasEn(c, idsPrioritarios) >= umbralDestacada)
+    .map((c) => c.id);
 
   const resumen = {
     competidoresIncluidos: competidores.length,
@@ -663,7 +898,15 @@ export function buildEstudio() {
     },
     coberturaBloques,
     costosPorPerfil,
-    brechaPortada: brechas[0] ?? null,
+    destacada: {
+      umbral: umbralDestacada,
+      funcionalidades: idsPrioritarios,
+      competidores: destacados,
+      celdas: destacados.length * idsPrioritarios.length,
+      acreditadas: web
+        .filter((c) => destacados.includes(c.id))
+        .reduce((n, c) => n + acreditadasEn(c, idsPrioritarios), 0),
+    },
   };
 
   /* --- fuentes (una entrada por URL, con su fecha de consulta) --- */
@@ -695,9 +938,22 @@ export function buildEstudio() {
     throw err;
   }
 
+  // ¿El conjunto de datos ya es el verificado? Se reconoce por las columnas
+  // que sólo trae el publicable. Mientras sea provisional, la página y el PDF
+  // lo dicen: no se publica una cifra verificada que nadie verificó.
+  // El conjunto publicable trae la capa del servicio y las condiciones de
+  // cada ejemplo, y un catálogo de afirmaciones con fuente. Si falta algo de
+  // eso, los CSV todavía son los del levantamiento inicial.
+  const costoCols = columnas.get("costo_total.csv") ?? [];
+  const provisional =
+    !costoCols.includes("capa") ||
+    !costoCols.includes("condiciones") ||
+    !(columnas.get("afirmaciones.csv") ?? []).length;
+
   return {
     version: 1,
     verificado,
+    provisional,
     fechaCorte,
     tasas,
     perfiles,
@@ -710,7 +966,10 @@ export function buildEstudio() {
       precios: null,
       comisionPagos: null,
     },
-    comisiones: { proveedores: comisiones, excluidas: comisionesExcluidas },
+    comisiones: { proveedores: comisiones, excluidas: comisionesExcluidas, reportes },
+    // Hallazgos publicables. Vienen redactados y con fuente; el estudio no
+    // deriva ni redacta titulares sobre competidores.
+    afirmaciones,
     // Temas que el estudio declara abiertos: el texto de cada uno vive en los
     // catálogos (`comparativa.pendientes.<id>`), en los tres idiomas.
     pendientes,

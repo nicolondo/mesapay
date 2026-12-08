@@ -1,3 +1,6 @@
+import { consumeStockInTx } from "@/lib/erp/consumption";
+import { canReleaseEmptyTable, emptyTableCounts } from "@/lib/orders/emptyTable";
+import { getTranslations } from "next-intl/server";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -11,8 +14,10 @@ import { POS_ROUND_UNPAID, posOrderUnpaidInTx } from "@/lib/pos/posPrepaid";
 import { requireMutableOrderInTx } from "@/lib/orders";
 import { assertCancellationAllowed, hasPreparationStarted } from "@/lib/orders/cancellationPolicy";
 
+const ORDER_STATUS_ROLES = new Set(["operator", "platform_admin", "group_admin", "mesero"]);
+
 const schema = z.object({
-  status: z.enum(["served", "cancelled"]),
+  status: z.enum(["served", "cancelled", "release_empty"]),
 });
 
 async function PATCHHandler(
@@ -22,13 +27,11 @@ async function PATCHHandler(
   const session = await auth();
   // Mesero también cancela órdenes (cliente se arrepintió antes de
   // que cocina toque algo). Tenant scope se verifica abajo.
-  if (
-    !session?.user ||
-    (session.user.role !== "operator" &&
-      session.user.role !== "platform_admin" && session.user.role !== "group_admin" &&
-      session.user.role !== "mesero")
-  ) {
+  if (!session?.user) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+  if (!ORDER_STATUS_ROLES.has(session.user.role)) {
+    return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
 
   const { id } = await params;
@@ -52,6 +55,40 @@ async function PATCHHandler(
   }
 
   const now = new Date();
+
+  if (parsed.data.status === "release_empty") {
+    const t = await getTranslations("opTables");
+    const released = await db.$transaction(async tx => {
+      await lockOrder(tx, id);
+      const current = await tx.order.findFirst({
+        where: { AND: [{ id }, { restaurantId: activeId }] },
+        include: { table: { select: { kind: true } }, simpleInvoice: { select: { id: true } }, _count: { select: emptyTableCounts } },
+      });
+      if (!current || !canReleaseEmptyTable(current, current._count.items, current._count.payments)) return false;
+      const reason = t("releaseEmptyAudit", { code: current.shortCode });
+      await tx.round.updateMany({
+        where: { orderId: id, status: { not: "cancelled" } },
+        data: { status: "cancelled", cancelledAt: now, cancelledByEmail: session.user.email,
+          cancellationReason: reason, cancellationAckedAt: now, cancellationAckedByEmail: session.user.email },
+      });
+      await tx.order.update({ where: { id }, data: { status: "cancelled", paidAt: null } });
+      const stock = await consumeStockInTx(tx, id, "cancelled");
+      if (stock.status !== "consumed" && stock.status !== "modules_off") {
+        console.error("release_empty_stock_unexpected", {
+          orderId: id, restaurantId: current.restaurantId, status: stock.status,
+        });
+      }
+      await tx.auditEvent.create({ data: {
+        kind: "order.cancel", actorUserId: session.user.id, actorEmail: session.user.email ?? "",
+        actorRole: session.user.role, restaurantId: current.restaurantId, targetType: "order", targetId: id,
+        summary: reason, diff: { before: { status: current.status }, after: { status: "cancelled", reason: "release_empty" } },
+      } });
+      return true;
+    }, { timeout: 30000 });
+    if (!released) return NextResponse.json({ error: "operation_conflict" }, { status: 409 });
+    publishOrderEvent(order.restaurantId, { type: "order.updated", orderId: id });
+    return NextResponse.json({ ok: true });
+  }
 
   // CANCELACIÓN COMPLETA — antes el endpoint sólo cambiaba
   // Order.status y cocina/bar (que filtran por Round.status) seguían

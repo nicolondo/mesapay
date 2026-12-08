@@ -1,5 +1,6 @@
 "use client";
 
+import { ReleaseEmptyTable } from "@/components/orders/ReleaseEmptyTable";
 import { displayOrderCode } from "@/lib/orderCode";
 import { MoneyInput } from "@/components/MoneyInput";
 
@@ -62,6 +63,7 @@ type Metrics = {
 };
 
 type OpenOrder = {
+  canRelease?: boolean;
   id: string;
   shortCode: string;
   /** Factura emitida antes de cobrar ("FESM-42"): facturada, sin pagar. */
@@ -191,6 +193,7 @@ export function ShiftPanel({ initial }: ShiftPanelProps) {
   return (
     <>
       <OpenPanel
+        onRefresh={refresh}
         state={state}
         onCerrar={() => setOpenSheet("close")}
         soldOutCount={soldOutCurrent?.dismissed ? 0 : soldOutItems.length}
@@ -276,6 +279,7 @@ function ClosedBanner({ onAbrir }: { onAbrir: () => void }) {
 // Open shift summary panel.
 
 function OpenPanel({
+  onRefresh,
   state,
   onCerrar,
   soldOutCount,
@@ -283,6 +287,7 @@ function OpenPanel({
   onDismissSoldOut,
 }: {
   state: Extract<ShiftPanelProps["initial"], { open: true }>;
+  onRefresh: () => Promise<void>;
   onCerrar: () => void;
   /** Platos agotados a recordar (0 = sin tarjeta: no hay o ya se descartó). */
   soldOutCount: number;
@@ -296,6 +301,10 @@ function OpenPanel({
     () => relativeTime(state.shift.openedAt, t),
     [state.shift.openedAt, t],
   );
+  const empty = state.openOrders.filter(o => o.canRelease);
+  const [releaseError, setReleaseError] = useState<string | null>(null);
+  const blocking = state.openOrders.filter(o => !o.canRelease);
+  const tables = useTranslations("opTables");
   const canClose = state.openOrders.length === 0;
   /**
    * El rótulo de una cuenta abierta. Con `place` (servidor al día) se
@@ -410,16 +419,32 @@ function OpenPanel({
         </div>
       )}
 
-      {state.openOrders.length > 0 && (
+      {empty.length > 0 && (
+        <section className="mt-5 border border-op-border rounded-xl p-4">
+          <h3 className="font-display text-base">{tables("emptyTables")}</h3>
+          <p className="text-[12px] text-op-muted mb-3">{tables("releaseToCloseShift")}</p>
+          <ul className="divide-y divide-op-border">
+            {empty.map(o => (
+              <li key={o.id} className="py-2 flex items-center justify-between gap-3">
+                <span>{placeLabel(o)} · {displayOrderCode(o.shortCode)}</span>
+                <ReleaseEmptyTable ids={[o.id]} onRefresh={onRefresh} onError={setReleaseError} />
+              </li>
+            ))}
+          </ul>
+          {empty.length > 1 && <ReleaseEmptyTable all ids={empty.map(o => o.id)} onRefresh={onRefresh} onError={setReleaseError} />}
+          {releaseError && <p role="alert" className="mt-2 text-sm text-danger">{releaseError}</p>}
+        </section>
+      )}
+      {blocking.length > 0 && (
         <div className="mt-5 border border-op-border rounded-xl p-4 bg-op-surface">
           <div className="font-display text-base mb-1">
-            {t("openBillsCount", { count: state.openOrders.length })}
+            {t("openBillsCount", { count: blocking.length })}
           </div>
           <p className="text-[12px] text-op-muted mb-3">
             {t("resolveOpenBills")}
           </p>
           <ul className="divide-y divide-op-border">
-            {state.openOrders.map((o) => (
+            {blocking.map((o) => (
               <li
                 key={o.id}
                 className="py-2 flex items-center justify-between gap-3"

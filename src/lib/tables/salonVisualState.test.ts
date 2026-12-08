@@ -35,6 +35,7 @@ const approved = (minutes: number) => ({
 
 function order(extra: Partial<SalonOrderSignals> = {}): SalonOrderSignals {
   return {
+    canRelease: false,
     outstandingCents: 50_000_00,
     items: [served(2)],
     payments: [],
@@ -45,6 +46,12 @@ function order(extra: Partial<SalonOrderSignals> = {}): SalonOrderSignals {
 }
 
 describe("salonVisualStateOf", () => {
+  it("muestra la mesa sin platos y da prioridad a una llamada pendiente del mesero", () => {
+    const empty = order({ outstandingCents: 0, items: [], canRelease: true });
+    expect(salonVisualStateOf(empty, opts).visualState).toBe("empty");
+    expect(salonVisualStateOf({ ...empty, needsWaiter: true, waiterCalledAt: ago(1) }, opts).visualState).toBe("needs_payment");
+  });
+
   it("cocinando / listo para servir / comiendo, sin urgencia", () => {
     expect(salonVisualStateOf(order({ items: [cooking()] }), opts).visualState).toBe("cooking");
     expect(salonVisualStateOf(order({ items: [served(1), ready()] }), opts).visualState).toBe(

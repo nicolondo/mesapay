@@ -1,3 +1,4 @@
+import { canReleaseEmptyTable } from "@/lib/orders/emptyTable";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { isReplaceablePending } from "@/lib/payments/methods";
@@ -158,6 +159,7 @@ export function summarizeActiveOrder(order: ActiveOrderRow, ctx: ActiveOrderCont
     shortCode: order.shortCode,
     status: order.status,
     itemCount,
+    canRelease: canReleaseEmptyTable(order, order.items.length, order.payments.filter(p => p.status === "approved" || p.status === "pending").length),
     subtotalCents: chargeableCents,
     grossSubtotalCents: order.subtotalCents,
     discountCents: order.discountCents,

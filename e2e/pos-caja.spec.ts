@@ -124,7 +124,7 @@ async function fixture(page: Page, over: { salesTaxKind?: string; salesTaxPct?: 
     });
     expect(again.ok()).toBe(true);
   };
-  return { restaurant, salonTable, simple, conOpciones, agotado, relogin };
+  return { restaurant, salonTable, simple, conOpciones, agotado, user, relogin };
 }
 
 test.afterAll(async () => {
@@ -1286,7 +1286,7 @@ test("el cobro de un tiquete de caja vuelve A LA CAJA, no a Mesas", async ({ pag
   const hrefs = await page.locator("a[href^='/operator/']").evaluateAll((as) =>
     as.map((a) => a.getAttribute("href")),
   );
-  expect(hrefs).toContain("/operator/caja");
+  expect(hrefs).toContain(`/operator/caja?de=${order.id}`);
   expect(hrefs).not.toContain("/operator/tables");
   expect(hrefs).not.toContain("/operator/serve");
   // Y el rótulo dice lo mismo que hace el enlace.
@@ -1312,8 +1312,10 @@ test("cobrada del todo: la caja vuelve a arrancar en blanco", async ({ page }) =
     data: { status: "paid", paidAt: new Date() },
   });
 
-  // Volver a la caja: la cuenta saldada ya no está en la tira.
-  await caja(page);
+  await page.goto(`/t/${restaurant.slug}/pay/${order.id}/done?op=1`);
+  const back = page.getByRole("link", { name: "Volver a la caja" });
+  await expect(back).toHaveAttribute("href", `/operator/caja?de=${order.id}`);
+  await back.click();
   await expect(search(page)).toBeVisible();
   await quieto(page);
   await expect(btn(page, /^Cobrar \$/)).toBeDisabled();
@@ -1340,7 +1342,7 @@ test("con abono parcial: la ficha sigue en la tira y cobra lo que falta", async 
     },
   });
 
-  await caja(page);
+  await page.getByRole("link", { name: /Volver a la caja/i }).click();
   await expect(search(page)).toBeVisible();
   await quieto(page);
   await abrirCajon(page);
@@ -1356,7 +1358,7 @@ test("rechazado: la cuenta sigue entera y cobrable por su total", async ({ page 
     data: { orderId: order.id, method: "cash", status: "declined", amountCents: 280_000 },
   });
 
-  await caja(page);
+  await page.getByRole("link", { name: /Volver a la caja/i }).click();
   await expect(search(page)).toBeVisible();
   await quieto(page);
   await abrirCajon(page);
@@ -1395,12 +1397,13 @@ test("solicitud de datáfono pendiente: la ficha lo dice y no admite más", asyn
       orderId: order.id,
       method: "kushki_card_terminal",
       status: "pending",
-      amountCents: 280_000,
+      amountCents: 308_000,
+      tipCents: 28_000,
     },
   });
   await db.order.update({ where: { id: order.id }, data: { status: "paying" } });
 
-  await caja(page);
+  await page.getByRole("link", { name: /Volver a la caja/i }).click();
   await expect(search(page)).toBeVisible();
   await quieto(page);
   await abrirCajon(page);
@@ -1409,7 +1412,7 @@ test("solicitud de datáfono pendiente: la ficha lo dice y no admite más", asyn
   // con una expresión regular NO normaliza el espacio duro que mete el
   // formateador de moneda, así que va `\s*` y no un espacio literal.
   await expect(
-    page.getByText(/cobro con datáfono en curso por \$\s*2.800/).locator("visible=true").first(),
+    page.getByText(/cobro con datáfono en curso por \$\s*3,080/).locator("visible=true").first(),
   ).toBeVisible();
   // No se edita ni se descarta; cobrar sigue abierto, que es donde se
   // cancela la solicitud.
@@ -1491,4 +1494,151 @@ test.describe("en el datáfono (360×640)", () => {
     await expect(page.locator("#pos-customer-name")).toBeVisible();
     await expect(btn(page, /Guardar y seguir/)).toBeVisible();
   });
+});
+
+async function clienteConCafe(page: Page, f: Awaited<ReturnType<typeof fixture>>, customerName: string) {
+  const opened = await page.request.post("/api/operator/pos/tickets", { data: { customerName } });
+  expect(opened.ok(), await opened.text()).toBe(true);
+  const { orderId, tableId } = await opened.json();
+  const round = await page.request.post(`/api/tenant/${f.restaurant.slug}/orders`, {
+    data: { tableId, orderId, roundToken: randomUUID(), items: [{ menuItemId: f.simple.id, qty: 1 }] },
+  });
+  expect(round.ok(), await round.text()).toBe(true);
+  return orderId as string;
+}
+
+for (const partial of [false, true]) {
+  test(`dos clientes: volver tras ${partial ? "abonar" : "saldar"} a Alicia`, async ({ page }, info) => {
+    const mobile = info.project.name === "mobile";
+    await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+    const f = await fixture(page);
+    await db.restaurant.update({ where: { id: f.restaurant.id }, data: {
+      enabledPaymentMethods: ["cash"], shiftPolicy: "global", posTipSuggested: false,
+    } });
+    await db.shift.create({ data: { restaurantId: f.restaurant.id, openedById: f.user.id, openingCashCents: 0 } });
+    const bernardo = await clienteConCafe(page, f, "Bernardo");
+    const alicia = await clienteConCafe(page, f, "Alicia");
+    await caja(page);
+    await btn(page, /^Alicia/).click();
+    await btn(page, /^Cobrar \$/).click();
+    if (partial) {
+      await page.getByRole("button", { name: /^Combinar medios/ }).click();
+      await page.getByLabel("Importe de este pago", { exact: true }).fill("1000");
+    }
+    await btn(page, /^Recibir en efectivo/).click();
+    const posting = page.waitForResponse(r => r.url().endsWith("/pay") && r.request().method() === "POST");
+    await btn(page, /^Confirmar cobro/).click();
+    const response = await posting;
+    expect(response.ok(), await response.text()).toBe(true);
+    expect((await response.json()).paid).toBe(!partial);
+    if (!partial) await expect(page).toHaveURL(/\/done\?/);
+    const back = page.locator('a[href^="/operator/caja"]').first();
+    const backLabel = await back.innerText();
+    const backHref = await back.getAttribute("href");
+    await back.click();
+    await expect(page).toHaveURL(`${application.origin}/operator/caja`);
+    const active = page.locator('button[aria-current="true"]:visible').filter({ hasText: /\$/ }).first();
+    await expect(active, `vuelta desde ${backHref}`).toContainText(partial ? "Alicia" : "Tiquete nuevo");
+    expect(backLabel.toLowerCase()).toContain("volver a la caja");
+    expect(backHref).toBe(`/operator/caja?de=${alicia}`);
+    await expect(btn(page, /^Bernardo/)).toBeVisible();
+    await expect(btn(page, /^Cobrar \$/)).toHaveText(partial ? /1,800/ : /\$\s*0/);
+    const capture = info.outputPath(`caja-${partial ? "abono" : "saldo"}-${mobile ? "390x844" : "1440x900"}.png`);
+    await page.screenshot({ path: capture, scale: "css" });
+    if (partial) await btn(page, /Nuevo tiquete/).click();
+    await btn(page, /Tinto campesino/).click();
+    await guardar(page);
+    expect(await db.orderItem.count({ where: { orderId: bernardo } })).toBe(1);
+    expect(await db.orderItem.count({ where: { orderId: alicia } })).toBe(1);
+    expect(await db.orderItem.count({ where: { order: { restaurantId: f.restaurant.id } } })).toBe(3);
+
+    await btn(page, /^Bernardo/).click();
+    await page.reload();
+    await expect(active).toContainText("Bernardo");
+    await page.goto("/operator/settings");
+    await page.goBack();
+    await expect(active).toContainText("Bernardo");
+    await expect(page).toHaveURL(`${application.origin}/operator/caja`);
+  });
+}
+
+test("liberar un total tardío tras salir a Configuración conserva la navegación", async ({ page }) => {
+  const f = await fixture(page);
+  const orderId = await clienteConCafe(page, f, "Alicia");
+  await caja(page);
+  await btn(page, /^Alicia/).click();
+  // Retenemos la resolución de fetch tras recibir el total real. El navegador
+  // no puede cancelar la barrera al desmontarse, como en una respuesta tardía.
+  await page.evaluate(() => {
+    const fetchNow = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const response = await fetchNow(...args);
+      if (response.url.includes("/api/operator/pos/tickets?orderId=")) {
+        await new Promise<void>(resolve => {
+          window.addEventListener("entregar-total", () => resolve(), { once: true });
+          document.documentElement.dataset.totalRetenido = "yes";
+        });
+      }
+      return response;
+    };
+  });
+  await btn(page, /^Cobrar \$/).click();
+  await expect(page.locator("html")).toHaveAttribute("data-total-retenido", "yes");
+  const menu = page.getByRole("button", { name: "Abrir menú" });
+  if (await menu.isVisible()) await menu.click();
+  await page.locator('a[href="/operator/settings"]:visible').first().click();
+  await expect(page.locator("[data-pos-dock]")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/operator\/settings$/);
+  await expect(page.locator("html")).toHaveAttribute("data-total-retenido", "yes");
+  await page.waitForTimeout(800);
+  await page.evaluate(() => window.dispatchEvent(new Event("entregar-total")));
+  // Da tiempo a que el router pinte una navegación tardía.
+  await page.waitForTimeout(1000);
+  await expect(page).toHaveURL(/\/operator\/settings$/);
+  expect(await db.payment.count({ where: { orderId } })).toBe(0);
+  await caja(page);
+  await expect(btn(page, /^Alicia/)).toBeEnabled();
+});
+
+test("Retry-After de tres segundos empieza en tres aunque la caja lleve abierta un minuto", async ({ page }) => {
+  await fixture(page);
+  await page.clock.install({ time: new Date("2026-12-01T12:00:00Z") });
+  await caja(page);
+  await expect(search(page)).toBeVisible();
+  await page.clock.pauseAt(new Date("2026-12-01T12:01:00Z"));
+  await page.route("**/api/operator/pos/tickets", route => route.fulfill({
+    status: 429, contentType: "application/json", headers: { "retry-after": "3" },
+    body: JSON.stringify({ error: "rate_limited" }),
+  }));
+  await btn(page, /Tinto campesino/).click();
+  await btn(page, /^Cobrar \$/).click();
+  const alert = page.getByRole("alert").filter({ hasText: /Reintentando en/ });
+  await expect(alert).toHaveText("Reintentando en 3 s…");
+  await page.clock.runFor(1000);
+  await expect(alert).toHaveText("Reintentando en 2 s…");
+});
+
+test("la entrada en caja ignora selectores ajenos, no POS, repetidos e inexistentes", async ({ page }) => {
+  const f = await fixture(page);
+  const local = await clienteConCafe(page, f, "Bernardo");
+  const mesa = await db.order.create({ data: {
+    restaurantId: f.restaurant.id, tableId: f.salonTable.id, shortCode: randomUUID(),
+    subtotalCents: 0, totalCents: 0,
+  } });
+  const other = await db.restaurant.create({ data: { name: "Otra caja", slug: randomUUID(), posEnabled: true } });
+  tenants.add(other.id);
+  const foreignTable = await db.table.create({ data: {
+    restaurantId: other.id, kind: "pos", number: -1, qrToken: randomUUID(),
+  } });
+  const foreign = await db.order.create({ data: {
+    restaurantId: other.id, tableId: foreignTable.id, customerName: "Cliente ajeno", shortCode: randomUUID(),
+    subtotalCents: 0, totalCents: 0,
+  } });
+  for (const query of ["", `?de=${local}`, `?de=${foreign.id}`, `?de=${mesa.id}`, "?de=desconocido", `?de=${local}&de=${local}`]) {
+    await page.goto(`/operator/caja${query}`);
+    await expect(page.locator('button[aria-current="true"]:visible').filter({ hasText: /\$/ }).first()).toContainText("Tiquete nuevo");
+    await expect(btn(page, /^Bernardo/)).toBeVisible();
+    await expect(page.getByText("Cliente ajeno")).toHaveCount(0);
+    await expect(page).toHaveURL(`${application.origin}/operator/caja`);
+  }
 });

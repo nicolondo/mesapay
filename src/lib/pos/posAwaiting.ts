@@ -29,3 +29,13 @@ export function isTerminalMethod(method: string | null | undefined): boolean {
  * decidir el destino y el checkout para decidir el texto.
  */
 export const POS_HOME_HREF = "/operator/caja";
+
+export const POS_RETURN_PARAM = "de";
+
+export function posHomeHrefFrom(orderId: string): string {
+  return `${POS_HOME_HREF}?${POS_RETURN_PARAM}=${encodeURIComponent(orderId)}`;
+}
+
+export function isPosHomeHref(href: string): boolean {
+  return href.split("?")[0] === POS_HOME_HREF;
+}

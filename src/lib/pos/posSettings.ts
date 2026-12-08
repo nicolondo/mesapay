@@ -10,6 +10,8 @@
 // que `chargeControl.ts`. El guard que lee la bandera de la base vive en las
 // páginas y rutas que lo necesitan.
 
+import { isPosTableKind } from "@/lib/pos/posPrepaid";
+
 /** Lo que hay que leer de `Restaurant` para resolver los interruptores. */
 export type PosSettingsInput = {
   posEnabled: boolean;
@@ -86,3 +88,12 @@ export function canEnablePos(role: string | null | undefined): boolean {
  * APIs de MESAPAY no mandan copy en español (ver AGENTS.md).
  */
 export const POS_SCREEN_NOT_SHIPPED = "pos_screen_not_shipped" as const;
+
+/** Sólo los documentos emitidos por la caja tienen su propia política de papel. */
+export function posAutoPrintFor(
+  tableKind: string | null | undefined,
+  restaurant: Pick<PosSettingsInput, "posPrintTicket" | "serviceMode">,
+): boolean | undefined {
+  if (!isPosTableKind(tableKind)) return undefined;
+  return restaurant.posPrintTicket ?? defaultPrintTicket(restaurant.serviceMode);
+}

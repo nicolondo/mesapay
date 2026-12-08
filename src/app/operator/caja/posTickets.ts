@@ -215,6 +215,13 @@ export function ticketFromSaved(t: SavedTicket): Ticket {
   };
 }
 
+/** La primera ficha queda activa. Sólo se retoma una cuenta abierta identificada. */
+export function initialPosTickets(saved: readonly SavedTicket[], returnOrderId: string | null): Ticket[] {
+  const tickets = saved.map(ticketFromSaved);
+  const resumed = tickets.find((ticket) => ticket.orderId === returnOrderId);
+  return resumed ? [resumed, ...tickets.filter((t) => t !== resumed)] : [newTicket(), ...tickets];
+}
+
 /** Un identificador único para el token de idempotencia del envío. */
 export function newRoundToken(): string {
   const c = globalThis.crypto;

@@ -18,6 +18,9 @@ import { randomUUID } from "node:crypto";
 import { db } from "../src/lib/db";
 import { staffCheckoutRoutes } from "../src/lib/payments/staffCheckout";
 import { isPosTableKind } from "../src/lib/pos/posPrepaid";
+import { issueInvoiceOnPaid } from "../src/lib/invoiceOnPaid";
+import { printAcceptedDianInvoice, enqueueInvoicePrint } from "../src/lib/print/invoiceQueue";
+import { invoicePrintArgs } from "../src/lib/print/routing";
 import { issueSimpleInvoice } from "../src/lib/simpleInvoice";
 import { openPosTicketInTx } from "../src/lib/pos/posTicket";
 
@@ -211,8 +214,8 @@ describe("adónde vuelve el que cobra, por tipo de cuenta", () => {
         orderId: order.id,
         fromPos: true,
       });
-      expect(routes.homeHref).toBe("/operator/caja");
-      expect(routes.serveHref).toBe("/operator/caja");
+      expect(routes.homeHref).toBe(`/operator/caja?de=${order.id}`);
+      expect(routes.serveHref).toBe(`/operator/caja?de=${order.id}`);
       // El checkout es el MISMO: no hay un segundo motor de cobro.
       expect(routes.checkoutHref).toBe(`/t/${f.restaurant.slug}/pay/${order.id}?op=1`);
     }
@@ -294,5 +297,47 @@ describe("el papel del tiquete: quién decide, por tipo de cuenta", () => {
     const otra = await paidOrder(f, mesa.id);
     expect((await issueSimpleInvoice({ tenantId: f.restaurant.id, orderId: otra.id })).ok).toBe(true);
     expect(await db.printJob.count({ where: { orderId: otra.id } })).toBe(0);
+  });
+});
+
+describe.each([true, false])("emisión completa con papel POS %s e interruptor general inverso", (paper) => {
+  it("emite sólo el documento que corresponde e imprime la factura electrónica al aceptarse", async () => {
+    const f = await fixture({ posPrintTicket: paper });
+    const tenantId = f.restaurant.id;
+    await db.restaurant.update({
+      where: { id: tenantId },
+      data: { invoiceAutoPrint: !paper, dianResolutionTo: 100 },
+    });
+    const table = await posTable(tenantId);
+    const issue = (orderId: string) => issueInvoiceOnPaid({ tenantId, orderId, emit: "none", deliverEmail: false });
+    const jobs = (orderId: string) => db.printJob.count({ where: { orderId } });
+
+    const receipt = await paidOrder(f, table.id);
+    expect(await issue(receipt.id)).toMatchObject({ status: "skipped", reason: "not_requested" });
+    expect(await db.simpleInvoice.count({ where: { orderId: receipt.id } })).toBe(0);
+    expect(await db.dianDocument.count({ where: { orderId: receipt.id } })).toBe(0);
+    expect(await jobs(receipt.id)).toBe(0);
+
+    // El campo vacío es la solicitud expresa de un comprobante sin correo.
+    await db.order.update({ where: { id: receipt.id }, data: { simpleInvoiceEmail: "" } });
+    expect(await issue(receipt.id)).toMatchObject({ status: "issued" });
+    expect(await db.simpleInvoice.count({ where: { orderId: receipt.id } })).toBe(1);
+    expect(await jobs(receipt.id)).toBe(Number(paper));
+
+    await db.restaurant.update({ where: { id: tenantId }, data: { enabledModules: ["einvoicing"] } });
+    const electronic = await paidOrder(f, table.id);
+    expect(await issue(electronic.id)).toMatchObject({ status: "issued" });
+    const invoice = await db.simpleInvoice.findUniqueOrThrow({
+      where: { orderId: electronic.id }, include: { order: { select: { locale: true } } },
+    });
+    expect(await db.dianDocument.count({ where: { orderId: electronic.id } })).toBe(1);
+    expect(await jobs(electronic.id)).toBe(0);
+    const accepted = { simpleInvoiceId: invoice.id, restaurantId: tenantId, cufe: "a".repeat(96), qrUrl: "https://example.test/qr" };
+    await printAcceptedDianInvoice(accepted);
+    await printAcceptedDianInvoice(accepted);
+    expect(await jobs(electronic.id)).toBe(Number(paper));
+
+    expect(await enqueueInvoicePrint({ ...invoicePrintArgs(invoice, invoice.order), reprint: true })).toBe(1);
+    expect(await jobs(electronic.id)).toBe(Number(paper) + 1);
   });
 });

@@ -12,6 +12,7 @@ import { staffForRestaurant } from "@/lib/staffAccess";
 import { CHECKOUT_STAFF_ROLES, staffCheckoutRoutes } from "@/lib/payments/staffCheckout";
 import { invoiceSummaryFor } from "@/lib/invoiceCustomerMemory";
 import { isPosTableKind } from "@/lib/pos/posPrepaid";
+import { isPosHomeHref } from "@/lib/pos/posAwaiting";
 
 export const dynamic = "force-dynamic";
 
@@ -98,6 +99,11 @@ export default async function PayDone({
     fromPos: isPosTableKind(order.table?.kind),
   });
   const backHref = staffRoutes.homeHref;
+  // EL RÓTULO TIENE QUE DECIR ADÓNDE VA. Para un tiquete de mostrador el
+  // destino es la caja, y el enlace seguía diciendo «Volver a mesas» —una
+  // pantalla donde esa cuenta no existe—. Se deduce del destino REAL y no
+  // de repetir la condición, así que no pueden separarse.
+  const backToPos = isPosHomeHref(backHref);
   // "Imprimir factura" por el agente SÓLO con sesión de staff verificada
   // acá (no por el `op=1` de la URL, que cualquiera puede escribir). El
   // comensal abre la vista para imprimir en su equipo, como siempre.
@@ -145,7 +151,7 @@ export default async function PayDone({
         href={backHref}
         className="font-mono text-[10px] tracking-wider uppercase underline opacity-90 shrink-0"
       >
-        {t("opBackToTables")}
+        {t(backToPos ? "opBackToPos" : "opBackToTables")}
       </Link>
     </div>
   ) : null;

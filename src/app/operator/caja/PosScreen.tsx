@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { formatMoney } from "@/lib/format";
+import { POS_HOME_HREF, POS_RETURN_PARAM } from "@/lib/pos/posAwaiting";
 import { displayOrderCode } from "@/lib/orderCode";
 import type { Locale } from "@/i18n/config";
 import type { RestaurantTax } from "@/lib/salesTax";
@@ -34,7 +35,7 @@ import {
   newTicket,
   canRunStep,
   reduceTicket,
-  ticketFromSaved,
+  initialPosTickets,
   ticketBusy,
   ticketExits,
   ticketFrozen,
@@ -89,6 +90,21 @@ const UNCERTAIN_KEY: Record<string, string> = {
 };
 const NAVIGATION_TIMEOUT_MS = 8_000;
 
+// Una entrada del historial se lee al hidratar, también al volver con Atrás.
+const subscribeToHistory = (notify: () => void) => {
+  window.addEventListener("popstate", notify);
+  return () => window.removeEventListener("popstate", notify);
+};
+const serverEntry = () => undefined;
+function currentEntryOrder(): string | null | false {
+  // Durante una navegación de React la URL todavía puede ser la del checkout.
+  // Sólo una entrada limpia de esta pantalla puede tener una selección previa.
+  const url = new URL(window.location.href);
+  if (url.pathname !== POS_HOME_HREF || url.searchParams.has(POS_RETURN_PARAM)) return false;
+  const state = window.history.state;
+  return state && "posOrderId" in state ? state.posOrderId : false;
+}
+
 export function PosScreen({
   tenantSlug,
   locale,
@@ -99,6 +115,7 @@ export function PosScreen({
   bestSellerIds,
   posTipSuggested,
   initialTickets,
+  returnOrderId,
 }: {
   tenantSlug: string;
   locale: Locale;
@@ -110,17 +127,24 @@ export function PosScreen({
   /** El interruptor del dueño: ¿se ofrece propina al cobrar en la caja? */
   posTipSuggested: boolean;
   initialTickets: SavedTicket[];
+  returnOrderId: string | null;
 }) {
   const t = useTranslations("opPos");
   const router = useRouter();
   const money = (cents: number) => formatMoney(cents, { currency, locale });
 
-  const [tickets, setTickets] = useState<Ticket[]>(() =>
-    initialTickets.length > 0 ? initialTickets.map(ticketFromSaved) : [newTicket()],
-  );
-  const [activeKey, setActiveKey] = useState<string>(() =>
-    initialTickets.length > 0 ? initialTickets[0].id : tickets[0].key,
-  );
+  const [tickets, setTickets] = useState(() => initialPosTickets(initialTickets, returnOrderId));
+  const [activeKey, setActiveKey] = useState(tickets[0].key);
+  const entryOrder = useSyncExternalStore(subscribeToHistory, currentEntryOrder, serverEntry);
+  const [entryRead, setEntryRead] = useState(false);
+  if (!entryRead && entryOrder !== undefined) {
+    setEntryRead(true);
+    if (entryOrder !== false && entryOrder !== returnOrderId) {
+      const restored = initialPosTickets(initialTickets, entryOrder);
+      setTickets(restored);
+      setActiveKey(restored[0].key);
+    }
+  }
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [openItem, setOpenItem] = useState<PosMenuItem | null>(null);
@@ -132,6 +156,19 @@ export function PosScreen({
   const nameRef = useRef<HTMLInputElement>(null);
 
   const active = tickets.find((x) => x.key === activeKey) ?? tickets[0];
+
+  useLayoutEffect(() => {
+    if (!entryRead) return;
+    const url = new URL(window.location.href);
+    if (url.pathname !== POS_HOME_HREF) return;
+    const state = { posOrderId: active.orderId };
+    if (url.searchParams.has(POS_RETURN_PARAM)) {
+      url.searchParams.delete(POS_RETURN_PARAM);
+      window.history.replaceState(state, "", url);
+    } else {
+      window.history.replaceState({ ...window.history.state, ...state }, "");
+    }
+  }, [entryRead, active.orderId]);
 
   /**
    * UNA OPERACIÓN A LA VEZ EN TODA LA CAJA. Mientras haya una sin
@@ -198,9 +235,10 @@ export function PosScreen({
   function takeOverTimers() {
     timerGen.current += 1;
     for (const finish of [...liveTimers.current]) finish(false);
+    return timerGen.current;
   }
 
-  useEffect(
+  useLayoutEffect(
     () => () => {
       // Desmontarse ES un relevo: ninguna espera pendiente manda nada.
       timerGen.current += 1;
@@ -231,7 +269,17 @@ export function PosScreen({
   const [lastServerTickets, setLastServerTickets] = useState(initialTickets);
   if (lastServerTickets !== initialTickets) {
     setLastServerTickets(initialTickets);
-    setTickets((prev) => mergeServerTickets(prev, initialTickets));
+    const merged = mergeServerTickets(tickets, initialTickets);
+    if (merged.some((ticket) => ticket.key === activeKey)) {
+      setTickets(merged);
+    } else {
+      // Un refresco también puede enterarse del saldo después de mostrar la
+      // ficha anterior. No trasladar la selección a otro cliente de la fila.
+      const empty = merged.find((ticket) => !ticket.orderId && !ticket.cart.length && !ticket.op && !ticket.customerName);
+      const blank = empty ?? newTicket();
+      setTickets(empty ? merged : [blank, ...merged]);
+      setActiveKey(blank.key);
+    }
   }
 
   // ── Catálogo ──────────────────────────────────────────────────────
@@ -371,7 +419,7 @@ export function PosScreen({
    * secuencia dejando `done` donde estaba, para que el reintento repita
    * exactamente lo que falta — ni más ni menos.
    */
-  async function runOp(key: string, snapshot: Ticket, op: TicketOp): Promise<Ticket> {
+  async function runOp(key: string, snapshot: Ticket, op: TicketOp, gen: number): Promise<Ticket> {
     // Se avanza una copia local con las MISMAS funciones puras que el
     // estado de React: entre dos pasos no hay re-render del que leer.
     let live = snapshot;
@@ -406,6 +454,7 @@ export function PosScreen({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ customerName: op.name }),
       });
+      if (gen !== timerGen.current) return live;
       if (r.verdict.kind !== "ok") return bad(r, "open");
       const body = (r.verdict as { kind: "ok"; body: Record<string, unknown> }).body;
       orderId = body.orderId as string;
@@ -422,6 +471,7 @@ export function PosScreen({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ orderId, customerName: op.name }),
       });
+      if (gen !== timerGen.current) return live;
       if (r.verdict.kind !== "ok") return bad(r, "rename");
       push({ type: "stepDone", token, step: "rename" });
     }
@@ -449,6 +499,7 @@ export function PosScreen({
           requireTokenMark: op.roundEverUncertain,
         },
       );
+      if (gen !== timerGen.current) return live;
       if (r.verdict.kind !== "ok") return bad(r, "round");
       push({ type: "stepDone", token, step: "round" });
     }
@@ -468,6 +519,7 @@ export function PosScreen({
         undefined,
         { orderId },
       );
+      if (gen !== timerGen.current) return live;
       if (r.verdict.kind !== "ok") return bad(r, "total");
       push({
         type: "stepDone",
@@ -486,6 +538,7 @@ export function PosScreen({
     snapshot: Ticket,
     orderId: string,
     token: string,
+    gen: number,
   ): Promise<Ticket> {
     let live = snapshot;
     const push = (e: TicketEvent) => {
@@ -496,6 +549,7 @@ export function PosScreen({
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ orderId }),
     });
+    if (gen !== timerGen.current) return live;
     const v = r.verdict;
     if (v.kind === "ok") push({ type: "finished", token });
     else if (v.kind === "gone") push({ type: "gone", token, reason: t("errorTicketGone") });
@@ -538,11 +592,10 @@ export function PosScreen({
     const gen = timerGen.current;
     const token = op.token;
     let live = await run(begun, op);
-    if (live.op?.state !== "uncertain" || live.op.autoRetried) return live;
+    if (gen !== timerGen.current || live.op?.state !== "uncertain" || live.op.autoRetried) return live;
     const espera = live.op.retryAt === null ? 0 : Math.max(0, live.op.retryAt - Date.now());
-    if (espera > 0 && !(await waitTurn(espera, gen))) {
-      return send(key, live, { type: "retryReleased", token });
-    }
+    if (espera > 0) await waitTurn(espera, gen);
+    if (gen !== timerGen.current) return live;
     // El lote tiene que SEGUIR esperando con este token: mientras el
     // temporizador dormía, un refresco pudo confirmarlo.
     if (!canRunStep(live, token)) return live;
@@ -567,10 +620,10 @@ export function PosScreen({
       shownTotalCents: total,
     });
     if (!begun.op) return;
-    takeOverTimers();
+    const gen = takeOverTimers();
     patchTicket(key, () => begun);
-    const live = await runWithRetry(key, begun, begun.op, (l, o) => runOp(key, l, o));
-    await settle(key, live);
+    const live = await runWithRetry(key, begun, begun.op, (l, o) => runOp(key, l, o, gen));
+    if (gen === timerGen.current) settle(key, live);
   }
 
   /**
@@ -583,28 +636,28 @@ export function PosScreen({
     const op = active.op;
     if (!op || op.retryAt !== null) return;
     if (op.state !== "uncertain" && op.state !== "navigating") return;
-    takeOverTimers();
+    const gen = takeOverTimers();
     if (op.state === "navigating") {
       // El aviso se va mientras se vuelve a intentar abrir el cobro; si
       // tampoco llega, el plazo lo trae de vuelta.
       const retried = send(key, active, { type: "retryNavigation", token: op.token });
-      await goCharge(key, retried, op.token);
+      goCharge(key, retried, op.token);
       return;
     }
     let live = send(key, active, { type: "retry", token: op.token });
     if (!live.op) return;
     live =
       live.op.kind === "discard" && live.orderId
-        ? await runDiscard(key, live, live.orderId, live.op.token)
-        : await runOp(key, live, live.op);
-    await settle(key, live);
+        ? await runDiscard(key, live, live.orderId, live.op.token, gen)
+        : await runOp(key, live, live.op, gen);
+    if (gen === timerGen.current) settle(key, live);
   }
 
   /** Lo que toca cuando la operación llega a su final. */
-  async function settle(key: string, live: Ticket) {
+  function settle(key: string, live: Ticket) {
     const op = live.op;
     if (op?.state === "navigating") {
-      await goCharge(key, live, op.token);
+      goCharge(key, live, op.token);
       return;
     }
     if (op?.state === "confirming") {
@@ -634,7 +687,7 @@ export function PosScreen({
    * navegar. Si la navegación no llega, aparece un aviso con
    * «Reintentar» — nunca una caja editable con un cobro a medio abrir.
    */
-  async function goCharge(key: string, live: Ticket, token: string) {
+  function goCharge(key: string, live: Ticket, token: string) {
     if (!live.orderId) return;
     const gen = timerGen.current;
     // El plazo de la navegación es trabajo diferido como el reintento:
@@ -677,7 +730,7 @@ export function PosScreen({
     });
     patchTicket(key, () => live);
     // Al cancelar, el importe visible pasa a ser el del servidor.
-    if (accept) await goCharge(key, live, op.token);
+    if (accept) goCharge(key, live, op.token);
     else router.refresh();
   }
 
@@ -707,15 +760,15 @@ export function PosScreen({
     const token = newRoundToken();
     const begun = reduceTicket(active, { type: "beginDiscard", token });
     if (!begun.op) return;
-    takeOverTimers();
+    const gen = takeOverTimers();
     patchTicket(key, () => begun);
     // El MISMO camino que el guardado: el DELETE es idempotente, pero
     // también puede volver con un 429, y antes su reintento salía de
     // inmediato y se comía el `Retry-After`.
     const live = await runWithRetry(key, begun, begun.op, (l, o) =>
-      runDiscard(key, l, orderId, o.token),
+      runDiscard(key, l, orderId, o.token, gen),
     );
-    if (!live.op && !live.rejected) openBlankTicket(true, key);
+    if (gen === timerGen.current && !live.op && !live.rejected) openBlankTicket(true, key);
   }
 
   const ticketLabel = (x: Ticket) =>
@@ -1062,13 +1115,7 @@ function TicketPanel({
   const exits = ticketExits(ticket);
   /** Cuándo despierta el reintento automático que está esperando. */
   const retryAt = ticket.op?.retryAt ?? null;
-  /**
-   * El reloj de la espera: mientras hay un reintento en camino el aviso
-   * dice los segundos que FALTAN. Decía «en unos segundos» con un
-   * `Retry-After` que puede ser medio minuto.
-   */
-  const now = useTickingNow(retryAt !== null);
-  const retrySeconds = retryAt === null ? 0 : Math.max(0, Math.ceil((retryAt - now) / 1000));
+
   const missingName = !ticket.customerName.trim();
   // Plegado en compacto ⇒ el detalle no se muestra. En ancho, siempre.
   const detail = (sheetOpen ? "" : "hidden ") + "@[62rem]:flex";
@@ -1359,7 +1406,7 @@ function TicketPanel({
           <p role="alert" className="mt-2 text-xs text-danger leading-tight">
             {waiting
               ? retryAt !== null
-                ? t("retryingIn", { seconds: retrySeconds })
+                ? <RetryCountdown key={retryAt} until={retryAt} />
                 : t(UNCERTAIN_KEY[ticket.op?.uncertainReason ?? "unknown"])
               : navFailed
                 ? t("navFailed")
@@ -1378,14 +1425,14 @@ function TicketPanel({
  * (hay un reintento esperando). `Date.now()` no se puede leer en el
  * render, así que el paso del tiempo entra por el estado.
  */
-function useTickingNow(on: boolean): number {
+function RetryCountdown({ until }: { until: number }) {
+  const t = useTranslations("opPos");
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!on) return;
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [on]);
-  return now;
+  }, []);
+  return t("retryingIn", { seconds: Math.max(0, Math.ceil((until - now) / 1000)) });
 }
 
 /** Opciones y nota de una línea YA enviada, con los nombres de la carta. */

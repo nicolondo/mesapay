@@ -371,10 +371,10 @@ describe("adónde vuelve el que cobra, según la mesa de la cuenta", () => {
       conMesa("pos");
       m.session = { user: { id: "u1", role, restaurantId: "r1" } };
       expect((await flow()).props).toMatchObject({
-        staffHomeHref: "/operator/caja",
+        staffHomeHref: "/operator/caja?de=o1",
         // La solicitud pendiente se espera EN LA CAJA: una ronda de caja
         // sin cobrar no aparece en Salón.
-        staffServeHref: "/operator/caja",
+        staffServeHref: "/operator/caja?de=o1",
         // Y el cobro es el mismo: no hay un segundo motor.
         doneHref: "/t/sample/pay/o1/done?op=1",
       });

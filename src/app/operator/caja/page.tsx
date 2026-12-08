@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { getLocale } from "next-intl/server";
 import { db } from "@/lib/db";
@@ -9,7 +10,7 @@ import { LIVE_ITEMS_FILTER, readLiveOrderTotals } from "@/lib/orderTotals";
 import { getCurrencyForCountry } from "@/lib/billing/countries";
 import { OPEN_POS_ORDER_FILTER } from "@/lib/pos/posTicket";
 import { topSellingMenuItemIds } from "@/lib/pos/posBestSellers";
-import { isTerminalMethod } from "@/lib/pos/posAwaiting";
+import { isTerminalMethod, POS_RETURN_PARAM } from "@/lib/pos/posAwaiting";
 import type { Locale } from "@/i18n/config";
 import { PosScreen } from "./PosScreen";
 
@@ -26,7 +27,9 @@ export const dynamic = "force-dynamic";
  * aislada. Así no existe ninguna palanca de configuración que alguien
  * pueda dejar puesta en el servidor. Ver src/lib/pos/posTableKind.ts.
  */
-export default async function CajaPage() {
+export default async function CajaPage({ searchParams }: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   // LA MISMA política que las rutas que escriben tiquetes, en un solo
   // sitio (src/lib/pos/posPolicy.ts): rol, «solo el administrador cobra»
   // y el interruptor del comercio. Cualquier negativa es un 404 — la
@@ -121,8 +124,28 @@ export default async function CajaPage() {
     ),
   );
 
+  const from = (await searchParams)[POS_RETURN_PARAM];
+  const openOrder = openTickets.find((ticket) => ticket.id === from);
+  let returnOrderId: string | null = null;
+  if (openOrder) {
+    // Un enlace escrito en la barra tampoco elige una ficha de este comercio.
+    // El checkout, su confirmación y la espera del datáfono comparten esta ruta.
+    const request = await headers();
+    const referer = request.get("referer");
+    const checkoutPath = `/t/${tenant.slug}/pay/${openOrder.id}`;
+    if (referer && URL.canParse(referer)) {
+      const source = new URL(referer);
+      const sameOrigin = request.get("sec-fetch-site") === "same-origin"
+        || (!request.has("sec-fetch-site") && source.host === request.get("host"));
+      if (sameOrigin && (source.pathname === checkoutPath || source.pathname.startsWith(`${checkoutPath}/`))) {
+        returnOrderId = openOrder.id;
+      }
+    }
+  }
+
   return (
     <PosScreen
+      returnOrderId={returnOrderId}
       tenantSlug={tenant.slug}
       locale={locale}
       currency={currency}
@@ -176,7 +199,8 @@ export default async function CajaPage() {
             paid,
             tips,
           ),
-          awaitingPaymentCents: awaiting.reduce((s, p) => s + p.amountCents + p.tipCents, 0),
+          // La solicitud del datáfono ya incluye la propina en amountCents.
+          awaitingPaymentCents: awaiting.reduce((s, p) => s + p.amountCents, 0),
           awaitingTerminal: awaiting.some((p) => isTerminalMethod(p.method)),
           roundTokens: o.rounds
             .map((r) => r.clientToken)

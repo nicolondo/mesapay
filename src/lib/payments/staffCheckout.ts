@@ -17,7 +17,7 @@
  *
  * Archivo puro (sin servidor): se testea sin base de datos.
  */
-import { POS_HOME_HREF } from "@/lib/pos/posAwaiting";
+import { posHomeHrefFrom } from "@/lib/pos/posAwaiting";
 
 /** Roles que pueden cobrar una cuenta desde el checkout en modo staff. */
 export const CHECKOUT_STAFF_ROLES = [
@@ -100,11 +100,15 @@ export function staffCheckoutRoutes(
     // decide la caja al reconciliar con el servidor —una cuenta saldada
     // desaparece de los tiquetes abiertos, una con abono parcial sigue
     // en la tira con su saldo—.
-    homeHref: fromPos ? POS_HOME_HREF : "/operator/tables",
+    // Con la CUENTA en la URL: la caja necesita saber de qué cuenta
+    // vuelve el cajero para seleccionar la ficha correcta —en blanco si
+    // se saldó, la de esa cuenta si quedó un abono—. La valida contra
+    // sus tiquetes abiertos antes de hacerle caso.
+    homeHref: fromPos ? posHomeHrefFrom(orderId) : "/operator/tables",
     // Lo mismo con la solicitud pendiente (efectivo, datáfono): en el
     // mostrador se espera EN LA CAJA, no en Salón, donde una ronda de
     // caja sin cobrar ni siquiera aparece.
-    serveHref: fromPos ? POS_HOME_HREF : "/operator/serve",
+    serveHref: fromPos ? posHomeHrefFrom(orderId) : "/operator/serve",
   };
 }
 

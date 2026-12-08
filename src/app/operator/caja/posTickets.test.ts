@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { addToCart, type PosMenuItem } from "./posCart";
 import {
   canRunStep,
+  initialPosTickets,
   mergeServerTickets,
   newRoundToken,
   newTicket,
@@ -813,5 +814,24 @@ describe("un cobro en curso congela la ficha", () => {
     expect(ida.awaitingPaymentCents).toBe(0);
     expect(ida.awaitingTerminal).toBe(false);
     expect(ticketFrozen(ida)).toBe(false);
+  });
+});
+
+describe("la ficha activa al volver del cobro", () => {
+  const alicia = saved({ id: "a", customerName: "Alicia", paidFoodCents: 100_000 });
+  const bernardo = saved({ id: "b", customerName: "Bernardo" });
+
+  it("tras el saldo, Alicia ya no está y la siguiente ronda se arma en blanco", () => {
+    const [active, other] = initialPosTickets([bernardo], alicia.id);
+    expect(active.orderId).toBeNull();
+    expect(ticketIsEmpty(active)).toBe(true);
+    expect(other.customerName).toBe("Bernardo");
+  });
+
+  it("tras el abono, retoma a Alicia aunque Bernardo sea el primero", () => {
+    const [active, other] = initialPosTickets([bernardo, alicia], alicia.id);
+    expect(active.customerName).toBe("Alicia");
+    expect(ticketTotalCents(active)).toBe(180_000);
+    expect(other.customerName).toBe("Bernardo");
   });
 });

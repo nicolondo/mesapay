@@ -117,8 +117,8 @@ describe("staffCheckoutRoutes y el tiquete de caja", () => {
       // una ronda de caja sin cobrar no aparece en Salón.
       expect(staffCheckoutRoutes(role, { ...ids, fromPos: true })).toEqual({
         ...MAIN.admin,
-        homeHref: "/operator/caja",
-        serveHref: "/operator/caja",
+        homeHref: "/operator/caja?de=o1",
+        serveHref: "/operator/caja?de=o1",
       });
     },
   );

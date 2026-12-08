@@ -69,6 +69,7 @@ import { getEmailTranslator } from "@/lib/emailIntl";
 import { formatDate, formatMoney } from "@/lib/format";
 import { getCurrencyForCountry } from "@/lib/billing/countries";
 import { isModuleEnabled } from "@/lib/modules";
+import { posAutoPrintFor } from "@/lib/pos/posSettings";
 import { isIssuedBeforePayment, type InvoiceSnapshot } from "@/lib/invoice";
 import {
   CUSTOMER_INVOICE_JOB_KIND,
@@ -207,8 +208,8 @@ export async function enqueueInvoicePrintDetailed(
     requireReachable?: boolean;
     /**
      * Fuerza la decisión de impresión automática para esta cuenta. Lo
-     * usa el POS de caja: el dueño decide con `posPrintTicket` si cada
-     * venta de mostrador saca tiquete, y esa decisión es de LA CAJA, no
+     * usa el POS de caja: el dueño decide con `posPrintTicket` si un
+     * comprobante de mostrador ya emitido se imprime, y esa decisión es de LA CAJA, no
      * del interruptor general de facturas del comercio.
      * `undefined` = manda el del comercio, que es lo de siempre.
      */
@@ -396,7 +397,13 @@ export async function printAcceptedDianInvoice(args: {
         orderId: true,
         invoiceNumber: true,
         snapshot: true,
-        order: { select: { locale: true } },
+        order: {
+          select: {
+            locale: true,
+            table: { select: { kind: true } },
+            restaurant: { select: { posPrintTicket: true, serviceMode: true } },
+          },
+        },
       },
     });
     if (!inv || inv.restaurantId !== args.restaurantId) return;
@@ -404,6 +411,7 @@ export async function printAcceptedDianInvoice(args: {
       ...invoicePrintArgs(inv, inv.order),
       dian: { cufe: args.cufe, qrUrl: args.qrUrl },
       trigger: "dian_accepted",
+      autoPrint: posAutoPrintFor(inv.order.table?.kind, inv.order.restaurant),
     });
     if (n > 0) {
       console.log("[print-queue] factura electrónica encolada", {

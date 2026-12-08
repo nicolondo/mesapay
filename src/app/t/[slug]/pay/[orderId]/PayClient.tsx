@@ -1,7 +1,7 @@
 "use client";
 
 import { displayOrderCode } from "@/lib/orderCode";
-import { POS_HOME_HREF } from "@/lib/pos/posAwaiting";
+import { isPosHomeHref } from "@/lib/pos/posAwaiting";
 import { MoneyInput } from "@/components/MoneyInput";
 import { startTransition, useTransition } from "react";
 import { MixedPaymentPanel, type ApprovedPaymentView } from "@/components/payments/MixedPaymentPanel";
@@ -1467,7 +1467,7 @@ export function PayClient({
             {/* Un tiquete de mostrador no vuelve a Mesas sino a la caja
                 (lo decide el servidor en `staffCheckoutRoutes`), así que
                 el rótulo tiene que decir lo mismo que hace el enlace. */}
-            {staffHomeHref === POS_HOME_HREF ? t("backToCaja") : t("backToTables")}
+            {isPosHomeHref(staffHomeHref) ? t("backToCaja") : t("backToTables")}
           </Link>
         </div>
       )}

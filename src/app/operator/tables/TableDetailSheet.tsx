@@ -28,6 +28,7 @@ import { roleLabelKey } from "@/lib/orders/placedBy";
 import { canResolveTerminalCharge } from "@/lib/payments/terminalResolve";
 import type { CompPolicyView } from "@/lib/staffPolicies";
 import { TABLE_MOVE_ADMIN_ONLY_ERROR } from "@/lib/tableMoveControl";
+import { MOVE_ITEMS_MAX } from "@/lib/moveOrderItem";
 import {
   cancellationRequiresAdmin,
   hasPreparationStarted,
@@ -343,6 +344,12 @@ export function TableDetailSheet({
   const setOpenRef = useRef(setOpen);
   useEffect(() => { setOpenRef.current = setOpen; }, [setOpen]);
   const closingFromPopRef = useRef(false);
+  // Atrás (o el swipe-back de iOS / el botón físico de Android) en modo
+  // selección SALE DEL MODO en vez de cerrar la ficha: es lo que espera quien
+  // marcó un plato por error, y cerrar la ficha entera le haría perder la
+  // selección sin pedírselo. Devuelve true cuando se quedó con el Atrás; la
+  // ficha entonces vuelve a poner su entry y conserva su contrato.
+  const consumeBackRef = useRef<() => boolean>(() => false);
   useEffect(() => {
     if (!open) return;
     if (typeof window === "undefined") return;
@@ -358,6 +365,10 @@ export function TableDetailSheet({
     // abierta. Arreglarlo pide comparar `history.state.mesapaySheet` con
     // el `marker` propio, con el riesgo de timing que eso trae; va aparte.
     const onPop = () => {
+      if (consumeBackRef.current()) {
+        window.history.pushState({ mesapaySheet: marker }, "");
+        return;
+      }
       closingFromPopRef.current = true;
       setOpenRef.current(false);
     };
@@ -409,6 +420,18 @@ export function TableDetailSheet({
     name: string;
   } | null>(null);
   const [moveItemErr, setMoveItemErr] = useState<string | null>(null);
+  // MODO «SELECCIONAR PLATOS PARA MOVER» — traslado parcial de VARIOS platos
+  // en una sola operación. Lo pidió el dueño: hasta ahora un traslado parcial
+  // era plato por plato, así que mover media mesa eran seis idas y vueltas al
+  // selector de mesas (y seis rondas sueltas en la cuenta destino). La hoja de
+  // mesa destino es LA MISMA que la de un plato; lo único nuevo es la
+  // selección. `selectedIds` se filtra siempre contra los platos que siguen
+  // vivos (ver `selected`), así que el refresco en vivo no deja marcada una
+  // línea que otro usuario ya canceló o movió.
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [showMoveManySheet, setShowMoveManySheet] = useState(false);
+  const [moveManyErr, setMoveManyErr] = useState<string | null>(null);
   // Cancelar la orden completa — sólo aplica cuando la cocina no
   // ha plateado nada (status placed/in_kitchen). Una vez cancelada
   // cerramos el sheet y refrescamos.
@@ -633,6 +656,74 @@ export function TableDetailSheet({
     }
   }
 
+  /**
+   * Códigos del traslado por lotes → copy traducido. Los que señalan a un
+   * plato concreto llegan con `items`, y el aviso lo nombra: si otro usuario
+   * canceló «Arroz de prueba» entre la selección y el envío, el mesero tiene
+   * que saber CUÁL fue, no sólo que falló.
+   */
+  function moveManyErrorMessage(body: {
+    error?: string;
+    items?: { id?: string; name?: string }[];
+    max?: number;
+  }): string {
+    const names = (body.items ?? [])
+      .map((it) => it.name)
+      .filter((name): name is string => !!name)
+      .join(", ");
+    switch (body.error) {
+      case "order_has_payments":
+        return tr("moveItemsOrderHasPayments");
+      case "target_order_has_payments":
+        return tr("moveItemsTargetHasPayments");
+      case "items_too_many":
+        return tr("moveItemsTooMany", { max: body.max ?? MOVE_ITEMS_MAX });
+      case "operation_conflict":
+        return tr("moveItemsChanged");
+      case "item_cancelled":
+        return names
+          ? tr("moveItemsItemGone", { name: names })
+          : tr("moveItemCancelled");
+      // items_required / items_mixed_orders no deberían llegar desde esta
+      // pantalla (las casillas son de UNA cuenta): copy genérico.
+      default:
+        return moveErrorMessage(body.error);
+    }
+  }
+
+  /**
+   * Mueve TODOS los platos marcados a la mesa destino. El servidor lo hace
+   * como una sola operación: o llegan todos o no se mueve ninguno.
+   */
+  async function moveSelectedToTable(targetTableId: string) {
+    if (moveLocked) {
+      setMoveManyErr(tr("moveAdminOnly"));
+      return;
+    }
+    if (selected.length === 0) return;
+    setMoveManyErr(null);
+    try {
+      const r = await fetch(`/api/operator/order-items/move`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ itemIds: selected, targetTableId }),
+      });
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        setMoveManyErr(moveManyErrorMessage(j));
+        return;
+      }
+      // Los platos se fueron a otra mesa; cerramos picker, modo y ficha, y
+      // forzamos el re-render del server (misma razón que moveItemToTable:
+      // la grilla de las DOS mesas tiene que reflejar el cambio).
+      exitSelectMode();
+      setOpen(false);
+      startTx(() => router.refresh());
+    } catch {
+      setMoveManyErr(tr("moveItemsFailed"));
+    }
+  }
+
   async function cancelItem(
     itemId: string,
     reason: string,
@@ -840,6 +931,70 @@ export function TableDetailSheet({
   // Aplanamos rondas pero conservamos el seq como header — útil para
   // mostrar "Ronda 2" cuando el cliente pidió segunda vuelta.
   const visibleRounds = rounds.filter((r) => r.status !== "cancelled");
+
+  // Mismas condiciones que el botón «Mover» de cada fila: lo que se puede
+  // mover de a uno es exactamente lo que se puede seleccionar. Los cargos
+  // (líneas libres) no se trasladan —tampoco hoy— y los cancelados / no
+  // cobrados ya no viven en las rondas visibles.
+  const canMoveItems =
+    !invoiceLocked && !manual && !moveLocked && allTables.length > 0;
+  const movableIds = canMoveItems
+    ? visibleRounds.flatMap((r) => r.items.map((it) => it.id))
+    : [];
+  // La verdad de la selección: lo marcado QUE SIGUE VIVO. Si el poll se lleva
+  // un plato seleccionado, desaparece de la cuenta y del contador sin que el
+  // mesero tenga que hacer nada.
+  const selected = selectedIds.filter((id) => movableIds.includes(id));
+  // Con un solo plato trasladable el botón «Mover» de la fila ya hace el
+  // trabajo: ofrecer «mover varios» sería una pantalla de más para nada.
+  const canSelectToMove = canMoveItems && movableIds.length >= 2;
+  const allSelected =
+    movableIds.length > 0 && selected.length >= Math.min(movableIds.length, MOVE_ITEMS_MAX);
+
+  function exitSelectMode() {
+    setSelectMode(false);
+    setSelectedIds([]);
+    setShowMoveManySheet(false);
+    setMoveManyErr(null);
+  }
+  function toggleSelected(id: string) {
+    setMoveManyErr(null);
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  }
+
+  // Atrás y Escape: primero cierran la hoja de mesa destino, después salen
+  // del modo selección. La ficha sólo se cierra cuando no hay nada de esto
+  // abierto, igual que antes.
+  useEffect(() => {
+    consumeBackRef.current = () => {
+      if (showMoveManySheet) {
+        setShowMoveManySheet(false);
+        setMoveManyErr(null);
+        return true;
+      }
+      if (!selectMode) return false;
+      exitSelectMode();
+      return true;
+    };
+  });
+  useEffect(() => {
+    if (!selectMode) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      consumeBackRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectMode]);
+  // Cerrar la ficha limpia el modo: al reabrirla no queda una selección
+  // colgada de la visita anterior.
+  useEffect(() => {
+    if (!open) exitSelectMode();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
 
   return (
     <>
@@ -1199,13 +1354,19 @@ export function TableDetailSheet({
                 !canAdd &&
                 !canCharge &&
                 !canMove &&
+                !canSelectToMove &&
                 !canCancelOrder &&
                 !canAddFreeLine &&
                 !canPrebill
               )
                 return null;
+              // Mientras se seleccionan platos, las acciones de la cuenta se
+              // esconden: la única decisión abierta es a qué mesa van los
+              // marcados (y salir), y la barra de abajo manda.
               return (
-                <div className="space-y-2">
+                <div
+                  className={"space-y-2" + (selectMode ? " hidden" : "")}
+                >
                   {canAdd && (
                     <Link
                       prefetch={false}
@@ -1341,6 +1502,22 @@ export function TableDetailSheet({
                       manualInvoice={manual}
                     />
                   )}
+                  {/* Traslado PARCIAL de varios platos. Va antes de «Mover a
+                      otra mesa» (la cuenta entera) porque es el caso más
+                      frecuente: casi nunca se muda la mesa completa. */}
+                  {canSelectToMove && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoveManyErr(null);
+                        setSelectedIds([]);
+                        setSelectMode(true);
+                      }}
+                      className="mp-btn mp-btn--secondary mp-btn--block"
+                    >
+                      {tr("moveItemsStart")}
+                    </button>
+                  )}
                   {canMove && (
                     <button
                       type="button"
@@ -1421,8 +1598,14 @@ export function TableDetailSheet({
                       !it.servedAt &&
                       it.kitchenStatus !== "ready" &&
                       !it.expediteRequestedAt;
-                    return (
-                      <li key={it.id} className="px-3 py-2.5">
+                    const isSelected = selected.includes(it.id);
+                    // Tope del lote: con la selección llena, las casillas
+                    // restantes se apagan en vez de dejar armar una petición
+                    // que el servidor va a rebotar.
+                    const atCap =
+                      !isSelected && selected.length >= MOVE_ITEMS_MAX;
+                    const row = (
+                      <>
                         <div className="flex items-baseline gap-2">
                           <span className="font-mono tabular text-muted shrink-0">
                             {it.qty}
@@ -1500,7 +1683,12 @@ export function TableDetailSheet({
                                 </span>
                               )}
                           </div>
-                          <div className="flex items-center gap-1.5">
+                          <div
+                            className={
+                              "flex items-center gap-1.5" +
+                              (selectMode ? " hidden" : "")
+                            }
+                          >
                             {/* Mover — reasigna ESTE plato a otra
                                 mesa. Dos casos reales: el mesero lo
                                 cargó en la mesa equivocada, o el
@@ -1620,6 +1808,34 @@ export function TableDetailSheet({
                             ) : null}
                           </div>
                         </div>
+                      </>
+                    );
+                    // En modo selección la fila ENTERA es la casilla (más
+                    // superficie que el cuadrito en una pantalla de 360 px) y
+                    // las acciones por plato quedan escondidas: con el pulgar
+                    // encima de «Cancelar» un toque mal puesto saldría caro.
+                    return (
+                      <li
+                        key={it.id}
+                        className={
+                          "px-3 py-2.5" +
+                          (selectMode && isSelected ? " bg-terracotta/10" : "")
+                        }
+                      >
+                        {selectMode ? (
+                          <label className="flex min-h-11 cursor-pointer items-start gap-3">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              disabled={atCap}
+                              onChange={() => toggleSelected(it.id)}
+                              className="mt-0.5 h-6 w-6 shrink-0 accent-terracotta disabled:opacity-40"
+                            />
+                            <div className="min-w-0 flex-1">{row}</div>
+                          </label>
+                        ) : (
+                          row
+                        )}
                       </li>
                     );
                   })}
@@ -1654,6 +1870,14 @@ export function TableDetailSheet({
                 <div className="border-b border-hairline bg-op-bg/60 px-3 py-1.5 font-mono text-[10px] tracking-[0.15em] uppercase text-muted">
                   {tr("freeLinesTitle")}
                 </div>
+                {/* En modo selección se explica por qué estas filas no traen
+                    casilla: un cargo no pasó por cocina y no se traslada
+                    (tampoco hoy, de a uno). */}
+                {selectMode && (
+                  <p className="border-b border-hairline px-3 py-1.5 text-[11px] leading-snug text-op-muted">
+                    {tr("moveItemsChargesNote")}
+                  </p>
+                )}
                 <ul className="divide-y divide-hairline">
                   {freeLines.map((l) => {
                     const lineCents = l.priceCents * l.qty;
@@ -1739,6 +1963,56 @@ export function TableDetailSheet({
                 informativo: no suma a ningún total. */}
             <LiveCancelledItems orderId={orderId} liveRounds={rounds} liveFreeLines={freeLines} />
 
+            {/* Barra de selección: pegada al pie de la hoja para que el
+                contador y las dos salidas («Mover seleccionados» / «Salir»)
+                estén siempre bajo el pulgar, sin tener que volver al tope de
+                una cuenta larga. */}
+            {selectMode && (
+              <div className="sticky bottom-0 -mx-1 space-y-2 border-t border-hairline bg-paper/95 px-1 pt-3 pb-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] tracking-wider uppercase text-op-muted">
+                    {tr("moveItemsSelected", { count: selected.length })}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedIds(
+                        allSelected ? [] : movableIds.slice(0, MOVE_ITEMS_MAX),
+                      )
+                    }
+                    className="rounded-full px-2 py-1 font-mono text-[10px] tracking-wider uppercase text-op-muted hover:bg-op-bg hover:text-op-text"
+                  >
+                    {allSelected
+                      ? tr("moveItemsSelectNone")
+                      : tr("moveItemsSelectAll")}
+                  </button>
+                </div>
+                {movableIds.length > MOVE_ITEMS_MAX && (
+                  <p className="text-[11px] leading-snug text-op-muted">
+                    {tr("moveItemsMax", { max: MOVE_ITEMS_MAX })}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  disabled={selected.length === 0}
+                  onClick={() => {
+                    setMoveManyErr(null);
+                    setShowMoveManySheet(true);
+                  }}
+                  className="inline-flex h-11 w-full items-center justify-center rounded-full bg-ink text-sm font-medium text-bone hover:bg-ink/90 disabled:opacity-40"
+                >
+                  {tr("moveItemsMove")}
+                </button>
+                <button
+                  type="button"
+                  onClick={exitSelectMode}
+                  className="mp-btn mp-btn--secondary mp-btn--block"
+                >
+                  {tr("moveItemsExit")}
+                </button>
+              </div>
+            )}
+
             <p className="text-[10px] text-op-muted">
               {tr("autoRefreshNote")}
             </p>
@@ -1792,6 +2066,22 @@ export function TableDetailSheet({
             setSavedInvoiceRequest(summary);
             startTx(() => router.refresh());
           }}
+        />
+      )}
+
+      {/* Mesa destino del LOTE: la misma hoja que la de un plato (libre u
+          ocupada, mismo texto de ayuda); sólo cambia el encabezado. */}
+      {showMoveManySheet && !moveLocked && selected.length > 0 && (
+        <MoveItemSheet
+          eyebrow={tr("moveItemsPickTitle")}
+          itemName={tr("moveItemsSelected", { count: selected.length })}
+          allTables={allTables}
+          err={moveManyErr}
+          onClose={() => {
+            setShowMoveManySheet(false);
+            setMoveManyErr(null);
+          }}
+          onPick={(tid) => moveSelectedToTable(tid)}
         />
       )}
 
@@ -1907,12 +2197,15 @@ function MoveTableSheet({
  */
 function MoveItemSheet({
   itemName,
+  eyebrow,
   allTables,
   err,
   onClose,
   onPick,
 }: {
   itemName: string;
+  /** Encabezado chico. Sin él, «Mover plato» (el traslado de uno). */
+  eyebrow?: string;
   allTables: AllTable[];
   err: string | null;
   onClose: () => void;
@@ -1939,7 +2232,7 @@ function MoveItemSheet({
         ref={sheetRef}
         role="dialog"
         aria-modal="true"
-        aria-label={tr("moveItemFromDish")}
+        aria-label={eyebrow ?? tr("moveItemFromDish")}
         tabIndex={-1}
         onKeyDown={trapTabWithin}
         className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
@@ -1948,7 +2241,7 @@ function MoveItemSheet({
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-muted">
-              {tr("moveItemFromDish")}
+              {eyebrow ?? tr("moveItemFromDish")}
             </div>
             <h2 className="font-display text-2xl mt-1">{itemName}</h2>
           </div>

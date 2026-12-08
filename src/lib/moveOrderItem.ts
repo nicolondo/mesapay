@@ -10,6 +10,14 @@ import type { KitchenState, OrderStatus } from "@prisma/client";
  * entera hasta el cierre de caja. Como funciones puras se testean sin DB.
  */
 
+/**
+ * Tope de platos por traslado. Una ronda real no pasa de unas decenas, y la
+ * pantalla tampoco deja marcar más: vive acá (con las reglas puras, sin
+ * dependencias de servidor) para que la UI y el endpoint usen el MISMO
+ * número en vez de dos copias que se desincronizan.
+ */
+export const MOVE_ITEMS_MAX = 50;
+
 export type MoveBlockReason =
   | "item_cancelled"
   | "same_table"
@@ -159,4 +167,93 @@ export function syncedTargetOrderStatus(
   if (currentRank === undefined || incomingRank === undefined) return null;
   if (currentRank > incomingRank) return incomingRoundStatus;
   return null;
+}
+
+/**
+ * Un plato que se va de la cuenta, con lo que hace falta para decidir en qué
+ * ronda aterriza. `roundId` es el de la ronda de ORIGEN (null en líneas
+ * antiguas que nacieron sin ronda).
+ */
+export type MovableItem = {
+  id: string;
+  roundId: string | null;
+  kitchenStatus: KitchenState;
+  servedAt: Date | null;
+  preparationStartedAt: Date | null;
+  round: { kitchenStartedAt: Date | null; readyAt: Date | null } | null;
+};
+
+/** Una ronda NUEVA en la cuenta destino y los platos que la van a ocupar. */
+export type DestinationRound<T extends MovableItem> = {
+  /** Ronda de origen que comparten estos platos — de ahí salen placedAt y autoría. */
+  sourceRoundId: string | null;
+  state: DestinationRoundState;
+  items: T[];
+};
+
+const earliest = (a: Date | null, b: Date | null) =>
+  a && b ? (a < b ? a : b) : (a ?? b);
+const latest = (a: Date | null, b: Date | null) =>
+  a && b ? (a > b ? a : b) : (a ?? b);
+
+/**
+ * CÓMO SE REPARTEN VARIOS PLATOS EN RONDAS NUEVAS.
+ *
+ * Trasladar tres platos no puede abrir tres rondas: en la mesa destino se
+ * verían como tres pedidos distintos cuando salieron juntos de la misma
+ * cocina. Pero tampoco caben todos en una sola, porque `Round.status` es el
+ * roll-up del eslabón más débil: meter un plato YA ENTREGADO en la misma
+ * ronda que uno «por preparar» obligaría a que la ronda fuera `placed`, y la
+ * cocina volvería a mostrar el entregado como pendiente — justo el
+ * re-disparo de comanda que #397 vino a evitar.
+ *
+ * Así que se agrupa por (ronda de origen, estado de cocina):
+ *
+ * - Mismo estado y misma ronda de origen ⇒ UNA ronda. Es el caso normal:
+ *   el mesero selecciona varios platos de la misma ronda y llegan juntos.
+ * - Estados distintos ⇒ una ronda por estado, por el roll-up de arriba.
+ * - Rondas de origen distintas ⇒ rondas distintas, porque `placedAt`,
+ *   `kitchenStartedAt`, `readyAt` y el «Montó: X» salen de la ronda de
+ *   origen: fusionarlas falsearía a quién preguntarle por el plato y
+ *   cuánto lleva esperando.
+ *
+ * Los sellos de tiempo de la ronda se consolidan como lo que significan
+ * para una ronda: empezó a cocinarse cuando arrancó su PRIMER plato
+ * (`earliest`) y estuvo lista cuando estuvo listo el ÚLTIMO (`latest`).
+ * Nunca se inventa un sello nuevo, así que el traslado no reinicia ningún
+ * reloj del pase.
+ *
+ * El orden de las rondas que devuelve es el de los platos que entraron, que
+ * es el que la ficha de la mesa ya le muestra al mesero.
+ */
+export function destinationRounds<T extends MovableItem>(
+  items: T[],
+): DestinationRound<T>[] {
+  const groups: DestinationRound<T>[] = [];
+  const byKey = new Map<string, DestinationRound<T>>();
+  for (const item of items) {
+    const state = destinationRoundState(item, item.round);
+    const key = `${item.roundId ?? ""}|${state.status}`;
+    const existing = byKey.get(key);
+    if (!existing) {
+      const group: DestinationRound<T> = {
+        sourceRoundId: item.roundId,
+        state,
+        items: [item],
+      };
+      byKey.set(key, group);
+      groups.push(group);
+      continue;
+    }
+    existing.items.push(item);
+    existing.state = {
+      status: existing.state.status,
+      kitchenStartedAt: earliest(
+        existing.state.kitchenStartedAt,
+        state.kitchenStartedAt,
+      ),
+      readyAt: latest(existing.state.readyAt, state.readyAt),
+    };
+  }
+  return groups;
 }

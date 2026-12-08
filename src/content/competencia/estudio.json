@@ -15019,12 +15019,12 @@
     "brechaPortada": {
       "competidorId": "waro",
       "nombre": "Waro (Waro Colombia)",
-      "perfil": "P3",
+      "perfil": "P2",
       "portada": 30000,
-      "piso": 1410000,
-      "veces": 47,
+      "piso": 470000,
+      "veces": 15.666666666666666,
       "calculable": true,
-      "plan": "3x Plan Base Operativo + FE DIAN por documento",
+      "plan": "Plan Base Operativo + FE DIAN por documento",
       "motivo": "",
       "url": "https://warocol.com/blog/waro-vs-fudo-restaurantes"
     }

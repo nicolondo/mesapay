@@ -48,6 +48,11 @@ export async function SiteFooter() {
               </a>
             </li>
             <li>
+              <Link href={ROUTES.comparativa} className={linkCls}>
+                {t("nav.comparativa")}
+              </Link>
+            </li>
+            <li>
               <a href={`#${SECTION.faq}`} className={linkCls}>
                 {t("nav.faq")}
               </a>

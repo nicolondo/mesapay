@@ -132,6 +132,37 @@ body {
 .font-mono { font-family: var(--font-mono); font-feature-settings: "tnum" 1, "zero" 1; }
 .tabular { font-variant-numeric: tabular-nums; }
 
+/* Tablas del estudio público de competencia (/comparativa). Son ~4.000
+   celdas: con las utilidades repetidas en cada una, el mismo string de
+   clases viajaba miles de veces en el HTML y otra vez en el payload RSC.
+   Acá van las tres que se repiten en cada fila. */
+.cmp-th {
+  border-bottom: 1px solid var(--hairline-2);
+  background: var(--paper);
+  padding: 0.625rem 0.75rem;
+  font-size: 12px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.cmp-td {
+  border-bottom: 1px solid var(--hairline);
+  padding: 0.75rem;
+  vertical-align: top;
+}
+.cmp-src {
+  border-radius: 2px;
+  text-underline-offset: 2px;
+  text-decoration-color: var(--hairline-2);
+}
+.cmp-src:hover { text-decoration-line: underline; }
+.cmp-src:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.cmp-g { font-size: 15px; line-height: 1; }
+.cmp-g-si { color: var(--terracotta-2); }
+.cmp-g-parcial { color: var(--gold); }
+.cmp-g-no, .cmp-g-no_verificado { color: var(--muted-2); }
+
 .scroll-hide::-webkit-scrollbar { display: none; }
 .scroll-hide { scrollbar-width: none; }
 

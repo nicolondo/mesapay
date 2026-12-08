@@ -171,6 +171,7 @@
       "product": "Product",
       "start": "Getting started",
       "plans": "Plans",
+      "comparativa": "Comparison",
       "faq": "FAQ",
       "signIn": "Sign in",
       "bookDemo": "Book a demo",
@@ -430,6 +431,7 @@
     "title": "What each restaurant system costs and does in Colombia",
     "intro": "Monthly cost and features of {competidores} providers operating in Colombia, under three restaurant profiles. Every figure and every cell links to the page where it was checked.",
     "cutoff": "Data checked on {fecha}",
+    "methodLine": "Public sources only: each provider's pricing page, product pages and documentation. No quotes, no demos and no third-party reviews. What is not published is marked as not published; it is never estimated.",
     "method": {
       "eyebrow": "Method",
       "title": "How this study was made",
@@ -528,6 +530,7 @@
       },
       "payments": {
         "title": "Processing payments costs more than the software",
+        "titleAlt": "Software and payment processing are two separate bills",
         "body": "For profile {perfil}, software with a closed cost runs from {swMin} to {swMax} a month. Taking card payments for that same restaurant costs between {pagoMin} and {pagoMax} a month depending on the provider. They are two separate bills.",
         "note": "Commissions include VAT on the commission where the provider states it, and the card terminal amortised over 24 months where it is required."
       },
@@ -544,7 +547,7 @@
         "cellMesapay": "{si} of {celdas}"
       },
       "unverified": {
-        "title": "Almost half the matrix came out \"not verified\"",
+        "title": "{porcentaje} of the matrix came out “not verified”",
         "body": "{noVerificado} of {total} cells: the provider's public source neither confirms nor denies it. A \"no\" is only written when a source says so.",
         "note": "This page publishes the matrix with its gaps in plain sight. A gap is not a \"no\"."
       }
@@ -574,7 +577,7 @@
       "vat": "VAT: {estado}",
       "assumptions": "Assumptions: {texto}",
       "source": "Source checked on {fecha}",
-      "detail": "What is included and what is charged separately",
+      "detail": "How it was calculated and what each plan includes",
       "includes": "Includes",
       "limits": "Limits",
       "extras": "Charged separately",
@@ -616,10 +619,8 @@
       "intro": "{funcionalidades} features in seven blocks, for {competidores} providers and MESAPAY. Every cell links to the source where it was checked.",
       "legendLabel": "How to read the matrix",
       "evidenceLanguage": "Evidence notes are published in the language of the study, Spanish, exactly as they were read in the source.",
-      "colFeature": "Feature",
       "caption": "Block {bloque}: {nombre}",
-      "scrollHint": "The table scrolls horizontally; the feature column stays in place.",
-      "cellLabel": "{proveedor}, {funcionalidad}: {valor}. {evidencia}",
+      "scrollHint": "The table scrolls horizontally; the provider column stays in place.",
       "cellLabelShort": "{proveedor}, {funcionalidad}: {valor}",
       "textTitle": "Support, hardware, onboarding and contract",
       "textIntro": "These four rows are not a yes or a no: each provider publishes its own terms and they are recorded verbatim.",

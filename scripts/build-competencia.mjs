@@ -612,10 +612,15 @@ export function buildEstudio() {
 
   /**
    * Brecha entre el precio de portada (el plan publicado más barato) y el
-   * piso verificable del mismo proveedor en cada perfil. Se elige por cálculo
-   * —la brecha mayor— y no a dedo, para que siga siendo cierto cuando
-   * cambien los CSV.
+   * piso verificable del mismo proveedor en el mismo perfil. Se elige por
+   * cálculo —la brecha mayor— y no a dedo, para que siga siendo cierto
+   * cuando cambien los CSV.
+   *
+   * Sólo se miran los perfiles de UNA sede: comparar el precio de un local
+   * contra el costo de tres sería contar tres veces la misma tarifa y la
+   * comparación no diría nada sobre la letra chica, que es el punto.
    */
+  const perfilesUnaSede = perfiles.filter((p) => p.sedes === 1).map((p) => p.id);
   const brechas = [];
   for (const c of softwareWeb) {
     const publicados = c.planes
@@ -623,7 +628,7 @@ export function buildEstudio() {
       .filter((v) => typeof v === "number" && v > 0);
     if (!publicados.length) continue;
     const portada = Math.min(...publicados);
-    for (const p of perfilIds) {
+    for (const p of perfilesUnaSede) {
       const costo = c.costos[p];
       const piso = costo?.calculable ? costo.total : costo?.cota;
       if (typeof piso !== "number" || piso <= portada) continue;

@@ -171,6 +171,7 @@
       "product": "Produto",
       "start": "Como começar",
       "plans": "Planos",
+      "comparativa": "Comparativo",
       "faq": "Perguntas",
       "signIn": "Entrar",
       "bookDemo": "Agende uma demo",
@@ -430,6 +431,7 @@
     "title": "Quanto custa e o que faz cada sistema para restaurantes na Colômbia",
     "intro": "Custo mensal e funções de {competidores} fornecedores que operam na Colômbia, em três perfis de restaurante. Cada número e cada célula tem link para a página onde foi consultado.",
     "cutoff": "Dados consultados em {fecha}",
+    "methodLine": "Somente fontes públicas de cada fornecedor: a página de preços, as de produto e a documentação. Sem orçamentos, sem demonstrações e sem avaliações de terceiros. O que não está publicado fica marcado como não publicado; nada é estimado.",
     "method": {
       "eyebrow": "Metodologia",
       "title": "Como este estudo foi feito",
@@ -528,6 +530,7 @@
       },
       "payments": {
         "title": "Processar os pagamentos custa mais que o software",
+        "titleAlt": "O software e o processamento de pagamentos são duas contas diferentes",
         "body": "No perfil {perfil}, o software com custo fechado vai de {swMin} a {swMax} por mês. Processar no cartão as vendas desse mesmo restaurante custa entre {pagoMin} e {pagoMax} por mês, conforme o fornecedor. São duas contas diferentes.",
         "note": "As comissões incluem o IVA sobre a comissão quando o fornecedor o declara, e a maquininha amortizada em 24 meses quando é obrigatória."
       },
@@ -544,7 +547,7 @@
         "cellMesapay": "{si} de {celdas}"
       },
       "unverified": {
-        "title": "Quase metade da matriz ficou em «não verificado»",
+        "title": "{porcentaje} da matriz ficou em «não verificado»",
         "body": "{noVerificado} de {total} células: a fonte pública do fornecedor não afirma nem nega. Um «não» só é escrito quando existe uma fonte que diz isso.",
         "note": "Esta página publica a matriz com as lacunas à vista. Uma lacuna não é um «não»."
       }
@@ -574,7 +577,7 @@
       "vat": "IVA: {estado}",
       "assumptions": "Premissas: {texto}",
       "source": "Fonte consultada em {fecha}",
-      "detail": "O que inclui e o que é cobrado à parte",
+      "detail": "Como foi calculado e o que cada plano inclui",
       "includes": "Inclui",
       "limits": "Limites",
       "extras": "Cobrado à parte",
@@ -616,10 +619,8 @@
       "intro": "{funcionalidades} funções em sete blocos, para {competidores} fornecedores e a MESAPAY. Cada célula tem link para a fonte onde foi consultada.",
       "legendLabel": "Como ler a matriz",
       "evidenceLanguage": "As notas de evidência são publicadas no idioma do estudo, espanhol, exatamente como foram lidas na fonte.",
-      "colFeature": "Função",
       "caption": "Bloco {bloque}: {nombre}",
-      "scrollHint": "A tabela rola na horizontal; a coluna da função fica fixa.",
-      "cellLabel": "{proveedor}, {funcionalidad}: {valor}. {evidencia}",
+      "scrollHint": "A tabela rola na horizontal; a coluna do fornecedor fica fixa.",
       "cellLabelShort": "{proveedor}, {funcionalidad}: {valor}",
       "textTitle": "Suporte, hardware, implantação e contrato",
       "textIntro": "Estas quatro linhas não são um sim ou um não: cada fornecedor publica as suas condições e elas são registradas textualmente.",

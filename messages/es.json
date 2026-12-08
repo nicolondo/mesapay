@@ -421,6 +421,240 @@
       "madeFor": "Hecho para meseros, cocineros y dueños."
     }
   },
+  "comparativa": {
+    "meta": {
+      "title": "Comparativa de costos y funciones de software para restaurantes",
+      "description": "Estudio de los sistemas para restaurantes que operan en Colombia: costo mensual por perfil, comisiones de pago y 51 funciones, con la fuente y la fecha de consulta de cada dato."
+    },
+    "eyebrow": "Estudio de mercado",
+    "title": "Qué cuesta y qué hace cada sistema para restaurantes en Colombia",
+    "intro": "Costo mensual y funciones de {competidores} proveedores que operan en Colombia, bajo tres perfiles de restaurante. Cada cifra y cada celda enlaza a la página donde se consultó.",
+    "cutoff": "Datos consultados el {fecha}",
+    "method": {
+      "eyebrow": "Metodología",
+      "title": "Cómo se hizo este estudio",
+      "rules": {
+        "title": "Reglas de evidencia",
+        "one": "Cada dato sale de la página oficial del proveedor: precios, producto o documentación. Las referencias de prensa o comparadores quedan marcadas como fuente secundaria.",
+        "two": "Toda cifra publicada lleva su enlace y la fecha en que se consultó.",
+        "three": "Una función es «no» sólo cuando hay una fuente que lo dice. Si no hay evidencia, es «no verificado».",
+        "four": "No se llenaron formularios, no se pidieron demos ni cotizaciones, y no se compartió información del proyecto con ningún proveedor.",
+        "five": "Cuando falta un componente obligatorio del perfil, el costo no se estima: queda sin total cerrado, con el motivo y el piso verificable."
+      },
+      "profiles": {
+        "title": "Los tres perfiles",
+        "intro": "Son supuestos del estudio, no datos de un restaurante real. El mismo perfil se aplica a todos los proveedores.",
+        "caption": "Supuestos de cada perfil de restaurante",
+        "colProfile": "Perfil",
+        "colSites": "Sedes",
+        "colTables": "Mesas",
+        "colRegisters": "Cajas",
+        "colUsers": "Usuarios",
+        "colKds": "Pantallas de cocina",
+        "colSales": "Ventas al mes",
+        "colTx": "Transacciones",
+        "colDigital": "Pago digital",
+        "names": {
+          "P1": "Pequeño",
+          "P2": "Mediano",
+          "P3": "Grupo"
+        }
+      },
+      "rates": {
+        "title": "Tasas de conversión",
+        "intro": "Las tarifas en otra moneda se dejan en su moneda original y la conversión va aparte, con estas tasas del {fecha}.",
+        "trm_usd_cop": "Dólar estadounidense",
+        "tasa_mxn_cop": "Peso mexicano",
+        "tasa_uf_cop": "Unidad de Fomento de Chile",
+        "value": "{valor} COP"
+      },
+      "scope": {
+        "title": "Qué entra en el costo y qué no",
+        "included": "Entra: la suscripción del plan que cubre el perfil, los documentos electrónicos cuando se cobran aparte o por documento, los cobros variables sobre las ventas, y el hardware amortizado a 24 meses cuando el proveedor lo exige.",
+        "excluded": "No entra: el internet y los equipos que el restaurante ya tiene, la impresora térmica, los servicios de implementación opcionales, los módulos que el perfil no necesita, ni los honorarios del contador.",
+        "vat": "El IVA se reporta tal como lo declara cada proveedor. Varias tarjetas de precio no dicen si el monto lo incluye; en esos casos la tabla lo dice así y no se agrega ni se descuenta nada.",
+        "payments": "Las comisiones de pago no se suman al costo del software: son dos proveedores distintos y cada restaurante combina los que quiera."
+      },
+      "limits": {
+        "title": "Límites de este estudio",
+        "one": "Es una foto del {fecha}. Los precios y los planes cambian.",
+        "two": "Mide lo que cada proveedor publica, no lo que entrega en una instalación real.",
+        "three": "Los proveedores que no publican tarifas para Colombia quedan sin costo en la tabla; no se les asignó una cifra de otro país.",
+        "four": "No incluye reseñas, calificaciones ni opiniones de usuarios.",
+        "five": "Las funciones de MESAPAY salen de una revisión de su propio producto, no de una auditoría externa."
+      },
+      "pending": {
+        "title": "Lo que falta verificar",
+        "intro": "Estos temas están abiertos y no se publican hasta tener fuente:"
+      },
+      "pendientes": {
+        "efecto_retenciones_sobre_pagos": "El efecto de la retención en la fuente, el ReteICA y el ReteIVA sobre los pagos con tarjeta, que depende del régimen de cada restaurante y de su municipio.",
+        "cotizaciones_no_publicadas": "Las tarifas de los proveedores que sólo cotizan por demo, que este estudio no solicitó.",
+        "tramos_documentos_electronicos": "Los tramos exactos de los complementos de documentos electrónicos que se publican como «desde» un valor.",
+        "iva_final_en_checkout": "Si el monto final en el checkout de cada proveedor incluye el IVA, cuando su tarjeta de precio no lo dice."
+      },
+      "discarded": {
+        "title": "Proveedores revisados y descartados",
+        "intro": "Se revisaron y quedaron fuera, con el motivo:"
+      },
+      "trademarks": "Las marcas y los nombres de plan citados pertenecen a sus titulares. Este estudio no está asociado ni patrocinado por ellos, y no reproduce sus logos, sus colores ni imágenes de sus productos.",
+      "priceWarning": "Los precios y las condiciones pueden haber cambiado después del {fecha}.",
+      "correction": {
+        "title": "¿Ves un dato desactualizado?",
+        "body": "Escríbenos a <email></email> y lo corregimos."
+      }
+    },
+    "downloadPdf": "Descargar el estudio en PDF",
+    "downloadPdfNote": "PDF en español, con el anexo de proveedores internacionales de referencia",
+    "draft": {
+      "title": "Borrador en verificación",
+      "body": "Las cifras de esta página están en revisión y pueden cambiar. Mientras lo estén, la página no se indexa en buscadores y el PDF sale marcado como borrador."
+    },
+    "toc": {
+      "label": "Secciones del estudio",
+      "findings": "Lo que muestran los datos",
+      "software": "Costo del software",
+      "payments": "Comisiones de pago",
+      "matrix": "Qué hace cada sistema",
+      "method": "Metodología y límites",
+      "sources": "Fuentes"
+    },
+    "findings": {
+      "eyebrow": "Lo que muestran los datos",
+      "coverPrice": {
+        "title": "El precio de portada no es la cuenta del mes",
+        "body": "En el perfil {perfil}, {calculables} de {total} proveedores de software publican todas las tarifas que ese restaurante necesita. En los otros {noCalculables} falta al menos una: documentos electrónicos, cajas, usuarios o módulos.",
+        "gap": "La diferencia más grande entre el plan publicado más barato de un proveedor y su piso verificable para un perfil es de {portada} a {piso} al mes: {nombre}, perfil {perfil}, con {plan}."
+      },
+      "payments": {
+        "title": "Procesar los pagos cuesta más que el software",
+        "body": "En el perfil {perfil}, el software con costo cerrado va de {swMin} a {swMax} al mes. Procesar con tarjeta las ventas de ese mismo restaurante cuesta entre {pagoMin} y {pagoMax} al mes según el proveedor. Son dos facturas distintas.",
+        "note": "Las comisiones incluyen el IVA sobre la comisión cuando el proveedor lo declara, y el datáfono amortizado a 24 meses cuando es obligatorio."
+      },
+      "blocks": {
+        "title": "Cada tipo de proveedor cubre bloques distintos",
+        "body": "Celdas en «sí» sobre el total de celdas de cada bloque, por tipo de proveedor. Un procesador de pagos no vende salón ni cocina; un POS no procesa la tarjeta.",
+        "caption": "Celdas en «sí» por bloque y tipo de proveedor",
+        "colBlock": "Bloque",
+        "colPos": "POS y gestión ({n})",
+        "colQr": "Carta QR en mesa ({n})",
+        "colPagos": "Capa de cobro ({n})",
+        "colMesapay": "MESAPAY",
+        "cell": "{si} de {celdas}",
+        "cellMesapay": "{si} de {celdas}"
+      },
+      "unverified": {
+        "title": "Casi la mitad de la matriz quedó en «no verificado»",
+        "body": "{noVerificado} de {total} celdas: la fuente pública del proveedor no lo afirma ni lo niega. Un «no» sólo se escribe cuando hay una fuente que lo dice.",
+        "note": "Esta página publica la matriz con sus huecos a la vista. Un hueco no es un «no»."
+      }
+    },
+    "software": {
+      "eyebrow": "Costo del software",
+      "title": "Costo mensual del software por perfil",
+      "intro": "Suscripción, documentos electrónicos cuando se cobran aparte, cobros variables sobre las ventas y hardware obligatorio amortizado a 24 meses.",
+      "note": "No incluye las comisiones de pago: esas las cobra el procesador y van en la sección siguiente.",
+      "profileLabel": "Perfil de restaurante",
+      "profileHint": "Los tres perfiles están definidos en la metodología.",
+      "caption": "Costo mensual del software en el perfil {perfil}",
+      "colProvider": "Proveedor",
+      "colPlan": "Plan considerado",
+      "colBreakdown": "Desglose",
+      "colTotal": "Al mes",
+      "from": "desde {monto}",
+      "notClosed": "Sin total cerrado",
+      "notClosedWhy": "Por qué no se puede cerrar: {motivo}",
+      "noFigure": "Sin cifra publicada",
+      "breakdown": {
+        "software": "Suscripción",
+        "documents": "Documentos electrónicos",
+        "variable": "Cobro variable sobre ventas o pagos",
+        "hardware": "Hardware, 24 meses"
+      },
+      "vat": "IVA: {estado}",
+      "assumptions": "Supuestos: {texto}",
+      "source": "Fuente consultada el {fecha}",
+      "detail": "Qué incluye y qué se cobra aparte",
+      "includes": "Incluye",
+      "limits": "Límites",
+      "extras": "Se cobra aparte",
+      "trial": "Permanencia y prueba",
+      "planPrice": "{monto} al mes",
+      "planNoPrice": "No publica la tarifa",
+      "planUnit": "por {unidad}",
+      "quote": "Textual de la fuente",
+      "secondarySource": "Fuente secundaria",
+      "mesapay": {
+        "plan": "Mensualidad fija por local, según mesas y sedes",
+        "total": "Se cotiza en la demo",
+        "note": "MESAPAY no publica una tabla de precios. La propuesta se arma en la demo con el tamaño de la operación y los módulos que se van a usar.",
+        "detail": "Las funciones de MESAPAY, con sus «no» y sus «parcial», están en la matriz de esta misma página."
+      }
+    },
+    "payments": {
+      "eyebrow": "Comisiones de pago",
+      "title": "Comisiones de pago",
+      "intro": "Las cobra quien procesa la tarjeta, no quien vende el software. Un restaurante paga las dos cosas, así que esta tabla no se suma a la anterior.",
+      "caption": "Comisiones publicadas y costo mensual en el perfil {perfil}",
+      "colProvider": "Proveedor",
+      "colChannel": "Canal o plan",
+      "colMethod": "Medio de pago",
+      "colRate": "Tasa",
+      "colFixed": "Fijo por transacción",
+      "colVat": "IVA sobre la comisión",
+      "colSettlement": "Plazo de abono",
+      "colCost": "Al mes en {perfil}",
+      "none": "Sin tarifa fija",
+      "mesapayTitle": "MESAPAY",
+      "mesapay": "MESAPAY no publica su comisión de pagos.",
+      "excludedTitle": "Un proveedor queda fuera de esta tabla",
+      "retentions": "Retenciones: {texto}"
+    },
+    "matrix": {
+      "eyebrow": "Funciones",
+      "title": "Qué hace cada sistema",
+      "intro": "{funcionalidades} funciones en siete bloques, para {competidores} proveedores y MESAPAY. Cada celda enlaza a la fuente donde se consultó.",
+      "legendLabel": "Cómo leer la matriz",
+      "evidenceLanguage": "Las notas de evidencia se publican en el idioma del estudio, español, tal como se leyeron en la fuente.",
+      "colFeature": "Función",
+      "caption": "Bloque {bloque}: {nombre}",
+      "scrollHint": "La tabla se desplaza en horizontal; la columna de la función queda fija.",
+      "cellLabel": "{proveedor}, {funcionalidad}: {valor}. {evidencia}",
+      "cellLabelShort": "{proveedor}, {funcionalidad}: {valor}",
+      "textTitle": "Soporte, hardware, implementación y contrato",
+      "textIntro": "Estas cuatro filas no son un sí o un no: cada proveedor publica lo suyo y se recoge textual.",
+      "mesapayNote": "Nota de MESAPAY"
+    },
+    "valores": {
+      "si": "Sí",
+      "parcial": "Parcial",
+      "no": "No",
+      "no_verificado": "No verificado",
+      "siHelp": "La fuente del proveedor lo afirma.",
+      "parcialHelp": "Lo hace con un alcance menor que el de la función descrita.",
+      "noHelp": "Hay una fuente que dice que no lo hace.",
+      "no_verificadoHelp": "Ninguna fuente pública lo afirma ni lo niega."
+    },
+    "bloques": {
+      "A": "Comensal",
+      "B": "Salón y servicio",
+      "C": "Cocina y bar",
+      "D": "Caja y cobro",
+      "E": "Fiscal",
+      "F": "Inventario y costos",
+      "G": "Administración y plataforma"
+    },
+    "sources": {
+      "eyebrow": "Fuentes",
+      "title": "Todas las fuentes consultadas",
+      "intro": "{total} páginas, todas consultadas el {fecha} o antes. La fecha de cada una es la de su última consulta.",
+      "caption": "Fuentes del estudio con su fecha de consulta",
+      "colSource": "Fuente",
+      "colDate": "Consultada",
+      "colUses": "Datos que sostiene",
+      "openInNewTab": "Abre en una pestaña nueva"
+    }
+  },
   "order": {
     "locationCounter": "Mostrador · {name}",
     "locationTable": "Mesa {number} · {name}",

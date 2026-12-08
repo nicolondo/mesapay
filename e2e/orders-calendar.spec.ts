@@ -13,7 +13,7 @@ test.use({ actionTimeout: 15_000, navigationTimeout: 60_000 });
 const db = new PrismaClient();
 const tenants = new Set<string>();
 
-async function fixture(page: Page, locale = "es", extraOrders = 0) {
+async function fixture(page: Page, locale = "es", extraOrders = 0, todayOrders = 0) {
   const browserErrors: string[] = [];
   page.on("pageerror", error => {
     // WebKit reports the unrelated background version fetch as a CORS failure
@@ -31,10 +31,11 @@ async function fixture(page: Page, locale = "es", extraOrders = 0) {
   for (const [date, suffix] of [["2026-10-31", "A"], ["2026-11-01", "B"]]) {
     orders.push(await db.order.create({ data: { restaurantId: restaurant.id, tableId: table.id, shortCode: `CAL-${uid}-${suffix}`, status: "paid", subtotalCents: 100_000, totalCents: 100_000, createdAt: new Date("2026-10-30T18:00:00Z"), paidAt: new Date(`${date}T22:00:00Z`) } }));
   }
-  if (extraOrders) {
-    await db.order.createMany({ data: Array.from({ length: extraOrders }, (_, i) => ({
+  if (extraOrders || todayOrders) {
+    await db.order.createMany({ data: Array.from({ length: extraOrders + todayOrders }, (_, i) => ({
       restaurantId: restaurant.id, tableId: table.id, shortCode: `CAL-${uid}-${i}`,
-      status: "paid" as const, paidAt: new Date(Date.UTC(2026, 9, 31, 18, i)),
+      status: "paid" as const, subtotalCents: 100_000, totalCents: 100_000,
+      paidAt: i < extraOrders ? new Date(Date.UTC(2026, 9, 31, 18, i)) : new Date(),
     })) });
   }
   await page.route(/^https?:\/\//, route => ["localhost", "127.0.0.1"].includes(new URL(route.request().url()).hostname) ? route.continue() : route.abort());
@@ -44,7 +45,7 @@ async function fixture(page: Page, locale = "es", extraOrders = 0) {
   expect(login.ok()).toBe(true);
   expect((await (await page.request.get("/api/auth/session")).json()).user.id).toBe(user.id);
   await page.goto("/operator/orders?desde=2026-10-31&hasta=2026-10-31&status=paid&q=CAL");
-  return { orders, browserErrors };
+  return { orders, browserErrors, restaurantId: restaurant.id };
 }
 
 const dateButton = (page: Page) => page.getByRole("button", { name: /sáb.*31.*oct/i });
@@ -225,4 +226,120 @@ test("returning from an order restores the filtered list and its scroll", async 
   await scroller.locator('a[href="/operator/orders"]').first().click();
   await expect(page).toHaveURL(new URL("/operator/orders", listUrl).href);
   await expect.poll(offset).toBe(0);
+});
+
+for (const via of ["menu", "reload-back", "reload-link", "slow-list", "detail-query", "missing-detail-token", "page-two"] as const) {
+  test(`returning via ${via} keeps the list entry`, async ({ page, isMobile }) => {
+    await fixture(page, "es", via === "page-two" ? 95 : 42, via === "menu" ? 42 : 0);
+    if (via === "page-two") {
+      const next = page.locator('a[href*="page=2#ordenes-lista"]');
+      await page.goto((await next.getAttribute("href"))!);
+      await expect(page).toHaveURL(/page=2#ordenes-lista$/);
+    }
+    const listUrl = page.url();
+    const panel = page.locator("#operator-content");
+    const row = page.locator('#ordenes-lista a[href^="/operator/orders/"]:visible').nth(30);
+    await row.evaluate(link => link.scrollIntoView({ block: "center" }));
+    const offset = () => panel.evaluate(el => el.scrollTop);
+    const before = await offset();
+    expect(before).toBeGreaterThan(500);
+    await row.click();
+    const link = panel.locator('a[href="/operator/orders"]').first();
+    await expect(link).toBeVisible();
+    const detailUrl = page.url();
+    let documentLoads = 0;
+    page.on("request", req => {
+      if (req.isNavigationRequest() && req.frame() === page.mainFrame()) documentLoads++;
+    });
+    const clickOrdersMenu = async () => {
+      if (isMobile) await page.getByRole("button", { name: "Abrir menú", exact: true }).click();
+      await page.locator('nav a[href="/operator/orders"]:visible').click();
+    };
+    if (via === "menu") {
+      await clickOrdersMenu();
+    } else if (via === "page-two") {
+      await page.goBack();
+    } else if (via === "missing-detail-token") {
+      if (isMobile) await page.getByRole("button", { name: "Abrir menú", exact: true }).click();
+      const tables = page.locator('nav a[href="/operator/tables"]:visible');
+      await tables.evaluate(el => el.addEventListener("click", () => {
+        const state = { ...history.state };
+        delete state.mpScrollId;
+        history.replaceState(state, "");
+      }, { once: true }));
+      await tables.click();
+      await expect(page).toHaveURL(new URL("/operator/tables", application).href);
+      await page.goBack();
+      await expect(page).toHaveURL(detailUrl);
+      await expect(link).toBeVisible();
+      await link.click();
+    } else if (via === "detail-query") {
+      await page.evaluate(() => history.pushState(null, "", "?enviada=1"));
+      await expect(page).toHaveURL(/enviada=1/);
+      await link.click();
+    } else if (via === "slow-list") {
+      // Hold back the list height across the route commit, then reveal its rows.
+      const style = await page.addStyleTag({ content: "#ordenes-lista > * { display: none !important }" });
+      const loading = await panel.evaluateHandle(el => {
+        const marker = document.createElement("div");
+        marker.dataset.scrollLoading = "";
+        return el.appendChild(marker);
+      });
+      await page.goBack();
+      await expect(page).toHaveURL(listUrl);
+      await page.waitForTimeout(2200);
+      await style.evaluate(el => el.parentNode?.removeChild(el));
+      await loading.evaluate(el => el.remove());
+    } else {
+      await page.reload();
+      await expect(link).toBeVisible();
+      if (via === "reload-link") await link.click();
+      else await page.goBack();
+    }
+    await expect(page.locator("#ordenes-lista:visible")).toBeVisible();
+    await expect.poll(offset).toBe(before);
+    await expect(page).toHaveURL(listUrl);
+    if (via === "detail-query") {
+      expect(documentLoads).toBe(0);
+      await page.goBack();
+      await expect(page).toHaveURL(detailUrl);
+      await expect(link).toBeVisible();
+    }
+    if (via === "menu") {
+      await clickOrdersMenu();
+      await expect(page).toHaveURL(new URL("/operator/orders", application).href);
+      await expect(row).toBeVisible();
+      await expect(page.getByRole("dialog", { name: "Abrir menú" })).toHaveCount(0);
+      await expect.poll(offset).toBe(0);
+    }
+  });
+}
+
+test("today's live orders keep their position after a detail action refresh", async ({ page }) => {
+  const { restaurantId } = await fixture(page, "es", 42);
+  await db.order.updateMany({ where: { restaurantId }, data: { paidAt: new Date() } });
+  await page.goto("/operator/orders");
+  const panel = page.locator("#operator-content");
+  const row = page.locator('#ordenes-lista a[href^="/operator/orders/"]:visible').nth(30);
+  const detail = await row.getAttribute("href");
+  const payment = await db.payment.create({ data: {
+    orderId: detail!.split("/").pop()!, method: "kushki_card", status: "approved", amountCents: 100_000,
+  } });
+  await page.route(`**/api/operator/payments/${payment.id}/refund`, route => route.fulfill({ json: {} }));
+  await row.evaluate(link => link.scrollIntoView({ block: "center" }));
+  const offset = () => panel.evaluate(el => el.scrollTop);
+  const before = await offset();
+  expect(before).toBeGreaterThan(500);
+  await row.click();
+  await page.getByRole("button", { name: "Devolver", exact: true }).click();
+  const refreshed = page.waitForResponse(res =>
+    new URL(res.url()).pathname === detail && res.request().headers()["rsc"] === "1");
+  await page.getByRole("button", { name: "Devolver", exact: true }).last().click();
+  await refreshed;
+  await panel.locator('a[href="/operator/orders"]').click();
+  await expect(page).toHaveURL(new URL("/operator/orders", application).href);
+  await expect.poll(offset).toBe(before);
+  await page.reload();
+  await expect(row).toBeVisible();
+  await expect.poll(offset).toBe(before);
 });

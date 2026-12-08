@@ -3,6 +3,7 @@ import { restoreScrollTop } from "./scrollerHistory";
 
 function fixture(height = 1500) {
   const panel = Object.assign(new EventTarget(), {
+    querySelector: vi.fn(), children: [],
     scrollTop: 0, scrollHeight: height, clientHeight: 100,
   });
   let mutation: (() => void) | undefined;
@@ -12,8 +13,9 @@ function fixture(height = 1500) {
     observe() {}
     disconnect = disconnect;
   });
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   const listen = vi.spyOn(panel, "addEventListener");
-  const restore = () => restoreScrollTop(panel as HTMLElement, 987);
+  const restore = () => restoreScrollTop(panel as unknown as HTMLElement, 987);
   return { panel, restore, listen, disconnect, refresh: () => mutation?.() };
 }
 
@@ -46,14 +48,36 @@ describe("restoreScrollTop", () => {
     vi.useFakeTimers();
     const { panel, restore, refresh, disconnect } = fixture(200);
     restore();
-    for (let i = 0; i < 8; i++) {
-      vi.advanceTimersByTime(250);
-      refresh();
-    }
+    vi.advanceTimersByTime(1500);
+    refresh();
     expect(disconnect).toHaveBeenCalledOnce();
     panel.scrollHeight = 2000;
     refresh();
     expect(panel.scrollTop).toBe(100);
+  });
+
+  it("waits for an active route fallback even past the shorter-page deadline", () => {
+    vi.useFakeTimers();
+    const { panel, restore, refresh, disconnect } = fixture(200);
+    panel.querySelector.mockReturnValue({});
+    restore();
+    vi.advanceTimersByTime(60_000);
+    expect(disconnect).not.toHaveBeenCalled();
+    panel.querySelector.mockReturnValue(null);
+    panel.scrollHeight = 2000;
+    refresh();
+    expect(panel.scrollTop).toBe(987);
+    expect(disconnect).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the operator’s new position after interacting during a slow return", () => {
+    const { panel, restore, refresh } = fixture(200);
+    restore();
+    panel.dispatchEvent(new Event("touchstart"));
+    panel.scrollTop = 40;
+    panel.scrollHeight = 2000;
+    refresh();
+    expect(panel.scrollTop).toBe(40);
   });
 
   it.each(["scroll", "mutation"])("respects an external movement detected by %s", event => {

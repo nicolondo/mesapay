@@ -232,7 +232,7 @@ export async function listOpenOrders(restaurantId: string, since: Date) {
       // Factura emitida ANTES de cobrar: la cuenta está "facturada,
       // pendiente de pago" — se cobra, o se anula con nota crédito si el
       // cliente se fue. El cierre la nombra para que no pase de largo.
-      simpleInvoice: { select: { invoiceNumber: true, snapshot: true } },
+      simpleInvoice: { select: { id: true, invoiceNumber: true, snapshot: true } },
     },
     orderBy: { createdAt: "asc" },
   });

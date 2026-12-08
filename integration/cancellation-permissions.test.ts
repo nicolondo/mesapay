@@ -89,6 +89,31 @@ afterAll(async () => {
 });
 
 describe("prepared dish cancellation permissions on PostgreSQL", () => {
+  it.each([
+    ["operator", 200], ["platform_admin", 200], ["group_admin", 200], ["mesero", 200],
+    ["kitchen", 403], ["bar", 403], ["terminal", 403],
+  ] as const)("release_empty as %s returns %i", async (role, status) => {
+    const { order } = await fixture([]);
+    h.role = role;
+    expect((await patchOrder(order.id, "release_empty")).status).toBe(status);
+    const current = await db.order.findUniqueOrThrow({ where: { id: order.id } });
+    expect(current.status).toBe(status === 200 ? "cancelled" : "placed");
+  });
+
+  it("logs an unexpected inventory status and still releases the table", async () => {
+    const { order } = await fixture([]);
+    await db.order.update({ where: { id: order.id }, data: { stockConsumedAt: new Date() } });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect((await patchOrder(order.id, "release_empty")).status).toBe(200);
+      expect(log).toHaveBeenCalledWith("release_empty_stock_unexpected", {
+        orderId: order.id, restaurantId: tenantId, status: "already",
+      });
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it.each(["served comp", "in_kitchen cancel", "ready cancel", "multiple", "round"] as const)(
     "releases an empty table after %s without recording a sale", async (scenario) => {
       h.role = "operator";

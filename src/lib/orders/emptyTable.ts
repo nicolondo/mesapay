@@ -15,7 +15,7 @@ export function canReleaseEmptyTable(order: {
   totalCents: number;
   taxCents: number;
   tipCents: number;
-  simpleInvoice: unknown;
+  simpleInvoice: { id: string } | null;
 }, liveLines: number, paymentClaims: number) {
   return order.table.kind === "standard" && order.orderType === "dineIn" &&
     order.status !== "paid" && order.status !== "cancelled" &&

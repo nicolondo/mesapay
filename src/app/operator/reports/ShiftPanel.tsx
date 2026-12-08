@@ -302,6 +302,7 @@ function OpenPanel({
     [state.shift.openedAt, t],
   );
   const empty = state.openOrders.filter(o => o.canRelease);
+  const [releaseError, setReleaseError] = useState<string | null>(null);
   const blocking = state.openOrders.filter(o => !o.canRelease);
   const tables = useTranslations("opTables");
   const canClose = state.openOrders.length === 0;
@@ -421,6 +422,7 @@ function OpenPanel({
       {empty.length > 0 && (
         <section className="mt-5 border border-op-border rounded-xl p-4">
           <h3 className="font-display text-base">{tables("emptyTables")}</h3>
+          <p className="text-[12px] text-op-muted mb-3">{tables("releaseToCloseShift")}</p>
           <ul className="divide-y divide-op-border">
             {empty.map(o => (
               <li key={o.id} className="py-2 flex items-center justify-between gap-3">
@@ -429,9 +431,10 @@ function OpenPanel({
               </li>
             ))}
           </ul>
-          {empty.length > 1 && <ReleaseEmptyTable all ids={empty.map(o => o.id)} onRefresh={onRefresh} />}
+          {empty.length > 1 && <ReleaseEmptyTable all ids={empty.map(o => o.id)} onRefresh={onRefresh} onError={setReleaseError} />}
         </section>
       )}
+      {releaseError && <p role="alert" className="mt-2 text-sm text-danger">{releaseError}</p>}
       {blocking.length > 0 && (
         <div className="mt-5 border border-op-border rounded-xl p-4 bg-op-surface">
           <div className="font-display text-base mb-1">

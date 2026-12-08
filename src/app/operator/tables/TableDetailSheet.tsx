@@ -1130,8 +1130,6 @@ export function TableDetailSheet({
               </div>
             )}
 
-            {canRelease && <ReleaseEmptyTable ids={[orderId]} onRefresh={() => startTx(() => router.refresh())} />}
-
             {/* Acciones: todas full-width, h-11, rounded-full. Ritmo
                 visual uniforme. Ink para la primaria (Agregar),
                 terracotta para Cobrar (acción de plata, distinta
@@ -1205,6 +1203,7 @@ export function TableDetailSheet({
                 !canCharge &&
                 !canMove &&
                 !canCancelOrder &&
+                !canRelease &&
                 !canAddFreeLine &&
                 !canPrebill
               )
@@ -1238,6 +1237,9 @@ export function TableDetailSheet({
                     >
                       {tr("addFreeLine")}
                     </button>
+                  )}
+                  {canRelease && (
+                    <ReleaseEmptyTable block ids={[orderId]} onRefresh={() => startTx(() => router.refresh())} />
                   )}
                   {/* Con "solo el administrador cobra", el mesero NO ve
                       Cobrar: ve "Pedir la cuenta", que avisa a caja. El

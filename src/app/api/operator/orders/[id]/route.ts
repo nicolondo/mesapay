@@ -12,7 +12,7 @@ import { recordAuditEvent } from "@/lib/auditLog";
 import { lockOrder } from "@/lib/orderLock";
 import { POS_ROUND_UNPAID, posOrderUnpaidInTx } from "@/lib/pos/posPrepaid";
 import { requireMutableOrderInTx } from "@/lib/orders";
-import { assertCancellationAllowed, hasPreparationStarted } from "@/lib/orders/cancellationPolicy";
+import { assertCancellationAllowed, canCancelPreparedItems, hasPreparationStarted } from "@/lib/orders/cancellationPolicy";
 
 const schema = z.object({
   status: z.enum(["served", "cancelled", "release_empty"]),
@@ -25,13 +25,11 @@ async function PATCHHandler(
   const session = await auth();
   // Mesero también cancela órdenes (cliente se arrepintió antes de
   // que cocina toque algo). Tenant scope se verifica abajo.
-  if (
-    !session?.user ||
-    (session.user.role !== "operator" &&
-      session.user.role !== "platform_admin" && session.user.role !== "group_admin" &&
-      session.user.role !== "mesero" && session.user.role !== "kitchen" && session.user.role !== "bar")
-  ) {
+  if (!session?.user) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+  if (!canCancelPreparedItems(session.user.role) && session.user.role !== "mesero") {
+    return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
 
   const { id } = await params;
@@ -41,9 +39,6 @@ async function PATCHHandler(
     return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
 
-  if (["kitchen", "bar"].includes(session.user.role) && parsed.data.status !== "release_empty") {
-    return NextResponse.json({ error: "forbidden" }, { status: 403 });
-  }
   const order = await db.order.findUnique({
     where: { id },
     include: { table: { select: { kind: true } } },
@@ -75,7 +70,12 @@ async function PATCHHandler(
           cancellationReason: reason, cancellationAckedAt: now, cancellationAckedByEmail: session.user.email },
       });
       await tx.order.update({ where: { id }, data: { status: "cancelled", paidAt: null } });
-      await consumeStockInTx(tx, id, "cancelled");
+      const stock = await consumeStockInTx(tx, id, "cancelled");
+      if (stock.status !== "consumed" && stock.status !== "modules_off") {
+        console.error("release_empty_stock_unexpected", {
+          orderId: id, restaurantId: current.restaurantId, status: stock.status,
+        });
+      }
       await tx.auditEvent.create({ data: {
         kind: "order.cancel", actorUserId: session.user.id, actorEmail: session.user.email ?? "",
         actorRole: session.user.role, restaurantId: current.restaurantId, targetType: "order", targetId: id,

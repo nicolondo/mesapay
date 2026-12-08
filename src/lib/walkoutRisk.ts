@@ -188,8 +188,6 @@ export function computeVisualState(
     return input.recentlyPaid ? "recently_paid" : "free";
   }
 
-  if (input.canRelease) return "empty";
-
   // Walkout danger sobre-escribe TODO. Es la señal más urgente.
   if (input.riskLevel === "danger") return "danger";
 
@@ -200,6 +198,8 @@ export function computeVisualState(
       ? "needs_payment_urgent"
       : "needs_payment";
   }
+
+  if (input.canRelease) return "empty";
 
   // Comida lista pero no servida — acción del mesero. Amber fuerte.
   // Si además llegó a "warn" se nota igualmente porque ya es amber.

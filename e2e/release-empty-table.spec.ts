@@ -60,10 +60,20 @@ for (const width of [390, 1440]) {
       await page.getByRole("heading", {name: "Mesas", exact:true}).waitFor();
       await page.screenshot({path: testInfo.outputPath(`mesa-${width}.png`)});
       await expect(page.getByText(es.opTables.tileStateEmpty, {exact: true}).filter({visible: true}).first()).toBeVisible();
+      await page.goto("/terminal");
+      await expect(page.getByText(es.opTables.tileStateEmpty, { exact: true })).toBeVisible();
       await page.goto(`/operator/tables?open=${table.id}`);
       await page.getByRole("dialog").getByText(es.opTables.noActiveDishes, {exact:true}).waitFor();
-      await page.screenshot({path: testInfo.outputPath(`ficha-${width}.png`)});
-      await page.getByRole("button", {name:es.opTables.releaseEmpty, exact:true}).click({timeout: 3000});
+      const release = page.getByRole("button", { name: es.opTables.releaseEmpty, exact: true });
+      const addCharge = page.getByRole("button", { name: es.opTables.addFreeLine, exact: true });
+      await release.scrollIntoViewIfNeeded();
+      const geometry = (button: typeof release) => button.evaluate(el => {
+        const bounds = el.getBoundingClientRect();
+        return { x: bounds.x, width: bounds.width, height: bounds.height, radius: getComputedStyle(el).borderRadius };
+      });
+      expect(await geometry(release)).toEqual(await geometry(addCharge));
+      await page.screenshot({path: testInfo.outputPath(`ficha-${width}.png`), scale: "css"});
+      await release.click({timeout: 3000});
       await expect.poll(async () => (await db.order.findUniqueOrThrow({where:{id:order.id}})).status).toBe("cancelled");
       expect(await db.simpleInvoice.count({where:{orderId:order.id}})).toBe(0);
       if (width === 1440) {
@@ -76,10 +86,28 @@ for (const width of [390, 1440]) {
         expect((await close()).status()).toBe(409);
         await page.goto("/operator/reports");
         const single = page.getByRole("button", {name: es.opTables.releaseEmpty, exact:true});
+        await expect(page.getByText(es.opTables.releaseToCloseShift, { exact: true }).filter({ visible: true })).toBeVisible();
         await expect(single).toHaveCount(3);
         await single.first().click();
         await expect(single).toHaveCount(2);
-        await page.getByRole("button", {name: es.opTables.releaseAllEmpty}).click();
+        const all = page.getByRole("button", {name: es.opTables.releaseAllEmpty});
+        // The first PATCH fails in transit. The second still releases its table.
+        await page.route("**/api/operator/orders/*", route => route.abort(), { times: 1 });
+        let resumeRefresh!: () => void;
+        const gate = new Promise<void>(resolve => { resumeRefresh = resolve; });
+        await page.route("**/api/operator/shifts/current", async route => {
+          await gate;
+          await route.continue();
+        }, { times: 1 });
+        try {
+          await Promise.all([page.waitForRequest("**/api/operator/shifts/current"), all.click()]);
+          await expect(all).toBeDisabled();
+        } finally {
+          resumeRefresh();
+        }
+        await expect(single).toHaveCount(1);
+        await expect(page.getByRole("alert").filter({ hasText: "Se liberó 1 mesa. No se pudo liberar 1 mesa." })).toBeVisible();
+        await single.click();
         await expect(single).toHaveCount(0);
         const closed = await close();
         expect(closed.status()).toBe(200);

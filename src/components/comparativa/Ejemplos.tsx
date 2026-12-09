@@ -8,6 +8,7 @@ import {
   copToCents,
   dominio,
   ejemplosDeCosto,
+  fuentesExtra,
   sinCifra,
 } from "@/content/competencia";
 import { fecha as fechaLarga } from "./fecha";
@@ -227,19 +228,19 @@ async function TablaEjemplos({
                           })}
                         </a>
                       ) : null}
-                      {costo.urlAdicional ? (
-                        <>
+                      {fuentesExtra(costo).map((u) => (
+                        <span key={u}>
                           {" · "}
                           <a
-                            href={costo.urlAdicional}
+                            href={u}
                             target="_blank"
                             rel="noopener noreferrer nofollow"
                             className="cmp-src underline"
                           >
-                            {dominio(costo.urlAdicional)}
+                            {dominio(u)}
                           </a>
-                        </>
-                      ) : null}
+                        </span>
+                      ))}
                     </p>
                   </td>
                 </tr>
@@ -301,6 +302,19 @@ async function SinCifra({ perfil, locale }: { perfil: PerfilId; locale: Locale }
                           fecha: fechaLarga(costo.fecha, locale),
                         })}
                       </a>
+                      {fuentesExtra(costo).map((u) => (
+                        <span key={u}>
+                          {" · "}
+                          <a
+                            href={u}
+                            target="_blank"
+                            rel="noopener noreferrer nofollow"
+                            className="cmp-src underline"
+                          >
+                            {dominio(u)}
+                          </a>
+                        </span>
+                      ))}
                     </p>
                   ) : null}
                 </td>

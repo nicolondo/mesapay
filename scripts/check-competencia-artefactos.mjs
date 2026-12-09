@@ -167,6 +167,15 @@ const paginasCon = (aguja) => {
   const a = pegado(aguja);
   return paginasPegadas.map((p, i) => (p.includes(a) ? i : -1)).filter((i) => i >= 0);
 };
+/**
+ * Igual, pero por palabras: una celda larga sale entrelazada con sus
+ * vecinas y su cadena completa no aparece en ninguna página, aunque todas
+ * sus palabras sí.
+ */
+const paginasConPalabras = (aguja) => {
+  const ms = marcas(aguja).map(pegado);
+  return paginasPegadas.map((p, i) => (ms.every((m) => p.includes(m)) ? i : -1)).filter((i) => i >= 0);
+};
 /** El importe tal como lo compone el PDF (miles con coma, decimales con punto). */
 const grupos = new Intl.NumberFormat("en-US");
 const importe = (valor, moneda) => {
@@ -286,6 +295,74 @@ comprobar(
   }
   comprobar(perdidas.length === 0, "cada ejemplo de costo imprime todas sus fuentes", perdidas.slice(0, 8).join("\n    "));
 }
+
+// Anexo B: cada tarifa extranjera dice qué medio de pago cobra. Square
+// publica dos para los mismos planes y sin el medio son indistinguibles.
+{
+  const perdidas = [];
+  for (const prov of ESTUDIO.comisiones.proveedores) {
+    for (const f of prov.filas.filter((x) => !x.enWeb)) {
+      const donde = paginasConPalabras(f.canal);
+      if (!donde.length) {
+        perdidas.push(`${prov.proveedor} · ${corto(f.canal)}: no se imprimió`);
+        continue;
+      }
+      if (f.medio && !estaEn(donde, f.medio)) {
+        perdidas.push(`${prov.proveedor} · ${corto(f.canal)}: falta el medio «${corto(f.medio, 40)}»`);
+      }
+      if (f.fijo && !estaEn(donde, `${f.fijo} ${f.monedaFija}`)) {
+        perdidas.push(`${prov.proveedor} · ${corto(f.canal)}: falta el fijo ${f.fijo}`);
+      }
+    }
+  }
+  comprobar(
+    perdidas.length === 0,
+    "cada tarifa de otro país dice qué medio de pago cobra",
+    perdidas.slice(0, 8).join("\n    "),
+  );
+}
+
+// Ninguna tabla deja su encabezado al pie de una página sin filas: si la
+// última línea de una página es el encabezado que se repite entero al
+// principio de la siguiente, esa página no imprimió ni una fila.
+{
+  const RUIDO = [
+    /^Estudio de costos y funcionalidades/,
+    /^Corte /,
+    /^MESAPAY · mesapay\.co/,
+    /^Página \d+ de \d+/,
+  ];
+  const utiles = crudo
+    .split("\f")
+    .map((pg) =>
+      pg
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l && !RUIDO.some((r) => r.test(l))),
+    );
+  const huerfanos = [];
+  for (let i = 0; i < utiles.length - 1; i++) {
+    const a = utiles[i];
+    const b = utiles[i + 1];
+    let repetidas = 0;
+    for (let n = 1; n <= Math.min(a.length, b.length, 14); n++) {
+      if (a.slice(-n).every((l, k) => l === b[k])) repetidas = n;
+    }
+    if (repetidas >= 2) huerfanos.push(`pág ${i + 1}: ${a.slice(-repetidas).join(" / ").slice(0, 90)}`);
+  }
+  comprobar(
+    huerfanos.length === 0,
+    "ninguna página termina con un encabezado de tabla sin filas",
+    huerfanos.slice(0, 5).join("\n    "),
+  );
+}
+
+// El alcance del anexo B es la fila, no el proveedor: Square y Toast no
+// operan en Colombia según sus propias fichas de este estudio.
+comprobar(
+  !/que también opera en Colombia/i.test(texto),
+  "el anexo de ofertas extranjeras no atribuye operación colombiana",
+);
 
 // La declaración propia: su tasa, su fecha y lo que no especifica.
 if (ESTUDIO.mesapay.comisionPagos) {

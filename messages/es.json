@@ -625,7 +625,7 @@
       "title": "Cómo se hizo este estudio",
       "rules": {
         "title": "Reglas de evidencia",
-        "one": "Cada dato sale de la página oficial del proveedor: precios, producto o documentación. Las referencias de prensa o comparadores quedan marcadas como fuente secundaria.",
+        "one": "Cada dato sale de donde lo publica quien lo sostiene: la documentación del proveedor (precios, producto o ayuda); un registro público cuando el dato no es suyo, como el reporte de Credibanco o la tasa de cambio de Datos Abiertos; una fuente secundaria, identificada como tal, cuando no hay otra; y la declaración de MESAPAY, rotulada como declaración, para su propia comisión.",
         "two": "Toda cifra publicada lleva su enlace y la fecha en que se consultó. Sólo va entre comillas lo que aparece literal en la fuente.",
         "three": "Una funcionalidad es «no» sólo cuando hay una fuente del proveedor que lo dice. Sin documentación pública, la celda queda en «no verificado», que no es un «no».",
         "four": "No se llenaron formularios, no se pidieron demos ni cotizaciones, y no se compartió información del proyecto con ningún proveedor.",

@@ -777,8 +777,11 @@ function metodologia() {
 
   <h3>Reglas de evidencia</h3>
   <ol>
-    <li>Cada dato sale de la página oficial del proveedor: precios, producto o documentación. Las
-      referencias de prensa o de comparadores quedan marcadas como fuente secundaria.</li>
+    <li>Cada dato sale de donde lo publica quien lo sostiene: la documentación del proveedor
+      (precios, producto o ayuda); un registro público cuando el dato no es suyo, como el reporte
+      de Credibanco o la tasa de cambio de Datos Abiertos; una fuente secundaria, identificada
+      como tal, cuando no hay otra; y la declaración de MESAPAY, rotulada como declaración, para
+      su propia comisión.</li>
     <li>Toda cifra publicada lleva su enlace y la fecha en que se consultó. Sólo va entre comillas
       lo que aparece literal en la fuente.</li>
     <li>Una funcionalidad es «no» sólo cuando hay una fuente del proveedor que la excluye
@@ -996,7 +999,11 @@ function anexoOfertasExtranjeras() {
     .flatMap((prov) => prov.filas.filter((f) => !f.enWeb).map((f) => ({ prov, f })))
     .map(
       ({ prov, f }) => `<tr>
-      <th scope="row" class="w-oferta">${esc(prov.proveedor)}<br><span class="tiny muted">${esc(f.canal)}</span></th>
+      <th scope="row" class="w-oferta">${esc(prov.proveedor)}${
+        // Square publica dos tarifas para los mismos planes: sin el medio,
+        // la fila de 2.60 % y la de 3.30 % son indistinguibles.
+        f.medio ? `<br><span class="tiny">${esc(f.medio)}</span>` : ""
+      }<br><span class="tiny muted">${esc(f.canal)}</span></th>
       <td class="w-pais">${esc(f.pais)}</td>
       <td class="num w-precio">${esc(f.tasa) || '<span class="muted">No consta</span>'}${
         f.fijo ? `<br><span class="tiny muted">${esc(f.fijo)} ${esc(f.monedaFija)}</span>` : ""
@@ -1010,10 +1017,10 @@ function anexoOfertasExtranjeras() {
   return `
 <section class="page">
   <h2>Anexo B · Ofertas publicadas para otros países</h2>
-  <p>Estas tarifas las publica un proveedor que también opera en Colombia, pero para otro
-    mercado. No entran en la comparación colombiana: que una empresa opere aquí no acredita que
-    venda aquí su tarjeta de precios de otro país. Se conservan en su moneda original y sin
-    convertir, porque el estudio sólo tiene una tasa de cambio con fuente fechada (USD/COP).</p>
+  <p>Este anexo recoge planes y tarifas publicados para los mercados indicados en cada fila. Se
+    conservan en su moneda original y se excluyen de la comparación colombiana. Que una oferta
+    exista en otro mercado no acredita que se venda en Colombia, y el estudio sólo tiene una tasa
+    de cambio con fuente fechada (USD/COP), así que tampoco se convierten.</p>
   ${
     filas
       ? `<h3>Planes</h3>
@@ -1029,7 +1036,7 @@ function anexoOfertasExtranjeras() {
       ? `<h3>Tarifas de cobro</h3>
   <table class="data compact">
     <caption>Tarifas de cobro publicadas para otros países</caption>
-    <thead><tr><th scope="col" class="w-oferta">Proveedor y canal</th><th scope="col" class="w-pais">País</th><th scope="col" class="w-precio">Tarifa publicada</th><th scope="col">Fuente</th></tr></thead>
+    <thead><tr><th scope="col" class="w-oferta">Proveedor, medio y canal</th><th scope="col" class="w-pais">País</th><th scope="col" class="w-precio">Tarifa publicada</th><th scope="col">Fuente</th></tr></thead>
     <tbody>${comisiones}</tbody>
   </table>`
       : ""
@@ -1131,7 +1138,11 @@ li { margin-bottom: 3pt; }
 /* Tablas */
 table.data { width: 100%; border-collapse: collapse; margin: 6pt 0 10pt; font-size: 9pt; }
 table.data caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-table.data thead { display: table-header-group; }
+table.data thead { display: table-header-group; break-after: avoid; }
+/* El encabezado no se queda solo al pie de una página: la primera fila del
+   cuerpo no abre página nueva por su cuenta. Las continuaciones siguen
+   repitiendo el encabezado. */
+table.data tbody tr:first-child { break-before: avoid; }
 table.data tfoot { display: table-footer-group; }
 table.data tr { break-inside: avoid; page-break-inside: avoid; }
 table.data th, table.data td {

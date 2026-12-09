@@ -625,7 +625,7 @@
       "title": "Como este estudo foi feito",
       "rules": {
         "title": "Regras de evidência",
-        "one": "Cada dado vem da página oficial do fornecedor: preços, produto ou documentação. Referências de imprensa ou de sites comparadores ficam marcadas como fonte secundária.",
+        "one": "Cada dado vem de quem o publica: a documentação do fornecedor (preços, produto ou ajuda); um registro público quando o dado não é dele, como o relatório da Credibanco ou a taxa de câmbio do Datos Abiertos; uma fonte secundária, identificada como tal, quando não há outra; e a declaração da MESAPAY, rotulada como declaração, para a sua própria comissão.",
         "two": "Todo valor publicado leva o link e a data em que foi consultado. Só vai entre aspas o que aparece literal na fonte.",
         "three": "Uma funcionalidade é «não» somente quando existe uma fonte do fornecedor que diz isso. Sem documentação pública, a célula fica em «não verificado», que não é um «não».",
         "four": "Nenhum formulário foi preenchido, nenhuma demonstração ou orçamento foi solicitado, e nenhuma informação deste projeto foi compartilhada com fornecedor algum.",

@@ -95,6 +95,33 @@ export function sinCifra(perfil: PerfilId) {
     .sort((a, b) => a.competidor.nombre.localeCompare(b.competidor.nombre, "es"));
 }
 
+/**
+ * Las fuentes de un dato que no son la principal: la adicional y las que
+ * `fuentesPorCampo` asocia a un campo concreto, sin repetir. Perder una es
+ * perder la condición que sostiene el dato —el cupo de terminales de
+ * Alegra vive en su manual, no en el tarifario—, así que la web las
+ * imprime todas, igual que el PDF.
+ */
+export function fuentesExtra(
+  x: { url: string | null; urlAdicional?: string | null; fuentesPorCampo?: Record<string, string> },
+  omitir: string[] = [],
+): string[] {
+  const vistas = new Set<string>([x.url ?? ""]);
+  const fuera: string[] = [];
+  const candidatas = [
+    x.urlAdicional ?? null,
+    ...Object.entries(x.fuentesPorCampo ?? {})
+      .filter(([campo]) => !omitir.includes(campo))
+      .map(([, u]) => u),
+  ];
+  for (const u of candidatas) {
+    if (!u || vistas.has(u)) continue;
+    vistas.add(u);
+    fuera.push(u);
+  }
+  return fuera;
+}
+
 /** Dominio de una URL, para citar la fuente sin pegar el enlace entero. */
 export function dominio(url: string | null): string {
   if (!url) return "";

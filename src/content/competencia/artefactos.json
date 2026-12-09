@@ -8,9 +8,9 @@
   },
   "pdf": {
     "ruta": "public/comparativa/MESAPAY-estudio-competencia-2026-12.pdf",
-    "sha256": "f757bab744cd1eefb308930f857f8d2ab46d75c1504b17d91e475a322bd1a1ac",
-    "bytes": 1001440,
-    "paginas": 78,
+    "sha256": "9ff69ac0d7f80900c1c356c4249feed319e78a279a0d2f7b2b2c307d538ed249",
+    "bytes": 1002060,
+    "paginas": 79,
     "enlacesWeb": 492,
     "enlacesInternos": 619,
     "destinos": 170

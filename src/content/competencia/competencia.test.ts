@@ -25,6 +25,7 @@ import {
   competidoresReferencia,
   competidoresWeb,
   ejemplosDeCosto,
+  fuentesExtra,
   perfilIds,
   resolvePerfil,
   sinCifra,
@@ -221,31 +222,66 @@ describe("estudio de competencia: forma del JSON", () => {
     ).toBe(false);
   });
 
-  it("ni la página ni el PDF hablan de decisiones internas", () => {
-    // Un estudio que se publica no cuenta quién decide un precio ni qué
-    // falta por comunicar dentro de la casa: dice lo que el documento
-    // incluye y lo que no. Si estas frases vuelven, `verificado` no puede
-    // pasar a true con ellas dentro.
-    const PROHIBIDAS = [
+  // Un estudio que se publica no cuenta quién decide un precio ni qué falta
+  // por comunicar dentro de la casa: dice lo que el documento incluye y lo
+  // que no. La lista va por idioma —reintroducir la frase en inglés o en
+  // portugués tiene que doler igual que en español— y las dos claves que
+  // el lector ve se comprueban además una a una, para que mover el texto a
+  // otra clave no esquive la prueba.
+  const INTERNAS: Record<string, string[]> = {
+    comun: ["pendiente_confirmar"],
+    es: [
       "el dueño",
+      "lo fijará",
       "todavía no ha comunicado",
       "aún no ha comunicado",
-      "lo fijará",
-      "pendiente_confirmar",
+      "no ha comunicado",
       "sin definir",
-    ];
-    const superficies: Array<[string, string]> = [
-      ...locales.map(
-        (l) => [`messages/${l}.json`, JSON.stringify(CATALOGS[l].comparativa)] as [string, string],
-      ),
-      ["scripts/build-competencia-pdf.mjs", leer("scripts/build-competencia-pdf.mjs")],
-      ...COMPONENTES.map((f) => [f, leer(f)] as [string, string]),
-    ];
+    ],
+    en: [
+      "the owner",
+      "will set it",
+      "has not yet stated",
+      "has not yet communicated",
+      "not yet told us",
+      "to be defined",
+      "undefined price",
+    ],
+    pt: [
+      "o dono",
+      "vai defini-lo",
+      "ainda não informou",
+      "ainda não comunicou",
+      "sem definir",
+    ],
+  };
+  const CLAVES_VISIBLES = [
+    ["prices", "mesapay", "note"],
+    ["payments", "mesapayPending"],
+  ] as const;
+  const buscar = (texto: string, frases: string[]) =>
+    frases.filter((f) => texto.toLowerCase().includes(f.toLowerCase()));
+
+  it.each(locales)("el catálogo %s no habla de decisiones internas", (locale) => {
+    const comparativa = CATALOGS[locale].comparativa as Record<string, unknown>;
+    const frases = [...INTERNAS.comun, ...(INTERNAS[locale] ?? [])];
+    expect(buscar(JSON.stringify(comparativa), frases)).toEqual([]);
+    for (const ruta of CLAVES_VISIBLES) {
+      const valor = ruta.reduce<unknown>(
+        (o, k) => (o as Record<string, unknown> | undefined)?.[k],
+        comparativa,
+      );
+      expect(typeof valor, `${locale}: falta ${ruta.join(".")}`).toBe("string");
+      expect(buscar(String(valor), frases), `${locale}.${ruta.join(".")}`).toEqual([]);
+    }
+  });
+
+  it("ni la plantilla del PDF ni los componentes hablan de decisiones internas", () => {
+    // Los dos están escritos en español, así que les toca esa lista.
+    const frases = [...INTERNAS.comun, ...INTERNAS.es];
     const encontradas: string[] = [];
-    for (const [donde, texto] of superficies) {
-      for (const frase of PROHIBIDAS) {
-        if (texto.toLowerCase().includes(frase)) encontradas.push(`${donde}: «${frase}»`);
-      }
+    for (const archivo of ["scripts/build-competencia-pdf.mjs", ...COMPONENTES]) {
+      for (const f of buscar(leer(archivo), frases)) encontradas.push(`${archivo}: «${f}»`);
     }
     expect(encontradas).toEqual([]);
   });
@@ -262,6 +298,34 @@ describe("estudio de competencia: forma del JSON", () => {
     const permitidos = ["iva", "fijo", "otrasFranquicias", "creditoDebito", "plazoAbono"];
     for (const k of c.pendientes) expect(permitidos).toContain(k);
     expect(JSON.stringify(c)).not.toContain("pendiente_confirmar");
+  });
+
+  it("cada escenario expone todas sus fuentes, no sólo la principal", () => {
+    // Lo que la web imprime en cada fila sale de aquí, igual que el PDF:
+    // el cupo de terminales de Alegra vive en su manual y la condición de
+    // Toteat en sus términos. Perder una es perder el respaldo del dato.
+    const extras = (nombre: string, perfil: string) => {
+      const c = ESTUDIO.competidores.find((x) => x.nombre.startsWith(nombre));
+      return fuentesExtra(c!.costos[perfil]);
+    };
+    expect(extras("Alegra", "P1")).toContain(
+      "https://ayuda.alegra.com/col/configura-tus-terminales-para-facturar-en-el-pos",
+    );
+    for (const perfil of ["P1", "P2", "P3"]) {
+      expect(extras("Toteat", perfil), `Toteat ${perfil}`).toContain(
+        "https://toteat.com/es-co/terminos-y-condiciones",
+      );
+    }
+    expect(extras("Gestro", "P1")).toContain("https://somosgestro.com/facturacion-electronica/");
+    // Nunca se repite la principal ni entra un hueco.
+    for (const c of ESTUDIO.competidores) {
+      for (const [perfil, costo] of Object.entries(c.costos)) {
+        const extra = fuentesExtra(costo);
+        expect(new Set(extra).size, `${c.nombre}/${perfil}`).toBe(extra.length);
+        expect(extra, `${c.nombre}/${perfil}`).not.toContain(costo.url);
+        for (const u of extra) expect(u, `${c.nombre}/${perfil}`).toMatch(/^https?:\/\//);
+      }
+    }
   });
 
   it("con el precio sin fijar, MESAPAY no aparece en los ejemplos de costo", () => {

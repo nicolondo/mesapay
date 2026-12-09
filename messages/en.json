@@ -625,7 +625,7 @@
       "title": "How this study was made",
       "rules": {
         "title": "Evidence rules",
-        "one": "Every data point comes from the provider's official page: pricing, product or documentation. Press or comparison-site references are marked as secondary sources.",
+        "one": "Every data point comes from whoever publishes it: the provider’s own documentation (pricing, product or help); a public registry when the figure is not theirs, such as the Credibanco report or the exchange rate from Datos Abiertos; a secondary source, identified as such, when there is nothing else; and MESAPAY’s statement, labelled as a statement, for its own commission.",
         "two": "Every published figure carries its link and the date it was checked. Only what appears verbatim in the source is placed in quotation marks.",
         "three": "A feature is a \"no\" only when a source from the provider says so. With no public documentation, the cell stays \"not verified\", which is not a \"no\".",
         "four": "No forms were filled in, no demos or quotes were requested, and no information about this project was shared with any provider.",

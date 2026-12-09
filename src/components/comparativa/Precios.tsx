@@ -4,14 +4,17 @@ import { formatMoney, formatNumber } from "@/lib/format";
 import {
   type Competidor,
   type Plan,
+  cargosSoftware,
   competidoresWeb,
   copToCents,
   dominio,
   montoConMoneda,
+  planesColombia,
 } from "@/content/competencia";
 import { fecha as fechaLarga } from "./fecha";
 import { SECCION } from "./secciones";
 import {
+  Cita,
   Evidencia,
   SectionHead,
   caption,
@@ -39,7 +42,12 @@ import {
  */
 export async function Precios({ locale }: { locale: Locale }) {
   const t = await getTranslations("comparativa.prices");
-  const lista = competidoresWeb().filter((c) => c.planes.length > 0);
+  // Elegibilidad POR OFERTA: que el proveedor opere en Colombia no acredita
+  // que su tarjeta de precios de otro país se venda aquí. Las ofertas
+  // extranjeras van al anexo del PDF, con su país y su moneda.
+  const lista = competidoresWeb().filter(
+    (c) => planesColombia(c).length > 0 || cargosSoftware(c.id).length > 0,
+  );
 
   return (
     <section className={section}>
@@ -61,9 +69,10 @@ export async function Precios({ locale }: { locale: Locale }) {
           ))}
         </div>
 
-        <p className="mt-12 max-w-[62ch] border-t border-hairline pt-5 text-[14px] leading-relaxed text-muted">
-          {t("taxes")}
-        </p>
+        <div className="mt-12 max-w-[72ch] space-y-2 border-t border-hairline pt-5">
+          <p className="text-[14px] leading-relaxed text-muted">{t("foreignNote")}</p>
+          <p className="text-[14px] leading-relaxed text-muted">{t("taxes")}</p>
+        </div>
       </div>
     </section>
   );
@@ -77,6 +86,8 @@ async function FichaPrecios({
   locale: Locale;
 }) {
   const t = await getTranslations("comparativa.prices");
+  const planes = planesColombia(competidor);
+  const cargos = cargosSoftware(competidor.id);
   return (
     <article>
       <h3 className={h3}>
@@ -93,26 +104,26 @@ async function FichaPrecios({
           competidor.nombre
         )}
       </h3>
-      <div className="mt-3 overflow-x-auto">
+      {planes.length === 0 ? (
+        <p className={`${prose} mt-2 text-[14px]`}>{t("empty")}</p>
+      ) : null}
+      <div className={planes.length ? "mt-3 overflow-x-auto" : "hidden"}>
         <table className={table}>
           <caption className={caption}>
             {t("caption", { proveedor: competidor.nombre })}
           </caption>
           <thead>
             <tr>
-              <th scope="col" className={`${th} w-[34%] text-left`}>
+              <th scope="col" className={`${th} w-[55%] text-left`}>
                 {t("colPlan")}
               </th>
-              <th scope="col" className={`${th} w-[26%] text-right`}>
+              <th scope="col" className={`${th} w-[45%] text-right`}>
                 {t("colPrice")}
-              </th>
-              <th scope="col" className={`${th} hidden text-left lg:table-cell`}>
-                {t("colDetail")}
               </th>
             </tr>
           </thead>
           <tbody>
-            {competidor.planes.map((p, i) => (
+            {planes.map((p, i) => (
               <FilaPlan
                 key={`${p.plan}-${i}`}
                 plan={p}
@@ -123,6 +134,35 @@ async function FichaPrecios({
           </tbody>
         </table>
       </div>
+      {cargos.length ? (
+        <div className="mt-4 border-l-2 border-hairline-2 pl-4">
+          <p className={`${code} text-muted`}>{t("softwareCharge")}</p>
+          {cargos.map((f, i) => (
+            <p key={i} className="mt-1.5 max-w-[80ch] text-[13.5px] leading-relaxed text-ink-3">
+              <span className="font-mono tabular">
+                <Evidencia>{f.tasa}</Evidencia>
+              </span>
+              {" — "}
+              <Evidencia>{t("softwareChargeBase", { base: f.medio })}</Evidencia>
+              {f.canal ? (
+                <span className="block text-[12.5px] text-muted">
+                  <Evidencia>{f.canal}</Evidencia>
+                </span>
+              ) : null}
+              {f.url && f.fecha ? (
+                <a
+                  href={f.url}
+                  target="_blank"
+                  rel="noopener noreferrer nofollow"
+                  className="cmp-src block text-[12.5px] text-muted underline"
+                >
+                  {t("source", { dominio: dominio(f.url), fecha: fechaLarga(f.fecha, locale) })}
+                </a>
+              ) : null}
+            </p>
+          ))}
+        </div>
+      ) : null}
     </article>
   );
 }
@@ -198,23 +238,21 @@ async function FilaPlan({
             </>
           )}
         </td>
-        <td className={`${td} hidden text-[13px] leading-relaxed lg:table-cell`}>
-          <Detalle detalle={detalle} />
-        </td>
       </tr>
       <tr>
-        <td colSpan={3} className="border-b border-hairline px-3 pb-4">
-          <div className="lg:hidden">
-            <Detalle detalle={detalle} />
-          </div>
+        <td colSpan={2} className="border-b border-hairline px-3 pb-4">
+          <Detalle detalle={detalle} />
           {plan.notaVerificacion ? (
             <p className="mt-2 max-w-[80ch] text-[13.5px] leading-relaxed text-ink-3">
               <Evidencia>{t("condition", { texto: plan.notaVerificacion })}</Evidencia>
             </p>
           ) : null}
-          {plan.citaTextual ? (
+          {/* La cita sostiene una cifra. Sin importe publicado no hay nada
+              que sostener, y la cita de portada de un proveedor suele ser
+              su mensaje comercial: no se publica. */}
+          {plan.citaTextual && plan.precio !== null ? (
             <p className="mt-2 max-w-[80ch] text-[13px] italic leading-relaxed text-muted">
-              <Evidencia>{`«${plan.citaTextual}»`}</Evidencia>
+              <Cita texto={plan.citaTextual} />
             </p>
           ) : null}
           <p className="mt-2 text-[12.5px] text-muted">

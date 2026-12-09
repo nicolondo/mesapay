@@ -490,7 +490,13 @@
       "unverifiable": "Sin verificar",
       "corrected": "Corregido en la verificación",
       "condition": "Condición: {texto}",
-      "hardware": "Equipos: {texto}"
+      "hardware": "Equipos: {texto}",
+      "noFixed": "No consta",
+      "zeroFixed": "Sin tarifa fija",
+      "softwareCharge": "Cargo del propio software sobre la venta",
+      "softwareChargeBase": "Base de cálculo: {base}",
+      "foreignNote": "Las ofertas que el proveedor publica para otros países no entran en esta comparación. Están en el anexo del PDF, en su moneda original.",
+      "empty": "No publica tarifas para Colombia."
     },
     "examples": {
       "eyebrow": "Ejemplos de costo",
@@ -535,7 +541,6 @@
       "colFixed": "Fijo por transacción",
       "colVat": "IVA según el proveedor",
       "colSettlement": "Plazo de abono",
-      "none": "Sin tarifa fija",
       "mesapayTitle": "MESAPAY",
       "mesapay": "MESAPAY no publica su comisión de pagos.",
       "excludedTitle": "Un proveedor queda fuera de esta tabla",
@@ -551,12 +556,14 @@
         "noData": "Sin dato",
         "bank": "Bancos adquirentes",
         "aggregator": "Agregadores"
-      }
+      },
+      "noFixed": "No consta",
+      "zeroFixed": "Sin tarifa fija"
     },
     "matrix": {
       "eyebrow": "Funcionalidades",
       "title": "Qué hace cada sistema",
-      "intro": "{funcionalidades} funcionalidades documentadas de {celdas} comparadas, para {competidores} proveedores y MESAPAY. Cada celda enlaza a la fuente donde se consultó.",
+      "intro": "{funcionalidades} celdas documentadas de {celdas} comparadas, para {competidores} proveedores y MESAPAY. Cada celda documentada enlaza a la fuente donde se consultó.",
       "legendLabel": "Cómo leer la matriz",
       "evidenceLanguage": "Las notas de evidencia se publican en el idioma del estudio, español, tal como se leyeron en la fuente.",
       "caption": "Bloque {bloque}: {nombre}",
@@ -572,7 +579,11 @@
       "emptyBlock": "En este bloque no hay ninguna celda acreditada.",
       "quote": "«{cita}»",
       "mesapayCaveat": "La fila de MESAPAY sale de revisar su propio producto; las de los demás, sólo de lo que publican. Por eso MESAPAY tiene todas las celdas resueltas y los demás no: es una diferencia de documentación disponible, no de producto.",
-      "full": "Vista completa: las {total} funcionalidades y todos los proveedores de la página. La mayoría de las celdas no tiene documentación pública."
+      "full": "Vista completa: las {total} funcionalidades y todos los proveedores de la página. La mayoría de las celdas no tiene documentación pública.",
+      "evidenceTitle": "Evidencia de las celdas documentadas",
+      "evidenceIntro": "La cita, el alcance y la fuente de cada celda con documentación pública de este bloque.",
+      "scope": "Alcance: {texto}",
+      "mesapayScope": "Qué incluye y qué requiere cada celda de MESAPAY"
     },
     "valores": {
       "si": "Sí",
@@ -656,10 +667,8 @@
         "intro": "Estos temas están abiertos y no se publican hasta tener fuente:"
       },
       "pendientes": {
-        "efecto_retenciones_sobre_pagos": "El tratamiento tributario de cada tarifa y de cada medio de pago, que depende del régimen de cada restaurante y de su municipio.",
         "cotizaciones_no_publicadas": "Las tarifas de los proveedores que sólo cotizan por demo, que este estudio no solicitó.",
-        "tramos_documentos_electronicos": "Los tramos exactos de los complementos de documentos electrónicos que se publican como «desde» un valor.",
-        "iva_final_en_checkout": "Si el monto final en el checkout de cada proveedor incluye impuestos, cuando su tarjeta de precio no lo dice."
+        "tramos_documentos_electronicos": "Los tramos exactos de los complementos de documentos electrónicos que se publican como «desde» un valor."
       },
       "discarded": {
         "title": "Proveedores revisados y descartados",
@@ -680,7 +689,12 @@
       "colSource": "Fuente",
       "colDate": "Consultada",
       "colUses": "Datos que sostiene",
-      "openInNewTab": "Abre en una pestaña nueva"
+      "openInNewTab": "Abre en una pestaña nueva",
+      "openIndex": "Ver el índice completo de fuentes",
+      "colRef": "N.º",
+      "backToStudy": "Volver al estudio",
+      "backLabel": "Cada número es la referencia que usa el PDF del estudio.",
+      "metaDescription": "Índice de las fuentes públicas consultadas para el estudio de precios y funcionalidades de software para restaurantes en Colombia."
     }
   },
   "order": {

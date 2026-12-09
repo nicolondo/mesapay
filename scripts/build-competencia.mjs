@@ -57,8 +57,15 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
 const CONTENT = join(ROOT, "src/content/competencia");
-const FUENTES = join(CONTENT, "fuentes");
-const OUT = join(CONTENT, "estudio.json");
+// `--fuentes` y `--salida` existen para las pruebas del validador: corren el
+// compilador contra copias mutadas de los CSV sin tocar las del repositorio.
+const argv = process.argv.slice(2);
+const opcion = (nombre) => {
+  const i = argv.indexOf(nombre);
+  return i >= 0 ? argv[i + 1] : null;
+};
+const FUENTES = opcion("--fuentes") ?? join(CONTENT, "fuentes");
+const OUT = opcion("--salida") ?? join(CONTENT, "estudio.json");
 
 const VALORES = ["si", "parcial", "no", "no_verificado"];
 /** Estados de una fila de costo tras la verificación. */
@@ -179,12 +186,33 @@ function readCsv(name, { opcional = false } = {}) {
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+/**
+ * Fecha de consulta: ISO, existente de verdad (nada de 31 de febrero) y no
+ * posterior a la fecha de corte del estudio. Una fuente no se puede haber
+ * consultado después del cierre.
+ */
+let fechaCorteGlobal = null;
 function checkFecha(value, where) {
-  if (!ISO_DATE.test(value)) {
+  const raw = clean(value);
+  if (!ISO_DATE.test(raw)) {
     fail(`${where}: fecha de consulta "${value}" no es AAAA-MM-DD`);
     return null;
   }
-  return value;
+  const [y, m, d] = raw.split("-").map(Number);
+  const fecha = new Date(Date.UTC(y, m - 1, d));
+  if (
+    fecha.getUTCFullYear() !== y ||
+    fecha.getUTCMonth() !== m - 1 ||
+    fecha.getUTCDate() !== d
+  ) {
+    fail(`${where}: la fecha "${raw}" no existe en el calendario`);
+    return null;
+  }
+  if (fechaCorteGlobal && raw > fechaCorteGlobal) {
+    fail(`${where}: la fecha "${raw}" es posterior al corte del estudio (${fechaCorteGlobal})`);
+    return null;
+  }
+  return raw;
 }
 
 function checkUrl(value, where) {
@@ -195,19 +223,105 @@ function checkUrl(value, where) {
   return value;
 }
 
-/** Entero en pesos; "" y "no calculable" → null. */
-function money(value, where, { required = false } = {}) {
-  const raw = (value ?? "").trim();
+/**
+ * Número canónico del CSV: punto decimal y SIN separador de miles, como
+ * fija `ESQUEMA.md`. Nada de limpiar puntos «por si acaso»: eso convertía
+ * USD 8.95 en 895 y 3 UF en 30.
+ *
+ * `entero` se usa para los importes en pesos, que no llevan decimales.
+ * Una celda vacía, o un texto como «no publicado», devuelve null: no hay
+ * dato aprobado, y eso no es un cero.
+ */
+function decimal(value, where, { required = false, entero = false } = {}) {
+  const raw = clean(value).replace(/^\$/, "").trim();
   if (raw === "" || /^no\b/i.test(raw)) {
-    if (required) fail(`${where}: se esperaba una cifra en pesos y vino "${raw}"`);
+    if (required) fail(`${where}: se esperaba una cifra y vino "${raw}"`);
     return null;
   }
-  const n = Number(raw.replace(/[$\s.]/g, "").replace(/,/g, ""));
+  if (!/^-?\d+(\.\d+)?$/.test(raw)) {
+    fail(
+      `${where}: "${raw}" no es un número canónico. El CSV usa punto decimal ` +
+        `y no lleva separador de miles (ESQUEMA.md)`,
+    );
+    return null;
+  }
+  const n = Number(raw);
   if (!Number.isFinite(n)) {
-    fail(`${where}: "${raw}" no es una cifra en pesos`);
+    fail(`${where}: "${raw}" no es un número`);
     return null;
   }
-  return Math.round(n);
+  if (n < 0) {
+    fail(`${where}: "${raw}" es negativo; un importe publicado no puede serlo`);
+    return null;
+  }
+  if (entero && !Number.isInteger(n)) {
+    fail(`${where}: "${raw}" tiene decimales y los importes en pesos son enteros`);
+    return null;
+  }
+  return n;
+}
+
+/**
+ * Evalúa la aritmética publicada de un ejemplo («144900 + 12900 + 9000»,
+ * «(24000000 × 0,0265 + 540 × 700) × 1,19», «redondear(a + b/12)») y la
+ * compara con el monto. Es el guardarraíl que de verdad protege un ejemplo:
+ * si la cuenta no da el importe, la cuenta o el importe están mal.
+ *
+ * Parser propio, no `eval`: sólo números, + − × * / y paréntesis.
+ * Devuelve `null` cuando el texto no es una fórmula aritmética.
+ */
+function evaluarFormula(texto) {
+  let src = clean(texto)
+    .replace(/redondear/gi, "")
+    .replace(/[×·]/g, "*")
+    .replace(/[−–—]/g, "-")
+    .replace(/(\d),(\d)/g, "$1.$2")
+    .replace(/\s+/g, "");
+  if (!src || !/^[\d.+\-*/()]+$/.test(src)) return null;
+  let i = 0;
+  const peek = () => src[i];
+  const expr = () => {
+    let v = term();
+    if (v === null) return null;
+    while (peek() === "+" || peek() === "-") {
+      const op = src[i++];
+      const r = term();
+      if (r === null) return null;
+      v = op === "+" ? v + r : v - r;
+    }
+    return v;
+  };
+  const term = () => {
+    let v = factor();
+    if (v === null) return null;
+    while (peek() === "*" || peek() === "/") {
+      const op = src[i++];
+      const r = factor();
+      if (r === null) return null;
+      v = op === "*" ? v * r : v / r;
+    }
+    return v;
+  };
+  const factor = () => {
+    if (peek() === "(") {
+      i++;
+      const v = expr();
+      if (src[i] !== ")") return null;
+      i++;
+      return v;
+    }
+    const m = /^-?\d+(\.\d+)?/.exec(src.slice(i));
+    if (!m) return null;
+    i += m[0].length;
+    return Number(m[0]);
+  };
+  const valor = expr();
+  return valor === null || i !== src.length || !Number.isFinite(valor) ? null : valor;
+}
+
+/** Importe en pesos: entero, sin decimales. */
+function money(value, where, opts = {}) {
+  return decimal(value, where, { ...opts, entero: true });
 }
 
 function num(value, where) {
@@ -220,6 +334,13 @@ function num(value, where) {
 }
 
 const clean = (s) => (s ?? "").trim();
+/**
+ * ¿Esta oferta o este canal se vende en Colombia? La elegibilidad de la
+ * comparación colombiana se decide POR FILA, con su propio país, no por la
+ * presencia del proveedor en el país: que Poster opere aquí no acredita que
+ * su tarjeta en pesos mexicanos se venda aquí.
+ */
+const esDeColombia = (pais) => /colombia/i.test(clean(pais));
 /** Minúsculas sin tildes — para comparar nombres sin depender de la redacción. */
 const fold = (s) =>
   clean(s)
@@ -241,6 +362,10 @@ export function buildEstudio() {
   /* --- meta y tasas --- */
   const metaRows = readCsv("meta.csv");
   const meta = {};
+  for (const r of metaRows) meta[r.clave] = r.valor;
+  fechaCorteGlobal = null;
+  const fechaCorte = checkFecha(clean(meta.fecha_corte), "meta.csv (fecha_corte)");
+  fechaCorteGlobal = fechaCorte;
   const tasas = [];
   for (const r of metaRows) {
     const where = `meta.csv:${r.__row} (${r.clave})`;
@@ -254,7 +379,6 @@ export function buildEstudio() {
       });
     }
   }
-  const fechaCorte = checkFecha(clean(meta.fecha_corte), "meta.csv (fecha_corte)");
   if (!["si", "no"].includes(clean(meta.verificado))) {
     fail(`meta.csv (verificado): se esperaba "si" o "no" y vino "${meta.verificado}"`);
   }
@@ -399,7 +523,7 @@ export function buildEstudio() {
     // publica como «no publica la tarifa», con su motivo si lo hay.
     const bruto = clean(r.precio);
     const hayCifra = bruto !== "" && /\d/.test(bruto) && !/^no\b/i.test(bruto);
-    const precio = hayCifra ? money(bruto, where, { required: true }) : null;
+    const precio = hayCifra ? decimal(bruto, where, { required: true }) : null;
     const fecha = clean(r.fecha_consulta) ? checkFecha(r.fecha_consulta, where) : null;
     const url = clean(r.url) ? checkUrl(r.url, where) : null;
     if (precio !== null && (!url || !fecha)) {
@@ -416,9 +540,14 @@ export function buildEstudio() {
     if (clean(r.verificacion) && !VERIFICACION.includes(clean(r.verificacion))) {
       fail(`${where}: verificacion "${r.verificacion}" no es ${VERIFICACION.join("|")}`);
     }
+    if (clean(r.verificacion) === "no_verificable" && precio !== null) {
+      fail(`${where}: un precio «no_verificable» no puede publicar una cifra`);
+    }
     c.planes.push({
       plan: clean(r.plan),
       pais: clean(r.pais),
+      /** Se publica en la comparación colombiana sólo si la oferta es de aquí. */
+      enWeb: esDeColombia(r.pais),
       precio,
       /** Texto tal como viene cuando no hay cifra («no verificado», «no publicado»). */
       precioTexto: hayCifra ? "" : bruto,
@@ -487,26 +616,44 @@ export function buildEstudio() {
 
     // Las condiciones van SIEMPRE junto al monto, nunca en un tooltip: un
     // ejemplo sin sus condiciones se lee como un precio y no lo es.
-    const condiciones = clean(r.condiciones) || [clean(r.supuestos), clean(r.desglose)].filter(Boolean).join(" ");
+    // Sin relleno: si `condiciones` está vacío, falta el dato. Rellenarlo
+    // con el desglose dejaba pasar un ejemplo sin condiciones declaradas,
+    // que es justo lo que no puede publicarse junto a un monto.
+    const condiciones = clean(r.condiciones);
     if (esEjemplo && !condiciones) {
       fail(`${where}: un ejemplo de costo necesita su texto de condiciones`);
     }
     if (!esEjemplo && !clean(r.motivo_no_calculable) && !clean(r.nota)) {
       fail(`${where}: fila «no calculable» sin motivo`);
     }
-    // La aritmética del ejemplo vive en `formula`; los componentes son
-    // opcionales y, cuando están todos, tienen que sumar el monto.
-    if (esEjemplo && monto !== null) {
-      const componentes = [software, documentos, variable, hardware].filter((x) => x !== null);
-      const suma = componentes.reduce((a, b) => a + b, 0);
-      if (componentes.length > 1 && suma !== monto) {
+    // La aritmética del ejemplo vive en `formula` y tiene que dar el monto.
+    // Los componentes son un desglose parcial —Loggro declara sólo la base
+    // del plan—, así que se comprueba que no superen el total, no que lo
+    // sumen exactamente.
+    const comprobarFormula = (textoFormula, importe, etiqueta) => {
+      if (importe === null) return;
+      if (!clean(textoFormula)) {
+        fail(`${where}${etiqueta}: un ejemplo necesita la fórmula que lo reproduce`);
+        return;
+      }
+      const calculado = evaluarFormula(textoFormula);
+      if (calculado === null) {
+        fail(`${where}${etiqueta}: la fórmula "${textoFormula}" no es una cuenta evaluable`);
+        return;
+      }
+      if (Math.abs(Math.round(calculado) - importe) > 1) {
         fail(
-          `${where}: el ejemplo ${monto} no cuadra con sus componentes ` +
-            `(${componentes.join(" + ")} = ${suma})`,
+          `${where}${etiqueta}: la fórmula "${textoFormula}" da ${Math.round(calculado)} ` +
+            `y el ejemplo publica ${importe}`,
         );
       }
-      if (!clean(r.formula) && !clean(r.desglose)) {
-        fail(`${where}: un ejemplo necesita la fórmula o el desglose que lo reproduce`);
+    };
+    if (esEjemplo) {
+      comprobarFormula(r.formula || r.desglose, monto, "");
+      const componentes = [software, documentos, variable, hardware].filter((x) => x !== null);
+      const suma = componentes.reduce((a, b) => a + b, 0);
+      if (monto !== null && suma > monto) {
+        fail(`${where}: los componentes (${suma}) superan el monto del ejemplo (${monto})`);
       }
     }
     if (monto !== null && (!url || !fecha)) {
@@ -531,6 +678,7 @@ export function buildEstudio() {
     if (alternativa && !alternativa.condiciones) {
       fail(`${where}: la variante alternativa necesita sus propias condiciones`);
     }
+    if (alternativa) comprobarFormula(alternativa.formula, alternativa.monto, " (variante)");
     c.costos[r.perfil] = esEjemplo
       ? {
           estado,
@@ -599,9 +747,6 @@ export function buildEstudio() {
     if (acreditada && tax.tipo === "enum" && (!url || !fecha)) {
       fail(`${where}: una celda acreditada necesita URL y fecha de consulta`);
     }
-    if (valor === "no" && !clean(r.cita_textual) && !clean(r.evidencia)) {
-      fail(`${where}: un «no» necesita la exclusión expresa de la fuente`);
-    }
     if (clean(r.verificacion) && !VERIFICACION.includes(clean(r.verificacion))) {
       fail(`${where}: verificacion "${r.verificacion}" no es ${VERIFICACION.join("|")}`);
     }
@@ -609,8 +754,18 @@ export function buildEstudio() {
       fail(`${where}: la celda ${r.funcionalidad_id} está repetida`);
     }
     const alcance = clean(r.alcance);
-    if (valor === "parcial" && !alcance && !clean(r.cita_textual) && !clean(r.evidencia)) {
-      fail(`${where}: un «parcial» necesita su alcance, su cita o su evidencia`);
+    // Un «parcial» sin alcance no dice en qué se queda corto; un «no» sin
+    // cita literal Y alcance no deja ver a qué planes o canales alcanza la
+    // exclusión. El significado lo juzga una persona; esto sólo garantiza
+    // que la información esté.
+    if (valor === "parcial" && !alcance) {
+      fail(`${where}: un «parcial» necesita su alcance`);
+    }
+    if (valor === "no" && !clean(r.cita_textual)) {
+      fail(`${where}: un «no» necesita la cita literal que lo excluye`);
+    }
+    if (valor === "no" && !alcance) {
+      fail(`${where}: un «no» necesita el alcance de la exclusión`);
     }
     c.funcionalidades[r.funcionalidad_id] = {
       valor,
@@ -620,6 +775,8 @@ export function buildEstudio() {
       evidencia: clean(r.evidencia),
       citaTextual: clean(r.cita_textual),
       url,
+      urlAdicional: clean(r.url_adicional) ? checkUrl(r.url_adicional, where) : null,
+      fuentesConsultadas: urlList(r.fuentes_consultadas),
       fecha,
     };
   }
@@ -658,8 +815,10 @@ export function buildEstudio() {
     if (!VALORES.includes(r.valor)) fail(`${where}: valor "${r.valor}" no es ${VALORES.join("|")}`);
     if (!clean(r.nota)) fail(`${where}: falta la nota pública`);
     // Nada de rutas de código ni de internals en la nota pública.
-    if (/\b(src|prisma|node_modules)\//.test(r.nota) || /\.tsx?\b/.test(r.nota)) {
-      fail(`${where}: la nota pública filtra una ruta de código interna`);
+    // Cualquier ruta de archivo del repositorio, no sólo src/: una nota
+    // pública no cita «docs/colombia/manual.md» ni «prisma/schema.prisma».
+    if (/(^|\s|\()[\w.-]+\/[\w./-]+\.\w{1,5}\b/.test(r.nota) || /\.tsx?\b/.test(r.nota)) {
+      fail(`${where}: la nota pública filtra una ruta de archivo interna`);
     }
     if (mesapayFuncs[r.id]) fail(`${where}: la celda ${r.id} está repetida`);
     mesapayFuncs[r.id] = { valor: r.valor, nota: clean(r.nota) };
@@ -731,7 +890,17 @@ export function buildEstudio() {
 
     if (esReporte) {
       // Una observación del Excel: entidad + hoja la identifican.
-      for (const campo of ["banco_reportante", "red", "producto", "segmento", "periodo_reporte", "metrica"]) {
+      for (const campo of [
+        "banco_reportante",
+        "red",
+        "producto",
+        "segmento",
+        "periodo_reporte",
+        "metrica",
+        "hoja",
+        "celdas_credito",
+        "celdas_debito",
+      ]) {
         if (!clean(r[campo])) fail(`${where}: la observación del reporte no identifica ${campo}`);
       }
       if (!url || !fecha) fail(`${where}: la observación del reporte necesita fuente y fecha`);
@@ -787,9 +956,16 @@ export function buildEstudio() {
     if (!comisionesMap.has(key)) {
       comisionesMap.set(key, { competidorId: c.id, proveedor: c.nombre, filas: [] });
     }
+    if (clean(r.tarifa_fija) && (!url || !fecha)) {
+      fail(`${where}: una tarifa fija publicada necesita fuente y fecha`);
+    }
     comisionesMap.get(key).filas.push({
       tipo: tipoFila,
       pais: clean(r.pais),
+      /** Igual que en precios: la elegibilidad es del canal, no del proveedor. */
+      enWeb: esDeColombia(r.pais),
+      /** Un cargo del software no es una comisión del procesador. */
+      esCargoSoftware: /software/i.test(tipoFila),
       canal: clean(r.canal_o_plan),
       medio: clean(r.medio_de_pago),
       tasa: clean(r.tasa_porcentual),
@@ -924,13 +1100,31 @@ export function buildEstudio() {
   for (const c of competidores) {
     addFuente(c.urlOficial, c.fechaConsulta);
     c.fuentesFicha.forEach((u) => addFuente(u, c.fechaConsulta));
-    c.planes.forEach((p) => addFuente(p.url, p.fecha));
-    Object.values(c.costos).forEach((x) => addFuente(x.url, x.fecha));
-    Object.values(c.funcionalidades).forEach((x) => addFuente(x.url, x.fecha));
+    for (const p of c.planes) {
+      addFuente(p.url, p.fecha);
+      addFuente(p.urlAdicional, p.fecha);
+    }
+    for (const x of Object.values(c.costos)) {
+      addFuente(x.url, x.fecha);
+      addFuente(x.urlAdicional, x.fecha);
+    }
+    for (const x of Object.values(c.funcionalidades)) {
+      addFuente(x.url, x.fecha);
+      addFuente(x.urlAdicional, x.fecha);
+      x.fuentesConsultadas.forEach((u) => addFuente(u, x.fecha));
+    }
   }
   comisiones.forEach((p) => p.filas.forEach((f) => addFuente(f.url, f.fecha)));
+  reportes.forEach((r) => addFuente(r.url, r.fecha));
+  for (const a of afirmaciones) {
+    addFuente(a.url, a.fecha);
+    addFuente(a.urlAdicional, a.fecha);
+  }
   tasas.forEach((t) => addFuente(t.url, t.fecha));
-  const fuentes = [...fuentesMap.values()].sort((a, b) => a.url.localeCompare(b.url, "es"));
+  const fuentes = [...fuentesMap.values()]
+    .sort((a, b) => a.url.localeCompare(b.url, "es"))
+    // Número de referencia estable: el PDF cita «[12]» y el anexo lo resuelve.
+    .map((f, i) => ({ ...f, ref: i + 1 }));
 
   if (errors.length) {
     const err = new Error(`${errors.length} problema(s) en las fuentes del estudio`);
@@ -982,7 +1176,7 @@ export function buildEstudio() {
 /* ------------------------------- CLI ------------------------------- */
 
 function main() {
-  const check = process.argv.includes("--check");
+  const check = argv.includes("--check");
   let estudio;
   try {
     estudio = buildEstudio();

@@ -71,9 +71,9 @@ export default async function ComparativaPage({
         <Encabezado fechaCorte={fechaCorte} />
         <Afirmaciones locale={locale} />
         <Precios locale={locale} />
-        <Ejemplos perfil={perfil} locale={locale} />
+        <Ejemplos perfil={perfil} completa={matrizCompleta} locale={locale} />
         <Comisiones locale={locale} />
-        <Matriz completa={matrizCompleta} locale={locale} />
+        <Matriz completa={matrizCompleta} perfil={perfil} locale={locale} />
         <Metodologia locale={locale} />
         <Fuentes locale={locale} />
         <FinalCta />

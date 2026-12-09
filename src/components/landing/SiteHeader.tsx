@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { BrandMark } from "./BrandMark";
+import { ESTUDIO } from "@/content/competencia";
 import { ROUTES, SECTION, btnHeader, demoMailto } from "./links";
 
 /**
@@ -16,11 +17,15 @@ import { ROUTES, SECTION, btnHeader, demoMailto } from "./links";
 export async function SiteHeader({ homeAnchors = false }: { homeAnchors?: boolean } = {}) {
   const t = await getTranslations("landing");
   const base = homeAnchors ? "/" : "";
+  // Mientras el estudio esté en verificación no se anuncia desde el
+  // landing: sigue accesible por su URL, pero no se invita a leerlo.
   const anchors = [
     { href: `${base}#${SECTION.product}`, label: t("nav.product") },
     { href: `${base}#${SECTION.start}`, label: t("nav.start") },
     { href: `${base}#${SECTION.plans}`, label: t("nav.plans") },
-    { href: ROUTES.comparativa, label: t("nav.comparativa") },
+    ...(ESTUDIO.verificado
+      ? [{ href: ROUTES.comparativa, label: t("nav.comparativa") }]
+      : []),
     { href: `${base}#${SECTION.faq}`, label: t("nav.faq") },
   ];
 

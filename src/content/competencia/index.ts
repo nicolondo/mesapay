@@ -23,6 +23,7 @@ export const ESTUDIO = datos as unknown as Estudio;
 
 /** Ruta pública de la página y del PDF. */
 export const COMPARATIVA_PATH = "/comparativa";
+export const COMPARATIVA_FUENTES_PATH = "/comparativa/fuentes";
 export const COMPARATIVA_PDF_PATH = "/comparativa/MESAPAY-estudio-competencia-2026-12.pdf";
 
 /** Correo al que se reportan datos desactualizados. */
@@ -130,6 +131,27 @@ export function esDestacado(id: string): boolean {
 /** ¿Esta funcionalidad entra en la matriz destacada? */
 export function esPrioritaria(id: string): boolean {
   return ESTUDIO.resumen.destacada.funcionalidades.includes(id);
+}
+
+/** Número de referencia de una URL en el anexo de fuentes. */
+export function refFuente(url: string | null): number | null {
+  if (!url) return null;
+  return ESTUDIO.fuentes.find((f) => f.url === url)?.ref ?? null;
+}
+
+/** Las ofertas de un competidor que se venden en Colombia. */
+export function planesColombia(c: Competidor) {
+  return c.planes.filter((p) => p.enWeb);
+}
+
+/** Tarifas de procesamiento de un proveedor, ofrecidas en Colombia. */
+export function tarifasColombia(p: ProveedorComision) {
+  return p.filas.filter((f) => f.enWeb && !f.esCargoSoftware);
+}
+
+/** Cargos del propio software sobre la venta (no los cobra el procesador). */
+export function cargosSoftware(competidorId: string) {
+  return (comisionesDe(competidorId)?.filas ?? []).filter((f) => f.enWeb && f.esCargoSoftware);
 }
 
 export function bloque(id: string): Bloque | undefined {

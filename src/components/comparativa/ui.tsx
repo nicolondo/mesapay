@@ -41,7 +41,7 @@ export function SectionHead({
   // El ancla va en el contenedor, no en el h2: con la cabecera fija, un
   // `scroll-mt` sólo en el título deja el rótulo tapado al saltar aquí.
   return (
-    <div id={id} className="max-w-3xl scroll-mt-24">
+    <div id={id} className="max-w-3xl scroll-mt-28">
       <Eyebrow>{eb}</Eyebrow>
       <h2 className={`${h2} mt-3`}>{title}</h2>
       {children ? <div className="mt-4 space-y-3">{children}</div> : null}
@@ -74,7 +74,7 @@ export function TableScroll({
         role="region"
         aria-label={label}
         tabIndex={0}
-        className="mt-3 overflow-x-auto border-y border-hairline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+        className="cmp-scroll mt-3 overflow-x-auto border-y border-hairline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
       >
         {children}
       </div>
@@ -177,4 +177,19 @@ export function EvidenciaConEnlace({ texto }: { texto: string }) {
       ))}
     </>
   );
+}
+
+/**
+ * Cita literal de una fuente, entrecomillada y con su idioma propio.
+ * Varias fuentes citan en inglés: envolverlo todo en `lang="es"` hace que
+ * un lector de pantalla pronuncie inglés con fonética española.
+ */
+export function Cita({ texto }: { texto: string }) {
+  // Heurística deliberadamente conservadora: sólo marca inglés cuando el
+  // texto no tiene ni un carácter del español y sí palabras funcionales
+  // inglesas frecuentes. Ante la duda, se queda en español.
+  const ingles =
+    !/[áéíóúñü¿¡]/i.test(texto) &&
+    /\b(the|and|with|your|for|from|you|can|are|order|pay|free)\b/i.test(texto);
+  return <q lang={ingles ? "en" : "es"}>{texto}</q>;
 }

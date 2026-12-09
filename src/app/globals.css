@@ -57,7 +57,8 @@
   --ink-2: #2B2521;
   --ink-3: #423B35;
   --muted: #6B6259;
-  --muted-2: #8F867C;
+  /* 4,54:1 sobre #F5F1EA: texto pequeño que cumple AA. */
+  --muted-2: #6F675E;
   --hairline: #E5DED1;
   --hairline-2: #D8CFBF;
 
@@ -65,7 +66,8 @@
   --terracotta-2: #A8401F;
   --terracotta-soft: #F0D9CB;
   --olive: #5C6B3B;
-  --gold: #B8893B;
+  /* 3,07:1 sobre #F5F1EA: glifo «parcial» por encima del mínimo AA. */
+  --gold: #8A6420;
   --ok: #2E6B4C;
   --warn: #C98A2E;
   --danger: #B23A2E;
@@ -158,10 +160,34 @@ body {
 }
 .cmp-src:hover { text-decoration-line: underline; }
 .cmp-src:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+/* Contenedor de una tabla ancha. `contain: paint` hace que el ancho
+   mínimo de la tabla no empuje el ancho del documento: sin esto, a 360 px
+   la columna fija de la matriz ensanchaba la página entera y aparecía un
+   desplazamiento horizontal global. */
+.cmp-scroll { contain: paint; }
+
 /* Columna fija de las tablas anchas. El borde derecho va acá porque
    `border-r` de Tailwind sólo fija ancho y color: sin `border-style` el
    navegador no pinta nada y el contenido parece colarse por debajo. */
 .cmp-sticky { border-right: 1px solid var(--hairline-2); }
+/* Tabla que se apila en pantallas angostas. Cada fila pasa a ser una
+   ficha: el encabezado de columna se oculta y cada celda ocupa su propia
+   línea, de modo que un texto largo (las condiciones de un ejemplo) se lea
+   completo sin desplazamiento lateral. Desde 1024 px vuelve a ser tabla. */
+@media (max-width: 1023px) {
+  table.cmp-apilable,
+  table.cmp-apilable tbody,
+  table.cmp-apilable tr,
+  table.cmp-apilable th,
+  table.cmp-apilable td { display: block; width: auto; }
+  table.cmp-apilable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  table.cmp-apilable tr { border-bottom: 1px solid var(--hairline); padding: 0.75rem 0; }
+  table.cmp-apilable th,
+  table.cmp-apilable td { border-bottom: 0; padding: 0 0.75rem; text-align: left; }
+  table.cmp-apilable td.cmp-monto { margin-top: 0.35rem; text-align: left; }
+  table.cmp-apilable td.cmp-condiciones { margin-top: 0.5rem; }
+}
+
 .cmp-g { font-size: 15px; line-height: 1; }
 .cmp-g-si { color: var(--terracotta-2); }
 .cmp-g-parcial { color: var(--gold); }

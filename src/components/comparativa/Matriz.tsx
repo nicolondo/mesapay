@@ -15,8 +15,9 @@ import {
   esPrioritaria,
 } from "@/content/competencia";
 import { fecha as fechaLarga } from "./fecha";
-import { MATRIZ_PARAM, SECCION } from "./secciones";
+import { enlace, SECCION } from "./secciones";
 import {
+  Cita,
   Evidencia,
   FuenteLink,
   SectionHead,
@@ -50,10 +51,34 @@ const acreditada = (valor: string) => valor !== "no_verificado" && valor !== "";
  * acreditado» que deja únicamente las filas y columnas con evidencia. El
  * conmutador es un enlace: funciona sin JavaScript.
  */
-export async function Matriz({ completa, locale }: { completa: boolean; locale: Locale }) {
+export async function Matriz({
+  completa,
+  perfil,
+  locale,
+}: {
+  completa: boolean;
+  perfil: string;
+  locale: Locale;
+}) {
   const t = await getTranslations("comparativa");
   const lista = competidoresWeb();
   const { destacada } = ESTUDIO.resumen;
+  // Los contadores describen la vista que el lector tiene delante, no otra
+  // población: en la completa son 26 proveedores × 47 criterios.
+  const visibles = completa ? lista : lista.filter((c) => esDestacado(c.id));
+  const criterios = ESTUDIO.bloques
+    .flatMap((b) => b.funcionalidades)
+    .filter((f) => f.tipo === "enum" && (completa || f.prioritaria));
+  const celdasVista = visibles.length * criterios.length;
+  const acreditadasVista = visibles.reduce(
+    (n, c) =>
+      n +
+      criterios.filter((f) => {
+        const v = c.funcionalidades[f.id]?.valor;
+        return v && v !== "no_verificado";
+      }).length,
+    0,
+  );
 
   return (
     <section className={section}>
@@ -61,9 +86,9 @@ export async function Matriz({ completa, locale }: { completa: boolean; locale: 
         <SectionHead id={SECCION.matriz} eyebrow={t("matrix.eyebrow")} title={t("matrix.title")}>
           <p className={prose}>
             {t("matrix.intro", {
-              funcionalidades: destacada.acreditadas,
-              celdas: destacada.celdas,
-              competidores: completa ? lista.length : destacada.competidores.length,
+              funcionalidades: acreditadasVista,
+              celdas: celdasVista,
+              competidores: visibles.length,
             })}
           </p>
           <p className="max-w-[62ch] text-[14px] leading-relaxed text-muted">
@@ -71,7 +96,7 @@ export async function Matriz({ completa, locale }: { completa: boolean; locale: 
           </p>
         </SectionHead>
 
-        <Leyenda completa={completa} />
+        <Leyenda completa={completa} perfil={perfil} />
 
         <p className="mt-6 max-w-[72ch] text-[14px] leading-relaxed text-muted">
           {t("matrix.mesapayCaveat")}
@@ -89,7 +114,7 @@ export async function Matriz({ completa, locale }: { completa: boolean; locale: 
   );
 }
 
-async function Leyenda({ completa }: { completa: boolean }) {
+async function Leyenda({ completa, perfil }: { completa: boolean; perfil: string }) {
   const t = await getTranslations("comparativa");
   const { destacada } = ESTUDIO.resumen;
   const total = ESTUDIO.bloques.reduce(
@@ -114,7 +139,7 @@ async function Leyenda({ completa }: { completa: boolean }) {
       </dl>
       <p className="mt-5">
         <a
-          href={completa ? `#${SECCION.matriz}` : `?${MATRIZ_PARAM}=completa#${SECCION.matriz}`}
+          href={`${enlace({ perfil, completa: !completa })}#${SECCION.matriz}`}
           className="inline-flex min-h-11 items-center rounded-[var(--radius-btn)] border border-hairline-2 bg-ivory px-4 text-[14px] text-ink transition-colors hover:border-ink/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
         >
           {completa ? t("matrix.allCells") : t("matrix.onlyAccredited")}
@@ -163,13 +188,16 @@ async function TablaBloque({
   );
   const titulo = t("matrix.caption", { bloque: bloque.id, nombre: t(`bloques.${bloque.id}`) });
 
-  // Los matices de los «parcial» van debajo de la tabla, que es donde se leen.
-  // Agrupados por funcionalidad: leer juntos todos los «parcial» de A3 dice
-  // mucho más que leerlos repartidos por proveedor.
-  const parciales = funciones.flatMap((f) =>
+  // La evidencia de CADA celda documentada —cita, alcance, fuente y fecha—
+  // va debajo de la tabla, en texto. Antes vivía sólo en `title`, que no
+  // existe para quien navega con teclado ni para quien toca una pantalla.
+  // Y el alcance se imprime para cualquier valor, no sólo para «parcial»:
+  // el «no» de Siigo E2 se refiere a dos planes concretos y eso cambia lo
+  // que el lector entiende.
+  const evidencias = funciones.flatMap((f) =>
     proveedores
       .map((c) => ({ c, f, cell: c.funcionalidades[f.id] }))
-      .filter((x) => x.cell?.valor === "parcial" && x.cell.alcance),
+      .filter((x) => acreditada(x.cell?.valor ?? "") && (x.cell.citaTextual || x.cell.alcance)),
   );
 
   return (
@@ -210,7 +238,7 @@ async function TablaBloque({
                 <tr>
                   <th
                     scope="col"
-                    className={`${th} sticky left-0 z-10 min-w-[11rem] cmp-sticky text-left sm:min-w-[14rem]`}
+                    className={`${th} sticky left-0 z-10 min-w-[8.5rem] cmp-sticky text-left sm:min-w-[14rem]`}
                   >
                     {t("examples.notCalculable.colProvider")}
                   </th>
@@ -236,7 +264,6 @@ async function TablaBloque({
                     return (
                       <td key={f.id} className={`${td} text-center`}>
                         <span
-                          title={cell.nota}
                           aria-label={t("matrix.cellLabelShort", {
                             proveedor: "MESAPAY",
                             funcionalidad: f.nombre,
@@ -271,7 +298,6 @@ async function TablaBloque({
                               funcionalidad: f.nombre,
                               valor: t(`valores.${valor}`),
                             })}
-                            title={cell.citaTextual || cell.evidencia || undefined}
                           >
                             <ValorGlifo valor={valor} label={t(`valores.${valor}`)} />
                           </FuenteLink>
@@ -286,21 +312,37 @@ async function TablaBloque({
         </>
       )}
 
-      {parciales.length ? (
-        <div className="mt-5">
-          <p className={`${code} text-muted`}>{t("matrix.scopeTitle")}</p>
-          <ul className="mt-2 space-y-1.5">
-            {parciales.map(({ c, f, cell }) => (
+      {evidencias.length ? (
+        <details className="mt-5 border-t border-hairline pt-4">
+          <summary className="cursor-pointer list-none text-[14.5px] text-ink underline decoration-hairline-2 underline-offset-4 hover:decoration-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
+            {t("matrix.evidenceTitle")}
+          </summary>
+          <p className="mt-2 max-w-[72ch] text-[13.5px] text-muted">
+            {t("matrix.evidenceIntro")}
+          </p>
+          <ul className="mt-3 space-y-3">
+            {evidencias.map(({ c, f, cell }) => (
               <li key={`${c.id}-${f.id}`} className="max-w-[80ch] text-[13.5px] leading-relaxed">
-                <span className={`${code} mr-2 text-muted`}>{f.id}</span>
-                <span className="font-medium text-ink">{c.nombre}</span>
-                {": "}
-                <span className="text-ink-3">
-                  <Evidencia>{cell.alcance}</Evidencia>
-                </span>
+                <p>
+                  <span className={`${code} mr-2 text-muted`}>{f.id}</span>
+                  <span className="font-medium text-ink">{c.nombre}</span>
+                  <span className="text-muted">
+                    {" · "}
+                    {t(`valores.${cell.valor as Valor}`)}
+                  </span>
+                </p>
+                {cell.alcance ? (
+                  <p className="text-ink-3">
+                    <Evidencia>{t("matrix.scope", { texto: cell.alcance })}</Evidencia>
+                  </p>
+                ) : null}
+                {cell.citaTextual ? (
+                  <p className="italic text-muted">
+                    <Cita texto={cell.citaTextual} />
+                  </p>
+                ) : null}
                 {cell.url && cell.fecha ? (
-                  <>
-                    {" "}
+                  <p>
                     <a
                       href={cell.url}
                       target="_blank"
@@ -309,14 +351,61 @@ async function TablaBloque({
                     >
                       {`${dominio(cell.url)} · ${fechaLarga(cell.fecha, locale)}`}
                     </a>
-                  </>
+                    {cell.urlAdicional ? (
+                      <>
+                        {" · "}
+                        <a
+                          href={cell.urlAdicional}
+                          target="_blank"
+                          rel="noopener noreferrer nofollow"
+                          className="cmp-src text-[12.5px] text-muted underline"
+                        >
+                          {dominio(cell.urlAdicional)}
+                        </a>
+                      </>
+                    ) : null}
+                  </p>
                 ) : null}
               </li>
             ))}
           </ul>
-        </div>
+        </details>
       ) : null}
+
+      <NotasMesapay funciones={funciones} />
     </article>
+  );
+}
+
+/**
+ * Las notas de MESAPAY de este bloque, en texto. Su fila tiene las mismas
+ * obligaciones que las demás: si una celda es parcial o depende de una
+ * habilitación, el lector tiene que poder leerlo sin pasar el puntero.
+ */
+async function NotasMesapay({ funciones }: { funciones: { id: string; nombre: string }[] }) {
+  const t = await getTranslations("comparativa");
+  const notas = funciones
+    .map((f) => ({ f, cell: ESTUDIO.mesapay.funcionalidades[f.id] }))
+    .filter((x) => x.cell?.nota);
+  if (!notas.length) return null;
+  return (
+    <details className="mt-3 border-t border-hairline pt-4">
+      <summary className="cursor-pointer list-none text-[14.5px] text-ink underline decoration-hairline-2 underline-offset-4 hover:decoration-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
+        {t("matrix.mesapayScope")}
+      </summary>
+      <ul className="mt-3 space-y-2">
+        {notas.map(({ f, cell }) => (
+          <li key={f.id} className="max-w-[80ch] text-[13.5px] leading-relaxed">
+            <span className={`${code} mr-2 text-muted`}>{f.id}</span>
+            <span className="text-muted">{t(`valores.${cell.valor}`)}</span>
+            {" · "}
+            <span className="text-ink-3">
+              <Evidencia>{cell.nota}</Evidencia>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

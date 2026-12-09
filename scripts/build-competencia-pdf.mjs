@@ -118,8 +118,28 @@ const dominio = (url) => {
     return url ?? "";
   }
 };
-const fuenteLinea = (url, fecha) =>
-  url && fecha ? `Fuente: ${esc(dominio(url))}, consultado el ${fechaLarga(fecha)}` : "";
+const REFS = new Map(ESTUDIO.fuentes.map((f) => [f.url, f.ref]));
+/**
+ * Referencia numerada a una fuente del anexo B. Se imprime «[12]» y el
+ * número es a la vez un enlace real: así el PDF se puede comprobar en papel
+ * (buscando el 12 en el anexo) y en pantalla (pulsando el enlace).
+ */
+const ref = (url) => {
+  const n = REFS.get(url);
+  if (!n) return "";
+  return `<a class="ref" href="#fuente-${n}">[${n}]</a>`;
+};
+const fuenteLinea = (url, fecha, extra) => {
+  if (!url || !fecha) return "";
+  const base = `Fuente: <a href="${esc(url)}">${esc(dominio(url))}</a>, consultado el ${fechaLarga(
+    fecha,
+  )} ${ref(url)}`;
+  const otras = (Array.isArray(extra) ? extra : [extra])
+    .filter(Boolean)
+    .map((u) => ` · <a href="${esc(u)}">${esc(dominio(u))}</a> ${ref(u)}`)
+    .join("");
+  return base + otras;
+};
 const ejemplos = (perfil, capa) =>
   web
     .map((c) => ({ c, x: c.costos[perfil] }))
@@ -229,11 +249,36 @@ function resumenEjecutivo() {
 </section>`;
 }
 
+function hallazgos() {
+  if (!ESTUDIO.afirmaciones.length) return "";
+  return `
+<section class="page">
+  <h2>Lo que dicen las fuentes</h2>
+  <p>Cada punto es una afirmación con su fuente y con la condición bajo la cual es cierta. El
+    estudio no publica ninguna conclusión sobre un proveedor que una página suya no sostenga.</p>
+  <dl class="hallazgos">
+    ${ESTUDIO.afirmaciones
+      .map(
+        (a) => `<div>
+      <dt>${esc(a.texto)}</dt>
+      <dd>${a.condicion ? `${esc(a.condicion)} ` : ""}<span class="tiny muted">${fuenteLinea(
+        a.url,
+        a.fecha,
+        a.urlAdicional,
+      )}</span></dd>
+    </div>`,
+      )
+      .join("")}
+  </dl>
+</section>`;
+}
+
 function tablaPrecios() {
   const fichas = web
-    .filter((c) => c.planes.length)
-    .map((c) => {
-      const filas = c.planes
+    .map((c) => ({ c, planes: c.planes.filter((p) => p.enWeb) }))
+    .filter(({ planes }) => planes.length)
+    .map(({ c, planes }) => {
+      const filas = planes
         .map((p) => {
           const detalle = [
             ["Incluye", p.incluye],
@@ -257,8 +302,14 @@ function tablaPrecios() {
             <td class="num">${precio}</td>
             <td class="detail">${detalle}${
               p.notaVerificacion ? `${detalle ? "<br>" : ""}<strong>Condición:</strong> ${esc(p.notaVerificacion)}` : ""
-            }${p.citaTextual ? `<br><em>«${esc(p.citaTextual)}»</em>` : ""}<br><span class="tiny muted">${esc(
-              fuenteLinea(p.url, p.fecha),
+            }${
+              p.ivaIncluido ? `<br><strong>IVA:</strong> ${esc(p.ivaIncluido)}` : ""
+            }${
+              p.citaTextual && p.precio !== null ? `<br><em>«${esc(p.citaTextual)}»</em>` : ""
+            }<br><span class="tiny muted">${fuenteLinea(
+              p.url,
+              p.fecha,
+              p.urlAdicional,
             )}</span></td>
           </tr>`;
         })
@@ -366,18 +417,25 @@ function tablaEjemplos(perfil) {
 function tablaComisiones() {
   const enWeb = new Set(web.map((c) => c.id));
   const bloques = ESTUDIO.comisiones.proveedores
-    .filter((p) => enWeb.has(p.competidorId) && p.filas.length)
-    .sort((a, b) => a.proveedor.localeCompare(b.proveedor, "es"))
-    .map((p) => {
-      const equipos = [...new Set(p.filas.map((f) => f.hardware).filter(Boolean))];
-      const filas = p.filas
+    .map((p) => ({ p, filas: p.filas.filter((f) => f.enWeb && !f.esCargoSoftware) }))
+    .filter(({ p, filas }) => enWeb.has(p.competidorId) && filas.length)
+    .sort((a, b) => a.p.proveedor.localeCompare(b.p.proveedor, "es"))
+    .map(({ p, filas: suyas }) => {
+      const equipos = [...new Set(suyas.map((f) => f.hardware).filter(Boolean))];
+      const filas = suyas
         .map(
           (f) => `<tr>
           <th scope="row">${esc(f.medio)}<br><span class="tiny muted">${esc(f.canal)}</span></th>
           <td class="num">${esc(f.tasa) || '<span class="muted">—</span>'}</td>
-          <td class="num">${f.fijo ? `${esc(f.fijo)} ${esc(f.monedaFija)}` : '<span class="muted">Sin tarifa fija</span>'}</td>
-          <td class="tiny">${esc(f.iva)}</td>
-          <td class="tiny">${esc(f.plazoAbono)}</td>
+          <td class="num">${
+            f.fijo === ""
+              ? '<span class="muted">No consta</span>'
+              : Number(f.fijo) === 0
+                ? '<span class="muted">Sin tarifa fija</span>'
+                : `${esc(f.fijo)} ${esc(f.monedaFija)}`
+          }</td>
+          <td class="tiny">${esc(f.iva) || '<span class="muted">No consta</span>'}</td>
+          <td class="tiny">${esc(f.plazoAbono) || '<span class="muted">No consta</span>'}</td>
         </tr>`,
         )
         .join("");
@@ -394,7 +452,8 @@ function tablaComisiones() {
           <th scope="col">Plazo de abono</th>
         </tr></thead>
         <tbody>${filas}</tbody>
-      </table>`;
+      </table>
+      <p class="tiny muted">${fuenteLinea(suyas[0]?.url, suyas[0]?.fecha)}</p>`;
     })
     .join("");
 
@@ -410,16 +469,19 @@ function tablaComisiones() {
       <table class="data compact">
         <caption>Comisiones reportadas por entidad</caption>
         <thead><tr>
-          <th scope="col" class="w-prov">Entidad reportante</th>
+          <th scope="col" class="w-prov">Entidad</th>
+          <th scope="col" class="w-prov">Banco reportante</th>
           <th scope="col" class="w-num">Crédito: mín. / máx. / prom.</th>
           <th scope="col" class="w-num">Débito: mín. / máx. / prom.</th>
           <th scope="col">Hoja y celdas</th>
         </tr></thead>
         <tbody>${filas
           .map((r) => {
-            const trio = (x) => [x.min, x.max, x.promedio].filter(Boolean).join(" / ") || "Sin dato";
+            // Siempre tres posiciones; el hueco se nombra «sin dato».
+            const trio = (x) => [x.min, x.max, x.promedio].map((v) => v || "sin dato").join(" / ");
             return `<tr>
             <th scope="row">${esc(r.entidad)}</th>
+            <td>${esc(r.bancoReportante)}</td>
             <td class="num">${esc(trio(r.credito))}</td>
             <td class="num">${esc(trio(r.debito))}</td>
             <td class="tiny muted">${esc(r.hoja)} · ${esc(r.celdasCredito)} / ${esc(r.celdasDebito)}</td>
@@ -471,32 +533,52 @@ function matriz(lista, titulo, subtitulo) {
             return `<td class="glifo" title="${esc(cell.evidencia ?? cell.nota ?? "")}">${GLIFO[v] ?? "?"}<span class="sr">${VALOR_LABEL[v] ?? v}</span></td>`;
           })
           .join("")}</tr>`;
-      const cobertura = ESTUDIO.resumen.coberturaBloques.find((x) => x.bloque === b.id);
+      // Cobertura sobre las filas y columnas que ESTA tabla muestra: el
+      // anexo internacional tiene seis proveedores, no los veintiséis de la
+      // comparación colombiana.
+      const celdasBloque = funcs.length * lista.length;
+      const acreditadasBloque = lista.reduce(
+        (n, c) =>
+          n +
+          funcs.filter((f) => {
+            const v = c.funcionalidades[f.id]?.valor;
+            return v && v !== "no_verificado";
+          }).length,
+        0,
+      );
       // Agrupados por funcionalidad, no por proveedor: leer juntos todos
       // los «parcial» de la misma función dice mucho más.
-      const parciales = funcs
+      // Evidencia de CADA celda documentada, no sólo de los «parcial»: el
+      // alcance de un «no» (Siigo E2 se refiere a dos planes) cambia lo que
+      // el lector entiende, y sin referencia el PDF no se puede comprobar.
+      const evidencias = funcs
         .flatMap((f) =>
           lista
             .map((c) => ({ c, f, cell: c.funcionalidades[f.id] }))
-            .filter((x) => x.cell?.valor === "parcial" && x.cell.alcance),
+            .filter(
+              (x) =>
+                x.cell &&
+                x.cell.valor !== "no_verificado" &&
+                (x.cell.alcance || x.cell.citaTextual),
+            ),
         )
         .map(
           ({ c, f, cell }) =>
-            `<li>${f.id} · <strong>${esc(c.nombre)}</strong>: ${esc(cell.alcance)}</li>`,
+            `<li>${f.id} · <strong>${esc(c.nombre)}</strong> · ${
+              VALOR_LABEL[cell.valor] ?? cell.valor
+            }${cell.alcance ? `: ${esc(cell.alcance)}` : ""}${
+              cell.citaTextual ? ` <em>«${esc(cell.citaTextual)}»</em>` : ""
+            } ${ref(cell.url)}${cell.urlAdicional ? ` ${ref(cell.urlAdicional)}` : ""}</li>`,
         )
         .join("");
       return `
       <div class="bloque">
       <h3>Bloque ${b.id} · ${BLOQUES[b.id] ?? ""}</h3>
-      ${
-        cobertura
-          ? `<p class="tiny muted">${nf(cobertura.acreditadas)} de ${nf(
-              cobertura.celdas,
-            )} celdas de este bloque tienen documentación pública; ${nf(
-              cobertura.noVerificadas,
-            )} no.</p>`
-          : ""
-      }
+      <p class="tiny muted">${nf(acreditadasBloque)} de ${nf(
+        celdasBloque,
+      )} celdas de este bloque tienen documentación pública; ${nf(
+        celdasBloque - acreditadasBloque,
+      )} no.</p>
       <p class="tiny muted legend-row">${leyenda}</p>
       <table class="data matrix">
         <caption>Bloque ${b.id}: ${BLOQUES[b.id] ?? ""}</caption>
@@ -508,7 +590,20 @@ function matriz(lista, titulo, subtitulo) {
           ${lista.map((c) => fila(c.nombre, c.funcionalidades)).join("")}
         </tbody>
       </table>
-      ${parciales ? `<p class="tiny muted">Alcance de los «parcial»:</p><ul class="tiny">${parciales}</ul>` : ""}
+      <p class="tiny muted">MESAPAY en este bloque:</p>
+      <ul class="tiny">${funcs
+        .map((f) => ESTUDIO.mesapay.funcionalidades[f.id] && { f, cell: ESTUDIO.mesapay.funcionalidades[f.id] })
+        .filter(Boolean)
+        .map(
+          ({ f, cell }) =>
+            `<li>${f.id} · ${VALOR_LABEL[cell.valor] ?? cell.valor}: ${esc(cell.nota)}</li>`,
+        )
+        .join("")}</ul>
+      ${
+        evidencias
+          ? `<p class="tiny muted">Evidencia de las celdas documentadas de este bloque. El número entre corchetes remite al anexo B.</p><ul class="tiny">${evidencias}</ul>`
+          : ""
+      }
       </div>`;
     })
     .join("");
@@ -545,10 +640,16 @@ function textoLibre(lista) {
         <tbody>
           <tr class="mesapay"><th scope="row">MESAPAY</th><td class="detail">${esc(ESTUDIO.mesapay.funcionalidades[f.id].nota)}</td></tr>
           ${lista
-            .map(
-              (c) =>
-                `<tr><th scope="row">${esc(c.nombre)}</th><td class="detail">${esc(c.funcionalidades[f.id].valor)}</td></tr>`,
-            )
+            .map((c) => {
+              const v = c.funcionalidades[f.id].valor;
+              const texto =
+                v === "no_verificado"
+                  ? '<span class="muted">No encontramos documentación pública sobre este punto.</span>'
+                  : esc(v);
+              return `<tr><th scope="row">${esc(c.nombre)}</th><td class="detail">${texto} ${ref(
+                c.funcionalidades[f.id].url,
+              )}</td></tr>`;
+            })
             .join("")}
         </tbody>
       </table>`,
@@ -729,19 +830,89 @@ function anexoReferencia() {
 </section>`;
 }
 
+/**
+ * Ofertas que un proveedor presente en Colombia publica para otros países.
+ * No entran en la comparación colombiana —el estudio promete no atribuir
+ * una cifra de otro país— pero se conservan aquí con su país y su moneda.
+ */
+function anexoOfertasExtranjeras() {
+  const filas = web
+    .flatMap((c) => c.planes.filter((p) => !p.enWeb).map((p) => ({ c, p })))
+    .map(
+      ({ c, p }) => `<tr>
+      <th scope="row">${esc(c.nombre)}<br><span class="tiny muted">${esc(p.plan)}</span></th>
+      <td>${esc(p.pais)}</td>
+      <td class="num">${
+        p.precio === null
+          ? `<span class="muted">${esc(p.precioTexto || "No publica la tarifa")}</span>`
+          : esc(importe(p.precio, p.moneda))
+      }${p.periodo ? `<br><span class="tiny muted">${esc(p.periodo)}</span>` : ""}</td>
+      <td class="tiny muted">${fuenteLinea(p.url, p.fecha, p.urlAdicional)}</td>
+    </tr>`,
+    )
+    .join("");
+  const comisiones = ESTUDIO.comisiones.proveedores
+    .flatMap((prov) => prov.filas.filter((f) => !f.enWeb).map((f) => ({ prov, f })))
+    .map(
+      ({ prov, f }) => `<tr>
+      <th scope="row">${esc(prov.proveedor)}<br><span class="tiny muted">${esc(f.canal)}</span></th>
+      <td>${esc(f.pais)}</td>
+      <td class="num">${esc(f.tasa) || '<span class="muted">No consta</span>'}${
+        f.fijo ? `<br><span class="tiny muted">${esc(f.fijo)} ${esc(f.monedaFija)}</span>` : ""
+      }</td>
+      <td class="tiny muted">${fuenteLinea(f.url, f.fecha)}</td>
+    </tr>`,
+    )
+    .join("");
+  if (!filas && !comisiones) return "";
+
+  return `
+<section class="page">
+  <h2>Anexo C · Ofertas publicadas para otros países</h2>
+  <p>Estas tarifas las publica un proveedor que también opera en Colombia, pero para otro
+    mercado. No entran en la comparación colombiana: que una empresa opere aquí no acredita que
+    venda aquí su tarjeta de precios de otro país. Se conservan en su moneda original y sin
+    convertir, porque el estudio sólo tiene una tasa de cambio con fuente fechada (USD/COP).</p>
+  ${
+    filas
+      ? `<h3>Planes</h3>
+  <table class="data compact">
+    <caption>Planes publicados para otros países</caption>
+    <thead><tr><th scope="col" class="w-prov">Proveedor y plan</th><th scope="col">País</th><th scope="col" class="w-num">Precio publicado</th><th scope="col">Fuente</th></tr></thead>
+    <tbody>${filas}</tbody>
+  </table>`
+      : ""
+  }
+  ${
+    comisiones
+      ? `<h3>Tarifas de cobro</h3>
+  <table class="data compact">
+    <caption>Tarifas de cobro publicadas para otros países</caption>
+    <thead><tr><th scope="col" class="w-prov">Proveedor y canal</th><th scope="col">País</th><th scope="col" class="w-num">Tarifa publicada</th><th scope="col">Fuente</th></tr></thead>
+    <tbody>${comisiones}</tbody>
+  </table>`
+      : ""
+  }
+</section>`;
+}
+
 function anexoFuentes() {
   return `
 <section class="page">
-  <h2>Anexo B · Fuentes</h2>
+  <h2>Anexo D · Fuentes</h2>
   <p>${ESTUDIO.fuentes.length} páginas, todas consultadas el ${fechaLarga(ESTUDIO.fechaCorte)} o
     antes. La fecha de cada una es la de su última consulta.</p>
   <table class="data compact">
     <caption>Fuentes del estudio con su fecha de consulta</caption>
-    <thead><tr><th scope="col">Fuente</th><th scope="col" class="w-num">Consultada</th><th scope="col" class="w-num">Datos</th></tr></thead>
+    <thead><tr><th scope="col" class="w-ref">N.º</th><th scope="col">Fuente</th><th scope="col" class="w-num">Consultada</th><th scope="col" class="w-num">Datos</th></tr></thead>
     <tbody>${ESTUDIO.fuentes
       .map(
         (f) =>
-          `<tr><th scope="row" class="url">${esc(f.url)}</th><td class="num">${fechaLarga(f.fecha)}</td><td class="num">${nf(f.usos)}</td></tr>`,
+          `<tr id="fuente-${f.ref}"><td class="num">${f.ref}</td><th scope="row" class="url"><a href="${esc(
+            f.url,
+          )}">${esc(f.url)}</a></th><td class="num">${fechaLarga(f.fecha)}</td><td class="num">${nf(
+            f.usos,
+          )}</td></tr>`,
       )
       .join("")}</tbody>
   </table>
@@ -759,7 +930,7 @@ const CSS = `
 html, body { margin: 0; padding: 0; }
 body {
   font-family: Georgia, 'Times New Roman', serif;
-  font-size: 9.2pt; line-height: 1.45; color: var(--ink); background: #fff;
+  font-size: 10.2pt; line-height: 1.45; color: var(--ink); background: #fff;
   -webkit-print-color-adjust: exact; print-color-adjust: exact;
 }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -776,13 +947,13 @@ h3 {
 p, ul, ol { margin: 0 0 7pt; }
 ul, ol { padding-left: 14pt; }
 li { margin-bottom: 3pt; }
-.tiny { font-size: 7.6pt; line-height: 1.35; }
+.tiny { font-size: 8.4pt; line-height: 1.4; }
 .muted { color: var(--muted); }
 .code {
-  font-family: 'SF Mono', Menlo, monospace; font-size: 7.4pt;
+  font-family: 'SF Mono', Menlo, monospace; font-size: 8pt;
   letter-spacing: 0.06em; color: var(--muted);
 }
-.url { font-family: 'SF Mono', Menlo, monospace; font-size: 7.2pt; word-break: break-all; font-weight: normal; }
+.url { font-family: 'SF Mono', Menlo, monospace; font-size: 8pt; word-break: break-all; font-weight: normal; }
 
 /* Portada */
 .cover { height: 247mm; display: flex; flex-direction: column; justify-content: space-between; }
@@ -815,7 +986,7 @@ li { margin-bottom: 3pt; }
 .page.first { break-before: auto; }
 
 /* Tablas */
-table.data { width: 100%; border-collapse: collapse; margin: 6pt 0 10pt; font-size: 8.2pt; }
+table.data { width: 100%; border-collapse: collapse; margin: 6pt 0 10pt; font-size: 9pt; }
 table.data caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 table.data thead { display: table-header-group; }
 table.data tfoot { display: table-footer-group; }
@@ -824,22 +995,29 @@ table.data th, table.data td {
   border-bottom: 0.6pt solid var(--hairline); padding: 3.4pt 4pt; text-align: left; vertical-align: top;
 }
 table.data thead th {
-  border-bottom: 1pt solid var(--ink); background: var(--cream); font-size: 7.4pt;
+  border-bottom: 1pt solid var(--ink); background: var(--cream); font-size: 8pt;
   text-transform: uppercase; letter-spacing: 0.07em; color: var(--ink-3); font-weight: normal;
 }
 table.data tbody th { font-weight: bold; }
 table.data .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-table.data .detail { font-size: 7.8pt; line-height: 1.38; color: var(--ink-3); }
+table.data .detail { font-size: 8.4pt; line-height: 1.42; color: var(--ink-3); overflow-wrap: anywhere; }
 table.data.compact th, table.data.compact td { padding: 2.6pt 4pt; }
 table.data .w-prov { width: 48mm; }
 table.data .w-num { width: 22mm; }
+table.data .w-ref { width: 10mm; }
+a { color: inherit; text-decoration: none; }
+.ref { font-size: 0.85em; vertical-align: super; color: var(--terracotta); }
+.hallazgos { margin: 8pt 0; }
+.hallazgos > div { break-inside: avoid; margin-bottom: 7pt; }
+.hallazgos dt { font-weight: bold; }
+.hallazgos dd { margin: 1.5pt 0 0; color: var(--ink-3); }
 tr.mesapay > th, tr.mesapay > td { background: var(--cream); }
 tr.mesapay > th:first-child { border-left: 1.4pt solid var(--terracotta); }
 
 /* Matriz */
 /* Cada bloque (título + leyenda + tabla) intenta no partirse entre páginas. */
 .bloque { break-inside: avoid; page-break-inside: avoid; }
-table.matrix { font-size: 8pt; }
+table.matrix { font-size: 8.6pt; }
 table.matrix .glifo { text-align: center; width: 9mm; padding-left: 1pt; padding-right: 1pt; }
 table.matrix tbody td.glifo { font-size: 10pt; line-height: 1; }
 table.legend .glifo { text-align: center; width: 12mm; font-size: 11pt; }
@@ -888,6 +1066,7 @@ function htmlPortada() {
 function htmlCuerpo() {
   const secciones = [
     resumenEjecutivo(),
+    hallazgos(),
     tablaPrecios(),
     ...perfiles.map((p) => tablaEjemplos(p)),
     tablaComisiones(),
@@ -899,6 +1078,7 @@ function htmlCuerpo() {
     textoLibre(web),
     metodologia(),
     anexoReferencia(),
+    anexoOfertasExtranjeras(),
     anexoFuentes(),
   ].filter(Boolean);
   return documento(secciones.join("\n").replace('<section class="page">', '<section class="page first">'));
@@ -961,7 +1141,7 @@ async function main() {
 
   console.log(
     `✓ ${OUT}\n  ${doc.getPageCount()} páginas · ${web.length} proveedores en Colombia + ` +
-      `${referencia.length} de referencia (anexo A), ${ESTUDIO.fuentes.length} fuentes (anexo B).\n  ` +
+      `${referencia.length} de referencia (anexo A), ${ESTUDIO.fuentes.length} fuentes (anexo D).\n  ` +
       (BORRADOR
         ? `Marcado «${MARCA_BORRADOR}» porque estudio.json tiene verificado: false.`
         : "Sin marca de borrador: estudio.json está verificado."),

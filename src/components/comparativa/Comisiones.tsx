@@ -7,6 +7,7 @@ import {
   competidoresWeb,
   dominio,
   reportesComision,
+  tarifasColombia,
 } from "@/content/competencia";
 import { fecha as fechaLarga } from "./fecha";
 import { SECCION } from "./secciones";
@@ -41,8 +42,11 @@ import {
 export async function Comisiones({ locale }: { locale: Locale }) {
   const t = await getTranslations("comparativa.payments");
   const enWeb = new Set(competidoresWeb().map((c) => c.id));
+  // Sólo canales ofrecidos en Colombia, y sólo comisiones de procesamiento:
+  // un cargo del propio software sobre la venta se muestra con su precio,
+  // no aquí, porque no lo cobra quien procesa el pago.
   const proveedores = ESTUDIO.comisiones.proveedores
-    .filter((p) => enWeb.has(p.competidorId) && p.filas.length > 0)
+    .filter((p) => enWeb.has(p.competidorId) && tarifasColombia(p).length > 0)
     .sort((a, b) => a.proveedor.localeCompare(b.proveedor, "es"));
 
   return (
@@ -78,9 +82,10 @@ async function Proveedor({
   locale: Locale;
 }) {
   const t = await getTranslations("comparativa.payments");
-  const ivas = [...new Set(proveedor.filas.map((f) => f.iva).filter(Boolean))];
-  const plazos = [...new Set(proveedor.filas.map((f) => f.plazoAbono).filter(Boolean))];
-  const equipos = [...new Set(proveedor.filas.map((f) => f.hardware).filter(Boolean))];
+  const filas = tarifasColombia(proveedor);
+  const ivas = [...new Set(filas.map((f) => f.iva).filter(Boolean))];
+  const plazos = [...new Set(filas.map((f) => f.plazoAbono).filter(Boolean))];
+  const equipos = [...new Set(filas.map((f) => f.hardware).filter(Boolean))];
   const ivaUnico = ivas.length === 1 ? ivas[0] : null;
   const plazoUnico = plazos.length === 1 ? plazos[0] : null;
   const columnas = [
@@ -145,7 +150,7 @@ async function Proveedor({
             </tr>
           </thead>
           <tbody>
-            {proveedor.filas.map((f, i) => (
+            {filas.map((f, i) => (
               <tr key={i}>
                 <th scope="row" className={`${td} font-normal`}>
                   {f.url ? (
@@ -169,12 +174,16 @@ async function Proveedor({
                   <Evidencia>{f.tasa}</Evidencia>
                 </td>
                 <td className={`${td} text-right font-mono tabular text-[13.5px]`}>
-                  {f.fijo ? (
+                  {/* Vacío = no hay dato aprobado. Un cero explícito sí es
+                      una tarifa: «sin tarifa fija». */}
+                  {f.fijo === "" ? (
+                    <span className="text-muted">{t("noFixed")}</span>
+                  ) : Number(f.fijo) === 0 ? (
+                    <span className="text-muted">{t("zeroFixed")}</span>
+                  ) : (
                     <Evidencia>
                       {f.fijo} {f.monedaFija}
                     </Evidencia>
-                  ) : (
-                    <span className="text-muted">{t("none")}</span>
                   )}
                 </td>
                 {columnas.includes("vat") ? (
@@ -194,14 +203,14 @@ async function Proveedor({
       </TableScroll>
 
       <p className="mt-2 text-[12.5px] text-muted">
-        {proveedor.filas[0]?.url && proveedor.filas[0]?.fecha ? (
+        {filas[0]?.url && filas[0]?.fecha ? (
           <a
-            href={proveedor.filas[0].url}
+            href={filas[0].url}
             target="_blank"
             rel="noopener noreferrer nofollow"
             className="cmp-src underline"
           >
-            {`${dominio(proveedor.filas[0].url)} · ${fechaLarga(proveedor.filas[0].fecha, locale)}`}
+            {`${dominio(filas[0].url)} · ${fechaLarga(filas[0].fecha, locale)}`}
           </a>
         ) : null}
       </p>
@@ -284,8 +293,10 @@ async function Reportes({ locale }: { locale: Locale }) {
 
 async function FilaReporte({ reporte }: { reporte: ReporteComision }) {
   const t = await getTranslations("comparativa.payments.reports");
+  // Siempre tres posiciones: mínimo, máximo y promedio. Un hueco en la
+  // tercera es «sin dato», no un valor repetido ni una posición menos.
   const trio = (x: { min: string; max: string; promedio: string }) =>
-    [x.min, x.max, x.promedio].filter(Boolean).join(" / ") || t("noData");
+    [x.min, x.max, x.promedio].map((v) => v || t("noData")).join(" / ");
   return (
     <tr>
       <th scope="row" className={`${td} font-normal`}>

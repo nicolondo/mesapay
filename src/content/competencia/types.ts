@@ -61,18 +61,22 @@ export type Bloque = {
 export type Celda = {
   /** En celdas `texto` trae la descripción publicada por la fuente. */
   valor: string;
-  /** Matiz de un «parcial»: «vía tercero», «solo para llevar», «módulo de pago». */
+  /** Alcance del valor, sea `si`, `parcial` o `no`: desde qué plan, vía quién, con qué límite. */
   alcance: string;
   evidencia: string;
   /** Literal de la fuente. Sólo esto se publica entrecomillado. */
   citaTextual: string;
   url: string | null;
+  urlAdicional: string | null;
+  fuentesConsultadas: string[];
   fecha: string | null;
 };
 
 export type Plan = {
   plan: string;
   pais: string;
+  /** La oferta se vende en Colombia: decide si entra en la comparación. */
+  enWeb: boolean;
   /** Pesos. `null` cuando el proveedor no publica la tarifa. */
   precio: number | null;
   /** Lo que decía la celda cuando no hay cifra («no verificado»). */
@@ -165,6 +169,10 @@ export type FilaComision = {
   /** `tarifa comercial`, `cargo de software sobre venta neta`… */
   tipo: string;
   pais: string;
+  /** El canal se ofrece en Colombia: decide si entra en la comparación. */
+  enWeb: boolean;
+  /** Es un cargo del software, no una comisión del procesador. */
+  esCargoSoftware: boolean;
   canal: string;
   medio: string;
   /** Texto, no número: varias filas traen rango o promedio ponderado. */
@@ -289,6 +297,8 @@ export type Fuente = {
   url: string;
   fecha: string | null;
   usos: number;
+  /** Número de referencia estable; el PDF cita «[12]» y el anexo lo resuelve. */
+  ref: number;
 };
 
 export type Estudio = {

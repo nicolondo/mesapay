@@ -11,7 +11,7 @@ import {
   sinCifra,
 } from "@/content/competencia";
 import { fecha as fechaLarga } from "./fecha";
-import { PERFIL_PARAM, SECCION } from "./secciones";
+import { enlace, SECCION } from "./secciones";
 import {
   Evidencia,
   SectionHead,
@@ -45,7 +45,15 @@ const esCuenta = (formula: string) => /[+×*/()-]/.test(formula);
  * El selector de perfil son enlaces (`?perfil=P2`), así que funciona sin
  * JavaScript y cada perfil tiene su propio enlace.
  */
-export async function Ejemplos({ perfil, locale }: { perfil: PerfilId; locale: Locale }) {
+export async function Ejemplos({
+  perfil,
+  completa,
+  locale,
+}: {
+  perfil: PerfilId;
+  completa: boolean;
+  locale: Locale;
+}) {
   const t = await getTranslations("comparativa.examples");
 
   return (
@@ -56,7 +64,12 @@ export async function Ejemplos({ perfil, locale }: { perfil: PerfilId; locale: L
           <p className="max-w-[62ch] text-[15px] leading-relaxed text-muted">{t("note")}</p>
         </SectionHead>
 
-        <SelectorPerfil perfil={perfil} label={t("profileLabel")} hint={t("profileHint")} />
+        <SelectorPerfil
+          perfil={perfil}
+          completa={completa}
+          label={t("profileLabel")}
+          hint={t("profileHint")}
+        />
 
         <div className="mt-10 space-y-12">
           <TablaEjemplos perfil={perfil} capa="software" locale={locale} />
@@ -70,10 +83,12 @@ export async function Ejemplos({ perfil, locale }: { perfil: PerfilId; locale: L
 
 async function SelectorPerfil({
   perfil,
+  completa,
   label,
   hint,
 }: {
   perfil: PerfilId;
+  completa: boolean;
   label: string;
   hint: string;
 }) {
@@ -87,7 +102,7 @@ async function SelectorPerfil({
           return (
             <a
               key={p.id}
-              href={`?${PERFIL_PARAM}=${p.id}#${SECCION.ejemplos}`}
+              href={`${enlace({ perfil: p.id, completa })}#${SECCION.ejemplos}`}
               aria-current={activo ? "true" : undefined}
               className={`inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-btn)] border px-4 py-2 text-[14px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
                 activo
@@ -125,8 +140,13 @@ async function TablaEjemplos({
       {filas.length === 0 ? (
         <p className={`${prose} mt-3`}>{t("empty")}</p>
       ) : (
-        <div className="mt-3 overflow-x-auto">
-          <table className={table}>
+        // A 360–390 px una tabla de tres columnas deja las condiciones en
+        // una franja de 128 px que obliga a desplazarse para leerlas. Las
+        // condiciones son parte del dato, así que en móvil cada ejemplo se
+        // apila: proveedor, monto y condiciones completas, una debajo de
+        // otra. La tabla vuelve desde `lg`.
+        <div className="mt-3 lg:overflow-x-auto">
+          <table className={`${table} cmp-apilable`}>
             <caption className={caption}>{t("caption", { perfil })}</caption>
             <thead>
               <tr>
@@ -153,7 +173,7 @@ async function TablaEjemplos({
                       {t(`estado.${costo.estado}`)}
                     </span>
                   </th>
-                  <td className={`${td} text-right`}>
+                  <td className={`${td} cmp-monto text-right`}>
                     <span className={`${money} block text-ink`}>
                       {costo.monto !== null
                         ? `${formatMoney(copToCents(costo.monto), { currency: "COP", locale })} COP`
@@ -165,7 +185,7 @@ async function TablaEjemplos({
                       </span>
                     ) : null}
                   </td>
-                  <td className={`${td} text-[13.5px] leading-relaxed text-ink-3`}>
+                  <td className={`${td} cmp-condiciones text-[13.5px] leading-relaxed text-ink-3`}>
                     {/* Las condiciones van completas: son parte del dato. */}
                     <Evidencia>{costo.condiciones}</Evidencia>
                     {costo.alternativa ? (
@@ -242,8 +262,8 @@ async function SinCifra({ perfil, locale }: { perfil: PerfilId; locale: Locale }
     <article>
       <h3 className={h3}>{t("title")}</h3>
       <p className={`${prose} mt-3`}>{t("intro", { perfil })}</p>
-      <div className="mt-3 overflow-x-auto">
-        <table className={table}>
+      <div className="mt-3 lg:overflow-x-auto">
+        <table className={`${table} cmp-apilable`}>
           <caption className={caption}>{t("caption", { perfil })}</caption>
           <thead>
             <tr>

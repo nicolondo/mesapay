@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 import createNextIntlPlugin from "next-intl/plugin";
+import estudioCompetencia from "./src/content/competencia/estudio.json";
 
 // next-intl: apunta al request config (modo sin routing por URL).
 const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
@@ -23,10 +24,21 @@ const nextConfig: NextConfig = {
   // index.html de una carpeta por su cuenta, así que la ruta sin archivo se
   // reescribe a él.
   async headers() {
-    return [{ source: "/crm-connector/authorize", headers: [
-      { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
-      { key: "Referrer-Policy", value: "no-referrer" },
-    ] }];
+    return [
+      { source: "/crm-connector/authorize", headers: [
+        { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+        { key: "Referrer-Policy", value: "no-referrer" },
+      ] },
+      // El PDF del estudio es un archivo estático: la etiqueta `robots` de
+      // la página no lo cubre. Mientras el estudio esté en verificación,
+      // tampoco debe indexarse por su cuenta.
+      ...(estudioCompetencia.verificado
+        ? []
+        : [{
+            source: "/comparativa/:archivo*.pdf",
+            headers: [{ key: "X-Robots-Tag", value: "noindex" }],
+          }]),
+    ];
   },
   async rewrites() {
     return [{ source: "/presentacion", destination: "/presentacion/index.html" }];

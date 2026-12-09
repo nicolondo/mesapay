@@ -490,7 +490,13 @@
       "unverifiable": "Unverified",
       "corrected": "Corrected during verification",
       "condition": "Condition: {texto}",
-      "hardware": "Devices: {texto}"
+      "hardware": "Devices: {texto}",
+      "noFixed": "Not stated",
+      "zeroFixed": "No fixed fee",
+      "softwareCharge": "The software's own charge on sales",
+      "softwareChargeBase": "Calculation base: {base}",
+      "foreignNote": "Offers the provider publishes for other countries are not part of this comparison. They are in the PDF appendix, in their original currency.",
+      "empty": "Publishes no rates for Colombia."
     },
     "examples": {
       "eyebrow": "Cost examples",
@@ -535,7 +541,6 @@
       "colFixed": "Fixed per transaction",
       "colVat": "VAT according to the provider",
       "colSettlement": "Settlement time",
-      "none": "No fixed fee",
       "mesapayTitle": "MESAPAY",
       "mesapay": "MESAPAY does not publish its payment commission.",
       "excludedTitle": "One provider is left out of this table",
@@ -551,12 +556,14 @@
         "noData": "No data",
         "bank": "Acquiring banks",
         "aggregator": "Aggregators"
-      }
+      },
+      "noFixed": "Not stated",
+      "zeroFixed": "No fixed fee"
     },
     "matrix": {
       "eyebrow": "Features",
       "title": "What each system does",
-      "intro": "{funcionalidades} documented features out of {celdas} compared, for {competidores} providers and MESAPAY. Every cell links to the source where it was checked.",
+      "intro": "{funcionalidades} documented cells out of {celdas} compared, for {competidores} providers and MESAPAY. Every documented cell links to the source where it was checked.",
       "legendLabel": "How to read the matrix",
       "evidenceLanguage": "Evidence notes are published in the language of the study, Spanish, exactly as they were read in the source.",
       "caption": "Block {bloque}: {nombre}",
@@ -572,7 +579,11 @@
       "emptyBlock": "This block has no documented cells.",
       "quote": "“{cita}”",
       "mesapayCaveat": "MESAPAY's row comes from reviewing its own product; the others come only from what each provider publishes. That is why MESAPAY has every cell resolved and the others do not: it is a difference in available documentation, not in the products.",
-      "full": "Full view: all {total} features and every provider on the page. Most cells have no public documentation."
+      "full": "Full view: all {total} features and every provider on the page. Most cells have no public documentation.",
+      "evidenceTitle": "Evidence for the documented cells",
+      "evidenceIntro": "The quote, the scope and the source of every cell in this block that has public documentation.",
+      "scope": "Scope: {texto}",
+      "mesapayScope": "What each MESAPAY cell includes and requires"
     },
     "valores": {
       "si": "Yes",
@@ -656,10 +667,8 @@
         "intro": "These topics are open and are not published until there is a source:"
       },
       "pendientes": {
-        "efecto_retenciones_sobre_pagos": "The tax treatment of each rate and each payment method, which depends on the restaurant's tax regime and municipality.",
         "cotizaciones_no_publicadas": "The rates of providers that only quote through a demo, which this study did not request.",
-        "tramos_documentos_electronicos": "The exact tiers of electronic-document add-ons that are published as \"from\" a given price.",
-        "iva_final_en_checkout": "Whether the final amount at each provider's checkout includes taxes, where its pricing card does not say."
+        "tramos_documentos_electronicos": "The exact tiers of electronic-document add-ons that are published as \"from\" a given price."
       },
       "discarded": {
         "title": "Providers reviewed and left out",
@@ -680,7 +689,12 @@
       "colSource": "Source",
       "colDate": "Checked",
       "colUses": "Data points it supports",
-      "openInNewTab": "Opens in a new tab"
+      "openInNewTab": "Opens in a new tab",
+      "openIndex": "Open the full index of sources",
+      "colRef": "No.",
+      "backToStudy": "Back to the study",
+      "backLabel": "Each number is the reference used by the study PDF.",
+      "metaDescription": "Index of the public sources consulted for the study of prices and features of restaurant software in Colombia."
     }
   },
   "order": {

@@ -185,8 +185,6 @@ export type MovableItem = {
 
 /** Una ronda NUEVA en la cuenta destino y los platos que la van a ocupar. */
 export type DestinationRound<T extends MovableItem> = {
-  /** Ronda de origen que comparten estos platos — de ahí salen placedAt y autoría. */
-  sourceRoundId: string | null;
   state: DestinationRoundState;
   items: T[];
 };
@@ -196,40 +194,10 @@ const earliest = (a: Date | null, b: Date | null) =>
 const latest = (a: Date | null, b: Date | null) =>
   a && b ? (a > b ? a : b) : (a ?? b);
 
-/**
- * CÓMO SE REPARTEN VARIOS PLATOS EN RONDAS NUEVAS.
- *
- * Trasladar tres platos no puede abrir tres rondas: en la mesa destino se
- * verían como tres pedidos distintos cuando salieron juntos de la misma
- * cocina. Pero tampoco caben todos en una sola, porque `Round.status` es el
- * roll-up del eslabón más débil: meter un plato YA ENTREGADO en la misma
- * ronda que uno «por preparar» obligaría a que la ronda fuera `placed`, y la
- * cocina volvería a mostrar el entregado como pendiente — justo el
- * re-disparo de comanda que #397 vino a evitar.
- *
- * Así que se agrupa por (ronda de origen, estado de cocina):
- *
- * - Mismo estado y misma ronda de origen ⇒ UNA ronda. Es el caso normal:
- *   el mesero selecciona varios platos de la misma ronda y llegan juntos.
- * - Estados distintos ⇒ una ronda por estado, por el roll-up de arriba.
- * - Rondas de origen distintas ⇒ rondas distintas, porque `placedAt`,
- *   `kitchenStartedAt`, `readyAt` y el «Montó: X» salen de la ronda de
- *   origen: fusionarlas falsearía a quién preguntarle por el plato y
- *   cuánto lleva esperando.
- *
- * Los sellos de tiempo de la ronda se consolidan como lo que significan
- * para una ronda: empezó a cocinarse cuando arrancó su PRIMER plato
- * (`earliest`) y estuvo lista cuando estuvo listo el ÚLTIMO (`latest`).
- * Nunca se inventa un sello nuevo, así que el traslado no reinicia ningún
- * reloj del pase.
- *
- * El orden de las rondas que devuelve es el de los platos que entraron, que
- * es el que la ficha de la mesa ya le muestra al mesero.
- */
+/** Agrupa sin mezclar autoría ni estado, conservando el inicio más temprano de la preparación. */
 export function destinationRounds<T extends MovableItem>(
   items: T[],
 ): DestinationRound<T>[] {
-  const groups: DestinationRound<T>[] = [];
   const byKey = new Map<string, DestinationRound<T>>();
   for (const item of items) {
     const state = destinationRoundState(item, item.round);
@@ -237,12 +205,10 @@ export function destinationRounds<T extends MovableItem>(
     const existing = byKey.get(key);
     if (!existing) {
       const group: DestinationRound<T> = {
-        sourceRoundId: item.roundId,
         state,
         items: [item],
       };
       byKey.set(key, group);
-      groups.push(group);
       continue;
     }
     existing.items.push(item);
@@ -255,5 +221,5 @@ export function destinationRounds<T extends MovableItem>(
       readyAt: latest(existing.state.readyAt, state.readyAt),
     };
   }
-  return groups;
+  return Array.from(byKey.values());
 }

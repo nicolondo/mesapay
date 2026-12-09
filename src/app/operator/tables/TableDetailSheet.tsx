@@ -2,7 +2,7 @@
 
 import { ReleaseEmptyTable } from "@/components/orders/ReleaseEmptyTable";
 import { displayOrderCode } from "@/lib/orderCode";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -128,11 +128,12 @@ type FreeTable = {
 // Todas las otras mesas (libres y ocupadas) — destino posible para
 // mover UN plato. A diferencia del move de pedido entero, el plato SÍ
 // puede unirse a una mesa ocupada (se suma a su cuenta abierta).
-type AllTable = {
+export type AllTable = {
   id: string;
   number: number;
   label: string | null;
   occupied: boolean;
+  discountPct: number | null;
 };
 
 export function TableDetailSheet({
@@ -167,6 +168,7 @@ export function TableDetailSheet({
   compPolicy,
   viewerRole = null,
   canRelease = false,
+  hasReservedPayment = false,
   manual = false,
   invoiceRequest = null,
   invoiceIntent = null,
@@ -272,6 +274,7 @@ export function TableDetailSheet({
   // "quitar un plato" como cancelación (no como cortesía) y deja
   // descartar la factura entera aunque los ítems figuren "ready".
   canRelease?: boolean;
+  hasReservedPayment?: boolean;
   manual?: boolean;
   // Pagos `pending` de la cuenta. Si el comensal pidió pagar (datáfono del
   // comercio, efectivo) la ficha lo muestra ARRIBA con "Confirmar pago
@@ -317,10 +320,10 @@ export function TableDetailSheet({
   const [identifyErr, setIdentifyErr] = useState<string | null>(null);
   const controlled = externalOpen !== undefined;
   const open = controlled ? externalOpen : internalOpen;
-  const setOpen = (next: boolean) => {
+  const setOpen = useCallback((next: boolean) => {
     if (controlled) onOpenChange?.(next);
     else setInternalOpen(next);
-  };
+  }, [controlled, onOpenChange]);
 
   // Foco de teclado. La ficha es un diálogo: al abrirla el foco entra en
   // ella, el Tab da la vuelta adentro (trapTabWithin) y al cerrarla vuelve
@@ -357,16 +360,13 @@ export function TableDetailSheet({
     if (!open) return;
     if (typeof window === "undefined") return;
     const marker = `mp-sheet-${orderId}-${Date.now()}`;
-    window.history.pushState({ mesapaySheet: marker }, "");
+    // A mount immediately cleaned up by React must not enqueue a history.back()
+    // that would close the next sheet.
+    let active = true;
+    queueMicrotask(() => {
+      if (active) window.history.pushState({ mesapaySheet: marker }, "");
+    });
     closingFromPopRef.current = false;
-    // PENDIENTE (no es de este cambio): `onPop` cierra ante CUALQUIER
-    // popstate, sin mirar si la entry que se fue es la suya (`marker`), y
-    // la limpieza de más abajo llama `history.back()`, que es asíncrono.
-    // Si la grilla se remonta con otra key y otro `initialOpenTileId`
-    // mientras hay una ficha abierta, el `back()` de la ficha vieja llega
-    // cuando la nueva ya montó su listener y la cierra: queda ninguna
-    // abierta. Arreglarlo pide comparar `history.state.mesapaySheet` con
-    // el `marker` propio, con el riesgo de timing que eso trae; va aparte.
     const onPop = () => {
       if (consumeBackRef.current()) {
         window.history.pushState({ mesapaySheet: marker }, "");
@@ -377,6 +377,7 @@ export function TableDetailSheet({
     };
     window.addEventListener("popstate", onPop);
     return () => {
+      active = false;
       window.removeEventListener("popstate", onPop);
       // Si cerramos por otro medio (no back-button), retiramos la
       // entry del history. Sólo si todavía está en el top del stack
@@ -423,17 +424,9 @@ export function TableDetailSheet({
     name: string;
   } | null>(null);
   const [moveItemErr, setMoveItemErr] = useState<string | null>(null);
-  // MODO «SELECCIONAR PLATOS PARA MOVER» — traslado parcial de VARIOS platos
-  // en una sola operación. Lo pidió el dueño: hasta ahora un traslado parcial
-  // era plato por plato, así que mover media mesa eran seis idas y vueltas al
-  // selector de mesas (y seis rondas sueltas en la cuenta destino). La hoja de
-  // mesa destino es LA MISMA que la de un plato; lo único nuevo es la
-  // selección. `selectedIds` se filtra siempre contra los platos que siguen
-  // vivos (ver `selected`), así que el refresco en vivo no deja marcada una
-  // línea que otro usuario ya canceló o movió.
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [showMoveManySheet, setShowMoveManySheet] = useState(false);
+  const [pickerIds, setPickerIds] = useState<string[] | null>(null);
   const [moveManyErr, setMoveManyErr] = useState<string | null>(null);
   // Cancelar la orden completa — sólo aplica cuando la cocina no
   // ha plateado nada (status placed/in_kitchen). Una vez cancelada
@@ -566,6 +559,9 @@ export function TableDetailSheet({
           freeLines?: FreeLine[];
         };
         setRounds(j.rounds);
+        const ids = new Set(j.rounds.filter(r => r.status !== "cancelled")
+          .flatMap(r => r.items.filter(it => it.menuItemId).map(it => it.id)));
+        setSelectedIds(current => current.some(id => !ids.has(id)) ? current.filter(id => ids.has(id)) : current);
         setFreeLines(j.freeLines ?? []);
       } catch {}
     };
@@ -675,14 +671,13 @@ export function TableDetailSheet({
       .filter((name): name is string => !!name)
       .join(", ");
     switch (body.error) {
-      case "order_has_payments":
-        return tr("moveItemsOrderHasPayments");
-      case "target_order_has_payments":
-        return tr("moveItemsTargetHasPayments");
+      case "order_invoiced":
+        return tr("moveItemsInvoiced");
       case "items_too_many":
         return tr("moveItemsTooMany", { max: body.max ?? MOVE_ITEMS_MAX });
       case "operation_conflict":
         return tr("moveItemsChanged");
+      case "items_moved":
       case "item_cancelled":
         return names
           ? tr("moveItemsItemGone", { name: names })
@@ -703,13 +698,13 @@ export function TableDetailSheet({
       setMoveManyErr(tr("moveAdminOnly"));
       return;
     }
-    if (selected.length === 0) return;
+    if (!pickerIds?.length) return;
     setMoveManyErr(null);
     try {
       const r = await fetch(`/api/operator/order-items/move`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ itemIds: selected, targetTableId }),
+        body: JSON.stringify({ itemIds: pickerIds, sourceOrderId: orderId, targetTableId }),
       });
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
@@ -935,14 +930,11 @@ export function TableDetailSheet({
   // mostrar "Ronda 2" cuando el cliente pidió segunda vuelta.
   const visibleRounds = rounds.filter((r) => r.status !== "cancelled");
 
-  // Mismas condiciones que el botón «Mover» de cada fila: lo que se puede
-  // mover de a uno es exactamente lo que se puede seleccionar. Los cargos
-  // (líneas libres) no se trasladan —tampoco hoy— y los cancelados / no
-  // cobrados ya no viven en las rondas visibles.
   const canMoveItems =
-    !invoiceLocked && !manual && !moveLocked && allTables.length > 0;
+    !invoiceLocked && !manual && !moveLocked && allTables.length > 0 &&
+    !["paid", "paying", "cancelled"].includes(orderStatus ?? "") && !hasReservedPayment;
   const movableIds = canMoveItems
-    ? visibleRounds.flatMap((r) => r.items.map((it) => it.id))
+    ? visibleRounds.flatMap((r) => r.items.filter(it => it.menuItemId).map(it => it.id))
     : [];
   // La verdad de la selección: lo marcado QUE SIGUE VIVO. Si el poll se lleva
   // un plato seleccionado, desaparece de la cuenta y del contador sin que el
@@ -957,7 +949,7 @@ export function TableDetailSheet({
   function exitSelectMode() {
     setSelectMode(false);
     setSelectedIds([]);
-    setShowMoveManySheet(false);
+    setPickerIds(null);
     setMoveManyErr(null);
   }
   function toggleSelected(id: string) {
@@ -972,8 +964,8 @@ export function TableDetailSheet({
   // abierto, igual que antes.
   useEffect(() => {
     consumeBackRef.current = () => {
-      if (showMoveManySheet) {
-        setShowMoveManySheet(false);
+      if (pickerIds) {
+        setPickerIds(null);
         setMoveManyErr(null);
         return true;
       }
@@ -995,7 +987,6 @@ export function TableDetailSheet({
   // colgada de la visita anterior.
   useEffect(() => {
     if (!open) exitSelectMode();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
 
@@ -1039,7 +1030,7 @@ export function TableDetailSheet({
                   <span title={shortCode}>{displayOrderCode(shortCode)}</span>
                 </div>
                 <h2 className="font-display text-2xl mt-1">
-                  {tr("orderStatusTitle")}
+                  {tr(selectMode ? "moveItemsStart" : "orderStatusTitle")}
                 </h2>
               </div>
               <button
@@ -1052,6 +1043,7 @@ export function TableDetailSheet({
               </button>
             </div>
 
+            {!selectMode && <>
             {/* Lo que el comensal ya pidió para pagar va primero: es lo
                 que hay que resolver antes de cobrar de otra forma. */}
             {pendingPayments.length > 0 &&
@@ -1368,9 +1360,7 @@ export function TableDetailSheet({
               // esconden: la única decisión abierta es a qué mesa van los
               // marcados (y salir), y la barra de abajo manda.
               return (
-                <div
-                  className={"space-y-2" + (selectMode ? " hidden" : "")}
-                >
+                <div className="space-y-2">
                   {canAdd && (
                     <Link
                       prefetch={false}
@@ -1509,9 +1499,6 @@ export function TableDetailSheet({
                       manualInvoice={manual}
                     />
                   )}
-                  {/* Traslado PARCIAL de varios platos. Va antes de «Mover a
-                      otra mesa» (la cuenta entera) porque es el caso más
-                      frecuente: casi nunca se muda la mesa completa. */}
                   {canSelectToMove && (
                     <button
                       type="button"
@@ -1562,6 +1549,8 @@ export function TableDetailSheet({
               );
             })()}
 
+            </>}
+
             {visibleRounds.length === 0 && freeLines.length === 0 && (
               <div className="text-sm text-op-muted">
                 {manual ? tr("manualNoItems") : tr("noActiveDishes")}
@@ -1605,14 +1594,25 @@ export function TableDetailSheet({
                       !it.servedAt &&
                       it.kitchenStatus !== "ready" &&
                       !it.expediteRequestedAt;
-                    const isSelected = selected.includes(it.id);
-                    // Tope del lote: con la selección llena, las casillas
-                    // restantes se apagan en vez de dejar armar una petición
-                    // que el servidor va a rebotar.
-                    const atCap =
-                      !isSelected && selected.length >= MOVE_ITEMS_MAX;
-                    const row = (
-                      <>
+                    if (selectMode) {
+                      const checked = selected.includes(it.id);
+                      return (
+                        <li key={it.id} className={checked ? "bg-terracotta/10" : undefined}>
+                          <label className="flex min-h-11 items-center gap-3 px-3 py-2">
+                            {it.menuItemId && (
+                              <input type="checkbox" checked={checked} aria-label={it.name}
+                                disabled={!canMoveItems || (!checked && selected.length >= MOVE_ITEMS_MAX)}
+                                onChange={() => toggleSelected(it.id)}
+                                className="h-6 w-6 shrink-0 accent-terracotta" />
+                            )}
+                            <span className="min-w-0 flex-1 break-words text-sm">{it.qty}{"× "}{it.name}</span>
+                            <span className="font-mono text-sm tabular">{fmtCOPauto(it.priceCents * it.qty)}</span>
+                          </label>
+                        </li>
+                      );
+                    }
+                    return (
+                      <li key={it.id} className="px-3 py-2.5">
                         <div className="flex items-baseline gap-2">
                           <span className="font-mono tabular text-muted shrink-0">
                             {it.qty}
@@ -1690,12 +1690,7 @@ export function TableDetailSheet({
                                 </span>
                               )}
                           </div>
-                          <div
-                            className={
-                              "flex items-center gap-1.5" +
-                              (selectMode ? " hidden" : "")
-                            }
-                          >
+                          <div className="flex items-center gap-1.5">
                             {/* Mover — reasigna ESTE plato a otra
                                 mesa. Dos casos reales: el mesero lo
                                 cargó en la mesa equivocada, o el
@@ -1815,34 +1810,6 @@ export function TableDetailSheet({
                             ) : null}
                           </div>
                         </div>
-                      </>
-                    );
-                    // En modo selección la fila ENTERA es la casilla (más
-                    // superficie que el cuadrito en una pantalla de 360 px) y
-                    // las acciones por plato quedan escondidas: con el pulgar
-                    // encima de «Cancelar» un toque mal puesto saldría caro.
-                    return (
-                      <li
-                        key={it.id}
-                        className={
-                          "px-3 py-2.5" +
-                          (selectMode && isSelected ? " bg-terracotta/10" : "")
-                        }
-                      >
-                        {selectMode ? (
-                          <label className="flex min-h-11 cursor-pointer items-start gap-3">
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              disabled={atCap}
-                              onChange={() => toggleSelected(it.id)}
-                              className="mt-0.5 h-6 w-6 shrink-0 accent-terracotta disabled:opacity-40"
-                            />
-                            <div className="min-w-0 flex-1">{row}</div>
-                          </label>
-                        ) : (
-                          row
-                        )}
                       </li>
                     );
                   })}
@@ -1853,7 +1820,7 @@ export function TableDetailSheet({
             {/* Aviso de "No cobrar" bloqueado: sólo si hay algún plato ya
                 entregado (los que muestran ese botón) y quien mira no
                 puede. En el celular no hay tooltip, así que va en texto. */}
-            {compLocked &&
+            {!selectMode && compLocked &&
               !manual &&
               !invoiceLocked &&
               rounds.some(
@@ -1941,7 +1908,7 @@ export function TableDetailSheet({
                                   })
                                 : tr("freeLineNoTax")}
                           </span>
-                          {!invoiceLocked && (
+                          {!selectMode && !invoiceLocked && (
                           <button
                             type="button"
                             onClick={() =>
@@ -1968,7 +1935,7 @@ export function TableDetailSheet({
 
             {/* Lo que salió de la cuenta (quién, cuándo y por qué). Solo
                 informativo: no suma a ningún total. */}
-            <LiveCancelledItems orderId={orderId} liveRounds={rounds} liveFreeLines={freeLines} />
+            {!selectMode && <LiveCancelledItems orderId={orderId} liveRounds={rounds} liveFreeLines={freeLines} />}
 
             {/* Barra de selección: pegada al pie de la hoja para que el
                 contador y las dos salidas («Mover seleccionados» / «Salir»)
@@ -1977,7 +1944,7 @@ export function TableDetailSheet({
             {selectMode && (
               <div className="sticky bottom-0 -mx-1 space-y-2 border-t border-hairline bg-paper/95 px-1 pt-3 pb-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[11px] tracking-wider uppercase text-op-muted">
+                  <span aria-live="polite" className="font-mono text-[11px] tracking-wider uppercase text-op-muted">
                     {tr("moveItemsSelected", { count: selected.length })}
                   </span>
                   <button
@@ -1987,7 +1954,7 @@ export function TableDetailSheet({
                         allSelected ? [] : movableIds.slice(0, MOVE_ITEMS_MAX),
                       )
                     }
-                    className="rounded-full px-2 py-1 font-mono text-[10px] tracking-wider uppercase text-op-muted hover:bg-op-bg hover:text-op-text"
+                    className="min-h-11 rounded-full px-3 font-mono text-xs uppercase text-op-muted hover:bg-op-bg"
                   >
                     {allSelected
                       ? tr("moveItemsSelectNone")
@@ -2004,7 +1971,7 @@ export function TableDetailSheet({
                   disabled={selected.length === 0}
                   onClick={() => {
                     setMoveManyErr(null);
-                    setShowMoveManySheet(true);
+                    setPickerIds(selected);
                   }}
                   className="inline-flex h-11 w-full items-center justify-center rounded-full bg-ink text-sm font-medium text-bone hover:bg-ink/90 disabled:opacity-40"
                 >
@@ -2078,14 +2045,15 @@ export function TableDetailSheet({
 
       {/* Mesa destino del LOTE: la misma hoja que la de un plato (libre u
           ocupada, mismo texto de ayuda); sólo cambia el encabezado. */}
-      {showMoveManySheet && !moveLocked && selected.length > 0 && (
+      {pickerIds && open && !moveLocked && (
         <MoveItemSheet
           eyebrow={tr("moveItemsPickTitle")}
-          itemName={tr("moveItemsSelected", { count: selected.length })}
+          itemName={tr("moveItemsDishCount", { count: pickerIds.length })}
           allTables={allTables}
+          sourceDiscountPct={discountPct}
           err={moveManyErr}
           onClose={() => {
-            setShowMoveManySheet(false);
+            setPickerIds(null);
             setMoveManyErr(null);
           }}
           onPick={(tid) => moveSelectedToTable(tid)}
@@ -2096,6 +2064,7 @@ export function TableDetailSheet({
         <MoveItemSheet
           itemName={moveItemTarget.name}
           allTables={allTables}
+          sourceDiscountPct={discountPct}
           err={moveItemErr}
           onClose={() => setMoveItemTarget(null)}
           onPick={(tid) => moveItemToTable(moveItemTarget.itemId, tid)}
@@ -2205,6 +2174,7 @@ function MoveTableSheet({
 function MoveItemSheet({
   itemName,
   eyebrow,
+  sourceDiscountPct,
   allTables,
   err,
   onClose,
@@ -2213,6 +2183,7 @@ function MoveItemSheet({
   itemName: string;
   /** Encabezado chico. Sin él, «Mover plato» (el traslado de uno). */
   eyebrow?: string;
+  sourceDiscountPct: number | null;
   allTables: AllTable[];
   err: string | null;
   onClose: () => void;
@@ -2220,6 +2191,8 @@ function MoveItemSheet({
 }) {
   const tr = useTranslations("opTables");
   const sheetRef = useDialogFocus<HTMLDivElement>();
+  const discountNoteId = useId();
+  const hasDifferentDiscount = (table: AllTable) => (table.discountPct ?? 0) !== (sourceDiscountPct ?? 0);
   const [busy, setBusy] = useState(false);
   async function pick(id: string) {
     if (busy) return;
@@ -2263,8 +2236,10 @@ function MoveItemSheet({
           </button>
         </div>
 
-        <p className="text-xs text-muted">{tr("moveItemHint")}</p>
-
+        <p className="text-xs text-muted">{tr(eyebrow ? "moveItemsHint" : "moveItemHint")}</p>
+        {allTables.some(hasDifferentDiscount) && (
+          <p id={discountNoteId} className="text-xs text-op-muted">{tr("moveItemsDiscountNotice")}</p>
+        )}
         {allTables.length === 0 ? (
           <div className="text-sm text-op-muted">{tr("moveItemNoTables")}</div>
         ) : (
@@ -2281,10 +2256,11 @@ function MoveItemSheet({
                     ? "bg-terracotta/10 border-terracotta/40 hover:border-terracotta/70"
                     : "bg-op-surface border-hairline hover:border-ink/40")
                 }
+                aria-describedby={hasDifferentDiscount(t) ? discountNoteId : undefined}
                 title={t.label ?? undefined}
               >
                 <div className="font-display text-lg tabular leading-none">
-                  {t.number}
+                  {t.number}{hasDifferentDiscount(t) && <sup aria-hidden="true">{"*"}</sup>}
                 </div>
                 {t.label && (
                   <div className="text-[10px] text-op-muted mt-0.5 truncate max-w-full px-1">
@@ -2306,7 +2282,7 @@ function MoveItemSheet({
           </div>
         )}
 
-        {err && <div className="text-xs text-danger">{err}</div>}
+        {err && <div role="alert" className="text-xs text-danger">{err}</div>}
       </div>
     </div>
   );

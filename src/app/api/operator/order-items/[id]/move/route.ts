@@ -7,7 +7,7 @@ import { z } from "zod";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getActiveContext } from "@/lib/activeRestaurant";
-import { resolvePlacedBy, roundPlacedByData } from "@/lib/orders/placedBy";
+import { resolvePlacedBy } from "@/lib/orders/placedBy";
 import { getLocale } from "next-intl/server";
 import { POS_MOVE_NOT_ALLOWED, posMoveBlocked } from "@/lib/pos/posPrepaid";
 import { publishOrderEvent } from "@/lib/events";
@@ -152,9 +152,6 @@ async function POSTHandler(
   const sourceOrderId = item.orderId;
   const fallbackLocale = await getLocale();
 
-  // El traslado en sí lo hace el motor compartido con el traslado de
-  // varios platos (`src/lib/orders/moveItems.ts`): un lote de UN plato. Las
-  // consultas y su orden son las mismas que tenía este handler.
   const result = await db.$transaction((tx) =>
     moveItemsToTableInTx(tx, {
       restaurantId,

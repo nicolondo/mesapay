@@ -154,12 +154,14 @@ export function summarizeActiveOrder(order: ActiveOrderRow, ctx: ActiveOrderCont
   );
   const outstandingCents = Math.max(0, chargeableCents - foodPaid);
   const itemCount = order.items.reduce((s, i) => s + i.qty, 0);
+  const reservedPayments = order.payments.filter(p => p.status === "approved" || p.status === "pending").length;
   const activeOrder: ActiveOrder = {
     id: order.id,
     shortCode: order.shortCode,
     status: order.status,
     itemCount,
-    canRelease: canReleaseEmptyTable(order, order.items.length, order.payments.filter(p => p.status === "approved" || p.status === "pending").length),
+    hasReservedPayment: reservedPayments > 0,
+    canRelease: canReleaseEmptyTable(order, order.items.length, reservedPayments),
     subtotalCents: chargeableCents,
     grossSubtotalCents: order.subtotalCents,
     discountCents: order.discountCents,

@@ -24,7 +24,7 @@ import {
   isRecentlyPaidVisible,
   minutesSincePaid,
 } from "@/lib/tables/phonePaid";
-import { TableDetailSheet } from "./TableDetailSheet";
+import { TableDetailSheet, type AllTable } from "./TableDetailSheet";
 import { resolveOpenDetail, type OpenTileRef } from "./openDetail";
 import { useActiveSectionCollapsed } from "./activeSectionMemory";
 import { TablesToolbar, type TableFilter } from "./TablesToolbar";
@@ -151,6 +151,7 @@ export type ActiveOrder = {
   status: string;
   itemCount: number;
   canRelease?: boolean;
+  hasReservedPayment?: boolean;
   /** Cobrable: el subtotal ya con el descuento del comensal restado. */
   subtotalCents: number;
   /** Subtotal antes del descuento — solo para el desglose. */
@@ -208,14 +209,6 @@ type ItemDetail = {
 };
 
 type FreeTable = { id: string; number: number; label: string | null };
-
-// Todas las mesas (libres y ocupadas) para "Mover un plato".
-type AllTable = {
-  id: string;
-  number: number;
-  label: string | null;
-  occupied: boolean;
-};
 
 export function MesasGrid({
   floor = null,
@@ -1234,6 +1227,7 @@ function ActiveTile({
       {open && (
         <TableDetailSheet
           canRelease={tile.order.canRelease}
+          hasReservedPayment={tile.order.hasReservedPayment}
           orderId={tile.order.id}
           shortCode={tile.order.shortCode}
           tableLabel={tableLabel}

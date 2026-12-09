@@ -1,5 +1,5 @@
 import { TABLE_MOVE_ADMIN_ONLY_ERROR } from "@/lib/tableMoveControl";
-import { isTableMoveBlocked, tableMoveScopeError } from "@/lib/tableMoveGuard";
+import { isTableMoveBlocked } from "@/lib/tableMoveGuard";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -7,44 +7,24 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getActiveContext } from "@/lib/activeRestaurant";
 import { resolvePlacedBy } from "@/lib/orders/placedBy";
-import { getLocale } from "next-intl/server";
-import { POS_MOVE_NOT_ALLOWED, posMoveBlocked } from "@/lib/pos/posPrepaid";
+import { getLocale, getTranslations } from "next-intl/server";
 import { publishOrderEvent } from "@/lib/events";
 import { recordAuditEvent } from "@/lib/auditLog";
-import { checkMoveAllowed } from "@/lib/moveOrderItem";
-import {
-  MOVE_ITEMS_EMPTY,
-  MOVE_ITEMS_MAX,
-  MOVE_ITEMS_MIXED_ORDERS,
-  MOVE_ITEMS_TOO_MANY,
-  moveItemsFailed,
-  moveItemsToTableInTx,
-} from "@/lib/orders/moveItems";
+import { OrderInvoicedError } from "@/lib/orders/orderInvoicedError";
+import { MOVE_ITEMS_MAX } from "@/lib/moveOrderItem";
+import { moveItemsFailed, moveItemsToTableInTx } from "@/lib/orders/moveItems";
 
 const bodySchema = z.object({
   itemIds: z.array(z.string().min(1)).min(1).max(MOVE_ITEMS_MAX),
   targetTableId: z.string().min(1),
+  // The picker knows which bill was displayed, even if every selected dish has since moved.
+  sourceOrderId: z.string().min(1).optional(),
 });
 
-/**
- * Mover VARIOS platos a otra mesa en UNA sola operación. Lo pidió el dueño:
- * hasta ahora un traslado parcial había que hacerlo plato por plato, y mover
- * media mesa eran seis idas y vueltas al selector de mesas (y seis rondas en
- * la cuenta destino).
- *
- * Es atómico de verdad: o se mueven todos o ninguno. Si entre que el mesero
- * marcó las casillas y le dio a «Mover» otro usuario canceló, movió o cobró
- * uno de esos platos, el lote entero se rechaza y el aviso dice cuál — mover
- * «los que quedaban» le dejaría la cuenta a medias sin que se entere.
- *
- * Toda la mecánica (bloqueos, re-validación bajo el bloqueo, rondas nuevas
- * por estado de cocina, recálculo canónico de las dos cuentas, cierre de la
- * cuenta origen que quedó vacía) es el motor compartido con el traslado de
- * un plato: `src/lib/orders/moveItems.ts`.
- *
- * Los errores viajan como código (`error`), nunca como texto: el cliente los
- * traduce. Este endpoint no puede hardcodear español — MESAPAY es trilingüe.
- */
+function failure(error: string, status: number) {
+  return NextResponse.json({ error, items: [] }, { status });
+}
+
 async function POSTHandler(req: Request) {
   const session = await auth();
   const role = session?.user?.role;
@@ -55,15 +35,15 @@ async function POSTHandler(req: Request) {
       role !== "group_admin" &&
       role !== "mesero")
   ) {
-    return NextResponse.json({ error: "forbidden" }, { status: 403 });
+    return failure("forbidden", 403);
   }
   const ctx = await getActiveContext();
   const restaurantId = ctx?.restaurantId ?? null;
   if (!restaurantId) {
-    return NextResponse.json({ error: "no_restaurant" }, { status: 400 });
+    return failure("no_restaurant", 400);
   }
   if (await isTableMoveBlocked(role, restaurantId)) {
-    return NextResponse.json({ error: TABLE_MOVE_ADMIN_ONLY_ERROR }, { status: 403 });
+    return failure(TABLE_MOVE_ADMIN_ONLY_ERROR, 403);
   }
   // Sólo líneas antiguas sin ronda usan este fallback de autoría.
   // En un traslado normal se conserva quién marchó originalmente el plato.
@@ -75,109 +55,30 @@ async function POSTHandler(req: Request) {
     // distinto de un cuerpo mal formado.
     const ids = (raw as { itemIds?: unknown } | null)?.itemIds;
     if (Array.isArray(ids) && ids.length === 0) {
-      return NextResponse.json({ error: MOVE_ITEMS_EMPTY }, { status: 400 });
+      return failure("items_required", 400);
     }
     if (Array.isArray(ids) && ids.length > MOVE_ITEMS_MAX) {
-      return NextResponse.json({ error: MOVE_ITEMS_TOO_MANY, max: MOVE_ITEMS_MAX }, { status: 400 });
+      return NextResponse.json({ error: "items_too_many", items: [], max: MOVE_ITEMS_MAX }, { status: 400 });
     }
-    return NextResponse.json({ error: "invalid" }, { status: 400 });
+    return failure("invalid", 400);
   }
-  // La misma casilla marcada dos veces no mueve el plato dos veces.
-  const itemIds = [...new Set(parsed.data.itemIds)];
-
-  const items = await db.orderItem.findMany({
-    where: { id: { in: itemIds }, AND: [{ order: { restaurantId } }] },
-    select: {
-      id: true,
-      orderId: true,
-      qty: true,
-      nameSnapshot: true,
-      cancelledAt: true,
-      order: {
-        select: {
-          restaurantId: true,
-          tableId: true,
-          status: true,
-          table: { select: { number: true, kind: true } },
-        },
-      },
-    },
-  });
-  if (items.length !== itemIds.length) {
-    return NextResponse.json({ error: "not_found" }, { status: 404 });
-  }
-  // TODOS de la MISMA cuenta: dos cuentas de origen querrían dos juegos de
-  // bloqueos y dos recálculos, y la pantalla nunca lo ofrece (las casillas
-  // viven en la ficha de UNA mesa).
-  const sourceOrderIds = [...new Set(items.map((item) => item.orderId))];
-  if (sourceOrderIds.length > 1) {
-    return NextResponse.json({ error: MOVE_ITEMS_MIXED_ORDERS }, { status: 400 });
-  }
-  const sourceOrderId = sourceOrderIds[0];
-  const first = items[0];
-
-  const target = await db.table.findUnique({
-    where: { id: parsed.data.targetTableId },
-    select: { id: true, number: true, restaurantId: true, kind: true },
-  });
-  if (!target || target.restaurantId !== restaurantId) {
-    return NextResponse.json({ error: "not_found" }, { status: 404 });
-  }
-  // Una FACTURA MANUAL no intercambia platos con el salón: los suyos
-  // nunca pasaron por cocina y los de una mesa sí. La UI no ofrece esos
-  // destinos — esto es la defensa de fondo.
-  if (first.order.table.kind === "manual" || target.kind === "manual") {
-    return NextResponse.json({ error: "manual_invoice" }, { status: 409 });
-  }
-  // Un tiquete de caja tampoco: ver src/lib/pos/posPrepaid.ts. La
-  // comprobación que MANDA es la de adentro de la transacción; ésta sólo
-  // ahorra el viaje.
-  if (posMoveBlocked(first.order.table.kind, target.kind)) {
-    return NextResponse.json({ error: POS_MOVE_NOT_ALLOWED }, { status: 409 });
-  }
-  const scopeError = await tableMoveScopeError({
-    role,
-    userId: session.user.id,
-    restaurantId,
-    sourceNumber: first.order.table.number,
-    targetNumber: target.number,
-  });
-  if (scopeError) {
-    return NextResponse.json({ error: scopeError }, { status: 403 });
-  }
-
-  // Cuenta viva de la mesa destino. El filtro deja pasar a propósito las que
-  // están en cobro (`paying`): las necesitamos para poder RECHAZAR el
-  // movimiento. Si las excluyéramos acá, una mesa cobrando terminaría con una
-  // SEGUNDA cuenta abierta en paralelo — peor que rebotar.
-  const liveTargetOrder = await db.order.findFirst({
-    where: { tableId: target.id, status: { notIn: ["paid", "cancelled"] } },
-    orderBy: { createdAt: "desc" },
-    select: { id: true, status: true },
-  });
-
-  for (const item of items) {
-    const gate = checkMoveAllowed({
-      itemCancelled: !!item.cancelledAt,
-      sourceStatus: item.order.status,
-      sourceTableId: item.order.tableId,
-      targetTableId: target.id,
-      targetStatus: liveTargetOrder?.status ?? null,
+  const { itemIds, targetTableId } = parsed.data;
+  if (new Set(itemIds).size !== itemIds.length) return failure("items_duplicate", 400);
+  let sourceOrderId: string;
+  if (parsed.data.sourceOrderId) {
+    sourceOrderId = parsed.data.sourceOrderId;
+    const source = await db.order.findFirst({ where: { AND: [{ id: sourceOrderId }, { restaurantId }] }, select: { id: true } });
+    if (!source) return failure("not_found", 404);
+  } else {
+    const items = await db.orderItem.findMany({
+      where: { AND: [{ id: { in: itemIds } }, { order: { restaurantId } }] },
+      select: { orderId: true },
     });
-    if (!gate.ok) {
-      // same_table es un error de input del cliente; el resto son conflictos
-      // de estado que el mesero tiene que resolver antes de reintentar.
-      const status = gate.reason === "same_table" ? 400 : 409;
-      return NextResponse.json({
-        error: gate.reason,
-        ...(gate.reason === "item_cancelled"
-          ? { items: [{ id: item.id, name: item.nameSnapshot }] }
-          : {}),
-      }, { status });
-    }
+    if (items.length !== itemIds.length) return failure("not_found", 404);
+    if (items.some(item => item.orderId !== items[0].orderId)) return failure("items_mixed_orders", 400);
+    sourceOrderId = items[0].orderId;
   }
-
-  const fallbackLocale = await getLocale();
+  const [fallbackLocale, t] = await Promise.all([getLocale(), getTranslations("opTables")]);
   const result = await db.$transaction((tx) =>
     moveItemsToTableInTx(tx, {
       restaurantId,
@@ -185,18 +86,23 @@ async function POSTHandler(req: Request) {
       userId: session.user.id,
       itemIds,
       sourceOrderId,
-      targetTableId: target.id,
+      targetTableId,
       placedBy,
       fallbackLocale,
-      // Un abono ya recibido o un datáfono en curso bloquean el lote con un
-      // código propio, para que el aviso diga que la cuenta tiene plata.
-      payments: "explicit",
-    }),
-  );
+      batch: true,
+    }), { timeout: 30_000 },
+  ).catch((error: unknown) => {
+    if (error instanceof OrderInvoicedError) {
+      return NextResponse.json({ error: error.message, invoice: error.invoice, items: [] }, { status: 409 });
+    }
+    if (error instanceof Error && error.message === "operation_conflict") return failure(error.message, 409);
+    throw error;
+  });
+  if (result instanceof Response) return result;
   if (moveItemsFailed(result)) {
     return NextResponse.json({
       error: result.error,
-      ...(result.items ? { items: result.items } : {}),
+      items: result.items ?? [],
     }, { status: result.status });
   }
   const { destOrderId, sourceTableNumber, targetTableNumber, moved } = result;
@@ -208,13 +114,13 @@ async function POSTHandler(req: Request) {
     kind: "order_item.move",
     restaurantId,
     target: { type: "order", id: sourceOrderId },
-    summary: `Movió ${moved.length} platos de Mesa ${sourceTableNumber} a Mesa ${targetTableNumber}`,
+    summary: t("moveItemsAudit", { count: moved.length, source: sourceTableNumber, target: targetTableNumber }),
     diff: {
       before: { orderId: sourceOrderId, tableNumber: sourceTableNumber },
       after: {
         orderId: destOrderId,
         tableNumber: targetTableNumber,
-        items: moved.map((item) => `${item.qty}× ${item.name}`),
+        items: moved,
       },
     },
   });

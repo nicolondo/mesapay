@@ -4,7 +4,7 @@ import Link from "next/link";
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Locale } from "@/i18n/config";
 import { db } from "@/lib/db";
-import { commercialCancelsWhere } from "@/lib/pos/posServe";
+import { commercialCancellations } from "@/lib/orders/commercialCancellations";
 import { fmtCOP, formatDate } from "@/lib/format";
 import { addDaysIso, bogotaDayRange, bogotaBusinessTodayIso, fmtBogotaDateTime, shiftBusinessDateIso } from "@/lib/bogota";
 import { getActiveRestaurantId } from "@/lib/activeRestaurant";
@@ -188,19 +188,9 @@ export default async function ReportsPage({
     .slice(0, 10);
   const dishesTotalQty = paidItems.reduce((s, i) => s + i.qty, 0);
 
-  // Orders cancelled today (opened today and ended up cancelled).
-  const cancelledCount = await db.order.count({
-    // Un tiquete de caja que NUNCA tuvo platos no es una venta perdida:
-    // cancelarlo es la única forma de soltar su fila, lo haga el cajero
-    // o el recolector de residuos. Con platos cancelados sí cuenta.
-    // Se compone con AND: las dos condiciones hablan de la misma cuenta.
-    // Ver src/lib/pos/posServe.ts.
-    where: commercialCancelsWhere({
-      restaurantId,
-      status: "cancelled",
-      createdAt: { gte: start, lt: end },
-    }),
-  });
+  const cancelledCount = (await commercialCancellations(restaurantId, {
+    createdAt: { gte: start, lt: end },
+  })).length;
 
   // Ratings posted during this day.
   const ratings = await db.dishRating.findMany({

@@ -1887,6 +1887,8 @@
     "pillPaying": "Cobrando",
     "pillPaid": "Pagado",
     "pillCancelled": "Cancelada",
+    "pillClosedWithoutSale": "Cerrada sin venta",
+    "auditDinerCancelLastItem": "El comensal canceló su último plato: {name}",
     "back": "Órdenes",
     "detailTitle": "Orden",
     "datetime": "{channel} · {datetime}",

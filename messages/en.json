@@ -1887,6 +1887,8 @@
     "pillPaying": "Paying",
     "pillPaid": "Paid",
     "pillCancelled": "Cancelled",
+    "pillClosedWithoutSale": "Closed without a sale",
+    "auditDinerCancelLastItem": "The diner cancelled their last dish: {name}",
     "back": "Orders",
     "detailTitle": "Order",
     "datetime": "{channel} · {datetime}",

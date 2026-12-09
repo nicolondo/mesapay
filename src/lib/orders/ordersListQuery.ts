@@ -2,6 +2,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { HISTORY_KEY_SELECT, historyKeyQueries, historyPage, historyStreams } from "./history";
+import { commercialCancellations } from "./commercialCancellations";
 import { findOrderIdsByDocumentNumber } from "./orderSearchQuery";
 import {
   ORDERS_PAGE_SIZE,
@@ -35,6 +36,7 @@ const ROW_INCLUDE = {
 } satisfies Prisma.OrderInclude;
 
 export type OrdersListRow = Prisma.OrderGetPayload<{ include: typeof ROW_INCLUDE }> & {
+  closedWithoutSale: boolean;
   /** Prefijo congelado en la tirilla de su factura (null si no tiene o no usa). */
   invoicePrefix: string | null;
   /** Es la orden de la factura o nota crédito buscada (va arriba). */
@@ -74,9 +76,8 @@ export async function loadOrdersList(
   const documentOrderIds = view.q ? await findOrderIdsByDocumentNumber(restaurantId, view.q) : [];
   const { countWhere, pinned, rest, range, scope } = ordersWhere(restaurantId, view, cutoffHour, documentOrderIds);
 
-  const keysFor = (page: number) =>
-    Promise.all(historyKeyQueries(rest, range, page, pageSize).map((q) => db.order.findMany(q)));
-  const [groups, pinnedKeys] = await Promise.all([
+  const [cancelled, groups] = await Promise.all([
+    commercialCancellations(restaurantId, { OR: historyStreams(countWhere, range) }),
     Promise.all(
       historyStreams(countWhere, range).map((streamWhere) =>
         db.order.groupBy({
@@ -87,14 +88,19 @@ export async function loadOrdersList(
         }),
       ),
     ),
-    // Las órdenes de la factura buscada: pocas (≤ 50 por número), arriba.
-    pinned ? db.order.findMany({ where: pinned, select: HISTORY_KEY_SELECT }) : Promise.resolve([]),
   ]);
-  const summary = summarizeOrders(groups.flat(), view.status);
-  const counts = statusCounts(groups.flat());
+  const counts = statusCounts(groups.flat(), cancelled.length);
+  const summary = { ...summarizeOrders(groups.flat(), view.status), count: counts[view.status] };
   const pageCount = ordersPageCount(summary.count, pageSize);
   const page = Math.min(view.page, pageCount);
-  const pageKeys = historyPage((await keysFor(page)).flat(), page, pageSize, pinnedKeys);
+  const pinnedIds = new Set(documentOrderIds);
+  const [keys, pinnedKeys] = view.status === "cancelled"
+    ? [cancelled.filter(o => !pinnedIds.has(o.id)), cancelled.filter(o => pinnedIds.has(o.id))]
+    : await Promise.all([
+        Promise.all(historyKeyQueries(rest, range, page, pageSize).map(q => db.order.findMany(q))).then(streams => streams.flat()),
+        pinned ? db.order.findMany({ where: pinned, select: HISTORY_KEY_SELECT }) : [],
+      ]);
+  const pageKeys = historyPage(keys, page, pageSize, pinnedKeys);
 
   const ids = pageKeys.map((k) => k.id);
   const details = ids.length
@@ -104,14 +110,14 @@ export async function loadOrdersList(
     restaurantId,
     details.flatMap((o) => (o.simpleInvoice ? [o.simpleInvoice.id] : [])),
   );
+  const commercialIds = new Set(cancelled.map(order => order.id));
   const byId = new Map(details.map((o) => [o.id, o]));
   const rows = ids.flatMap((id) => {
     const row = byId.get(id);
     if (!row) return [];
     const invoicePrefix = row.simpleInvoice ? prefixes.get(row.simpleInvoice.id) ?? null : null;
-    return [{ ...row, invoicePrefix }];
+    return [{ ...row, invoicePrefix, closedWithoutSale: row.status === "cancelled" && !commercialIds.has(id) }];
   });
-  const pinnedIds = new Set(pinnedKeys.map((k) => k.id));
   return { rows: rows.map((r) => ({ ...r, matchedDocument: pinnedIds.has(r.id) })), summary, counts, page, pageCount, scope };
 }
 

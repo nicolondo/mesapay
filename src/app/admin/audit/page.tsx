@@ -35,6 +35,7 @@ export default async function AdminAuditPage({
     "membership.plan.update",
     "membership.payment.record",
     "membership.suspend",
+    "membership.suspend_held",
     "membership.unsuspend",
     "membership.service_mode.update",
     "membership.pickup.toggle",

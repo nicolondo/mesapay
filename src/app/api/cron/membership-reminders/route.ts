@@ -1,7 +1,8 @@
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
-import { billingHealthSelection, hasScheduledRenewal } from "@/lib/membership";
+import { billingHealthSelection, hasScheduledRenewal, shouldHoldForUnconfirmedDebit } from "@/lib/membership";
 import { db } from "@/lib/db";
+import { getEmailTranslator } from "@/lib/emailIntl";
 import { renderMembershipReminderEmail, sendEmail } from "@/lib/mailer";
 import { recordAuditEvent } from "@/lib/auditLog";
 import { getPlanCatalog } from "@/lib/planCatalog";
@@ -13,13 +14,17 @@ export const dynamic = "force-dynamic";
  * recordatorios + auto-suspende vencidos pasados el periodo de
  * gracia.
  *
- * Umbrales (calculados sobre daysFromEnd = ceil((periodEndsAt - now) / 1d)):
+ * Umbrales según la diferencia entre las fechas de vencimiento y de hoy en UTC:
  *
  *   +7d antes ............... "T-7"      heads-up suave
  *   +3d antes ............... "T-3"      recordatorio firme
  *    0d (vence hoy) ......... "T-0"      urgente
- *   -1d a -GRACE_DAYS ....... "overdue"  vencido, en periodo de gracia
- *   -GRACE_DAYS (-7d) ....... "suspended" + auto-suspend + email final
+ *   -1d a -6d ............... "overdue"  vencido, en periodo de gracia
+ *   -7d o anteriores ........ "suspended" + auto-suspend + email final
+ *
+ * Si hay un débito sano sin confirmar, se omiten ambos correos durante la
+ * retención. Cada ejecución cuenta las suspensiones retenidas en `held`
+ * y el historial conserva un evento por comercio y período.
  *
  * Idempotencia: usamos `lastReminderKind` + `lastReminderSentAt`
  * para no re-mandar el mismo umbral. Si pasamos a un umbral nuevo,
@@ -57,6 +62,23 @@ function localeForCountry(country: string | null | undefined): string {
     default:
       return "es";
   }
+}
+
+async function recordSuspensionHold(restaurantId: string, periodEndsAt: Date, country: string | null) {
+  const period = periodEndsAt.toISOString();
+  const kind = "membership.suspend_held";
+  const { t } = await getEmailTranslator(localeForCountry(country), "opAdmin");
+  // La clave primaria hace atómica la deduplicación, incluso si coinciden dos ejecuciones.
+  await db.auditEvent.createMany({
+    data: {
+      id: `${kind}:${restaurantId}:${period}`,
+      restaurantId, kind, targetType: "restaurant", targetId: restaurantId,
+      actorEmail: "cron@mesapay", actorRole: "system",
+      summary: t("audit_membership_suspend_held"),
+      diff: { after: { periodEndsAt: period } },
+    },
+    skipDuplicates: true,
+  });
 }
 
 async function POSTHandler(req: Request) {
@@ -106,6 +128,7 @@ async function POSTHandler(req: Request) {
     examined: candidates.length,
     sent: 0,
     suspended: 0,
+    held: 0,
     skipped: 0,
     byKind: {} as Record<ReminderKind, number>,
   };
@@ -146,6 +169,19 @@ async function POSTHandler(req: Request) {
     } else {
       // Días intermedios (1, 2, 4, 5, 6, 8+) — no se manda nada.
       result.skipped += 1;
+      continue;
+    }
+
+    if (
+      (kind === "overdue" || shouldSuspend) &&
+      shouldHoldForUnconfirmedDebit(rest.billingSubscription, rest.periodEndsAt, now)
+    ) {
+      if (shouldSuspend) {
+        await recordSuspensionHold(rest.id, rest.periodEndsAt, rest.country);
+        result.held += 1;
+      } else {
+        result.skipped += 1;
+      }
       continue;
     }
 

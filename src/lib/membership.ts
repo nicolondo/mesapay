@@ -27,6 +27,7 @@ type BillingHealth = {
 
 // Kushki schedules by calendar day. Allow time for the debit and its webhook.
 const RENEWAL_GRACE_MS = 48 * 60 * 60 * 1000;
+const UNCONFIRMED_DEBIT_HOLD_MS = 30 * 24 * 60 * 60 * 1000;
 
 function scheduledDebitAt(subscription: BillingHealth | null | undefined) {
   if (subscription?.status !== "active" || subscription.failedAttempts !== 0 ||
@@ -48,6 +49,16 @@ export function hasScheduledRenewal(
 export function unconfirmedDebitAt(subscription: BillingHealth | null | undefined, now: Date) {
   const chargeAt = scheduledDebitAt(subscription);
   return chargeAt && chargeAt < now ? chargeAt : null;
+}
+
+// The hold expires exactly 30 days after the paid period ends, even if the cron runs later that day.
+export function shouldHoldForUnconfirmedDebit(
+  subscription: BillingHealth | null | undefined,
+  periodEndsAt: Date,
+  now: Date,
+): boolean {
+  const elapsed = now.getTime() - periodEndsAt.getTime();
+  return elapsed >= 0 && elapsed < UNCONFIRMED_DEBIT_HOLD_MS && unconfirmedDebitAt(subscription, now) !== null;
 }
 
 export function deriveMembershipStatus(input: {

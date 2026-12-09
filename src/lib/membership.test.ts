@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { deriveMembershipStatus, unconfirmedDebitAt } from "./membership";
+import { deriveMembershipStatus, shouldHoldForUnconfirmedDebit, unconfirmedDebitAt } from "./membership";
 
 const now = new Date("2026-12-01T12:00:00Z");
 const day = 86400000;
@@ -45,5 +45,39 @@ describe("Son & Melona’s renewal at midnight UTC on 6 December", () => {
     const now = new Date("2026-12-06T10:30:00Z");
     expect(unconfirmedDebitAt({ ...subscription, nextChargeAt: new Date("2027-01-06") }, now)).toBeNull();
     expect(unconfirmedDebitAt({ ...subscription, status: "past_due" }, now)).toBeNull();
+  });
+});
+
+describe("protection for a healthy debit without confirmation", () => {
+  const end = new Date("2026-12-06T05:00:00-05:00");
+  const healthy = { status: "active", kushkiSubscriptionId: "sub", failedAttempts: 0, canceledAt: null, nextChargeAt: end };
+
+  it.each([
+    [day, true], [6 * day, true], [7 * day, true], [8 * day, true], [29 * day, true],
+    [30 * day - 1, true], [30 * day, false], [31 * day, false],
+  ] as const)("at expiry + %i ms, protects=%s and keeps the admin alert", (elapsed, protects) => {
+    const now = new Date(+end + elapsed);
+    expect(unconfirmedDebitAt(healthy, now)).toEqual(end);
+    expect(shouldHoldForUnconfirmedDebit(healthy, end, now)).toBe(protects);
+  });
+
+  it("measures the 30 days from the paid period end even when the scheduled debit was earlier", () => {
+    const debit = { ...healthy, nextChargeAt: new Date(+end - 2 * day) };
+    expect(shouldHoldForUnconfirmedDebit(debit, end, new Date(+end + 29 * day))).toBe(true);
+    expect(shouldHoldForUnconfirmedDebit(debit, end, new Date(+end + 30 * day))).toBe(false);
+  });
+
+  it.each([
+    ["absent subscription", null],
+    ["failed attempt", { ...healthy, failedAttempts: 1 }],
+    ["canceled", { ...healthy, canceledAt: end }],
+    ["inactive", { ...healthy, status: "past_due" }],
+    ["missing provider id", { ...healthy, kushkiSubscriptionId: "   " }],
+    ["missing charge date", { ...healthy, nextChargeAt: null }],
+    ["renewed", { ...healthy, nextChargeAt: new Date(+end + 31 * day) }],
+  ] as const)("does not protect when %s", (_label, subscription) => {
+    const now = new Date(+end + 7 * day);
+    expect(unconfirmedDebitAt(subscription, now)).toBeNull();
+    expect(shouldHoldForUnconfirmedDebit(subscription, end, now)).toBe(false);
   });
 });

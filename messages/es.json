@@ -5199,6 +5199,7 @@
     "audit_membership_plan_update": "Cambió plan",
     "audit_membership_payment_record": "Registró pago",
     "audit_membership_suspend": "Suspendió comercio",
+    "audit_membership_suspend_held": "Suspensión aplazada por débito automático sin confirmar",
     "audit_membership_unsuspend": "Reactivó comercio",
     "audit_membership_service_mode_update": "Cambió modo de servicio",
     "audit_membership_pickup_toggle": "Cambió pedido anticipado",

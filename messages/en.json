@@ -5199,6 +5199,7 @@
     "audit_membership_plan_update": "Changed plan",
     "audit_membership_payment_record": "Recorded payment",
     "audit_membership_suspend": "Suspended merchant",
+    "audit_membership_suspend_held": "Suspension deferred pending automatic payment confirmation",
     "audit_membership_unsuspend": "Reactivated merchant",
     "audit_membership_service_mode_update": "Changed service mode",
     "audit_membership_pickup_toggle": "Changed pre-order",

@@ -3,6 +3,7 @@ import { lockOrder } from "@/lib/orderLock";
 import { recomputeOrderLinesInTx, requireMutableOrderInTx } from "@/lib/orders";
 import { hasPreparationStarted } from "@/lib/orders/cancellationPolicy";
 import { NextResponse } from "next/server";
+import { getEmailTranslator } from "@/lib/emailIntl";
 import { db } from "@/lib/db";
 import { publishOrderEvent } from "@/lib/events";
 
@@ -58,10 +59,13 @@ async function DELETEHandler(
       await tx.order.update({ where: { id: item.orderId }, data: { status: "cancelled" } });
       // El DELETE elimina también la última ronda. La bitácora conserva
       // la evidencia del plato pedido para el contador de cancelaciones.
-      if (current.menuItemId || current.roundId) {
+      const dish = current.menuItemId || (current.roundId && (current.station !== "counter" || current.categoryKind !== "other"));
+      if (dish) {
+        // La bitácora de order.cancel se redacta en español para todo el personal.
+        const { t } = await getEmailTranslator("es", "opOrders");
         await tx.auditEvent.create({ data: {
           restaurantId: tenant.id, kind: "order.cancel", targetType: "order", targetId: item.orderId,
-          actorRole: "diner", actorEmail: "", summary: current.nameSnapshot,
+          actorRole: "diner", actorEmail: "", summary: t("auditDinerCancelLastItem", { name: current.nameSnapshot }),
           diff: { before: { itemId: current.id, qty: current.qty }, after: { status: "cancelled", reason: "diner_cancel_last_item" } },
         } });
       }

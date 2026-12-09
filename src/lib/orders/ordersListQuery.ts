@@ -36,6 +36,7 @@ const ROW_INCLUDE = {
 } satisfies Prisma.OrderInclude;
 
 export type OrdersListRow = Prisma.OrderGetPayload<{ include: typeof ROW_INCLUDE }> & {
+  closedWithoutSale: boolean;
   /** Prefijo congelado en la tirilla de su factura (null si no tiene o no usa). */
   invoicePrefix: string | null;
   /** Es la orden de la factura o nota crédito buscada (va arriba). */
@@ -109,12 +110,13 @@ export async function loadOrdersList(
     restaurantId,
     details.flatMap((o) => (o.simpleInvoice ? [o.simpleInvoice.id] : [])),
   );
+  const commercialIds = new Set(cancelled.map(order => order.id));
   const byId = new Map(details.map((o) => [o.id, o]));
   const rows = ids.flatMap((id) => {
     const row = byId.get(id);
     if (!row) return [];
     const invoicePrefix = row.simpleInvoice ? prefixes.get(row.simpleInvoice.id) ?? null : null;
-    return [{ ...row, invoicePrefix }];
+    return [{ ...row, invoicePrefix, closedWithoutSale: row.status === "cancelled" && !commercialIds.has(id) }];
   });
   return { rows: rows.map((r) => ({ ...r, matchedDocument: pinnedIds.has(r.id) })), summary, counts, page, pageCount, scope };
 }

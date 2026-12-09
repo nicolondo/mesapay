@@ -7,46 +7,40 @@ import type { Prisma } from "@prisma/client";
  * comercio, búsqueda, etc.) antes de consultar su bitácora. */
 export async function commercialCancellations(restaurantId: string, scope: Prisma.OrderWhereInput) {
   const candidates = await db.order.findMany({
-    where: { AND: [{ restaurantId, status: "cancelled", compedAt: null }, scope] },
+    where: { AND: [{ restaurantId, status: "cancelled" }, scope] },
     select: HISTORY_KEY_SELECT,
   });
   if (!candidates.length) return [];
 
-  // Un traslado puede dejar en origen líneas de una ronda anulada ANTES.
-  // Los traslados históricos solo registraban el origen y el destino. En esos
-  // casos, una cancelación posterior al último traslado sí cuenta.
+  // También en los traslados antiguos el plato cambiaba de cuenta: el traslado
+  // no anulaba líneas ni rondas. Una anulación que quedó en origen cuenta
+  // independientemente de su fecha (las rondas antiguas pueden no tenerla).
+  // release_empty sólo sella rondas cuando ya no hay líneas vivas: una ronda
+  // que él sella no puede aportar un plato salvo que éste ya estuviera anulado.
+  // Los «no cobrar» quedan fuera incluso si se sella su ronda.
+  // Si se perdió la referencia al menú, una ronda de cocina/bar o con categoría
+  // de plato sigue siendo evidencia. Un cargo libre es counter/other incluso
+  // si el traslado individual le creó una ronda (también en el DELETE por QR).
+  const earliest = candidates.reduce(
+    (min, order) => order.createdAt < min ? order.createdAt : min,
+    candidates[0].createdAt,
+  );
   const rows = await db.$queryRaw<{ id: string }[]>`
-    WITH candidates AS (SELECT unnest(${candidates.map(order => order.id)}::text[]) AS id), moves AS (
-      SELECT diff #>> '{before,orderId}' AS source,
-        BOOL_OR(diff #>> '{after,sourceEmptied}' = 'true') AS emptied,
-        MAX("occurredAt") FILTER (WHERE diff #>> '{after,sourceEmptied}' IS NULL) AS legacy_move
-      FROM "AuditEvent"
-      WHERE "restaurantId" = ${restaurantId} AND kind = 'order_item.move'
-        AND diff #>> '{before,orderId}' IN (SELECT id FROM candidates)
-      GROUP BY 1
-    ), cancellations AS (
-      SELECT "targetId", BOOL_OR(diff #>> '{after,reason}' = 'release_empty') AS released,
-        BOOL_OR(diff #>> '{after,reason}' = 'diner_cancel_last_item') AS diner_cancel,
-        BOOL_OR(diff @? '$.before.itemsCount ? (@ > 0)') AS whole
-      FROM "AuditEvent"
-      WHERE "restaurantId" = ${restaurantId} AND kind = 'order.cancel' AND "targetType" = 'order'
-        AND "targetId" IN (SELECT id FROM candidates)
-      GROUP BY "targetId"
-    )
+    WITH candidates AS (SELECT unnest(${candidates.map(order => order.id)}::text[]) AS id)
     SELECT i."orderId" AS id
     FROM "OrderItem" i
     LEFT JOIN "Round" r ON r.id = i."roundId"
-    LEFT JOIN moves ON moves.source = i."orderId"
-    LEFT JOIN cancellations ON cancellations."targetId" = i."orderId"
     WHERE i."orderId" IN (SELECT id FROM candidates)
-      AND (i."menuItemId" IS NOT NULL OR i."roundId" IS NOT NULL)
-      AND ((i."cancelledAt" IS NOT NULL AND i."cancellationKind" IS DISTINCT FROM 'comp')
-        OR (i."cancelledAt" IS NULL AND r.status = 'cancelled'))
-      AND moves.emptied IS NOT TRUE AND cancellations.released IS NOT TRUE
-      AND (cancellations.whole OR moves.legacy_move IS NULL
-        OR COALESCE(i."cancelledAt", r."cancelledAt") > moves.legacy_move)
+      AND (i."menuItemId" IS NOT NULL OR
+        (i."roundId" IS NOT NULL AND (i.station <> 'counter' OR i."categoryKind" <> 'other')))
+      AND i."cancellationKind" IS DISTINCT FROM 'comp'
+      AND (i."cancelledAt" IS NOT NULL OR r.status = 'cancelled')
     UNION
-    SELECT "targetId" FROM cancellations WHERE diner_cancel`;
+    SELECT "targetId" FROM "AuditEvent"
+    WHERE "restaurantId" = ${restaurantId} AND "occurredAt" >= ${earliest}
+      AND kind = 'order.cancel' AND "targetType" = 'order'
+      AND diff #>> '{after,reason}' = 'diner_cancel_last_item'
+      AND "targetId" IN (SELECT id FROM candidates)`;
   const commercial = new Set(rows.map(row => row.id));
   return candidates.filter(order => commercial.has(order.id));
 }

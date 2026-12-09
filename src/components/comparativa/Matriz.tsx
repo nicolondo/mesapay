@@ -63,7 +63,6 @@ export async function Matriz({
 }) {
   const t = await getTranslations("comparativa");
   const lista = competidoresWeb();
-  const { destacada } = ESTUDIO.resumen;
   // Los contadores describen la vista que el lector tiene delante, no otra
   // población: en la completa son 26 proveedores × 47 criterios.
   const visibles = completa ? lista : lista.filter((c) => esDestacado(c.id));

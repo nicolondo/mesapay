@@ -1,5 +1,6 @@
 import { getTranslations } from "next-intl/server";
 import type { Locale } from "@/i18n/config";
+import { formatPercent } from "@/lib/format";
 import {
   ESTUDIO,
   type ProveedorComision,
@@ -64,10 +65,7 @@ export async function Comisiones({ locale }: { locale: Locale }) {
 
         <Reportes locale={locale} />
 
-        <div className="mt-12 border-t border-hairline pt-5">
-          <h3 className={h3}>{t("mesapayTitle")}</h3>
-          <p className={`${prose} mt-2`}>{t("mesapay")}</p>
-        </div>
+        <ComisionMesapay locale={locale} />
         <p className="mt-8 max-w-[62ch] text-[14px] leading-relaxed text-muted">{t("taxes")}</p>
       </div>
     </section>
@@ -241,9 +239,18 @@ async function Reportes({ locale }: { locale: Locale }) {
       </p>
 
       <div className="mt-6 space-y-10">
-        {grupos.map(([clave, filas]) => (
+        {grupos.map(([clave, filas]) => {
+          const notas = [...new Set(filas.map((r) => r.notas).filter(Boolean))];
+          return (
           <div key={clave}>
             <p className={`${code} text-muted`}>{t(clave)}</p>
+            {/* La nota técnica del grupo: qué mide el promedio y qué no se
+                deduce de él. Si las filas no coinciden, se muestran todas. */}
+            {notas.map((n) => (
+              <p key={n} className="mt-1 max-w-[80ch] text-[13px] leading-relaxed text-muted">
+                <Evidencia>{n}</Evidencia>
+              </p>
+            ))}
             <TableScroll label={t("caption", { segmento: primero.segmento, periodo: primero.periodo })}>
               <table className={table}>
                 <caption className={caption}>
@@ -273,7 +280,8 @@ async function Reportes({ locale }: { locale: Locale }) {
               </table>
             </TableScroll>
           </div>
-        ))}
+          );
+        })}
       </div>
       <p className="mt-3 text-[12.5px] text-muted">
         {primero.url && primero.fecha ? (
@@ -323,5 +331,57 @@ async function FilaReporte({ reporte }: { reporte: ReporteComision }) {
         </Evidencia>
       </td>
     </tr>
+  );
+}
+
+/**
+ * La comisión que MESAPAY declara para su datáfono.
+ *
+ * No es una tarifa con fuente pública como las de arriba: la declara el
+ * propio proveedor del estudio. Por eso va en su propio bloque, rotulada
+ * como declaración y con su fecha, en lugar de mezclarse con las tarifas
+ * publicadas. Lo que MESAPAY todavía no ha comunicado —IVA, cargo fijo,
+ * otras franquicias, crédito o débito, plazo de abono— se nombra como
+ * pendiente; no se rellena ni se deduce de nada.
+ */
+async function ComisionMesapay({ locale }: { locale: Locale }) {
+  const t = await getTranslations("comparativa.payments");
+  const declarada = ESTUDIO.mesapay.comisionPagos;
+
+  return (
+    <div className="mt-12 border-l-2 border-terracotta-2 bg-ivory px-4 py-4">
+      <h3 className={h3}>{t("mesapayTitle")}</h3>
+      {declarada ? (
+        <>
+          <p className={`${code} mt-2 text-terracotta-2`}>{t("declared")}</p>
+          <p className="mt-2 text-[16px] text-ink">
+            {t("mesapayRate", {
+              tasa: formatPercent(declarada.tasa / 100, { locale, maximumFractionDigits: 2 }),
+              franquicias: declarada.franquicias,
+              canal: declarada.canal,
+            })}
+          </p>
+          {declarada.pendientes.length ? (
+            <p className="mt-2 max-w-[62ch] text-[14px] leading-relaxed text-ink-3">
+              {t("mesapayPending", {
+                conceptos: declarada.pendientes
+                  .map((k) => t(`pending.${k}`))
+                  .join(t("pendingSeparator")),
+              })}
+            </p>
+          ) : null}
+          <p className="mt-2 text-[13px] text-muted">
+            {t("declaredBy", {
+              fecha: declarada.fecha ? fechaLarga(declarada.fecha, locale) : "",
+            })}
+          </p>
+        </>
+      ) : (
+        <p className={`${prose} mt-2`}>{t("mesapay")}</p>
+      )}
+      <p className="mt-3 max-w-[62ch] text-[13.5px] leading-relaxed text-muted">
+        {t("mesapayNoTotal")}
+      </p>
+    </div>
   );
 }

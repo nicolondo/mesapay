@@ -482,8 +482,8 @@
       "taxes": "Published rates may not include taxes or withholdings; check with your accountant.",
       "mesapay": {
         "title": "MESAPAY",
-        "plan": "Flat monthly fee per venue, based on tables and locations",
-        "note": "MESAPAY does not publish a price list. The proposal is put together in the demo, based on the size of the operation and the modules that will be used. Its payment commission is not published either."
+        "note": "This study publishes no MESAPAY price: the owner will set it after reading the competitors’ costs.",
+        "detail": "Its stated payment commission is in “Payment commissions”, and its features, including its “no” and “partial” entries, are in the matrix on this same page."
       },
       "from": "from {monto}",
       "conflict": "Conflicting sources",
@@ -559,7 +559,20 @@
         "aggregator": "Aggregators"
       },
       "noFixed": "Not stated",
-      "zeroFixed": "No fixed fee"
+      "zeroFixed": "No fixed fee",
+      "declared": "Figure stated by MESAPAY",
+      "mesapayRate": "{tasa} on {franquicias}, when charging with a card terminal.",
+      "mesapayPending": "MESAPAY has not yet stated {conceptos}. Until it does, this study neither publishes nor assumes them.",
+      "pendingSeparator": ", ",
+      "declaredBy": "Stated by MESAPAY on {fecha}. It is not a rate taken from a public page, unlike the ones above.",
+      "mesapayNoTotal": "A single rate is not enough to work out what processing a profile’s payments would cost, so MESAPAY does not appear in the cost examples.",
+      "pending": {
+        "iva": "whether the commission carries VAT",
+        "fijo": "whether there is a fixed fee per transaction",
+        "otrasFranquicias": "what it charges on other card networks",
+        "creditoDebito": "whether the rate differs between credit and debit",
+        "plazoAbono": "how long settlement takes"
+      }
     },
     "matrix": {
       "eyebrow": "Features",

@@ -47,6 +47,41 @@ describe("estudio de competencia: fuentes", () => {
 describe("estudio de competencia: forma del JSON", () => {
   const ids = ESTUDIO.bloques.flatMap((b) => b.funcionalidades.map((f) => f.id));
 
+  it("los conteos del conjunto son los que entregó la verificación", () => {
+    // Si cambian, es que entró una fase nueva: hay que actualizar también
+    // lo que el informe del coordinador da por bueno.
+    const enumIds = ESTUDIO.bloques
+      .flatMap((b) => b.funcionalidades)
+      .filter((f) => f.tipo === "enum")
+      .map((f) => f.id);
+    const conteo = { si: 0, parcial: 0, no: 0, no_verificado: 0 };
+    for (const c of ESTUDIO.competidores) {
+      for (const id of enumIds) {
+        const v = c.funcionalidades[id].valor as keyof typeof conteo;
+        conteo[v]++;
+      }
+    }
+    expect(ESTUDIO.competidores.length).toBe(32);
+    expect({ si: conteo.si, parcial: conteo.parcial, no: conteo.no }).toEqual({
+      si: 142,
+      parcial: 149,
+      no: 3,
+    });
+    const estados = { ejemplo_confirmado: 0, ejemplo_condicional: 0, no_calculable: 0 };
+    for (const c of ESTUDIO.competidores) {
+      for (const p of perfilIds()) {
+        const x = c.costos[p];
+        if (x) estados[x.estado]++;
+      }
+    }
+    expect(estados).toEqual({
+      ejemplo_confirmado: 5,
+      ejemplo_condicional: 8,
+      no_calculable: 77,
+    });
+    expect(ESTUDIO.afirmaciones.length).toBe(14);
+  });
+
   it("hay competidores, perfiles y los siete bloques de la taxonomía", () => {
     expect(ESTUDIO.competidores.length).toBeGreaterThan(0);
     expect(ESTUDIO.perfiles.length).toBeGreaterThan(0);
@@ -167,11 +202,42 @@ describe("estudio de competencia: forma del JSON", () => {
     expect(ausentes.length).toBeGreaterThan(0);
   });
 
-  it("los precios y la comisión de MESAPAY siguen sin publicarse", () => {
-    // Los tiene sólo el dueño. Mientras sean null, la página muestra
-    // «mensualidad fija por local, se cotiza en la demo» y el PDF igual.
+  it("el precio de MESAPAY sigue sin fijarse", () => {
+    // Lo fija el dueño cuando vea los costos de la competencia. Mientras
+    // sea null, la página no muestra tarifa propia ni ejemplos de costo
+    // propios, y el estudio no se puede marcar como verificado.
     expect(ESTUDIO.mesapay.precios).toBeNull();
-    expect(ESTUDIO.mesapay.comisionPagos).toBeNull();
+  });
+
+  it("no se puede publicar el estudio como verificado sin precio propio", () => {
+    expect(
+      ESTUDIO.verificado && ESTUDIO.mesapay.precios === null,
+      "marcar `verificado` exige antes el precio por plan de MESAPAY",
+    ).toBe(false);
+  });
+
+  it("la comisión declarada por MESAPAY se publica con su fuente y sus pendientes", () => {
+    const c = ESTUDIO.mesapay.comisionPagos;
+    if (c === null) return; // todavía no declarada
+    expect(c.tasa).toBeGreaterThan(0);
+    expect(c.canal.length).toBeGreaterThan(0);
+    expect(c.franquicias.length).toBeGreaterThan(0);
+    expect(c.fecha, "la declaración necesita fecha").toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(c.fuente, "la declaración dice de quién viene").toMatch(/MESAPAY/);
+    // Lo que no se ha comunicado se nombra como pendiente; nunca se rellena.
+    const permitidos = ["iva", "fijo", "otrasFranquicias", "creditoDebito", "plazoAbono"];
+    for (const k of c.pendientes) expect(permitidos).toContain(k);
+    expect(JSON.stringify(c)).not.toContain("pendiente_confirmar");
+  });
+
+  it("con el precio sin fijar, MESAPAY no aparece en los ejemplos de costo", () => {
+    if (ESTUDIO.mesapay.precios !== null) return;
+    for (const p of perfilIds()) {
+      for (const capa of ["software", "pagos"] as const) {
+        const nombres = ejemplosDeCosto(p, capa).map((x) => x.competidor.nombre);
+        expect(nombres, `${p}/${capa}`).not.toContain("MESAPAY");
+      }
+    }
   });
 
   it("la página publica sólo las fichas marcadas para la web", () => {

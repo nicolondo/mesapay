@@ -482,8 +482,8 @@
       "taxes": "Las tarifas publicadas pueden no incluir impuestos ni retenciones; consúltalo con tu contador.",
       "mesapay": {
         "title": "MESAPAY",
-        "plan": "Mensualidad fija por local, según mesas y sedes",
-        "note": "MESAPAY no publica una tabla de precios. La propuesta se arma en la demo con el tamaño de la operación y los módulos que se van a usar. Su comisión de pagos tampoco se publica."
+        "note": "Este estudio no publica un precio de MESAPAY: el dueño lo fijará después de leer los costos de la competencia.",
+        "detail": "Su comisión de pagos declarada está en «Comisiones de pago», y sus funcionalidades, con sus «no» y sus «parcial», en la matriz de esta misma página."
       },
       "from": "desde {monto}",
       "conflict": "Fuentes en conflicto",
@@ -559,7 +559,20 @@
         "aggregator": "Agregadores"
       },
       "noFixed": "No consta",
-      "zeroFixed": "Sin tarifa fija"
+      "zeroFixed": "Sin tarifa fija",
+      "declared": "Dato declarado por MESAPAY",
+      "mesapayRate": "{tasa} en {franquicias}, cobrando con datáfono.",
+      "mesapayPending": "MESAPAY todavía no ha comunicado {conceptos}. Hasta que lo haga, este estudio no los publica ni los supone.",
+      "pendingSeparator": ", ",
+      "declaredBy": "Declarado por MESAPAY el {fecha}. No es una tarifa tomada de una página pública, como las de arriba.",
+      "mesapayNoTotal": "Con una sola tasa no se puede calcular lo que costaría procesar los pagos de un perfil, así que MESAPAY no aparece en los ejemplos de costo.",
+      "pending": {
+        "iva": "si la comisión lleva IVA",
+        "fijo": "si hay un cargo fijo por transacción",
+        "otrasFranquicias": "qué cobra en otras franquicias",
+        "creditoDebito": "si la tasa cambia entre crédito y débito",
+        "plazoAbono": "en cuánto tiempo abona el dinero"
+      }
     },
     "matrix": {
       "eyebrow": "Funcionalidades",

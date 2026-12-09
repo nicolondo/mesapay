@@ -846,6 +846,7 @@ export function buildEstudio() {
           motivo: "",
           url,
           urlAdicional: clean(r.url_adicional) ? checkUrl(r.url_adicional, where) : null,
+          fuentesPorCampo: fuentesPorCampo(r.fuentes_por_campo, where),
           fecha,
         }
       : {
@@ -866,6 +867,7 @@ export function buildEstudio() {
           motivo: clean(r.motivo_no_calculable) || clean(r.nota) || clean(r.condiciones),
           url,
           urlAdicional: clean(r.url_adicional) ? checkUrl(r.url_adicional, where) : null,
+          fuentesPorCampo: fuentesPorCampo(r.fuentes_por_campo, where),
           fecha,
         };
   }
@@ -932,6 +934,12 @@ export function buildEstudio() {
        * publican como fuente del valor. Van al índice de fuentes.
        */
       fuentesConsultadas: urlList(r.fuentes_consultadas),
+      /**
+       * URL que respalda un campo concreto de la celda. En Restaurant.pe G8
+       * la clave dice además cómo se leyó: «cita_textual (leído en
+       * navegador)», porque la página monta el texto con JavaScript.
+       */
+      fuentesPorCampo: fuentesPorCampo(r.fuentes_por_campo, where),
       fecha,
       /** Fecha de la revisión de la celda; la llevan también las no verificadas. */
       fechaRevision: clean(r.fecha_revision) ? checkFecha(r.fecha_revision, where) : null,
@@ -1022,6 +1030,58 @@ export function buildEstudio() {
     }
     if (pendientes.includes(r.id)) fail(`${where}: "${r.id}" está repetido`);
     pendientes.push(r.id);
+  }
+
+  /* --- comisión de pagos declarada por MESAPAY --- */
+  //
+  // Es un dato propio, no una tarifa con fuente pública: se publica
+  // rotulado como declaración y con su fecha. Los conceptos que MESAPAY no
+  // ha comunicado (IVA, cargo fijo, otras franquicias, crédito o débito,
+  // plazo de abono) llegan como `pendiente_confirmar` y se publican como
+  // pendientes; nunca se rellenan ni se infieren.
+  const PENDIENTE = "pendiente_confirmar";
+  // Hoy no hay precio propio; cuando lo haya, saldrá de su propio CSV.
+  const mesapayPrecios = null;
+  let comisionMesapay = null;
+  for (const r of readCsv("mesapay_comision.csv", { opcional: true })) {
+    const where = `mesapay_comision.csv:${r.__row}`;
+    if (comisionMesapay) {
+      fail(`${where}: sólo se admite una declaración de comisión de MESAPAY`);
+      continue;
+    }
+    const tasa = decimal(r.tasa_porcentual, where, { required: true });
+    if (!clean(r.canal)) fail(`${where}: falta el canal de la declaración`);
+    if (!clean(r.franquicias_declaradas)) fail(`${where}: falta qué franquicias cubre`);
+    if (!clean(r.fuente)) fail(`${where}: falta de quién y de cuándo es la declaración`);
+    const fecha = checkFecha(r.fecha_declaracion, where);
+    const pendientes = [
+      ["iva", r.iva_sobre_comision],
+      ["fijo", r.tarifa_fija_por_transaccion],
+      ["otrasFranquicias", r.otras_franquicias],
+      ["creditoDebito", r.aplicacion_a_credito_y_debito],
+      ["plazoAbono", r.plazo_abono],
+    ]
+      .filter(([, v]) => clean(v) === PENDIENTE)
+      .map(([k]) => k);
+    // Un campo que no está pendiente y tampoco trae valor no se publica.
+    for (const [campo, valor] of [
+      ["iva_sobre_comision", r.iva_sobre_comision],
+      ["tarifa_fija_por_transaccion", r.tarifa_fija_por_transaccion],
+      ["otras_franquicias", r.otras_franquicias],
+      ["aplicacion_a_credito_y_debito", r.aplicacion_a_credito_y_debito],
+      ["plazo_abono", r.plazo_abono],
+    ]) {
+      if (!clean(valor)) fail(`${where}: ${campo} vacío; escribe «${PENDIENTE}» o el dato`);
+    }
+    comisionMesapay = {
+      canal: clean(r.canal),
+      franquicias: clean(r.franquicias_declaradas),
+      tasa,
+      fecha,
+      fuente: clean(r.fuente),
+      /** Conceptos que MESAPAY todavía no ha comunicado. */
+      pendientes,
+    };
   }
 
   /* --- comisiones de pago --- */
@@ -1265,6 +1325,7 @@ export function buildEstudio() {
     for (const x of Object.values(c.costos)) {
       addFuente(x.url, x.fecha);
       addFuente(x.urlAdicional, x.fecha);
+      Object.values(x.fuentesPorCampo).forEach((u) => addFuente(u, x.fecha));
     }
     for (const x of Object.values(c.funcionalidades)) {
       addFuente(x.url, x.fecha);
@@ -1272,6 +1333,7 @@ export function buildEstudio() {
       // Una consulta sin fecha propia se fecha con la revisión de su celda:
       // el índice de fuentes exige fecha y no se inventa ninguna.
       x.fuentesConsultadas.forEach((u) => addFuente(u, x.fecha ?? x.fechaRevision));
+      Object.values(x.fuentesPorCampo).forEach((u) => addFuente(u, x.fecha ?? x.fechaRevision));
     }
   }
   comisiones.forEach((p) => p.filas.forEach((f) => addFuente(f.url, f.fecha)));
@@ -1285,6 +1347,16 @@ export function buildEstudio() {
     .sort((a, b) => a.url.localeCompare(b.url, "es"))
     // Número de referencia estable: el PDF cita «[12]» y el anexo lo resuelve.
     .map((f, i) => ({ ...f, ref: i + 1 }));
+
+  // Publicar el estudio como verificado sin el precio de MESAPAY dejaría la
+  // comparación coja justo en la columna propia. Es una decisión del dueño,
+  // así que el compilador la exige antes de dejar marcar `verificado`.
+  if (verificado && !mesapayPrecios) {
+    fail(
+      "meta.csv (verificado): no se puede marcar el estudio como verificado " +
+        "mientras MESAPAY no publique su precio por plan",
+    );
+  }
 
   if (errors.length) {
     const err = new Error(`${errors.length} problema(s) en las fuentes del estudio`);
@@ -1315,10 +1387,13 @@ export function buildEstudio() {
     competidores,
     mesapay: {
       funcionalidades: mesapayFuncs,
-      // Los tiene sólo el dueño: la página y el PDF muestran el estado
-      // «mensualidad fija por local, se cotiza en la demo» mientras sean null.
+      // El precio por plan lo fija el dueño cuando vea los costos de la
+      // competencia. Mientras sea null, la página y el PDF no muestran
+      // tarifa ni ejemplos de costo propios: añadirlo será un cambio de
+      // datos, no de código.
       precios: null,
-      comisionPagos: null,
+      /** Declaración propia de la comisión del datáfono, o null. */
+      comisionPagos: comisionMesapay,
     },
     comisiones: { proveedores: comisiones, excluidas: comisionesExcluidas, reportes },
     // Hallazgos publicables. Vienen redactados y con fuente; el estudio no

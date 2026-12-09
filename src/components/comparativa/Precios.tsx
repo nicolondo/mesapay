@@ -4,6 +4,7 @@ import { formatMoney, formatNumber } from "@/lib/format";
 import {
   type Competidor,
   type Plan,
+  ESTUDIO,
   cargosSoftware,
   competidoresWeb,
   copToCents,
@@ -57,11 +58,15 @@ export async function Precios({ locale }: { locale: Locale }) {
           <p className="max-w-[62ch] text-[15px] leading-relaxed text-muted">{t("note")}</p>
         </SectionHead>
 
-        <div className="mt-10 border-l-2 border-terracotta-2 bg-ivory px-4 py-3.5 lg:max-w-[62ch]">
-          <p className="text-[14px] font-medium text-ink">{t("mesapay.title")}</p>
-          <p className="mt-1 text-[14px] leading-relaxed text-ink-3">{t("mesapay.plan")}</p>
-          <p className="mt-1 text-[14px] leading-relaxed text-muted">{t("mesapay.note")}</p>
-        </div>
+        {/* Sin precio fijado no hay tarjeta de precio de MESAPAY: sólo se
+            dice que no se publica y a dónde ir por lo que sí hay. */}
+        {ESTUDIO.mesapay.precios === null ? (
+          <div className="mt-10 border-l-2 border-terracotta-2 bg-ivory px-4 py-3.5 lg:max-w-[62ch]">
+            <p className="text-[14px] font-medium text-ink">{t("mesapay.title")}</p>
+            <p className="mt-1 text-[14px] leading-relaxed text-ink-3">{t("mesapay.note")}</p>
+            <p className="mt-1 text-[14px] leading-relaxed text-muted">{t("mesapay.detail")}</p>
+          </div>
+        ) : null}
 
         <div className="mt-12 space-y-12">
           {lista.map((c) => (

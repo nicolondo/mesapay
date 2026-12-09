@@ -70,6 +70,8 @@ export type Celda = {
   urlAdicional: string | null;
   /** Páginas consultadas para decidir la celda; no acreditan el valor. */
   fuentesConsultadas: string[];
+  /** URL por campo de la celda; la clave puede decir cómo se leyó. */
+  fuentesPorCampo: Record<string, string>;
   fecha: string | null;
   /** Fecha de revisión de la celda, también en las no verificadas. */
   fechaRevision: string | null;
@@ -151,6 +153,8 @@ export type Costo = {
   motivo: string;
   url: string | null;
   urlAdicional: string | null;
+  /** URL que respalda un componente concreto del ejemplo. */
+  fuentesPorCampo: Record<string, string>;
   fecha: string | null;
 };
 
@@ -333,9 +337,27 @@ export type Estudio = {
   competidores: Competidor[];
   mesapay: {
     funcionalidades: Record<string, { valor: Valor; nota: string }>;
-    /** Los tiene sólo el dueño; mientras sea `null` no se publica cifra. */
+    /**
+     * Precio por plan. Lo fija el dueño cuando vea los costos de la
+     * competencia; mientras sea `null` no se publica tarifa ni ejemplo de
+     * costo propio, y el estudio no se puede marcar como verificado.
+     */
     precios: null | { plan: string; precio: number; moneda: string; unidad: string }[];
-    comisionPagos: null | { medio: string; tasa: string; fijo: string; iva: string }[];
+    /**
+     * Comisión del datáfono declarada por MESAPAY. No es una tarifa con
+     * fuente pública: se publica rotulada como declaración, con su fecha,
+     * y los conceptos que no se han comunicado quedan nombrados como
+     * pendientes, nunca rellenados.
+     */
+    comisionPagos: null | {
+      canal: string;
+      franquicias: string;
+      /** Porcentaje tal cual: 1.6 significa 1.6 %. */
+      tasa: number;
+      fecha: string | null;
+      fuente: string;
+      pendientes: string[];
+    };
   };
   comisiones: {
     proveedores: ProveedorComision[];

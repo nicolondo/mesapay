@@ -333,8 +333,9 @@ function tablaPrecios() {
   <h2>Precios publicados</h2>
   <p>El plan, el precio, la periodicidad, qué incluye, qué límites tiene y qué se cobra aparte, tal
     como aparece en la página de cada proveedor. No están ordenados por precio.</p>
-  <p class="tiny muted">MESAPAY no publica una tabla de precios: su mensualidad fija por local,
-    según mesas y sedes, se cotiza en la demo. Su comisión de pagos tampoco se publica.</p>
+  <p class="tiny muted">Este estudio no publica un precio de MESAPAY: el dueño lo fijará después
+    de leer los costos de la competencia. Su comisión de pagos declarada está en «Comisiones de
+    pago», y sus funcionalidades en la matriz.</p>
   <p class="tiny muted">Las tarifas publicadas pueden no incluir impuestos ni retenciones;
     consúltalo con tu contador.</p>
   ${fichas}
@@ -417,6 +418,42 @@ function tablaEjemplos(perfil) {
 </section>`;
 }
 
+/**
+ * La comisión que MESAPAY declara para su datáfono. Va en su propio bloque,
+ * rotulada como declaración y con su fecha: no es una tarifa leída de una
+ * página pública como las demás de esta sección. Lo que MESAPAY aún no ha
+ * comunicado se nombra como pendiente y no se rellena.
+ */
+const PENDIENTE_LABEL = {"iva": "si la comisión lleva IVA", "fijo": "si hay un cargo fijo por transacción", "otrasFranquicias": "qué cobra en otras franquicias", "creditoDebito": "si la tasa cambia entre crédito y débito", "plazoAbono": "en cuánto tiempo abona el dinero"};
+
+function comisionMesapay() {
+  const d = ESTUDIO.mesapay.comisionPagos;
+  if (!d) {
+    return `<p class="tiny muted">MESAPAY no publica su comisión de pagos.</p>`;
+  }
+  const pendientes = (d.pendientes ?? [])
+    .map((k) => PENDIENTE_LABEL[k])
+    .filter(Boolean)
+    .join(", ");
+  return `
+  <div class="declarado">
+    <p class="tiny code-label">Dato declarado por MESAPAY</p>
+    <p><strong>MESAPAY</strong> — ${nf(d.tasa, 1)} % en ${esc(d.franquicias)}, cobrando con
+      ${esc(d.canal)}.</p>
+    ${
+      pendientes
+        ? `<p class="tiny">MESAPAY todavía no ha comunicado ${esc(
+            pendientes,
+          )}. Hasta que lo haga, este estudio no los publica ni los supone.</p>`
+        : ""
+    }
+    <p class="tiny muted">Declarado por MESAPAY el ${fechaLarga(d.fecha)}. No es una tarifa tomada
+      de una página pública, como las demás de esta sección. Con una sola tasa no se puede calcular
+      lo que costaría procesar los pagos de un perfil, así que MESAPAY no aparece en los ejemplos
+      de costo.</p>
+  </div>`;
+}
+
 function tablaComisiones() {
   const enWeb = new Set(web.map((c) => c.id));
   const bloques = ESTUDIO.comisiones.proveedores
@@ -469,6 +506,9 @@ function tablaComisiones() {
     .map(
       ([titulo, filas]) => `
       <h3>${titulo}</h3>
+      ${[...new Set(filas.map((r) => r.notas).filter(Boolean))]
+        .map((n) => `<p class="tiny muted">${esc(n)}</p>`)
+        .join("")}
       <table class="data compact">
         <caption>Comisiones reportadas por entidad</caption>
         <thead><tr>
@@ -499,7 +539,8 @@ function tablaComisiones() {
 <section class="page">
   <h2>Comisiones de pago</h2>
   <p>Las cobra quien procesa el pago, no quien vende el software. Se publican tal como las publica
-    cada proveedor, sin añadirles impuestos. MESAPAY no publica su comisión de pagos.</p>
+    cada proveedor, sin añadirles impuestos.</p>
+  ${comisionMesapay()}
   <p class="tiny muted">Las tarifas publicadas pueden no incluir impuestos ni retenciones;
     consúltalo con tu contador.</p>
   ${bloques}
@@ -1016,6 +1057,15 @@ a { color: inherit; text-decoration: none; }
 .hallazgos dd { margin: 1.5pt 0 0; color: var(--ink-3); }
 tr.mesapay > th, tr.mesapay > td { background: var(--cream); }
 tr.mesapay > th:first-child { border-left: 1.4pt solid var(--terracotta); }
+.declarado {
+  border-left: 1.4pt solid var(--terracotta); background: var(--cream);
+  padding: 5pt 8pt; margin: 6pt 0 10pt; break-inside: avoid;
+}
+.declarado p { margin: 0 0 3pt; }
+.code-label {
+  font-family: 'SF Mono', Menlo, monospace; text-transform: uppercase;
+  letter-spacing: 0.1em; color: var(--terracotta);
+}
 
 /* Matriz */
 /* Cada bloque (título + leyenda + tabla) intenta no partirse entre páginas. */

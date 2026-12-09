@@ -15,7 +15,6 @@
 
 import { db } from "./db";
 import { auth } from "@/auth";
-import es from "../../messages/es.json";
 
 export type AuditKind =
   // Plan + facturación del comercio
@@ -126,7 +125,7 @@ const AUDIT_KIND_LABEL: Record<string, string> = {
   "membership.plan.update": "Cambió plan",
   "membership.payment.record": "Registró pago",
   "membership.suspend": "Suspendió comercio",
-  "membership.suspend_held": es.opAdmin.audit_membership_suspend_held,
+  "membership.suspend_held": "Suspensión aplazada por débito automático sin confirmar",
   "membership.unsuspend": "Reactivó comercio",
   "membership.service_mode.update": "Cambió modo de servicio",
   "membership.pickup.toggle": "Cambió pedido anticipado",

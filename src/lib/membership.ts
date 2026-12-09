@@ -27,6 +27,8 @@ type BillingHealth = {
 
 // Kushki schedules by calendar day. Allow time for the debit and its webhook.
 const RENEWAL_GRACE_MS = 48 * 60 * 60 * 1000;
+// A date-only debit can be scheduled up to a day before the paid period ends.
+const PERIOD_END_DEBIT_WINDOW_MS = 48 * 60 * 60 * 1000;
 const UNCONFIRMED_DEBIT_HOLD_MS = 30 * 24 * 60 * 60 * 1000;
 
 function scheduledDebitAt(subscription: BillingHealth | null | undefined) {
@@ -65,7 +67,7 @@ export function shouldHoldForUnconfirmedDebit(
   const endMs = periodEndsAt.getTime();
   const elapsed = now.getTime() - endMs;
   return elapsed >= 0 && elapsed < UNCONFIRMED_DEBIT_HOLD_MS &&
-    debitInRenewalWindow(unconfirmedDebitAt(subscription, now), endMs - RENEWAL_GRACE_MS, periodEndsAt);
+    debitInRenewalWindow(unconfirmedDebitAt(subscription, now), endMs - PERIOD_END_DEBIT_WINDOW_MS, periodEndsAt);
 }
 
 export function deriveMembershipStatus(input: {

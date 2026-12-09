@@ -35,6 +35,7 @@ import { onlinePaymentsReady } from "@/lib/payments/onlinePayments";
 import { loadOrderInvoiceView } from "@/lib/orders/invoicedOrder";
 import { invoiceSummaryFor } from "@/lib/invoiceCustomerMemory";
 import { discountOriginOf, loadOrderReview } from "@/lib/orderReview";
+import { isPosTableKind } from "@/lib/pos/posPrepaid";
 
 /**
  * Cliente de facturación ligado a la cuenta por la solicitud de factura
@@ -282,7 +283,13 @@ export async function PayFlow({
     homeHref: staffHomeHref,
     serveHref: staffServeHref,
     doneHref,
-  } = staffCheckoutRoutes(staffRole, { slug, orderId });
+    // `fromPos` sale de la MESA de la orden, que ya está cargada
+    // arriba: no de la URL, que cualquiera puede escribir.
+  } = staffCheckoutRoutes(staffRole, {
+    slug,
+    orderId,
+    fromPos: isPosTableKind(order.table?.kind),
+  });
 
   // Clientes de facturación (sólo staff): el paso "Cliente" existe si el
   // comercio tiene alguno; "Cobrar a crédito", si alguno tiene crédito. El

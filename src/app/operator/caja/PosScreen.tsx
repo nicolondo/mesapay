@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { formatMoney } from "@/lib/format";
+import { POS_HOME_HREF, POS_RETURN_PARAM } from "@/lib/pos/posAwaiting";
 import { displayOrderCode } from "@/lib/orderCode";
 import type { Locale } from "@/i18n/config";
 import type { RestaurantTax } from "@/lib/salesTax";
@@ -29,12 +30,15 @@ import {
   type PosMenuItem,
 } from "./posCart";
 import {
-  mergeServerTickets,
+  patchPosTicket,
+  reconcilePosSelection,
+  selectBlankTicket,
   newRoundToken,
   newTicket,
   canRunStep,
   reduceTicket,
-  ticketFromSaved,
+  ticketBusy,
+  ticketExits,
   ticketFrozen,
   ticketPendingLines,
   ticketTotalCents,
@@ -87,6 +91,21 @@ const UNCERTAIN_KEY: Record<string, string> = {
 };
 const NAVIGATION_TIMEOUT_MS = 8_000;
 
+// Una entrada del historial se lee al hidratar, también al volver con Atrás.
+const subscribeToHistory = (notify: () => void) => {
+  window.addEventListener("popstate", notify);
+  return () => window.removeEventListener("popstate", notify);
+};
+const serverEntry = () => undefined;
+function currentEntryOrder(): string | null | false {
+  // Durante una navegación de React la URL todavía puede ser la del checkout.
+  // Sólo una entrada limpia de esta pantalla puede tener una selección previa.
+  const url = new URL(window.location.href);
+  if (url.pathname !== POS_HOME_HREF || url.searchParams.has(POS_RETURN_PARAM)) return false;
+  const state = window.history.state;
+  return state && "posOrderId" in state ? state.posOrderId : false;
+}
+
 export function PosScreen({
   tenantSlug,
   locale,
@@ -95,7 +114,9 @@ export function PosScreen({
   categories,
   items,
   bestSellerIds,
+  posTipSuggested,
   initialTickets,
+  returnOrderId,
 }: {
   tenantSlug: string;
   locale: Locale;
@@ -104,18 +125,31 @@ export function PosScreen({
   categories: { id: string; label: string; parentId: string | null }[];
   items: PosMenuItem[];
   bestSellerIds: string[];
+  /** El interruptor del dueño: ¿se ofrece propina al cobrar en la caja? */
+  posTipSuggested: boolean;
   initialTickets: SavedTicket[];
+  returnOrderId: string | null;
 }) {
   const t = useTranslations("opPos");
   const router = useRouter();
   const money = (cents: number) => formatMoney(cents, { currency, locale });
 
-  const [tickets, setTickets] = useState<Ticket[]>(() =>
-    initialTickets.length > 0 ? initialTickets.map(ticketFromSaved) : [newTicket()],
-  );
-  const [activeKey, setActiveKey] = useState<string>(() =>
-    initialTickets.length > 0 ? initialTickets[0].id : tickets[0].key,
-  );
+  const [selection, setSelection] = useState(() => reconcilePosSelection(null, initialTickets, returnOrderId));
+  const { tickets, activeKey } = selection;
+  const entryOrder = useSyncExternalStore(subscribeToHistory, currentEntryOrder, serverEntry);
+  const [entryRead, setEntryRead] = useState(false);
+  const [lastServerTickets, setLastServerTickets] = useState(initialTickets);
+  const readingEntry = !entryRead && entryOrder !== undefined;
+  const restoreOrderId = readingEntry && entryOrder !== false && entryOrder !== returnOrderId
+    ? entryOrder : undefined;
+  if (readingEntry) setEntryRead(true);
+  // Cada refresco manda sobre lo guardado: una ronda ya confirmada no puede
+  // volver al carrito. React rehace el render antes de pintar. Si el historial
+  // llega a la vez, selecciona su cuenta sobre ese mismo paquete del servidor.
+  if (restoreOrderId !== undefined || (entryRead && lastServerTickets !== initialTickets)) {
+    setLastServerTickets(initialTickets);
+    setSelection(reconcilePosSelection(selection, initialTickets, restoreOrderId));
+  }
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [openItem, setOpenItem] = useState<PosMenuItem | null>(null);
@@ -128,6 +162,19 @@ export function PosScreen({
 
   const active = tickets.find((x) => x.key === activeKey) ?? tickets[0];
 
+  useLayoutEffect(() => {
+    if (!entryRead) return;
+    const url = new URL(window.location.href);
+    if (url.pathname !== POS_HOME_HREF) return;
+    const state = { posOrderId: active.orderId };
+    if (url.searchParams.has(POS_RETURN_PARAM)) {
+      url.searchParams.delete(POS_RETURN_PARAM);
+      window.history.replaceState(state, "", url);
+    } else {
+      window.history.replaceState({ ...window.history.state, ...state }, "");
+    }
+  }, [entryRead, active.orderId]);
+
   /**
    * UNA OPERACIÓN A LA VEZ EN TODA LA CAJA. Mientras haya una sin
    * resolver —en vuelo, incierta, esperando que el cajero acepte el
@@ -135,44 +182,81 @@ export function PosScreen({
    * de ficha, no se abre otra y no se cobra. Da igual en qué ficha esté:
    * dejar las demás vivas fue lo que acabó duplicando importes.
    */
-  const pendingOp = tickets.find((x) => x.op !== null)?.op ?? null;
-  const frozen = pendingOp !== null;
-  const busy = pendingOp?.state === "running";
+  const pendingTicket = tickets.find((x) => x.op !== null) ?? null;
+  const frozen = pendingTicket !== null;
+  /**
+   * LA FICHA ACTIVA TIENE UN COBRO EN CURSO (datáfono pedido, efectivo
+   * pedido). Esa cuenta está en `paying`: el servidor ya rebota una
+   * línea nueva (`order_closed`) y el descarte (`ticket_not_empty`), así
+   * que la caja lo dice ANTES del rebote en vez de dejar al cajero
+   * marcar platos que se van a perder.
+   *
+   * Lo que NO bloquea: cambiar de ficha, abrir otra y «Cobrar» — el
+   * cobro es justo adónde hay que ir, porque la solicitud se cancela o
+   * se retoma en el checkout de esa cuenta.
+   */
+  const awaiting = active.awaitingPaymentCents > 0;
+  /**
+   * Hay alguien trabajando: una petición en vuelo, un reintento
+   * automático esperando su turno o una navegación al cobro en camino.
+   * Mientras sea cierto, «Un momento…» es la verdad; cuando deja de
+   * serlo, la ficha TIENE que ofrecer una salida (`ticketExits`).
+   */
+  const busy = pendingTicket !== null && ticketBusy(pendingTicket);
 
-  /** El plazo de la navegación al cobro. Se limpia al desmontar. */
-  /** Lo que pidió esperar el último 429, para el reintento automático. */
-  const lastRetryMs = useRef(0);
-  const navTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
+  /**
+   * EL TRABAJO DIFERIDO Y SU DUEÑO.
+   *
+   * Dos cosas esperan antes de actuar: el reintento automático que pide
+   * un 429 y el plazo de la navegación al cobro. Las dos tienen que
+   * poder invalidarse —al DESMONTAR la caja y al RELEVARLAS otra
+   * operación— porque despertar tarde significa mandar una petición que
+   * ya no corresponde: así se registró el mismo café en dos cuentas.
+   *
+   * `timerGen` es la generación vigente, y al despertar se comprueba
+   * contra el dueño de AHORA, no contra la copia de antes de dormirse.
+   * Ojo: ESCONDER LA PESTAÑA NO CANCELA NADA. La caja sigue montada y
+   * el cajero sigue esperando su reintento; lo que lo cancela es
+   * desmontarse o que llegue un relevo.
+   */
+  const timerGen = useRef(0);
+  const liveTimers = useRef(new Set<(alive: boolean) => void>());
+
+  /** Espera `ms` y dice si al despertar SIGUE siendo el dueño. */
+  function waitTurn(ms: number, gen: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      let id: ReturnType<typeof setTimeout> | null = null;
+      const finish = (alive: boolean) => {
+        if (id !== null) clearTimeout(id);
+        liveTimers.current.delete(finish);
+        resolve(alive);
+      };
+      liveTimers.current.add(finish);
+      id = setTimeout(() => finish(timerGen.current === gen), ms);
+    });
+  }
+
+  /** Releva el trabajo diferido: nadie que despierte después actúa. */
+  function takeOverTimers() {
+    timerGen.current += 1;
+    for (const finish of [...liveTimers.current]) finish(false);
+    return timerGen.current;
+  }
+
+  useLayoutEffect(
     () => () => {
-      if (navTimer.current) clearTimeout(navTimer.current);
+      // Desmontarse ES un relevo: ninguna espera pendiente manda nada.
+      timerGen.current += 1;
+      for (const finish of [...liveTimers.current]) finish(false);
     },
     [],
   );
 
   function patchTicket(key: string, patch: (t: Ticket) => Ticket) {
-    setTickets((prev) => prev.map((x) => (x.key === key ? patch(x) : x)));
+    setSelection(prev => ({ ...prev, tickets: patchPosTicket(prev.tickets, key, patch) }));
   }
   function patchActive(patch: (t: Ticket) => Ticket) {
     patchTicket(active.key, patch);
-  }
-
-  /**
-   * CADA REFRESCO DEL SERVIDOR MANDA SOBRE LO GUARDADO. Sin esto, los
-   * tiquetes sólo se leían al montar: al retomar uno ya enviado, la
-   * pantalla seguía creyendo que su carrito estaba sin mandar y lo
-   * volvía a mandar al cobrar — el cliente pagaba el plato dos veces.
-   * El carrito sin enviar y el nombre a medio escribir se conservan.
-   *
-   * Se ajusta DURANTE el render, comparando con el último paquete que
-   * llegó, y no en un efecto: React rehace el render enseguida, sin
-   * pintar el estado viejo y sin la cascada de commits que provoca un
-   * `setState` dentro de `useEffect`.
-   */
-  const [lastServerTickets, setLastServerTickets] = useState(initialTickets);
-  if (lastServerTickets !== initialTickets) {
-    setLastServerTickets(initialTickets);
-    setTickets((prev) => mergeServerTickets(prev, initialTickets));
   }
 
   // ── Catálogo ──────────────────────────────────────────────────────
@@ -204,7 +288,7 @@ export function PosScreen({
   // ── Agregar ───────────────────────────────────────────────────────
   function pick(item: PosMenuItem) {
     // Una operación a la vez: con una en curso no entra ni sale nada.
-    if (!item.available || frozen) return;
+    if (!item.available || frozen || awaiting) return;
     if (canQuickAdd(item)) {
       patchActive((x) => ({
         ...x,
@@ -282,7 +366,6 @@ export function PosScreen({
         : null;
       const read = { status: res.status, contentType, body };
       const retryMs = res.status === 429 ? retryAfterMs(res.headers.get("retry-after")) : 0;
-      lastRetryMs.current = retryMs;
       return {
         verdict: classifyResponse(step, read, opts),
         reason: uncertainReason(read),
@@ -296,6 +379,12 @@ export function PosScreen({
     }
   }
 
+  /** Un evento de la máquina: al estado de React y a la copia local. */
+  function send(key: string, live: Ticket, e: TicketEvent): Ticket {
+    patchTicket(key, (x) => reduceTicket(x, e));
+    return reduceTicket(live, e);
+  }
+
   /** El orden de los pasos, para saber cuáles ya están confirmados. */
   const STEP_ORDER: OpStep[] = ["open", "rename", "round", "total"];
   const isDone = (op: TicketOp, step: OpStep) =>
@@ -307,27 +396,28 @@ export function PosScreen({
    * secuencia dejando `done` donde estaba, para que el reintento repita
    * exactamente lo que falta — ni más ni menos.
    */
-  async function runOp(key: string, snapshot: Ticket, op: TicketOp): Promise<Ticket> {
+  async function runOp(key: string, snapshot: Ticket, op: TicketOp, gen: number): Promise<Ticket> {
     // Se avanza una copia local con las MISMAS funciones puras que el
     // estado de React: entre dos pasos no hay re-render del que leer.
     let live = snapshot;
-    const send = (e: TicketEvent) => {
-      live = reduceTicket(live, e);
-      patchTicket(key, (x) => reduceTicket(x, e));
+    const push = (e: TicketEvent) => {
+      live = send(key, live, e);
     };
     const token = op.token;
     const bad = (r: CallResult, step: OpStep): Ticket => {
       const v = r.verdict;
-      if (v.kind === "gone") send({ type: "gone", token, reason: t("errorTicketGone") });
+      if (v.kind === "gone") push({ type: "gone", token, reason: t("errorTicketGone") });
       else if (v.kind === "rejected") {
-        send({ type: "rejected", token, reason: t(rejectMessageKey(v.code)), code: v.code });
+        push({ type: "rejected", token, reason: t(rejectMessageKey(v.code)), code: v.code });
       } else {
-        send({
+        push({
           type: "uncertain",
           token,
           step,
           reason: r.reason,
-          scheduled: r.retryMs > 0,
+          // El plazo que pidió el 429, en reloj: quien espera comprueba
+          // contra él, y la pantalla cuenta los segundos que faltan.
+          scheduledUntil: r.retryMs > 0 ? Date.now() + r.retryMs : null,
         });
       }
       return live;
@@ -341,12 +431,13 @@ export function PosScreen({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ customerName: op.name }),
       });
+      if (gen !== timerGen.current) return live;
       if (r.verdict.kind !== "ok") return bad(r, "open");
       const body = (r.verdict as { kind: "ok"; body: Record<string, unknown> }).body;
       orderId = body.orderId as string;
       tableId = body.tableId as string;
       shortCode = body.shortCode as string;
-      send({ type: "stepDone", token, step: "open", orderId, tableId, shortCode });
+      push({ type: "stepDone", token, step: "open", orderId, tableId, shortCode });
     }
 
     if (!isDone(op, "rename") && snapshot.nameDirty && op.name !== snapshot.savedName) {
@@ -357,8 +448,9 @@ export function PosScreen({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ orderId, customerName: op.name }),
       });
+      if (gen !== timerGen.current) return live;
       if (r.verdict.kind !== "ok") return bad(r, "rename");
-      send({ type: "stepDone", token, step: "rename" });
+      push({ type: "stepDone", token, step: "rename" });
     }
 
     if (!isDone(op, "round") && op.lines.length > 0) {
@@ -384,12 +476,13 @@ export function PosScreen({
           requireTokenMark: op.roundEverUncertain,
         },
       );
+      if (gen !== timerGen.current) return live;
       if (r.verdict.kind !== "ok") return bad(r, "round");
-      send({ type: "stepDone", token, step: "round" });
+      push({ type: "stepDone", token, step: "round" });
     }
 
     if (op.then !== "charge") {
-      send({ type: "finished", token });
+      push({ type: "finished", token });
       return live;
     }
 
@@ -403,8 +496,9 @@ export function PosScreen({
         undefined,
         { orderId },
       );
+      if (gen !== timerGen.current) return live;
       if (r.verdict.kind !== "ok") return bad(r, "total");
-      send({
+      push({
         type: "stepDone",
         token,
         step: "total",
@@ -421,37 +515,73 @@ export function PosScreen({
     snapshot: Ticket,
     orderId: string,
     token: string,
+    gen: number,
   ): Promise<Ticket> {
     let live = snapshot;
-    const send = (e: TicketEvent) => {
-      live = reduceTicket(live, e);
-      patchTicket(key, (x) => reduceTicket(x, e));
+    const push = (e: TicketEvent) => {
+      live = send(key, live, e);
     };
     const r = await call("discard", "/api/operator/pos/tickets", {
       method: "DELETE",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ orderId }),
     });
+    if (gen !== timerGen.current) return live;
     const v = r.verdict;
-    if (v.kind === "ok") send({ type: "finished", token });
-    else if (v.kind === "gone") send({ type: "gone", token, reason: t("errorTicketGone") });
+    if (v.kind === "ok") push({ type: "finished", token });
+    else if (v.kind === "gone") push({ type: "gone", token, reason: t("errorTicketGone") });
     else if (v.kind === "rejected") {
-      send({ type: "rejected", token, reason: t(rejectMessageKey(v.code)), code: v.code });
+      push({ type: "rejected", token, reason: t(rejectMessageKey(v.code)), code: v.code });
     } else {
-      send({
+      push({
         type: "uncertain",
         token,
         step: "discard",
         reason: r.reason,
-        scheduled: r.retryMs > 0,
+        scheduledUntil: r.retryMs > 0 ? Date.now() + r.retryMs : null,
       });
     }
     return live;
   }
 
   /**
+   * UN SOLO DUEÑO DEL REINTENTO. Lleva la operación hasta su final y,
+   * si el desenlace fue incierto, la reintenta UNA vez con la misma
+   * copia y el mismo token, desde el paso que quedó sin confirmar y
+   * respetando el `Retry-After` del 429.
+   *
+   * Mientras espera, la máquina lleva el plazo puesto y la pantalla no
+   * ofrece el botón: pulsarlo y que además saltara el automático abrió
+   * dos cuentas y registró el mismo café en las dos. Al despertar, sólo
+   * la generación vigente puede despachar el reintento. El trabajo de
+   * una generación relevada termina sin cambiar la ficha.
+   *
+   * Vale igual para los cinco pasos, descarte incluido: el DELETE
+   * también puede volver con un 429.
+   */
+  async function runWithRetry(
+    key: string,
+    begun: Ticket,
+    op: TicketOp,
+    run: (live: Ticket, op: TicketOp) => Promise<Ticket>,
+  ): Promise<Ticket> {
+    const gen = timerGen.current;
+    const token = op.token;
+    let live = await run(begun, op);
+    if (gen !== timerGen.current || live.op?.state !== "uncertain" || live.op.autoRetried) return live;
+    const espera = live.op.retryAt === null ? 0 : Math.max(0, live.op.retryAt - Date.now());
+    if (espera > 0) await waitTurn(espera, gen);
+    if (gen !== timerGen.current) return live;
+    // Sólo se reintenta un lote incierto identificado por el mismo token.
+    if (!canRunStep(live, token)) return live;
+    live = send(key, live, { type: "retry", token });
+    return live.op ? run(live, live.op) : live;
+  }
+
+  /**
    * Arranca una operación sobre el tiquete activo y la lleva hasta el
-   * final, con UN reintento automático si el desenlace es incierto.
+   * final. Relevar los temporizadores es lo primero: lo que quedara
+   * esperando de una operación anterior no manda nada.
    */
   async function operate(then: TicketThen) {
     if (frozen) return;
@@ -465,54 +595,44 @@ export function PosScreen({
       shownTotalCents: total,
     });
     if (!begun.op) return;
+    const gen = takeOverTimers();
     patchTicket(key, () => begun);
-    let live = await runOp(key, begun, begun.op);
-
-    // Un reintento automático, con la MISMA copia y el MISMO token,
-    // desde el paso que quedó sin confirmar.
-    if (live.op?.state === "uncertain" && !live.op.autoRetried) {
-      const espera = lastRetryMs.current;
-      lastRetryMs.current = 0;
-      if (espera > 0) await new Promise((r) => setTimeout(r, espera));
-      // Antes de ejecutar un paso diferido se comprueba que el lote
-      // SIGUE esperando con este token. Mientras espera, el botón no se
-      // ofrece (`retryScheduled`), así que no puede haber dos dueños:
-      // pulsarlo y que además saltara el automático abrió dos cuentas y
-      // registró el mismo café en las dos.
-      if (canRunStep(live, token)) {
-        live = reduceTicket(live, { type: "retry", token });
-        patchTicket(key, (x) => reduceTicket(x, { type: "retry", token }));
-        if (live.op) live = await runOp(key, live, live.op);
-      }
-    }
-    await settle(key, live);
+    const live = await runWithRetry(key, begun, begun.op, (l, o) => runOp(key, l, o, gen));
+    if (gen === timerGen.current) settle(key, live);
   }
 
   /**
    * «Reintentar» del lote incierto, o de la navegación que no llegó.
-   * No se ofrece mientras haya un reintento automático programado, así
+   * No se ofrece mientras haya un reintento automático esperando, así
    * que no puede competir con él.
    */
   async function retryOp() {
     const key = active.key;
     const op = active.op;
-    if (!op || op.state === "running" || op.retryScheduled) return;
-    if (op.state === "navigating") return goCharge(key, active, op.token);
-    let live = reduceTicket(active, { type: "retry", token: op.token });
-    patchTicket(key, (x) => reduceTicket(x, { type: "retry", token: op.token }));
+    if (!op || op.retryAt !== null) return;
+    if (op.state !== "uncertain" && op.state !== "navigating") return;
+    const gen = takeOverTimers();
+    if (op.state === "navigating") {
+      // El aviso se va mientras se vuelve a intentar abrir el cobro; si
+      // tampoco llega, el plazo lo trae de vuelta.
+      const retried = send(key, active, { type: "retryNavigation", token: op.token });
+      goCharge(key, retried, op.token);
+      return;
+    }
+    let live = send(key, active, { type: "retry", token: op.token });
     if (!live.op) return;
     live =
       live.op.kind === "discard" && live.orderId
-        ? await runDiscard(key, live, live.orderId, live.op.token)
-        : await runOp(key, live, live.op);
-    await settle(key, live);
+        ? await runDiscard(key, live, live.orderId, live.op.token, gen)
+        : await runOp(key, live, live.op, gen);
+    if (gen === timerGen.current) settle(key, live);
   }
 
   /** Lo que toca cuando la operación llega a su final. */
-  async function settle(key: string, live: Ticket) {
+  function settle(key: string, live: Ticket) {
     const op = live.op;
     if (op?.state === "navigating") {
-      await goCharge(key, live, op.token);
+      goCharge(key, live, op.token);
       return;
     }
     if (op?.state === "confirming") {
@@ -530,9 +650,7 @@ export function PosScreen({
 
   /** Abre un tiquete en blanco; si `remove`, saca el anterior de la tira. */
   function openBlankTicket(remove: boolean, key: string) {
-    const fresh = newTicket();
-    setTickets((prev) => [...(remove ? prev.filter((x) => x.key !== key) : prev), fresh]);
-    setActiveKey(fresh.key);
+    setSelection(({ tickets }) => selectBlankTicket(remove ? tickets.filter(t => t.key !== key) : tickets));
     setSheetOpen(false);
     router.refresh();
   }
@@ -542,13 +660,22 @@ export function PosScreen({
    * navegar. Si la navegación no llega, aparece un aviso con
    * «Reintentar» — nunca una caja editable con un cobro a medio abrir.
    */
-  async function goCharge(key: string, live: Ticket, token: string) {
+  function goCharge(key: string, live: Ticket, token: string) {
     if (!live.orderId) return;
-    if (navTimer.current) clearTimeout(navTimer.current);
-    navTimer.current = setTimeout(() => {
-      patchTicket(key, (x) => reduceTicket(x, { type: "navigationFailed", token }));
-    }, NAVIGATION_TIMEOUT_MS);
-    router.push(`/t/${tenantSlug}/pay/${live.orderId}?op=1`);
+    const gen = timerGen.current;
+    // El plazo de la navegación es trabajo diferido como el reintento:
+    // si la caja se desmontó —o sea, si la navegación SÍ llegó— nadie
+    // avisa de un fallo que no hubo.
+    void waitTurn(NAVIGATION_TIMEOUT_MS, gen).then((alive) => {
+      if (alive) patchTicket(key, (x) => reduceTicket(x, { type: "navigationFailed", token }));
+    });
+    // LA PROPINA LA DECIDE EL DUEÑO, y se respeta construyendo la URL:
+    // el checkout ya valida `?tip=<pct>` (entero 0..30). Con el
+    // interruptor apagado va `tip=0` y no sugiere nada; encendido no se
+    // manda el parámetro y ofrece su sugerencia de siempre. Cero líneas
+    // en el motor de propinas.
+    const tip = posTipSuggested ? "" : "&tip=0";
+    router.push(`/t/${tenantSlug}/pay/${live.orderId}?op=1${tip}`);
   }
 
   /**
@@ -560,8 +687,7 @@ export function PosScreen({
     if (lineas.length === 0) return;
     patchTicket(active.key, (x) => ({ ...x, cart: [], rejected: null, rejectedCode: null }));
     const fresh = { ...newTicket(), cart: lineas };
-    setTickets((prev) => [...prev, fresh]);
-    setActiveKey(fresh.key);
+    setSelection(({ tickets }) => ({ tickets: [...tickets, fresh], activeKey: fresh.key }));
     router.refresh();
   }
 
@@ -576,12 +702,12 @@ export function PosScreen({
     });
     patchTicket(key, () => live);
     // Al cancelar, el importe visible pasa a ser el del servidor.
-    if (accept) await goCharge(key, live, op.token);
+    if (accept) goCharge(key, live, op.token);
     else router.refresh();
   }
 
   async function saveAndNext() {
-    if (lineCount === 0) return;
+    if (lineCount === 0 || awaiting) return;
     await operate("next");
   }
 
@@ -596,7 +722,7 @@ export function PosScreen({
   }
 
   async function discard() {
-    if (lineCount > 0 || frozen) return;
+    if (lineCount > 0 || frozen || awaiting) return;
     const key = active.key;
     const { orderId } = active;
     if (!orderId) {
@@ -605,16 +731,16 @@ export function PosScreen({
     }
     const token = newRoundToken();
     const begun = reduceTicket(active, { type: "beginDiscard", token });
+    if (!begun.op) return;
+    const gen = takeOverTimers();
     patchTicket(key, () => begun);
-    let live = await runDiscard(key, begun, orderId, token);
-    // El mismo reintento automático que el guardado: el DELETE es
-    // idempotente, así que repetirlo no puede hacer daño.
-    if (live.op?.state === "uncertain" && !live.op.autoRetried) {
-      live = reduceTicket(live, { type: "retry", token });
-      patchTicket(key, (x) => reduceTicket(x, { type: "retry", token }));
-      live = await runDiscard(key, live, orderId, token);
-    }
-    if (!live.op && !live.rejected) openBlankTicket(true, key);
+    // El MISMO camino que el guardado: el DELETE es idempotente, pero
+    // también puede volver con un 429, y antes su reintento salía de
+    // inmediato y se comía el `Retry-After`.
+    const live = await runWithRetry(key, begun, begun.op, (l, o) =>
+      runDiscard(key, l, orderId, o.token, gen),
+    );
+    if (gen === timerGen.current && !live.op && !live.rejected) openBlankTicket(true, key);
   }
 
   const ticketLabel = (x: Ticket) =>
@@ -645,7 +771,7 @@ export function PosScreen({
               aria-current={x.key === active.key}
               disabled={frozen}
               onClick={() => {
-                setActiveKey(x.key);
+                setSelection(prev => ({ ...prev, activeKey: x.key }));
                 setSheetOpen(false);
               }}
               className={
@@ -655,6 +781,11 @@ export function PosScreen({
                   : "border-bone/25 text-bone")
               }
             >
+              {/* Cobro en curso en ESA ficha: un punto, sin texto, para
+                  no robarle alto al catálogo. El detalle lo explica. */}
+              {x.awaitingPaymentCents > 0 && (
+                <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-terracotta shrink-0" />
+              )}
               <span className="max-w-[10rem] truncate">{ticketLabel(x)}</span>
               <span className="font-mono text-[11px] opacity-60 tabular">{money(amount)}</span>
             </button>
@@ -664,9 +795,7 @@ export function PosScreen({
           type="button"
           disabled={frozen}
           onClick={() => {
-            const fresh = newTicket();
-            setTickets((prev) => [...prev, fresh]);
-            setActiveKey(fresh.key);
+            setSelection(({ tickets }) => selectBlankTicket(tickets));
             setQuery("");
             setSheetOpen(false);
           }}
@@ -810,6 +939,7 @@ export function PosScreen({
             salesTax={salesTax}
             lineCount={lineCount}
             busy={busy}
+            awaiting={awaiting}
             frozen={frozen}
             nameRef={nameRef}
             // `nameDirty`: sólo si el cajero lo TOCÓ manda sobre el
@@ -898,6 +1028,7 @@ function TicketPanel({
   lineCount,
   busy,
   frozen,
+  awaiting,
   nameRef,
   sheetOpen,
   onToggleSheet,
@@ -920,6 +1051,12 @@ function TicketPanel({
   busy: boolean;
   /** Hay una operación sin resolver EN LA CAJA, no sólo en este tiquete. */
   frozen: boolean;
+  /**
+   * Este tiquete tiene un COBRO EN CURSO. No se edita ni se descarta
+   * —el servidor tampoco lo permitiría—, pero «Cobrar» sigue abierto:
+   * la solicitud se cancela o se retoma en el checkout de la cuenta.
+   */
+  awaiting: boolean;
   nameRef: React.RefObject<HTMLInputElement | null>;
   /** Sólo manda en compacto; en ancho el tiquete está siempre entero. */
   sheetOpen: boolean;
@@ -938,10 +1075,17 @@ function TicketPanel({
   const tCommon = useTranslations("common");
   const empty = lineCount === 0;
   const waiting = ticket.op?.state === "uncertain";
-  /** Hay un reintento automático en camino: el botón no se ofrece. */
-  const scheduled = ticket.op?.retryScheduled === true;
   const confirming = ticket.op?.state === "confirming";
   const navFailed = ticket.op?.state === "navigating" && ticket.op.navFailed;
+  /**
+   * LAS SALIDAS LAS DICE LA MÁQUINA, y acá sólo se pintan. Así la
+   * prueba que recorre todos los estados alcanzables —«ningún estado
+   * asentado sin salida»— habla de esta pantalla y no de otra cosa.
+   */
+  const exits = ticketExits(ticket);
+  /** Cuándo despierta el reintento automático que está esperando. */
+  const retryAt = ticket.op?.retryAt ?? null;
+
   const missingName = !ticket.customerName.trim();
   // Plegado en compacto ⇒ el detalle no se muestra. En ancho, siempre.
   const detail = (sheetOpen ? "" : "hidden ") + "@[62rem]:flex";
@@ -968,9 +1112,13 @@ function TicketPanel({
           <span className="block text-[13px] font-medium truncate">
             {empty ? t("emptyTitle") : t("itemCount", { count: lineCount })}
           </span>
-          {waiting ? (
+          {awaiting ? (
+            <span className="block font-mono text-[10px] tracking-[0.1em] uppercase text-terracotta">
+              {ticket.awaitingTerminal ? t("awaitingTerminalShort") : t("awaitingPaymentShort")}
+            </span>
+          ) : waiting ? (
             <span className="block font-mono text-[10px] tracking-[0.1em] uppercase text-[#8F6828]">
-              {t("sendUncertainShort")}
+              {retryAt === null ? t("sendUncertainShort") : t("sendUncertainWaitShort")}
             </span>
           ) : (
             missingName &&
@@ -1017,7 +1165,7 @@ function TicketPanel({
               // El tope se aplica por PUNTOS DE CÓDIGO, como el servidor:
               // `maxLength` cuenta unidades UTF-16 y dejaba fuera nombres
               // válidos de 40 letras con caracteres suplementarios.
-              disabled={frozen}
+              disabled={frozen || awaiting}
               onChange={(e) => onName(limitCustomerNameInput(e.target.value))}
               placeholder={t("customerNamePlaceholder")}
               className={
@@ -1069,7 +1217,7 @@ function TicketPanel({
                 <button
                   type="button"
                   aria-label={t("qtyMinus")}
-                  disabled={frozen}
+                  disabled={frozen || awaiting}
                   onClick={() => onQty(l.key, l.qty - 1)}
                   className="w-[34px] h-[34px] rounded-lg border border-op-border-2 bg-op-surface text-base leading-none disabled:opacity-35"
                 >
@@ -1083,7 +1231,7 @@ function TicketPanel({
                   aria-label={t("qtyPlus")}
                   // Tope del servidor: pasarse hacía que el endpoint
                   // rebotara el tiquete entero sin decir qué línea sobraba.
-                  disabled={frozen || lineAtMaxQty(l.qty)}
+                  disabled={frozen || awaiting || lineAtMaxQty(l.qty)}
                   onClick={() => onQty(l.key, l.qty + 1)}
                   className="w-[34px] h-[34px] rounded-lg border border-op-border-2 bg-op-surface text-base leading-none disabled:opacity-35"
                 >
@@ -1148,7 +1296,7 @@ function TicketPanel({
           {/* Salida de último recurso: recargar manda el servidor, y lo
               que no llegó a guardarse se pierde. Se ofrece, no se
               esconde: un lote que no se resuelve dejaba la caja parada. */}
-          {waiting && !scheduled && ticket.op?.autoRetried && !busy && (
+          {exits.includes("reload") && (
             <button
               type="button"
               onClick={onReload}
@@ -1156,6 +1304,20 @@ function TicketPanel({
             >
               {t("reloadCaja")}
             </button>
+          )}
+          {/* COBRO EN CURSO: el cajero tiene que saber qué se está
+              esperando y cuánto, y que se resuelve en el cobro —ahí se
+              cancela la solicitud o se retoma—. No se edita ni se
+              descarta: el servidor tampoco lo permitiría. */}
+          {awaiting && (
+            <p
+              role="status"
+              className="mt-2 rounded-[10px] border border-terracotta/60 bg-terracotta/[0.09] p-2.5 text-[13px] leading-snug"
+            >
+              {ticket.awaitingTerminal
+                ? t("awaitingTerminal", { amount: money(ticket.awaitingPaymentCents) })
+                : t("awaitingPayment", { amount: money(ticket.awaitingPaymentCents) })}
+            </p>
           )}
           {/* La cuenta ya tiene factura: lo marcado se lleva a una ficha
               nueva en vez de quedarse atrapado. */}
@@ -1168,19 +1330,19 @@ function TicketPanel({
               {t("moveToNewTicket")}
             </button>
           )}
-          {(waiting || navFailed) && !scheduled && !busy && (
+          {(exits.includes("retry") || exits.includes("retryCharge")) && (
             <button
               type="button"
               onClick={onRetry}
               className="w-full h-10 mt-2 rounded-[10px] border border-[#C98A2E] bg-[#C98A2E]/[0.09] text-sm font-medium"
             >
-              {navFailed ? t("retryCharge") : t("retrySend")}
+              {exits.includes("retryCharge") ? t("retryCharge") : t("retrySend")}
             </button>
           )}
           <div className="flex gap-2 mt-2">
             <button
               type="button"
-              disabled={empty || busy || frozen}
+              disabled={empty || busy || frozen || awaiting}
               onClick={onSaveAndNext}
               className="flex-1 h-9 rounded-[9px] border border-dashed border-op-border-2 text-xs text-op-muted disabled:opacity-40"
             >
@@ -1188,7 +1350,7 @@ function TicketPanel({
             </button>
             <button
               type="button"
-              disabled={!empty || busy || frozen}
+              disabled={!empty || busy || frozen || awaiting}
               onClick={onDiscard}
               className="flex-1 h-9 rounded-[9px] border border-dashed border-op-border-2 text-xs text-op-muted disabled:opacity-40"
             >
@@ -1213,8 +1375,8 @@ function TicketPanel({
         {(waiting || confirming || navFailed || ticket.rejected) && (
           <p role="alert" className="mt-2 text-xs text-danger leading-tight">
             {waiting
-              ? scheduled
-                ? t("retryingSoon")
+              ? retryAt !== null
+                ? <RetryCountdown key={retryAt} until={retryAt} />
                 : t(UNCERTAIN_KEY[ticket.op?.uncertainReason ?? "unknown"])
               : navFailed
                 ? t("navFailed")
@@ -1226,6 +1388,21 @@ function TicketPanel({
       </div>
     </>
   );
+}
+
+/**
+ * Un reloj que avanza de segundo en segundo, sólo mientras hace falta
+ * (hay un reintento esperando). `Date.now()` no se puede leer en el
+ * render, así que el paso del tiempo entra por el estado.
+ */
+function RetryCountdown({ until }: { until: number }) {
+  const t = useTranslations("opPos");
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return t("retryingIn", { seconds: Math.max(0, Math.ceil((until - now) / 1000)) });
 }
 
 /** Opciones y nota de una línea YA enviada, con los nombres de la carta. */

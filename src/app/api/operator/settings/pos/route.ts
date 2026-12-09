@@ -5,7 +5,7 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getActiveRestaurantId } from "@/lib/activeRestaurant";
 import { recordAuditEvent } from "@/lib/auditLog";
-import { POS_SCREEN_NOT_SHIPPED, POS_SCREEN_SHIPPED } from "@/lib/pos/posSettings";
+import { POS_SCREEN_NOT_SHIPPED, canEnablePos } from "@/lib/pos/posSettings";
 import { lockPosTickets } from "@/lib/pos/posTicket";
 
 /**
@@ -52,13 +52,14 @@ async function PUTHandler(req: Request) {
     );
   }
 
-  // Mientras la pantalla de caja no exista, el interruptor no se puede
-  // ENCENDER: la decisión del dueño tiene que coincidir con el día en que
-  // el POS aparece de verdad, y ninguna fila `pos` debe poder nacer antes
-  // (ver src/lib/pos/posTableKind.ts). Apagarlo sí se permite siempre.
-  // 409 y no 403: no es un permiso que falte, es que todavía no es el
-  // momento. El cliente traduce por CÓDIGO, nunca por este texto.
-  if (parsed.data.enabled === true && !POS_SCREEN_SHIPPED) {
+  // Mientras la pantalla de caja no se haya publicado, ENCENDERLA es un
+  // piloto: sólo el `platform_admin` (ver `canEnablePos`), con el rol de
+  // su SESIÓN real y nunca con un parámetro. Ninguna fila `pos` debe
+  // nacer en un comercio que nadie está acompañando (ver
+  // src/lib/pos/posTableKind.ts). Apagarlo se permite siempre.
+  // 409 y no 403: no es un permiso que falte para siempre, es que
+  // todavía no es el momento. El cliente traduce por CÓDIGO.
+  if (parsed.data.enabled === true && !canEnablePos(session.user.role)) {
     return NextResponse.json({ error: POS_SCREEN_NOT_SHIPPED }, { status: 409 });
   }
 

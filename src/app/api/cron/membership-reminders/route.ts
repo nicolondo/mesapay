@@ -2,9 +2,8 @@ import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { billingHealthSelection, hasScheduledRenewal, shouldHoldForUnconfirmedDebit } from "@/lib/membership";
 import { db } from "@/lib/db";
-import { getEmailTranslator } from "@/lib/emailIntl";
 import { renderMembershipReminderEmail, sendEmail } from "@/lib/mailer";
-import { recordAuditEvent } from "@/lib/auditLog";
+import { labelForKind, recordAuditEvent } from "@/lib/auditLog";
 import { getPlanCatalog } from "@/lib/planCatalog";
 
 export const dynamic = "force-dynamic";
@@ -64,21 +63,24 @@ function localeForCountry(country: string | null | undefined): string {
   }
 }
 
-async function recordSuspensionHold(restaurantId: string, periodEndsAt: Date, country: string | null) {
+async function recordSuspensionHold(restaurantId: string, periodEndsAt: Date) {
   const period = periodEndsAt.toISOString();
   const kind = "membership.suspend_held";
-  const { t } = await getEmailTranslator(localeForCountry(country), "opAdmin");
-  // La clave primaria hace atómica la deduplicación, incluso si coinciden dos ejecuciones.
-  await db.auditEvent.createMany({
-    data: {
-      id: `${kind}:${restaurantId}:${period}`,
-      restaurantId, kind, targetType: "restaurant", targetId: restaurantId,
-      actorEmail: "cron@mesapay", actorRole: "system",
-      summary: t("audit_membership_suspend_held"),
-      diff: { after: { periodEndsAt: period } },
-    },
-    skipDuplicates: true,
-  });
+  try {
+    // La clave primaria hace atómica la deduplicación, incluso si coinciden dos ejecuciones.
+    await db.auditEvent.createMany({
+      data: {
+        id: `${kind}:${restaurantId}:${period}`,
+        restaurantId, kind, targetType: "restaurant", targetId: restaurantId,
+        actorEmail: "cron@mesapay", actorRole: "system",
+        summary: labelForKind(kind),
+        diff: { after: { periodEndsAt: period } },
+      },
+      skipDuplicates: true,
+    });
+  } catch (error) {
+    console.error("[auditLog] failed to record event", kind, restaurantId, error);
+  }
 }
 
 async function POSTHandler(req: Request) {
@@ -177,7 +179,7 @@ async function POSTHandler(req: Request) {
       shouldHoldForUnconfirmedDebit(rest.billingSubscription, rest.periodEndsAt, now)
     ) {
       if (shouldSuspend) {
-        await recordSuspensionHold(rest.id, rest.periodEndsAt, rest.country);
+        await recordSuspensionHold(rest.id, rest.periodEndsAt);
         result.held += 1;
       } else {
         result.skipped += 1;

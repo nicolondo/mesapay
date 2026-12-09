@@ -61,6 +61,26 @@ describe("protection for a healthy debit without confirmation", () => {
     expect(shouldHoldForUnconfirmedDebit(healthy, end, now)).toBe(protects);
   });
 
+  it.each([
+    ["one millisecond before the window", -2 * day - 1, false],
+    ["start of the window", -2 * day, true],
+    ["end of the window", 0, true],
+    ["after expiry", 1, false],
+  ] as const)("matches the debit to this period: %s", (_case, offset, holds) => {
+    const nextChargeAt = new Date(+end + offset);
+    const debit = { ...healthy, nextChargeAt };
+    const now = new Date(+end + 7 * day);
+    expect(unconfirmedDebitAt(debit, now)).toEqual(nextChargeAt);
+    expect(shouldHoldForUnconfirmedDebit(debit, end, now)).toBe(holds);
+  });
+
+  it("does not hold before expiry even when the debit is already unconfirmed", () => {
+    const now = new Date(+end - 1);
+    const debit = { ...healthy, nextChargeAt: new Date(+end - day) };
+    expect(unconfirmedDebitAt(debit, now)).toEqual(debit.nextChargeAt);
+    expect(shouldHoldForUnconfirmedDebit(debit, end, now)).toBe(false);
+  });
+
   it("measures the 30 days from the paid period end even when the scheduled debit was earlier", () => {
     const debit = { ...healthy, nextChargeAt: new Date(+end - 2 * day) };
     expect(shouldHoldForUnconfirmedDebit(debit, end, new Date(+end + 29 * day))).toBe(true);

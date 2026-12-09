@@ -35,14 +35,17 @@ function scheduledDebitAt(subscription: BillingHealth | null | undefined) {
   return subscription.nextChargeAt;
 }
 
+function debitInRenewalWindow(chargeAt: Date | null, earliestMs: number, periodEndsAt: Date | null): boolean {
+  return chargeAt !== null && periodEndsAt !== null &&
+    chargeAt.getTime() >= earliestMs && chargeAt <= periodEndsAt;
+}
+
 export function hasScheduledRenewal(
   subscription: BillingHealth | null | undefined,
   periodEndsAt: Date | null,
   now: Date,
 ): boolean {
-  const chargeAt = scheduledDebitAt(subscription);
-  return chargeAt !== null && periodEndsAt !== null && chargeAt <= periodEndsAt &&
-    now.getTime() <= chargeAt.getTime() + RENEWAL_GRACE_MS;
+  return debitInRenewalWindow(scheduledDebitAt(subscription), now.getTime() - RENEWAL_GRACE_MS, periodEndsAt);
 }
 
 // A successful renewal moves nextChargeAt forward in the payment transaction.
@@ -51,14 +54,18 @@ export function unconfirmedDebitAt(subscription: BillingHealth | null | undefine
   return chargeAt && chargeAt < now ? chargeAt : null;
 }
 
-// The hold expires exactly 30 days after the paid period ends, even if the cron runs later that day.
+// Only a debit scheduled in the last 48 hours of this paid period (both ends inclusive)
+// can hold its suspension. The cron resumes normal processing on its first run
+// at or after periodEndsAt + 30 days, which may be the following morning.
 export function shouldHoldForUnconfirmedDebit(
   subscription: BillingHealth | null | undefined,
   periodEndsAt: Date,
   now: Date,
 ): boolean {
-  const elapsed = now.getTime() - periodEndsAt.getTime();
-  return elapsed >= 0 && elapsed < UNCONFIRMED_DEBIT_HOLD_MS && unconfirmedDebitAt(subscription, now) !== null;
+  const endMs = periodEndsAt.getTime();
+  const elapsed = now.getTime() - endMs;
+  return elapsed >= 0 && elapsed < UNCONFIRMED_DEBIT_HOLD_MS &&
+    debitInRenewalWindow(unconfirmedDebitAt(subscription, now), endMs - RENEWAL_GRACE_MS, periodEndsAt);
 }
 
 export function deriveMembershipStatus(input: {

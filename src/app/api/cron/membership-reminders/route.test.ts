@@ -1,17 +1,18 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { POST } from "./route";
+import es from "../../../../../messages/es.json";
 
 const m = vi.hoisted(() => ({
   findMany: vi.fn(), update: vi.fn(), render: vi.fn(), send: vi.fn(), audit: vi.fn(), createMany: vi.fn(),
 }));
 vi.mock("@/lib/db", () => ({ db: {
   restaurant: { findMany: m.findMany, update: m.update },
-  auditEvent: { createMany: m.createMany },
+  auditEvent: { create: m.audit, createMany: m.createMany },
 } }));
 vi.mock("@/lib/secureApi", () => ({ secureApi: (handler: unknown) => handler }));
 vi.mock("@/lib/planCatalog", () => ({ getPlanCatalog: async () => [] }));
 vi.mock("@/lib/mailer", () => ({ renderMembershipReminderEmail: m.render, sendEmail: m.send }));
-vi.mock("@/lib/auditLog", () => ({ recordAuditEvent: m.audit }));
+vi.mock("@/auth", () => ({ auth: vi.fn() }));
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -87,7 +88,7 @@ it.each([
   expect(m.send).toHaveBeenCalledTimes(email ? 1 : 0);
   expect(m.update.mock.calls.map(([args]) => args.data)).toEqual(email
     ? [{ lastReminderSentAt: new Date(), lastReminderKind: email, ...(suspended ? { suspended: true } : {}) }] : []);
-  const events = [...m.audit.mock.calls.map(([args]) => args.kind), ...m.createMany.mock.calls.map(([args]) => args.data.kind)];
+  const events = [...m.audit.mock.calls.map(([args]) => args.data.kind), ...m.createMany.mock.calls.map(([args]) => args.data.kind)];
   expect(events).toEqual(event ? [event] : []);
   expect(result).toMatchObject({ sent: email ? 1 : 0, byKind: email ? { [email]: 1 } : {}, suspended, held });
 });
@@ -116,4 +117,54 @@ it("counts every hold but stores only one event per merchant and period, includi
   expect([...recorded.values()].sort()).toEqual(["r1", "r1", "r2"]);
   expect(m.update).not.toHaveBeenCalled();
   expect(m.send).not.toHaveBeenCalled();
+});
+
+it.each(["2026-12-06", "2026-01-20"])("does not carry the debit of %s into the period ending January 20", async date => {
+  const nextChargeAt = new Date(`${date}T05:00:00-05:00`);
+  const newEnd = new Date("2027-01-20T05:00:00-05:00");
+  m.findMany.mockResolvedValue([{ ...merchant, periodEndsAt: newEnd, billingSubscription: { ...healthy, nextChargeAt } }]);
+  vi.setSystemTime(new Date("2027-01-27T09:00:00-05:00"));
+
+  expect(await runCron()).toMatchObject({ held: 0, suspended: 1, sent: 1, byKind: { suspended: 1 } });
+  expect(m.update).toHaveBeenCalledWith({ where: { id: merchant.id }, data: expect.objectContaining({ suspended: true }) });
+  expect(m.createMany).not.toHaveBeenCalled();
+});
+
+it("keeps the hold and processes the next merchant when the hold audit insert fails", async () => {
+  const error = new Error("audit insert failed");
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    m.createMany.mockRejectedValueOnce(error);
+    m.findMany.mockResolvedValue([merchant, { ...merchant, id: "manual", billingSubscription: null }]);
+    vi.setSystemTime(new Date("2026-12-13T09:00:00-05:00"));
+
+    expect(await runCron()).toMatchObject({ examined: 2, held: 1, suspended: 1, sent: 1, byKind: { suspended: 1 } });
+    expect(m.update.mock.calls.map(([args]) => args.where.id)).toEqual(["manual"]);
+    expect(m.audit.mock.calls.map(([args]) => [args.data.restaurantId, args.data.kind])).toEqual([["manual", suspend]]);
+    expect(log.mock.calls.flat()).toContain(error);
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it("records the platform's Spanish audit summary for Brazilian and US merchants", async () => {
+  m.findMany.mockResolvedValue([{ ...merchant, country: "br" }, { ...merchant, id: "r2", country: "us" }]);
+  vi.setSystemTime(new Date("2026-12-13T09:00:00-05:00"));
+  expect(await runCron()).toMatchObject({ held: 2, sent: 0 });
+  const summary = es.opAdmin.audit_membership_suspend_held;
+  expect(m.createMany.mock.calls.map(([args]) => args.data.summary)).toEqual([summary, summary]);
+});
+
+it("for an 18:00 expiry, holds at 09:00 on day 30 and suspends at 09:00 on day 31", async () => {
+  const end = new Date("2026-12-06T18:00:00-05:00");
+  m.findMany.mockResolvedValue([{ ...merchant, periodEndsAt: end, billingSubscription: { ...healthy, nextChargeAt: end } }]);
+
+  vi.setSystemTime(new Date("2026-12-06T09:00:00-05:00"));
+  expect(await runCron()).toMatchObject({ held: 0, suspended: 0, sent: 0 });
+  expect(m.createMany).not.toHaveBeenCalled();
+  vi.setSystemTime(new Date("2027-01-05T09:00:00-05:00"));
+  expect(await runCron()).toMatchObject({ held: 1, suspended: 0, sent: 0 });
+  expect(m.update).not.toHaveBeenCalled();
+  vi.setSystemTime(new Date("2027-01-06T09:00:00-05:00"));
+  expect(await runCron()).toMatchObject({ held: 0, suspended: 1, sent: 1, byKind: { suspended: 1 } });
 });

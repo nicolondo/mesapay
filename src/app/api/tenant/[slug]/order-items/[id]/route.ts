@@ -54,7 +54,18 @@ async function DELETEHandler(
 
     await recomputeOrderLinesInTx(tx, item.orderId);
     const live = await tx.orderItem.count({ where: { orderId: item.orderId, cancelledAt: null } });
-    if (!live) await tx.order.update({ where: { id: item.orderId }, data: { status: "cancelled" } });
+    if (!live) {
+      await tx.order.update({ where: { id: item.orderId }, data: { status: "cancelled" } });
+      // El DELETE elimina también la última ronda. La bitácora conserva
+      // la evidencia del plato pedido para el contador de cancelaciones.
+      if (current.menuItemId || current.roundId) {
+        await tx.auditEvent.create({ data: {
+          restaurantId: tenant.id, kind: "order.cancel", targetType: "order", targetId: item.orderId,
+          actorRole: "diner", actorEmail: "", summary: current.nameSnapshot,
+          diff: { before: { itemId: current.id, qty: current.qty }, after: { status: "cancelled", reason: "diner_cancel_last_item" } },
+        } });
+      }
+    }
     return null;
   });
 

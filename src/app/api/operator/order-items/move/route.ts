@@ -85,8 +85,8 @@ async function POSTHandler(req: Request) {
   const [fallbackLocale, { t }] = await Promise.all([
     getLocale(), getEmailTranslator(staffLocaleForCountry(restaurant.country), "opTables"),
   ]);
-  const result = await db.$transaction((tx) =>
-    moveItemsToTableInTx(tx, {
+  const result = await db.$transaction(async (tx) => {
+    const result = await moveItemsToTableInTx(tx, {
       restaurantId,
       role,
       userId: session.user.id,
@@ -96,8 +96,31 @@ async function POSTHandler(req: Request) {
       placedBy,
       fallbackLocale,
       batch: true,
-    }), { timeout: 30_000 },
-  ).catch((error: unknown) => {
+    });
+    if (moveItemsFailed(result)) return result;
+    const { destOrderId, sourceTableNumber, targetTableNumber, moved } = result;
+
+    // Mover plata entre cuentas es sensible: queda en la bitácora igual que el
+    // cancel / comp de platos. UN evento por lote, con el detalle de lo que se
+    // movió — N eventos sueltos esconderían que fue una sola operación.
+    await recordAuditEvent({
+      kind: "order_item.move",
+      actor: { userId: session.user.id, email: session.user.email ?? "", role },
+      restaurantId,
+      target: { type: "order", id: sourceOrderId },
+      summary: t("moveItemsAudit", { count: moved.length, source: sourceTableNumber, target: targetTableNumber }),
+      diff: {
+        before: { orderId: sourceOrderId, tableNumber: sourceTableNumber },
+        after: {
+          orderId: destOrderId,
+          tableNumber: targetTableNumber,
+          items: moved,
+          sourceEmptied: result.sourceEmptied,
+        },
+      },
+    }, tx);
+    return result;
+  }, { timeout: 30_000 }).catch((error: unknown) => {
     if (error instanceof OrderInvoicedError) {
       return NextResponse.json({ error: error.message, invoice: error.invoice, items: [] }, { status: 409 });
     }
@@ -111,25 +134,7 @@ async function POSTHandler(req: Request) {
       items: result.items ?? [],
     }, { status: result.status });
   }
-  const { destOrderId, sourceTableNumber, targetTableNumber, moved } = result;
-
-  // Mover plata entre cuentas es sensible: queda en la bitácora igual que el
-  // cancel / comp de platos. UN evento por lote, con el detalle de lo que se
-  // movió — N eventos sueltos esconderían que fue una sola operación.
-  await recordAuditEvent({
-    kind: "order_item.move",
-    restaurantId,
-    target: { type: "order", id: sourceOrderId },
-    summary: t("moveItemsAudit", { count: moved.length, source: sourceTableNumber, target: targetTableNumber }),
-    diff: {
-      before: { orderId: sourceOrderId, tableNumber: sourceTableNumber },
-      after: {
-        orderId: destOrderId,
-        tableNumber: targetTableNumber,
-        items: moved,
-      },
-    },
-  });
+  const { destOrderId, targetTableNumber, moved } = result;
 
   // Las dos cuentas cambiaron. Hay pantallas suscritas por orderId (la vista
   // en vivo del comensal filtra `data.orderId !== orderId`), así que un solo

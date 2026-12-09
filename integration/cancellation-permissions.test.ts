@@ -4,6 +4,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import type { KitchenState, Prisma, Role } from "@prisma/client";
 import { db } from "../src/lib/db";
 import { consumeOrderStock, sweepUnconsumedOrders } from "../src/lib/erp/consumption";
+import { commercialCancellations } from "../src/lib/orders/commercialCancellations";
+import { loadOrdersList } from "../src/lib/orders/ordersListQuery";
+import { parseServiceReportFilters } from "../src/lib/reports/serviceAdjustments";
+import { getServiceReport } from "../src/lib/reports/serviceAdjustmentsQuery";
+import { businessPeriodRange, parseOrdersView } from "../src/lib/orders/ordersView";
 import { listOpenOrders } from "../src/lib/shift";
 import { lockOrder } from "../src/lib/orderLock";
 import { autoFireRoundInTx } from "../src/lib/kds/autoFire";
@@ -89,6 +94,74 @@ afterAll(async () => {
 });
 
 describe("prepared dish cancellation permissions on PostgreSQL", () => {
+  it("el Resumen y Órdenes cuentan la cuenta y la ronda anuladas, y conservan todos los cierres en el historial", async () => {
+    h.role = "operator";
+    const audit = await vi.importActual<typeof import("../src/lib/auditLog")>("../src/lib/auditLog");
+    h.audit.mockImplementationOnce(audit.recordAuditEvent);
+    const whole = await fixture(["placed", "placed"]);
+    expect((await patchOrder(whole.order.id, "cancelled")).status).toBe(200);
+    const released = await fixture();
+    expect((await patchItem(released.items[0].id, cancel)).status).toBe(200);
+    expect((await patchOrder(released.order.id, "release_empty")).status).toBe(200);
+    const gifted = await fixture();
+    expect((await patchItem(gifted.items[0].id, comp)).status).toBe(200);
+    expect((await patchOrder(gifted.order.id, "release_empty")).status).toBe(200);
+
+    // Se traslada el último plato después de haber anulado otro en esa mesa.
+    const moved = await fixture(["placed", "placed"]);
+    expect((await patchItem(moved.items[0].id, cancel)).status).toBe(200);
+    const dest = await db.table.create({ data: { restaurantId: tenantId, number: 511, qrToken: randomUUID() } });
+    h.audit.mockImplementationOnce(audit.recordAuditEvent);
+    expect((await moveItem(moved.items[1].id, dest.id)).status).toBe(200);
+    const round = await fixture(["placed", "placed"]);
+    expect((await patchRound(round.round.id, { status: "cancelled", reason: "Falta ingrediente" })).status).toBe(200);
+
+    const day = "2026-11-09";
+    const view = parseOrdersView({}, day);
+    const createdAt = businessPeriodRange(view.period, 0);
+    const ids = [whole, released, gifted, moved, round].map(f => f.order.id);
+    await db.order.updateMany({ where: { id: { in: ids } }, data: { createdAt: new Date(day + "T12:00:00Z") } });
+    expect(await db.order.count({ where: { restaurantId: tenantId, status: "cancelled", createdAt } })).toBe(5);
+    const expected = [whole.order.id, round.order.id].sort();
+    expect((await commercialCancellations(tenantId, { createdAt })).map(o => o.id).sort()).toEqual(expected);
+    const all = await loadOrdersList(tenantId, view, 0);
+    expect(all.counts).toEqual({ all: 5, open: 0, paid: 0, cancelled: 2 });
+    expect(all.summary).toEqual({ count: 5, paidCount: 0, paidSum: 0 });
+    expect(all.rows.map(o => o.id).sort()).toEqual(ids.sort());
+    const filtered = await loadOrdersList(tenantId, { ...view, status: "cancelled" }, 0);
+    expect(filtered.summary.count).toBe(2);
+    expect(filtered.rows.map(o => o.id).sort()).toEqual(expected);
+    expect(await db.orderItem.count({ where: { orderId: { in: ids }, cancelledAt: { not: null } } })).toBe(5);
+    expect(await db.orderItem.count({ where: { roundId: round.round.id, cancelledAt: null } })).toBe(2);
+    const report = await getServiceReport(tenantId, parseServiceReportFilters("uncollected", { range: "all" }, 0));
+    const adjustments = report.rows.filter(row => ids.includes(row.orderId));
+    expect(adjustments.filter(row => row.kind === "item_comp")).toHaveLength(1);
+    expect(adjustments.filter(row => row.kind === "round_cancel")).toHaveLength(2);
+    expect(adjustments.reduce((sum, row) => sum + (row.amountCents ?? 0), 0)).toBe(70000);
+
+    // Traslados anteriores a sourceEmptied: con restos, importa cuál de
+    // las dos operaciones fue la última. Simulamos el formato histórico.
+    const historical = { before: { orderId: moved.order.id }, after: { orderId: (await db.orderItem.findUniqueOrThrow({ where: { id: moved.items[1].id } })).orderId } };
+    const adjustedAt = (await db.orderItem.findUniqueOrThrow({ where: { id: moved.items[0].id } })).cancelledAt!;
+    const moveAudit = await db.auditEvent.findFirstOrThrow({ where: { restaurantId: tenantId, kind: "order_item.move", targetId: moved.items[1].id } });
+    expect(moveAudit.diff).toMatchObject({ after: { sourceEmptied: true } });
+    await db.auditEvent.update({ where: { id: moveAudit.id }, data: { diff: historical, occurredAt: new Date(adjustedAt.getTime() + 1000) } });
+    expect(await commercialCancellations(tenantId, { id: moved.order.id })).toHaveLength(0);
+    await db.auditEvent.update({ where: { id: moveAudit.id }, data: { occurredAt: new Date(adjustedAt.getTime() - 1000) } });
+    expect(await commercialCancellations(tenantId, { id: moved.order.id })).toHaveLength(1);
+  });
+
+  it("un traslado no puede cerrar la cuenta sin guardar su causa", async () => {
+    h.role = "operator";
+    const f = await fixture();
+    const target = await db.table.create({ data: { restaurantId: tenantId, number: 512, qrToken: randomUUID() } });
+    h.audit.mockRejectedValueOnce(new Error("audit write failed"));
+    expect((await moveItem(f.items[0].id, target.id)).status).toBe(500);
+    expect(await db.orderItem.findUniqueOrThrow({ where: { id: f.items[0].id } })).toMatchObject({ orderId: f.order.id });
+    expect(await db.order.findUniqueOrThrow({ where: { id: f.order.id } })).toMatchObject({ status: "placed", totalCents: 10000 });
+    expect(await db.order.count({ where: { tableId: target.id } })).toBe(0);
+  });
+
   it.each([
     ["operator", 200], ["platform_admin", 200], ["group_admin", 200], ["mesero", 200],
     ["kitchen", 403], ["bar", 403], ["terminal", 403],
@@ -356,6 +429,8 @@ describe("prepared dish cancellation permissions on PostgreSQL", () => {
   });
   it("diner can delete untouched food, but cannot delete cancelled-round food or pending payments", async () => {
     const untouched = await fixture(); expect((await deleteItem(untouched.items[0].id)).status).toBe(200);
+    expect(await db.orderItem.count({ where: { orderId: untouched.order.id } })).toBe(0);
+    expect((await commercialCancellations(tenantId, { id: untouched.order.id })).map(o => o.id)).toEqual([untouched.order.id]);
     const cancelled = await fixture();
     await db.round.update({ where: { id: cancelled.round.id }, data: { status: "cancelled" } });
     expect((await deleteItem(cancelled.items[0].id)).status).toBe(409);

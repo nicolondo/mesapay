@@ -276,10 +276,10 @@ export function summarizeOrders(
 }
 
 /** Cuántas órdenes hay en cada chip de estado (con el mismo período y búsqueda). */
-export function statusCounts(groups: readonly OrdersStatusGroup[]): Record<OrdersStatusFilter, number> {
-  const counts: Record<OrdersStatusFilter, number> = { all: 0, open: 0, paid: 0, cancelled: 0 };
+export function statusCounts(groups: readonly OrdersStatusGroup[], commercialCancelled: number): Record<OrdersStatusFilter, number> {
+  const counts: Record<OrdersStatusFilter, number> = { all: 0, open: 0, paid: 0, cancelled: commercialCancelled };
   for (const g of groups) {
-    for (const f of ["all", "open", "paid", "cancelled"] as const) {
+    for (const f of ["all", "open", "paid"] as const) {
       if (statusInFilter(g.status, f)) counts[f] += g._count._all;
     }
   }

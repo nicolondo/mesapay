@@ -15,7 +15,7 @@ import {
   STALE_COLLECT_LIMIT,
   STALE_EMPTY_TICKET_MINUTES,
 } from "../src/lib/pos/posTicket";
-import { commercialCancelsWhere } from "../src/lib/pos/posServe";
+import { commercialCancellations } from "../src/lib/orders/commercialCancellations";
 import { listOpenOrders } from "../src/lib/shift";
 import { openManualInvoiceInTx } from "../src/lib/manualInvoice";
 import { topSellingMenuItemIds } from "../src/lib/pos/posBestSellers";
@@ -483,10 +483,7 @@ describe("el recolector no puede atascar la caja", () => {
 });
 
 describe("recoger un vacío no es una cancelación comercial", () => {
-  const cancelled = (restaurantId: string) =>
-    db.order.count({
-      where: commercialCancelsWhere({ restaurantId, status: "cancelled" }),
-    });
+  const cancelled = async (restaurantId: string) => (await commercialCancellations(restaurantId, {})).length;
 
   it("un tiquete de caja que nunca tuvo platos no cuenta", async () => {
     const restaurantId = await newTenant(true);
@@ -516,7 +513,7 @@ describe("recoger un vacío no es una cancelación comercial", () => {
     expect(await cancelled(restaurantId)).toBe(1);
   });
 
-  it("PARIDAD: una mesa del salón cancelada cuenta igual que antes", async () => {
+  it("una mesa del salón sin platos tampoco cuenta", async () => {
     const restaurantId = await newTenant(true);
     const mesa = await db.table.create({
       data: { restaurantId, number: 3, qrToken: randomUUID() },
@@ -527,6 +524,6 @@ describe("recoger un vacío no es una cancelación comercial", () => {
         shortCode: randomUUID().slice(0, 6),
       },
     });
-    expect(await cancelled(restaurantId)).toBe(1);
+    expect(await cancelled(restaurantId)).toBe(0);
   });
 });

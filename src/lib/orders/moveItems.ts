@@ -22,6 +22,7 @@ export type MoveItemsFailure = {
 };
 
 export type MoveItemsSuccess = {
+  sourceEmptied: boolean;
   destOrderId: string;
   sourceTableNumber: number;
   targetTableNumber: number;
@@ -258,6 +259,7 @@ export async function moveItemsToTableInTx(
     await tx.order.update({ where: { id: sourceOrderId }, data: { status: "cancelled" } });
   }
   return {
+    sourceEmptied: liveLeft === 0,
     destOrderId: dest.id,
     sourceTableNumber: first.order.table.number,
     targetTableNumber: currentTargetTable.number,

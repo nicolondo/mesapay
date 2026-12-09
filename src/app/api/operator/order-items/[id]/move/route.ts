@@ -148,8 +148,8 @@ async function POSTHandler(
   const sourceOrderId = item.orderId;
   const fallbackLocale = await getLocale();
 
-  const result = await db.$transaction((tx) =>
-    moveItemsToTableInTx(tx, {
+  const result = await db.$transaction(async (tx) => {
+    const result = await moveItemsToTableInTx(tx, {
       restaurantId,
       role,
       userId: session.user.id,
@@ -158,25 +158,29 @@ async function POSTHandler(
       targetTableId: target.id,
       placedBy,
       fallbackLocale,
-    }),
-  );
+    });
+    if (moveItemsFailed(result)) return result;
+    const { destOrderId, sourceTableNumber, targetTableNumber } = result;
+
+    // Mover plata entre cuentas es sensible: queda en la bitácora igual que el
+    // cancel / comp de platos.
+    await recordAuditEvent({
+      kind: "order_item.move",
+      actor: { userId: session.user.id, email: session.user.email ?? "", role },
+      restaurantId,
+      target: { type: "order_item", id: item.id },
+      summary: `Movió ${item.qty}× ${item.nameSnapshot} de Mesa ${sourceTableNumber} a Mesa ${targetTableNumber}`,
+      diff: {
+        before: { orderId: sourceOrderId, tableNumber: sourceTableNumber },
+        after: { orderId: destOrderId, tableNumber: targetTableNumber, sourceEmptied: result.sourceEmptied },
+      },
+    }, tx);
+    return result;
+  });
   if (moveItemsFailed(result)) {
     return NextResponse.json({ error: result.error }, { status: result.status });
   }
-  const { destOrderId, sourceTableNumber, targetTableNumber } = result;
-
-  // Mover plata entre cuentas es sensible: queda en la bitácora igual que el
-  // cancel / comp de platos.
-  await recordAuditEvent({
-    kind: "order_item.move",
-    restaurantId,
-    target: { type: "order_item", id: item.id },
-    summary: `Movió ${item.qty}× ${item.nameSnapshot} de Mesa ${sourceTableNumber} a Mesa ${targetTableNumber}`,
-    diff: {
-      before: { orderId: sourceOrderId, tableNumber: sourceTableNumber },
-      after: { orderId: destOrderId, tableNumber: targetTableNumber },
-    },
-  });
+  const { destOrderId, targetTableNumber } = result;
 
   // Las dos cuentas cambiaron. Hay pantallas suscritas por orderId (la vista
   // en vivo del comensal filtra `data.orderId !== orderId`), así que un solo

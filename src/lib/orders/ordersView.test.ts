@@ -7,6 +7,7 @@ import {
   ordersWhere,
   parseOrdersView,
   summarizeOrders,
+  statusCounts,
   type OrdersView,
 } from "./ordersView";
 
@@ -165,6 +166,7 @@ describe("paginación y totales", () => {
       { status: "cancelled", _count: { _all: 3 }, _sum: { totalCents: 50_000 } },
       { status: "paid", _count: { _all: 2 }, _sum: { totalCents: null } },
     ];
+    expect(statusCounts(groups, 1)).toEqual({ all: 312, paid: 302, open: 7, cancelled: 1 });
     expect(summarizeOrders(groups)).toEqual({ count: 312, paidCount: 302, paidSum: 9_000_000 });
     expect(summarizeOrders([])).toEqual({ count: 0, paidCount: 0, paidSum: 0 });
   });

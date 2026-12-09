@@ -4,8 +4,8 @@
 // columna `summary` (lo que se renderea en /admin/audit).
 //
 // Diseño:
-//   - Nunca rompe la operación principal. Si grabar audit falla, se
-//     loggea y se sigue.
+//   - Por defecto, un fallo se registra y la operación continúa. Los
+//     eventos usados como datos del reporte se graban dentro de su transacción.
 //   - El `kind` es un slug estable — ver AUDIT_KIND_LABEL más abajo
 //     para los actuales. Cuando agregues una acción nueva, añade el
 //     kind y su label aquí.
@@ -14,6 +14,7 @@
 //     (ej: identidad del comercio) conviene guardar before/after.
 
 import { db } from "./db";
+import type { Prisma } from "@prisma/client";
 import { auth } from "@/auth";
 
 export type AuditKind =
@@ -231,14 +232,9 @@ export type RecordAuditArgs = {
   };
 };
 
-/**
- * Graba un evento de audit. Best-effort — si falla, loggea y
- * devuelve sin romper la operación que lo llamó.
- *
- * Se llama DESPUÉS de que la mutación principal commitó, no antes,
- * para que si la mutación falla no quede un evento huérfano.
- */
-export async function recordAuditEvent(args: RecordAuditArgs): Promise<void> {
+/** Con tx, el evento y la operación se confirman juntos. Sin tx se conserva
+ * la auditoría best-effort posterior al commit de los demás callers. */
+export async function recordAuditEvent(args: RecordAuditArgs, tx?: Prisma.TransactionClient): Promise<void> {
   try {
     let actorUserId: string | null = args.actor?.userId ?? null;
     let actorEmail: string = args.actor?.email ?? "";
@@ -259,7 +255,7 @@ export async function recordAuditEvent(args: RecordAuditArgs): Promise<void> {
     }
 
     const summary = args.summary ?? labelForKind(args.kind);
-    await db.auditEvent.create({
+    await (tx ?? db).auditEvent.create({
       data: {
         actorUserId,
         actorEmail,
@@ -275,7 +271,7 @@ export async function recordAuditEvent(args: RecordAuditArgs): Promise<void> {
       },
     });
   } catch (err) {
-    // Audit no debe romper el flujo principal.
+    if (tx) throw err;
     console.error("[auditLog] failed to record event", args.kind, err);
   }
 }

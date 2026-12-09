@@ -24,6 +24,8 @@ const MIGRATED = [
   "src/lib/pos/**/*.{ts,tsx}",
   "src/app/operator/caja/**/*.{ts,tsx}",
   "src/lib/orders/orderPlace.ts",
+  "src/lib/orders/moveItems.ts",
+  "src/app/api/operator/order-items/move/route.ts",
   "src/lib/orders/openOrderPlace.ts",
   "src/lib/print/ticketDestination.ts",
   "src/lib/reports/closeOfDayPlace.ts",

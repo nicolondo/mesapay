@@ -32,7 +32,6 @@ vi.mock("@/lib/activeRestaurant", () => ({
 }));
 vi.mock("@/lib/events", () => ({ publishOrderEvent: m.event }));
 vi.mock("@/lib/auditLog", () => ({ recordAuditEvent: m.audit }));
-vi.mock("@/lib/orderTotals", () => ({ syncOrderSubtotalFromLiveItems: m.sync }));
 vi.mock("next-intl/server", () => ({ getLocale: async () => "es" }));
 vi.mock("@/lib/orderLock", () => ({ lockOrder: m.lock }));
 vi.mock("@/lib/orders", () => ({ requireMutableOrderInTx: m.mutable, recomputeOrderLinesInTx: m.sync }));

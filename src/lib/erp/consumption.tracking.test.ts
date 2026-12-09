@@ -10,7 +10,7 @@ vi.mock("@/lib/modules", () => ({ isModuleEnabled: () => true }));
 import { consumeOrderStock } from "./consumption";
 const tx = {
   orderItem: { findMany: mocks.findItems }, recipe: { findMany: mocks.findRecipes },
-  order: { updateMany: mocks.claim }, ingredient: { findMany: mocks.findIngredients },
+  order: { findUnique: mocks.findOrder, updateMany: mocks.claim }, ingredient: { findMany: mocks.findIngredients },
 };
 beforeEach(() => {
   vi.clearAllMocks();

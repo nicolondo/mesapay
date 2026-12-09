@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 // Consumo automático de inventario por venta (ERP Fase A4).
 //
 // Cuando una orden queda `paid`, sus items explotan las recetas (A3) y
@@ -84,8 +85,8 @@ export function explodeOrderConsumption(
 ): Map<string, number> {
   const totals = new Map<string, number>();
   for (const it of items) {
-    if (it.roundCancelled) continue;
-    if (it.cancelledAt && it.cancellationKind !== "comp") continue;
+    // The last explicit comp also marks its round cancelled. The dish was prepared.
+    if ((it.roundCancelled || it.cancelledAt) && it.cancellationKind !== "comp") continue;
     if (it.qty <= 0) continue;
     const recipe = recipes.get(it.menuItemId);
     if (!recipe) continue;
@@ -133,7 +134,16 @@ export type ConsumeResult =
  * viejas (spec D2 — el arranque es conteo inicial y de ahí en adelante).
  */
 export async function consumeOrderStock(orderId: string): Promise<ConsumeResult> {
-  const order = await db.order.findUnique({
+  return db.$transaction(tx => consumeStockInTx(tx, orderId, "paid"), { timeout: 30_000 });
+}
+
+/** A release consumes only explicit comps, atomically with closing the empty bill. */
+export async function consumeStockInTx(
+  tx: Prisma.TransactionClient,
+  orderId: string,
+  expectedStatus: "paid" | "cancelled",
+): Promise<ConsumeResult> {
+  const order = await tx.order.findUnique({
     where: { id: orderId },
     select: {
       id: true,
@@ -146,122 +156,123 @@ export async function consumeOrderStock(orderId: string): Promise<ConsumeResult>
     },
   });
   if (!order) return { status: "not_found" };
-  if (order.status !== "paid") return { status: "not_paid" };
+  if (order.status !== expectedStatus) return { status: "not_paid" };
   if (order.stockConsumedAt) return { status: "already" };
 
   const modulesOn =
     isModuleEnabled(order.restaurant.enabledModules, "inventory") &&
     isModuleEnabled(order.restaurant.enabledModules, "recipes");
 
-  return db.$transaction(async (tx) => {
-    // The same lock protects ingredient and dish tracking configuration.
-    // Reading recipes under it prevents a payment consuming a dish just disabled.
-    await lockStock(tx, order.restaurantId);
-    let totals = new Map<string, number>();
-    if (modulesOn) {
-      const items = await tx.orderItem.findMany({
-        where: { orderId },
-        select: {
-          menuItemId: true,
-          qty: true,
-          cancelledAt: true,
-          cancellationKind: true,
-          modifierSelections: true,
-          round: { select: { status: true } },
+  // The same lock protects ingredient and dish tracking configuration.
+  // Reading recipes under it prevents a payment consuming a dish just disabled.
+  await lockStock(tx, order.restaurantId);
+  let totals = new Map<string, number>();
+  if (modulesOn) {
+    const items = await tx.orderItem.findMany({
+      where: expectedStatus === "cancelled"
+        ? { AND: [{ orderId }, { cancellationKind: "comp" }] }
+        : { orderId },
+      select: {
+        menuItemId: true,
+        qty: true,
+        cancelledAt: true,
+        cancellationKind: true,
+        modifierSelections: true,
+        round: { select: { status: true } },
+      },
+    });
+    // Las líneas libres (servicios, bonos) no salen de la carta y no tienen
+    // receta: no descuentan inventario. Se excluyen antes de explotar el
+    // consumo para no buscarles una receta que no existe.
+    const menuLines = items.filter(
+      (i): i is typeof i & { menuItemId: string } => i.menuItemId !== null,
+    );
+    const menuItemIds = [...new Set(menuLines.map((i) => i.menuItemId))];
+    const recipes = await tx.recipe.findMany({
+      where: {
+        restaurantId: order.restaurantId,
+        menuItemId: { in: menuItemIds },
+        menuItem: { trackInventory: true },
+      },
+      select: {
+        menuItemId: true,
+        items: {
+          select: { ingredientId: true, qtyBase: true, wastePct: true },
         },
-      });
-      // Las líneas libres (servicios, bonos) no salen de la carta y no tienen
-      // receta: no descuentan inventario. Se excluyen antes de explotar el
-      // consumo para no buscarles una receta que no existe.
-      const menuLines = items.filter(
-        (i): i is typeof i & { menuItemId: string } => i.menuItemId !== null,
-      );
-      const menuItemIds = [...new Set(menuLines.map((i) => i.menuItemId))];
-      const recipes = await tx.recipe.findMany({
-        where: {
-          restaurantId: order.restaurantId,
-          menuItemId: { in: menuItemIds },
-          menuItem: { trackInventory: true },
-        },
-        select: {
-          menuItemId: true,
-          items: {
-            select: { ingredientId: true, qtyBase: true, wastePct: true },
+        modifierItems: {
+          select: {
+            modifierId: true,
+            optLabel: true,
+            ingredientId: true,
+            qtyBase: true,
+            wastePct: true,
           },
-          modifierItems: {
-            select: {
-              modifierId: true,
-              optLabel: true,
-              ingredientId: true,
-              qtyBase: true,
-              wastePct: true,
-            },
-          },
         },
-      });
-      const recipeMap = new Map<string, ConsumptionRecipe>(
-        recipes
-          .filter((r) => r.menuItemId)
-          .map((r) => [
-            r.menuItemId!,
-            { items: r.items, modifierItems: r.modifierItems },
-          ]),
-      );
-      totals = explodeOrderConsumption(
-        menuLines.map((i) => ({
-          menuItemId: i.menuItemId,
-          qty: i.qty,
-          cancelledAt: i.cancelledAt,
-          cancellationKind: i.cancellationKind,
-          roundCancelled: i.round?.status === "cancelled",
-          modifierSelections: i.modifierSelections,
-        })),
-        recipeMap,
-      );
+      },
+    });
+    const recipeMap = new Map<string, ConsumptionRecipe>(
+      recipes
+        .filter((r) => r.menuItemId)
+        .map((r) => [
+          r.menuItemId!,
+          { items: r.items, modifierItems: r.modifierItems },
+        ]),
+    );
+    totals = explodeOrderConsumption(
+      menuLines.map((i) => ({
+        menuItemId: i.menuItemId,
+        qty: i.qty,
+        cancelledAt: i.cancelledAt,
+        cancellationKind: i.cancellationKind,
+        roundCancelled: i.round?.status === "cancelled",
+        modifierSelections: i.modifierSelections,
+      })),
+      recipeMap,
+    );
 
-      // Categorías sin inventario: sus insumos no consumen stock aunque la
-      // receta los use (agua de la llave, servicios, etc.).
-      const excluded = order.restaurant.inventoryExcludedCategories;
-      if (excluded.length > 0 && totals.size > 0) {
-        const ings = await tx.ingredient.findMany({
-          where: { id: { in: [...totals.keys()] } },
-          select: { id: true, category: true },
-        });
-        const skip = new Set(excluded);
-        for (const ing of ings) {
-          if (ing.category && skip.has(ing.category)) totals.delete(ing.id);
-        }
+    // Categorías sin inventario: sus insumos no consumen stock aunque la
+    // receta los use (agua de la llave, servicios, etc.).
+    const excluded = order.restaurant.inventoryExcludedCategories;
+    if (excluded.length > 0 && totals.size > 0) {
+      const ings = await tx.ingredient.findMany({
+        where: { id: { in: [...totals.keys()] } },
+        select: { id: true, category: true },
+      });
+      const skip = new Set(excluded);
+      for (const ing of ings) {
+        if (ing.category && skip.has(ing.category)) totals.delete(ing.id);
       }
     }
+  }
 
-    // Claim idempotente: si otro worker ya marcó, no tocamos nada.
-    const claim = await tx.order.updateMany({
-      where: { id: orderId, stockConsumedAt: null },
-      data: { stockConsumedAt: new Date() },
-    });
-    if (claim.count === 0) return { status: "already" as const };
+  // Claim idempotente: si otro worker ya marcó, no tocamos nada.
+  const claim = await tx.order.updateMany({
+    where: { id: orderId, stockConsumedAt: null },
+    data: { stockConsumedAt: new Date() },
+  });
+  if (claim.count === 0) return { status: "already" as const };
 
-    let movements = 0;
-    for (const [ingredientId, qtyBase] of totals) {
-      const result = await applyStockMovement(
-        tx,
-        {
-          restaurantId: order.restaurantId,
-          ingredientId,
-          kind: "sale_consumption",
-          qtyBase,
-          orderId,
-        },
-        // Un insumo descatalogado con receta viva sigue consumiendo —
-        // mismo criterio que los cierres de conteo.
-        { allowInactive: true, skipUntracked: true },
-      );
-      if (result) movements++;
-    }
-    return modulesOn
-      ? { status: "consumed" as const, movements }
-      : { status: "modules_off" as const };
-  }, { timeout: 30_000 });
+  let movements = 0;
+  for (const [ingredientId, qtyBase] of totals) {
+    const result = await applyStockMovement(
+      tx,
+      {
+        restaurantId: order.restaurantId,
+        ingredientId,
+        kind: "sale_consumption",
+        qtyBase,
+        orderId,
+      },
+      // Un insumo descatalogado con receta viva sigue consumiendo —
+      // mismo criterio que los cierres de conteo.
+      { allowInactive: true, skipUntracked: true },
+    );
+    if (result) movements++;
+  }
+  return modulesOn
+    ? { status: "consumed" as const, movements }
+    : { status: "modules_off" as const };
+
 }
 
 /**

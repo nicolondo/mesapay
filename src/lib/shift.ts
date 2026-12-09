@@ -10,6 +10,7 @@
 // via a unique partial index in code (Prisma doesn't model partial
 // uniques) — see openShift().
 
+import { canReleaseEmptyTable, emptyTableCounts } from "@/lib/orders/emptyTable";
 import type { Payment, PaymentMethod } from "@prisma/client";
 import { db } from "@/lib/db";
 import { NOT_MANUAL_INVOICE } from "@/lib/manualInvoice";
@@ -208,7 +209,7 @@ export async function listOpenOrders(restaurantId: string, since: Date) {
       status: { notIn: ["paid", "cancelled"] },
       // Una factura manual no es una cuenta del salón: no frena el cierre
       // (vive en Facturas manuales, puede seguir abierta días).
-      ...NOT_MANUAL_INVOICE,
+      AND: [NOT_MANUAL_INVOICE],
       // Las del turno… y toda cuenta FACTURADA sin cobrar, aunque venga de
       // un turno anterior: una factura emitida que nadie cobró (el cliente
       // se fue) no puede quedar olvidada en una mesa. Se cobra o se anula
@@ -217,6 +218,8 @@ export async function listOpenOrders(restaurantId: string, since: Date) {
     }),
     select: {
       id: true,
+      _count: { select: emptyTableCounts },
+      compedAt: true, taxCents: true, tipCents: true,
       shortCode: true,
       subtotalCents: true,
       totalCents: true,
@@ -229,11 +232,12 @@ export async function listOpenOrders(restaurantId: string, since: Date) {
       // Factura emitida ANTES de cobrar: la cuenta está "facturada,
       // pendiente de pago" — se cobra, o se anula con nota crédito si el
       // cliente se fue. El cierre la nombra para que no pase de largo.
-      simpleInvoice: { select: { invoiceNumber: true, snapshot: true } },
+      simpleInvoice: { select: { id: true, invoiceNumber: true, snapshot: true } },
     },
     orderBy: { createdAt: "asc" },
   });
-  return rows.map(({ simpleInvoice, ...o }) => ({
+  return rows.map(({ simpleInvoice, _count, ...o }) => ({
+    canRelease: canReleaseEmptyTable({ ...o, simpleInvoice }, _count.items, _count.payments),
     ...o,
     invoiceDocumentNumber: simpleInvoice
       ? formatInvoiceNumber(

@@ -325,6 +325,7 @@ export default async function TablesPage({
       pendingForRisk.length > 0 || (order.needsWaiter === true);
     const visualState = computeVisualState({
       hasActiveOrder: true,
+      canRelease: activeOrder.canRelease,
       recentlyPaid: false,
       hasPendingRequest,
       hasReadyItems,

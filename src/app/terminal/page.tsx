@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { terminalTablesWhere } from "@/lib/tables/salonTables";
 import { getActiveContext } from "@/lib/activeRestaurant";
 import { computeOrderTotals } from "@/lib/orderTotals";
+import { canReleaseEmptyTable } from "@/lib/orders/emptyTable";
 import { isCashMethod } from "@/lib/payments/methods";
 import { TerminalGrid } from "./TerminalGrid";
 import { usableTerminalDevices } from "@/lib/payments/terminalAvailability";
@@ -193,6 +194,7 @@ export default async function TerminalPage() {
       ? null
       : salonVisualStateOf(
           {
+            canRelease: canReleaseEmptyTable({ ...order, table: t }, order.items.length, order.payments.length),
             outstandingCents: totals.outstandingCents,
             items: order.items,
             payments: order.payments,

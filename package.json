@@ -8,6 +8,7 @@
     "start": "next start -p 3300",
     "lint": "eslint",
     "test": "vitest run",
+    "competencia:artefactos": "node scripts/check-competencia-artefactos.mjs",
     "crawl": "node e2e/crawl.mjs",
     "e2e": "playwright test",
     "i18n:sync": "node scripts/i18n-sync.mjs",

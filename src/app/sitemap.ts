@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { db } from "@/lib/db";
 import { LEGAL_DOCUMENTS, LEGAL_PATHS, type LegalDocumentId } from "@/content/legal";
+import { COMPARATIVA_PATH, ESTUDIO } from "@/content/competencia";
 
 // Sitemap para Google (https://mesapay.co/sitemap.xml). Superficies públicas
 // indexables: la landing + la página pública de reservas de cada comercio
@@ -39,6 +40,19 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "yearly" as const,
       priority: 0.3,
     })),
+    // Estudio público de competencia. Sólo se lista cuando sus datos están
+    // verificados: mientras no lo estén, la página responde `noindex` y
+    // anunciarla en el sitemap sería contradecirla.
+    ...(ESTUDIO.verificado
+      ? [
+          {
+            url: `${BASE}${COMPARATIVA_PATH}`,
+            lastModified: new Date(`${ESTUDIO.fechaCorte}T12:00:00Z`),
+            changeFrequency: "monthly" as const,
+            priority: 0.7,
+          },
+        ]
+      : []),
     // Presentación comercial (HTML estático en public/presentacion).
     {
       url: `${BASE}/presentacion`,

@@ -11,6 +11,8 @@ export const CONTACT_EMAIL = "info@mesapay.co";
 export const ROUTES = {
   /** Presentación comercial pública (20 pantallas, móvil primero). */
   deck: "/presentacion",
+  /** Estudio público de costos y funciones de la competencia. */
+  comparativa: "/comparativa",
   /** Registro del restaurante (crea el comercio en plan de prueba). */
   signup: "/signup/restaurant",
   signin: "/signin",

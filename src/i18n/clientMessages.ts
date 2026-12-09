@@ -62,6 +62,7 @@ export const FULL_CATALOG_AREAS = [
  * Orden alfabético; el test dice exactamente qué falta o sobra.
  */
 export const CLIENT_NAMESPACES = {
+  comparativa: [],
   "crm-connector": [],
   cuenta: [],
   factura: ["emailInvoice", "staffPrint"],

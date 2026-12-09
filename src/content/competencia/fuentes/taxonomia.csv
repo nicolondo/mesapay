@@ -1,0 +1,52 @@
+bloque,bloque_nombre,id,nombre,tipo,prioritaria
+A,Comensal,A1,Carta digital por QR,enum,si
+A,Comensal,A2,El comensal pide desde su celular en la mesa,enum,si
+A,Comensal,A3,El comensal paga desde su celular en la mesa,enum,si
+A,Comensal,A4,Dividir la cuenta,enum,si
+A,Comensal,A5,Propina digital configurable,enum,no
+A,Comensal,A6,Pedido para recoger con prepago,enum,no
+A,Comensal,A7,Cuenta de cliente o fidelización,enum,no
+A,Comensal,A8,Carta en varios idiomas,enum,si
+B,Salón y servicio,B1,Toma de pedidos del mesero en celular o tablet,enum,si
+B,Salón y servicio,B2,Mapa o tablero de mesas en vivo,enum,si
+B,Salón y servicio,B3,Mover platos o cuentas entre mesas,enum,no
+B,Salón y servicio,B4,Llamar al mesero o pedir la cuenta desde la mesa,enum,no
+B,Salón y servicio,B5,Reservas de mesa,enum,si
+B,Salón y servicio,B6,"Cortesías, anulaciones con motivo y auditoría",enum,no
+C,Cocina y bar,C1,Pantallas de cocina y bar (KDS),enum,si
+C,Cocina y bar,C2,Varias estaciones de preparación,enum,no
+C,Cocina y bar,C3,Impresión de comandas,enum,no
+C,Cocina y bar,C4,"Tiempos, alertas y «marchar»",enum,no
+D,Caja y cobro,D1,POS de mostrador o venta rápida,enum,no
+D,Caja y cobro,D2,Datáfono integrado,enum,si
+D,Caja y cobro,D3,Pagos mixtos y abonos parciales,enum,si
+D,Caja y cobro,D4,"Efectivo, arqueo y cierre de turno",enum,si
+D,Caja y cobro,D5,Links de pago,enum,no
+D,Caja y cobro,D6,Apple Pay y Google Pay,enum,no
+D,Caja y cobro,D7,"PSE, transferencias y Bre-B",enum,no
+D,Caja y cobro,D8,Bonos o tarjetas de regalo,enum,no
+D,Caja y cobro,D9,Ventas a crédito y cartera de clientes,enum,no
+E,Fiscal,E1,Facturación electrónica DIAN,enum,si
+E,Fiscal,E2,Documento equivalente POS electrónico,enum,si
+E,Fiscal,E3,Notas crédito electrónicas,enum,si
+E,Fiscal,E4,Documento soporte en compras,enum,no
+E,Fiscal,E5,Retenciones en compras y ventas,enum,no
+E,Fiscal,E6,Nómina electrónica,enum,no
+F,Inventario y costos,F1,Inventario de insumos,enum,si
+F,Inventario y costos,F2,Recetas y costo de plato,enum,si
+F,Inventario y costos,F3,"Compras, proveedores y cuentas por pagar",enum,no
+F,Inventario y costos,F4,Conteos físicos y ajustes,enum,no
+F,Inventario y costos,F5,Traslados de inventario entre sedes,enum,no
+G,Administración y plataforma,G1,Contabilidad integrada,enum,si
+G,Administración y plataforma,G2,Reportes y analítica de ventas,enum,no
+G,Administración y plataforma,G3,Varias sedes o grupos,enum,si
+G,Administración y plataforma,G4,"Personal, turnos y nómina",enum,no
+G,Administración y plataforma,G5,"CRM, campañas y encuestas",enum,no
+G,Administración y plataforma,G6,Domicilios propios o agregadores,enum,si
+G,Administración y plataforma,G7,API pública e integraciones,enum,no
+G,Administración y plataforma,G8,Funciona sin internet,enum,si
+G,Administración y plataforma,G9,Funciones con inteligencia artificial,enum,no
+G,Administración y plataforma,G10,Canales y horario de soporte,texto,no
+G,Administración y plataforma,G11,Hardware que exige o vende,texto,no
+G,Administración y plataforma,G12,Implementación y capacitación,texto,no
+G,Administración y plataforma,G13,"Permanencia, cancelación y prueba gratis",texto,no

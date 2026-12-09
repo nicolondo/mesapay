@@ -171,6 +171,7 @@
       "product": "Product",
       "start": "Getting started",
       "plans": "Plans",
+      "comparativa": "Comparison",
       "faq": "FAQ",
       "signIn": "Sign in",
       "bookDemo": "Book a demo",
@@ -419,6 +420,297 @@
       "contact": "Contact",
       "copyright": "© {year} MESAPAY · Medellín",
       "madeFor": "Made for waiters, cooks and owners."
+    }
+  },
+  "comparativa": {
+    "meta": {
+      "title": "Price and feature comparison of restaurant software",
+      "description": "A study of the restaurant systems operating in Colombia: published prices, payment commissions and 51 features, with the source and consultation date for every data point."
+    },
+    "eyebrow": "Market study",
+    "title": "What each restaurant system in Colombia publishes",
+    "intro": "Prices, commissions and features of {competidores} providers operating in Colombia. Public sources and MESAPAY’s own statement, identified in each section: every figure and every cell links to the source where it was checked.",
+    "cutoff": "Data checked on {fecha}",
+    "methodLine": "Public sources from each provider —its pricing page, product pages and documentation— and, where indicated, MESAPAY’s statement about its own product. No quotes, no demos and no third-party reviews. What is not published is marked as not published; it is not estimated.",
+    "downloadPdf": "Download the study as a PDF",
+    "downloadPdfNote": "PDF in Spanish, including the appendix of international reference providers",
+    "draft": {
+      "title": "Draft under verification",
+      "body": "The figures on this page are being reviewed and may change. While they are, the page is not indexed by search engines and the PDF is marked as a draft."
+    },
+    "provisional": {
+      "title": "Data without independent verification",
+      "body": "This version still draws on the first round of research. The data the independent verification has already corrected goes in once the reviewed set is published."
+    },
+    "toc": {
+      "label": "Sections of the study",
+      "findings": "What the sources say",
+      "prices": "Published prices",
+      "examples": "Cost examples",
+      "payments": "Payment commissions",
+      "matrix": "What each system does",
+      "method": "Method and limits",
+      "sources": "Sources"
+    },
+    "findings": {
+      "eyebrow": "Sourced statements",
+      "title": "What the sources say",
+      "intro": "Each point is a statement with its source. The study draws no conclusion about a provider that one of its own pages does not support.",
+      "empty": "The findings of this study are under verification. They are published once each one has an accredited source.",
+      "source": "Source: {dominio}, checked on {fecha}"
+    },
+    "prices": {
+      "eyebrow": "Published prices",
+      "title": "Prices published by each provider",
+      "intro": "The plan, the price, how often it is charged, what it includes, what limits it has and what is charged separately, exactly as it appears on the provider's page.",
+      "note": "They are not sorted by price. Two plans are not comparable until you read their limits and what each one leaves out.",
+      "caption": "Plans published by {proveedor}",
+      "colPlan": "Plan",
+      "colPrice": "Published price",
+      "colDetail": "What it includes, limits and separate charges",
+      "noPrice": "Rate not published",
+      "price": "{monto} a month",
+      "unit": "per {unidad}",
+      "period": "Billing: {texto}",
+      "includes": "Includes",
+      "limits": "Limits",
+      "extras": "Charged separately",
+      "trial": "Commitment and trial",
+      "vat": "VAT: {estado}",
+      "secondarySource": "Secondary source",
+      "source": "Source: {dominio}, checked on {fecha}",
+      "taxes": "Published rates may not include taxes or withholdings; check with your accountant.",
+      "mesapay": {
+        "title": "MESAPAY",
+        "note": "As of the cut-off date, the study does not include a MESAPAY subscription fee.",
+        "detail": "Its stated payment commission is in “Payment commissions”, and its features, including its “no” and “partial” entries, are in the matrix on this same page."
+      },
+      "from": "from {monto}",
+      "conflict": "Conflicting sources",
+      "unverifiable": "Unverified",
+      "corrected": "Corrected during verification",
+      "condition": "Condition: {texto}",
+      "hardware": "Devices: {texto}",
+      "noFixed": "Not stated",
+      "zeroFixed": "No fixed fee",
+      "softwareCharge": "The software's own charge on sales",
+      "softwareChargeBase": "Calculation base: {base}",
+      "foreignNote": "Offers the provider publishes for other countries are not part of this comparison. They are in the PDF appendix, in their original currency.",
+      "empty": "Publishes no rates for Colombia.",
+      "discount": "Annual discount"
+    },
+    "examples": {
+      "eyebrow": "Cost examples",
+      "title": "Recurring cost examples",
+      "intro": "These are neither prices nor quotes: they are sums worked out from published rates and from the assumptions written beside each amount. Change an assumption and the result changes.",
+      "note": "Only the examples that hold up against published information appear here. Software and payment commissions are not added together: they are different services from different providers.",
+      "profileLabel": "Restaurant profile",
+      "profileHint": "The three profiles are defined in the method section.",
+      "caption": "Recurring cost examples for profile {perfil}",
+      "colProvider": "Provider and plan considered",
+      "colAmount": "Per month",
+      "colConditions": "Conditions of the example",
+      "estado": {
+        "ejemplo_confirmado": "Confirmed example",
+        "ejemplo_condicional": "Conditional example",
+        "ejemplo_confirmadoHelp": "The items charged and the conditions of the calculation are accredited in the source.",
+        "ejemplo_condicionalHelp": "The calculation only holds if the assumptions written beside it are accepted."
+      },
+      "empty": "For this profile there is no example that holds up against published information.",
+      "notCalculable": {
+        "title": "Not calculable from public information",
+        "intro": "For profile {perfil}, these providers do not publish everything needed to close a sum. No figure is assigned to them.",
+        "caption": "Providers with no calculable cost for profile {perfil}",
+        "colProvider": "Provider",
+        "colReason": "What is missing"
+      },
+      "source": "Source: {dominio}, checked on {fecha}",
+      "alternative": "Variant of the same example",
+      "formula": "Sum: {formula}",
+      "layerSoftware": "Software",
+      "layerPayments": "Payment processing"
+    },
+    "payments": {
+      "eyebrow": "Payment commissions",
+      "title": "Payment commissions",
+      "intro": "These are charged by whoever processes the payment, not by whoever sells the software. They are published exactly as each provider publishes them, with no taxes added.",
+      "note": "Where the source is a regulatory report, the figure is the weighted average that bank reported for the quarter, network and segment indicated: it is not a rate offered to any particular restaurant.",
+      "taxes": "Published rates may not include taxes or withholdings; check with your accountant.",
+      "caption": "Commissions published by {proveedor}",
+      "colMethod": "Payment method",
+      "colRate": "Published rate",
+      "colFixed": "Fixed per transaction",
+      "colVat": "VAT according to the provider",
+      "colSettlement": "Settlement time",
+      "mesapayTitle": "MESAPAY",
+      "mesapay": "MESAPAY does not publish its payment commission.",
+      "excludedTitle": "One provider is left out of this table",
+      "reports": {
+        "title": "Observations from the regulatory report",
+        "intro": "Each row is what one entity reported to Credibanco for a quarter, a network, a product and a segment. It is not a rate offered to a restaurant, the rows are not averaged together and they are not ranked.",
+        "caption": "Commissions reported by entity in {segmento}, {periodo}",
+        "colEntity": "Reporting entity",
+        "colCredit": "Credit: min / max / average",
+        "colDebit": "Debit: min / max / average",
+        "colContext": "Network, product and period",
+        "sheet": "Sheet {hoja}, cells {credito} and {debito}",
+        "noData": "No data",
+        "bank": "Acquiring banks",
+        "aggregator": "Aggregators"
+      },
+      "noFixed": "Not stated",
+      "zeroFixed": "No fixed fee",
+      "declared": "Figure stated by MESAPAY",
+      "mesapayRate": "{tasa} on {franquicias}, when charging with a card terminal.",
+      "mesapayPending": "MESAPAY’s statement does not specify {conceptos}.",
+      "pendingSeparator": ", ",
+      "declaredBy": "Stated by MESAPAY on {fecha}. It is not a rate taken from a public page, unlike the ones above.",
+      "mesapayNoTotal": "A single rate is not enough to work out what processing a profile’s payments would cost, so MESAPAY does not appear in the cost examples.",
+      "pending": {
+        "iva": "VAT",
+        "fijo": "the fixed charge per transaction",
+        "otrasFranquicias": "the other card networks",
+        "creditoDebito": "the difference between credit and debit",
+        "plazoAbono": "the settlement time"
+      },
+      "pendingLast": " or ",
+      "quotesTitle": "Verbatim quotes for these rates"
+    },
+    "matrix": {
+      "eyebrow": "Features",
+      "title": "What each system does",
+      "intro": "{acreditadas} of the {celdas} cells of the {competidores} providers have public evidence. MESAPAY appears as a row reviewed in-house. Each documented cell links to the source where it was checked.",
+      "legendLabel": "How to read the matrix",
+      "evidenceLanguage": "Evidence notes are published in the language of the study, Spanish, exactly as they were read in the source.",
+      "caption": "Block {bloque}: {nombre}",
+      "scrollHint": "The table scrolls horizontally; the provider column stays in place.",
+      "cellLabelShort": "{proveedor}, {funcionalidad}: {valor}",
+      "textTitle": "Support, hardware, onboarding and contract",
+      "textIntro": "These four rows are not a yes or a no: each provider publishes its own terms and they are recorded verbatim.",
+      "coverage": "{acreditadas} of {celdas} cells in this block have public documentation; {noVerificadas} do not.",
+      "scopeTitle": "Scope of the \"partial\" entries in this block",
+      "onlyAccredited": "Show the full matrix",
+      "allCells": "Show only the highlighted features",
+      "filtered": "Showing the {funcionalidades} highlighted features and the {competidores} providers with at least {umbral} documented cells. The full view has all {total} features and every provider.",
+      "emptyBlock": "This block has no documented cells.",
+      "quote": "“{cita}”",
+      "mesapayCaveat": "MESAPAY's row comes from reviewing its own product; the others come only from what each provider publishes. That is why MESAPAY has every cell resolved and the others do not: it is a difference in available documentation, not in the products.",
+      "full": "Full view: all {total} features and every provider on the page. Most cells have no public documentation.",
+      "evidenceTitle": "Evidence for the documented cells",
+      "evidenceIntro": "The quote, the scope and the source of every cell in this block that has public documentation.",
+      "scope": "Scope: {texto}",
+      "mesapayScope": "What each MESAPAY cell includes and requires"
+    },
+    "valores": {
+      "si": "Yes",
+      "parcial": "Partial",
+      "no": "No",
+      "no_verificado": "Not verified",
+      "siHelp": "The provider's own source states it.",
+      "parcialHelp": "It does it, but with a narrower scope than the feature described; the scope is written below the table.",
+      "noHelp": "A source from the provider states that it does not do it.",
+      "no_verificadoHelp": "We found no public documentation confirming or ruling it out. It does not mean the provider does not do it."
+    },
+    "bloques": {
+      "A": "Diner",
+      "B": "Floor and service",
+      "C": "Kitchen and bar",
+      "D": "Register and payment",
+      "E": "Tax",
+      "F": "Inventory and costs",
+      "G": "Administration and platform"
+    },
+    "method": {
+      "eyebrow": "Method",
+      "title": "How this study was made",
+      "rules": {
+        "title": "Evidence rules",
+        "one": "Every data point comes from whoever publishes it: the provider’s own documentation (pricing, product or help); a public registry when the figure is not theirs, such as the Credibanco report or the exchange rate from Datos Abiertos; a secondary source, identified as such, when there is nothing else; and MESAPAY’s statement, labelled as a statement, for its own commission.",
+        "two": "Every published figure carries its link and the date it was checked. Only what appears verbatim in the source is placed in quotation marks.",
+        "three": "A feature is a \"no\" only when a source from the provider says so. With no public documentation, the cell stays \"not verified\", which is not a \"no\".",
+        "four": "No forms were filled in, no demos or quotes were requested, and no information about this project was shared with any provider.",
+        "five": "No \"total cost\" per provider is published. Prices are published as they stand and, separately, recurring cost examples with their assumptions written beside them.",
+        "six": "No tax is added to payment commissions: they are published exactly as the provider publishes them."
+      },
+      "profiles": {
+        "title": "The three profiles",
+        "intro": "They are assumptions of the study, not data from a real restaurant. They are used only for the cost examples, and the same profile is applied to every provider.",
+        "caption": "Assumptions for each restaurant profile",
+        "colProfile": "Profile",
+        "colSites": "Locations",
+        "colTables": "Tables",
+        "colRegisters": "Registers",
+        "colUsers": "Users",
+        "colKds": "Kitchen screens",
+        "colSales": "Monthly sales",
+        "colTx": "Transactions",
+        "colDigital": "Digital payment",
+        "note": "Treating transactions, orders and electronic documents as the same number is a modelling assumption: a restaurant may issue or charge a different number of each.",
+        "names": {
+          "P1": "Small",
+          "P2": "Medium",
+          "P3": "Group"
+        }
+      },
+      "rates": {
+        "title": "Conversion rates",
+        "intro": "Rates in another currency are kept in their original currency and the conversion is shown separately, using these rates from {fecha}.",
+        "trm_usd_cop": "US dollar",
+        "tasa_mxn_cop": "Mexican peso",
+        "tasa_uf_cop": "Chilean Unidad de Fomento",
+        "value": "{valor} COP"
+      },
+      "coverage": {
+        "title": "Coverage of this study",
+        "intro": "How much of the matrix ended up supported by a public source. It describes the work done, not the providers.",
+        "caption": "Cells with and without public documentation, by block",
+        "colBlock": "Block",
+        "colAccredited": "Documented",
+        "colUnverified": "Not documented",
+        "total": "{acreditadas} of {celdas} cells have public documentation ({porcentaje})."
+      },
+      "limits": {
+        "title": "Limits of this study",
+        "one": "It is a snapshot of {fecha}. Prices and plans change.",
+        "two": "It measures what each provider publishes, not what it delivers in a real installation.",
+        "three": "Providers that do not publish rates for Colombia are left without a price; no figure from another country was assigned to them.",
+        "four": "It includes no reviews, ratings or user opinions.",
+        "five": "MESAPAY's features come from a review of its own product, not from an external audit.",
+        "six": "A cell marked \"not verified\" does not describe the provider: it describes what we did not find published."
+      },
+      "pending": {
+        "title": "What still needs verifying",
+        "intro": "These topics are open and are not published until there is a source:"
+      },
+      "pendientes": {
+        "cotizaciones_no_publicadas": "The rates of providers that only quote through a demo, which this study did not request.",
+        "tramos_documentos_electronicos": "The exact tiers of electronic-document add-ons that are published as \"from\" a given price."
+      },
+      "discarded": {
+        "title": "Providers reviewed and left out",
+        "intro": "They were reviewed and left out, with the reason:"
+      },
+      "trademarks": "The trademarks and plan names cited belong to their respective owners. This study is not associated with or sponsored by them, and does not reproduce their logos, their colours or images of their products.",
+      "priceWarning": "Prices and terms may have changed after {fecha}.",
+      "correction": {
+        "title": "Spotted an out-of-date figure?",
+        "body": "Write to us at <email></email> and we will correct it."
+      }
+    },
+    "sources": {
+      "eyebrow": "Sources",
+      "title": "Every source consulted",
+      "intro": "{total} public sources cited across the study, all checked on {fecha} or earlier. Each date is the last time it was checked. MESAPAY’s own commission does not come from a public page: it is a statement, and it is labelled as such in its section.",
+      "caption": "Sources of the study with the date each was checked",
+      "colSource": "Source",
+      "colDate": "Checked",
+      "colUses": "Data points it supports",
+      "openInNewTab": "Opens in a new tab",
+      "openIndex": "Open the full index of sources",
+      "colRef": "No.",
+      "backToStudy": "Back to the study",
+      "backLabel": "Each number is the reference used by the study PDF.",
+      "metaDescription": "Index of the public sources consulted for the study of prices and features of restaurant software in Colombia."
     }
   },
   "order": {

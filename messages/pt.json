@@ -171,6 +171,7 @@
       "product": "Produto",
       "start": "Como começar",
       "plans": "Planos",
+      "comparativa": "Comparativo",
       "faq": "Perguntas",
       "signIn": "Entrar",
       "bookDemo": "Agende uma demo",
@@ -419,6 +420,297 @@
       "contact": "Contato",
       "copyright": "© {year} MESAPAY · Medellín",
       "madeFor": "Feito para garçons, cozinheiros e donos."
+    }
+  },
+  "comparativa": {
+    "meta": {
+      "title": "Comparativo de preços e funções de software para restaurantes",
+      "description": "Estudo dos sistemas para restaurantes que operam na Colômbia: preços publicados, comissões de pagamento e 51 funcionalidades, com a fonte e a data de consulta de cada dado."
+    },
+    "eyebrow": "Estudo de mercado",
+    "title": "O que cada sistema para restaurantes publica na Colômbia",
+    "intro": "Preços, comissões e funcionalidades de {competidores} fornecedores que operam na Colômbia. Fontes públicas e declaração da MESAPAY, identificadas em cada seção: cada valor e cada célula tem link para a fonte onde foi consultado.",
+    "cutoff": "Dados consultados em {fecha}",
+    "methodLine": "Fontes públicas de cada fornecedor —sua página de preços, de produto e sua documentação— e, onde se indica, a declaração da MESAPAY sobre o próprio produto. Sem cotações, sem demonstrações e sem avaliações de terceiros. O que não está publicado é marcado como não publicado; não se estima.",
+    "downloadPdf": "Baixar o estudo em PDF",
+    "downloadPdfNote": "PDF em espanhol, com o anexo de fornecedores internacionais de referência",
+    "draft": {
+      "title": "Rascunho em verificação",
+      "body": "Os números desta página estão em revisão e podem mudar. Enquanto estiverem, a página não é indexada em buscadores e o PDF sai marcado como rascunho."
+    },
+    "provisional": {
+      "title": "Dados sem verificação independente",
+      "body": "Esta versão ainda usa o primeiro levantamento. Os dados que a verificação independente já corrigiu entram quando o conjunto revisado for publicado."
+    },
+    "toc": {
+      "label": "Seções do estudo",
+      "findings": "O que dizem as fontes",
+      "prices": "Preços publicados",
+      "examples": "Exemplos de custo",
+      "payments": "Comissões de pagamento",
+      "matrix": "O que faz cada sistema",
+      "method": "Metodologia e limites",
+      "sources": "Fontes"
+    },
+    "findings": {
+      "eyebrow": "Afirmações com fonte",
+      "title": "O que dizem as fontes",
+      "intro": "Cada ponto é uma afirmação com a sua fonte. O estudo não tira conclusão sobre um fornecedor que uma página dele próprio não sustente.",
+      "empty": "Os achados deste estudo estão em verificação. São publicados quando cada um tiver a sua fonte acreditada.",
+      "source": "Fonte: {dominio}, consultado em {fecha}"
+    },
+    "prices": {
+      "eyebrow": "Preços publicados",
+      "title": "Preços publicados por cada fornecedor",
+      "intro": "O plano, o preço, a periodicidade, o que inclui, que limites tem e o que é cobrado à parte, exatamente como aparece na página do fornecedor.",
+      "note": "Não estão ordenados por preço. Dois planos não são comparáveis até ler os limites e o que cada um deixa de fora.",
+      "caption": "Planos publicados por {proveedor}",
+      "colPlan": "Plano",
+      "colPrice": "Preço publicado",
+      "colDetail": "O que inclui, limites e cobranças à parte",
+      "noPrice": "Não publica a tarifa",
+      "price": "{monto} por mês",
+      "unit": "por {unidad}",
+      "period": "Periodicidade: {texto}",
+      "includes": "Inclui",
+      "limits": "Limites",
+      "extras": "Cobrado à parte",
+      "trial": "Fidelidade e teste",
+      "vat": "IVA: {estado}",
+      "secondarySource": "Fonte secundária",
+      "source": "Fonte: {dominio}, consultado em {fecha}",
+      "taxes": "As tarifas publicadas podem não incluir impostos nem retenções; confirme com o seu contador.",
+      "mesapay": {
+        "title": "MESAPAY",
+        "note": "Na data de corte, o estudo não inclui uma tarifa de assinatura da MESAPAY.",
+        "detail": "A comissão de pagamentos declarada está em «Comissões de pagamento», e as funcionalidades, com os «não» e os «parcial», na matriz desta mesma página."
+      },
+      "from": "a partir de {monto}",
+      "conflict": "Fontes em conflito",
+      "unverifiable": "Sem verificar",
+      "corrected": "Corrigido na verificação",
+      "condition": "Condição: {texto}",
+      "hardware": "Equipamentos: {texto}",
+      "noFixed": "Não consta",
+      "zeroFixed": "Sem tarifa fixa",
+      "softwareCharge": "Cobrança do próprio software sobre a venda",
+      "softwareChargeBase": "Base de cálculo: {base}",
+      "foreignNote": "As ofertas que o fornecedor publica para outros países não entram nesta comparação. Estão no anexo do PDF, na moeda original.",
+      "empty": "Não publica tarifas para a Colômbia.",
+      "discount": "Desconto anual"
+    },
+    "examples": {
+      "eyebrow": "Exemplos de custo",
+      "title": "Exemplos de custo recorrente",
+      "intro": "Não são preços nem orçamentos: são contas feitas com tarifas publicadas e com as premissas escritas ao lado de cada valor. Muda uma premissa e muda o resultado.",
+      "note": "Só aparecem os exemplos que se sustentam com a informação publicada. O software e as comissões de pagamento não se somam: são serviços diferentes de fornecedores diferentes.",
+      "profileLabel": "Perfil de restaurante",
+      "profileHint": "Os três perfis estão definidos na metodologia.",
+      "caption": "Exemplos de custo recorrente no perfil {perfil}",
+      "colProvider": "Fornecedor e plano considerado",
+      "colAmount": "Por mês",
+      "colConditions": "Condições do exemplo",
+      "estado": {
+        "ejemplo_confirmado": "Exemplo confirmado",
+        "ejemplo_condicional": "Exemplo condicional",
+        "ejemplo_confirmadoHelp": "Os itens cobrados e as condições do cálculo estão acreditados na fonte.",
+        "ejemplo_condicionalHelp": "O cálculo só se sustenta se as premissas escritas ao lado forem aceitas."
+      },
+      "empty": "Neste perfil não há nenhum exemplo que se sustente com a informação publicada.",
+      "notCalculable": {
+        "title": "Não calculável com informação pública",
+        "intro": "No perfil {perfil}, estes fornecedores não publicam tudo o que é necessário para fechar uma conta. Nenhum valor lhes é atribuído.",
+        "caption": "Fornecedores sem custo calculável no perfil {perfil}",
+        "colProvider": "Fornecedor",
+        "colReason": "O que falta"
+      },
+      "source": "Fonte: {dominio}, consultado em {fecha}",
+      "alternative": "Variante do mesmo exemplo",
+      "formula": "Conta: {formula}",
+      "layerSoftware": "Software",
+      "layerPayments": "Processamento de pagamentos"
+    },
+    "payments": {
+      "eyebrow": "Comissões de pagamento",
+      "title": "Comissões de pagamento",
+      "intro": "São cobradas por quem processa o pagamento, não por quem vende o software. São publicadas exatamente como cada fornecedor as publica, sem acrescentar impostos.",
+      "note": "Quando a fonte é um relatório regulatório, o número é a média ponderada que aquele banco reportou para o trimestre, a bandeira e o segmento indicados: não é uma tarifa oferecida a um restaurante específico.",
+      "taxes": "As tarifas publicadas podem não incluir impostos nem retenções; confirme com o seu contador.",
+      "caption": "Comissões publicadas por {proveedor}",
+      "colMethod": "Meio de pagamento",
+      "colRate": "Taxa publicada",
+      "colFixed": "Fixo por transação",
+      "colVat": "IVA segundo o fornecedor",
+      "colSettlement": "Prazo de repasse",
+      "mesapayTitle": "MESAPAY",
+      "mesapay": "A MESAPAY não publica sua comissão de pagamentos.",
+      "excludedTitle": "Um fornecedor fica fora desta tabela",
+      "reports": {
+        "title": "Observações do relatório regulatório",
+        "intro": "Cada linha é o que uma entidade reportou à Credibanco para um trimestre, uma bandeira, um produto e um segmento. Não é uma tarifa oferecida a um restaurante, as linhas não são promediadas entre si e não formam um ranking.",
+        "caption": "Comissões reportadas por entidade em {segmento}, {periodo}",
+        "colEntity": "Entidade reportante",
+        "colCredit": "Crédito: mín. / máx. / média",
+        "colDebit": "Débito: mín. / máx. / média",
+        "colContext": "Bandeira, produto e período",
+        "sheet": "Planilha {hoja}, células {credito} e {debito}",
+        "noData": "Sem dado",
+        "bank": "Bancos adquirentes",
+        "aggregator": "Agregadores"
+      },
+      "noFixed": "Não consta",
+      "zeroFixed": "Sem tarifa fixa",
+      "declared": "Dado declarado pela MESAPAY",
+      "mesapayRate": "{tasa} em {franquicias}, cobrando com maquininha.",
+      "mesapayPending": "A declaração da MESAPAY não especifica {conceptos}.",
+      "pendingSeparator": ", ",
+      "declaredBy": "Declarado pela MESAPAY em {fecha}. Não é uma tarifa tirada de uma página pública, como as de cima.",
+      "mesapayNoTotal": "Com uma única taxa não dá para calcular quanto custaria processar os pagamentos de um perfil, por isso a MESAPAY não aparece nos exemplos de custo.",
+      "pending": {
+        "iva": "o IVA",
+        "fijo": "o custo fixo por transação",
+        "otrasFranquicias": "as demais bandeiras",
+        "creditoDebito": "a distinção entre crédito e débito",
+        "plazoAbono": "o prazo de repasse"
+      },
+      "pendingLast": " nem ",
+      "quotesTitle": "Citações literais destas tarifas"
+    },
+    "matrix": {
+      "eyebrow": "Funcionalidades",
+      "title": "O que faz cada sistema",
+      "intro": "{acreditadas} das {celdas} células dos {competidores} fornecedores têm evidência pública. A MESAPAY figura em uma linha de revisão própria. Cada célula documentada tem link para a fonte onde foi consultada.",
+      "legendLabel": "Como ler a matriz",
+      "evidenceLanguage": "As notas de evidência são publicadas no idioma do estudo, espanhol, exatamente como foram lidas na fonte.",
+      "caption": "Bloco {bloque}: {nombre}",
+      "scrollHint": "A tabela rola na horizontal; a coluna do fornecedor fica fixa.",
+      "cellLabelShort": "{proveedor}, {funcionalidad}: {valor}",
+      "textTitle": "Suporte, hardware, implantação e contrato",
+      "textIntro": "Estas quatro linhas não são um sim ou um não: cada fornecedor publica as suas condições e elas são registradas textualmente.",
+      "coverage": "{acreditadas} de {celdas} células deste bloco têm documentação pública; {noVerificadas} não.",
+      "scopeTitle": "Alcance dos «parcial» deste bloco",
+      "onlyAccredited": "Ver a matriz completa",
+      "allCells": "Ver só as funcionalidades destacadas",
+      "filtered": "São mostradas as {funcionalidades} funcionalidades destacadas e os {competidores} fornecedores com pelo menos {umbral} células documentadas. A visão completa traz as {total} funcionalidades e todos os fornecedores.",
+      "emptyBlock": "Neste bloco não há nenhuma célula documentada.",
+      "quote": "«{cita}»",
+      "mesapayCaveat": "A linha da MESAPAY vem de revisar o próprio produto; as demais vêm apenas do que cada fornecedor publica. Por isso a MESAPAY tem todas as células resolvidas e as outras não: é uma diferença de documentação disponível, não de produto.",
+      "full": "Visão completa: as {total} funcionalidades e todos os fornecedores da página. A maioria das células não tem documentação pública.",
+      "evidenceTitle": "Evidência das células documentadas",
+      "evidenceIntro": "A citação, o alcance e a fonte de cada célula deste bloco com documentação pública.",
+      "scope": "Alcance: {texto}",
+      "mesapayScope": "O que cada célula da MESAPAY inclui e exige"
+    },
+    "valores": {
+      "si": "Sim",
+      "parcial": "Parcial",
+      "no": "Não",
+      "no_verificado": "Não verificado",
+      "siHelp": "A fonte do fornecedor afirma.",
+      "parcialHelp": "Faz, mas com alcance menor que o da funcionalidade descrita; o alcance está escrito abaixo da tabela.",
+      "noHelp": "Existe uma fonte do fornecedor que diz que não faz.",
+      "no_verificadoHelp": "Não encontramos documentação pública que confirme ou descarte. Não significa que o fornecedor não faça."
+    },
+    "bloques": {
+      "A": "Cliente",
+      "B": "Salão e serviço",
+      "C": "Cozinha e bar",
+      "D": "Caixa e cobrança",
+      "E": "Fiscal",
+      "F": "Estoque e custos",
+      "G": "Administração e plataforma"
+    },
+    "method": {
+      "eyebrow": "Metodologia",
+      "title": "Como este estudo foi feito",
+      "rules": {
+        "title": "Regras de evidência",
+        "one": "Cada dado vem de quem o publica: a documentação do fornecedor (preços, produto ou ajuda); um registro público quando o dado não é dele, como o relatório da Credibanco ou a taxa de câmbio do Datos Abiertos; uma fonte secundária, identificada como tal, quando não há outra; e a declaração da MESAPAY, rotulada como declaração, para a sua própria comissão.",
+        "two": "Todo valor publicado leva o link e a data em que foi consultado. Só vai entre aspas o que aparece literal na fonte.",
+        "three": "Uma funcionalidade é «não» somente quando existe uma fonte do fornecedor que diz isso. Sem documentação pública, a célula fica em «não verificado», que não é um «não».",
+        "four": "Nenhum formulário foi preenchido, nenhuma demonstração ou orçamento foi solicitado, e nenhuma informação deste projeto foi compartilhada com fornecedor algum.",
+        "five": "Não é publicado um «custo total» por fornecedor. Os preços são publicados como estão e, à parte, exemplos de custo recorrente com as premissas escritas ao lado.",
+        "six": "Nenhum imposto é acrescentado às comissões de pagamento: são publicadas como o fornecedor as publica."
+      },
+      "profiles": {
+        "title": "Os três perfis",
+        "intro": "São premissas do estudo, não dados de um restaurante real. São usados apenas nos exemplos de custo, e o mesmo perfil é aplicado a todos os fornecedores.",
+        "caption": "Premissas de cada perfil de restaurante",
+        "colProfile": "Perfil",
+        "colSites": "Unidades",
+        "colTables": "Mesas",
+        "colRegisters": "Caixas",
+        "colUsers": "Usuários",
+        "colKds": "Telas de cozinha",
+        "colSales": "Vendas no mês",
+        "colTx": "Transações",
+        "colDigital": "Pagamento digital",
+        "note": "Tratar transações, pedidos e documentos eletrônicos como o mesmo número é uma premissa de modelagem: um restaurante pode emitir ou cobrar quantidades diferentes de cada um.",
+        "names": {
+          "P1": "Pequeno",
+          "P2": "Médio",
+          "P3": "Grupo"
+        }
+      },
+      "rates": {
+        "title": "Taxas de conversão",
+        "intro": "As tarifas em outra moeda ficam na moeda original e a conversão vai à parte, com estas taxas de {fecha}.",
+        "trm_usd_cop": "Dólar norte-americano",
+        "tasa_mxn_cop": "Peso mexicano",
+        "tasa_uf_cop": "Unidad de Fomento do Chile",
+        "value": "{valor} COP"
+      },
+      "coverage": {
+        "title": "Cobertura deste estudo",
+        "intro": "Quanto da matriz ficou sustentado por uma fonte pública. Descreve o trabalho feito, não os fornecedores.",
+        "caption": "Células com e sem documentação pública, por bloco",
+        "colBlock": "Bloco",
+        "colAccredited": "Com documentação",
+        "colUnverified": "Sem documentação",
+        "total": "{acreditadas} de {celdas} células têm documentação pública ({porcentaje})."
+      },
+      "limits": {
+        "title": "Limites deste estudo",
+        "one": "É uma foto de {fecha}. Preços e planos mudam.",
+        "two": "Mede o que cada fornecedor publica, não o que entrega em uma instalação real.",
+        "three": "Os fornecedores que não publicam tarifas para a Colômbia ficam sem preço; não lhes foi atribuído um valor de outro país.",
+        "four": "Não inclui avaliações, notas nem opiniões de usuários.",
+        "five": "As funcionalidades da MESAPAY vêm de uma revisão do próprio produto, não de uma auditoria externa.",
+        "six": "Uma célula em «não verificado» não descreve o fornecedor: descreve o que não encontramos publicado."
+      },
+      "pending": {
+        "title": "O que falta verificar",
+        "intro": "Estes temas estão abertos e não são publicados até haver fonte:"
+      },
+      "pendientes": {
+        "cotizaciones_no_publicadas": "As tarifas dos fornecedores que só orçam por demonstração, que este estudo não solicitou.",
+        "tramos_documentos_electronicos": "As faixas exatas dos complementos de documentos eletrônicos publicados como «a partir de» um valor."
+      },
+      "discarded": {
+        "title": "Fornecedores revisados e descartados",
+        "intro": "Foram revisados e ficaram de fora, com o motivo:"
+      },
+      "trademarks": "As marcas e os nomes de plano citados pertencem aos seus titulares. Este estudo não é associado nem patrocinado por eles, e não reproduz seus logos, suas cores ou imagens de seus produtos.",
+      "priceWarning": "Os preços e as condições podem ter mudado depois de {fecha}.",
+      "correction": {
+        "title": "Viu um dado desatualizado?",
+        "body": "Escreva para <email></email> e nós corrigimos."
+      }
+    },
+    "sources": {
+      "eyebrow": "Fontes",
+      "title": "Todas as fontes consultadas",
+      "intro": "{total} fontes públicas citadas nas seções do estudo, todas consultadas em {fecha} ou antes. A data de cada uma é a da última consulta. A comissão da própria MESAPAY não sai de uma página pública: é uma declaração, e assim figura na sua seção.",
+      "caption": "Fontes do estudo com a data de consulta",
+      "colSource": "Fonte",
+      "colDate": "Consultada",
+      "colUses": "Dados que sustenta",
+      "openInNewTab": "Abre em uma nova aba",
+      "openIndex": "Ver o índice completo de fontes",
+      "colRef": "N.º",
+      "backToStudy": "Voltar ao estudo",
+      "backLabel": "Cada número é a referência usada pelo PDF do estudo.",
+      "metaDescription": "Índice das fontes públicas consultadas para o estudo de preços e funcionalidades de software para restaurantes na Colômbia."
     }
   },
   "order": {

@@ -1,0 +1,18 @@
+{
+  "comentario": "Generado por scripts/build-competencia-pdf.mjs. No se edita a mano: se regenera el PDF.",
+  "fechaCorte": "2026-12-08",
+  "verificado": false,
+  "estudio": {
+    "ruta": "src/content/competencia/estudio.json",
+    "sha256": "e79595c30ddc47181296a46dd9e8f62f7ee74ea715979c06b316da9d69fb06d2"
+  },
+  "pdf": {
+    "ruta": "public/comparativa/MESAPAY-estudio-competencia-2026-12.pdf",
+    "sha256": "9ff69ac0d7f80900c1c356c4249feed319e78a279a0d2f7b2b2c307d538ed249",
+    "bytes": 1002060,
+    "paginas": 79,
+    "enlacesWeb": 492,
+    "enlacesInternos": 619,
+    "destinos": 170
+  }
+}

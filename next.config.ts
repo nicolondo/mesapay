@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 import createNextIntlPlugin from "next-intl/plugin";
+import estudioCompetencia from "./src/content/competencia/estudio.json";
 
 // next-intl: apunta al request config (modo sin routing por URL).
 const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
@@ -21,10 +22,21 @@ const nextConfig: NextConfig = {
   // El checkout y /operator/caja necesitan el Referer con la ruta completa dentro
   // del mismo origen. Si se oculta, volver de un abono abre una ficha en blanco.
   async headers() {
-    return [{ source: "/crm-connector/authorize", headers: [
-      { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
-      { key: "Referrer-Policy", value: "no-referrer" },
-    ] }];
+    return [
+      { source: "/crm-connector/authorize", headers: [
+        { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+        { key: "Referrer-Policy", value: "no-referrer" },
+      ] },
+      // El PDF del estudio es un archivo estático: la etiqueta `robots` de
+      // la página no lo cubre. Mientras el estudio esté en verificación,
+      // tampoco debe indexarse por su cuenta.
+      ...(estudioCompetencia.verificado
+        ? []
+        : [{
+            source: "/comparativa/:archivo*.pdf",
+            headers: [{ key: "X-Robots-Tag", value: "noindex" }],
+          }]),
+    ];
   },
   // Presentación comercial pública (mesapay.co/presentacion): un HTML
   // estático en public/presentacion/ con sus capturas. Next no sirve

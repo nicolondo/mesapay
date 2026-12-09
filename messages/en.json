@@ -496,7 +496,8 @@
       "softwareCharge": "The software's own charge on sales",
       "softwareChargeBase": "Calculation base: {base}",
       "foreignNote": "Offers the provider publishes for other countries are not part of this comparison. They are in the PDF appendix, in their original currency.",
-      "empty": "Publishes no rates for Colombia."
+      "empty": "Publishes no rates for Colombia.",
+      "discount": "Annual discount"
     },
     "examples": {
       "eyebrow": "Cost examples",

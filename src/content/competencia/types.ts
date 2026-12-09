@@ -68,8 +68,11 @@ export type Celda = {
   citaTextual: string;
   url: string | null;
   urlAdicional: string | null;
+  /** Páginas consultadas para decidir la celda; no acreditan el valor. */
   fuentesConsultadas: string[];
   fecha: string | null;
+  /** Fecha de revisión de la celda, también en las no verificadas. */
+  fechaRevision: string | null;
 };
 
 export type Plan = {
@@ -104,6 +107,8 @@ export type Plan = {
   notaVerificacion: string;
   /** `lista`, `desde`, `fuentes en conflicto`, `componente Wompi`… */
   tipoPrecio: string;
+  /** URL que respalda cada campo concreto del plan: `{ limites: "https://…" }`. */
+  fuentesPorCampo: Record<string, string>;
 };
 
 /**
@@ -122,10 +127,17 @@ export type Costo = {
   capa: Capa;
   /** Pesos/mes del ejemplo. `null` en las filas que no son ejemplo. */
   monto: number | null;
-  /** Aritmética que reproduce el ejemplo. */
+  /** Aritmética que reproduce el ejemplo, tal como la escribió la fuente. */
   formula: string;
+  /** La misma cuenta con la convención de números de MESAPAY, para leerla. */
+  formulaLegible: string;
   /** Segunda hipótesis del mismo ejemplo, con sus propias condiciones. */
-  alternativa: { monto: number | null; condiciones: string; formula: string } | null;
+  alternativa: {
+    monto: number | null;
+    condiciones: string;
+    formula: string;
+    formulaLegible: string;
+  } | null;
   software: number | null;
   documentos: number | null;
   /** Cobro variable: % sobre ventas del software, o comisión del procesador. */

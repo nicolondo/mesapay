@@ -496,7 +496,8 @@
       "softwareCharge": "Cargo del propio software sobre la venta",
       "softwareChargeBase": "Base de cálculo: {base}",
       "foreignNote": "Las ofertas que el proveedor publica para otros países no entran en esta comparación. Están en el anexo del PDF, en su moneda original.",
-      "empty": "No publica tarifas para Colombia."
+      "empty": "No publica tarifas para Colombia.",
+      "discount": "Descuento anual"
     },
     "examples": {
       "eyebrow": "Ejemplos de costo",

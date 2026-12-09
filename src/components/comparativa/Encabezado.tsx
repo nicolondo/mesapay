@@ -1,4 +1,6 @@
-import { getTranslations } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
+import type { Locale } from "@/i18n/config";
+import { formatNumber } from "@/lib/format";
 import { IconArrowDown } from "@/components/landing/Icons";
 import { btnPrimary } from "@/components/landing/links";
 import { COMPARATIVA_PDF_PATH, ESTUDIO, competidoresWeb } from "@/content/competencia";
@@ -14,6 +16,7 @@ import { Eyebrow, code, container, prose } from "./ui";
  */
 export async function Encabezado({ fechaCorte }: { fechaCorte: string }) {
   const t = await getTranslations("comparativa");
+  const locale = (await getLocale()) as Locale;
 
   return (
     <header className="border-b border-hairline bg-paper">
@@ -23,7 +26,7 @@ export async function Encabezado({ fechaCorte }: { fechaCorte: string }) {
           {t("title")}
         </h1>
         <p className={`${prose} mt-6 text-[17px]`}>
-          {t("intro", { competidores: competidoresWeb().length })}
+          {t("intro", { competidores: formatNumber(competidoresWeb().length, { locale }) })}
         </p>
 
         <dl className="mt-8 grid gap-x-8 gap-y-5 border-t border-hairline-2 pt-6 sm:grid-cols-[auto_1fr]">

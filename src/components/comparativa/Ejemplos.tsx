@@ -28,7 +28,7 @@ import {
 } from "./ui";
 
 /** Una fórmula de un solo número no añade nada al monto que ya se ve. */
-const esCuenta = (formula: string) => /[+×*/()-]/.test(formula);
+const esCuenta = (formula: string) => /[+×*/()−-]/.test(formula);
 
 /**
  * Ejemplos de costo recurrente.
@@ -179,9 +179,11 @@ async function TablaEjemplos({
                         ? `${formatMoney(copToCents(costo.monto), { currency: "COP", locale })} COP`
                         : null}
                     </span>
-                    {esCuenta(costo.formula) ? (
+                    {esCuenta(costo.formulaLegible) ? (
+                      // La cuenta se muestra con la convención de números de
+                      // la casa; el validador evalúa la fórmula original.
                       <span className="mt-1 block text-[12px] leading-snug text-muted">
-                        <Evidencia>{t("formula", { formula: costo.formula })}</Evidencia>
+                        {t("formula", { formula: costo.formulaLegible })}
                       </span>
                     ) : null}
                   </td>
@@ -204,11 +206,9 @@ async function TablaEjemplos({
                         <p className="mt-1">
                           <Evidencia>{costo.alternativa.condiciones}</Evidencia>
                         </p>
-                        {esCuenta(costo.alternativa.formula) ? (
+                        {esCuenta(costo.alternativa.formulaLegible) ? (
                           <p className="mt-1 text-[12px] text-muted">
-                            <Evidencia>
-                              {t("formula", { formula: costo.alternativa.formula })}
-                            </Evidencia>
+                            {t("formula", { formula: costo.alternativa.formulaLegible })}
                           </p>
                         ) : null}
                       </div>

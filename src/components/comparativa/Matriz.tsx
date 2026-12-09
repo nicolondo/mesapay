@@ -1,5 +1,6 @@
 import { getTranslations } from "next-intl/server";
 import type { Locale } from "@/i18n/config";
+import { formatNumber } from "@/lib/format";
 import {
   ESTUDIO,
   GLIFO,
@@ -86,9 +87,9 @@ export async function Matriz({
         <SectionHead id={SECCION.matriz} eyebrow={t("matrix.eyebrow")} title={t("matrix.title")}>
           <p className={prose}>
             {t("matrix.intro", {
-              funcionalidades: acreditadasVista,
-              celdas: celdasVista,
-              competidores: visibles.length,
+              funcionalidades: formatNumber(acreditadasVista, { locale }),
+              celdas: formatNumber(celdasVista, { locale }),
+              competidores: formatNumber(visibles.length, { locale }),
             })}
           </p>
           <p className="max-w-[62ch] text-[14px] leading-relaxed text-muted">
@@ -96,7 +97,7 @@ export async function Matriz({
           </p>
         </SectionHead>
 
-        <Leyenda completa={completa} perfil={perfil} />
+        <Leyenda completa={completa} perfil={perfil} locale={locale} />
 
         <p className="mt-6 max-w-[72ch] text-[14px] leading-relaxed text-muted">
           {t("matrix.mesapayCaveat")}
@@ -114,7 +115,15 @@ export async function Matriz({
   );
 }
 
-async function Leyenda({ completa, perfil }: { completa: boolean; perfil: string }) {
+async function Leyenda({
+  completa,
+  perfil,
+  locale,
+}: {
+  completa: boolean;
+  perfil: string;
+  locale: Locale;
+}) {
   const t = await getTranslations("comparativa");
   const { destacada } = ESTUDIO.resumen;
   const total = ESTUDIO.bloques.reduce(
@@ -147,12 +156,12 @@ async function Leyenda({ completa, perfil }: { completa: boolean; perfil: string
       </p>
       <p className="mt-2 max-w-[72ch] text-[13.5px] leading-relaxed text-muted">
         {completa
-          ? t("matrix.full", { total })
+          ? t("matrix.full", { total: formatNumber(total, { locale }) })
           : t("matrix.filtered", {
-              funcionalidades: destacada.funcionalidades.length,
-              competidores: destacada.competidores.length,
-              umbral: destacada.umbral,
-              total,
+              funcionalidades: formatNumber(destacada.funcionalidades.length, { locale }),
+              competidores: formatNumber(destacada.competidores.length, { locale }),
+              umbral: formatNumber(destacada.umbral, { locale }),
+              total: formatNumber(total, { locale }),
             })}
       </p>
     </div>
@@ -209,9 +218,9 @@ async function TablaBloque({
       {celdas ? (
         <p className="mt-2 text-[13.5px] text-muted">
           {t("matrix.coverage", {
-            acreditadas,
-            celdas,
-            noVerificadas: celdas - acreditadas,
+            acreditadas: formatNumber(acreditadas, { locale }),
+            celdas: formatNumber(celdas, { locale }),
+            noVerificadas: formatNumber(celdas - acreditadas, { locale }),
           })}
         </p>
       ) : null}

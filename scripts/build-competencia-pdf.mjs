@@ -110,7 +110,7 @@ const ESTADO_LABEL = {
   ejemplo_condicional: "Ejemplo condicional",
 };
 /** Una fórmula de un número suelto no añade nada al monto que ya se ve. */
-const esCuenta = (f) => /[+×*/()-]/.test(f ?? "");
+const esCuenta = (f) => /[+×*/()−-]/.test(f ?? "");
 const dominio = (url) => {
   try {
     return new URL(url).hostname.replace(/^www\./, "");
@@ -364,19 +364,21 @@ function tablaEjemplos(perfil) {
           <th scope="row">${esc(c.nombre)}<br><span class="tiny muted">${esc(x.plan)}</span>
             <br><span class="tiny">${ESTADO_LABEL[x.estado] ?? ""}</span></th>
           <td class="num"><strong>${cop(x.monto)} COP</strong>${
-            esCuenta(x.formula) ? `<br><span class="tiny muted">${esc(x.formula)}</span>` : ""
+            esCuenta(x.formulaLegible)
+              ? `<br><span class="tiny muted">${esc(x.formulaLegible)}</span>`
+              : ""
           }</td>
           <td class="detail">${esc(x.condiciones)}${
             x.alternativa
               ? `<br><br><strong>Variante del mismo ejemplo:</strong> ${cop(
                   x.alternativa.monto,
                 )} COP. ${esc(x.alternativa.condiciones)}${
-                  esCuenta(x.alternativa.formula)
-                    ? ` <span class="tiny muted">${esc(x.alternativa.formula)}</span>`
+                  esCuenta(x.alternativa.formulaLegible)
+                    ? ` <span class="tiny muted">${esc(x.alternativa.formulaLegible)}</span>`
                     : ""
                 }`
               : ""
-          }<br><span class="tiny muted">${esc(fuenteLinea(x.url, x.fecha))}</span></td>
+          }<br><span class="tiny muted">${fuenteLinea(x.url, x.fecha)}</span></td>
         </tr>`,
           )
           .join("")}</tbody>
@@ -403,8 +405,9 @@ function tablaEjemplos(perfil) {
     <tbody>${faltan
       .map(
         ({ c, x }) =>
-          `<tr><th scope="row">${esc(c.nombre)}</th><td class="detail">${esc(x.motivo)}<br><span class="tiny muted">${esc(
-            fuenteLinea(x.url, x.fecha),
+          `<tr><th scope="row">${esc(c.nombre)}</th><td class="detail">${esc(x.motivo)}<br><span class="tiny muted">${fuenteLinea(
+            x.url,
+            x.fecha,
           )}</span></td></tr>`,
       )
       .join("")}</tbody>
@@ -510,7 +513,7 @@ function tablaComisiones() {
     [primero?.red, primero?.producto, primero?.segmento, primero?.periodo, primero?.metrica]
       .filter(Boolean)
       .join(" · "),
-  )}<br>${esc(fuenteLinea(primero?.url, primero?.fecha))}</p>
+  )}<br>${fuenteLinea(primero?.url, primero?.fecha)}</p>
   ${reportes}`
       : ""
   }

@@ -270,14 +270,20 @@ function decimal(value, where, { required = false, entero = false } = {}) {
  * Parser propio, no `eval`: sólo números, + − × * / y paréntesis.
  * Devuelve `null` cuando el texto no es una fórmula aritmética.
  */
-function evaluarFormula(texto) {
-  let src = clean(texto)
+/** Deja la fórmula en aritmética pura: sin «redondear», sin espacios y con punto decimal. */
+function normalizarFormula(texto) {
+  const src = clean(texto)
     .replace(/redondear/gi, "")
     .replace(/[×·]/g, "*")
     .replace(/[−–—]/g, "-")
     .replace(/(\d),(\d)/g, "$1.$2")
     .replace(/\s+/g, "");
-  if (!src || !/^[\d.+\-*/()]+$/.test(src)) return null;
+  return src && /^[\d.+\-*/()]+$/.test(src) ? src : "";
+}
+
+function evaluarFormula(texto) {
+  const src = normalizarFormula(texto);
+  if (!src) return null;
   let i = 0;
   const peek = () => src[i];
   const expr = () => {
@@ -319,6 +325,101 @@ function evaluarFormula(texto) {
   return valor === null || i !== src.length || !Number.isFinite(valor) ? null : valor;
 }
 
+/* -------- presentación de una fórmula, con la convención de la casa -------- */
+
+const MILES = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
+
+/**
+ * Convierte la fórmula de un ejemplo en algo legible, con la convención de
+ * números de MESAPAY (miles con coma, decimales con punto):
+ *
+ *   3 x 159000 + 3 x 99900   ->  3 × $159,000 + 3 × $99,900
+ *   (24000000 x 0,0329 + 540 x 800) x 1,19
+ *                            ->  (24,000,000 × 3.29 % + 540 × $800) × 1.19
+ *
+ * El validador sigue evaluando la fórmula ORIGINAL: esto es sólo la cara
+ * que se lee. Las reglas de presentación salen de la propia cuenta:
+ *   · un factor menor que 1 es una tasa y se escribe en por ciento;
+ *   · lo que se multiplica por una tasa es una base y va sin signo de peso;
+ *   · en un producto de dos enteros, el menor es la cantidad y el mayor el
+ *     precio unitario, que sí lleva signo de peso;
+ *   · un sumando suelto de cuatro cifras o más es un importe.
+ */
+function formulaLegible(texto) {
+  const src = normalizarFormula(texto);
+  if (!src) return "";
+
+  let i = 0;
+  const num = () => {
+    const m = /^-?\d+(\.\d+)?/.exec(src.slice(i));
+    if (!m) return null;
+    i += m[0].length;
+    return { tipo: "num", valor: Number(m[0]) };
+  };
+  const factor = () => {
+    if (src[i] === "(") {
+      i++;
+      const e = expr();
+      if (src[i] !== ")") return null;
+      i++;
+      return { tipo: "grupo", hijo: e };
+    }
+    return num();
+  };
+  const term = () => {
+    let a = factor();
+    if (!a) return null;
+    while (src[i] === "*" || src[i] === "/") {
+      const op = src[i++];
+      const b = factor();
+      if (!b) return null;
+      a = { tipo: op === "*" ? "mul" : "div", a, b };
+    }
+    return a;
+  };
+  const expr = () => {
+    let a = term();
+    if (!a) return null;
+    while (src[i] === "+" || src[i] === "-") {
+      const op = src[i++];
+      const b = term();
+      if (!b) return null;
+      a = { tipo: op === "+" ? "add" : "sub", a, b };
+    }
+    return a;
+  };
+  let raiz = expr();
+  if (!raiz || i !== src.length) return "";
+  // «redondear(a + b)» deja un grupo que envuelve toda la cuenta: sobra.
+  while (raiz.tipo === "grupo") raiz = raiz.hijo;
+
+  const esTasa = (n) => n.tipo === "num" && n.valor > 0 && n.valor < 1;
+  const esImporte = (n) => n.tipo === "num" && Number.isInteger(n.valor) && n.valor >= 1000;
+  const pinta = (n, comoDinero) => {
+    if (n.tipo === "num") {
+      if (esTasa(n)) return MILES.format(Number((n.valor * 100).toPrecision(10))) + " %";
+      const texto = MILES.format(n.valor);
+      return comoDinero ? "$" + texto : texto;
+    }
+    if (n.tipo === "grupo") return "(" + pinta(n.hijo, false) + ")";
+    // Un importe repartido: «$120,990 / 12».
+    if (n.tipo === "div") return pinta(n.a, esImporte(n.a)) + " / " + pinta(n.b, false);
+    if (n.tipo === "mul") {
+      if (esTasa(n.a) || esTasa(n.b)) return pinta(n.a, false) + " × " + pinta(n.b, false);
+      // «cantidad × precio unitario», en ese orden: 540 × $800, 3 × $159,000,
+      // 900 × $75. El tamaño no distingue cuál es cuál —hay 4,620 cobros de
+      // $700—, pero el orden de lectura sí.
+      if (n.a.tipo === "num" && n.b.tipo === "num") {
+        return pinta(n.a, false) + " × " + pinta(n.b, true);
+      }
+      return pinta(n.a, false) + " × " + pinta(n.b, false);
+    }
+    const signo = n.tipo === "add" ? "+" : "−";
+    return pinta(n.a, esImporte(n.a)) + " " + signo + " " + pinta(n.b, esImporte(n.b));
+  };
+  return pinta(raiz, esImporte(raiz));
+}
+
 /** Importe en pesos: entero, sin decimales. */
 function money(value, where, opts = {}) {
   return decimal(value, where, { ...opts, entero: true });
@@ -347,12 +448,53 @@ const fold = (s) =>
     .toLowerCase()
     .normalize("NFD")
     .replace(/\p{Diacritic}/gu, "");
-/** Lista de URLs separadas por " | " (columna `fuentes_ficha`). */
-const urlList = (s) =>
-  clean(s)
+/**
+ * Diccionario JSON `{campo: url}` de la columna `fuentes_por_campo`. Un
+ * JSON ilegible es un error del conjunto, no algo que se ignore en silencio.
+ */
+function fuentesPorCampo(valor, where) {
+  const raw = clean(valor);
+  if (!raw || raw === "{}") return {};
+  let obj;
+  try {
+    obj = JSON.parse(raw);
+  } catch {
+    fail(`${where}: fuentes_por_campo no es un JSON válido`);
+    return {};
+  }
+  const out = {};
+  for (const [campo, url] of Object.entries(obj)) {
+    if (typeof url !== "string" || !/^https?:\/\//.test(url)) {
+      fail(`${where}: fuentes_por_campo.${campo} no es una URL`);
+      continue;
+    }
+    out[campo] = url;
+  }
+  return out;
+}
+
+/**
+ * Lista de URLs de una celda. El conjunto usa dos formas: separadas por
+ * " | " (`fuentes_ficha`) y como arreglo JSON (`fuentes_consultadas`).
+ */
+const urlList = (s) => {
+  const raw = clean(s);
+  if (!raw) return [];
+  if (raw.startsWith("[")) {
+    try {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        return arr.filter((u) => typeof u === "string" && /^https?:\/\//.test(u));
+      }
+    } catch {
+      /* no es JSON: se intenta la otra forma */
+    }
+  }
+  return raw
     .split("|")
     .map((u) => u.trim())
     .filter((u) => /^https?:\/\//.test(u));
+};
 
 /* ------------------------------ build ------------------------------ */
 
@@ -573,6 +715,11 @@ export function buildEstudio() {
       notaVerificacion: clean(r.nota_verificacion),
       /** `lista`, `desde`, `fuentes en conflicto`, `componente Wompi`… */
       tipoPrecio: clean(r.tipo_precio),
+      /**
+       * URL que respalda cada condición del plan. Permite citar la fuente
+       * del campo concreto («límites») y no sólo la de la tarjeta entera.
+       */
+      fuentesPorCampo: fuentesPorCampo(r.fuentes_por_campo, where),
     });
   }
 
@@ -673,6 +820,7 @@ export function buildEstudio() {
             monto: money(r.monto_alternativo_cop, where, { required: true }),
             condiciones: clean(r.condiciones_alternativas),
             formula: clean(r.formula_alternativa),
+            formulaLegible: formulaLegible(clean(r.formula_alternativa)),
           }
         : null;
     if (alternativa && !alternativa.condiciones) {
@@ -686,6 +834,7 @@ export function buildEstudio() {
           capa,
           monto,
           formula: clean(r.formula) || clean(r.desglose),
+          formulaLegible: formulaLegible(clean(r.formula) || clean(r.desglose)),
           alternativa,
           software,
           documentos,
@@ -705,6 +854,7 @@ export function buildEstudio() {
           capa,
           monto: null,
           formula: "",
+          formulaLegible: "",
           alternativa: null,
           software: null,
           documentos: null,
@@ -776,8 +926,15 @@ export function buildEstudio() {
       citaTextual: clean(r.cita_textual),
       url,
       urlAdicional: clean(r.url_adicional) ? checkUrl(r.url_adicional, where) : null,
+      /**
+       * Páginas que se miraron para decidir la celda. Registran una
+       * consulta: por sí solas NO acreditan la función, así que no se
+       * publican como fuente del valor. Van al índice de fuentes.
+       */
       fuentesConsultadas: urlList(r.fuentes_consultadas),
       fecha,
+      /** Fecha de la revisión de la celda; la llevan también las no verificadas. */
+      fechaRevision: clean(r.fecha_revision) ? checkFecha(r.fecha_revision, where) : null,
     };
   }
 
@@ -1103,6 +1260,7 @@ export function buildEstudio() {
     for (const p of c.planes) {
       addFuente(p.url, p.fecha);
       addFuente(p.urlAdicional, p.fecha);
+      Object.values(p.fuentesPorCampo).forEach((u) => addFuente(u, p.fecha));
     }
     for (const x of Object.values(c.costos)) {
       addFuente(x.url, x.fecha);
@@ -1111,7 +1269,9 @@ export function buildEstudio() {
     for (const x of Object.values(c.funcionalidades)) {
       addFuente(x.url, x.fecha);
       addFuente(x.urlAdicional, x.fecha);
-      x.fuentesConsultadas.forEach((u) => addFuente(u, x.fecha));
+      // Una consulta sin fecha propia se fecha con la revisión de su celda:
+      // el índice de fuentes exige fecha y no se inventa ninguna.
+      x.fuentesConsultadas.forEach((u) => addFuente(u, x.fecha ?? x.fechaRevision));
     }
   }
   comisiones.forEach((p) => p.filas.forEach((f) => addFuente(f.url, f.fecha)));

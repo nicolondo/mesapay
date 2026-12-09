@@ -186,19 +186,25 @@ async function FilaPlan({
           money: (cents, currency) => formatMoney(cents, { currency, locale }),
           number: (v) => formatNumber(v, { locale }),
         });
+  // Orden de lectura: primero lo que da, luego lo que limita, luego lo que
+  // cuesta aparte y por último el compromiso. En móvil es una columna, así
+  // que el orden es la jerarquía.
   const detalle = (
     [
-      ["includes", plan.incluye],
-      ["limits", plan.limites],
-      ["extras", plan.costosAparte],
-      ["trial", plan.permanenciaPrueba],
+      ["includes", plan.incluye, "incluye"],
+      ["limits", plan.limites, "limites"],
+      ["extras", plan.costosAparte, "costos_aparte"],
+      ["discount", plan.descuentoAnual, "descuento_anual"],
+      ["trial", plan.permanenciaPrueba, "permanencia_prueba"],
     ] as const
   ).filter(([, v]) => v);
 
   return (
     <>
       <tr>
-        <th scope="row" className={`${td} font-medium`}>
+        {/* La fila del plan y la de su detalle son un mismo bloque: la línea
+            divisoria la pone la segunda, no esta. */}
+        <th scope="row" className={`${td} border-b-0 font-medium`}>
           <Evidencia>{plan.plan}</Evidencia>
           {plan.unidad ? (
             <span className="mt-1 block text-[13px] font-normal leading-snug text-muted">
@@ -215,7 +221,7 @@ async function FilaPlan({
             <span className={`${code} mt-1 block text-muted`}>{t("secondarySource")}</span>
           ) : null}
         </th>
-        <td className={`${td} text-right`}>
+        <td className={`${td} border-b-0 text-right`}>
           {plan.precio === null ? (
             <span className="text-[13.5px] text-muted">
               {plan.precioTexto ? <Evidencia>{plan.precioTexto}</Evidencia> : t("noPrice")}
@@ -241,7 +247,7 @@ async function FilaPlan({
       </tr>
       <tr>
         <td colSpan={2} className="border-b border-hairline px-3 pb-4">
-          <Detalle detalle={detalle} />
+          <Detalle detalle={detalle} fuentes={plan.fuentesPorCampo} />
           {plan.notaVerificacion ? (
             <p className="mt-2 max-w-[80ch] text-[13.5px] leading-relaxed text-ink-3">
               <Evidencia>{t("condition", { texto: plan.notaVerificacion })}</Evidencia>
@@ -296,19 +302,50 @@ async function FilaPlan({
   );
 }
 
-async function Detalle({ detalle }: { detalle: readonly (readonly [string, string])[] }) {
+/**
+ * Las condiciones del plan. «no lo indica» es un valor: la ficha guarda
+ * silencio sobre ese punto, y eso no es lo mismo que no tener dato. Se
+ * marca en gris para que no compita con lo que el proveedor sí publica.
+ *
+ * Cuando el conjunto trae la URL del campo concreto (`fuentes_por_campo`),
+ * la condición enlaza a su propia fuente y no sólo a la tarjeta de precios.
+ */
+async function Detalle({
+  detalle,
+  fuentes,
+}: {
+  detalle: readonly (readonly [string, string, string])[];
+  fuentes: Record<string, string>;
+}) {
   const t = await getTranslations("comparativa.prices");
   if (!detalle.length) return null;
   return (
     <dl className="space-y-1.5">
-      {detalle.map(([clave, valor]) => (
-        <div key={clave}>
-          <dt className="inline text-muted">{t(clave)}: </dt>
-          <dd className="inline text-ink-3">
-            <Evidencia>{valor}</Evidencia>
-          </dd>
-        </div>
-      ))}
+      {detalle.map(([clave, valor, campo]) => {
+        const silencio = /^no lo indica/i.test(valor);
+        const fuente = campo ? fuentes[campo] : undefined;
+        return (
+          <div key={clave}>
+            <dt className="inline text-muted">{t(clave)}: </dt>
+            <dd className={`inline ${silencio ? "text-muted" : "text-ink-3"}`}>
+              <Evidencia>{valor}</Evidencia>
+              {fuente ? (
+                <>
+                  {" "}
+                  <a
+                    href={fuente}
+                    target="_blank"
+                    rel="noopener noreferrer nofollow"
+                    className="cmp-src text-[12px] text-muted underline"
+                  >
+                    {dominio(fuente)}
+                  </a>
+                </>
+              ) : null}
+            </dd>
+          </div>
+        );
+      })}
     </dl>
   );
 }

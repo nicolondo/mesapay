@@ -1,11 +1,12 @@
 import { SettingsDirectory, type SettingsItem } from "./SettingsDirectory";
-import { POS_SCREEN_SHIPPED } from "@/lib/pos/posSettings";
+import { canEnablePos } from "@/lib/pos/posSettings";
 import { usableTerminalDevices } from "@/lib/payments/terminalAvailability";
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Locale } from "@/i18n/config";
 import { formatDate } from "@/lib/format";
 import { db } from "@/lib/db";
 import { getActiveRestaurantId } from "@/lib/activeRestaurant";
+import { auth } from "@/auth";
 import { resolveMenuTags } from "@/lib/menuTags";
 import { isModuleEnabled } from "@/lib/modules";
 import { dianConfigStatus } from "@/lib/dian/config";
@@ -33,6 +34,11 @@ export default async function SettingsPage() {
   const locale = (await getLocale()) as Locale;
   const restaurantId = await getActiveRestaurantId();
   if (!restaurantId) return <div className="p-6">{t("noRestaurant")}</div>;
+  // La tarjeta de Caja dice el estado REAL del comercio: con un piloto
+  // encendido, colgar la insignia de la constante le mostraba
+  // «próximamente» al dueño que ya está cobrando por ahí.
+  const session = await auth();
+  const canEnableCaja = canEnablePos(session?.user?.role);
 
   const tenant = await db.restaurant.findUnique({
     where: { id: restaurantId },
@@ -385,15 +391,14 @@ export default async function SettingsPage() {
       href: "/operator/settings/caja",
       title: t("cardPosTitle"),
       subtitle: t("cardPosSubtitle"),
-      badge: !POS_SCREEN_SHIPPED
-        ? t("badgePosSoon")
-        : tenant.posEnabled
-          ? t("badgePosActive")
-          : t("badgePosDisabled"),
-      tint:
-        POS_SCREEN_SHIPPED && tenant.posEnabled
-          ? "bg-ok/15 text-ok"
-          : "bg-paper text-op-muted",
+      badge: tenant.posEnabled
+        ? t("badgePosActive")
+        : canEnableCaja
+          ? t("badgePosDisabled")
+          : // Apagada y quien mira no puede encenderla: para él todavía
+            // no existe.
+            t("badgePosSoon"),
+      tint: tenant.posEnabled ? "bg-ok/15 text-ok" : "bg-paper text-op-muted",
     },
     {
       href: "/operator/settings/reservas",

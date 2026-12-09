@@ -10,6 +10,8 @@
 // que `chargeControl.ts`. El guard que lee la bandera de la base vive en las
 // páginas y rutas que lo necesitan.
 
+import { isPosTableKind } from "@/lib/pos/posPrepaid";
+
 /** Lo que hay que leer de `Restaurant` para resolver los interruptores. */
 export type PosSettingsInput = {
   posEnabled: boolean;
@@ -60,8 +62,38 @@ export function resolvePosSettings(input: PosSettingsInput): PosSettings {
 export const POS_SCREEN_SHIPPED = false;
 
 /**
+ * EL PILOTO. ¿Puede este rol ENCENDER la caja?
+ *
+ * Mientras `POS_SCREEN_SHIPPED` sea false, sólo un `platform_admin` —el
+ * equipo de MESAPAY, también cuando entra impersonando a un comercio—
+ * puede encenderla. Así la caja se pilota en un comercio real sin
+ * abrírsela a todo el mundo, y ninguna fila `pos` nace en un comercio
+ * que nadie está acompañando.
+ *
+ * APAGARLA no pasa por acá: sigue siendo la palanca de emergencia de
+ * cualquier administrador del comercio, sin esperar a nadie.
+ *
+ * El rol sale SIEMPRE de la sesión real (`session.user.role`), nunca de
+ * un parámetro ni del cliente: impersonar cambia el comercio activo con
+ * una cookie, no el rol de quien entra (src/lib/activeRestaurant.ts),
+ * así que un `group_admin` que impersona sigue siendo `group_admin`.
+ */
+export function canEnablePos(role: string | null | undefined): boolean {
+  return POS_SCREEN_SHIPPED || role === "platform_admin";
+}
+
+/**
  * Código que devuelve el servidor cuando alguien intenta ENCENDER el POS
  * antes de que exista la pantalla. Va como código y no como texto: las
  * APIs de MESAPAY no mandan copy en español (ver AGENTS.md).
  */
 export const POS_SCREEN_NOT_SHIPPED = "pos_screen_not_shipped" as const;
+
+/** Sólo los documentos emitidos por la caja tienen su propia política de papel. */
+export function posAutoPrintFor(
+  tableKind: string | null | undefined,
+  restaurant: Pick<PosSettingsInput, "posPrintTicket" | "serviceMode">,
+): boolean | undefined {
+  if (!isPosTableKind(tableKind)) return undefined;
+  return restaurant.posPrintTicket ?? defaultPrintTicket(restaurant.serviceMode);
+}

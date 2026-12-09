@@ -2,23 +2,23 @@ import { describe, expect, it } from "vitest";
 import { canTogglePos, posSettingsPayload } from "./posSwitch";
 
 describe("canTogglePos — los tres casos de la pantalla", () => {
-  it("apagado y sin pantalla: NO se puede encender", () => {
-    expect(canTogglePos({ screenShipped: false, enabled: false })).toBe(false);
+  it("apagado y sin poder encender: NO se puede", () => {
+    expect(canTogglePos({ canEnable: false, enabled: false })).toBe(false);
   });
 
-  it("ENCENDIDO y sin pantalla: sí se puede apagar (la vuelta atrás)", () => {
-    expect(canTogglePos({ screenShipped: false, enabled: true })).toBe(true);
+  it("ENCENDIDO y sin poder encender: sí se puede apagar (la vuelta atrás)", () => {
+    expect(canTogglePos({ canEnable: false, enabled: true })).toBe(true);
   });
 
-  it("con la pantalla ya publicada, se puede en ambos sentidos", () => {
-    expect(canTogglePos({ screenShipped: true, enabled: false })).toBe(true);
-    expect(canTogglePos({ screenShipped: true, enabled: true })).toBe(true);
+  it("quien SÍ puede encenderla, puede en ambos sentidos", () => {
+    expect(canTogglePos({ canEnable: true, enabled: false })).toBe(true);
+    expect(canTogglePos({ canEnable: true, enabled: true })).toBe(true);
   });
 
-  it("apagarlo lo vuelve a bloquear: no se puede re-encender sin pantalla", () => {
+  it("apagarlo lo vuelve a bloquear: no se puede re-encender sin permiso", () => {
     // El dueño apaga (enabled pasa a false en la pantalla) y el
     // interruptor se cierra otra vez hasta que salga el POS.
-    expect(canTogglePos({ screenShipped: false, enabled: false })).toBe(false);
+    expect(canTogglePos({ canEnable: false, enabled: false })).toBe(false);
   });
 });
 

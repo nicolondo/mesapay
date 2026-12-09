@@ -55,6 +55,15 @@ export type SavedTicket = {
   lines: TicketLine[];
   /** Los tokens de las rondas YA confirmadas de esta cuenta. */
   roundTokens: string[];
+  /**
+   * Hay un COBRO EN CURSO en esta cuenta (datáfono pedido, efectivo
+   * pedido), y cuánto. 0 = ninguno. Mientras viva, el servidor ya
+   * rebota las líneas nuevas y el descarte; esto es para decirlo antes
+   * de que el cajero se lleve el rebote. Ver src/lib/pos/posAwaiting.ts.
+   */
+  awaitingPaymentCents: number;
+  /** Ese cobro se está haciendo en un equipo (datáfono). */
+  awaitingTerminal: boolean;
 };
 
 /** Qué hacer cuando la operación se confirme. */
@@ -108,11 +117,17 @@ export type TicketOp = {
   /** Por qué, para decírselo al cajero. */
   uncertainReason: UncertainReason | null;
   /**
-   * Hay un reintento automático ESPERANDO (el `Retry-After` de un 429).
-   * Mientras tanto no se ofrece el botón: con los dos a la vez, una
-   * apertura entró dos veces y el café quedó en dos cuentas.
+   * CUÁNDO despierta el reintento automático que está esperando (el
+   * `Retry-After` de un 429), o `null` si no hay ninguno esperando.
+   *
+   * Existe sólo mientras hay un temporizador VIVO que lo va a ejecutar,
+   * y su único dueño es el reintento automático —que es uno—: por eso
+   * la máquina lo niega en cuanto `autoRetried`. Con los dos a la vez,
+   * una apertura entró dos veces y el café quedó en dos cuentas; y con
+   * la marca puesta sin nadie detrás, dos 429 seguidos dejaban la caja
+   * congelada sin botón ni recarga, o sea sin salida.
    */
-  retryScheduled: boolean;
+  retryAt: number | null;
   /** La navegación al cobro no llegó: hay que ofrecer reintentarla. */
   navFailed: boolean;
 };
@@ -141,6 +156,9 @@ export type Ticket = {
   paidFoodCents: number;
   frozenTotals: boolean;
   outstandingCents: number;
+  /** Un cobro en curso en esta cuenta, y cuánto. 0 = ninguno. */
+  awaitingPaymentCents: number;
+  awaitingTerminal: boolean;
   /** La operación en vuelo, si la hay. */
   op: TicketOp | null;
   /** El último motivo de rechazo, para enseñarlo junto al carrito. */
@@ -168,6 +186,8 @@ export function newTicket(): Ticket {
     paidFoodCents: 0,
     frozenTotals: false,
     outstandingCents: 0,
+    awaitingPaymentCents: 0,
+    awaitingTerminal: false,
     op: null,
     rejected: null,
     rejectedCode: null,
@@ -190,7 +210,57 @@ export function ticketFromSaved(t: SavedTicket): Ticket {
     paidFoodCents: t.paidFoodCents,
     frozenTotals: t.frozenTotals,
     outstandingCents: t.outstandingCents,
+    awaitingPaymentCents: t.awaitingPaymentCents,
+    awaitingTerminal: t.awaitingTerminal,
   };
+}
+
+type TicketSelection = { tickets: Ticket[]; activeKey: string };
+
+function isBlankDraft(t: Ticket): boolean {
+  return t.orderId === null && !t.customerName.trim() && ticketIsEmpty(t);
+}
+
+/** Abrir, guardar y descartar comparten la misma ficha en blanco. */
+export function selectBlankTicket(tickets: Ticket[], position: "start" | "end" = "end"): TicketSelection {
+  const blank = tickets.find(isBlankDraft);
+  if (blank) return { tickets, activeKey: blank.key };
+  const fresh = newTicket();
+  return { tickets: position === "start" ? [fresh, ...tickets] : [...tickets, fresh], activeKey: fresh.key };
+}
+
+/** Si el cajero borra el último dato de una ficha, conserva esa y retira la vacía aparcada. */
+export function patchPosTicket(tickets: Ticket[], key: string, patch: (t: Ticket) => Ticket): Ticket[] {
+  const current = tickets.find(t => t.key === key);
+  if (!current) return tickets;
+  const updated = patch(current);
+  if (updated === current) return tickets;
+  const next = tickets.map(t => t === current ? updated : t);
+  return isBlankDraft(updated) ? next.filter(t => t === updated || !isBlankDraft(t)) : next;
+}
+
+/** La primera ficha queda activa. Sólo se retoma una cuenta abierta identificada. */
+export function initialPosTickets(saved: readonly SavedTicket[], returnOrderId: string | null): Ticket[] {
+  const tickets = saved.map(ticketFromSaved);
+  const resumed = tickets.find((ticket) => ticket.orderId === returnOrderId);
+  return resumed ? [resumed, ...tickets.filter((t) => t !== resumed)] : [newTicket(), ...tickets];
+}
+
+/** El historial puede resolverse en el mismo render que un refresco del servidor. */
+export function reconcilePosSelection(
+  current: TicketSelection | null,
+  saved: readonly SavedTicket[],
+  historyOrderId?: string | null,
+): TicketSelection {
+  if (current === null || historyOrderId !== undefined) {
+    const tickets = initialPosTickets(saved, historyOrderId ?? null);
+    return { tickets, activeKey: tickets[0].key };
+  }
+  const tickets = mergeServerTickets(current.tickets, saved);
+  // Si el refresco retira la cuenta saldada, el siguiente pedido empieza en blanco.
+  return tickets.some(t => t.key === current.activeKey)
+    ? { tickets, activeKey: current.activeKey }
+    : selectBlankTicket(tickets, "start");
 }
 
 /** Un identificador único para el token de idempotencia del envío. */
@@ -246,9 +316,62 @@ export function canRunStep(t: Ticket | undefined, token: string): boolean {
   return t?.op?.token === token && t.op.state === "uncertain";
 }
 
-/** ¿Este tiquete se puede tocar? No, mientras tenga una operación. */
+/**
+ * ¿Este tiquete se puede tocar? No, mientras tenga una operación —y
+ * tampoco mientras tenga un cobro en curso: esa cuenta está en `paying`
+ * y el servidor rebota tanto una línea nueva (`order_closed`) como el
+ * descarte (`ticket_not_empty`). La caja lo dice antes del rebote.
+ */
 export function ticketFrozen(t: Ticket): boolean {
-  return t.op !== null;
+  return t.op !== null || t.awaitingPaymentCents > 0;
+}
+
+/**
+ * LA INVARIANTE DE LA CAJA — «no hay estado asentado sin salida».
+ *
+ * Un estado está EN CURSO si hay alguien trabajando: una petición en
+ * vuelo, un reintento automático con su temporizador vivo, o una
+ * navegación al cobro que todavía puede llegar. En cualquier otro
+ * estado el cajero tiene que poder hacer algo, y lo que puede hacer lo
+ * dice `ticketExits` — la pantalla pinta exactamente eso, para que la
+ * prueba que recorre todos los estados alcanzables valga de verdad.
+ *
+ * Esto nació de un fallo concreto: dos 429 seguidos dejaban la ficha
+ * «esperando» para siempre, sin botón y sin recarga, con la caja entera
+ * congelada detrás.
+ */
+export function ticketBusy(t: Ticket): boolean {
+  const op = t.op;
+  if (!op) return false;
+  if (op.state === "running") return true;
+  if (op.retryAt !== null) return true;
+  return op.state === "navigating" && !op.navFailed;
+}
+
+/** Las salidas que la caja le ofrece al cajero en este estado. */
+export type TicketExit =
+  /** La caja está suelta: se marca, se cobra, se descarta. */
+  | "edit"
+  /** «Reintentar el envío», con el mismo token. */
+  | "retry"
+  /** «Reintentar el cobro»: la navegación no llegó. */
+  | "retryCharge"
+  /** «Recargar la caja», cuando el reintento ya se gastó. */
+  | "reload"
+  /** Aceptar o no el importe vigente. */
+  | "confirm";
+
+export function ticketExits(t: Ticket): TicketExit[] {
+  const op = t.op;
+  if (!op) return ["edit"];
+  if (op.state === "confirming") return ["confirm"];
+  if (op.state === "navigating") return op.navFailed ? ["retryCharge"] : [];
+  if (op.state === "uncertain" && op.retryAt === null) {
+    // La recarga pierde lo que no se guardó: sólo se ofrece cuando el
+    // reintento automático ya se gastó y seguimos sin saber.
+    return op.autoRetried ? ["retry", "reload"] : ["retry"];
+  }
+  return [];
 }
 
 /** Las líneas enviadas, vistas como guardadas hasta el próximo refresco. */
@@ -298,13 +421,18 @@ export type TicketEvent =
       token: string;
       step: OpStep;
       reason: UncertainReason;
-      /** Va a haber un reintento automático: no se ofrece el botón. */
-      scheduled?: boolean;
+      /**
+       * Cuándo despierta el reintento automático que la pantalla va a
+       * programar, si el 429 pidió esperar. `null` o ausente = ninguno.
+       */
+      scheduledUntil?: number | null;
     }
   /** El lote vuelve al carrito y se lleva a una ficha nueva. */
   | { type: "moveToNewTicket"; token: string }
   /** «Reintentar»: la MISMA copia, el MISMO token, desde `done`. */
   | { type: "retry"; token: string }
+  /** Se vuelve a intentar ABRIR el cobro: el aviso de fallo se va. */
+  | { type: "retryNavigation"; token: string }
   /** La cuenta ya no está abierta. */
   | { type: "gone"; token: string; reason: string }
   /** El servidor dice qué tokens ya tiene confirmados esta cuenta. */
@@ -319,7 +447,7 @@ const FRESH_OP = {
   roundEverUncertain: false,
   uncertainStep: null,
   uncertainReason: null,
-  retryScheduled: false,
+  retryAt: null,
 };
 
 export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
@@ -444,7 +572,12 @@ export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
           state: "uncertain",
           uncertainStep: e.step,
           uncertainReason: e.reason,
-          retryScheduled: e.scheduled === true,
+          // UN SOLO DUEÑO: el reintento automático, y es uno. Gastado
+          // ése, no hay nadie que pueda despertar, así que la espera no
+          // se anuncia —si se anunciaba, el segundo 429 dejaba la caja
+          // sin botón, sin recarga y sin nadie en camino—.
+          retryAt:
+            !t.op.autoRetried && typeof e.scheduledUntil === "number" ? e.scheduledUntil : null,
           // Sólo si lo que quedó en el aire fue una RONDA hace falta
           // exigirle garantías al servidor en el reintento.
           roundEverUncertain: t.op.roundEverUncertain || e.step === "round",
@@ -459,19 +592,16 @@ export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
       return { ...t, cart: t.op.lines, op: null, rejected: null, rejectedCode: null };
 
     case "retry":
-      // Un reintento sólo arranca desde «esperando»: nunca puede haber
-      // dos peticiones del mismo paso en vuelo.
-      if (t.op?.token !== e.token || t.op.state === "running") return t;
-      return {
-        ...t,
-        op: {
-          ...t.op,
-          state: "running",
-          autoRetried: true,
-          navFailed: false,
-          retryScheduled: false,
-        },
-      };
+      // Un reintento del LOTE sólo arranca desde «esperando»: nunca
+      // puede haber dos peticiones del mismo paso en vuelo, y volver a
+      // correr la secuencia desde `confirming` o `navigating` no es un
+      // reintento del envío sino otra cosa (cada una tiene su evento).
+      if (t.op?.token !== e.token || t.op.state !== "uncertain") return t;
+      return { ...t, op: { ...t.op, state: "running", autoRetried: true, retryAt: null } };
+
+    case "retryNavigation":
+      if (t.op?.token !== e.token || t.op.state !== "navigating") return t;
+      return { ...t, op: { ...t.op, navFailed: false } };
 
     case "gone": {
       if (t.op?.token !== e.token) return t;
@@ -491,6 +621,8 @@ export function reduceTicket(t: Ticket, e: TicketEvent): Ticket {
         paidFoodCents: 0,
         frozenTotals: false,
         outstandingCents: 0,
+        awaitingPaymentCents: 0,
+        awaitingTerminal: false,
         op: null,
         rejected: e.reason,
         rejectedCode: null,

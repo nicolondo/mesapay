@@ -117,3 +117,56 @@ describe("invoicePrintDecision — factura emitida ANTES de cobrar", () => {
     ).toBe("skip_waits_dian");
   });
 });
+
+/**
+ * PARIDAD DEL `autoPrint` FORZADO (el tiquete de caja).
+ *
+ * `enqueueInvoicePrintDetailed` pasó a aceptar un `autoPrint` opcional:
+ * lo usa el POS para que el tiquete de mostrador lo decida el
+ * interruptor de la CAJA (`posPrintTicket`) y no el general de facturas
+ * del comercio. La decisión en sí no cambió —`invoicePrintDecision`
+ * sigue recibiendo un booleano—, así que lo que hay que fijar es la
+ * COMPOSICIÓN: sin ese argumento manda el del comercio.
+ */
+describe("el tiquete de caja no cambia la decisión de las demás facturas", () => {
+  /** La misma composición que hace la cola, tal cual. */
+  const resuelto = (forzado: boolean | undefined, comercio: boolean | null) =>
+    forzado ?? comercio ?? true;
+
+  it.each([
+    [true, false, "print"],
+    [true, true, "skip_waits_dian"],
+    [false, false, "skip_auto_off"],
+    [false, true, "skip_auto_off"],
+  ] as const)(
+    "comercio autoPrint=%s einvoicing=%s → %s, igual que en main",
+    (comercio, einvoicing, esperado) => {
+      expect(resuelto(undefined, comercio)).toBe(comercio);
+      expect(
+        invoicePrintDecision({
+          trigger: "paid",
+          autoPrint: resuelto(undefined, comercio),
+          einvoicing,
+        }),
+      ).toBe(esperado);
+    },
+  );
+
+  it("sin el del comercio decidido sigue imprimiendo, como hoy", () => {
+    expect(resuelto(undefined, null)).toBe(true);
+  });
+
+  it("y forzarlo manda sobre el del comercio, en los dos sentidos", () => {
+    // Caja con tiquete encendido en un comercio con la impresión
+    // automática apagada: sale papel.
+    expect(resuelto(true, false)).toBe(true);
+    expect(
+      invoicePrintDecision({ trigger: "paid", autoPrint: resuelto(true, false), einvoicing: false }),
+    ).toBe("print");
+    // Y al revés: caja sin tiquete en un comercio que sí imprime.
+    expect(resuelto(false, true)).toBe(false);
+    expect(
+      invoicePrintDecision({ trigger: "paid", autoPrint: resuelto(false, true), einvoicing: false }),
+    ).toBe("skip_auto_off");
+  });
+});

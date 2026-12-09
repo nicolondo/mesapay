@@ -2351,6 +2351,15 @@
     "actionComplete": "Mark completed"
   },
   "opTables": {
+    "releaseToCloseShift": "Release these tables to close the shift.",
+    "releaseAllEmptyError": "{released, plural, =0 {} one {# table was released. } other {# tables were released. }}{failed, plural, one {# table could not be released} other {# tables could not be released}}.",
+    "releaseRefreshError": "The table list could not be refreshed.",
+    "tileStateEmpty": "No items",
+    "releaseEmpty": "Release table",
+    "releaseAllEmpty": "Release all empty tables",
+    "emptyTables": "Tables with no items",
+    "releaseEmptyError": "The bill changed or could not be released. Check its status.",
+    "releaseEmptyAudit": "Released the table for empty bill {code}",
     "noRestaurant": "No restaurant.",
     "restaurantNotFound": "Restaurant not found.",
     "headerCounter": "Counter",

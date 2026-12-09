@@ -2351,6 +2351,15 @@
     "actionComplete": "Marcar concluída"
   },
   "opTables": {
+    "releaseToCloseShift": "Libere estas mesas para poder fechar o turno.",
+    "releaseAllEmptyError": "{released, plural, =0 {} one {# mesa foi liberada. } other {# mesas foram liberadas. }}{failed, plural, one {Não foi possível liberar # mesa} other {Não foi possível liberar # mesas}}.",
+    "releaseRefreshError": "Não foi possível atualizar a lista de mesas.",
+    "tileStateEmpty": "Sem itens",
+    "releaseEmpty": "Liberar mesa",
+    "releaseAllEmpty": "Liberar todas as mesas vazias",
+    "emptyTables": "Mesas sem itens",
+    "releaseEmptyError": "A conta mudou ou não pôde ser liberada. Confira o estado.",
+    "releaseEmptyAudit": "Liberou a mesa da conta vazia {code}",
     "noRestaurant": "Sem restaurante.",
     "restaurantNotFound": "Restaurante não encontrado.",
     "headerCounter": "Balcão",

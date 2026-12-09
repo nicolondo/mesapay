@@ -244,6 +244,7 @@ export default async function ReportsPage({
             status: o.status,
             subtotalCents: o.subtotalCents,
             totalCents: o.totalCents,
+            canRelease: o.canRelease,
             invoiceDocumentNumber: o.invoiceDocumentNumber,
             // La PRIMERA carga tiene que decir lo mismo que dirá la API en
             // el sondeo de 30 s: el mismo `place` y el mismo rótulo. Si no,

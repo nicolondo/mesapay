@@ -539,6 +539,16 @@ export function buildEstudio() {
   const taxById = new Map();
   for (const r of taxRows) {
     const where = `taxonomia.csv:${r.__row}`;
+    // El id de una funcionalidad y el de su bloque viajan a la plantilla
+    // del PDF y a los anclajes de la página. Se limitan al formato de la
+    // taxonomía (A1…G13, bloque A…Z) para que no pueda entrar por ahí
+    // nada que haya que interpretar como marcado.
+    if (!/^[A-Z][0-9]{1,2}$/.test(r.id ?? "")) {
+      fail(`${where}: el id "${r.id}" no tiene el formato de la taxonomía (letra + número)`);
+    }
+    if (!/^[A-Z]$/.test(r.bloque ?? "")) {
+      fail(`${where}: el bloque "${r.bloque}" no es una sola letra mayúscula`);
+    }
     if (!["enum", "texto"].includes(r.tipo)) fail(`${where}: tipo "${r.tipo}" no es enum|texto`);
     if (taxById.has(r.id)) fail(`${where}: la funcionalidad ${r.id} está repetida`);
     if (clean(r.prioritaria) && !["si", "no"].includes(clean(r.prioritaria))) {
@@ -565,6 +575,11 @@ export function buildEstudio() {
   /* --- perfiles --- */
   const perfiles = readCsv("perfiles.csv").map((r) => {
     const where = `perfiles.csv:${r.__row}`;
+    // El id del perfil viaja a los títulos y a los anclajes de ambas
+    // salidas: P seguido de un dígito, nada más.
+    if (!/^P[0-9]$/.test(r.perfil ?? "")) {
+      fail(`${where}: el perfil "${r.perfil}" no tiene el formato P1, P2, P3`);
+    }
     return {
       id: r.perfil,
       sedes: num(r.sedes, where),

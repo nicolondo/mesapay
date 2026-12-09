@@ -11,6 +11,7 @@
  *    pendiente de verificación.
  */
 import { execFileSync } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import en from "../../../messages/en.json";
@@ -31,6 +32,10 @@ import {
 
 const ROOT = join(import.meta.dirname ?? __dirname, "../../..");
 const CATALOGS = { es, en, pt } as Record<string, Record<string, unknown>>;
+const leer = (p: string) => readFileSync(join(ROOT, p), "utf8");
+const COMPONENTES = readdirSync(join(ROOT, "src/components/comparativa"))
+  .filter((f) => f.endsWith(".tsx"))
+  .map((f) => `src/components/comparativa/${f}`);
 
 describe("estudio de competencia: fuentes", () => {
   it("los CSV pasan la validación y estudio.json está al día", () => {
@@ -214,6 +219,35 @@ describe("estudio de competencia: forma del JSON", () => {
       ESTUDIO.verificado && ESTUDIO.mesapay.precios === null,
       "marcar `verificado` exige antes el precio por plan de MESAPAY",
     ).toBe(false);
+  });
+
+  it("ni la página ni el PDF hablan de decisiones internas", () => {
+    // Un estudio que se publica no cuenta quién decide un precio ni qué
+    // falta por comunicar dentro de la casa: dice lo que el documento
+    // incluye y lo que no. Si estas frases vuelven, `verificado` no puede
+    // pasar a true con ellas dentro.
+    const PROHIBIDAS = [
+      "el dueño",
+      "todavía no ha comunicado",
+      "aún no ha comunicado",
+      "lo fijará",
+      "pendiente_confirmar",
+      "sin definir",
+    ];
+    const superficies: Array<[string, string]> = [
+      ...locales.map(
+        (l) => [`messages/${l}.json`, JSON.stringify(CATALOGS[l].comparativa)] as [string, string],
+      ),
+      ["scripts/build-competencia-pdf.mjs", leer("scripts/build-competencia-pdf.mjs")],
+      ...COMPONENTES.map((f) => [f, leer(f)] as [string, string]),
+    ];
+    const encontradas: string[] = [];
+    for (const [donde, texto] of superficies) {
+      for (const frase of PROHIBIDAS) {
+        if (texto.toLowerCase().includes(frase)) encontradas.push(`${donde}: «${frase}»`);
+      }
+    }
+    expect(encontradas).toEqual([]);
   });
 
   it("la comisión declarada por MESAPAY se publica con su fuente y sus pendientes", () => {

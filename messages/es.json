@@ -429,9 +429,9 @@
     },
     "eyebrow": "Estudio de mercado",
     "title": "Qué publica cada sistema para restaurantes en Colombia",
-    "intro": "Precios, comisiones y funcionalidades de {competidores} proveedores que operan en Colombia, tomados de sus propias páginas. Cada cifra y cada celda enlaza a la fuente donde se consultó.",
+    "intro": "Precios, comisiones y funcionalidades de {competidores} proveedores que operan en Colombia. Fuentes públicas y declaración de MESAPAY, identificadas en cada sección: cada cifra y cada celda enlaza a la fuente donde se consultó.",
     "cutoff": "Datos consultados el {fecha}",
-    "methodLine": "Sólo fuentes públicas de cada proveedor: su página de precios, de producto y su documentación. Sin cotizaciones, sin demos y sin reseñas de terceros. Lo que no está publicado se marca como no publicado; no se estima.",
+    "methodLine": "Fuentes públicas de cada proveedor —su página de precios, de producto y su documentación— y, donde se indica, la declaración de MESAPAY sobre su propio producto. Sin cotizaciones, sin demos y sin reseñas de terceros. Lo que no está publicado se marca como no publicado; no se estima.",
     "downloadPdf": "Descargar el estudio en PDF",
     "downloadPdfNote": "PDF en español, con el anexo de proveedores internacionales de referencia",
     "draft": {
@@ -482,7 +482,7 @@
       "taxes": "Las tarifas publicadas pueden no incluir impuestos ni retenciones; consúltalo con tu contador.",
       "mesapay": {
         "title": "MESAPAY",
-        "note": "Este estudio no publica un precio de MESAPAY: el dueño lo fijará después de leer los costos de la competencia.",
+        "note": "A la fecha de corte, el estudio no incluye una tarifa de suscripción de MESAPAY.",
         "detail": "Su comisión de pagos declarada está en «Comisiones de pago», y sus funcionalidades, con sus «no» y sus «parcial», en la matriz de esta misma página."
       },
       "from": "desde {monto}",
@@ -562,22 +562,24 @@
       "zeroFixed": "Sin tarifa fija",
       "declared": "Dato declarado por MESAPAY",
       "mesapayRate": "{tasa} en {franquicias}, cobrando con datáfono.",
-      "mesapayPending": "MESAPAY todavía no ha comunicado {conceptos}. Hasta que lo haga, este estudio no los publica ni los supone.",
+      "mesapayPending": "La declaración de MESAPAY no especifica {conceptos}.",
       "pendingSeparator": ", ",
       "declaredBy": "Declarado por MESAPAY el {fecha}. No es una tarifa tomada de una página pública, como las de arriba.",
       "mesapayNoTotal": "Con una sola tasa no se puede calcular lo que costaría procesar los pagos de un perfil, así que MESAPAY no aparece en los ejemplos de costo.",
       "pending": {
-        "iva": "si la comisión lleva IVA",
-        "fijo": "si hay un cargo fijo por transacción",
-        "otrasFranquicias": "qué cobra en otras franquicias",
-        "creditoDebito": "si la tasa cambia entre crédito y débito",
-        "plazoAbono": "en cuánto tiempo abona el dinero"
-      }
+        "iva": "el IVA",
+        "fijo": "el cargo fijo por transacción",
+        "otrasFranquicias": "las demás franquicias",
+        "creditoDebito": "la distinción entre crédito y débito",
+        "plazoAbono": "el plazo de abono"
+      },
+      "pendingLast": " ni ",
+      "quotesTitle": "Citas literales de estas tarifas"
     },
     "matrix": {
       "eyebrow": "Funcionalidades",
       "title": "Qué hace cada sistema",
-      "intro": "{funcionalidades} celdas documentadas de {celdas} comparadas, para {competidores} proveedores y MESAPAY. Cada celda documentada enlaza a la fuente donde se consultó.",
+      "intro": "{acreditadas} de las {celdas} celdas de los {competidores} proveedores tienen evidencia pública. MESAPAY figura en una fila de revisión propia. Cada celda documentada enlaza a la fuente donde se consultó.",
       "legendLabel": "Cómo leer la matriz",
       "evidenceLanguage": "Las notas de evidencia se publican en el idioma del estudio, español, tal como se leyeron en la fuente.",
       "caption": "Bloque {bloque}: {nombre}",
@@ -698,7 +700,7 @@
     "sources": {
       "eyebrow": "Fuentes",
       "title": "Todas las fuentes consultadas",
-      "intro": "{total} páginas, todas consultadas el {fecha} o antes. La fecha de cada una es la de su última consulta.",
+      "intro": "{total} fuentes públicas citadas en las secciones del estudio, todas consultadas el {fecha} o antes. La fecha de cada una es la de su última consulta. La comisión propia de MESAPAY no sale de una página pública: es una declaración, y así figura en su sección.",
       "caption": "Fuentes del estudio con su fecha de consulta",
       "colSource": "Fuente",
       "colDate": "Consultada",

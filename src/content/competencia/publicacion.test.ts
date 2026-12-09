@@ -6,19 +6,26 @@
  *    excluido de los buscadores por cabecera.
  *  - Cuando se marque verificado, lo contrario: enlaces visibles, sin
  *    `noindex`, dentro del sitemap y sin marca en el PDF.
- *  - El PDF se regenera byte a byte desde los mismos CSV: si alguien
- *    cambia un dato y no lo regenera, esto falla.
+ *  - El PDF publicado corresponde al JSON publicado: se comparan los
+ *    hashes del manifiesto que escribe el generador.
+ *
+ * Esta suite no abre un navegador ni llama a `pdftotext`: ninguno de los
+ * dos existe en CI ni en el VPS, y el despliegue corre `npm test` antes
+ * del build. Regenerar el PDF y leer su texto es trabajo de
+ * `npm run competencia:artefactos`, que sí los necesita.
  */
-import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ESTUDIO } from "./index";
+import MANIFIESTO from "./artefactos.json";
 
 const ROOT = join(import.meta.dirname ?? __dirname, "../../..");
 const leer = (p: string) => readFileSync(join(ROOT, p), "utf8");
 
 const PDF = "public/comparativa/MESAPAY-estudio-competencia-2026-12.pdf";
+const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 
 describe("control del borrador", () => {
   it("la página se marca noindex mientras no esté verificado", () => {
@@ -44,44 +51,44 @@ describe("control del borrador", () => {
     expect(config).toContain("estudioCompetencia.verificado");
   });
 
-  it("el PDF lleva la marca de borrador exactamente cuando toca", () => {
-    const pdf = readFileSync(join(ROOT, PDF));
-    // El texto va comprimido en los flujos del PDF; la marca se comprueba
-    // sobre el texto extraído, que es lo que lee una persona.
-    const texto = execFileSync("pdftotext", [join(ROOT, PDF), "-"], { encoding: "utf8" });
-    expect(pdf.length).toBeGreaterThan(10_000);
-    if (ESTUDIO.verificado) {
-      expect(texto).not.toContain("BORRADOR");
-    } else {
-      expect(texto).toContain("BORRADOR");
-    }
+  it("el manifiesto registra si el PDF salió marcado", () => {
+    // La marca impresa la comprueba `npm run competencia:artefactos` sobre
+    // el texto extraído. Acá basta con que el artefacto publicado se haya
+    // generado en el mismo estado en que está el estudio.
+    expect(MANIFIESTO.verificado).toBe(ESTUDIO.verificado);
   });
 });
 
 describe("artefactos al día", () => {
-  it("estudio.json corresponde a los CSV de fuentes", () => {
-    const out = execFileSync("node", ["scripts/build-competencia.mjs", "--check"], {
-      cwd: ROOT,
-      encoding: "utf8",
-    });
-    expect(out).toContain("estudio.json al día");
+  // El manifiesto lo escribe `scripts/build-competencia-pdf.mjs` cada vez
+  // que publica el PDF. Comparar hashes cuesta milisegundos y no necesita
+  // Chromium: si alguien cambia un dato y no regenera el documento, el
+  // hash del JSON deja de cuadrar y esta suite se pone roja.
+  it("el manifiesto describe el estudio.json publicado", () => {
+    expect(
+      MANIFIESTO.estudio.sha256,
+      "estudio.json cambió sin regenerar el PDF: corre `node scripts/build-competencia-pdf.mjs`",
+    ).toBe(sha(readFileSync(join(ROOT, MANIFIESTO.estudio.ruta))));
   });
 
-  it("el PDF publicado es el que generan esos mismos datos", () => {
-    // Se regenera a un archivo aparte y se comparan los bytes: el PDF es
-    // reproducible (fechas fijadas desde la fecha de corte), así que una
-    // diferencia significa que el publicado quedó viejo.
-    const tmp = join(ROOT, ".competencia-check.pdf");
-    execFileSync("node", ["scripts/build-competencia-pdf.mjs", "--out", tmp], {
-      cwd: ROOT,
-      encoding: "utf8",
-    });
-    const publicado = readFileSync(join(ROOT, PDF));
-    const recien = readFileSync(tmp);
-    execFileSync("rm", ["-f", tmp]);
+  it("el manifiesto describe el PDF publicado", () => {
+    const pdf = readFileSync(join(ROOT, PDF));
+    expect(MANIFIESTO.pdf.ruta).toBe(PDF);
+    expect(pdf.length).toBeGreaterThan(10_000);
     expect(
-      recien.equals(publicado),
-      "el PDF de public/comparativa quedó desfasado: corre `node scripts/build-competencia-pdf.mjs`",
-    ).toBe(true);
+      MANIFIESTO.pdf.sha256,
+      "el PDF de public/comparativa no es el que registró el generador",
+    ).toBe(sha(pdf));
+    expect(MANIFIESTO.pdf.bytes).toBe(pdf.length);
+  });
+
+  it("el manifiesto cuenta páginas, enlaces y destinos", () => {
+    expect(MANIFIESTO.pdf.paginas).toBeGreaterThan(20);
+    expect(MANIFIESTO.pdf.enlacesWeb).toBeGreaterThan(0);
+    // Cada enlace interno necesita un destino: al unir portada y cuerpo se
+    // perdían los 556 del documento anterior.
+    expect(MANIFIESTO.pdf.enlacesInternos).toBeGreaterThan(0);
+    expect(MANIFIESTO.pdf.destinos).toBeGreaterThan(0);
+    expect(MANIFIESTO.fechaCorte).toBe(ESTUDIO.fechaCorte);
   });
 });

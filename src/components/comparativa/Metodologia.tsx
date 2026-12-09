@@ -229,7 +229,9 @@ async function Cobertura({ locale }: { locale: Locale }) {
           porcentaje: formatPercent(acreditadas / Math.max(celdasWeb.total, 1), { locale }),
         })}
       </p>
-      <div className="mt-4 overflow-x-auto">
+      {/* 417 px en un contenedor de 358: se desplaza como las demás tablas
+          del estudio, con nombre accesible y foco de teclado. */}
+      <TableScroll label={t("caption")}>
         <table className={table}>
           <caption className={caption}>{t("caption")}</caption>
           <thead>
@@ -251,7 +253,7 @@ async function Cobertura({ locale }: { locale: Locale }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </div>
   );
 }

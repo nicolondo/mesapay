@@ -85,8 +85,11 @@ export async function Matriz({
       <div className={container}>
         <SectionHead id={SECCION.matriz} eyebrow={t("matrix.eyebrow")} title={t("matrix.title")}>
           <p className={prose}>
+            {/* Las tres cifras cuentan sólo a los proveedores de la vista:
+                la fila de MESAPAY sale de una revisión propia y no entra en
+                un denominador que mide documentación pública ajena. */}
             {t("matrix.intro", {
-              funcionalidades: formatNumber(acreditadasVista, { locale }),
+              acreditadas: formatNumber(acreditadasVista, { locale }),
               celdas: formatNumber(celdasVista, { locale }),
               competidores: formatNumber(visibles.length, { locale }),
             })}

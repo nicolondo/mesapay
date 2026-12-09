@@ -429,9 +429,9 @@
     },
     "eyebrow": "Market study",
     "title": "What each restaurant system in Colombia publishes",
-    "intro": "Prices, commissions and features of {competidores} providers operating in Colombia, taken from their own pages. Every figure and every cell links to the source where it was checked.",
+    "intro": "Prices, commissions and features of {competidores} providers operating in Colombia. Public sources and MESAPAY’s own statement, identified in each section: every figure and every cell links to the source where it was checked.",
     "cutoff": "Data checked on {fecha}",
-    "methodLine": "Public sources only: each provider's pricing page, product pages and documentation. No quotes, no demos and no third-party reviews. What is not published is marked as not published; it is never estimated.",
+    "methodLine": "Public sources from each provider —its pricing page, product pages and documentation— and, where indicated, MESAPAY’s statement about its own product. No quotes, no demos and no third-party reviews. What is not published is marked as not published; it is not estimated.",
     "downloadPdf": "Download the study as a PDF",
     "downloadPdfNote": "PDF in Spanish, including the appendix of international reference providers",
     "draft": {
@@ -482,7 +482,7 @@
       "taxes": "Published rates may not include taxes or withholdings; check with your accountant.",
       "mesapay": {
         "title": "MESAPAY",
-        "note": "This study publishes no MESAPAY price: the owner will set it after reading the competitors’ costs.",
+        "note": "As of the cut-off date, the study does not include a MESAPAY subscription fee.",
         "detail": "Its stated payment commission is in “Payment commissions”, and its features, including its “no” and “partial” entries, are in the matrix on this same page."
       },
       "from": "from {monto}",
@@ -562,22 +562,24 @@
       "zeroFixed": "No fixed fee",
       "declared": "Figure stated by MESAPAY",
       "mesapayRate": "{tasa} on {franquicias}, when charging with a card terminal.",
-      "mesapayPending": "MESAPAY has not yet stated {conceptos}. Until it does, this study neither publishes nor assumes them.",
+      "mesapayPending": "MESAPAY’s statement does not specify {conceptos}.",
       "pendingSeparator": ", ",
       "declaredBy": "Stated by MESAPAY on {fecha}. It is not a rate taken from a public page, unlike the ones above.",
       "mesapayNoTotal": "A single rate is not enough to work out what processing a profile’s payments would cost, so MESAPAY does not appear in the cost examples.",
       "pending": {
-        "iva": "whether the commission carries VAT",
-        "fijo": "whether there is a fixed fee per transaction",
-        "otrasFranquicias": "what it charges on other card networks",
-        "creditoDebito": "whether the rate differs between credit and debit",
-        "plazoAbono": "how long settlement takes"
-      }
+        "iva": "VAT",
+        "fijo": "the fixed charge per transaction",
+        "otrasFranquicias": "the other card networks",
+        "creditoDebito": "the difference between credit and debit",
+        "plazoAbono": "the settlement time"
+      },
+      "pendingLast": " or ",
+      "quotesTitle": "Verbatim quotes for these rates"
     },
     "matrix": {
       "eyebrow": "Features",
       "title": "What each system does",
-      "intro": "{funcionalidades} documented cells out of {celdas} compared, for {competidores} providers and MESAPAY. Every documented cell links to the source where it was checked.",
+      "intro": "{acreditadas} of the {celdas} cells of the {competidores} providers have public evidence. MESAPAY appears as a row reviewed in-house. Each documented cell links to the source where it was checked.",
       "legendLabel": "How to read the matrix",
       "evidenceLanguage": "Evidence notes are published in the language of the study, Spanish, exactly as they were read in the source.",
       "caption": "Block {bloque}: {nombre}",
@@ -698,7 +700,7 @@
     "sources": {
       "eyebrow": "Sources",
       "title": "Every source consulted",
-      "intro": "{total} pages, all checked on {fecha} or earlier. The date on each one is when it was last checked.",
+      "intro": "{total} public sources cited across the study, all checked on {fecha} or earlier. Each date is the last time it was checked. MESAPAY’s own commission does not come from a public page: it is a statement, and it is labelled as such in its section.",
       "caption": "Sources of the study with the date each was checked",
       "colSource": "Source",
       "colDate": "Checked",

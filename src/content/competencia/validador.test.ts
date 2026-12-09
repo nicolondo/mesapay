@@ -394,4 +394,35 @@ describe("el validador rechaza lo que no puede publicarse", () => {
       ),
     /falta la URL de la fuente/,
   );
+
+  /* ---- identificadores: lo que acaba en una plantilla ---- */
+  // Un id llega al HTML del PDF y a los anclajes de la página. Aunque hoy
+  // la taxonomía sólo tenga identificadores ordinarios, el compilador no
+  // deja pasar uno con formato libre.
+  rechaza(
+    "un id de funcionalidad que no es de la taxonomía",
+    (leer, escribir) =>
+      escribir(
+        "taxonomia.csv",
+        editarCsv(
+          leer("taxonomia.csv"),
+          (l) => l.startsWith("A,Comensal,A1,"),
+          (l) => l.replace(",A1,", ",<b>A1</b>,"),
+        ),
+      ),
+    /no tiene el formato de la taxonomía/,
+  );
+  rechaza(
+    "un perfil con un identificador libre",
+    (leer, escribir) =>
+      escribir(
+        "perfiles.csv",
+        editarCsv(
+          leer("perfiles.csv"),
+          (l) => l.startsWith("P1,") || l.startsWith('"P1"'),
+          (l) => l.replace(/^("?)P1\1/, "$1Perfil 1$1"),
+        ),
+      ),
+    /no tiene el formato P1, P2, P3/,
+  );
 });

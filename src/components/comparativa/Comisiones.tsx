@@ -13,6 +13,7 @@ import {
 import { fecha as fechaLarga } from "./fecha";
 import { SECCION } from "./secciones";
 import {
+  Cita,
   Evidencia,
   EvidenciaConEnlace,
   SectionHead,
@@ -81,6 +82,11 @@ async function Proveedor({
 }) {
   const t = await getTranslations("comparativa.payments");
   const filas = tarifasColombia(proveedor);
+  const citas = filas.filter((f) => f.citaTextual);
+  const fuentes: Array<[string, string]> = [];
+  for (const f of filas) {
+    if (f.url && f.fecha && !fuentes.some(([u]) => u === f.url)) fuentes.push([f.url, f.fecha]);
+  }
   const ivas = [...new Set(filas.map((f) => f.iva).filter(Boolean))];
   const plazos = [...new Set(filas.map((f) => f.plazoAbono).filter(Boolean))];
   const equipos = [...new Set(filas.map((f) => f.hardware).filter(Boolean))];
@@ -157,7 +163,6 @@ async function Proveedor({
                       target="_blank"
                       rel="noopener noreferrer nofollow"
                       className="cmp-src"
-                      title={f.citaTextual || undefined}
                     >
                       <Evidencia>{f.medio}</Evidencia>
                     </a>
@@ -200,18 +205,43 @@ async function Proveedor({
         </table>
       </TableScroll>
 
-      <p className="mt-2 text-[12.5px] text-muted">
-        {filas[0]?.url && filas[0]?.fecha ? (
+      {/* Una tarifa la acredita SU página, no la primera del proveedor. */}
+      <p className="mt-2 flex flex-wrap gap-x-4 text-[12.5px] text-muted">
+        {fuentes.map(([url, fecha]) => (
           <a
-            href={filas[0].url}
+            key={url}
+            href={url}
             target="_blank"
             rel="noopener noreferrer nofollow"
             className="cmp-src underline"
           >
-            {`${dominio(filas[0].url)} · ${fechaLarga(filas[0].fecha, locale)}`}
+            {`${dominio(url)} · ${fechaLarga(fecha, locale)}`}
           </a>
-        ) : null}
+        ))}
       </p>
+
+      {/* La cita literal de cada tarifa, legible sin apuntar con el ratón:
+          en el atributo `title` no existe para el teclado ni para el tacto. */}
+      {citas.length ? (
+        <details className="mt-3 border-t border-hairline pt-3">
+          <summary className="cursor-pointer list-none text-[14px] text-ink underline decoration-hairline-2 underline-offset-4 hover:decoration-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
+            {t("quotesTitle")}
+          </summary>
+          <ul className="mt-3 space-y-2">
+            {citas.map((f, i) => (
+              <li key={i} className="max-w-[80ch] text-[13.5px] leading-relaxed text-ink-3">
+                <span className="text-muted">
+                  <Evidencia>{f.medio}</Evidencia>
+                  {" · "}
+                  <Evidencia>{f.canal}</Evidencia>
+                  {": "}
+                </span>
+                <Cita texto={f.citaTextual} />
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
     </article>
   );
 }
@@ -340,10 +370,16 @@ async function FilaReporte({ reporte }: { reporte: ReporteComision }) {
  * No es una tarifa con fuente pública como las de arriba: la declara el
  * propio proveedor del estudio. Por eso va en su propio bloque, rotulada
  * como declaración y con su fecha, en lugar de mezclarse con las tarifas
- * publicadas. Lo que MESAPAY todavía no ha comunicado —IVA, cargo fijo,
- * otras franquicias, crédito o débito, plazo de abono— se nombra como
- * pendiente; no se rellena ni se deduce de nada.
+ * publicadas. Lo que la declaración no especifica —IVA, cargo fijo, otras
+ * franquicias, crédito o débito, plazo de abono— se nombra; no se rellena
+ * ni se deduce de nada.
  */
+/** «a, b, c ni d»: la lista de lo que una declaración no especifica. */
+function enumerar(partes: string[], separador: string, ultimo: string): string {
+  if (partes.length <= 1) return partes[0] ?? "";
+  return `${partes.slice(0, -1).join(separador)}${ultimo}${partes[partes.length - 1]}`;
+}
+
 async function ComisionMesapay({ locale }: { locale: Locale }) {
   const t = await getTranslations("comparativa.payments");
   const declarada = ESTUDIO.mesapay.comisionPagos;
@@ -356,7 +392,12 @@ async function ComisionMesapay({ locale }: { locale: Locale }) {
           <p className={`${code} mt-2 text-terracotta-2`}>{t("declared")}</p>
           <p className="mt-2 text-[16px] text-ink">
             {t("mesapayRate", {
-              tasa: formatPercent(declarada.tasa / 100, { locale, maximumFractionDigits: 2 }),
+              // `formatPercent` pega el signo al número; el resto del
+              // estudio escribe «2.65 %», así que este también.
+              tasa: formatPercent(declarada.tasa / 100, {
+                locale,
+                maximumFractionDigits: 2,
+              }).replace(/\s*%$/, " %"),
               franquicias: declarada.franquicias,
               canal: declarada.canal,
             })}
@@ -364,9 +405,11 @@ async function ComisionMesapay({ locale }: { locale: Locale }) {
           {declarada.pendientes.length ? (
             <p className="mt-2 max-w-[62ch] text-[14px] leading-relaxed text-ink-3">
               {t("mesapayPending", {
-                conceptos: declarada.pendientes
-                  .map((k) => t(`pending.${k}`))
-                  .join(t("pendingSeparator")),
+                conceptos: enumerar(
+                  declarada.pendientes.map((k) => t(`pending.${k}`)),
+                  t("pendingSeparator"),
+                  t("pendingLast"),
+                ),
               })}
             </p>
           ) : null}

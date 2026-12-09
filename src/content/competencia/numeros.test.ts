@@ -6,14 +6,12 @@
  * fuente, por ejemplo «Desde $139.900 /mes». Todo lo demás —montos,
  * porcentajes, conteos, la cuenta de cada ejemplo— se escribe a la manera
  * de la casa.
+ *
+ * Lo que imprime el PDF se comprueba sobre su texto extraído en
+ * `npm run competencia:artefactos`, que para eso necesita Poppler.
  */
-import { execFileSync } from "node:child_process";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ESTUDIO } from "./index";
-
-const ROOT = join(import.meta.dirname ?? __dirname, "../../..");
-const PDF = join(ROOT, "public/comparativa/MESAPAY-estudio-competencia-2026-12.pdf");
 
 /** 1.234 o 1.234.567: punto como separador de miles. */
 const PUNTO_MILES = /(?<![\w.,])\d{1,3}(?:\.\d{3})+(?![\d.,])/g;
@@ -118,18 +116,5 @@ describe("la cuenta de cada ejemplo se lee con la convención de la casa", () =>
       }
     }
     expect(problemas).toEqual([]);
-  });
-});
-
-describe("el PDF escribe sus propios números a la manera de la casa", () => {
-  it("todo punto de miles o coma decimal está dentro de una cita", () => {
-    const texto = execFileSync("pdftotext", [PDF, "-"], { encoding: "utf8" });
-    // Las citas del documento van entre comillas angulares.
-    const citas = texto.match(/«[^»]*»/g) ?? [];
-    const dentroDeCita = (t: string) => citas.some((c) => c.includes(t));
-    const fuera = new Set<string>();
-    for (const m of texto.match(PUNTO_MILES) ?? []) if (!dentroDeCita(m)) fuera.add(m);
-    for (const m of texto.match(COMA_DECIMAL) ?? []) if (!dentroDeCita(m)) fuera.add(m);
-    expect([...fuera]).toEqual([]);
   });
 });

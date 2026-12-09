@@ -17,6 +17,7 @@
  *
  * Archivo puro (sin servidor): se testea sin base de datos.
  */
+import { posHomeHrefFrom } from "@/lib/pos/posAwaiting";
 
 /** Roles que pueden cobrar una cuenta desde el checkout en modo staff. */
 export const CHECKOUT_STAFF_ROLES = [
@@ -54,7 +55,21 @@ export type StaffCheckoutRoutes = {
  */
 export function staffCheckoutRoutes(
   role: string | null | undefined,
-  { slug, orderId }: { slug: string; orderId: string },
+  {
+    slug,
+    orderId,
+    fromPos = false,
+  }: {
+    slug: string;
+    orderId: string;
+    /**
+     * La cuenta vive en una fila oculta `kind = "pos"` (un tiquete de
+     * caja). Lo decide SIEMPRE el servidor mirando la mesa de la orden,
+     * nunca un parámetro de la URL. Por defecto `false`: cualquier
+     * llamada que no lo pase se comporta exactamente como hoy.
+     */
+    fromPos?: boolean;
+  },
 ): StaffCheckoutRoutes {
   const view = staffCheckoutView(role);
   const opCheckout = `/t/${slug}/pay/${orderId}?op=1`;
@@ -78,8 +93,22 @@ export function staffCheckoutRoutes(
   return {
     checkoutHref: opCheckout,
     doneHref: opDone,
-    homeHref: "/operator/tables",
-    serveHref: "/operator/serve",
+    // Un tiquete de caja no vive en Mesas: su fila está oculta y esa
+    // pantalla ni la lista. Volver ahí deja al cajero en la pantalla
+    // equivocada con el siguiente cliente delante. Y no hace falta
+    // condicionarlo al resultado del cobro: el tiquete en blanco lo
+    // decide la caja al reconciliar con el servidor —una cuenta saldada
+    // desaparece de los tiquetes abiertos, una con abono parcial sigue
+    // en la tira con su saldo—.
+    // Con la CUENTA en la URL: la caja necesita saber de qué cuenta
+    // vuelve el cajero para seleccionar la ficha correcta —en blanco si
+    // se saldó, la de esa cuenta si quedó un abono—. La valida contra
+    // sus tiquetes abiertos antes de hacerle caso.
+    homeHref: fromPos ? posHomeHrefFrom(orderId) : "/operator/tables",
+    // Lo mismo con la solicitud pendiente (efectivo, datáfono): en el
+    // mostrador se espera EN LA CAJA, no en Salón, donde una ronda de
+    // caja sin cobrar ni siquiera aparece.
+    serveHref: fromPos ? posHomeHrefFrom(orderId) : "/operator/serve",
   };
 }
 

@@ -17,7 +17,8 @@ import { canTogglePos, posSettingsPayload } from "@/lib/pos/posSwitch";
  * sub-interruptores quedan ocultos (no deshabilitados): menos ruido.
  */
 export function CajaConfigClient({
-  screenShipped,
+  canEnable,
+  pilot,
   initialEnabled,
   initialTipSuggested,
   initialPrintTicket,
@@ -25,8 +26,13 @@ export function CajaConfigClient({
   printTicketDefault,
   counterMode,
 }: {
-  /** false ⇒ la pantalla de caja todavía no existe; se avisa arriba. */
-  screenShipped: boolean;
+  /**
+   * ¿Puede ESTE usuario encender la caja? Lo decide el SERVIDOR con la
+   * sesión real; el cliente sólo lo pinta.
+   */
+  canEnable: boolean;
+  /** Puede encenderla, pero la pantalla todavía no se publicó. */
+  pilot: boolean;
   initialEnabled: boolean;
   initialTipSuggested: boolean;
   initialPrintTicket: boolean | null;
@@ -107,12 +113,12 @@ export function CajaConfigClient({
 
   return (
     <div className="space-y-4">
-      {!screenShipped && (
+      {(!canEnable || pilot) && (
         <div
           role="note"
           className="rounded-xl border border-[#C98A2E]/40 bg-[#C98A2E]/10 px-5 py-4 text-[13px] text-[#7F5A1F] leading-relaxed"
         >
-          {t("soonNotice")}
+          {pilot ? t("pilotNotice") : t("soonNotice")}
         </div>
       )}
       <div className="mp-panel">
@@ -124,10 +130,10 @@ export function CajaConfigClient({
               on={enabled}
               onChange={setEnabled}
               label={t("enableTitle")}
-              // Hasta que exista la pantalla no se puede ENCENDER —el
-              // servidor lo rechaza igual con 409— pero sí apagar uno que
-              // ya lo esté: es la vuelta atrás del dueño.
-              disabled={!canTogglePos({ screenShipped, enabled })}
+              // Quien no puede encenderla —el servidor lo rechaza igual
+              // con 409— sí puede apagar una que ya lo esté: es la
+              // vuelta atrás del dueño.
+              disabled={!canTogglePos({ canEnable, enabled })}
             />
           }
         />

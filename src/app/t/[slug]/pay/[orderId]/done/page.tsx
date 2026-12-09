@@ -11,6 +11,8 @@ import { staffPrintAccessFor } from "@/lib/print/staffPrint";
 import { staffForRestaurant } from "@/lib/staffAccess";
 import { CHECKOUT_STAFF_ROLES, staffCheckoutRoutes } from "@/lib/payments/staffCheckout";
 import { invoiceSummaryFor } from "@/lib/invoiceCustomerMemory";
+import { isPosTableKind } from "@/lib/pos/posPrepaid";
+import { isPosHomeHref } from "@/lib/pos/posAwaiting";
 
 export const dynamic = "force-dynamic";
 
@@ -74,17 +76,9 @@ export default async function PayDone({
     ? await staffForRestaurant(tenant.id, [...CHECKOUT_STAFF_ROLES])
     : null;
   const operator = session !== null;
-  // Vuelta a Mesas: la del mesero, «Mesas en vivo» del datáfono o el panel.
-  const staffRoutes = staffCheckoutRoutes(session?.user?.role, { slug, orderId });
-  const backHref = staffRoutes.homeHref;
-  // "Imprimir factura" por el agente SÓLO con sesión de staff verificada
-  // acá (no por el `op=1` de la URL, que cualquiera puede escribir). El
-  // comensal abre la vista para imprimir en su equipo, como siempre.
-  const staffPrint = operator ? staffPrintAccessFor(session?.user?.role) : null;
-  const continueHref = operator
-    ? staffRoutes.checkoutHref
-    : `/t/${slug}/pay/${orderId}`;
-
+  // La orden se lee ANTES que las rutas: `fromPos` sale de SU MESA, no
+  // de la URL. Es la misma consulta que ya había, adelantada; no hay una
+  // nueva ni cambia lo que trae.
   const order = await db.order.findUnique({
     where: { id: orderId },
     include: {
@@ -97,6 +91,26 @@ export default async function PayDone({
     },
   });
   if (!order || order.restaurantId !== tenant.id) return notFound();
+  // Vuelta a Mesas: la del mesero, «Mesas en vivo» del datáfono, el
+  // panel — o la CAJA si la cuenta es un tiquete de mostrador.
+  const staffRoutes = staffCheckoutRoutes(session?.user?.role, {
+    slug,
+    orderId,
+    fromPos: isPosTableKind(order.table?.kind),
+  });
+  const backHref = staffRoutes.homeHref;
+  // EL RÓTULO TIENE QUE DECIR ADÓNDE VA. Para un tiquete de mostrador el
+  // destino es la caja, y el enlace seguía diciendo «Volver a mesas» —una
+  // pantalla donde esa cuenta no existe—. Se deduce del destino REAL y no
+  // de repetir la condición, así que no pueden separarse.
+  const backToPos = isPosHomeHref(backHref);
+  // "Imprimir factura" por el agente SÓLO con sesión de staff verificada
+  // acá (no por el `op=1` de la URL, que cualquiera puede escribir). El
+  // comensal abre la vista para imprimir en su equipo, como siempre.
+  const staffPrint = operator ? staffPrintAccessFor(session?.user?.role) : null;
+  const continueHref = operator
+    ? staffRoutes.checkoutHref
+    : `/t/${slug}/pay/${orderId}`;
 
   // If the diner already submitted billing info we surface its status
   // instead of the request button. Only show the most recent — they may
@@ -137,7 +151,7 @@ export default async function PayDone({
         href={backHref}
         className="font-mono text-[10px] tracking-wider uppercase underline opacity-90 shrink-0"
       >
-        {t("opBackToTables")}
+        {t(backToPos ? "opBackToPos" : "opBackToTables")}
       </Link>
     </div>
   ) : null;

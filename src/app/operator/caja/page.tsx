@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { getLocale } from "next-intl/server";
 import { db } from "@/lib/db";
@@ -9,6 +10,7 @@ import { LIVE_ITEMS_FILTER, readLiveOrderTotals } from "@/lib/orderTotals";
 import { getCurrencyForCountry } from "@/lib/billing/countries";
 import { OPEN_POS_ORDER_FILTER } from "@/lib/pos/posTicket";
 import { topSellingMenuItemIds } from "@/lib/pos/posBestSellers";
+import { isTerminalMethod, POS_RETURN_PARAM } from "@/lib/pos/posAwaiting";
 import type { Locale } from "@/i18n/config";
 import { PosScreen } from "./PosScreen";
 
@@ -25,7 +27,9 @@ export const dynamic = "force-dynamic";
  * aislada. Así no existe ninguna palanca de configuración que alguien
  * pueda dejar puesta en el servidor. Ver src/lib/pos/posTableKind.ts.
  */
-export default async function CajaPage() {
+export default async function CajaPage({ searchParams }: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   // LA MISMA política que las rutas que escriben tiquetes, en un solo
   // sitio (src/lib/pos/posPolicy.ts): rol, «solo el administrador cobra»
   // y el interruptor del comercio. Cualquier negativa es un 404 — la
@@ -82,11 +86,11 @@ export default async function CajaPage() {
         shortCode: true,
         customerName: true,
         discountPct: true,
-        // Lo ya cobrado, para restarlo igual que el checkout.
-        payments: {
-          where: { status: "approved" },
-          select: { amountCents: true, tipCents: true },
-        },
+        // Lo ya cobrado, para restarlo igual que el checkout — y lo
+        // PENDIENTE, para que la ficha diga que hay un cobro en curso en
+        // vez de dejar al cajero marcar platos que el servidor va a
+        // rebotar. Es la misma consulta, con dos columnas más.
+        payments: { select: { status: true, method: true, amountCents: true, tipCents: true } },
         // Los tokens de las rondas YA confirmadas: con ellos la pantalla
         // sabe si el lote que estaba esperando llegó a guardarse, y no
         // lo suma dos veces. Ver src/app/operator/caja/posTickets.ts.
@@ -120,8 +124,28 @@ export default async function CajaPage() {
     ),
   );
 
+  const from = (await searchParams)[POS_RETURN_PARAM];
+  const openOrder = openTickets.find((ticket) => ticket.id === from);
+  let returnOrderId: string | null = null;
+  if (openOrder) {
+    // Un enlace escrito en la barra tampoco elige una ficha de este comercio.
+    // El checkout, su confirmación y la espera del datáfono comparten esta ruta.
+    const request = await headers();
+    const referer = request.get("referer");
+    const checkoutPath = `/t/${tenant.slug}/pay/${openOrder.id}`;
+    if (referer && URL.canParse(referer)) {
+      const source = new URL(referer);
+      const sameOrigin = request.get("sec-fetch-site") === "same-origin"
+        || (!request.has("sec-fetch-site") && source.host === request.get("host"));
+      if (sameOrigin && (source.pathname === checkoutPath || source.pathname.startsWith(`${checkoutPath}/`))) {
+        returnOrderId = openOrder.id;
+      }
+    }
+  }
+
   return (
     <PosScreen
+      returnOrderId={returnOrderId}
       tenantSlug={tenant.slug}
       locale={locale}
       currency={currency}
@@ -140,48 +164,58 @@ export default async function CajaPage() {
         modifiers: normalizeModifiers(m.modifiers),
       }))}
       bestSellerIds={bestSellers}
-      initialTickets={openTickets.map((o) => ({
-        id: o.id,
-        tableId: o.tableId,
-        shortCode: o.shortCode,
-        customerName: o.customerName,
-        // En BRUTO y con las reglas aparte: la pantalla proyecta las
-        // líneas nuevas igual que el servidor. Los importes salen de las
-        // líneas VIVAS, no del agregado guardado, que puede estar
-        // desfasado y el checkout reconcilia al abrirse.
-        grossSubtotalCents: liveByOrder.get(o.id)?.subtotalCents ?? 0,
-        taxOnTopCents: liveByOrder.get(o.id)?.taxCents ?? 0,
-        discountPct: o.discountPct,
-        paidFoodCents: paidFoodCents(
-          o.payments.reduce((s, p) => s + p.amountCents, 0),
-          o.payments.reduce((s, p) => s + p.tipCents, 0),
-        ),
-        // Cuenta congelada (pagada, cobrándose, cancelada o facturada):
-        // el servidor no recalcula, así que la caja tampoco proyecta.
-        frozenTotals: liveByOrder.get(o.id)?.frozen ?? false,
-        outstandingCents: outstandingSubtotalCents(
-          Math.max(
-            0,
-            (liveByOrder.get(o.id)?.subtotalCents ?? 0) +
-              (liveByOrder.get(o.id)?.taxCents ?? 0) -
-              (liveByOrder.get(o.id)?.discountCents ?? 0),
+      posTipSuggested={tenant.posTipSuggested}
+      initialTickets={openTickets.map((o) => {
+        // Sólo lo APROBADO baja el pendiente, igual que el checkout.
+        const approved = o.payments.filter((p) => p.status === "approved");
+        const paid = approved.reduce((s, p) => s + p.amountCents, 0);
+        const tips = approved.reduce((s, p) => s + p.tipCents, 0);
+        // Las solicitudes en curso (datáfono pedido, efectivo pedido) se
+        // resuelven EN EL COBRO, que es donde se cancelan o se retoman.
+        // Pueden ser varias si el cobro era combinado.
+        const awaiting = o.payments.filter((p) => p.status === "pending");
+        const live = liveByOrder.get(o.id);
+        return {
+          id: o.id,
+          tableId: o.tableId,
+          shortCode: o.shortCode,
+          customerName: o.customerName,
+          // En BRUTO y con las reglas aparte: la pantalla proyecta las
+          // líneas nuevas igual que el servidor. Los importes salen de las
+          // líneas VIVAS, no del agregado guardado, que puede estar
+          // desfasado y el checkout reconcilia al abrirse.
+          grossSubtotalCents: live?.subtotalCents ?? 0,
+          taxOnTopCents: live?.taxCents ?? 0,
+          discountPct: o.discountPct,
+          paidFoodCents: paidFoodCents(paid, tips),
+          // Cuenta congelada (pagada, cobrándose, cancelada o facturada):
+          // el servidor no recalcula, así que la caja tampoco proyecta.
+          frozenTotals: live?.frozen ?? false,
+          outstandingCents: outstandingSubtotalCents(
+            Math.max(
+              0,
+              (live?.subtotalCents ?? 0) + (live?.taxCents ?? 0) - (live?.discountCents ?? 0),
+            ),
+            paid,
+            tips,
           ),
-          o.payments.reduce((s, p) => s + p.amountCents, 0),
-          o.payments.reduce((s, p) => s + p.tipCents, 0),
-        ),
-        roundTokens: o.rounds
-          .map((r) => r.clientToken)
-          .filter((x): x is string => typeof x === "string"),
-        lines: o.items.map((i) => ({
-          id: i.id,
-          name: i.nameSnapshot,
-          qty: i.qty,
-          unitCents: i.priceCentsSnapshot,
-          notes: i.notes,
-          modifiers: i.modifierSelections,
-          menuItemModifiers: i.menuItem?.modifiers ?? null,
-        })),
-      }))}
+          // La solicitud del datáfono ya incluye la propina en amountCents.
+          awaitingPaymentCents: awaiting.reduce((s, p) => s + p.amountCents, 0),
+          awaitingTerminal: awaiting.some((p) => isTerminalMethod(p.method)),
+          roundTokens: o.rounds
+            .map((r) => r.clientToken)
+            .filter((x): x is string => typeof x === "string"),
+          lines: o.items.map((i) => ({
+            id: i.id,
+            name: i.nameSnapshot,
+            qty: i.qty,
+            unitCents: i.priceCentsSnapshot,
+            notes: i.notes,
+            modifiers: i.modifierSelections,
+            menuItemModifiers: i.menuItem?.modifiers ?? null,
+          })),
+        };
+      })}
     />
   );
 }

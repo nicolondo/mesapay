@@ -56,6 +56,74 @@ describe("staffCheckoutRoutes", () => {
   );
 });
 
+/**
+ * PARIDAD DEL TIQUETE DE CAJA. `fromPos` es un argumento OPCIONAL con
+ * default `false`: lo que garantiza que nada de lo que ya existía
+ * cambie. Acá se fija por rol, con y sin él, contra los literales de
+ * `origin/main`.
+ *
+ * Quién lo pone: el SERVIDOR, mirando la mesa de la orden. Nunca la URL.
+ */
+describe("staffCheckoutRoutes y el tiquete de caja", () => {
+  const MAIN = {
+    admin: {
+      checkoutHref: "/t/casa/pay/o1?op=1",
+      doneHref: "/t/casa/pay/o1/done?op=1",
+      homeHref: "/operator/tables",
+      serveHref: "/operator/serve",
+    },
+    mesero: {
+      checkoutHref: "/mesero/cobrar/o1",
+      doneHref: "/mesero/cobrar/o1/done",
+      homeHref: "/mesero/mesas",
+      serveHref: "/mesero/salon",
+    },
+    terminal: {
+      checkoutHref: "/terminal/cobrar/o1",
+      doneHref: "/t/casa/pay/o1/done?op=1",
+      homeHref: "/terminal",
+      serveHref: "/terminal",
+    },
+  };
+
+  it.each([
+    ["operator", MAIN.admin],
+    ["platform_admin", MAIN.admin],
+    ["group_admin", MAIN.admin],
+    ["mesero", MAIN.mesero],
+    ["terminal", MAIN.terminal],
+    [null, MAIN.admin],
+    [undefined, MAIN.admin],
+  ])("%s sin `fromPos` devuelve EXACTAMENTE lo de main", (role, esperado) => {
+    expect(staffCheckoutRoutes(role, ids)).toEqual(esperado);
+    // Y pasarlo en false es lo mismo que no pasarlo.
+    expect(staffCheckoutRoutes(role, { ...ids, fromPos: false })).toEqual(esperado);
+  });
+
+  it.each(["mesero", "terminal"])(
+    "%s con `fromPos` tampoco cambia: un tiquete de caja no es suyo",
+    (role) => {
+      expect(staffCheckoutRoutes(role, { ...ids, fromPos: true })).toEqual(
+        staffCheckoutRoutes(role, ids),
+      );
+    },
+  );
+
+  it.each(["operator", "platform_admin", "group_admin"])(
+    "%s con `fromPos` vuelve A LA CAJA, y sólo cambia eso",
+    (role) => {
+      // La vuelta es la caja —el tiquete en blanco lo decide ella al
+      // reconciliar— y la espera de una solicitud pendiente también:
+      // una ronda de caja sin cobrar no aparece en Salón.
+      expect(staffCheckoutRoutes(role, { ...ids, fromPos: true })).toEqual({
+        ...MAIN.admin,
+        homeHref: "/operator/caja?de=o1",
+        serveHref: "/operator/caja?de=o1",
+      });
+    },
+  );
+});
+
 describe("staffCheckoutCapabilities", () => {
   it("el datáfono sólo cobra: sin anular, cliente, crédito, bonos, factura previa ni impresoras (sí Bre-B: cobra en la mesa)", () => {
     expect(staffCheckoutCapabilities("terminal")).toEqual({

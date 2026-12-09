@@ -9,6 +9,7 @@ import { toTerminalAmountView } from "@/lib/payments/terminalAmount";
 import { getCurrencyForCountry } from "@/lib/billing/countries";
 import { canResolveTerminalCharge } from "@/lib/payments/terminalResolve";
 import { TerminalWait } from "./TerminalWait";
+import { isPosTableKind } from "@/lib/pos/posPrepaid";
 
 export const dynamic = "force-dynamic";
 
@@ -34,7 +35,17 @@ export default async function TerminalPendingPage({
   const staff = op === "1"
     ? await staffForRestaurant(order.restaurantId, [...CHECKOUT_STAFF_ROLES])
     : null;
-  const routes = staff ? staffCheckoutRoutes(staff.user.role, { slug, orderId }) : null;
+  // `fromPos` sale de la MESA de la orden, ya cargada arriba, no de la
+  // URL. En la práctica no cambia nada —el rol `terminal` no tiene rama
+  // de caja—, pero las tres puertas dicen lo mismo y el día que la caja
+  // admita otro rol no hay que acordarse de ésta.
+  const routes = staff
+    ? staffCheckoutRoutes(staff.user.role, {
+        slug,
+        orderId,
+        fromPos: isPosTableKind(order.table?.kind),
+      })
+    : null;
   const checkoutHref = routes?.checkoutHref ?? `/t/${slug}/pay/${orderId}`;
   const doneHref = staff?.user.role === "mesero"
     ? `/mesero/cobrar/${orderId}/done`

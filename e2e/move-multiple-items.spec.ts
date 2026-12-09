@@ -20,7 +20,7 @@ test("select whole dishes, handle Back and a stale selection, then move the rema
   await page.route(/^https?:\/\//, route => ["localhost", "127.0.0.1"].includes(new URL(route.request().url()).hostname)
     ? route.continue() : route.abort());
   const id = randomUUID(), password = "Local-"+id;
-  const resto = await db.restaurant.create({ data: { name: "Comedor del Parque", slug: "multi-"+id, adminOnlyTableMove: false } });
+  const resto = await db.restaurant.create({ data: { name: "Comedor del Parque", slug: "multi-"+id, country: "BR", adminOnlyTableMove: false } });
   const email = id+"@example.test";
   try {
     await db.user.create({ data: { restaurantId: resto.id, email, passwordHash: await bcrypt.hash(password, 4), role: mobile ? "mesero" : "operator" } });
@@ -42,9 +42,10 @@ test("select whole dishes, handle Back and a stale selection, then move the rema
     await page.goto(path+"?open="+tables[0].id);
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     const start = button(t.moveItemsStart), move = button(t.moveItemsMove);
-    const dish = (name: string) => page.getByRole("checkbox", { name, exact: true });
+    const dish = (name: string) => page.getByRole("checkbox", { name });
     await start.click();
     await expect(move).toBeDisabled();
+    await expect(dish(dishes[0].nameSnapshot)).toHaveAccessibleName(/2× Arroz con coco/);
     await dish(dishes[0].nameSnapshot).check();
     await page.evaluate(() => history.back());
     await expect(start).toBeVisible();
@@ -69,13 +70,24 @@ test("select whole dishes, handle Back and a stale selection, then move the rema
     await expect(picker.getByText(/descuento de la mesa destino/)).toBeVisible();
     await page.screenshot({ path: info.outputPath("destino-"+width+".png"), scale: "css", animations: "disabled" });
     // Another terminal changes a selected line after the destination picker opens.
-    await db.orderItem.update({ where: { id: dishes[1].id }, data: { cancelledAt: new Date(), cancellationKind: "cancel" } });
+    await page.route("**/api/operator/order-items/move", async route => {
+      await db.orderItem.update({ where: { id: dishes[1].id }, data: { cancelledAt: new Date(), cancellationKind: "cancel" } });
+      await route.continue();
+    }, { times: 1 });
     const target = picker.getByRole("button", { name: "2 "+t.moveItemTableFree, exact: true });
     await target.click();
     await expect(picker.getByRole("alert")).toContainText(dishes[1].nameSnapshot);
     expect(await db.order.count({ where: { tableId: tables[1].id } })).toBe(0);
-    await picker.getByRole("button", { name: t.close }).click();
+    // The next live refresh prunes one of the two dishes while the same picker is open.
     await expect(page.getByText("1 seleccionado", { exact: true })).toBeVisible({ timeout: 25000 });
+    const posts: string[] = [];
+    page.on("request", request => {
+      if (request.method() === "POST" && request.url().endsWith("/api/operator/order-items/move")) posts.push(request.url());
+    });
+    await target.click();
+    await expect(picker).toHaveCount(0);
+    await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(t.moveItemsChanged);
+    expect(posts).toEqual([]);
     await dish(dishes[0].nameSnapshot).uncheck();
     await dish(dishes[2].nameSnapshot).check();
     await db.orderItem.update({ where: { id: dishes[2].id }, data: { cancelledAt: new Date(), cancellationKind: "comp" } });
@@ -107,7 +119,7 @@ test("select whole dishes, handle Back and a stale selection, then move the rema
     expect(await db.orderItem.count({ where: { order: { tableId: tables[2].id } } })).toBe(2);
     const audit = await db.auditEvent.findMany({ where: { restaurantId: resto.id, kind: "order_item.move" } });
     expect(audit).toHaveLength(2);
-    expect(audit.map(entry => entry.summary)).toContain("Trasladó 2 platos de la mesa 1 a la mesa 2.");
+    expect(audit.map(entry => entry.summary)).toContain("Transferiu 2 pratos da mesa 1 para a mesa 2.");
   } finally {
     await db.restaurant.delete({ where: { id: resto.id } });
     await db.user.deleteMany({ where: { email } });

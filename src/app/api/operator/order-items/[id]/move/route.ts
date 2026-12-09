@@ -1,7 +1,6 @@
 import { TABLE_MOVE_ADMIN_ONLY_ERROR } from "@/lib/tableMoveControl";
 import { isTableMoveBlocked, tableMoveScopeError } from "@/lib/tableMoveGuard";
 import { secureApi } from "@/lib/secureApi";
-import { shortCode } from "@/lib/shortCode";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/auth";
@@ -16,9 +15,6 @@ import { checkMoveAllowed } from "@/lib/moveOrderItem";
 import { moveItemsFailed, moveItemsToTableInTx } from "@/lib/orders/moveItems";
 
 const bodySchema = z.object({ targetTableId: z.string().min(1) });
-
-/** Consecutivo corto de la orden (mismo formato que el checkout). */
-
 
 /**
  * Mover UN plato (order-item) a otra mesa. Casos reales: el comensal se

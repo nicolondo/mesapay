@@ -1,5 +1,4 @@
-import { TABLE_MOVE_ADMIN_ONLY_ERROR } from "@/lib/tableMoveControl";
-import { isTableMoveBlocked } from "@/lib/tableMoveGuard";
+import { canMoveBetweenTables, TABLE_MOVE_ADMIN_ONLY_ERROR } from "@/lib/tableMoveControl";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -7,7 +6,9 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getActiveContext } from "@/lib/activeRestaurant";
 import { resolvePlacedBy } from "@/lib/orders/placedBy";
-import { getLocale, getTranslations } from "next-intl/server";
+import { getLocale } from "next-intl/server";
+import { getEmailTranslator } from "@/lib/emailIntl";
+import { staffLocaleForCountry } from "@/lib/kds/autoFireTickets";
 import { publishOrderEvent } from "@/lib/events";
 import { recordAuditEvent } from "@/lib/auditLog";
 import { OrderInvoicedError } from "@/lib/orders/orderInvoicedError";
@@ -42,7 +43,10 @@ async function POSTHandler(req: Request) {
   if (!restaurantId) {
     return failure("no_restaurant", 400);
   }
-  if (await isTableMoveBlocked(role, restaurantId)) {
+  const restaurant = await db.restaurant.findUnique({
+    where: { id: restaurantId }, select: { adminOnlyTableMove: true, country: true },
+  });
+  if (!restaurant || !canMoveBetweenTables(role, restaurant.adminOnlyTableMove)) {
     return failure(TABLE_MOVE_ADMIN_ONLY_ERROR, 403);
   }
   // Sólo líneas antiguas sin ronda usan este fallback de autoría.
@@ -78,7 +82,9 @@ async function POSTHandler(req: Request) {
     if (items.some(item => item.orderId !== items[0].orderId)) return failure("items_mixed_orders", 400);
     sourceOrderId = items[0].orderId;
   }
-  const [fallbackLocale, t] = await Promise.all([getLocale(), getTranslations("opTables")]);
+  const [fallbackLocale, { t }] = await Promise.all([
+    getLocale(), getEmailTranslator(staffLocaleForCountry(restaurant.country), "opTables"),
+  ]);
   const result = await db.$transaction((tx) =>
     moveItemsToTableInTx(tx, {
       restaurantId,

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { OrderItem, Role, TableKind } from "@prisma/client";
+import type { OrderItem, Prisma, Role, TableKind } from "@prisma/client";
 import { db } from "@/lib/db";
 import { liveOrderTotals } from "@/lib/orderTotals";
 import { MOVE_ITEMS_MAX } from "@/lib/moveOrderItem";
@@ -12,7 +12,7 @@ vi.mock("@/auth", () => ({ auth: async () => ({ user: { id: h.user, role: h.role
 vi.mock("@/lib/activeRestaurant", () => ({
   getActiveContext: async () => ({ restaurantId: h.tenant, session: { user: { id: h.user, role: h.role } } }),
 }));
-vi.mock("next-intl/server", () => ({ getLocale: async () => "es", getTranslations: async () => () => "Move" }));
+vi.mock("next-intl/server", () => ({ getLocale: async () => "es" }));
 vi.mock("@/lib/rateLimit", () => ({ rateLimit: async () => true }));
 vi.mock("@/lib/events", () => ({ publishOrderEvent: h.event }));
 vi.mock("@/lib/auditLog", () => ({ recordAuditEvent: h.audit }));
@@ -69,7 +69,7 @@ afterAll(async () => {
   await db.$disconnect();
 });
 
-describe("single endpoint parity", () => {
+describe("batch and sequential single moves on the current implementation", () => {
   it.each([
     [null, null], [17, null], [null, 9], [17, 9],
   ] as const)("batch and both sequential permutations agree to the cent (source %s, target %s)", async (srcPct, dstPct) => {
@@ -218,19 +218,56 @@ it("rejects stale and excluded lines atomically and names each affected dish", a
   const src = await bill(), dst = await table(), third = await table();
   const a = await dish(src, "A", 300), b = await dish(src, "B", 400);
   const cancelled = await dish(src, "Comp", 500, { cancelledAt: new Date(), cancellationKind: "comp" });
-  const fee = await dish(src, "Service", 600, { menuItemId: null, roundId: null });
   const cancelledRound = await db.round.create({ data: { orderId: src.order.id, seq: 2, status: "cancelled" } });
   const old = await dish(src, "Old", 800, { roundId: cancelledRound.id });
-  const incompatible = [cancelled, fee, old];
+  const incompatible = [cancelled, old];
   const res = await moveMany([a.id, ...incompatible.map(i => i.id)], dst.id);
   expect(res.status).toBe(409);
-  expect(await res.json()).toMatchObject({ items: incompatible.map(i => ({ id: i.id, name: i.nameSnapshot })) });
+  expect(await res.json()).toMatchObject({ error: "item_cancelled", items: incompatible.map(i => ({ id: i.id, name: i.nameSnapshot })) });
   expect((await moveOne(b.id, third.id)).status).toBe(200);
   const stale = await moveMany([a.id, b.id], dst.id, src.order.id);
   expect(stale.status).toBe(409);
   expect(await stale.json()).toMatchObject({ error: "items_moved", items: [{ id: b.id, name: "B" }] });
   expect(await db.orderItem.findUnique({ where: { id: a.id } })).toEqual(a);
   expect(await db.order.count({ where: { tableId: dst.id } })).toBe(0);
+});
+
+it.each([
+  { menu: false, round: false }, { menu: false, round: true }, { menu: true, round: false },
+])("preserves the single-route contract from main for lines excluded from a batch (menu=$menu, round=$round)", async ({ menu, round }) => {
+  const src = await bill(), target = await table();
+  const kept = await dish(src, "Meal", 997);
+  const charge = await dish(src, "Service", 1111, {
+    menuItemId: menu ? menuItemId : null, roundId: round ? src.round.id : null, qty: 2, taxKind: "iva", taxPct: 19,
+  });
+  const res = await moveMany([kept.id, charge.id], target.id);
+  expect(res.status).toBe(409);
+  expect(await res.json()).toEqual({ error: "items_not_movable", items: [{ id: charge.id, name: "Service" }] });
+  expect(await lines(src.order.id)).toEqual([kept, charge]);
+  expect(await db.order.count({ where: { tableId: target.id } })).toBe(0);
+
+  const one = await moveOne(charge.id, target.id);
+  expect(one.status).toBe(200);
+  expect(await one.json()).toEqual({ ok: true, targetTableNumber: target.number });
+  expect(await readOrder(src.order.id)).toMatchObject({ subtotalCents: 997, taxCents: 0, totalCents: 997, status: "placed" });
+  const dest = await db.order.findFirstOrThrow({ where: { tableId: target.id }, include: { rounds: true, items: true } });
+  expect(dest).toMatchObject({ subtotalCents: 2222, taxCents: 422, totalCents: 2644, rounds: [{ seq: 1, status: "placed" }] });
+  expect(dest.items).toEqual([{ ...charge, orderId: dest.id, roundId: dest.rounds[0].id }]);
+  expect(await lines(src.order.id)).toEqual([kept]);
+});
+
+it("withholds a moved dish name outside the waiter's section", async () => {
+  const src = await bill(), dst = await table(), outside = await bill();
+  const a = await dish(src, "A", 120), moved = await dish(outside, "Private dish", 330);
+  await db.user.update({ where: { id: h.user }, data: { assignedTableNumbers: [src.location.number, dst.number] } });
+  h.role = "mesero";
+  try {
+    const response = await moveMany([a.id, moved.id], dst.id, src.order.id);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "source_out_of_scope", items: [] });
+  } finally {
+    await db.user.update({ where: { id: h.user }, data: { assignedTableNumbers: [] } });
+  }
 });
 
 it("rejects malformed selections and isolates source accounts and tenants", async () => {
@@ -269,6 +306,54 @@ it("rejects same table, paying, closed, invoiced, POS and manual accounts", asyn
     await db.simpleInvoice.delete({ where: { id: invoice.id } });
   }
   expect(await lines(src.order.id)).toEqual([a]);
+});
+
+// Hold a row until this request is actually waiting for our PostgreSQL transaction.
+async function moveAcrossConcurrentChange(
+  lock: (tx: Prisma.TransactionClient) => Promise<unknown>,
+  move: () => Promise<Response>,
+  change: (tx: Prisma.TransactionClient) => Promise<unknown>,
+) {
+  let response!: Promise<Response>;
+  await db.$transaction(async tx => {
+    await lock(tx);
+    response = move();
+    await expect.poll(async () => {
+      const [row] = await tx.$queryRaw<{ waiting: boolean }[]>`
+        SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND locktype = 'transactionid'
+          AND transactionid = pg_current_xact_id()::text::xid) AS waiting`;
+      return row.waiting;
+    }).toBe(true);
+    await change(tx);
+  }, { timeout: 10000 });
+  return response;
+}
+
+it("rolls back the batch if a group writes fewer rows than selected", async () => {
+  const src = await bill(), third = await bill(), target = await table();
+  const a = await dish(src, "A", 100), b = await dish(src, "B", 200);
+  const result = await moveAcrossConcurrentChange(
+    tx => tx.$queryRaw`SELECT id FROM "OrderItem" WHERE id = ${b.id} FOR UPDATE`,
+    () => moveMany([a.id, b.id], target.id, src.order.id),
+    tx => tx.orderItem.update({ where: { id: b.id }, data: { orderId: third.order.id, roundId: third.round.id } }),
+  );
+  await rejected(result, 409, "operation_conflict");
+  expect(await lines(src.order.id)).toEqual([a]);
+  expect(await db.order.count({ where: { tableId: target.id } })).toBe(0);
+  expect(h.audit).not.toHaveBeenCalled();
+});
+
+it("rejects a destination bill opened after choosing the accounts to lock", async () => {
+  const src = await bill(), target = await table(), a = await dish(src, "A", 100);
+  const result = await moveAcrossConcurrentChange(
+    tx => tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${src.order.id} FOR UPDATE`,
+    () => moveMany([a.id], target.id, src.order.id),
+    tx => tx.order.create({ data: { restaurantId: h.tenant, tableId: target.id, status: "placed", shortCode: randomUUID() } }),
+  );
+  await rejected(result, 409, "operation_conflict");
+  expect(await lines(src.order.id)).toEqual([a]);
+  const dest = await db.order.findFirstOrThrow({ where: { tableId: target.id } });
+  expect(await lines(dest.id)).toEqual([]);
 });
 
 it.each(["batch", "single"])("serializes an overlapping batch and %s without a partial move", async opponent => {

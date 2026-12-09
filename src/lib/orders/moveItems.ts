@@ -141,8 +141,7 @@ export async function moveItemsToTableInTx(
     // destino actual evita tanto un deadlock como mover hacia otra cuenta.
     return { error: "operation_conflict", status: 409 };
   }
-  const unavailable = live.filter(item => item.cancelledAt || item.round?.status === "cancelled" ||
-    (args.batch && (!item.menuItemId || !item.roundId)));
+  const unavailable = live.filter(item => item.cancelledAt || item.round?.status === "cancelled");
   const gate = checkMoveAllowed({
     itemCancelled: unavailable.length > 0,
     sourceStatus: first.order.status,
@@ -155,6 +154,14 @@ export async function moveItemsToTableInTx(
     status: gate.reason === "same_table" ? 400 : 409,
     items: unavailable.map(item => ({ id: item.id, name: item.nameSnapshot })),
   };
+
+  if (args.batch) {
+    const charges = live.filter(item => !item.menuItemId || !item.roundId);
+    if (charges.length) return {
+      error: "items_not_movable", status: 409,
+      items: charges.map(item => ({ id: item.id, name: item.nameSnapshot })),
+    };
+  }
 
   await requireMutableOrderInTx(tx, sourceOrderId);
   if (currentTarget) await requireMutableOrderInTx(tx, currentTarget.id);

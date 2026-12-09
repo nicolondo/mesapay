@@ -367,6 +367,14 @@ export function TableDetailSheet({
       if (active) window.history.pushState({ mesapaySheet: marker }, "");
     });
     closingFromPopRef.current = false;
+    // PENDIENTE (no es de este cambio): `onPop` cierra ante CUALQUIER
+    // popstate, sin mirar si la entry que se fue es la suya (`marker`), y
+    // la limpieza de más abajo llama `history.back()`, que es asíncrono.
+    // Si la grilla se remonta con otra key y otro `initialOpenTileId`
+    // mientras hay una ficha abierta, el `back()` de la ficha vieja llega
+    // cuando la nueva ya montó su listener y la cierra: queda ninguna
+    // abierta. Arreglarlo pide comparar `history.state.mesapaySheet` con
+    // el `marker` propio, con el riesgo de timing que eso trae; va aparte.
     const onPop = () => {
       if (consumeBackRef.current()) {
         window.history.pushState({ mesapaySheet: marker }, "");
@@ -673,6 +681,8 @@ export function TableDetailSheet({
     switch (body.error) {
       case "order_invoiced":
         return tr("moveItemsInvoiced");
+      case "items_not_movable":
+        return tr("moveItemsChargesNote");
       case "items_too_many":
         return tr("moveItemsTooMany", { max: body.max ?? MOVE_ITEMS_MAX });
       case "operation_conflict":
@@ -699,12 +709,17 @@ export function TableDetailSheet({
       return;
     }
     if (!pickerIds?.length) return;
+    if (selected.length !== pickerIds.length || pickerIds.some(id => !selected.includes(id))) {
+      setPickerIds(null);
+      setMoveManyErr(tr("moveItemsChanged"));
+      return;
+    }
     setMoveManyErr(null);
     try {
       const r = await fetch(`/api/operator/order-items/move`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ itemIds: pickerIds, sourceOrderId: orderId, targetTableId }),
+        body: JSON.stringify({ itemIds: selected, sourceOrderId: orderId, targetTableId }),
       });
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
@@ -1600,7 +1615,7 @@ export function TableDetailSheet({
                         <li key={it.id} className={checked ? "bg-terracotta/10" : undefined}>
                           <label className="flex min-h-11 items-center gap-3 px-3 py-2">
                             {it.menuItemId && (
-                              <input type="checkbox" checked={checked} aria-label={it.name}
+                              <input type="checkbox" checked={checked}
                                 disabled={!canMoveItems || (!checked && selected.length >= MOVE_ITEMS_MAX)}
                                 onChange={() => toggleSelected(it.id)}
                                 className="h-6 w-6 shrink-0 accent-terracotta" />
@@ -1961,6 +1976,7 @@ export function TableDetailSheet({
                       : tr("moveItemsSelectAll")}
                   </button>
                 </div>
+                {!pickerIds && moveManyErr && <p role="alert" className="text-xs text-danger">{moveManyErr}</p>}
                 {movableIds.length > MOVE_ITEMS_MAX && (
                   <p className="text-[11px] leading-snug text-op-muted">
                     {tr("moveItemsMax", { max: MOVE_ITEMS_MAX })}

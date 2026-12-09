@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   checkMoveAllowed,
   destinationRoundState,
+  destinationRounds,
   syncedTargetOrderStatus,
 } from "./moveOrderItem";
 
@@ -204,5 +205,23 @@ describe("syncedTargetOrderStatus", () => {
     for (const s of ["paying", "paid", "cancelled"] as const) {
       expect(syncedTargetOrderStatus(s, "placed")).toBeNull();
     }
+  });
+});
+
+describe("destinationRounds", () => {
+  it("groups by original round and service state and keeps the first preparation time", () => {
+    const early = new Date("2026-10-01T12:00Z");
+    const late = new Date("2026-10-01T12:03Z");
+    const base = { id: "a", roundId: "r1", kitchenStatus: "in_kitchen" as const,
+      servedAt: null, preparationStartedAt: late, round: { kitchenStartedAt: null, readyAt: null } };
+    const groups = destinationRounds([
+      base, { ...base, id: "b", preparationStartedAt: early },
+      { ...base, id: "c", servedAt: late }, { ...base, id: "d", roundId: "r2" },
+    ]);
+    expect(groups.map(group => [group.state.status, group.items.map(item => item.id)])).toEqual([
+      ["in_kitchen", ["a", "b"]], ["served", ["c"]], ["in_kitchen", ["d"]],
+    ]);
+    expect(groups[0].state.kitchenStartedAt).toEqual(early);
+    expect(destinationRounds([])).toEqual([]);
   });
 });

@@ -183,6 +183,7 @@ export default async function TablesPage({
     number: t.number,
     label: t.label,
     occupied: t.orders.length > 0,
+    discountPct: t.orders[0]?.discountPct ?? null,
   }));
 
   // Recently-paid lookup. Trae los pagos aprobados de cada cuenta para saber

@@ -10,6 +10,14 @@ import type { KitchenState, OrderStatus } from "@prisma/client";
  * entera hasta el cierre de caja. Como funciones puras se testean sin DB.
  */
 
+/**
+ * Tope de platos por traslado. Una ronda real no pasa de unas decenas, y la
+ * pantalla tampoco deja marcar más: vive acá (con las reglas puras, sin
+ * dependencias de servidor) para que la UI y el endpoint usen el MISMO
+ * número en vez de dos copias que se desincronizan.
+ */
+export const MOVE_ITEMS_MAX = 50;
+
 export type MoveBlockReason =
   | "item_cancelled"
   | "same_table"
@@ -159,4 +167,59 @@ export function syncedTargetOrderStatus(
   if (currentRank === undefined || incomingRank === undefined) return null;
   if (currentRank > incomingRank) return incomingRoundStatus;
   return null;
+}
+
+/**
+ * Un plato que se va de la cuenta, con lo que hace falta para decidir en qué
+ * ronda aterriza. `roundId` es el de la ronda de ORIGEN (null en líneas
+ * antiguas que nacieron sin ronda).
+ */
+export type MovableItem = {
+  id: string;
+  roundId: string | null;
+  kitchenStatus: KitchenState;
+  servedAt: Date | null;
+  preparationStartedAt: Date | null;
+  round: { kitchenStartedAt: Date | null; readyAt: Date | null } | null;
+};
+
+/** Una ronda NUEVA en la cuenta destino y los platos que la van a ocupar. */
+export type DestinationRound<T extends MovableItem> = {
+  state: DestinationRoundState;
+  items: T[];
+};
+
+const earliest = (a: Date | null, b: Date | null) =>
+  a && b ? (a < b ? a : b) : (a ?? b);
+const latest = (a: Date | null, b: Date | null) =>
+  a && b ? (a > b ? a : b) : (a ?? b);
+
+/** Agrupa sin mezclar autoría ni estado, conservando el inicio más temprano de la preparación. */
+export function destinationRounds<T extends MovableItem>(
+  items: T[],
+): DestinationRound<T>[] {
+  const byKey = new Map<string, DestinationRound<T>>();
+  for (const item of items) {
+    const state = destinationRoundState(item, item.round);
+    const key = `${item.roundId ?? ""}|${state.status}`;
+    const existing = byKey.get(key);
+    if (!existing) {
+      const group: DestinationRound<T> = {
+        state,
+        items: [item],
+      };
+      byKey.set(key, group);
+      continue;
+    }
+    existing.items.push(item);
+    existing.state = {
+      status: existing.state.status,
+      kitchenStartedAt: earliest(
+        existing.state.kitchenStartedAt,
+        state.kitchenStartedAt,
+      ),
+      readyAt: latest(existing.state.readyAt, state.readyAt),
+    };
+  }
+  return Array.from(byKey.values());
 }

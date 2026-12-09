@@ -1,29 +1,20 @@
 import { TABLE_MOVE_ADMIN_ONLY_ERROR } from "@/lib/tableMoveControl";
 import { isTableMoveBlocked, tableMoveScopeError } from "@/lib/tableMoveGuard";
 import { secureApi } from "@/lib/secureApi";
-import { shortCode } from "@/lib/shortCode";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getActiveContext } from "@/lib/activeRestaurant";
-import { resolvePlacedBy, roundPlacedByData } from "@/lib/orders/placedBy";
+import { resolvePlacedBy } from "@/lib/orders/placedBy";
 import { getLocale } from "next-intl/server";
-import { lockOrder } from "@/lib/orderLock";
 import { POS_MOVE_NOT_ALLOWED, posMoveBlocked } from "@/lib/pos/posPrepaid";
-import { recomputeOrderLinesInTx, requireMutableOrderInTx } from "@/lib/orders";
 import { publishOrderEvent } from "@/lib/events";
 import { recordAuditEvent } from "@/lib/auditLog";
-import {
-  checkMoveAllowed,
-  destinationRoundState,
-  syncedTargetOrderStatus,
-} from "@/lib/moveOrderItem";
+import { checkMoveAllowed } from "@/lib/moveOrderItem";
+import { moveItemsFailed, moveItemsToTableInTx } from "@/lib/orders/moveItems";
 
 const bodySchema = z.object({ targetTableId: z.string().min(1) });
-
-/** Consecutivo corto de la orden (mismo formato que el checkout). */
-
 
 /**
  * Mover UN plato (order-item) a otra mesa. Casos reales: el comensal se
@@ -157,169 +148,19 @@ async function POSTHandler(
   const sourceOrderId = item.orderId;
   const fallbackLocale = await getLocale();
 
-  const result = await db.$transaction(async (tx) => {
-    // Serializar los movimientos del comercio también cubre dos solicitudes
-    // hacia una mesa sin cuenta. Los bloqueos de Order son los mismos que
-    // utilizan cocina, cancelaciones y pagos; siempre se toman ordenados.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`order-item-move:${restaurantId}`}, 0))`;
-    const candidate = await tx.order.findFirst({
-      where: { restaurantId, tableId: target.id, status: { notIn: ["paid", "cancelled"] } },
-      orderBy: { createdAt: "desc" },
-      select: { id: true },
-    });
-    const orderIds = [...new Set([sourceOrderId, ...(candidate ? [candidate.id] : [])])].sort();
-    for (const orderId of orderIds) await lockOrder(tx, orderId);
-
-    // El snapshot de fuera de la transacción sólo sirve para localizar los
-    // bloqueos: otro request pudo preparar, cancelar o mover este plato.
-    const current = await tx.orderItem.findUnique({
-      where: { id },
-      include: { order: { include: { table: true } }, round: true },
-    });
-    if (!current || current.orderId !== sourceOrderId || current.order.restaurantId !== restaurantId) {
-      return { error: "operation_conflict", status: 409 } as const;
-    }
-    // A whole-account transfer or permission change may have committed
-    // while these locks were pending. Authorize the live source and target,
-    // using this transaction rather than the initial request snapshots.
-    const currentTargetTable = await tx.table.findUnique({
-      where: { id: target.id },
-      select: { id: true, number: true, restaurantId: true, kind: true },
-    });
-    if (!currentTargetTable || currentTargetTable.restaurantId !== restaurantId) {
-      return { error: "not_found", status: 404 } as const;
-    }
-    if (current.order.table.kind === "manual" || currentTargetTable.kind === "manual") {
-      return { error: "manual_invoice", status: 409 } as const;
-    }
-    if (posMoveBlocked(current.order.table.kind, currentTargetTable.kind)) {
-      return { error: POS_MOVE_NOT_ALLOWED, status: 409 } as const;
-    }
-    if (await isTableMoveBlocked(role, restaurantId, tx)) {
-      return { error: TABLE_MOVE_ADMIN_ONLY_ERROR, status: 403 } as const;
-    }
-    const currentScopeError = await tableMoveScopeError({
+  const result = await db.$transaction((tx) =>
+    moveItemsToTableInTx(tx, {
+      restaurantId,
       role,
       userId: session.user.id,
-      restaurantId,
-      sourceNumber: current.order.table.number,
-      targetNumber: currentTargetTable.number,
-    }, tx);
-    if (currentScopeError) return { error: currentScopeError, status: 403 } as const;
-
-    const currentTarget = await tx.order.findFirst({
-      where: { restaurantId, tableId: target.id, status: { notIn: ["paid", "cancelled"] } },
-      orderBy: { createdAt: "desc" },
-      select: { id: true, status: true },
-    });
-    if (currentTarget?.id !== candidate?.id) {
-      // No adquirir una tercera cuenta fuera de orden: reintentar con el
-      // destino actual evita tanto un deadlock como mover hacia otra cuenta.
-      return { error: "operation_conflict", status: 409 } as const;
-    }
-    const currentGate = checkMoveAllowed({
-      itemCancelled: !!current.cancelledAt || current.round?.status === "cancelled",
-      sourceStatus: current.order.status,
-      sourceTableId: current.order.tableId,
+      itemIds: [item.id],
+      sourceOrderId,
       targetTableId: target.id,
-      targetStatus: currentTarget?.status ?? null,
-    });
-    if (!currentGate.ok) {
-      return { error: currentGate.reason, status: currentGate.reason === "same_table" ? 400 : 409 } as const;
-    }
-    await requireMutableOrderInTx(tx, sourceOrderId);
-    if (currentTarget) await requireMutableOrderInTx(tx, currentTarget.id);
-
-    const sourceRoundId = current.roundId;
-    const roundState = destinationRoundState(current, current.round);
-    const dest = currentTarget ?? await tx.order.create({
-      data: {
-        restaurantId,
-        tableId: target.id,
-        status: roundState.status,
-        shortCode: shortCode(),
-        servingMode: current.order.servingMode,
-        locale: current.order.locale ?? fallbackLocale,
-      },
-      select: { id: true, status: true },
-    });
-
-    // seq = max + 1, no count + 1: las rondas se pueden borrar (ver el
-    // DELETE de tenant order-items y la limpieza de abajo), y con count
-    // dos rondas distintas pueden pelearse el mismo seq contra el
-    // @@unique([orderId, seq]).
-    const last = await tx.round.findFirst({
-      where: { orderId: dest.id },
-      orderBy: { seq: "desc" },
-      select: { seq: true },
-    });
-    const round = await tx.round.create({
-      data: {
-        orderId: dest.id,
-        seq: (last?.seq ?? 0) + 1,
-        status: roundState.status,
-        placedAt: current.round?.placedAt ?? current.order.placedAt ?? current.order.createdAt,
-        kitchenStartedAt: roundState.kitchenStartedAt,
-        readyAt: roundState.readyAt,
-        ...(current.round ? {
-          placedByUserId: current.round.placedByUserId,
-          placedByName: current.round.placedByName,
-          placedByRole: current.round.placedByRole,
-        } : roundPlacedByData(placedBy)),
-      },
-      select: { id: true },
-    });
-
-    await tx.orderItem.update({
-      where: { id: item.id },
-      data: { orderId: dest.id, roundId: round.id },
-    });
-
-    // La ronda de ORIGEN puede haber quedado sin un solo item. La borramos
-    // en vez de marcarla "cancelled" como hace el cancel de platos: acá no se
-    // canceló nada, y una ronda cancelada aparecería en Salón como un
-    // pendiente falso de "avisarle al cliente". Sin items no hay nada que
-    // auditar, y dejarla viva trabaría el roll-up a "served" de la cuenta
-    // origen (ese chequeo exige que TODAS las rondas estén served/cancelled).
-    if (sourceRoundId) {
-      const left = await tx.orderItem.count({
-        where: { roundId: sourceRoundId },
-      });
-      if (left === 0) {
-        await tx.round.delete({ where: { id: sourceRoundId } });
-      }
-    }
-
-    // Alinear el status de la cuenta destino con la ronda entrante cuando
-    // corresponda (ej: mesa ya "served" que recibe un plato por preparar).
-    const synced = syncedTargetOrderStatus(dest.status, roundState.status);
-    if (synced) {
-      await tx.order.update({
-        where: { id: dest.id },
-        data: {
-          status: synced,
-          // Si la mesa deja de estar servida, el sello de servida miente.
-          ...(synced !== "served" ? { servedAt: null } : {}),
-        },
-      });
-    }
-    // Los importes y el cierre de origen forman parte del movimiento. Un
-    // pago no puede observar el plato ya movido con el total anterior.
-    await recomputeOrderLinesInTx(tx, sourceOrderId);
-    await recomputeOrderLinesInTx(tx, dest.id);
-    const liveLeft = await tx.orderItem.count({
-      where: {
-        orderId: sourceOrderId,
-        cancelledAt: null,
-        OR: [{ roundId: null }, { round: { status: { not: "cancelled" } } }],
-      },
-    });
-    if (liveLeft === 0) {
-      await tx.order.update({ where: { id: sourceOrderId }, data: { status: "cancelled" } });
-    }
-    return { destOrderId: dest.id, sourceTableNumber: current.order.table.number, targetTableNumber: currentTargetTable.number } as const;
-  });
-  if ("error" in result) {
+      placedBy,
+      fallbackLocale,
+    }),
+  );
+  if (moveItemsFailed(result)) {
     return NextResponse.json({ error: result.error }, { status: result.status });
   }
   const { destOrderId, sourceTableNumber, targetTableNumber } = result;

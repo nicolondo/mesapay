@@ -21,7 +21,6 @@ vi.mock("next-intl/server", () => ({ getLocale: async () => "es" }));
 vi.mock("@/lib/orders/placedBy", () => ({ resolvePlacedBy: () => ({}), roundPlacedByData: () => ({}) }));
 vi.mock("@/lib/auditLog", () => ({ recordAuditEvent: vi.fn() }));
 vi.mock("@/lib/events", () => ({ publishOrderEvent: vi.fn() }));
-vi.mock("@/lib/orderTotals", () => ({ syncOrderSubtotalFromLiveItems: vi.fn() }));
 vi.mock("@/lib/orderLock", () => ({ lockOrder: async (_tx: unknown, id: string) => { h.log.push(`lock:${id}`); } }));
 vi.mock("@/lib/orders", () => ({
   requireMutableOrderInTx: async (_tx: unknown, id: string) => {

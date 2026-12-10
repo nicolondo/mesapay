@@ -30,11 +30,17 @@ async function setup(page: Page) {
   const flour = await db.ingredient.create({ data: { restaurantId: restaurant.id, name: "Harina de prueba", measureKind: "mass" } });
   const sugar = await db.ingredient.create({ data: { restaurantId: restaurant.id, name: "Azúcar de prueba", measureKind: "mass" } });
   const sack = await db.supplierIngredient.create({ data: { supplierId: supplier.id, ingredientId: flour.id, presentationLabel: "Bulto 50 kg", contentQty: 50_000, lastPriceCents: 18_000_000 } });
-  // Orden anterior: 500 g de azúcar a $2.000 (= $4.000/kg) con IVA 19 %.
+  // Orden anterior RECIBIDA: 500 g de azúcar a $2.000 (= $4.000/kg) con IVA
+  // 19 %. Tiene que estar recibida para que su impuesto cuente como
+  // historial: un borrador no es evidencia de cómo se grava el insumo.
   await db.purchaseOrder.create({
     data: {
       restaurantId: restaurant.id, supplierId: supplier.id, number: 1,
-      items: { create: [{ ingredientId: sugar.id, qtyOrderedBase: 500, expectedCostCents: 200_000, listCostCents: 200_000, taxPct: 19 }] },
+      status: "received", receivedAt: new Date("2026-06-01"),
+      items: { create: [{
+        ingredientId: sugar.id, qtyOrderedBase: 500, expectedCostCents: 200_000, listCostCents: 200_000, taxPct: 19,
+        receivedQtyBase: 500, lastReceivedAt: new Date("2026-06-01"),
+      }] },
     },
   });
   const csrf = await (await page.request.get("/api/auth/csrf")).json();

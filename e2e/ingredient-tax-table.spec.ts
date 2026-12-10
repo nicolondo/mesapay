@@ -320,6 +320,121 @@ test.describe("la carga fiscal como puerta de guardado", () => {
     db.purchaseOrder.findMany({ where: { restaurantId }, include: { items: true } });
   const countOrders = (restaurantId: string) => db.purchaseOrder.count({ where: { restaurantId } });
 
+  test("caso 1: A→B→A con las respuestas retenidas no guarda el impuesto viejo", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      const before = await countOrders(f.restaurant.id);
+      const otro = await db.supplier.create({ data: { restaurantId: f.restaurant.id, name: "Segundo" } });
+      // Cada solicitud es distinta: la primera de A responde, las dos
+      // siguientes (B y la vuelta a A) se quedan retenidas.
+      let llamadas = 0;
+      const sueltas: (() => void)[] = [];
+      await page.route("**/line-tax-defaults", async (route) => {
+        llamadas += 1;
+        if (llamadas > 1) await new Promise<void>((r) => sueltas.push(r));
+        await route.continue();
+      });
+
+      const table = await openOrderWith(page, "Proveedor", f.hist.name);
+      await expect(table.getByRole("combobox", { name: `${t.poTaxLabel} · ${f.hist.name}` })).toHaveValue("iva:5");
+
+      const cambiarA = async (nombre: string) => {
+        await page.getByTestId("oc-form").getByRole("button", { name: t.changeSupplier, exact: true }).click();
+        await page.getByTestId("oc-form").getByRole("combobox", { name: t.fieldSupplier, exact: true }).fill(nombre);
+        await page.getByRole("option", { name: new RegExp(`^${nombre}`) }).click();
+      };
+      await cambiarA("Segundo");
+      await cambiarA("Proveedor");
+
+      // De vuelta en A, con SU segunda respuesta todavía en vuelo: la
+      // respuesta vieja de A no puede volver a parecer actual.
+      await expect(page.getByTestId("oc-submit")).toBeDisabled();
+      await page.keyboard.press("Control+Enter");
+      await page.waitForTimeout(600);
+      expect(await countOrders(f.restaurant.id)).toBe(before);
+      for (const soltar of sueltas) soltar();
+      void otro;
+    } finally { await f.cleanup(); }
+  });
+
+  test("caso 2: «Sugerir por reorden» con el mapa pendiente no guarda 0 %", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      const before = await countOrders(f.restaurant.id);
+      // El mapa llega DESPUÉS de que se pidan las sugerencias.
+      let soltar: (() => void) | null = null;
+      await page.route("**/line-tax-defaults", async (route) => {
+        if (!soltar) await new Promise<void>((r) => { soltar = r; });
+        await route.continue();
+      });
+      await page.goto("/operator/compras");
+      await page.locator("#operator-content").getByRole("button", { name: t.newOrder, exact: true }).click();
+      await page.getByTestId("oc-form").getByRole("combobox", { name: t.fieldSupplier, exact: true }).fill("Proveedor");
+      await page.getByRole("option", { name: /^Proveedor/ }).click();
+
+      // La fila SE LLENA con el mapa todavía pendiente: el catálogo carga
+      // aparte. Así la puerta no se apoya en «no hay nada escrito».
+      const table = page.getByTestId("oc-lines-table");
+      await table.getByRole("combobox", { name: t.ocItemOfLine.replace("{n}", "1") }).click();
+      await page.keyboard.type(f.hist.name);
+      await page.keyboard.press("Enter");
+      const celda = table.getByRole("combobox", { name: `${t.poTaxLabel} · ${f.hist.name}` });
+      // La celda dice que está calculando, no «Sin impuesto».
+      await expect(celda).toBeDisabled();
+
+      // Con la fila llena y el mapa pendiente, sigue sin poder guardarse.
+      await expect(page.getByTestId("oc-submit")).toBeDisabled();
+      await page.keyboard.press("Control+Enter");
+      await page.waitForTimeout(500);
+      expect(await countOrders(f.restaurant.id)).toBe(before);
+
+      await expect.poll(() => soltar !== null).toBe(true);
+      soltar!();
+      // Al llegar el mapa, la fila muestra su impuesto de verdad.
+      await expect(celda).toHaveValue("iva:5");
+      await expect(page.getByTestId("oc-submit")).toBeEnabled();
+    } finally { await f.cleanup(); }
+  });
+
+  test("caso 3: «Deshacer» no restaura filas con impuesto viejo", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      const table = await openOrderWith(page, "Proveedor", f.hist.name);
+      const celda = table.getByRole("combobox", { name: `${t.poTaxLabel} · ${f.hist.name}` });
+      await expect(celda).toHaveValue("iva:5");
+
+      // Se añaden los habituales y se deshace: la fila que ya estaba
+      // conserva su impuesto DERIVADO, no una copia vieja.
+      const habituales = page.getByRole("button", { name: t.ocHabituals, exact: true });
+      if (await habituales.count()) {
+        await habituales.first().click();
+        await page.waitForTimeout(400);
+        const deshacer = page.getByRole("button", { name: t.ocUndo, exact: true });
+        if (await deshacer.count()) {
+          await deshacer.first().click();
+          await page.waitForTimeout(400);
+        }
+      }
+      await expect(celda).toHaveValue("iva:5");
+      await expect(page.getByTestId("oc-submit")).toBeEnabled();
+    } finally { await f.cleanup(); }
+  });
+
+  test("caso 4: un código fiscal DESCONOCIDO no se guarda como 0 %", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      const before = await countOrders(f.restaurant.id);
+      await page.route("**/line-tax-defaults", (route) =>
+        route.fulfill({ status: 200, contentType: "application/json", body: '{"defaults":{"x":"ilegible"}}' }));
+      await openOrderWith(page, "Proveedor", f.hist.name);
+      await expect(page.getByRole("alert").filter({ hasText: t.ocTaxDefaultsFailed })).toBeVisible();
+      await expect(page.getByTestId("oc-submit")).toBeDisabled();
+      await page.keyboard.press("Control+Enter");
+      await page.waitForTimeout(600);
+      expect(await countOrders(f.restaurant.id)).toBe(before);
+    } finally { await f.cleanup(); }
+  });
+
   test("un 503 bloquea el botón Y el atajo de teclado", async ({ page }) => {
     const f = await setup(page);
     try {

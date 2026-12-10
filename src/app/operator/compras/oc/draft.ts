@@ -257,10 +257,11 @@ export function isBlankLine(l: OcLine): boolean {
   );
 }
 
-export function insertBlankAfter(lines: readonly OcLine[], index: number, tax?: LineTax): { lines: OcLine[]; key: number } {
+export function insertBlankAfter(lines: readonly OcLine[], index: number): { lines: OcLine[]; key: number } {
   const key = nextKey(lines);
   const next = [...lines];
-  next.splice(Math.min(Math.max(index + 1, 0), next.length), 0, blankLine(key, tax));
+  // Siempre SUGERIDA: una fila nueva nunca hereda el impuesto de otra.
+  next.splice(Math.min(Math.max(index + 1, 0), next.length), 0, blankLine(key));
   return { lines: next, key };
 }
 

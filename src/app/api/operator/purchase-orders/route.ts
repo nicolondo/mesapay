@@ -38,8 +38,15 @@ const lineSchema = z.object({
   presentations: z.number().int().min(1).max(100_000).nullable().optional(),
   qtyBase: z.number().int().min(1).max(2_000_000_000).nullable().optional(),
   expectedCostCents: z.number().int().min(0).max(2_000_000_000),
-  // IVA % de la línea (0/5/19 CO, 0/8/16 MX). Default 0.
+  // IVA % de la línea (0/5/19 CO, 0/8/16 MX). AUSENTE = 0, como siempre:
+  // quien valida un total contando la omisión como cero sigue cuadrando.
   taxPct: z.number().int().min(0).max(100).optional(),
+  // Opt-in: «resuelve tú el impuesto de esta línea» con la regla única
+  // (ficha del insumo > última compra recibida a ese proveedor > última
+  // recibida con cualquiera > ninguno). Solo para altas en las que el
+  // operador no ha visto un impuesto, como la orden sugerida por proveedor.
+  // Un `taxPct` explícito —incluido 0— manda sobre él.
+  taxDefault: z.boolean().optional(),
   expectedTaxCents: z.number().int().min(0).max(2_000_000_000).nullable().optional(),
   expectedIncCents: z.number().int().min(0).max(2_000_000_000).optional(),
   // Descuento de la línea: % o valor fijo (el % manda si vienen los dos).

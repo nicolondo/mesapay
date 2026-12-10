@@ -141,8 +141,14 @@ async function POSTHandler(
   // renglón). Misma regla que la revisión: `checkPrintedTotals`. Se exige
   // DENTRO de la transacción, después de validar proveedor e insumos: un
   // error de validación o de otro comercio (400) nunca queda tapado por este 409.
-  const grossCents = b.lines.reduce((sum, line) => sum + line.expectedCostCents
-    + (line.expectedTaxCents ?? lineTaxCents(line.expectedCostCents, line.taxPct ?? 0)), 0)
+  // UNA sola definición de la línea documental: el control del Total impreso
+  // y lo que se persiste salen de ESTOS valores, no de dos lecturas distintas
+  // del cuerpo. La tarifa ausente se fija acá en 0 y así viaja a la orden;
+  // en este camino NUNCA se resuelve un valor por defecto, porque las cifras
+  // son las del documento y el total ya se contrastó con ellas.
+  const docLines = b.lines.map((line) => ({ ...line, taxPct: line.taxPct ?? 0 }));
+  const grossCents = docLines.reduce((sum, line) => sum + line.expectedCostCents
+    + (line.expectedTaxCents ?? lineTaxCents(line.expectedCostCents, line.taxPct)), 0)
     + invoiceIncCents + (b.roundingCents ?? 0);
   const retentionsCents = (b.retefuenteCents ?? 0) + (b.reteIvaCents ?? 0) + (b.reteIcaCents ?? 0);
   const totalsUnconfirmed = !checkPrintedTotals(printedTotals(upload.extraction), { grossCents, retentionsCents }).matches
@@ -206,7 +212,8 @@ async function POSTHandler(
       // chocar con el índice único tumbaba toda la confirmación sin mensaje.
       const newIngredientIds = new Map<string, string>();
       const poLines: CreatePoLine[] = [];
-      for (const line of b.lines) {
+      // Las MISMAS líneas que se contrastaron con el Total impreso.
+      for (const line of docLines) {
         let ingredientId = line.ingredientId;
         if (!ingredientId) {
           if (!line.newIngredientName) {

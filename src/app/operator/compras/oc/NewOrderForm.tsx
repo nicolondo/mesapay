@@ -67,7 +67,11 @@ import { LineCards, LineEditorSheet } from "./LineCards";
 import { OrderFooter } from "./OrderFooter";
 import { DESKTOP_QUERY, useMediaQuery, WIDE_QUERY } from "./useMediaQuery";
 
-type ApiIngredient = IngredientRef & { measureKind: MeasureKind };
+type ApiIngredient = IngredientRef & {
+  measureKind: MeasureKind;
+  purchaseTaxIvaPct?: number | null;
+  purchaseTaxInc?: boolean;
+};
 type ApiSupplierItem = {
   id: string;
   presentationLabel: string;
@@ -198,7 +202,16 @@ export function NewOrderForm({
         if (cancelled) return;
         const ings: OcIngredient[] = ((ji.ingredients ?? []) as ApiIngredient[])
           .filter((i) => i.active)
-          .map((i) => ({ id: i.id, name: i.name, measureKind: i.measureKind, referencePriceCents: i.referencePriceCents ?? null }));
+          .map((i) => ({
+            id: i.id,
+            name: i.name,
+            measureKind: i.measureKind,
+            referencePriceCents: i.referencePriceCents ?? null,
+            // La ficha fiscal viaja con el catálogo: elegir un insumo
+            // resuelve su impuesto sin esperar nada de la red.
+            purchaseTaxIvaPct: i.purchaseTaxIvaPct ?? null,
+            purchaseTaxInc: i.purchaseTaxInc === true,
+          }));
         const byId = new Map(ings.map((i) => [i.id, i]));
         const list: OcSupplierItem[] = ((js.supplier?.items ?? []) as ApiSupplierItem[])
           .filter((i) => i.ingredient.active)

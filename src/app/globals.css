@@ -842,6 +842,21 @@ input[type="time"] {
 }
 
 /* Chip toggle (filtros tipo Entrada/Ajuste/Merma). */
+/* Solo donde hay puntero fino y teclado (ratón/trackpad): pistas como
+   «Shift+clic para seleccionar el tramo», que en una pantalla táctil no
+   aplican y solo gastan ancho. Se oculta por defecto y se muestra cuando el
+   medio lo permite — así un navegador que no entienda la consulta no la
+   enseña de más. */
+.mp-fine-pointer {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .mp-fine-pointer {
+    display: inline;
+  }
+}
+
 .mp-chip {
   height: 44px;
   padding: 0 18px;

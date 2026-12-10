@@ -7,6 +7,7 @@ import { getCurrencyForCountry } from "@/lib/billing/countries";
 import { isModuleEnabled, type ModuleSlug } from "@/lib/modules";
 import { loadIngredientCostViews } from "@/lib/erp/recipeData";
 import { deletableIngredientIds } from "@/lib/erp/ingredientDeletion";
+import { lastPurchaseTaxByIngredient } from "@/lib/erp/ingredientPurchaseTaxHistory";
 import { InsumosClient } from "./InsumosClient";
 
 export const dynamic = "force-dynamic";
@@ -48,7 +49,7 @@ export default async function InsumosSettingsPage({
   const currency = await getCurrencyForCountry(tenant.country);
 
   const { editar } = await searchParams;
-  const [ingredients, costs, deletableIds] = await Promise.all([db.ingredient.findMany({
+  const [ingredients, costs, deletableIds, historyTax] = await Promise.all([db.ingredient.findMany({
     where: { restaurantId },
     orderBy: [{ active: "desc" }, { name: "asc" }],
     select: {
@@ -68,33 +69,44 @@ export default async function InsumosSettingsPage({
       // A4 — punto de reorden editable en el sheet.
       reorderPointBase: true,
       reorderQtyBase: true,
+      // Impuesto de compra por defecto (la columna «Impuesto» y su filtro).
+      purchaseTaxIvaPct: true,
+      purchaseTaxInc: true,
       _count: { select: { supplierItems: true } },
     },
   }), loadIngredientCostViews(restaurantId),
     // Cuáles se pueden eliminar del todo (sin movimientos ni usos): pinta
     // «Eliminar» y el filtro «Sin movimientos». La API vuelve a revisar.
-    deletableIngredientIds(db, restaurantId)]);
+    deletableIngredientIds(db, restaurantId),
+    // Con qué impuesto se compró cada uno la última vez: es lo que la columna
+    // «Impuesto» muestra atenuado mientras el insumo no tenga el suyo.
+    lastPurchaseTaxByIngredient(db, restaurantId)]);
   const initial = ingredients.map(ingredient => ({
     ...ingredient,
     ...(costs.get(ingredient.id) ?? { costPerBase: null, costSource: null, purchaseCost: null }),
   }));
 
   return (
-    <div className="p-6 max-w-3xl mx-auto w-full">
+    // La tabla densa necesita ancho desde 768 px; en celular sigue angosta.
+    <div className="p-6 max-w-3xl md:max-w-[1600px] mx-auto w-full">
       <Link
         href="/operator/settings"
         className="font-mono text-[11px] tracking-[0.14em] uppercase text-op-muted hover:text-ink"
       >
         {tSettings("backToSettings")}
       </Link>
-      <div className="font-display text-3xl mt-2 mb-1">
+      {/* Cabecera compacta: el título y la introducción no pueden costarle
+          filas a la lista. Los botones suben a su lado desde 768 px. */}
+      <div className="font-display text-3xl mt-1 leading-tight">
         {t("insumosTitle")}
       </div>
-      <p className="text-sm text-op-muted mb-6">{t("insumosIntro")}</p>
+      <p className="text-sm text-op-muted mb-3">{t("insumosIntro")}</p>
 
       <InsumosClient
         initial={initial}
         currency={currency}
+        country={tenant.country ?? "CO"}
+        historyTax={Object.fromEntries(historyTax)}
         canImport={canImport}
         // «Editar insumo» desde el menú ⋯ de Inventario abre su ficha.
         initialEditId={typeof editar === "string" ? editar : null}

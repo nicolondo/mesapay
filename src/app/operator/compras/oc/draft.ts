@@ -20,6 +20,8 @@ import {
   resolveOrderDiscounts,
 } from "@/lib/erp/purchaseDiscount";
 import { lineIncCents, PURCHASE_MAX_CENTS, type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
+import { resolveLineTaxDefault } from "@/lib/erp/purchaseLineTaxDefault";
+import { ingredientTax } from "@/lib/erp/ingredientTax";
 import { poTotals } from "@/lib/erp/purchaseTax";
 import type { PurchaseRetentionTotals } from "@/lib/erp/purchaseRetentions";
 import type { SupplierHistoryItem } from "@/lib/erp/supplierHistory";
@@ -39,6 +41,13 @@ export type OcIngredient = {
   measureKind: MeasureKind;
   /** Precio de referencia por kg/L/un, en centavos. */
   referencePriceCents?: number | null;
+  /**
+   * Impuesto de COMPRA definido en la ficha del insumo (null = sin definir,
+   * y entonces manda el historial). Viene con el catálogo de insumos, así
+   * que elegir un insumo resuelve su impuesto sin pedir nada a la red.
+   */
+  purchaseTaxIvaPct?: number | null;
+  purchaseTaxInc?: boolean;
 };
 
 /** Presentación de la lista de precios del proveedor (A0). */
@@ -334,7 +343,25 @@ export function pickIngredient(
     else if (unit !== PRES) qtyRaw = baseToUnitQty(hist.qtyBase, unit, kind, null, dec);
   }
   const price = suggestPrice(ingredient, supplierItem, hist, unit, fmt.step);
-  const tax: LineTaxChoice = hist ? { ivaPct: hist.taxPct, inc: hist.incPct != null } : line.tax;
+  // Impuesto de la línea, con la regla única (`resolveLineTaxDefault`): lo
+  // definido en la ficha del insumo —un 0 explícito incluido—, si no lo de
+  // la última compra a ESTE proveedor, si no sin impuesto.
+  //
+  // Nunca lo que hubiera en la fila: al cambiar el PRODUCTO de una línea el
+  // impuesto se recalcula desde cero, porque el que había era del producto
+  // anterior (el 19 % de A se quedaba pegado al B del 5 %).
+  const resolved = resolveLineTaxDefault({
+    ingredient: ingredientTax({
+      purchaseTaxIvaPct: ingredient.purchaseTaxIvaPct ?? null,
+      purchaseTaxInc: ingredient.purchaseTaxInc === true,
+    }),
+    supplier: hist ? { ivaPct: hist.taxPct, inc: hist.incPct != null } : null,
+  });
+  // El IMPORTE del consumo solo se hereda de la última compra a este
+  // proveedor, que es la única que lo tiene medido. Si la marca viene de la
+  // ficha, la línea nace marcada y con el importe VACÍO: un porcentaje
+  // inventado grava de más o de menos.
+  const incFromHistory = resolved.origin === "supplier" && hist?.incPct != null;
   return {
     ...line,
     ingredient,
@@ -344,9 +371,9 @@ export function pickIngredient(
     priceRaw: price ? centsToRaw(price.cents) : "",
     priceSource: price?.source ?? null,
     totalRaw: null,
-    tax,
-    incRaw: hist?.incPct != null ? formatQty(hist.incPct, dec) : hist ? "" : line.incRaw,
-    incIsPct: hist ? true : line.incIsPct,
+    tax: resolved.choice,
+    incRaw: incFromHistory ? formatQty(hist!.incPct!, dec) : "",
+    incIsPct: true,
     dupDismissed: false,
   };
 }

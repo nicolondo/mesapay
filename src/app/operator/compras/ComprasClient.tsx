@@ -712,6 +712,10 @@ function SuggestedSheet({
               supplierItemId: l.supplierItemId,
               presentations: n,
               expectedCostCents: (l.lastPriceCents ?? 0) * n,
+              // Acá nadie vio un impuesto: la orden se genera sola desde lo
+              // que hace falta reponer. Que lo resuelva el servidor con la
+              // regla, en vez de guardar una compra gravada con IVA cero.
+              taxDefault: true,
             };
           }),
         }),

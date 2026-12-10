@@ -943,11 +943,15 @@ export function NewOrderForm({
         label={t("newOrderTitle")}
         onClose={requestClose}
         dismissOnBackdrop={false}
-        className="m-0! inset-0! w-screen! max-w-none! h-dvh! max-h-none! overflow-hidden! rounded-none! border-0! lg:m-auto! lg:w-[min(1560px,calc(100vw-48px))]! lg:h-[calc(100dvh-48px)]! lg:rounded-[18px]! lg:border!"
+        className="mp-fullscreen lg:m-auto! lg:w-[min(1560px,calc(100vw-48px))]! lg:h-[calc(100dvh-48px)]! lg:rounded-[18px]! lg:border!"
       >
         <div
           ref={rootRef}
-          className="flex flex-col h-full min-h-0 pt-[env(safe-area-inset-top)] lg:pt-0"
+          // El área segura lateral es la del celular en horizontal (la isla
+          // y el borde curvo). El pie pone la de abajo por su cuenta: así
+          // su fondo llega al borde y el contenido queda sobre el
+          // indicador de inicio.
+          className="flex flex-col h-full min-h-0 pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] lg:pt-0 lg:px-0"
           data-testid="oc-form"
           onKeyDown={(e) => {
             // Ctrl/⌘ + Enter guarda desde cualquier campo (la tabla ya lo maneja).

@@ -261,6 +261,33 @@
     padding-bottom: 0;
   }
 }
+/* Diálogo a pantalla completa en el celular (nueva orden de compra, ficha
+   de receta): anclado a los cuatro bordes del viewport de los elementos
+   fijos y SIN alto propio, igual que .mp-navigation-drawer.
+   Por qué no `height: 100dvh`: en la app instalada de iOS el borde
+   inferior del viewport fijo no llega al borde físico de la pantalla y
+   100dvh mide menos que lo que el navegador pinta —la misma diferencia
+   que compensa .mp-sheet más abajo, 100vh − 100dvh—, así que el diálogo
+   terminaba antes y bajo el pie asomaba el fondo de la página (reporte
+   del dueño, 2026-12-10). Anclado con inset, el alto del diálogo ES el
+   del área pintada: no puede quedarse corto ni desbordarla. Sin unidades
+   de viewport sirve igual donde no existen (Firefox 107 del datáfono,
+   Chrome 99). El `border-width` en vez de `border` deja viva la variante
+   de escritorio, que vuelve a poner el borde con una utilidad. */
+.mp-fullscreen {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  max-width: none;
+  max-height: none;
+  border-width: 0;
+  border-radius: 0;
+  overflow: hidden;
+}
+
 /* Cajón de navegación del celular (operador y admin de plataforma): de
    borde a borde vertical, anclado arriba Y abajo al viewport de los
    elementos fijos, sin alto propio (ni 100dvh ni 100vh) y sin el

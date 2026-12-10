@@ -3,7 +3,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { db } from "../src/lib/db";
-import { lastPurchaseTaxByIngredient, lastPurchaseTaxBySupplier } from "../src/lib/erp/ingredientPurchaseTaxHistory";
+import { lastPurchaseTaxByIngredient, lineTaxSourcesFor } from "../src/lib/erp/ingredientPurchaseTaxHistory";
 
 const database = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
 if (!["127.0.0.1", "localhost"].includes(database.hostname) || !/^\/mesapay_.*(?:test|validation)$/.test(database.pathname)) {
@@ -15,8 +15,8 @@ let restaurantId = "";
 let supplierId = "";
 let orderNumber = 0;
 
-const makeIngredient = () => db.ingredient.create({
-  data: { restaurantId, name: `Insumo ${randomUUID()}`, measureKind: "mass" },
+const makeIngredient = (data: Record<string, unknown> = {}) => db.ingredient.create({
+  data: { restaurantId, name: `Insumo ${randomUUID()}`, measureKind: "mass", ...data },
 });
 
 /**
@@ -143,9 +143,26 @@ describe("lastPurchaseTaxByIngredient", () => {
     await makeOrder([{ ingredientId: rice.id, taxPct: 5 }], { createdAt: new Date("2026-06-01"), supplier: otro.id });
     // Con cualquier proveedor manda la más reciente (la del otro, al 5 %).
     expect((await lastPurchaseTaxByIngredient(db, restaurantId)).get(rice.id)).toEqual({ ivaPct: 5, inc: false });
-    // Con ESTE proveedor, la suya, aunque sea más vieja.
-    expect((await lastPurchaseTaxBySupplier(db, restaurantId, supplierId)).get(rice.id)).toEqual({ ivaPct: 19, inc: false });
-    expect((await lastPurchaseTaxBySupplier(db, restaurantId, otro.id)).get(rice.id)).toEqual({ ivaPct: 5, inc: false });
+    // Con ESTE proveedor, la suya, aunque sea más vieja. La instantánea
+    // trae los tres niveles juntos, en una sola sentencia.
+    expect((await lineTaxSourcesFor(db, restaurantId, supplierId, [rice.id])).get(rice.id)).toEqual({
+      ingredient: null, supplier: { ivaPct: 19, inc: false }, any: { ivaPct: 5, inc: false },
+    });
+    expect((await lineTaxSourcesFor(db, restaurantId, otro.id, [rice.id])).get(rice.id)).toEqual({
+      ingredient: null, supplier: { ivaPct: 5, inc: false }, any: { ivaPct: 5, inc: false },
+    });
+  });
+
+  it("la instantánea trae la ficha del insumo, y sin compras deja los dos niveles vacíos", async () => {
+    const fijo = await makeIngredient({ purchaseTaxIvaPct: 8, purchaseTaxInc: true });
+    expect((await lineTaxSourcesFor(db, restaurantId, supplierId, [fijo.id])).get(fijo.id)).toEqual({
+      ingredient: { ivaPct: 8, inc: true }, supplier: null, any: null,
+    });
+    // Un insumo de otro comercio no entra en la instantánea.
+    const other = await db.restaurant.create({ data: { name: "Ajeno", slug: `ajeno-${randomUUID()}` } });
+    tenants.push(other.id);
+    expect((await lineTaxSourcesFor(db, other.id, supplierId, [fijo.id])).size).toBe(0);
+    expect((await lineTaxSourcesFor(db, restaurantId, supplierId, [])).size).toBe(0);
   });
 
   it("un insumo que nunca se compró no aparece en el mapa", async () => {

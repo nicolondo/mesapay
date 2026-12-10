@@ -9535,14 +9535,7 @@
     "bulkTaxChoose": "Choose a tax…",
     "bulkTaxClear": "Remove the set tax",
     "bulkTaxApplyConfirmOutside": "Apply to {count} ingredients · {outside} outside the filter",
-    "ocTaxDefaultsFailed": "The ingredients' purchase tax could not be loaded. Try again: saving now would leave the lines with no tax.",
-    "bulkPartialFailed": "{count, plural, one {It was applied to # ingredient and then failed. Try again with the rest.} other {It was applied to # ingredients and then failed. Try again with the rest.}}",
-    "ocTaxPending": "Calculating…",
-    "ocTaxChanged": "{count, plural, one {The suggested tax of # product changed while you were filling the order. Check the total and save again.} other {The suggested tax of # products changed while you were filling the order. Check the total and save again.}}",
-    "ocTaxUseSuggested": "Use the suggested tax",
-    "ocTaxUseSuggestedValue": "Use the suggested one ({tax})",
-    "ocTaxEditedHint": "Tax chosen by hand. Pick «Use the suggested one» to go back to the rule's.",
-    "ocTaxPendingTotal": "Calculating taxes…"
+    "bulkPartialFailed": "{count, plural, one {It was applied to # ingredient and then failed. Try again with the rest.} other {It was applied to # ingredients and then failed. Try again with the rest.}}"
   },
   "opDian": {
     "title": "DIAN electronic invoicing",

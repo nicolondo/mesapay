@@ -19,8 +19,9 @@ import {
   persistedOrderDiscounts,
   resolveOrderDiscounts,
 } from "@/lib/erp/purchaseDiscount";
-import { encodeLineTax, lineIncCents, PURCHASE_MAX_CENTS, type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
-import { SUGGESTED_TAX, deriveLineTax, type LineTax } from "./lineTax";
+import { lineIncCents, PURCHASE_MAX_CENTS, type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
+import { resolveLineTaxDefault } from "@/lib/erp/purchaseLineTaxDefault";
+import { ingredientTax } from "@/lib/erp/ingredientTax";
 import { poTotals } from "@/lib/erp/purchaseTax";
 import type { PurchaseRetentionTotals } from "@/lib/erp/purchaseRetentions";
 import type { SupplierHistoryItem } from "@/lib/erp/supplierHistory";
@@ -40,7 +41,11 @@ export type OcIngredient = {
   measureKind: MeasureKind;
   /** Precio de referencia por kg/L/un, en centavos. */
   referencePriceCents?: number | null;
-  /** Impuesto de COMPRA definido en su ficha (null = sin definir). */
+  /**
+   * Impuesto de COMPRA definido en la ficha del insumo (null = sin definir,
+   * y entonces manda el historial). Viene con el catálogo de insumos, así
+   * que elegir un insumo resuelve su impuesto sin pedir nada a la red.
+   */
   purchaseTaxIvaPct?: number | null;
   purchaseTaxInc?: boolean;
 };
@@ -63,13 +68,6 @@ export type OcCatalog = {
   ingredients: OcIngredient[];
   /** Lo que se le ha pedido a este proveedor, por insumo. */
   history: SupplierHistoryItem[];
-  /**
-   * Con qué impuesto nace la línea de cada insumo con ESTE proveedor, tal
-   * como lo resuelve el servidor (`/suppliers/{id}/line-tax-defaults`).
-   * Lo que no aparece acá nace SIN impuesto. La pantalla no adivina: muestra
-   * exactamente lo que se va a guardar.
-   */
-  defaults?: Record<string, string>;
 };
 
 /** De dónde salió el precio precargado (para la ayuda de la celda). */
@@ -91,11 +89,9 @@ export type OcLine = {
   /** Total de la línea escrito a mano: manda sobre cantidad × precio. */
   totalRaw: string | null;
   priceSource: PriceSource | null;
-  /**
-   * De quién es el impuesto de la fila. NO guarda el valor sugerido: ver
-   * `lineTax.ts`. Se deriva al pintar y lo resuelve el servidor al guardar.
-   */
-  tax: LineTax;
+  tax: LineTaxChoice;
+  incRaw: string;
+  incIsPct: boolean;
   discRaw: string;
   discIsPct: boolean;
   /** Ya se respondió «Dejar separadas» al aviso de insumo repetido. */
@@ -110,12 +106,6 @@ export type ResolvedOcLine = {
   qtyBase: number;
   /** Neto de LISTA de la línea (antes de descuentos), en centavos. */
   expectedCostCents: number;
-  /** El servidor resuelve el impuesto de esta línea (fila sugerida). */
-  taxDefault: boolean;
-  /** No se pudo derivar: falta el mapa del proveedor activo. */
-  taxUnresolved: boolean;
-  /** Código canónico que se mostró (solo en líneas sugeridas). */
-  taxExpected?: string;
   taxPct: number;
   inc: boolean;
   incRaw: string;
@@ -227,7 +217,7 @@ export function effectiveUnitCents(l: OcLine): number | null {
 
 /* ───────────────────────── Filas: crear y cambiar ──────────────────── */
 
-export function blankLine(key: number, tax: LineTax = SUGGESTED_TAX): OcLine {
+export function blankLine(key: number, tax: LineTaxChoice = NO_TAX): OcLine {
   return {
     key,
     ingredient: null,
@@ -238,6 +228,8 @@ export function blankLine(key: number, tax: LineTax = SUGGESTED_TAX): OcLine {
     totalRaw: null,
     priceSource: null,
     tax,
+    incRaw: "",
+    incIsPct: true,
     discRaw: "",
     discIsPct: true,
     dupDismissed: false,
@@ -259,11 +251,10 @@ export function isBlankLine(l: OcLine): boolean {
   );
 }
 
-export function insertBlankAfter(lines: readonly OcLine[], index: number): { lines: OcLine[]; key: number } {
+export function insertBlankAfter(lines: readonly OcLine[], index: number, tax?: LineTaxChoice): { lines: OcLine[]; key: number } {
   const key = nextKey(lines);
   const next = [...lines];
-  // Siempre SUGERIDA: una fila nueva nunca hereda el impuesto de otra.
-  next.splice(Math.min(Math.max(index + 1, 0), next.length), 0, blankLine(key));
+  next.splice(Math.min(Math.max(index + 1, 0), next.length), 0, blankLine(key, tax));
   return { lines: next, key };
 }
 
@@ -330,24 +321,11 @@ export function defaultUnit(kind: MeasureKind, hasPresentation: boolean, hist: S
  * última vez (presentación o unidad, cantidad, IVA y consumo) y precarga el
  * precio: el último de la lista de precios, el de la última orden o el de
  * referencia del insumo, en ese orden.
- *
- * El IMPUESTO no se adivina acá: viene resuelto del servidor en
- * `catalog.defaults` con la regla única (ficha del insumo > última compra
- * recibida a este proveedor > última recibida con cualquiera > ninguno).
- * Si el insumo no está en el mapa, la línea nace SIN impuesto — NUNCA con el
- * del insumo que ocupaba antes la casilla, que daba resultados distintos
- * según el orden en que se llenara la tabla.
- *
- * El CONSUMO viaja solo como marca. Su importe es específico de una compra
- * (una cantidad y un precio concretos), así que no se precarga un porcentaje
- * deducido de otra: el campo queda vacío para que el operador ponga el
- * importe o el porcentaje. La única excepción es el consumo que la última
- * compra a ESTE proveedor trae explícito, que sí es un dato de esa relación.
  */
 export function pickIngredient(
   line: OcLine,
   ingredient: OcIngredient,
-  catalog: Pick<OcCatalog, "priceList" | "history" | "defaults">,
+  catalog: Pick<OcCatalog, "priceList" | "history">,
   fmt: DraftFmt = DEFAULT_FMT,
 ): OcLine {
   const { dec } = fmt;
@@ -365,6 +343,25 @@ export function pickIngredient(
     else if (unit !== PRES) qtyRaw = baseToUnitQty(hist.qtyBase, unit, kind, null, dec);
   }
   const price = suggestPrice(ingredient, supplierItem, hist, unit, fmt.step);
+  // Impuesto de la línea, con la regla única (`resolveLineTaxDefault`): lo
+  // definido en la ficha del insumo —un 0 explícito incluido—, si no lo de
+  // la última compra a ESTE proveedor, si no sin impuesto.
+  //
+  // Nunca lo que hubiera en la fila: al cambiar el PRODUCTO de una línea el
+  // impuesto se recalcula desde cero, porque el que había era del producto
+  // anterior (el 19 % de A se quedaba pegado al B del 5 %).
+  const resolved = resolveLineTaxDefault({
+    ingredient: ingredientTax({
+      purchaseTaxIvaPct: ingredient.purchaseTaxIvaPct ?? null,
+      purchaseTaxInc: ingredient.purchaseTaxInc === true,
+    }),
+    supplier: hist ? { ivaPct: hist.taxPct, inc: hist.incPct != null } : null,
+  });
+  // El IMPORTE del consumo solo se hereda de la última compra a este
+  // proveedor, que es la única que lo tiene medido. Si la marca viene de la
+  // ficha, la línea nace marcada y con el importe VACÍO: un porcentaje
+  // inventado grava de más o de menos.
+  const incFromHistory = resolved.origin === "supplier" && hist?.incPct != null;
   return {
     ...line,
     ingredient,
@@ -374,10 +371,9 @@ export function pickIngredient(
     priceRaw: price ? centsToRaw(price.cents) : "",
     priceSource: price?.source ?? null,
     totalRaw: null,
-    // Cambiar de PRODUCTO devuelve la fila a «sugerida»: lo que el operador
-    // hubiera elegido lo eligió para el producto anterior. No hay valor que
-    // copiar, así que tampoco hay copia vieja que se pueda quedar atrás.
-    tax: SUGGESTED_TAX,
+    tax: resolved.choice,
+    incRaw: incFromHistory ? formatQty(hist!.incPct!, dec) : "",
+    incIsPct: true,
     dupDismissed: false,
   };
 }
@@ -410,11 +406,6 @@ export function changeUnit(l: OcLine, unit: string, fmt: DraftFmt = DEFAULT_FMT)
  * mismo total; el precio de la lista del otro proveedor deja de rotularse
  * como tal.
  */
-// Nota: aquí vivía `relineForSupplier`, que al cambiar de proveedor recorría
-// las filas reescribiendo su impuesto. Ya no hace falta y por eso no está:
-// una fila sugerida no guarda impuesto, así que cambiar de proveedor no deja
-// nada viejo detrás. Lo editado tampoco se toca, porque es suyo.
-
 export function detachLine(l: OcLine, fmt: DraftFmt = DEFAULT_FMT): OcLine {
   if (!l.ingredient || !l.supplierItem) return l;
   const next = l.unit === PRES ? changeUnit(l, priceUnitSymbol(l.ingredient.measureKind), fmt) : l;
@@ -503,60 +494,42 @@ export function hasIssues(i: LineIssues): boolean {
   return i.item != null || i.qty != null || i.price != null;
 }
 
-/**
- * La fila lista para el POST, o null (en blanco o con problemas).
- *
- * `defaults` es el mapa VIGENTE del proveedor activo. Una fila sugerida sin
- * mapa no se puede resolver: sale con `taxUnresolved`, la pantalla lo dice y
- * el guardado está bloqueado. Nunca se inventa un 0.
- */
-export function resolveLine(l: OcLine, defaults: Record<string, string> | undefined): ResolvedOcLine | null {
+/** La fila lista para el POST, o null (en blanco o con problemas). */
+export function resolveLine(l: OcLine): ResolvedOcLine | null {
   if (isBlankLine(l) || hasIssues(lineIssues(l)) || !l.ingredient) return null;
   const qtyBase = lineQtyBase(l);
   const list = lineListCents(l);
   if (qtyBase == null || list == null) return null;
   const pres = l.unit === PRES && l.supplierItem ? linePresentations(l) : null;
-  const derived = deriveLineTax(l.tax, defaults, l.ingredient.id);
   return {
     ingredientId: l.ingredient.id,
     supplierItemId: pres != null ? l.supplierItem!.id : null,
     presentations: pres,
     qtyBase,
     expectedCostCents: list,
-    // Una fila SUGERIDA no manda impuesto: lo resuelve el servidor con la
-    // misma regla que alimenta el mapa (`taxDefault`). Lo que se ve aquí es
-    // solo para los totales de la pantalla.
-    taxDefault: l.tax.origin === "suggested",
-    taxUnresolved: derived == null,
-    ...(l.tax.origin === "suggested" && derived ? { taxExpected: encodeLineTax(derived.choice) } : {}),
-    taxPct: derived?.choice.ivaPct ?? 0,
-    inc: derived?.choice.inc ?? false,
-    incRaw: derived?.incRaw ?? "",
-    incIsPct: derived?.incIsPct ?? true,
+    taxPct: l.tax.ivaPct,
+    inc: l.tax.inc,
+    incRaw: l.incRaw,
+    incIsPct: l.incIsPct,
     discRaw: l.discRaw,
     discIsPct: l.discIsPct,
   };
 }
 
 /** Filas completas, en orden, y cuántas tienen algo escrito pero no sirven. */
-export function resolveLines(
-  lines: readonly OcLine[],
-  defaults: Record<string, string> | undefined,
-): { lines: ResolvedOcLine[]; keys: number[]; invalidKeys: number[]; unresolvedTaxKeys: number[] } {
+export function resolveLines(lines: readonly OcLine[]): { lines: ResolvedOcLine[]; keys: number[]; invalidKeys: number[] } {
   const out: ResolvedOcLine[] = [];
   const keys: number[] = [];
   const invalidKeys: number[] = [];
-  const unresolvedTaxKeys: number[] = [];
   for (const l of lines) {
     if (isBlankLine(l)) continue;
-    const r = resolveLine(l, defaults);
-    if (r?.taxUnresolved) unresolvedTaxKeys.push(l.key);
+    const r = resolveLine(l);
     if (r) {
       out.push(r);
       keys.push(l.key);
     } else invalidKeys.push(l.key);
   }
-  return { lines: out, keys, invalidKeys, unresolvedTaxKeys };
+  return { lines: out, keys, invalidKeys };
 }
 
 /* ────────────────────────────── Totales ────────────────────────────── */
@@ -635,22 +608,24 @@ export function buildCreateOrderPayload(input: CreateOrderInput) {
   return {
     supplierId: input.supplierId,
     lines: input.lines.map((l, i) =>
-      ({
-        ...(l.supplierItemId
-          ? { ingredientId: l.ingredientId, supplierItemId: l.supplierItemId, presentations: l.presentations }
-          : { ingredientId: l.ingredientId, qtyBase: l.qtyBase }),
-        expectedCostCents: l.expectedCostCents,
-        // Una fila SUGERIDA viaja SIN valores fiscales y con el opt-in: la
-        // resuelve el servidor con la misma regla que alimenta el mapa, así
-        // que un estado de pantalla viejo no puede persistir un impuesto.
-        // Una fila EDITADA manda su valor explícito, incluido el 0.
-        ...(l.taxDefault
-          // Control optimista: viaja lo que la pantalla MOSTRÓ. Si al
-          // resolver ya no coincide, el servidor no guarda nada (409).
-          ? { taxDefault: true as const, taxExpected: l.taxExpected }
-          : { taxPct: l.taxPct, expectedIncCents: totals.lineIncs[i] ?? 0 }),
-        ...discount(totals.persisted.lines[i]!),
-      }),
+      l.supplierItemId
+        ? {
+            ingredientId: l.ingredientId,
+            supplierItemId: l.supplierItemId,
+            presentations: l.presentations,
+            expectedCostCents: l.expectedCostCents,
+            taxPct: l.taxPct,
+            expectedIncCents: totals.lineIncs[i] ?? 0,
+            ...discount(totals.persisted.lines[i]!),
+          }
+        : {
+            ingredientId: l.ingredientId,
+            qtyBase: l.qtyBase,
+            expectedCostCents: l.expectedCostCents,
+            taxPct: l.taxPct,
+            expectedIncCents: totals.lineIncs[i] ?? 0,
+            ...discount(totals.persisted.lines[i]!),
+          },
     ),
     ...discount(totals.persisted.order),
     notes: input.notes.trim() || null,

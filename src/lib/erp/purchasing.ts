@@ -2,10 +2,9 @@ import type { Prisma, PurchaseOrderStatus } from "@prisma/client";
 import { applyStockMovement } from "@/lib/erp/stock";
 import { normalizeTaxPct, PURCHASE_LINE_AMOUNTS_SELECT, purchaseLineAmounts, purchaseOrderTotals, receivedPurchaseLineAmounts } from "@/lib/erp/purchaseTax";
 import { resolveOrderDiscounts } from "@/lib/erp/purchaseDiscount";
-import { encodeLineTax, lineTaxEditable, PURCHASE_MAX_CENTS, receptionLineTax, type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
-import { resolveLineTaxDefault } from "@/lib/erp/purchaseLineTaxDefault";
-import { ingredientTax } from "@/lib/erp/ingredientTax";
-import { lastPurchaseTaxByIngredient, lastPurchaseTaxBySupplier } from "@/lib/erp/ingredientPurchaseTaxHistory";
+import { lineTaxEditable, PURCHASE_MAX_CENTS, receptionLineTax } from "@/lib/erp/purchaseLineTax";
+import { NO_LINE_TAX, resolveLineTaxDefault } from "@/lib/erp/purchaseLineTaxDefault";
+import { lineTaxSourcesFor } from "@/lib/erp/ingredientPurchaseTaxHistory";
 import {
   purchaseRetentionError,
   retentionTotalCents,
@@ -45,12 +44,7 @@ export class PurchasingError extends Error {
       | "line_tax_locked"
       // Factura importada: lo que queda por pagar no es el Total impreso y
       // el operador no confirmó la diferencia.
-      | "totals_unconfirmed"
-      // El impuesto sugerido que vio el operador ya no es el que se
-      // guardaría: no se crea nada y se le muestran los valores vigentes.
-      | "tax_changed",
-    /** Solo con `tax_changed`: qué vio y qué hay ahora, por línea. */
-    public taxChanges?: { ingredientId: string; taxExpected: string; taxActual: string }[],
+      | "totals_unconfirmed",
   ) {
     super(code);
   }
@@ -94,15 +88,6 @@ export type CreatePoLine = {
    * documento y el total ya se contrastó con ellas.
    */
   taxDefault?: boolean;
-  /**
-   * Control optimista: el código canónico que la PANTALLA mostró para esta
-   * línea sugerida. El servidor resuelve dentro de la transacción y, si no
-   * coincide, no crea ni recibe nada (`tax_changed`).
-   *
-   * Lo manda quien enseña un total. La orden sugerida por proveedor, que no
-   * muestra IVA, lo omite y conserva su contrato.
-   */
-  taxExpected?: string;
   /** IVA documental total después de descuentos; null conserva taxPct. */
   expectedTaxCents?: number | null;
   /** Consumo fijo total de la línea, no por unidad. */
@@ -152,45 +137,16 @@ export async function createPurchaseOrder(
     expectedIncCents: number;
   }> = [];
 
-  // Impuesto por defecto de las líneas que llegan SIN uno explícito. Se
-  // resuelve una sola vez para toda la orden (dos consultas, sin N+1).
-  // Solo las líneas que PIDEN el valor por defecto y no traen uno explícito.
+  // Impuesto de las líneas que PIDEN el valor por defecto (`taxDefault`) y
+  // no traen uno explícito. UNA sola consulta —una sola instantánea— con
+  // los tres niveles de la regla para todos esos insumos a la vez.
   const needDefault = lines.filter((l) => l.taxDefault === true && l.taxPct == null).map((l) => l.ingredientId);
-  const [ownTax, supplierTax, anyTax] = needDefault.length === 0
-    ? [new Map<string, LineTaxChoice>(), new Map<string, LineTaxChoice>(), new Map<string, LineTaxChoice>()]
-    : await Promise.all([
-        tx.ingredient
-          .findMany({
-            where: { id: { in: needDefault }, restaurantId },
-            select: { id: true, purchaseTaxIvaPct: true, purchaseTaxInc: true },
-          })
-          .then((rows) => new Map(rows.flatMap((row) => {
-            const own = ingredientTax(row);
-            return own ? [[row.id, own] as const] : [];
-          }))),
-        lastPurchaseTaxBySupplier(tx, restaurantId, supplierId, needDefault),
-        lastPurchaseTaxByIngredient(tx, restaurantId, needDefault),
-      ]);
+  const taxSources = await lineTaxSourcesFor(tx, restaurantId, supplierId, needDefault);
   /** El impuesto con el que nace la línea, por la regla única. */
-  const defaultTaxFor = (ingredientId: string): LineTaxChoice =>
-    resolveLineTaxDefault({
-      ingredient: ownTax.get(ingredientId) ?? null,
-      supplier: supplierTax.get(ingredientId) ?? null,
-      any: anyTax.get(ingredientId) ?? null,
-    }).choice;
-
-  // Control optimista, DENTRO de esta transacción: lo que el operador vio
-  // contra lo que se guardaría ahora. Entre la lectura del mapa y este POST
-  // puede haber cambiado la ficha del insumo o haber entrado otra recepción.
-  const taxChanges = lines.flatMap((line) => {
-    if (line.taxDefault !== true || line.taxPct != null || line.taxExpected == null) return [];
-    const taxActual = encodeLineTax(defaultTaxFor(line.ingredientId));
-    return taxActual === line.taxExpected
-      ? []
-      : [{ ingredientId: line.ingredientId, taxExpected: line.taxExpected, taxActual }];
-  });
-  // Se corta ANTES de crear nada: ni orden, ni recepción, ni inventario.
-  if (taxChanges.length > 0) throw new PurchasingError("tax_changed", taxChanges);
+  const defaultTaxFor = (ingredientId: string): number => {
+    const sources = taxSources.get(ingredientId);
+    return (sources ? resolveLineTaxDefault(sources).choice : NO_LINE_TAX).ivaPct;
+  };
 
   for (const line of lines) {
     if (
@@ -243,7 +199,7 @@ export async function createPurchaseOrder(
         discountPct: line.discountPct ?? null,
         discountCents: line.discountCents ?? null,
         taxPct: line.taxDefault === true && line.taxPct == null
-          ? defaultTaxFor(line.ingredientId).ivaPct
+          ? defaultTaxFor(line.ingredientId)
           : normalizeTaxPct(line.taxPct ?? 0),
         expectedTaxCents: line.expectedTaxCents ?? null,
         expectedIncCents: line.expectedIncCents ?? 0,
@@ -262,7 +218,7 @@ export async function createPurchaseOrder(
         discountPct: line.discountPct ?? null,
         discountCents: line.discountCents ?? null,
         taxPct: line.taxDefault === true && line.taxPct == null
-          ? defaultTaxFor(line.ingredientId).ivaPct
+          ? defaultTaxFor(line.ingredientId)
           : normalizeTaxPct(line.taxPct ?? 0),
         expectedTaxCents: line.expectedTaxCents ?? null,
         expectedIncCents: line.expectedIncCents ?? 0,

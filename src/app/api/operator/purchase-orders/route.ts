@@ -47,9 +47,6 @@ const lineSchema = z.object({
   // operador no ha visto un impuesto, como la orden sugerida por proveedor.
   // Un `taxPct` explícito —incluido 0— manda sobre él.
   taxDefault: z.boolean().optional(),
-  // Control optimista: el código canónico que la pantalla mostró. Si al
-  // resolver no coincide, la orden no se crea (409 `tax_changed`).
-  taxExpected: z.string().max(32).optional(),
   expectedTaxCents: z.number().int().min(0).max(2_000_000_000).nullable().optional(),
   expectedIncCents: z.number().int().min(0).max(2_000_000_000).optional(),
   // Descuento de la línea: % o valor fijo (el % manda si vienen los dos).
@@ -85,11 +82,6 @@ const createSchema = z.object({
 
 function purchasingErrorResponse(err: PurchasingError) {
   const notFound = ["supplier_not_found", "ingredient_not_found", "po_not_found"];
-  // `tax_changed` lleva, además, qué se vio y qué hay ahora en cada línea:
-  // la pantalla instala esos valores y pide una segunda confirmación.
-  if (err.code === "tax_changed") {
-    return NextResponse.json({ error: err.code, lines: err.taxChanges ?? [] }, { status: 409 });
-  }
   return NextResponse.json(
     { error: err.code },
     { status: notFound.includes(err.code) ? 404 : err.code === "wrong_status" ? 409 : 400 },

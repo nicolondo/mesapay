@@ -6,7 +6,6 @@ import {
   lineIncForReception,
   lineTaxEditable,
   lineTaxOptions,
-  parseLineTax,
   receptionLineTax,
   type ReceptionLineTaxItem,
 } from "./purchaseLineTax";
@@ -123,36 +122,5 @@ describe("receptionLineTax", () => {
     expect(lineTaxEditable(item())).toBe(true);
     expect(lineTaxEditable(item({ receivedQtyBase: 1 }))).toBe(false);
     expect(lineTaxEditable(item({ receivedCostCents: 1 }))).toBe(false);
-  });
-});
-
-describe("codificación canónica: ida y vuelta", () => {
-  const todos = lineTaxOptions([5, 19, 8, 16, 100]);
-
-  it("todo lo que codifica el codificador lo lee el lector estricto", () => {
-    for (const c of todos) {
-      expect(parseLineTax(encodeLineTax(c)), encodeLineTax(c)).toEqual(c);
-    }
-  });
-
-  it("y la vuelta: codificar lo leído da el mismo código", () => {
-    for (const c of todos) {
-      const code = encodeLineTax(c);
-      expect(encodeLineTax(parseLineTax(code)!)).toBe(code);
-    }
-  });
-
-  it("rechaza lo que el codificador NUNCA produce", () => {
-    // `iva:0` es «none» y `iva:019` tiene un cero a la izquierda: si llegan,
-    // los fabricó algo que no es nuestro codificador.
-    for (const bad of ["iva:0", "iva:019", "iva:00", "iva:101", "IVA:19", "iva:19+INC", "ilegible", "", "none ", "inc+iva:5"]) {
-      expect(parseLineTax(bad), bad).toBeNull();
-    }
-  });
-
-  it("`decodeLineTax` solo cae en «sin impuesto» para lo imposible, y es deliberado", () => {
-    expect(decodeLineTax("ilegible")).toEqual({ ivaPct: 0, inc: false });
-    // Para lo canónico coincide exactamente con el lector estricto.
-    for (const c of todos) expect(decodeLineTax(encodeLineTax(c))).toEqual(parseLineTax(encodeLineTax(c)));
   });
 });

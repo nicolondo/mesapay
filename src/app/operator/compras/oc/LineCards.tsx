@@ -58,11 +58,9 @@ export function LineCards({
             : l.unit === PRES
               ? t("ocCardPriceEach", { price: money(unitCents) })
               : t("ocPricePer", { price: money(unitCents), unit: priceUnitSymbol(kind) });
-        // El impuesto se DERIVA al pintar; null = todavía calculándose.
-        const cardTax = ctl.tax(l);
         const chips = [
-          cardTax && cardTax.choice.ivaPct > 0 ? t("poTaxIva", { pct: cardTax.choice.ivaPct }) : null,
-          cardTax?.choice.inc ? t("ocIncShort") : null,
+          l.tax.ivaPct > 0 ? t("poTaxIva", { pct: l.tax.ivaPct }) : null,
+          l.tax.inc ? t("ocIncShort") : null,
           amounts && amounts.lineDiscountCents > 0 ? `− ${money(amounts.lineDiscountCents)}` : null,
         ].filter(Boolean);
         const dup = l.dupDismissed ? null : ctl.duplicateOf(l);
@@ -123,8 +121,6 @@ export function LineEditorSheet({
   onAddAnother: () => void;
 }) {
   const t = useTranslations("opErp");
-  // El impuesto se DERIVA al pintar; null = todavía calculándose.
-  const cardTax = ctl.tax(line);
   const locale = useLocale() as Locale;
   const sourceText = usePriceSourceText();
   const l = line;
@@ -254,27 +250,21 @@ export function LineEditorSheet({
                 <label htmlFor={`oc-m-tax-${l.key}`} className={fieldLabel}>{t("poTaxLabel")}</label>
                 <TaxSelect
                   id={`oc-m-tax-${l.key}`}
-                  choice={cardTax?.choice ?? { ivaPct: 0, inc: false }}
-                  pending={cardTax == null}
-                  edited={cardTax?.origin === "edited"}
-                  suggested={ctl.suggestedTax(line)}
-                  onUseSuggested={() => ctl.useSuggestedTax(line.key)}
+                  choice={l.tax}
                   rates={ctl.taxRates}
                   variant="field"
                   onChange={(c) => ctl.setTax(l.key, c)}
                   ariaLabel={t("poTaxLabel")}
                 />
-                {cardTax?.choice.inc && (
+                {l.tax.inc && (
                   <DiscountControl
                     id={`oc-m-inc-${l.key}`}
                     label={t("poTaxIncLabel")}
-                    raw={cardTax?.incRaw ?? ""}
-                    isPct={cardTax?.incIsPct ?? true}
+                    raw={l.incRaw}
+                    isPct={l.incIsPct}
                     currency={ctl.currency}
                     placeholder="0"
-                    // Tocar el importe del consumo (o su modalidad) es una decisión
-                    // del operador: cambiar de proveedor ya no la pisa.
-                    onChange={(incRaw, incIsPct) => ctl.setInc(l.key, incRaw, incIsPct)}
+                    onChange={(incRaw, incIsPct) => ctl.patch(l.key, { incRaw, incIsPct })}
                     hint={
                       amounts && amounts.incCents > 0
                         ? t("poTaxIncResult", { amount: formatMoney(amounts.incCents, { currency: ctl.currency, locale, fractionDigits: "auto" }) })

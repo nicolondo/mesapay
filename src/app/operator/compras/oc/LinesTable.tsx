@@ -110,9 +110,7 @@ function LineRow({ line: l, index, ctl }: { line: OcLine; index: number; ctl: Li
   const issues = ctl.visibleIssues(l);
   const dup = l.dupDismissed ? null : ctl.duplicateOf(l);
   const amounts = ctl.amounts(l.key);
-  // El impuesto se DERIVA al pintar; null = todavía calculándose.
-  const tax = ctl.tax(l);
-  const showInc = tax?.choice.inc === true && l.ingredient != null;
+  const showInc = l.tax.inc && l.ingredient != null;
   const hasStrip = showInc || dup != null || issues.item != null || issues.qty != null || issues.price != null;
   const td = "px-1 py-1.5 align-top";
   const label = (col: string) => `${col} · ${name}`;
@@ -174,11 +172,7 @@ function LineRow({ line: l, index, ctl }: { line: OcLine; index: number; ctl: Li
         </td>
         <td data-oc-col="tax" className={td + (hasStrip ? "" : " border-b border-op-border")}>
           <TaxSelect
-            choice={tax?.choice ?? { ivaPct: 0, inc: false }}
-            pending={tax == null}
-            edited={tax?.origin === "edited"}
-            suggested={ctl.suggestedTax(l)}
-            onUseSuggested={() => ctl.useSuggestedTax(l.key)}
+            choice={l.tax}
             rates={ctl.taxRates}
             variant="cell"
             disabled={!l.ingredient}
@@ -253,13 +247,11 @@ function LineRow({ line: l, index, ctl }: { line: OcLine; index: number; ctl: Li
                   <DiscountControl
                     inline
                     label={t("ocIncOfLine")}
-                    raw={tax?.incRaw ?? ""}
-                    isPct={tax?.incIsPct ?? true}
+                    raw={l.incRaw}
+                    isPct={l.incIsPct}
                     currency={ctl.currency}
                     placeholder="0"
-                    // Tocar el importe del consumo (o su modalidad) es una decisión
-                    // del operador: cambiar de proveedor ya no la pisa.
-                    onChange={(incRaw, incIsPct) => ctl.setInc(l.key, incRaw, incIsPct)}
+                    onChange={(incRaw, incIsPct) => ctl.patch(l.key, { incRaw, incIsPct })}
                   />
                   {amounts && amounts.incCents > 0 && (
                     <span className="tabular-nums text-op-text">{formatMoney(amounts.incCents, { currency: ctl.currency, locale, fractionDigits: "auto" })}</span>

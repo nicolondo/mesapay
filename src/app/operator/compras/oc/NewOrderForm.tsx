@@ -11,7 +11,7 @@ import { SupplierCombobox } from "@/components/suppliers/SupplierCombobox";
 import { DuplicateDocumentAlert, useDuplicateDocumentCheck } from "@/components/suppliers/DuplicateDocumentAlert";
 import { parseDuplicateConflict, type DuplicateConflict } from "@/lib/erp/documentNumber";
 import { purchaseTaxRates } from "@/lib/erp/purchaseTax";
-import { type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
+import { DEFAULT_INC_PCT, type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
 import { retentionTotalCents } from "@/lib/erp/purchaseRetentions";
 import { habitualHistoryItems, type SupplierHistory } from "@/lib/erp/supplierHistory";
 import type { MeasureKind } from "@/lib/erp/units";
@@ -66,21 +66,9 @@ import { LinesTable } from "./LinesTable";
 import { LineCards, LineEditorSheet } from "./LineCards";
 import { OrderFooter } from "./OrderFooter";
 import { DESKTOP_QUERY, useMediaQuery, WIDE_QUERY } from "./useMediaQuery";
-import {
-  IDLE_TAX_DEFAULTS,
-  TAX_DEFAULTS_TIMEOUT_MS,
-  acceptsResponse,
-  canSubmitWithTaxDefaults,
-  taxDefaultsFromResponse,
-  taxDefaultsPending,
-  usableDefaults,
-  type TaxDefaultsState,
-} from "./taxDefaultsState";
-import { SUGGESTED_TAX, deriveLineTax, editLineTax } from "./lineTax";
 
 type ApiIngredient = IngredientRef & {
   measureKind: MeasureKind;
-  /** Impuesto de compra de su ficha (null = sin definir: manda el historial). */
   purchaseTaxIvaPct?: number | null;
   purchaseTaxInc?: boolean;
 };
@@ -142,38 +130,11 @@ export function NewOrderForm({
   const [priceList, setPriceList] = useState<OcSupplierItem[] | null>(null);
   const [ingredients, setIngredients] = useState<OcIngredient[] | null>(null);
   const [history, setHistory] = useState<SupplierHistory | null>(null);
-  // Con qué impuesto nace cada insumo con ESTE proveedor, resuelto por el
-  // servidor con la regla única. Así la pantalla muestra lo que se guardará.
-  // La carga fiscal. Se guarda el RESULTADO con su proveedor y su número de
-  // intento; «pendiente» se deriva de que no haya uno para esta pareja, así
-  // que el efecto no necesita escribir estado al arrancar. Ver
-  // `taxDefaultsState.ts`: pendiente → válida | fallida.
-  const [taxResult, setTaxResult] = useState<{ request: number; state: TaxDefaultsState }>(
-    { request: -1, state: IDLE_TAX_DEFAULTS },
-  );
   const [loadErr, setLoadErr] = useState(false);
   const [loadTick, setLoadTick] = useState(0);
-  /**
-   * Número de SOLICITUD de la carga fiscal. Cambia con cada selección de
-   * proveedor Y con cada reintento, así que A→B→A son tres solicitudes
-   * distintas y la respuesta vieja de A no puede volver a parecer actual.
-   */
-  const [taxRequest, setTaxRequest] = useState(0);
-  // El mapa fiscal solo se usa si está resuelto PARA EL PROVEEDOR ACTIVO.
-  // Sin él, `pickIngredient` deja la línea sin impuesto y el guardado está
-  // bloqueado: nunca se arrastra el del proveedor anterior.
-  const taxState: TaxDefaultsState = supplier == null
-    ? IDLE_TAX_DEFAULTS
-    : taxResult.request === taxRequest && acceptsResponse(taxResult.state, supplier.id)
-      ? taxResult.state
-      : taxDefaultsPending(supplier.id);
-  const taxDefaults = usableDefaults(taxState, supplier?.id ?? null);
-  const taxReady = canSubmitWithTaxDefaults(taxState, supplier?.id ?? null);
   const catalog = useMemo<OcCatalog | null>(
-    () => (priceList && ingredients && history
-      ? { priceList, ingredients, history: history.items, defaults: taxDefaults }
-      : null),
-    [priceList, ingredients, history, taxDefaults],
+    () => (priceList && ingredients && history ? { priceList, ingredients, history: history.items } : null),
+    [priceList, ingredients, history],
   );
   const options = useMemo(() => (catalog ? ingredientOptions(catalog) : []), [catalog]);
 
@@ -214,7 +175,7 @@ export function NewOrderForm({
   });
 
   /* ── Cálculos (los mismos del servidor) ── */
-  const resolved = useMemo(() => resolveLines(lines, taxDefaults), [lines, taxDefaults]);
+  const resolved = useMemo(() => resolveLines(lines), [lines]);
   const totals = useMemo(() => draftTotals(resolved.lines, orderDiscRaw, orderDiscIsPct), [resolved, orderDiscRaw, orderDiscIsPct]);
   const taxCtx = usePurchaseTaxContext(receivedNow);
   const retentions = useInvoiceRetentions(taxCtx, totals.invoiceDoc);
@@ -246,8 +207,10 @@ export function NewOrderForm({
             name: i.name,
             measureKind: i.measureKind,
             referencePriceCents: i.referencePriceCents ?? null,
+            // La ficha fiscal viaja con el catálogo: elegir un insumo
+            // resuelve su impuesto sin esperar nada de la red.
             purchaseTaxIvaPct: i.purchaseTaxIvaPct ?? null,
-            purchaseTaxInc: i.purchaseTaxInc ?? false,
+            purchaseTaxInc: i.purchaseTaxInc === true,
           }));
         const byId = new Map(ings.map((i) => [i.id, i]));
         const list: OcSupplierItem[] = ((js.supplier?.items ?? []) as ApiSupplierItem[])
@@ -277,44 +240,6 @@ export function NewOrderForm({
     };
   }, [supplier, loadTick]);
 
-  /**
-   * Carga fiscal, APARTE de las consultas auxiliares (bloqueante 2): que
-   * falle la ficha de precios o los ingredientes no puede impedir instalar
-   * el mapa del proveedor nuevo, ni dejar viva una línea con el impuesto del
-   * anterior. Va atada al proveedor y con su propio reintento.
-   */
-  useEffect(() => {
-    const supplierId = supplier?.id;
-    if (!supplierId) return;
-    const currentRequest = taxRequest;
-    let cancelled = false;
-    const abort = new AbortController();
-    // Un timeout es tan «fallida» como un 503: nunca «sin impuesto».
-    const timer = setTimeout(() => abort.abort(), TAX_DEFAULTS_TIMEOUT_MS);
-    (async () => {
-      let ok = false;
-      let body: unknown = null;
-      try {
-        const r = await fetch(`/api/operator/suppliers/${supplierId}/line-tax-defaults`, { signal: abort.signal });
-        ok = r.ok;
-        body = ok ? await r.json().catch(() => null) : null;
-      } catch {
-        ok = false;
-      } finally {
-        clearTimeout(timer);
-      }
-      if (cancelled) return;
-      const next = taxDefaultsFromResponse(supplierId, ok, body);
-      setTaxResult({ request: currentRequest, state: next });
-
-    })();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-      abort.abort();
-    };
-  }, [supplier?.id, taxRequest]);
-
   /* ── Foco ── */
   function queueFocus(key: number, col: OcCol) {
     requestAnimationFrame(() => {
@@ -341,12 +266,7 @@ export function NewOrderForm({
     setPriceList(null);
     setHistory(null);
     setLoadErr(false);
-    // Solicitud fiscal nueva: la respuesta de la anterior ya no vale, ni
-    // aunque sea de este mismo proveedor (A→B→A).
-    setTaxRequest((n) => n + 1);
     if (switching && lines.some((l) => l.ingredient)) {
-      // Solo se sueltan las presentaciones del proveedor viejo. El impuesto
-      // no hay que invalidarlo: una fila sugerida no guarda ninguno.
       setLines((prev) => prev.map((l) => detachLine(l, fmt)));
       setNotice({ text: t("ocSupplierChanged") });
     }
@@ -381,36 +301,18 @@ export function NewOrderForm({
     );
   }
 
-  /** El operador elige un impuesto: desde aquí la fila lo lleva consigo. */
   function setTax(key: number, choice: LineTaxChoice) {
     setLines((prev) =>
-      prev.map((l) => {
-        if (l.key !== key) return l;
-        const previo = deriveLineTax(l.tax, taxDefaults, l.ingredient?.id ?? null);
-        // Se conserva el importe del consumo que ya hubiera escrito.
-        return { ...l, tax: editLineTax(choice, previo?.incRaw ?? "", previo?.incIsPct ?? true) };
-      }),
-    );
-  }
-
-  /**
-   * Volver al impuesto SUGERIDO: solo cambia el origen de la fila. No toca
-   * cantidad, precio ni nada que el operador haya escrito fuera de lo
-   * fiscal, que era lo que pasaba al reelegir el producto.
-   */
-  function useSuggestedTax(key: number) {
-    setLines((prev) => prev.map((l) => (l.key === key ? { ...l, tax: SUGGESTED_TAX } : l)));
-  }
-
-  /** Escribir el importe (o el %) del consumo también es editar. */
-  function setInc(key: number, incRaw: string, incIsPct: boolean) {
-    setLines((prev) =>
-      prev.map((l) => {
-        if (l.key !== key) return l;
-        const previo = deriveLineTax(l.tax, taxDefaults, l.ingredient?.id ?? null);
-        if (!previo) return l;
-        return { ...l, tax: editLineTax(previo.choice, incRaw, incIsPct) };
-      }),
+      prev.map((l) =>
+        l.key !== key
+          ? l
+          : {
+              ...l,
+              tax: choice,
+              // Al elegir consumo se propone el 8 % (lo típico).
+              ...(choice.inc && !l.tax.inc && l.incRaw.trim() === "" ? { incRaw: String(DEFAULT_INC_PCT), incIsPct: true } : {}),
+            },
+      ),
     );
   }
 
@@ -464,11 +366,6 @@ export function NewOrderForm({
     currency,
     taxRates,
     options,
-    // Las vistas NO guardan el impuesto: lo piden derivado cada vez.
-    tax: (l) => deriveLineTax(l.tax, taxDefaults, l.ingredient?.id ?? null),
-    setInc,
-    useSuggestedTax,
-    suggestedTax: (l) => deriveLineTax(SUGGESTED_TAX, taxDefaults, l.ingredient?.id ?? null)?.choice ?? null,
     visibleIssues,
     duplicateOf: dupOf,
     amounts,
@@ -588,37 +485,11 @@ export function NewOrderForm({
   }
 
   /* ── Guardar ── */
-  /**
-   * Cuerpo del 409 `tax_changed`: qué líneas cambiaron y con qué valores se
-   * guardarían ahora. Se devuelve ya en forma de parche del mapa.
-   */
-  function parseTaxChanged(body: unknown): { count: number; defaults: Record<string, string> } | null {
-    const j = body as { error?: string; lines?: { ingredientId?: unknown; taxActual?: unknown }[] };
-    if (j?.error !== "tax_changed" || !Array.isArray(j.lines)) return null;
-    const defaults: Record<string, string> = {};
-    for (const line of j.lines) {
-      if (typeof line?.ingredientId !== "string" || typeof line?.taxActual !== "string") continue;
-      // «none» no vive en el mapa: se quita la entrada para que derive «sin
-      // impuesto», que es lo que hará el servidor.
-      if (line.taxActual === "none") delete defaults[line.ingredientId];
-      else defaults[line.ingredientId] = line.taxActual;
-    }
-    return { count: j.lines.length, defaults };
-  }
-
   async function submit() {
     if (busy || !supplier) return;
     setSubmitted(true);
     setErr(null);
     setConflict(null);
-    // LA PUERTA. Vive acá y no en el botón, para que la respeten todos los
-    // caminos de guardado: el botón, Ctrl/⌘+Enter, el pie del celular y «Ya
-    // recibí esta mercancía». Sin el mapa fiscal del proveedor ACTIVO, las
-    // líneas se guardarían exentas sin que nadie lo decidiera.
-    if (!taxReady || resolved.unresolvedTaxKeys.length > 0) {
-      setErr(t("ocTaxDefaultsFailed"));
-      return;
-    }
     if (resolved.invalidKeys.length > 0) {
       setErr(t("ocErrFixLines", { count: resolved.invalidKeys.length }));
       const first = lines.find((l) => l.key === resolved.invalidKeys[0]);
@@ -665,22 +536,6 @@ export function NewOrderForm({
         const dup = parseDuplicateConflict(j);
         if (dup) {
           setConflict(dup);
-          return;
-        }
-        // El impuesto sugerido cambió entre que se mostró y se pulsó
-        // guardar: no se creó nada. Se instalan los valores vigentes (las
-        // líneas siguen SUGERIDAS, así que el total se recalcula solo) y se
-        // pide confirmar de nuevo, para que nadie guarde un importe que no
-        // llegó a ver.
-        const changed = parseTaxChanged(j);
-        if (changed) {
-          setTaxResult((prev) => ({
-            request: prev.request,
-            state: prev.state.status === "ready"
-              ? { ...prev.state, defaults: { ...prev.state.defaults, ...changed.defaults } }
-              : prev.state,
-          }));
-          setErr(t("ocTaxChanged", { count: changed.count }));
           return;
         }
         const key = API_CREATE_ERROR_KEYS[(j as { error?: string }).error as string];
@@ -788,8 +643,7 @@ export function NewOrderForm({
       <button
         type="button"
         onClick={() => void submit()}
-        // Espejo visual de la puerta de `submit()`, que es la que manda.
-        disabled={busy || !supplier || filledCount === 0 || !taxReady || resolved.unresolvedTaxKeys.length > 0}
+        disabled={busy || !supplier || filledCount === 0}
         className="mp-btn mp-btn--primary"
         data-testid="oc-submit"
       >
@@ -826,27 +680,6 @@ export function NewOrderForm({
       )}
     </div>
   );
-
-  /**
-   * El catálogo fiscal no respondió (503, timeout…). Mientras tanto no se
-   * puede guardar: una línea sin impuesto resuelto se guardaría exenta sin
-   * que nadie lo decidiera. Con reintento, y sin perder lo ya escrito.
-   */
-  const taxBanner = taxState.status === "failed" && taxState.supplierId === supplier?.id ? (
-    <div role="alert" className="mx-4 lg:mx-6 mt-3 rounded-xl border border-danger/40 bg-danger/5 p-3 text-sm flex items-center gap-3 flex-wrap">
-      <span className="flex-1 min-w-0">{t("ocTaxDefaultsFailed")}</span>
-      <button
-        type="button"
-        // Reintentar vuelve a PENDIENTE: el guardado sigue bloqueado hasta
-        // que llegue una respuesta válida, no al pulsar el botón.
-        onClick={() => setTaxRequest((n) => n + 1)}
-        className="mp-btn mp-btn--sm mp-btn--secondary shrink-0"
-        data-testid="oc-tax-retry"
-      >
-        {t("ocRetry")}
-      </button>
-    </div>
-  ) : null;
 
   const toolbar = catalog && (
     <div className="grid grid-cols-2 lg:flex lg:flex-wrap items-center gap-2 px-4 lg:px-6 pt-4 pb-2">
@@ -1112,7 +945,6 @@ export function NewOrderForm({
     discountCents: totals.discountCents,
     ivaCents: totals.ivaCents,
     incCents: totals.incCents,
-    taxPending: resolved.unresolvedTaxKeys.length > 0,
     retentions: receivedNow ? retentionRows(retentions.totals) : null,
     payableCents: totals.totalCents - retainedCents,
     productCount: resolved.lines.length,
@@ -1154,7 +986,6 @@ export function NewOrderForm({
             pending ?? (
               <div className="flex-1 min-h-0 flex flex-col min-[1440px]:flex-row overflow-y-auto min-[1440px]:overflow-hidden">
                 <div className="min-[1440px]:flex-1 min-w-0 min-[1440px]:overflow-y-auto">
-                  {taxBanner}
                   {toolbar}
                   {linesBlock}
                 </div>
@@ -1167,7 +998,6 @@ export function NewOrderForm({
               <div className="px-4 pt-1 pb-4 border-b border-op-border">{headerGrid}</div>
               {pending ?? (
                 <>
-                  {taxBanner}
                   {toolbar}
                   {linesBlock}
                   {asideBlock}
@@ -1220,8 +1050,6 @@ export function NewOrderForm({
             <IngredientInlineForm
               initialName={creatingIng.text}
               onCreated={(ing) => {
-                // Un insumo recién creado aquí todavía no tiene impuesto de
-                // compra propio: la línea lo toma del historial, como siempre.
                 const oc: OcIngredient = { id: ing.id, name: ing.name, measureKind: ing.measureKind, referencePriceCents: null };
                 const key = creatingIng.key;
                 setIngredients((prev) => [...(prev ?? []), oc]);

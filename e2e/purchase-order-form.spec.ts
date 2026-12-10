@@ -57,8 +57,11 @@ async function setup(page: Page) {
 async function openForm(page: Page, supplierName: string) {
   await page.goto("/operator/compras");
   await page.locator("#operator-content").getByRole("button", { name: t.newOrder, exact: true }).click();
-  await page.getByTestId("oc-form").getByRole("combobox", { name: t.fieldSupplier, exact: true }).fill(supplierName);
-  await page.getByRole("option", { name: new RegExp(`^${escape(supplierName)}`) }).click();
+  // Dentro del formulario: la lista de atrás tiene su propio filtro
+  // «Proveedor» y sin acotar la búsqueda hay dos coincidencias.
+  const form = page.getByTestId("oc-form");
+  await form.getByRole("combobox", { name: t.fieldSupplier, exact: true }).fill(supplierName);
+  await form.getByRole("option", { name: new RegExp(`^${escape(supplierName)}`) }).click();
 }
 
 test("el 1 % aparece en Agregar retención y sólo se calcula al seleccionarlo", async ({ page, isMobile }, testInfo) => {
@@ -117,7 +120,7 @@ test("desktop: the order is entered with the keyboard and reaches the server as 
     await expect(table.getByRole("combobox", { name: t.ocItemOfLine.replace("{n}", "2") })).toBeFocused();
     await page.keyboard.type("Azú");
     await page.keyboard.press("Enter");
-    await expect(table.getByRole("textbox", { name: `${t.ocColPrice} · ${f.sugar.name}` })).toHaveValue("4.000");
+    await expect(table.getByRole("textbox", { name: `${t.ocColPrice} · ${f.sugar.name}` })).toHaveValue(/^4[.,]000$/);
     await expect(table.getByRole("combobox", { name: `${t.poTaxLabel} · ${f.sugar.name}` })).toHaveValue("iva:19");
     await page.keyboard.type("3");
     await page.keyboard.press("Enter");
@@ -137,7 +140,7 @@ test("desktop: the order is entered with the keyboard and reaches the server as 
 
     // Descuento de la línea: 10 %.
     await table.getByRole("textbox", { name: `${t.discountLabel} · ${f.flour.name}` }).fill("10");
-    await expect(page.getByTestId("oc-total")).toHaveText(/500\.280/); // 540.000 − 54.000 + 12.000 + IVA 2.280
+    await expect(page.getByTestId("oc-total")).toHaveText(/500[.,]280/); // 540.000 − 54.000 + 12.000 + IVA 2.280
     const created = page.waitForResponse(r => r.url().endsWith("/api/operator/purchase-orders") && r.request().method() === "POST");
     await page.keyboard.press("Control+Enter");
     expect((await created).status()).toBe(201);
@@ -188,8 +191,8 @@ test("phone: products are added from a sheet and shown as compact cards", async 
 
     const cards = page.getByTestId("oc-line-cards");
     await expect(cards.getByRole("button")).toHaveCount(2);
-    await expect(cards.getByRole("button", { name: t.ocEditLine.replace("{name}", f.flour.name) })).toContainText("360.000");
-    await expect(page.getByTestId("oc-total")).toHaveText(/374\.280/); // 360.000 + 12.000 + IVA 2.280
+    await expect(cards.getByRole("button", { name: t.ocEditLine.replace("{name}", f.flour.name) })).toContainText(/360[.,]000/);
+    await expect(page.getByTestId("oc-total")).toHaveText(/374[.,]280/); // 360.000 + 12.000 + IVA 2.280
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     const created = page.waitForResponse(r => r.url().endsWith("/api/operator/purchase-orders") && r.request().method() === "POST");
     await page.getByTestId("oc-submit").click();

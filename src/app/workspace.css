@@ -261,6 +261,63 @@
     padding-bottom: 0;
   }
 }
+/* Diálogo a pantalla completa en el celular (nueva orden de compra, ficha
+   de receta): anclado a los cuatro bordes del viewport de los elementos
+   fijos y SIN alto propio, igual que .mp-navigation-drawer.
+   Por qué no `height: 100dvh`: en la app instalada de iOS el borde
+   inferior del viewport fijo no llega al borde físico de la pantalla y
+   100dvh mide menos que lo que el navegador pinta —la misma diferencia
+   que compensa .mp-sheet más abajo, 100vh − 100dvh—, así que el diálogo
+   terminaba antes y bajo el pie asomaba el fondo de la página (reporte
+   del dueño, 2026-12-10). Anclado con inset, el alto del diálogo ES el
+   del área pintada: no puede quedarse corto ni desbordarla. Sin unidades
+   de viewport sirve igual donde no existen (Firefox 107 del datáfono,
+   Chrome 99). El `border-width` en vez de `border` deja viva la variante
+   de escritorio, que vuelve a poner el borde con una utilidad. */
+.mp-fullscreen {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  max-width: none;
+  max-height: none;
+  border-width: 0;
+  border-radius: 0;
+  overflow: hidden;
+}
+/* Anclarlo no basta por sí solo. En la app instalada de iOS el borde
+   inferior del viewport de los elementos fijos —el `bottom: 0` de arriba—
+   tampoco llega al borde físico de la pantalla, y lo que queda debajo lo
+   pinta el fondo del documento: la franja crema de `body` que reportó el
+   dueño. El cajón de navegación, que ya se anclaba igual que esta clase,
+   necesitó exactamente estos dos resguardos (2026-11-14, #631 y #548):
+
+   1. Mientras un diálogo a pantalla completa está abierto, el fondo del
+      documento es su misma superficie. Si queda franja, se lee como
+      continuación del pie y no como otra pantalla. Sin :has() (Firefox
+      107 del datáfono) no hace falta: el problema es de Safari de iOS.
+   2. En `display-mode: standalone`, además, el diálogo se estira esa
+      misma diferencia, como las hojas inferiores (.mp-sheet, más abajo).
+      `100dvh − 100vh` es cero o negativo —nunca deja hueco— y vale cero
+      en un navegador normal.
+
+   Los dos van limitados a < lg: en escritorio el diálogo es una tarjeta
+   centrada y lo que se ve detrás es el velo, que no hay que tocar. */
+@supports selector(:has(*)) {
+  @media (max-width: 1023.98px) {
+    html:has(dialog.mp-fullscreen[open]) {
+      background-color: var(--op-surface);
+    }
+  }
+}
+@media all and (display-mode: standalone) and (max-width: 1023.98px) {
+  .mp-fullscreen {
+    bottom: calc(100dvh - 100vh);
+  }
+}
+
 /* Cajón de navegación del celular (operador y admin de plataforma): de
    borde a borde vertical, anclado arriba Y abajo al viewport de los
    elementos fijos, sin alto propio (ni 100dvh ni 100vh) y sin el

@@ -943,10 +943,14 @@ export function NewOrderForm({
         label={t("newOrderTitle")}
         onClose={requestClose}
         dismissOnBackdrop={false}
-        className="m-0! inset-0! w-screen! max-w-none! h-dvh! max-h-none! overflow-hidden! rounded-none! border-0! lg:m-auto! lg:w-[min(1560px,calc(100vw-48px))]! lg:h-[calc(100dvh-48px)]! lg:rounded-[18px]! lg:border!"
+        className="mp-fullscreen lg:m-auto! lg:w-[min(1560px,calc(100vw-48px))]! lg:h-[calc(100dvh-48px)]! lg:rounded-[18px]! lg:border!"
       >
         <div
           ref={rootRef}
+          // El área segura lateral (celular en horizontal) la reserva cada
+          // sección en su propio relleno, no este contenedor: así el borde
+          // de la cabecera y el del pie siguen llegando de lado a lado. El
+          // pie pone la de abajo igual, dentro de sí.
           className="flex flex-col h-full min-h-0 pt-[env(safe-area-inset-top)] lg:pt-0"
           data-testid="oc-form"
           onKeyDown={(e) => {
@@ -956,7 +960,7 @@ export function NewOrderForm({
             void submit();
           }}
         >
-          <header className={"shrink-0 px-4 lg:px-6 pt-3 lg:pt-4 pb-2 lg:pb-4 " + (desktop ? "border-b border-op-border" : "")}>
+          <header className={"shrink-0 pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))] lg:px-6 pt-3 lg:pt-4 pb-2 lg:pb-4 " + (desktop ? "border-b border-op-border" : "")}>
             <div className="flex items-center justify-between gap-3 lg:mb-3">
               <h2 className="font-display text-2xl lg:text-[28px] leading-tight">{t("newOrderTitle")}</h2>
               <button type="button" onClick={requestClose} aria-label={t("cancel")} className="mp-icobtn -mr-1 shrink-0">
@@ -977,7 +981,7 @@ export function NewOrderForm({
             )
           ) : (
             // Celular: la cabecera se recorre con la lista (más espacio para los productos).
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
               <div className="px-4 pt-1 pb-4 border-b border-op-border">{headerGrid}</div>
               {pending ?? (
                 <>

@@ -85,7 +85,13 @@ export function OrderFooter({
   }
 
   return (
-    <div className="shrink-0 border-t border-op-border bg-op-surface pb-[env(safe-area-inset-bottom)]" data-testid="oc-footer">
+    <div
+      // Las tres áreas seguras van dentro del pie: su fondo y su borde
+      // llegan a los bordes de la pantalla y el contenido queda por
+      // encima del indicador de inicio y fuera del sensor.
+      className="shrink-0 border-t border-op-border bg-op-surface pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+      data-testid="oc-footer"
+    >
       {message}
       {open && (
         <dl className="px-4 pt-3 space-y-1.5" id="oc-mobile-breakdown">

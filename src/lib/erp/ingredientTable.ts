@@ -10,7 +10,6 @@
 //  · los empates se desempatan por nombre, para que el orden sea estable y
 //    la selección por rango con Shift signifique siempre lo mismo.
 
-import { encodeLineTax } from "./purchaseLineTax";
 import { REFERENCE_PRICE_QTY_BASE } from "./ingredientPrice";
 import type { EffectiveIngredientTax } from "./ingredientTax";
 import type { MeasureKind } from "./units";

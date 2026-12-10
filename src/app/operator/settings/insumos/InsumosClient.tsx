@@ -5,7 +5,7 @@ import { MoneyInput } from "@/components/MoneyInput";
 import { formatMoney } from "@/lib/format";
 import type { Locale } from "@/i18n/config";
 import { parseReferencePriceInput, referencePriceUnit, REFERENCE_PRICE_QTY_BASE } from "@/lib/erp/ingredientPrice";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { sanitizeDecimalInput } from "@/lib/decimalInput";
 import { useLocale, useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
@@ -23,33 +23,40 @@ import { ingredientMatchesSearch } from "@/lib/erp/ingredientSearch";
 import { ImportInsumosSheet } from "./ImportInsumosSheet";
 import { StockResetConfirmation } from "./StockResetConfirmation";
 import type { StockResetSnapshot } from "@/lib/erp/stockTracking";
-import type { IngredientCostView } from "@/lib/erp/recipeData";
 import { IngredientCostSummary } from "./IngredientCostSummary";
 import { IngredientDeleteDialog } from "@/components/IngredientDeleteDialog";
 import { skippedIngredientsText, type BulkDeleteResult } from "@/lib/erp/ingredientDeletionText";
 import { BulkDeleteIngredientsDialog } from "./BulkDeleteIngredientsDialog";
 import { IngredientDeletePanel } from "./IngredientDeletePanel";
+import { InsumosTable } from "./InsumosTable";
+import { InsumosCards } from "./InsumosCards";
+import { IngredientTaxPicker, useLineTaxLabel } from "./IngredientTaxPicker";
+import type { Ingredient } from "./types";
+import type { LineTaxChoice } from "@/lib/erp/purchaseLineTax";
+import {
+  INGREDIENT_TAX_ALL,
+  INGREDIENT_TAX_UNSET,
+  decodeIngredientTax,
+  effectiveIngredientTax,
+  ingredientTax,
+  ingredientTaxFilterValues,
+  matchesIngredientTaxFilter,
+  type EffectiveIngredientTax,
+} from "@/lib/erp/ingredientTax";
+import {
+  DEFAULT_INGREDIENT_SORT,
+  ingredientsCsv,
+  nextIngredientSort,
+  sortIngredientRows,
+  type IngredientSort,
+  type IngredientSortColumn,
+  type IngredientTableRow,
+} from "@/lib/erp/ingredientTable";
+import { applyRangeSelection, selectedOutsideCount } from "@/lib/rangeSelection";
+import { useMediaQuery } from "@/app/operator/compras/oc/useMediaQuery";
 
-type Ingredient = IngredientCostView & {
-  id: string;
-  name: string;
-  category: string | null;
-  measureKind: MeasureKind;
-  sku: string | null;
-  barcode: string | null;
-  /** Todos sus códigos (el principal y los adicionales), para buscar por cualquiera. */
-  barcodes?: { barcode: string }[];
-  notes: string | null;
-  active: boolean;
-  trackInventory: boolean;
-  referencePriceCents: number | null;
-  stockLevel?: { qtyBase: number; totalValueCents: number } | null;
-  // A4 — punto de reorden y cantidad sugerida, en unidad base (null = sin
-  // aviso / pedir hasta cubrir el punto).
-  reorderPointBase: number | null;
-  reorderQtyBase: number | null;
-  _count: { supplierItems: number };
-};
+/** Desde 768 px la lista es una tabla densa; abajo, tarjetas compactas. */
+const TABLE_QUERY = "(min-width: 768px)";
 
 // Clave i18n por dimensión — resuelta con t() al render para que el
 // label quede trilingüe (el measureKind es el valor de la capa lógica).
@@ -101,18 +108,41 @@ function parseOptionalQty(
   return toBaseQty(n, kind, entry.unit) ?? "invalid";
 }
 
+/** El insumo visto por la tabla (lo que hace falta para ordenar y exportar). */
+function tableRow(i: Ingredient, tax: EffectiveIngredientTax | null): IngredientTableRow {
+  return {
+    id: i.id,
+    name: i.name,
+    category: i.category,
+    measureKind: i.measureKind,
+    active: i.active,
+    trackInventory: i.trackInventory,
+    sku: i.sku,
+    barcode: i.barcode,
+    costPerBase: i.costPerBase ?? null,
+    suppliers: i._count.supplierItems,
+    tax,
+  };
+}
+
 type ActiveFilter = "active" | "inactive" | "all";
 type SheetState = { mode: "create" } | { mode: "edit"; item: Ingredient };
 
 export function InsumosClient({
   initial,
   currency,
+  country,
+  historyTax = {},
   canImport,
   initialEditId = null,
   deletableIds = [],
 }: {
   initial: Ingredient[];
   currency: string;
+  /** País del comercio: decide las tarifas de IVA que se ofrecen. */
+  country: string;
+  /** Impuesto de la ÚLTIMA compra por insumo (lo que se muestra atenuado). */
+  historyTax?: Record<string, LineTaxChoice>;
   canImport: boolean;
   /** `?editar=<id>`: abre la ficha de ese insumo al entrar. */
   initialEditId?: string | null;
@@ -137,7 +167,7 @@ export function InsumosClient({
   const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
   // Selección múltiple + acciones masivas (cambiar categoría / dimensión).
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [bulkMode, setBulkMode] = useState<"category" | "measureKind" | null>(
+  const [bulkMode, setBulkMode] = useState<"category" | "measureKind" | "tax" | null>(
     null,
   );
   const [bulkCategory, setBulkCategory] = useState("");
@@ -156,6 +186,21 @@ export function InsumosClient({
   const [onlyDeletable, setOnlyDeletable] = useState(false);
   const [deleting, setDeleting] = useState<Ingredient | null>(null);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  // Filtro de impuesto (por el valor EFECTIVO), orden de la tabla, fila con
+  // el detalle del costo abierto y ancla de la selección por rango.
+  const [taxFilter, setTaxFilter] = useState<string>(INGREDIENT_TAX_ALL);
+  const [sort, setSort] = useState<IngredientSort>(DEFAULT_INGREDIENT_SORT);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const anchor = useRef<string | null>(null);
+  const [bulkTax, setBulkTax] = useState<LineTaxChoice | null>(null);
+  const table = useMediaQuery(TABLE_QUERY);
+  const taxLabel = useLineTaxLabel();
+
+  /** El impuesto que se ve: el del insumo, o el de su última compra. */
+  const taxOf = useCallback(
+    (i: Ingredient): EffectiveIngredientTax | null => effectiveIngredientTax(i, historyTax[i.id] ?? null),
+    [historyTax],
+  );
 
   // Categorías existentes del comercio (sin taxonomía impuesta): alimentan
   // el filtro y el datalist del formulario.
@@ -170,13 +215,30 @@ export function InsumosClient({
       if (activeFilter === "active" && !i.active) return false;
       if (activeFilter === "inactive" && i.active) return false;
       if (cat !== "all" && i.category !== cat) return false;
+      // El impuesto EFECTIVO: el del insumo o el de su última compra.
+      if (!matchesIngredientTaxFilter(taxOf(i), taxFilter)) return false;
       // Nombre, categoría, SKU o cualquiera de sus códigos de barras.
       return ingredientMatchesSearch(i, q);
     });
-  }, [items, q, cat, activeFilter]);
+  }, [items, q, cat, activeFilter, taxFilter, taxOf]);
   // «Sin movimientos»: los que se pueden eliminar, dentro de lo ya filtrado.
   const deletableScoped = useMemo(() => scoped.filter((i) => deletable.has(i.id)), [scoped, deletable]);
-  const filtered = onlyDeletable ? deletableScoped : scoped;
+  // Lo que se ve, ya ordenado por la columna elegida: es el MISMO orden que
+  // usa el rango con Shift y el CSV, así «del primero al último» significa
+  // siempre lo que se está viendo.
+  const filtered = useMemo(() => {
+    const base = onlyDeletable ? deletableScoped : scoped;
+    const byId = new Map(base.map((i) => [i.id, i]));
+    return sortIngredientRows(base.map((i) => tableRow(i, taxOf(i))), sort)
+      .map((r) => byId.get(r.id))
+      .filter((i): i is Ingredient => i != null);
+  }, [onlyDeletable, deletableScoped, scoped, sort, taxOf]);
+
+  /** Las opciones del filtro: solo los impuestos que de verdad hay. */
+  const taxFilterValues = useMemo(
+    () => ingredientTaxFilterValues(items.map((i) => ({ ...i, historyTax: historyTax[i.id] ?? null }))),
+    [items, historyTax],
+  );
 
   // Al cerrar la ficha abierta por `?editar=`, el parámetro sale de la URL
   // (recargar no la vuelve a abrir) sin navegar ni mover el scroll.
@@ -281,13 +343,17 @@ export function InsumosClient({
   const allFilteredSelected =
     filteredIds.length > 0 && filteredIds.every((id) => selected.has(id));
 
-  function toggleSelect(id: string) {
+  /**
+   * Marcar una casilla. Con Shift, aplica a TODO el tramo desde la última
+   * marcada, en el orden visible. La selección se conserva al ordenar o
+   * cambiar de filtro: lo que queda fuera se cuenta aparte, no se pierde.
+   */
+  function toggleSelect(id: string, shift = false) {
     setBulkNote(null);
     setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
+      const result = applyRangeSelection(prev, filteredIds, id, anchor.current, shift);
+      anchor.current = result.anchor;
+      return result.selected as Set<string>;
     });
   }
 
@@ -307,9 +373,13 @@ export function InsumosClient({
 
   function clearSelection() {
     setSelected(new Set());
+    anchor.current = null;
     setBulkMode(null);
     setBulkNote(null);
   }
+
+  /** Seleccionados que el filtro actual deja fuera (se avisa, no se pierden). */
+  const outside = selectedOutsideCount(selected, filteredIds);
 
   async function applyBulk() {
     if (!bulkMode) return;
@@ -364,6 +434,109 @@ export function InsumosClient({
     );
   }
 
+  /** Aplica el impuesto elegido a la selección. */
+  async function applyBulkTax() {
+    const ids = [...selected];
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    setRowError(null);
+    setBulkNote(null);
+    try {
+      const r = await fetch("/api/operator/ingredients/bulk", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "tax",
+          ids,
+          purchaseTaxIvaPct: bulkTax ? bulkTax.ivaPct : null,
+          purchaseTaxInc: bulkTax?.inc ?? false,
+        }),
+      });
+      if (!r.ok) throw new Error("bulk_tax_failed");
+      const j = (await r.json()) as { updated: number; changedIds: string[] };
+      const changed = new Set(j.changedIds);
+      setItems((prev) =>
+        prev.map((it) =>
+          changed.has(it.id)
+            ? { ...it, purchaseTaxIvaPct: bulkTax ? bulkTax.ivaPct : null, purchaseTaxInc: bulkTax?.inc ?? false }
+            : it,
+        ),
+      );
+      setSelected(new Set());
+      anchor.current = null;
+      setBulkMode(null);
+      setArchiveNotice(t("bulkTaxDone", { count: j.updated }));
+    } catch {
+      setRowError(t("errSaveFailed"));
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  /** Archiva o recupera la selección. Lo que ya estaba así no cuenta. */
+  async function applyBulkActive(active: boolean) {
+    const ids = [...selected];
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    setRowError(null);
+    setBulkNote(null);
+    try {
+      const r = await fetch("/api/operator/ingredients/bulk", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "active", ids, active }),
+      });
+      if (!r.ok) throw new Error("bulk_active_failed");
+      const j = (await r.json()) as { updated: number; changedIds: string[] };
+      const changed = new Set(j.changedIds);
+      setItems((prev) =>
+        prev
+          .map((it) => (changed.has(it.id) ? { ...it, active } : it))
+          // Mismo orden que el server: activos primero, luego alfabético.
+          .sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name)),
+      );
+      setSelected(new Set());
+      anchor.current = null;
+      setBulkMode(null);
+      setArchiveNotice(t(active ? "bulkRestoreDone" : "bulkArchiveDone", { count: j.updated }));
+    } catch {
+      setRowError(t("errSaveFailed"));
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  /**
+   * CSV de la selección, con las columnas de la tabla y en el orden que se
+   * está viendo. Se arma en el navegador: no hay nada que pedirle al server.
+   */
+  function exportSelection() {
+    const chosen = filtered.filter((i) => selected.has(i.id));
+    if (chosen.length === 0) return;
+    const csv = ingredientsCsv(
+      chosen.map((i) => tableRow(i, taxOf(i))),
+      {
+        headers: [
+          t("insColName"), t("fieldSku"), t("insColCategory"), t("insColMeasure"),
+          t("insTaxColumn"), t("insColCost"), t("insColSuppliers"), t("insColStatus"),
+        ],
+        measure: (row) => dimLabel(t, row.measureKind),
+        tax: (row) => (row.tax ? taxLabel(row.tax.choice) : t("insTaxUnset")),
+        status: (row) =>
+          [
+            row.active ? t("insStatusActive") : t("ingredientArchivedBadge"),
+            ...(row.trackInventory ? [] : [t("nonInventoriable")]),
+          ].join(" · "),
+      },
+    );
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${t("bulkExportFile")}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div className="space-y-4">
       {/* Crear + importar con IA + búsqueda + filtros */}
@@ -409,6 +582,29 @@ export function InsumosClient({
               </option>
             ))}
           </select>
+          {/* Filtro de impuesto: por el valor EFECTIVO (el del insumo o el de
+              su última compra). Solo aparece si hay más de un valor que
+              filtrar — con un catálogo sin impuestos no estorba. */}
+          {taxFilterValues.length > 1 && (
+            <select
+              value={taxFilter}
+              onChange={(e) => {
+                setTaxFilter(e.target.value);
+                setBulkNote(null);
+              }}
+              aria-label={t("insTaxFilterLabel")}
+              className="min-h-[44px] px-3 rounded-full border border-op-border bg-op-surface text-sm max-w-[220px]"
+            >
+              <option value={INGREDIENT_TAX_ALL}>{t("insTaxFilterAll")}</option>
+              {taxFilterValues.map((value) => (
+                <option key={value} value={value}>
+                  {value === INGREDIENT_TAX_UNSET
+                    ? t("insTaxUnset")
+                    : taxLabel(decodeIngredientTax(value) ?? { ivaPct: 0, inc: false })}
+                </option>
+              ))}
+            </select>
+          )}
           <div className="mp-seg" role="tablist">
             {(
               [
@@ -454,10 +650,20 @@ export function InsumosClient({
 
       {/* Barra de acciones masivas (aparece al seleccionar) */}
       {selected.size > 0 && (
-        <div className="rounded-2xl border border-terracotta/40 bg-terracotta/5 p-3 space-y-2">
+        <div
+          role="region"
+          aria-live="polite"
+          aria-label={t("bulkSelectedCount", { count: selected.size })}
+          className="sticky top-0 z-20 rounded-2xl border border-terracotta/40 bg-terracotta/5 p-3 space-y-2"
+        >
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-sm font-medium">
               {t("bulkSelectedCount", { count: selected.size })}
+              {outside > 0 && (
+                <span className="ml-2 font-normal text-[11px] text-op-muted">
+                  {t("insSelectedOutside", { count: outside })}
+                </span>
+              )}
             </span>
             <div className="flex items-center gap-2 flex-wrap">
               <button
@@ -489,6 +695,45 @@ export function InsumosClient({
                 }
               >
                 {t("bulkChangeMeasure")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkMode("tax");
+                  setBulkNote(null);
+                }}
+                className={
+                  "h-8 px-3 rounded-full text-xs font-medium border " +
+                  (bulkMode === "tax"
+                    ? "bg-ink text-bone border-ink"
+                    : "border-op-border hover:bg-op-bg")
+                }
+              >
+                {t("bulkChangeTax")}
+              </button>
+              {/* Archivar / recuperar: las mismas reglas del botón de la fila. */}
+              <button
+                type="button"
+                onClick={() => void applyBulkActive(false)}
+                disabled={bulkBusy}
+                className="h-8 px-3 rounded-full text-xs font-medium border border-op-border hover:bg-op-bg disabled:opacity-40"
+              >
+                {t("bulkArchive")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void applyBulkActive(true)}
+                disabled={bulkBusy}
+                className="h-8 px-3 rounded-full text-xs font-medium border border-op-border hover:bg-op-bg disabled:opacity-40"
+              >
+                {t("bulkRestore")}
+              </button>
+              <button
+                type="button"
+                onClick={exportSelection}
+                className="h-8 px-3 rounded-full text-xs font-medium border border-op-border hover:bg-op-bg"
+              >
+                {t("bulkExport")}
               </button>
               {/* Elimina los que se pueden; el diálogo dice cuáles no y por qué. */}
               <button
@@ -615,6 +860,27 @@ export function InsumosClient({
               )}
             </div>
           )}
+          {bulkMode === "tax" && (
+            <div className="flex items-center gap-2">
+              <IngredientTaxPicker
+                country={country}
+                value={bulkTax}
+                onChange={setBulkTax}
+                disabled={bulkBusy}
+                ariaLabel={t("insTaxFieldLabel")}
+                unsetLabel={t("insTaxUnset")}
+                className="flex-1 min-h-[40px] px-3 rounded-lg border border-op-border bg-op-bg text-sm disabled:opacity-40"
+              />
+              <button
+                type="button"
+                onClick={() => void applyBulkTax()}
+                disabled={bulkBusy}
+                className="mp-btn mp-btn--accent mp-btn--sm shrink-0"
+              >
+                {bulkBusy ? t("saving") : t("bulkTaxApplyConfirm", { count: selected.size })}
+              </button>
+            </div>
+          )}
           {bulkMode === "measureKind" && (
             <div className="flex items-center gap-2">
               <select
@@ -653,129 +919,58 @@ export function InsumosClient({
           {t("emptyFiltered")}
         </div>
       ) : (
-        <div className="bg-op-surface border border-op-border rounded-2xl overflow-hidden">
-          {/* Encabezado: seleccionar todos los VISIBLES (respeta el filtro de
-              categoría, así "seleccionar todos los de una categoría" = filtrar
-              por esa categoría y marcar todo). */}
-          <label className="flex items-center gap-3 px-4 py-2 border-b border-op-border bg-op-bg/40 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={allFilteredSelected}
-              onChange={toggleSelectAllFiltered}
-              className="accent-terracotta w-4 h-4"
-              aria-label={t("bulkSelectAll")}
+        <>
+          {/* Cuántos se están viendo + cómo funciona el rango con Shift. */}
+          <div className="flex items-baseline justify-between gap-2 text-[11px] text-op-muted">
+            <span>{t("insCount", { count: filtered.length })}</span>
+            <span className="hidden md:inline">{t("insSelectHint")}</span>
+          </div>
+          {/* Desde 768 px, la tabla densa; abajo, tarjetas de dos líneas. */}
+          {table ? (
+            <InsumosTable
+              rows={filtered}
+              taxOf={taxOf}
+              currency={currency}
+              selected={selected}
+              sort={sort}
+              expanded={expanded}
+              busy={bulkBusy}
+              togglingId={togglingId}
+              deletable={deletable}
+              allSelected={allFilteredSelected}
+              onToggleSort={(column: IngredientSortColumn) => setSort((cur) => nextIngredientSort(cur, column))}
+              onToggleRow={toggleSelect}
+              onToggleAll={toggleSelectAllFiltered}
+              onExpand={setExpanded}
+              onEdit={(i) => setSheet({ mode: "edit", item: i })}
+              onArchive={(i) => void toggleActive(i)}
+              onDelete={(i) => setDeleting(i)}
             />
-            <span className="text-[11px] text-op-muted">
-              {cat === "all"
-                ? t("bulkSelectAll")
-                : t("bulkSelectAllCategory", { category: cat })}
-            </span>
-          </label>
-          {filtered.map((i) => (
-            <div
-              key={i.id}
-              className={
-                "grid grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-2 border-b border-op-border last:border-b-0 sm:flex " +
-                (selected.has(i.id) ? "bg-terracotta/5" : "")
-              }
-            >
-              <input
-                type="checkbox"
-                checked={selected.has(i.id)}
-                onChange={() => toggleSelect(i.id)}
-                className="accent-terracotta w-4 h-4 shrink-0"
-                aria-label={t("bulkSelectRow", { name: i.name })}
-              />
-              <div className="col-span-2 flex-1 min-w-0 py-1.5">
-                <button
-                  type="button"
-                  onClick={() => setSheet({ mode: "edit", item: i })}
-                  className="w-full min-w-0 min-h-[44px] text-left"
-                >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className={
-                      "text-sm font-medium truncate" +
-                      (i.active ? "" : " opacity-50")
-                    }
-                  >
-                    {i.name}
-                  </span>
-                  {!i.active && (
-                    <span className="px-2 h-5 inline-flex items-center rounded-full bg-paper text-op-muted text-[10px] font-medium shrink-0">
-                      {t("ingredientArchivedBadge")}
-                    </span>
-                  )}
-                </div>
-                <div className="text-[11px] text-op-muted mt-0.5 truncate">
-                  {[
-                    i.category ?? t("noCategory"),
-                    dimLabel(t, i.measureKind),
-                    ...(i.trackInventory === false ? [t("nonInventoriable")] : []),
-                    t("supplierCount", { count: i._count.supplierItems }),
-                  ].join(" · ")}
-                </div>
-                </button>
-                <div className="mt-2">
-                  <IngredientCostSummary ingredient={i} currency={currency} />
-                </div>
-                <div className="text-xs text-op-muted mt-2">
-                  {i.referencePriceCents != null
-                    ? t("ingredientReferenceSummary", {
-                        price: formatMoney(i.referencePriceCents, { currency, locale, fractionDigits: 2 }),
-                        unit: referencePriceUnit(i.measureKind),
-                      })
-                    : t("ingredientReferenceUnset")}
-                </div>
-              </div>
-              {/* En el celular las acciones van juntas en su propia línea, a
-                  la derecha; desde sm son hijos directos de la fila. */}
-              <div className="col-start-2 col-span-2 justify-self-end flex items-center sm:contents">
-              <button
-                type="button"
-                onClick={() => setSheet({ mode: "edit", item: i })}
-                aria-label={t("editIngredientNamed", { name: i.name })}
-                className="min-h-[44px] px-2 rounded-full text-xs font-medium shrink-0 text-op-text hover:bg-op-bg focus-visible:outline-2 focus-visible:outline-offset-2"
-              >
-                {t("editIngredientAction")}
-              </button>
-              <button
-                type="button"
-                onClick={() => toggleActive(i)}
-                disabled={togglingId !== null || bulkBusy}
-                aria-label={t(i.active ? "archiveIngredientNamed" : "restoreIngredientNamed", { name: i.name })}
-                aria-busy={togglingId === i.id}
-                className={
-                  "min-h-[44px] px-3 rounded-full text-[11px] font-medium shrink-0 disabled:opacity-40 " +
-                  (i.active
-                    ? "text-danger hover:bg-danger/10"
-                    : "text-ok hover:bg-ok/10")
-                }
-              >
-                {togglingId === i.id ? t("saving") : t(i.active ? "archiveIngredient" : "restoreIngredient")}
-              </button>
-              {/* Solo en los que se pueden eliminar: sin movimientos ni usos. */}
-              {deletable.has(i.id) && (
-                <button
-                  type="button"
-                  onClick={() => setDeleting(i)}
-                  disabled={togglingId !== null || bulkBusy}
-                  aria-label={t("deleteIngredientNamed", { name: i.name })}
-                  className="min-h-[44px] px-3 rounded-full text-[11px] font-medium shrink-0 text-danger hover:bg-danger/10 disabled:opacity-40"
-                >
-                  {t("deleteIngredient")}
-                </button>
-              )}
-              </div>
-            </div>
-          ))}
-        </div>
+          ) : (
+            <InsumosCards
+              rows={filtered}
+              taxOf={taxOf}
+              currency={currency}
+              selected={selected}
+              expanded={expanded}
+              busy={bulkBusy}
+              togglingId={togglingId}
+              deletable={deletable}
+              onToggleRow={toggleSelect}
+              onExpand={setExpanded}
+              onEdit={(i) => setSheet({ mode: "edit", item: i })}
+              onArchive={(i) => void toggleActive(i)}
+              onDelete={(i) => setDeleting(i)}
+            />
+          )}
+        </>
       )}
 
       {sheet && (
         <IngredientSheet
           editing={sheet.mode === "edit" ? sheet.item : null}
           currency={currency}
+          country={country}
           categories={categories}
           onClose={closeSheet}
           onSaved={(saved) => {
@@ -839,6 +1034,7 @@ export function InsumosClient({
 function IngredientSheet({
   editing,
   currency,
+  country,
   categories,
   onClose,
   onSaved,
@@ -848,6 +1044,8 @@ function IngredientSheet({
 }: {
   editing: Ingredient | null;
   currency: string;
+  /** País del comercio: decide las tarifas de IVA que se ofrecen. */
+  country: string;
   categories: string[];
   onClose: () => void;
   onSaved: (i: Ingredient) => void;
@@ -862,6 +1060,10 @@ function IngredientSheet({
   const locale = useLocale() as Locale;
   const [referencePriceRaw, setReferencePriceRaw] = useState(
     editing?.referencePriceCents != null ? String(editing.referencePriceCents / 100) : "",
+  );
+  // Impuesto de compra por defecto (null = sin definir: manda el historial).
+  const [purchaseTax, setPurchaseTax] = useState<LineTaxChoice | null>(() =>
+    editing ? ingredientTax(editing) : null,
   );
   const [name, setName] = useState(editing?.name ?? "");
   const [category, setCategory] = useState(editing?.category ?? "");
@@ -915,6 +1117,7 @@ function IngredientSheet({
     if (k === measureKind) return;
     setMeasureKind(k);
     setReferencePriceRaw("");
+    setPurchaseTax(null);
     setPoint((p) => ({ ...p, unit: DEFAULT_INPUT_UNIT[k] }));
     setOrderQty((p) => ({ ...p, unit: DEFAULT_INPUT_UNIT[k] }));
   }
@@ -965,6 +1168,9 @@ function IngredientSheet({
       ...(!current || referencePriceCents !== (current.referencePriceCents ?? null) || measureKind !== current.measureKind
         ? { referencePriceCents }
         : {}),
+      // Las dos van juntas; el API las escribe juntas (y el CHECK lo exige).
+      purchaseTaxIvaPct: purchaseTax ? purchaseTax.ivaPct : null,
+      purchaseTaxInc: purchaseTax?.inc ?? false,
     };
     // Con la dimensión bloqueada ni siquiera se manda el campo.
     if (!measureLocked) payload.measureKind = measureKind;
@@ -1188,6 +1394,17 @@ function IngredientSheet({
               <IngredientCostSummary ingredient={current} currency={currency} purchaseOpensNewTab />
             </div>
           )}
+
+          <Field label={t("insTaxFieldLabel")} hint={t("insTaxFieldHint")}>
+            <IngredientTaxPicker
+              id="ingredient-purchase-tax"
+              country={country}
+              value={purchaseTax}
+              onChange={setPurchaseTax}
+              disabled={busy}
+              className={inputCls}
+            />
+          </Field>
 
           <Field
             label={t("ingredientReferenceLabel", { currency, unit: referencePriceUnit(measureKind) })}

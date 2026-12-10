@@ -3,6 +3,7 @@ import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
 import es from "../messages/es.json";
+import { readFileSync } from "node:fs";
 
 const databaseUrl = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
 test.skip(!["localhost", "127.0.0.1"].includes(databaseUrl.hostname) || !/^\/mesapay_.*validation$/.test(databaseUrl.pathname) || !/^http:\/\/localhost:/.test(process.env.PLAYWRIGHT_BASE_URL ?? ""), "Isolated local app and validation database required");
@@ -33,9 +34,14 @@ async function setup(page: Page) {
   for (let n = 0; n < 8; n += 1) filler.push(await mk(`Relleno ${String(n).padStart(2, "0")}`));
 
   const supplier = await db.supplier.create({ data: { restaurantId: restaurant.id, name: "Proveedor" } });
+  // RECIBIDA de verdad: solo lo que llegó cuenta como historial de impuesto.
   await db.purchaseOrder.create({ data: {
-    restaurantId: restaurant.id, supplierId: supplier.id, number: 1, status: "received",
-    items: { create: [{ ingredientId: hist.id, qtyOrderedBase: 1000, expectedCostCents: 100_000, taxPct: 5 }] },
+    restaurantId: restaurant.id, supplierId: supplier.id, number: 1,
+    status: "received", receivedAt: new Date("2026-06-01"),
+    items: { create: [{
+      ingredientId: hist.id, qtyOrderedBase: 1000, expectedCostCents: 100_000, taxPct: 5,
+      receivedQtyBase: 1000, lastReceivedAt: new Date("2026-06-01"),
+    }] },
   } });
 
   const csrf = await (await page.request.get("/api/auth/csrf")).json();
@@ -156,6 +162,91 @@ test.describe("escritorio", () => {
  * anterior a #630 que falla también en main, así que la precedencia nueva se
  * comprueba acá de punta a punta.
  */
+/**
+ * Los tres defectos que el revisor reprodujo en navegador (H6, H11, H13),
+ * ahora exigiendo el comportamiento correcto.
+ */
+test.describe("acciones masivas con selección oculta por el filtro", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("H6: «Aplicar impuesto» abre sin elección y no borra nada hasta elegir", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      await boxOf(page, f.own.name).click();
+      await boxOf(page, f.hist.name).click();
+      await setTaxFilter(page, "iva:5");
+      await expect(page.getByText("1 seleccionado fuera de este filtro")).toBeVisible();
+
+      await page.getByRole("button", { name: t.bulkChangeTax, exact: true }).click();
+      const picker = page.getByLabel(t.insTaxFieldLabel, { exact: true });
+      // Abre en «Elige un impuesto…», no en «quitar».
+      await expect(picker).toHaveValue("unchosen");
+      // Y el botón no deja aplicar nada todavía.
+      const apply = page.getByRole("button", { name: /Aplicar a 2/ });
+      await expect(apply).toBeDisabled();
+      // El recuento avisa de lo que queda fuera del filtro.
+      await expect(apply).toContainText("1 fuera del filtro");
+
+      // El insumo oculto conserva su 19 %.
+      expect((await db.ingredient.findUniqueOrThrow({ where: { id: f.own.id } })).purchaseTaxIvaPct).toBe(19);
+
+      // Al elegir, se habilita y aplica a los DOS, incluido el oculto.
+      await picker.selectOption("iva:19+inc");
+      await expect(apply).toBeEnabled();
+      await apply.click();
+      await expect.poll(async () => (await db.ingredient.findMany({
+        where: { id: { in: [f.own.id, f.hist.id] } }, select: { purchaseTaxIvaPct: true, purchaseTaxInc: true },
+      })).every((i) => i.purchaseTaxIvaPct === 19 && i.purchaseTaxInc)).toBe(true);
+    } finally { await f.cleanup(); }
+  });
+
+  test("H6: al reabrir el panel, la elección anterior no queda cargada", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      await boxOf(page, f.hist.name).click();
+      await page.getByRole("button", { name: t.bulkChangeTax, exact: true }).click();
+      await page.getByLabel(t.insTaxFieldLabel, { exact: true }).selectOption("iva:19");
+      // Se cierra el panel y se vuelve a abrir.
+      await page.getByRole("button", { name: t.bulkChangeMeasure, exact: true }).click();
+      await page.getByRole("button", { name: t.bulkChangeTax, exact: true }).click();
+      await expect(page.getByLabel(t.insTaxFieldLabel, { exact: true })).toHaveValue("unchosen");
+    } finally { await f.cleanup(); }
+  });
+
+  test("H11: el CSV lleva TODOS los seleccionados, también los que el filtro oculta", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      await boxOf(page, f.own.name).click();
+      await boxOf(page, f.hist.name).click();
+      await setTaxFilter(page, "iva:5");
+      await expect(page.getByText("1 seleccionado fuera de este filtro")).toBeVisible();
+      const [download] = await Promise.all([
+        page.waitForEvent("download"),
+        page.getByRole("button", { name: t.bulkExport, exact: true }).click(),
+      ]);
+      const csv = readFileSync((await download.path())!, "utf8");
+      expect(csv).toContain(f.hist.name);
+      // El oculto por el filtro TIENE que estar: el contador decía 2.
+      expect(csv).toContain(f.own.name);
+      // Una fila por insumo, más la de encabezados.
+      expect(csv.trim().split("\r\n")).toHaveLength(3);
+    } finally { await f.cleanup(); }
+  });
+
+  test("H13: la barra masiva no deja ver la lista por debajo", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      await boxOf(page, f.hist.name).click();
+      const bar = page.getByRole("region", { name: /seleccionado/ });
+      await expect(bar).toBeVisible();
+      const bg = await bar.evaluate((el) => getComputedStyle(el).backgroundColor);
+      // Opaco: sin canal alfa por debajo de 1 no se transparenta la lista.
+      const alpha = /rgba?\(([^)]+)\)/.exec(bg)?.[1].split(",").map((n) => n.trim())[3];
+      expect(alpha === undefined || Number(alpha) === 1).toBe(true);
+    } finally { await f.cleanup(); }
+  });
+});
+
 test.describe("precedencia en la orden de compra", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 

@@ -43,6 +43,55 @@ export function useIngredientTaxOptions(country: string, current: LineTaxChoice 
   return lineTaxOptions(purchaseTaxRates(country), current ?? undefined);
 }
 
+/**
+ * «Elige un impuesto»: lo que muestra el selector de la acción masiva antes
+ * de que el operador decida. Es un estado APARTE de `null`, que significa
+ * «quitar el impuesto definido»: confundirlos dejaba que una pulsación sin
+ * elegir borrara el impuesto propio de toda la selección.
+ */
+export const BULK_TAX_UNCHOSEN = "unchosen" as const;
+export type BulkTaxChoice = LineTaxChoice | null | typeof BULK_TAX_UNCHOSEN;
+
+/** El selector de la acción masiva, con su estado «sin elegir». */
+export function BulkTaxPicker({
+  country,
+  value,
+  onChange,
+  disabled,
+  id,
+}: {
+  country: string;
+  value: BulkTaxChoice;
+  onChange: (next: BulkTaxChoice) => void;
+  disabled?: boolean;
+  id?: string;
+}) {
+  const t = useTranslations("opErp");
+  const label = useLineTaxLabel();
+  const options = useIngredientTaxOptions(country, value === BULK_TAX_UNCHOSEN ? null : value);
+  return (
+    <select
+      id={id}
+      value={value === BULK_TAX_UNCHOSEN ? BULK_TAX_UNCHOSEN : encodeIngredientTax(value)}
+      aria-label={t("insTaxFieldLabel")}
+      onChange={(e) =>
+        onChange(e.target.value === BULK_TAX_UNCHOSEN ? BULK_TAX_UNCHOSEN : decodeIngredientTax(e.target.value))
+      }
+      disabled={disabled}
+      className="flex-1 min-h-[40px] px-3 rounded-lg border border-op-border bg-op-bg text-sm disabled:opacity-40"
+    >
+      <option value={BULK_TAX_UNCHOSEN}>{t("bulkTaxChoose")}</option>
+      {options.map((c) => (
+        <option key={encodeLineTax(c)} value={encodeLineTax(c)}>
+          {label(c)}
+        </option>
+      ))}
+      {/* Quitar es una acción explícita, al final y con su propio nombre. */}
+      <option value={INGREDIENT_TAX_UNSET}>{t("bulkTaxClear")}</option>
+    </select>
+  );
+}
+
 export function IngredientTaxPicker({
   id,
   country,

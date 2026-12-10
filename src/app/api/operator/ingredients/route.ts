@@ -3,6 +3,8 @@ import { barcodeTakenResponse } from "@/lib/erp/barcodeOwner";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { ingredientTaxRow } from "@/lib/erp/ingredientTax";
+import { parseIngredientTaxInput } from "@/lib/erp/ingredientTaxInput";
+import { purchaseTaxRates } from "@/lib/erp/purchaseTax";
 import { Prisma, type Ingredient } from "@prisma/client";
 import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
@@ -30,7 +32,9 @@ const createSchema = z.object({
   notes: z.string().trim().max(1000).nullable().optional(),
   referencePriceCents: z.number().int().min(0).max(2_000_000_000).nullable().optional(),
   // Impuesto de COMPRA por defecto. null = sin definir (manda el historial).
-  purchaseTaxIvaPct: z.number().int().min(0).max(100).nullable().optional(),
+  // Rango y combinación los valida `parseIngredientTaxInput` con las tarifas
+  // del país del comercio, igual que el PATCH y el lote.
+  purchaseTaxIvaPct: z.number().nullable().optional(),
   purchaseTaxInc: z.boolean().optional(),
 });
 
@@ -62,6 +66,11 @@ async function POSTHandler(req: Request) {
     return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
   const b = parsed.data;
+  const tax = parseIngredientTaxInput(b, purchaseTaxRates(ctx.country));
+  if (!tax.ok) {
+    return NextResponse.json({ error: tax.error }, { status: 400 });
+  }
+  const taxRow = tax.row;
   // Unicidad con error legible antes del constraint (la UI muestra
   // name_taken traducido).
   const dup = await db.ingredient.findUnique({
@@ -103,9 +112,7 @@ async function POSTHandler(req: Request) {
         referencePriceCents: b.referencePriceCents ?? null,
         // Las dos columnas van juntas: sin tarifa definida, el consumo no
         // significa nada (y el CHECK de la base lo exige).
-        ...ingredientTaxRow(
-          b.purchaseTaxIvaPct == null ? null : { ivaPct: b.purchaseTaxIvaPct, inc: b.purchaseTaxInc === true },
-        ),
+        ...(taxRow ?? ingredientTaxRow(null)),
       },
     });
   } catch (error) {
@@ -131,6 +138,20 @@ async function POSTHandler(req: Request) {
       diff: {
         before: { referencePriceCents: null, measureKind: ingredient.measureKind },
         after: { referencePriceCents: ingredient.referencePriceCents, measureKind: ingredient.measureKind },
+      },
+    });
+  }
+  // Mismo rastro que el lote: quién le puso impuesto de compra a un insumo
+  // y desde qué estado. Al crear, el «antes» es siempre «sin definir».
+  if (ingredient.purchaseTaxIvaPct != null) {
+    await recordAuditEvent({
+      kind: "ingredient.purchase_tax.update",
+      restaurantId: ctx.restaurantId,
+      target: { type: "ingredient", id: ingredient.id },
+      summary: ingredient.name,
+      diff: {
+        before: { purchaseTaxIvaPct: null, purchaseTaxInc: false },
+        after: { purchaseTaxIvaPct: ingredient.purchaseTaxIvaPct, purchaseTaxInc: ingredient.purchaseTaxInc },
       },
     });
   }

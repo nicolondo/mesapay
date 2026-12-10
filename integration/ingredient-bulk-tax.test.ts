@@ -6,13 +6,14 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { db } from "../src/lib/db";
 import { POST as bulkIngredients } from "../src/app/api/operator/ingredients/bulk/route";
+import { lockStock } from "../src/lib/orderLock";
 
-const scope = vi.hoisted(() => ({ restaurantId: "", denied: false }));
+const scope = vi.hoisted(() => ({ restaurantId: "", denied: false, country: "CO" }));
 vi.mock("../src/lib/secureApi", () => ({ secureApi: (handler: unknown) => handler }));
 vi.mock("../src/lib/erp/access", () => ({
   getErpContext: async () => (scope.denied
     ? { error: "module_disabled", status: 403 }
-    : { restaurantId: scope.restaurantId, userId: null }),
+    : { restaurantId: scope.restaurantId, country: scope.country, userId: "bulk-tax-actor" }),
   isDenied: (ctx: unknown) => typeof ctx === "object" && ctx !== null && "error" in ctx,
 }));
 vi.mock("../src/auth", () => ({ auth: async () => ({ user: { id: "bulk-tax-actor", email: "bulk-tax@example.invalid", role: "operator" } }) }));
@@ -43,6 +44,7 @@ const read = (id: string) => db.ingredient.findUniqueOrThrow({
 
 beforeEach(async () => {
   scope.denied = false;
+  scope.country = "CO";
   scope.restaurantId = await makeTenant();
 });
 
@@ -112,6 +114,61 @@ describe("acción masiva «aplicar impuesto»", () => {
     expect((await bulk({ action: "tax", ids: [mine.id], purchaseTaxInc: true })).status).toBe(400);
   });
 
+  it("H7: solo las tarifas del PAÍS del comercio", async () => {
+    const mine = await makeIngredient(scope.restaurantId, { purchaseTaxIvaPct: 5 });
+    // 17 % no existe en Colombia: 400 y la fila intacta.
+    expect((await bulk({ action: "tax", ids: [mine.id], purchaseTaxIvaPct: 17 })).status).toBe(400);
+    expect(await read(mine.id)).toMatchObject({ purchaseTaxIvaPct: 5 });
+    // 8 % tampoco (es de México), pero sí con un comercio mexicano.
+    expect((await bulk({ action: "tax", ids: [mine.id], purchaseTaxIvaPct: 8 })).status).toBe(400);
+    scope.country = "MX";
+    expect((await bulk({ action: "tax", ids: [mine.id], purchaseTaxIvaPct: 8 })).status).toBe(200);
+    expect(await read(mine.id)).toMatchObject({ purchaseTaxIvaPct: 8 });
+  });
+
+  it("H7: IVA nulo con consumo verdadero se rechaza y NO borra nada", async () => {
+    const mine = await makeIngredient(scope.restaurantId, { purchaseTaxIvaPct: 19, purchaseTaxInc: true });
+    expect((await bulk({ action: "tax", ids: [mine.id], purchaseTaxIvaPct: null, purchaseTaxInc: true })).status).toBe(400);
+    expect(await read(mine.id)).toMatchObject({ purchaseTaxIvaPct: 19, purchaseTaxInc: true });
+  });
+
+  it("«solo consumo» (0 + verdadero) es un estado válido y distinto", async () => {
+    const mine = await makeIngredient(scope.restaurantId);
+    expect((await bulk({ action: "tax", ids: [mine.id], purchaseTaxIvaPct: 0, purchaseTaxInc: true })).status).toBe(200);
+    expect(await read(mine.id)).toMatchObject({ purchaseTaxIvaPct: 0, purchaseTaxInc: true });
+  });
+
+  it("H12: la respuesta dice solicitados, cambiados, sin cambio y omitidos", async () => {
+    const cambia = await makeIngredient(scope.restaurantId);
+    const igual = await makeIngredient(scope.restaurantId, { purchaseTaxIvaPct: 19 });
+    const ajeno = await makeIngredient(await makeTenant());
+    const j = await (await bulk({
+      action: "tax",
+      ids: [cambia.id, igual.id, ajeno.id, "no-existe", cambia.id],
+      purchaseTaxIvaPct: 19,
+    })).json();
+    expect(j).toMatchObject({ requested: 4, updated: 1, unchanged: 1, skipped: 2 });
+    expect(j.changedIds).toEqual([cambia.id]);
+  });
+
+  it("H10: la auditoría registra la transición REAL, no una inventada", async () => {
+    const mine = await makeIngredient(scope.restaurantId);
+    await bulk({ action: "tax", ids: [mine.id], purchaseTaxIvaPct: 19 });
+    await bulk({ action: "tax", ids: [mine.id], purchaseTaxIvaPct: 5 });
+    const audit = await db.auditEvent.findMany({
+      where: { restaurantId: scope.restaurantId, kind: "ingredient.purchase_tax.update" },
+      orderBy: [{ occurredAt: "asc" }, { id: "asc" }],
+    });
+    expect(audit).toHaveLength(2);
+    const diffs = audit.map((a) => a.diff as { before: { purchaseTaxIvaPct: number | null }; after: { purchaseTaxIvaPct: number | null } });
+    expect(diffs[0].before.purchaseTaxIvaPct).toBeNull();
+    expect(diffs[0].after.purchaseTaxIvaPct).toBe(19);
+    // La segunda parte de 19, no de NULL: el «antes» se lee bajo la misma
+    // transacción que escribe.
+    expect(diffs[1].before.purchaseTaxIvaPct).toBe(19);
+    expect(diffs[1].after.purchaseTaxIvaPct).toBe(5);
+  });
+
   it("sin los módulos del comercio no hace nada", async () => {
     const mine = await makeIngredient(scope.restaurantId, { purchaseTaxIvaPct: 5 });
     scope.denied = true;
@@ -136,6 +193,31 @@ describe("acción masiva «archivar / recuperar»", () => {
     const j = await (await bulk({ action: "active", ids: [already.id], active: false })).json();
     expect(j.updated).toBe(0);
     expect(j.changedIds).toEqual([]);
+  });
+
+  it("H9: archivar en masa espera el cierre de inventario del comercio", async () => {
+    const mine = await makeIngredient(scope.restaurantId);
+    // Mientras otra transacción tiene tomado el cierre, el lote no puede
+    // colarse: la llamada no debe terminar antes de que aquella suelte.
+    let released = false;
+    const holder = db.$transaction(async (tx) => {
+      await lockStock(tx, scope.restaurantId);
+      await new Promise((r) => setTimeout(r, 700));
+      released = true;
+    }, { timeout: 15_000 });
+    await new Promise((r) => setTimeout(r, 120));
+    const response = await bulk({ action: "active", ids: [mine.id], active: false });
+    expect(response.status).toBe(200);
+    expect(released, "el lote se saltó el cierre de inventario").toBe(true);
+    await holder;
+    expect((await read(mine.id)).active).toBe(false);
+  });
+
+  it("H12: archivar también informa solicitados, cambiados y sin cambio", async () => {
+    const a = await makeIngredient(scope.restaurantId);
+    const yaArchivado = await makeIngredient(scope.restaurantId, { active: false });
+    const j = await (await bulk({ action: "active", ids: [a.id, yaArchivado.id, "no-existe"], active: false })).json();
+    expect(j).toMatchObject({ requested: 3, updated: 1, unchanged: 1, skipped: 1 });
   });
 
   it("no archiva insumos de otro comercio", async () => {

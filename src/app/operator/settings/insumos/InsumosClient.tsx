@@ -30,7 +30,7 @@ import { BulkDeleteIngredientsDialog } from "./BulkDeleteIngredientsDialog";
 import { IngredientDeletePanel } from "./IngredientDeletePanel";
 import { InsumosTable } from "./InsumosTable";
 import { InsumosCards } from "./InsumosCards";
-import { IngredientTaxPicker, useLineTaxLabel } from "./IngredientTaxPicker";
+import { BulkTaxPicker, BULK_TAX_UNCHOSEN, IngredientTaxPicker, useLineTaxLabel, type BulkTaxChoice } from "./IngredientTaxPicker";
 import type { Ingredient } from "./types";
 import type { LineTaxChoice } from "@/lib/erp/purchaseLineTax";
 import {
@@ -53,6 +53,7 @@ import {
   type IngredientTableRow,
 } from "@/lib/erp/ingredientTable";
 import { applyRangeSelection, selectedOutsideCount } from "@/lib/rangeSelection";
+import { splitBulkIds } from "@/lib/erp/bulkBatches";
 import { useMediaQuery } from "@/app/operator/compras/oc/useMediaQuery";
 
 /** Desde 768 px la lista es una tabla densa; abajo, tarjetas compactas. */
@@ -192,7 +193,11 @@ export function InsumosClient({
   const [sort, setSort] = useState<IngredientSort>(DEFAULT_INGREDIENT_SORT);
   const [expanded, setExpanded] = useState<string | null>(null);
   const anchor = useRef<string | null>(null);
-  const [bulkTax, setBulkTax] = useState<LineTaxChoice | null>(null);
+  // D: «Elige un impuesto» es un estado propio, distinto de «Quitar el
+  // impuesto definido». Se reinicia cada vez que se abre el panel y el botón
+  // no se habilita hasta elegir, para que pulsar sin querer no borre el
+  // impuesto de toda la selección.
+  const [bulkTax, setBulkTax] = useState<BulkTaxChoice>(BULK_TAX_UNCHOSEN);
   const table = useMediaQuery(TABLE_QUERY);
   const taxLabel = useLineTaxLabel();
 
@@ -435,38 +440,55 @@ export function InsumosClient({
     );
   }
 
-  /** Aplica el impuesto elegido a la selección. */
+  /**
+   * Manda una acción masiva en lotes de como mucho `BULK_MAX_IDS` y suma lo
+   * que de verdad cambió. Con una selección mayor, antes se mandaba una sola
+   * petición y el API la rechazaba con un error genérico.
+   */
+  async function postBulk(ids: string[], body: Record<string, unknown>) {
+    let updated = 0;
+    const changedIds: string[] = [];
+    for (const batch of splitBulkIds(ids)) {
+      const r = await fetch("/api/operator/ingredients/bulk", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...body, ids: batch }),
+      });
+      if (!r.ok) throw new Error("bulk_failed");
+      const j = (await r.json()) as { updated: number; changedIds: string[] };
+      updated += j.updated;
+      changedIds.push(...j.changedIds);
+    }
+    return { updated, changedIds };
+  }
+
+  /** Aplica el impuesto elegido a TODA la selección, visible o no. */
   async function applyBulkTax() {
     const ids = [...selected];
-    if (ids.length === 0) return;
+    // Sin elección no se toca nada: «Elige un impuesto» no es «quitar».
+    if (ids.length === 0 || bulkTax === BULK_TAX_UNCHOSEN) return;
+    const choice = bulkTax;
     setBulkBusy(true);
     setRowError(null);
     setBulkNote(null);
     try {
-      const r = await fetch("/api/operator/ingredients/bulk", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          action: "tax",
-          ids,
-          purchaseTaxIvaPct: bulkTax ? bulkTax.ivaPct : null,
-          purchaseTaxInc: bulkTax?.inc ?? false,
-        }),
+      const { updated, changedIds } = await postBulk(ids, {
+        action: "tax",
+        purchaseTaxIvaPct: choice ? choice.ivaPct : null,
+        purchaseTaxInc: choice?.inc ?? false,
       });
-      if (!r.ok) throw new Error("bulk_tax_failed");
-      const j = (await r.json()) as { updated: number; changedIds: string[] };
-      const changed = new Set(j.changedIds);
+      const changed = new Set(changedIds);
       setItems((prev) =>
         prev.map((it) =>
           changed.has(it.id)
-            ? { ...it, purchaseTaxIvaPct: bulkTax ? bulkTax.ivaPct : null, purchaseTaxInc: bulkTax?.inc ?? false }
+            ? { ...it, purchaseTaxIvaPct: choice ? choice.ivaPct : null, purchaseTaxInc: choice?.inc ?? false }
             : it,
         ),
       );
       setSelected(new Set());
       anchor.current = null;
       setBulkMode(null);
-      setArchiveNotice(t("bulkTaxDone", { count: j.updated }));
+      setArchiveNotice(t("bulkTaxDone", { count: updated }));
     } catch {
       setRowError(t("errSaveFailed"));
     } finally {
@@ -482,14 +504,8 @@ export function InsumosClient({
     setRowError(null);
     setBulkNote(null);
     try {
-      const r = await fetch("/api/operator/ingredients/bulk", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "active", ids, active }),
-      });
-      if (!r.ok) throw new Error("bulk_active_failed");
-      const j = (await r.json()) as { updated: number; changedIds: string[] };
-      const changed = new Set(j.changedIds);
+      const { updated, changedIds } = await postBulk(ids, { action: "active", active });
+      const changed = new Set(changedIds);
       setItems((prev) =>
         prev
           .map((it) => (changed.has(it.id) ? { ...it, active } : it))
@@ -499,7 +515,7 @@ export function InsumosClient({
       setSelected(new Set());
       anchor.current = null;
       setBulkMode(null);
-      setArchiveNotice(t(active ? "bulkRestoreDone" : "bulkArchiveDone", { count: j.updated }));
+      setArchiveNotice(t(active ? "bulkRestoreDone" : "bulkArchiveDone", { count: updated }));
     } catch {
       setRowError(t("errSaveFailed"));
     } finally {
@@ -512,10 +528,16 @@ export function InsumosClient({
    * está viendo. Se arma en el navegador: no hay nada que pedirle al server.
    */
   function exportSelection() {
-    const chosen = filtered.filter((i) => selected.has(i.id));
+    // TODOS los seleccionados, también los que el filtro oculta: el archivo
+    // tiene que coincidir con el contador de la barra. Se ordena con el
+    // criterio actual de la tabla para que el orden sea el que se ve.
+    const chosen = sortIngredientRows(
+      items.filter((i) => selected.has(i.id)).map((i) => tableRow(i, taxOf(i))),
+      sort,
+    );
     if (chosen.length === 0) return;
     const csv = ingredientsCsv(
-      chosen.map((i) => tableRow(i, taxOf(i))),
+      chosen,
       {
         headers: [
           t("insColName"), t("fieldSku"), t("insColCategory"), t("insColMeasure"),
@@ -658,7 +680,9 @@ export function InsumosClient({
           role="region"
           aria-live="polite"
           aria-label={t("bulkSelectedCount", { count: selected.size })}
-          className="sticky top-0 z-20 rounded-2xl border border-terracotta/40 bg-terracotta/5 p-3 space-y-2"
+          // Fondo OPACO del tema: pegada arriba, con `bg-terracotta/5` se leía
+          // el texto de las filas entre los botones.
+          className="sticky top-0 z-20 rounded-2xl border border-terracotta/40 bg-op-surface p-3 space-y-2 shadow-sm"
         >
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-sm font-medium min-w-0">
@@ -704,6 +728,7 @@ export function InsumosClient({
                 type="button"
                 onClick={() => {
                   setBulkMode("tax");
+                  setBulkTax(BULK_TAX_UNCHOSEN);
                   setBulkNote(null);
                 }}
                 className={
@@ -866,22 +891,18 @@ export function InsumosClient({
           )}
           {bulkMode === "tax" && (
             <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-              <IngredientTaxPicker
-                country={country}
-                value={bulkTax}
-                onChange={setBulkTax}
-                disabled={bulkBusy}
-                ariaLabel={t("insTaxFieldLabel")}
-                unsetLabel={t("insTaxUnset")}
-                className="flex-1 min-h-[40px] px-3 rounded-lg border border-op-border bg-op-bg text-sm disabled:opacity-40"
-              />
+              <BulkTaxPicker country={country} value={bulkTax} onChange={setBulkTax} disabled={bulkBusy} />
               <button
                 type="button"
                 onClick={() => void applyBulkTax()}
-                disabled={bulkBusy}
+                disabled={bulkBusy || bulkTax === BULK_TAX_UNCHOSEN}
                 className="mp-btn mp-btn--accent mp-btn--sm w-full sm:w-auto sm:shrink-0"
               >
-                {bulkBusy ? t("saving") : t("bulkTaxApplyConfirm", { count: selected.size })}
+                {bulkBusy
+                  ? t("saving")
+                  : outside > 0
+                    ? t("bulkTaxApplyConfirmOutside", { count: selected.size, outside })
+                    : t("bulkTaxApplyConfirm", { count: selected.size })}
               </button>
             </div>
           )}

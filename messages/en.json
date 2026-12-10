@@ -9531,7 +9531,10 @@
     "bulkArchiveDone": "{count, plural, =0 {None changed} one {# ingredient archived} other {# ingredients archived}}",
     "bulkRestoreDone": "{count, plural, =0 {None changed} one {# ingredient restored} other {# ingredients restored}}",
     "bulkExport": "Export CSV",
-    "bulkExportFile": "ingredients"
+    "bulkExportFile": "ingredients",
+    "bulkTaxChoose": "Choose a tax…",
+    "bulkTaxClear": "Remove the set tax",
+    "bulkTaxApplyConfirmOutside": "Apply to {count} ingredients · {outside} outside the filter"
   },
   "opDian": {
     "title": "DIAN electronic invoicing",

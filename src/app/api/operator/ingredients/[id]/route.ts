@@ -3,7 +3,8 @@ import { barcodeTakenResponse } from "@/lib/erp/barcodeOwner";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { ingredientTaxRow } from "@/lib/erp/ingredientTax";
+import { parseIngredientTaxInput } from "@/lib/erp/ingredientTaxInput";
+import { purchaseTaxRates } from "@/lib/erp/purchaseTax";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
@@ -46,7 +47,10 @@ const patchSchema = z.object({
   reorderQtyBase: z.number().int().min(1).max(2_000_000_000).nullable().optional(),
   // Impuesto de COMPRA por defecto: null = sin definir (vuelve a mandar el
   // historial de la última compra). Mandar la tarifa sin el consumo lo apaga.
-  purchaseTaxIvaPct: z.number().int().min(0).max(100).nullable().optional(),
+  // Rango y combinación los valida `parseIngredientTaxInput` con las tarifas
+  // del país; así POST, PATCH y el lote aceptan y rechazan lo mismo. Editar
+  // otra propiedad NO revalida un impuesto histórico ya guardado.
+  purchaseTaxIvaPct: z.number().nullable().optional(),
   purchaseTaxInc: z.boolean().optional(),
 }).refine((body) => body.resetStock === undefined || body.trackInventory === false, {
   path: ["resetStock"], message: "reset_requires_inventory_disable",
@@ -78,6 +82,11 @@ async function PATCHHandler(
     return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
   const b = parsed.data;
+  const tax = parseIngredientTaxInput(b, purchaseTaxRates(ctx.country));
+  if (!tax.ok) {
+    return NextResponse.json({ error: tax.error }, { status: 400 });
+  }
+  const taxRow = tax.row;
 
   // Dimensión bloqueada cuando ya hay referencias (hoy: lista de precios;
   // mañana: movimientos de stock y recetas).
@@ -162,14 +171,15 @@ async function PATCHHandler(
         ...(!tracked ? { reorderPointBase: null, reorderQtyBase: null } : {}),
         // Las dos columnas se escriben JUNTAS: «sin definir» es un estado,
         // no dos campos que puedan quedar en desacuerdo (lo exige el CHECK).
-        ...(b.purchaseTaxIvaPct !== undefined
-          ? ingredientTaxRow(
-              b.purchaseTaxIvaPct == null ? null : { ivaPct: b.purchaseTaxIvaPct, inc: b.purchaseTaxInc === true },
-            )
-          : {}),
+        ...(taxRow ?? {}),
       },
     });
-    return { ingredient, previousPrice: latest.referencePriceCents ?? null, previousMeasureKind: latest.measureKind };
+    return {
+      ingredient,
+      previousPrice: latest.referencePriceCents ?? null,
+      previousMeasureKind: latest.measureKind,
+      previousTax: { purchaseTaxIvaPct: latest.purchaseTaxIvaPct, purchaseTaxInc: latest.purchaseTaxInc },
+    };
   }).catch(async (error: unknown) => {
     if (barcode && error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       const target = error.meta?.target;
@@ -188,7 +198,21 @@ async function PATCHHandler(
     if (updated.error === "barcode_taken" && barcode) return barcodeTakenResponse(ctx.restaurantId, barcode);
     return NextResponse.json(updated, { status: updated.error === "not_found" ? 404 : 409 });
   }
-  const { ingredient, previousPrice, previousMeasureKind } = updated;
+  const { ingredient, previousPrice, previousMeasureKind, previousTax } = updated;
+  // Mismo rastro que el lote cuando el impuesto de compra cambia de verdad.
+  if (taxRow && (previousTax.purchaseTaxIvaPct !== ingredient.purchaseTaxIvaPct
+      || previousTax.purchaseTaxInc !== ingredient.purchaseTaxInc)) {
+    await recordAuditEvent({
+      kind: "ingredient.purchase_tax.update",
+      restaurantId: ctx.restaurantId,
+      target: { type: "ingredient", id: ingredient.id },
+      summary: ingredient.name,
+      diff: {
+        before: previousTax,
+        after: { purchaseTaxIvaPct: ingredient.purchaseTaxIvaPct, purchaseTaxInc: ingredient.purchaseTaxInc },
+      },
+    });
+  }
   if (previousPrice !== (ingredient.referencePriceCents ?? null) ||
       (previousPrice != null && previousMeasureKind !== ingredient.measureKind)) {
     await recordAuditEvent({

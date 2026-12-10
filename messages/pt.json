@@ -9531,7 +9531,10 @@
     "bulkArchiveDone": "{count, plural, =0 {Nenhum mudou} one {# insumo arquivado} other {# insumos arquivados}}",
     "bulkRestoreDone": "{count, plural, =0 {Nenhum mudou} one {# insumo recuperado} other {# insumos recuperados}}",
     "bulkExport": "Exportar CSV",
-    "bulkExportFile": "insumos"
+    "bulkExportFile": "insumos",
+    "bulkTaxChoose": "Escolha um imposto…",
+    "bulkTaxClear": "Remover o imposto definido",
+    "bulkTaxApplyConfirmOutside": "Aplicar a {count} insumos · {outside} fora do filtro"
   },
   "opDian": {
     "title": "Faturação eletrónica DIAN",

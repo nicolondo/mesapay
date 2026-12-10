@@ -646,3 +646,33 @@ describe("cuerpo del POST: el mismo contrato de antes", () => {
     expect(received.receive).toEqual({ supplierInvoiceNumber: "FE-1234", invoiceDueAt: dateInputToIso("2026-12-01"), ...common.retentions });
   });
 });
+
+describe("control optimista: viaja lo que se MOSTRÓ", () => {
+  const lineasSugeridas = [picked(rice, { qtyRaw: "2" }, 1)];
+
+  it("una fila sugerida manda el opt-in y el código canónico que se vio", () => {
+    const r = resolveLines(lineasSugeridas, defaults).lines;
+    expect(r[0]).toMatchObject({ taxDefault: true, taxExpected: "iva:5" });
+    const body = buildCreateOrderPayload({
+      supplierId: "s", lines: r, orderDiscRaw: "", orderDiscIsPct: true,
+      notes: "", expectedAt: "", receivedNow: false, invoiceNumber: "", invoiceDueAt: "",
+      retentions: { retefuenteCents: 0, reteIvaCents: 0, reteIcaCents: 0 },
+    });
+    expect(body.lines[0]).toMatchObject({ taxDefault: true, taxExpected: "iva:5" });
+    // Una sugerida NO manda tarifa: la resuelve el servidor.
+    expect(body.lines[0]).not.toHaveProperty("taxPct");
+  });
+
+  it("una fila EDITADA manda su tarifa explícita y ningún opt-in", () => {
+    const editada = [{ ...picked(rice, { qtyRaw: "2" }, 1), tax: editLineTax({ ivaPct: 0, inc: false }) }];
+    const r = resolveLines(editada, defaults).lines;
+    expect(r[0]).toMatchObject({ taxDefault: false, taxPct: 0 });
+    expect(r[0].taxExpected).toBeUndefined();
+  });
+
+  it("sin mapa no hay nada que prometer: la fila queda sin resolver", () => {
+    const r = resolveLines(lineasSugeridas, undefined);
+    expect(r.unresolvedTaxKeys).toEqual([1]);
+    expect(r.lines[0].taxExpected).toBeUndefined();
+  });
+});

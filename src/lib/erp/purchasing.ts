@@ -2,7 +2,7 @@ import type { Prisma, PurchaseOrderStatus } from "@prisma/client";
 import { applyStockMovement } from "@/lib/erp/stock";
 import { normalizeTaxPct, PURCHASE_LINE_AMOUNTS_SELECT, purchaseLineAmounts, purchaseOrderTotals, receivedPurchaseLineAmounts } from "@/lib/erp/purchaseTax";
 import { resolveOrderDiscounts } from "@/lib/erp/purchaseDiscount";
-import { lineTaxEditable, PURCHASE_MAX_CENTS, receptionLineTax, type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
+import { encodeLineTax, lineTaxEditable, PURCHASE_MAX_CENTS, receptionLineTax, type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
 import { resolveLineTaxDefault } from "@/lib/erp/purchaseLineTaxDefault";
 import { ingredientTax } from "@/lib/erp/ingredientTax";
 import { lastPurchaseTaxByIngredient, lastPurchaseTaxBySupplier } from "@/lib/erp/ingredientPurchaseTaxHistory";
@@ -45,7 +45,12 @@ export class PurchasingError extends Error {
       | "line_tax_locked"
       // Factura importada: lo que queda por pagar no es el Total impreso y
       // el operador no confirmó la diferencia.
-      | "totals_unconfirmed",
+      | "totals_unconfirmed"
+      // El impuesto sugerido que vio el operador ya no es el que se
+      // guardaría: no se crea nada y se le muestran los valores vigentes.
+      | "tax_changed",
+    /** Solo con `tax_changed`: qué vio y qué hay ahora, por línea. */
+    public taxChanges?: { ingredientId: string; taxExpected: string; taxActual: string }[],
   ) {
     super(code);
   }
@@ -89,6 +94,15 @@ export type CreatePoLine = {
    * documento y el total ya se contrastó con ellas.
    */
   taxDefault?: boolean;
+  /**
+   * Control optimista: el código canónico que la PANTALLA mostró para esta
+   * línea sugerida. El servidor resuelve dentro de la transacción y, si no
+   * coincide, no crea ni recibe nada (`tax_changed`).
+   *
+   * Lo manda quien enseña un total. La orden sugerida por proveedor, que no
+   * muestra IVA, lo omite y conserva su contrato.
+   */
+  taxExpected?: string;
   /** IVA documental total después de descuentos; null conserva taxPct. */
   expectedTaxCents?: number | null;
   /** Consumo fijo total de la línea, no por unidad. */
@@ -164,6 +178,19 @@ export async function createPurchaseOrder(
       supplier: supplierTax.get(ingredientId) ?? null,
       any: anyTax.get(ingredientId) ?? null,
     }).choice;
+
+  // Control optimista, DENTRO de esta transacción: lo que el operador vio
+  // contra lo que se guardaría ahora. Entre la lectura del mapa y este POST
+  // puede haber cambiado la ficha del insumo o haber entrado otra recepción.
+  const taxChanges = lines.flatMap((line) => {
+    if (line.taxDefault !== true || line.taxPct != null || line.taxExpected == null) return [];
+    const taxActual = encodeLineTax(defaultTaxFor(line.ingredientId));
+    return taxActual === line.taxExpected
+      ? []
+      : [{ ingredientId: line.ingredientId, taxExpected: line.taxExpected, taxActual }];
+  });
+  // Se corta ANTES de crear nada: ni orden, ni recepción, ni inventario.
+  if (taxChanges.length > 0) throw new PurchasingError("tax_changed", taxChanges);
 
   for (const line of lines) {
     if (

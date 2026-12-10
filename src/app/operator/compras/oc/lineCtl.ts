@@ -26,6 +26,10 @@ export type LineCtl = {
   setTax: (key: number, choice: LineTaxChoice) => void;
   /** El operador escribe el importe (o el %) del consumo: pasa a «editado». */
   setInc: (key: number, incRaw: string, incIsPct: boolean) => void;
+  /** Devuelve la fila a su impuesto SUGERIDO, sin tocar nada más. */
+  useSuggestedTax: (key: number) => void;
+  /** Lo que la regla propondría hoy para esa fila (para ofrecerlo). */
+  suggestedTax: (l: OcLine) => LineTaxChoice | null;
   remove: (key: number) => void;
   merge: (targetKey: number, sourceKey: number) => void;
   touch: (key: number, col: OcCol) => void;

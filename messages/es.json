@@ -9537,7 +9537,12 @@
     "bulkTaxApplyConfirmOutside": "Aplicar a {count} insumos · {outside} fuera del filtro",
     "ocTaxDefaultsFailed": "No se pudo consultar el impuesto de compra de los insumos. Vuelve a intentarlo: guardar ahora dejaría las líneas sin impuesto.",
     "bulkPartialFailed": "{count, plural, one {Se aplicó a # insumo y después falló. Vuelve a intentarlo con el resto.} other {Se aplicó a # insumos y después falló. Vuelve a intentarlo con el resto.}}",
-    "ocTaxPending": "Calculando…"
+    "ocTaxPending": "Calculando…",
+    "ocTaxChanged": "{count, plural, one {El impuesto sugerido de # producto cambió mientras llenabas la orden. Revisa el total y vuelve a guardar.} other {El impuesto sugerido de # productos cambió mientras llenabas la orden. Revisa el total y vuelve a guardar.}}",
+    "ocTaxUseSuggested": "Usar el impuesto sugerido",
+    "ocTaxUseSuggestedValue": "Usar el sugerido ({tax})",
+    "ocTaxEditedHint": "Impuesto elegido a mano. Elige «Usar el sugerido» para volver al de la regla.",
+    "ocTaxPendingTotal": "Calculando impuestos…"
   },
   "opDian": {
     "title": "Facturación electrónica DIAN",

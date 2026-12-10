@@ -76,7 +76,7 @@ import {
   usableDefaults,
   type TaxDefaultsState,
 } from "./taxDefaultsState";
-import { deriveLineTax, editLineTax } from "./lineTax";
+import { SUGGESTED_TAX, deriveLineTax, editLineTax } from "./lineTax";
 
 type ApiIngredient = IngredientRef & {
   measureKind: MeasureKind;
@@ -393,6 +393,15 @@ export function NewOrderForm({
     );
   }
 
+  /**
+   * Volver al impuesto SUGERIDO: solo cambia el origen de la fila. No toca
+   * cantidad, precio ni nada que el operador haya escrito fuera de lo
+   * fiscal, que era lo que pasaba al reelegir el producto.
+   */
+  function useSuggestedTax(key: number) {
+    setLines((prev) => prev.map((l) => (l.key === key ? { ...l, tax: SUGGESTED_TAX } : l)));
+  }
+
   /** Escribir el importe (o el %) del consumo también es editar. */
   function setInc(key: number, incRaw: string, incIsPct: boolean) {
     setLines((prev) =>
@@ -458,6 +467,8 @@ export function NewOrderForm({
     // Las vistas NO guardan el impuesto: lo piden derivado cada vez.
     tax: (l) => deriveLineTax(l.tax, taxDefaults, l.ingredient?.id ?? null),
     setInc,
+    useSuggestedTax,
+    suggestedTax: (l) => deriveLineTax(SUGGESTED_TAX, taxDefaults, l.ingredient?.id ?? null)?.choice ?? null,
     visibleIssues,
     duplicateOf: dupOf,
     amounts,
@@ -577,6 +588,24 @@ export function NewOrderForm({
   }
 
   /* ── Guardar ── */
+  /**
+   * Cuerpo del 409 `tax_changed`: qué líneas cambiaron y con qué valores se
+   * guardarían ahora. Se devuelve ya en forma de parche del mapa.
+   */
+  function parseTaxChanged(body: unknown): { count: number; defaults: Record<string, string> } | null {
+    const j = body as { error?: string; lines?: { ingredientId?: unknown; taxActual?: unknown }[] };
+    if (j?.error !== "tax_changed" || !Array.isArray(j.lines)) return null;
+    const defaults: Record<string, string> = {};
+    for (const line of j.lines) {
+      if (typeof line?.ingredientId !== "string" || typeof line?.taxActual !== "string") continue;
+      // «none» no vive en el mapa: se quita la entrada para que derive «sin
+      // impuesto», que es lo que hará el servidor.
+      if (line.taxActual === "none") delete defaults[line.ingredientId];
+      else defaults[line.ingredientId] = line.taxActual;
+    }
+    return { count: j.lines.length, defaults };
+  }
+
   async function submit() {
     if (busy || !supplier) return;
     setSubmitted(true);
@@ -636,6 +665,22 @@ export function NewOrderForm({
         const dup = parseDuplicateConflict(j);
         if (dup) {
           setConflict(dup);
+          return;
+        }
+        // El impuesto sugerido cambió entre que se mostró y se pulsó
+        // guardar: no se creó nada. Se instalan los valores vigentes (las
+        // líneas siguen SUGERIDAS, así que el total se recalcula solo) y se
+        // pide confirmar de nuevo, para que nadie guarde un importe que no
+        // llegó a ver.
+        const changed = parseTaxChanged(j);
+        if (changed) {
+          setTaxResult((prev) => ({
+            request: prev.request,
+            state: prev.state.status === "ready"
+              ? { ...prev.state, defaults: { ...prev.state.defaults, ...changed.defaults } }
+              : prev.state,
+          }));
+          setErr(t("ocTaxChanged", { count: changed.count }));
           return;
         }
         const key = API_CREATE_ERROR_KEYS[(j as { error?: string }).error as string];

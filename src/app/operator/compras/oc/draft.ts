@@ -19,7 +19,7 @@ import {
   persistedOrderDiscounts,
   resolveOrderDiscounts,
 } from "@/lib/erp/purchaseDiscount";
-import { lineIncCents, PURCHASE_MAX_CENTS, type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
+import { encodeLineTax, lineIncCents, PURCHASE_MAX_CENTS, type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
 import { SUGGESTED_TAX, deriveLineTax, type LineTax } from "./lineTax";
 import { poTotals } from "@/lib/erp/purchaseTax";
 import type { PurchaseRetentionTotals } from "@/lib/erp/purchaseRetentions";
@@ -114,6 +114,8 @@ export type ResolvedOcLine = {
   taxDefault: boolean;
   /** No se pudo derivar: falta el mapa del proveedor activo. */
   taxUnresolved: boolean;
+  /** Código canónico que se mostró (solo en líneas sugeridas). */
+  taxExpected?: string;
   taxPct: number;
   inc: boolean;
   incRaw: string;
@@ -526,6 +528,7 @@ export function resolveLine(l: OcLine, defaults: Record<string, string> | undefi
     // solo para los totales de la pantalla.
     taxDefault: l.tax.origin === "suggested",
     taxUnresolved: derived == null,
+    ...(l.tax.origin === "suggested" && derived ? { taxExpected: encodeLineTax(derived.choice) } : {}),
     taxPct: derived?.choice.ivaPct ?? 0,
     inc: derived?.choice.inc ?? false,
     incRaw: derived?.incRaw ?? "",
@@ -642,7 +645,9 @@ export function buildCreateOrderPayload(input: CreateOrderInput) {
         // que un estado de pantalla viejo no puede persistir un impuesto.
         // Una fila EDITADA manda su valor explícito, incluido el 0.
         ...(l.taxDefault
-          ? { taxDefault: true as const }
+          // Control optimista: viaja lo que la pantalla MOSTRÓ. Si al
+          // resolver ya no coincide, el servidor no guarda nada (409).
+          ? { taxDefault: true as const, taxExpected: l.taxExpected }
           : { taxPct: l.taxPct, expectedIncCents: totals.lineIncs[i] ?? 0 }),
         ...discount(totals.persisted.lines[i]!),
       }),

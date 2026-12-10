@@ -59,27 +59,37 @@ export function encodeLineTax(c: LineTaxChoice): string {
 }
 
 /**
- * Lee el valor del `<option>` de forma ESTRICTA: null si no pertenece a la
- * codificación (`none`, `inc`, `iva:N`, `iva:N+inc`).
+ * Lee un código de impuesto de forma ESTRICTA: null si no es exactamente uno
+ * de los que emite `encodeLineTax`.
+ *
+ * La codificación CANÓNICA es la única válida: `none`, `inc`, `iva:N` y
+ * `iva:N+inc` con N entre 1 y 100 y sin ceros a la izquierda. `iva:0` e
+ * `iva:019` NO son canónicos —el codificador nunca los produce— y se
+ * rechazan: si llegan, algo los fabricó por su cuenta.
  *
  * Existe porque convertir lo desconocido en «sin impuesto» en silencio dejó
- * pasar un mapa fiscal con el código «ilegible» y guardó compras al 0 %. Lo
- * que no se entiende no es cero: es un error.
+ * pasar un mapa fiscal con el código «ilegible» y guardó compras al 0 %.
  */
 export function parseLineTax(value: string): LineTaxChoice | null {
   if (value === "none") return { ivaPct: 0, inc: false };
   if (value === "inc") return { ivaPct: 0, inc: true };
-  const m = /^iva:(\d{1,3})(\+inc)?$/.exec(value);
+  // [1-9]\d{0,2}: sin ceros a la izquierda y nunca 0 (eso es «none»).
+  const m = /^iva:([1-9]\d{0,2})(\+inc)?$/.exec(value);
   if (!m) return null;
   const pct = Number(m[1]);
-  if (pct < 0 || pct > 100) return null;
+  if (pct > 100) return null;
   return { ivaPct: pct, inc: Boolean(m[2]) };
 }
 
 /**
- * Lo mismo para un valor que YA viene de nuestras propias opciones (el
- * `<select>` de una línea). Un valor imposible cae en «sin impuesto», que en
- * ese contexto es el estado seguro.
+ * Lo mismo para un valor que viene de NUESTRAS propias opciones (el
+ * `<select>` de una línea, que se pinta con `lineTaxOptions`).
+ *
+ * Ahí un valor fuera de la codificación es imposible salvo manipulación del
+ * DOM, y «sin impuesto» es el estado seguro: no grava de más. Es el ÚNICO
+ * sitio donde un código desconocido se trata así, y es deliberado. Para
+ * cualquier dato que venga de fuera —el mapa del servidor— se usa
+ * `parseLineTax` y lo desconocido invalida la respuesta entera.
  */
 export function decodeLineTax(value: string): LineTaxChoice {
   return parseLineTax(value) ?? { ivaPct: 0, inc: false };

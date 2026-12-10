@@ -95,3 +95,22 @@ describe("propiedad: derivar es una función pura del mapa y el insumo", () => {
     }
   });
 });
+
+describe("volver al sugerido sin dañar la línea", () => {
+  it("cambiar solo el origen deja la fila derivando del mapa otra vez", () => {
+    const editada = editLineTax({ ivaPct: 8, inc: true }, "50", false);
+    expect(deriveLineTax(editada, MAPA, "arroz")).toMatchObject({ choice: { ivaPct: 8, inc: true }, origin: "edited" });
+    // «Usar el sugerido» es exactamente esto: volver a `SUGGESTED_TAX`.
+    expect(deriveLineTax(SUGGESTED_TAX, MAPA, "arroz")).toMatchObject({
+      choice: { ivaPct: 5, inc: false }, incRaw: "", origin: "suggested",
+    });
+  });
+
+  it("reelegir la MISMA tarifa que la sugerida deja la fila editada, no sugerida", () => {
+    // Por eso hace falta la opción aparte: elegir «IVA 5 %» cuando el
+    // sugerido ya era 5 % no devuelve la fila a su origen.
+    const comoSugerida = editLineTax({ ivaPct: 5, inc: false });
+    expect(deriveLineTax(comoSugerida, MAPA, "arroz")!.origin).toBe("edited");
+    expect(deriveLineTax(SUGGESTED_TAX, MAPA, "arroz")!.origin).toBe("suggested");
+  });
+});

@@ -246,10 +246,15 @@ export function TotalInput({
 
 /** Valor del `<option>` mientras el impuesto se está calculando. */
 const PENDING_TAX = "__pending__";
+/** Valor del `<option>` «Usar el sugerido»: devuelve la fila a su origen. */
+const USE_SUGGESTED = "__suggested__";
 
 export function TaxSelect({
   choice,
   pending = false,
+  edited = false,
+  suggested = null,
+  onUseSuggested,
   rates,
   variant,
   onChange,
@@ -260,6 +265,12 @@ export function TaxSelect({
   choice: LineTaxChoice;
   /** Todavía no se puede derivar (falta el mapa del proveedor activo). */
   pending?: boolean;
+  /** El valor de ahora lo eligió el operador (no viene de la regla). */
+  edited?: boolean;
+  /** Lo que la regla propondría, para ofrecer «Usar el sugerido». */
+  suggested?: LineTaxChoice | null;
+  /** Devolver la fila a su impuesto sugerido, sin tocar nada más. */
+  onUseSuggested?: () => void;
   rates: number[];
   variant: CellVariant;
   onChange: (c: LineTaxChoice) => void;
@@ -285,11 +296,27 @@ export function TaxSelect({
       // «Sin impuesto» que no es lo que se va a guardar.
       value={pending ? PENDING_TAX : encodeLineTax(choice)}
       disabled={disabled || pending}
-      onChange={(e) => onChange(decodeLineTax(e.target.value))}
+      onChange={(e) => {
+        if (e.target.value === USE_SUGGESTED) onUseSuggested?.();
+        else onChange(decodeLineTax(e.target.value));
+      }}
       aria-label={ariaLabel}
-      className={controlCls(variant, variant === "cell" ? "appearance-none pr-6 text-[13px] truncate cursor-pointer" : "")}
+      // El valor editado se marca para distinguirlo del sugerido de un vistazo.
+      title={edited ? t("ocTaxEditedHint") : undefined}
+      className={controlCls(
+        variant,
+        (variant === "cell" ? "appearance-none pr-6 text-[13px] truncate cursor-pointer " : "")
+          + (edited ? "font-medium underline decoration-dotted underline-offset-2" : ""),
+      )}
     >
       {pending && <option value={PENDING_TAX}>{t("ocTaxPending")}</option>}
+      {/* Volver al sugerido sin tocar cantidad, precio ni consumo: antes
+          había que reelegir el producto, y eso reseteaba la cantidad. */}
+      {edited && onUseSuggested && (
+        <option value={USE_SUGGESTED}>
+          {suggested ? t("ocTaxUseSuggestedValue", { tax: label(suggested) }) : t("ocTaxUseSuggested")}
+        </option>
+      )}
       {lineTaxOptions(rates, choice).map((c) => (
         <option key={encodeLineTax(c)} value={encodeLineTax(c)}>
           {label(c)}

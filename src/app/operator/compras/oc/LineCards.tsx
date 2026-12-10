@@ -256,6 +256,9 @@ export function LineEditorSheet({
                   id={`oc-m-tax-${l.key}`}
                   choice={cardTax?.choice ?? { ivaPct: 0, inc: false }}
                   pending={cardTax == null}
+                  edited={cardTax?.origin === "edited"}
+                  suggested={ctl.suggestedTax(line)}
+                  onUseSuggested={() => ctl.useSuggestedTax(line.key)}
                   rates={ctl.taxRates}
                   variant="field"
                   onChange={(c) => ctl.setTax(l.key, c)}

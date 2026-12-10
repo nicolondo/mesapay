@@ -176,6 +176,9 @@ function LineRow({ line: l, index, ctl }: { line: OcLine; index: number; ctl: Li
           <TaxSelect
             choice={tax?.choice ?? { ivaPct: 0, inc: false }}
             pending={tax == null}
+            edited={tax?.origin === "edited"}
+            suggested={ctl.suggestedTax(l)}
+            onUseSuggested={() => ctl.useSuggestedTax(l.key)}
             rates={ctl.taxRates}
             variant="cell"
             disabled={!l.ingredient}

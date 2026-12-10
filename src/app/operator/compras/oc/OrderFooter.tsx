@@ -51,6 +51,7 @@ export function OrderFooter({
   const money = (c: number) => formatMoney(c, { currency, locale, fractionDigits: "auto" });
   const retained = (totals.retentions ?? []).reduce((s, r) => s + r.cents, 0);
   const rows: { label: string; value: string; tone?: "ok" | "muted" }[] = [
+    // El subtotal no depende del impuesto: se enseña aunque falte resolverlo.
     { label: t("subtotalLabel"), value: money(totals.subtotalCents) },
     ...(totals.discountCents > 0 ? [{ label: t("discountLabel"), value: `− ${money(totals.discountCents)}`, tone: "ok" as const }] : []),
     { label: t("taxLabel"), value: totals.taxPending ? t("ocTaxPending") : money(totals.ivaCents) },
@@ -78,7 +79,9 @@ export function OrderFooter({
             ))}
             <div className="flex items-baseline gap-2 pl-5 border-l border-op-border">
               <dt className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted">{totalLabel}</dt>
-              <dd className="font-display text-2xl leading-none tabular-nums" data-testid="oc-total">{money(totals.payableCents)}</dd>
+              <dd className="font-display text-2xl leading-none tabular-nums" data-testid="oc-total">
+                {totals.taxPending ? t("ocTaxPendingTotal") : money(totals.payableCents)}
+              </dd>
             </div>
           </dl>
           <div className="flex items-center gap-2 shrink-0">{actions}</div>
@@ -120,7 +123,9 @@ export function OrderFooter({
               <path d="m6 15 6-6 6 6" />
             </svg>
           </span>
-          <span className="block font-display text-2xl leading-tight tabular-nums" data-testid="oc-total">{money(totals.payableCents)}</span>
+          <span className="block font-display text-2xl leading-tight tabular-nums" data-testid="oc-total">
+            {totals.taxPending ? t("ocTaxPendingTotal") : money(totals.payableCents)}
+          </span>
           <span className="block text-[11px] text-op-muted">{t("ocProductsCount", { count: totals.productCount })}</span>
         </button>
         <div className="flex items-center gap-2 shrink-0">{actions}</div>

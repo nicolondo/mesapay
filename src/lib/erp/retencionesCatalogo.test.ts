@@ -226,6 +226,20 @@ describe("la retención del 1 % con su umbral en UVT", () => {
     expect(pickPurchaseRetefuenteConcept([unoPorCiento, compras])?.id).toBe("cmp");
   });
 
+  it.each([false, true])("la retención manual del comercio nunca se prellena (compras activa: %s)", (conCompras) => {
+    const manual = { ...unoPorCiento, name: "Retención en la fuente (1%)", thresholdUvt: 0, manualOnly: true };
+    const compras = { ...unoPorCiento, id: "compras", name: "Compras (2,5%)", rateBps: 250 };
+    const concepts = conCompras ? [manual, compras] : [manual];
+    const doc = { baseCents: 100_000_000, ivaCents: 0 };
+    expect(retentionTopic(manual)).toBeNull();
+    for (const suggest of [suggestPurchaseRetentions, suggestExpenseRetentions]) {
+      expect(suggest(concepts, doc, UVT).map((l) => [l.conceptId, l.amountCents])).toEqual(
+        conCompras ? [["compras", 2_500_000]] : [],
+      );
+    }
+    expect(computeRetentions([manual], { subtotalCents: doc.baseCents, taxCents: 0 }, UVT).retefuenteCents).toBe(1_000_000);
+  });
+
   it("gastos: la retefuente por tema del catálogo (transporte no se toma por «servicios»)", () => {
     const transporte = { ...unoPorCiento, id: "tr", name: "Transporte de carga", catalogKey: "transporte_carga" };
     const servicios = { ...unoPorCiento, id: "sv", name: "Servicios generales (declarantes)", catalogKey: "servicios_declarante", rateBps: 400 };

@@ -39,6 +39,7 @@ vi.mock("@/lib/db", () => {
       String(a.kind).localeCompare(String(b.kind)) || String(a.name).localeCompare(String(b.name)),
     );
   const db = {
+    auditEvent: { findUnique: async () => null },
     accountingConfig: {
       findUnique: async () => m.config,
       upsert: async ({ create, update }: { create: Record<string, unknown>; update: Record<string, unknown> }) => {

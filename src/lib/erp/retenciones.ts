@@ -3,6 +3,7 @@
 // (RetentionConcept): tarifa, base subtotal o impuesto y umbral en UVT. El
 // cálculo es puro (retencionesCore.ts, lo usa también el cliente); la
 // siembra, la config y el alta/edición/baja de conceptos usan la BD.
+import { manualRetentionId } from "./manualRetention";
 import { db } from "@/lib/db";
 import { ensureChartOfAccounts } from "./ledger";
 import {
@@ -115,7 +116,8 @@ export async function loadRetentionConcepts(restaurantId: string) {
     where: { restaurantId },
     orderBy: [{ kind: "asc" }, { name: "asc" }],
   });
-  return rows.map((r) => ({ ...r, rateBps: conceptRateBps(r), ratePpm: conceptRatePpm(r) }));
+  const manualId = await manualRetentionId(restaurantId);
+  return rows.map((r) => ({ ...r, ...(r.id === manualId && { manualOnly: true }), rateBps: conceptRateBps(r), ratePpm: conceptRatePpm(r) }));
 }
 
 export type RetentionConceptDto = Awaited<ReturnType<typeof loadRetentionConcepts>>[number] & {

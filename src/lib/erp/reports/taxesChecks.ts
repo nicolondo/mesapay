@@ -126,6 +126,7 @@ export type DianState = { state: string; lastError: string | null };
 export type RetentionConceptFull = {
   kind: string;
   name: string;
+  manualOnly?: boolean;
   /** Tarifa efectiva en bps (puede tener decimales). */
   rateBps: number;
   base: string;
@@ -389,7 +390,7 @@ export function runTaxChecks(input: ChecksInput): CheckResult[] {
   for (const p of input.purchases) {
     const doc = { subtotalCents: purchaseSubtotal(p), taxCents: purchaseIva(p) };
     for (const kind of RET_KINDS) {
-      const active = input.concepts.filter((c) => c.active && c.kind === kind);
+      const active = input.concepts.filter((c) => c.active && !c.manualOnly && c.kind === kind);
       if (active.length === 0) continue;
       // Lo que la factura debía llevar es lo que sugiere el formulario de
       // compras (`suggestPurchaseRetentions`): UNA retefuente (la de compras,
@@ -443,7 +444,7 @@ export function runTaxChecks(input: ChecksInput): CheckResult[] {
   for (const e of input.expenses ?? []) {
     const doc = { subtotalCents: e.baseCents, taxCents: e.ivaCents };
     for (const kind of RET_KINDS) {
-      const active = input.concepts.filter((c) => c.active && c.kind === kind);
+      const active = input.concepts.filter((c) => c.active && !c.manualOnly && c.kind === kind);
       if (active.length === 0) continue;
       // El concepto que le toca al gasto (antes del umbral): de retefuente,
       // el de su categoría; de reteIVA y reteICA, el primero activo.

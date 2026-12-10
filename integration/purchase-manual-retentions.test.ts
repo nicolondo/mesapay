@@ -96,7 +96,7 @@ async function purchaseEntry(restaurantId: string) {
 }
 
 async function activateConcepts(restaurantId: string) {
-  // Siembra el set estándar (inactivo) y activa compras + reteIVA + reteICA.
+  // Activa compras + reteIVA + reteICA además del 1 % manual.
   await taxContext(new Request("http://localhost/api/operator/purchase-orders/tax-context"));
   await db.retentionConcept.updateMany({
     where: { restaurantId, OR: [{ name: { startsWith: "Compras" } }, { kind: { in: ["reteiva", "reteica"] } }] },
@@ -108,7 +108,7 @@ describe("«Ya recibí esta mercancía»: compra manual recibida con consumo, IV
   it("guarda el consumo como costo, practica las retenciones y el asiento cuadra", async () => {
     await activateConcepts(scope.restaurantId);
     const ctx = await (await taxContext(new Request("http://localhost/api/operator/purchase-orders/tax-context"))).json();
-    expect(ctx.concepts.map((c: { kind: string }) => c.kind).sort()).toEqual(["retefuente", "reteica", "reteiva"]);
+    expect(ctx.concepts.map((c: { kind: string }) => c.kind).sort()).toEqual(["retefuente", "retefuente", "reteica", "reteiva"]);
     expect(ctx.uvtCents).toBe(5_237_400);
     // Lo que la pantalla sugiere con los conceptos sembrados (la base es la
     // neta: el consumo no la sube) es lo que se manda abajo.

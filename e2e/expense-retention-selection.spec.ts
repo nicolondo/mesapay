@@ -97,8 +97,8 @@ test("chooses inactive concepts explicitly for one expense, edits values and pre
   await dialog.getByRole("radio", { name: "19 %", exact: true }).click();
   for (const concept of concepts) await add.selectOption(concept.id);
   await dialog.getByRole("textbox", { name: "Servicios de prueba", exact: true }).fill("35000");
-  await expect(dialog.getByRole("textbox", { name: "IVA de prueba", exact: true })).toHaveValue("28.500");
-  await expect(dialog.getByRole("textbox", { name: "ICA de prueba", exact: true })).toHaveValue("7.000");
+  await expect(dialog.getByRole("textbox", { name: "IVA de prueba", exact: true })).toHaveValue("28,500");
+  await expect(dialog.getByRole("textbox", { name: "ICA de prueba", exact: true })).toHaveValue("7,000");
   const recurring = dialog.getByRole("checkbox", { name: "Gasto recurrente (se repite cada mes)", exact: true });
   await recurring.check();
   const warning = dialog.getByText(/^Estas retenciones están desactivadas y no se aplicarán a los gastos futuros/);
@@ -125,13 +125,14 @@ test("chooses inactive concepts explicitly for one expense, edits values and pre
   expect(stored.retentions.map(r => [r.conceptId, r.amountCents])).toEqual(expect.arrayContaining([
     [concepts[0]!.id, 3_500_000], [concepts[1]!.id, 2_850_000], [concepts[2]!.id, 700_000],
   ]));
-  expect(await db.retentionConcept.count({ where: { restaurantId: restaurant.id, active: true } })).toBe(0);
+  expect(await db.retentionConcept.findMany({ where: { restaurantId: restaurant.id, active: true }, select: { name: true } }))
+    .toEqual([{ name: "Retención en la fuente (1%)" }]);
   await expect(dialog).toHaveCount(0);
   await page.getByRole("button", { name: /Mantenimiento sintético/ }).click();
-  const reopened = page.getByRole("dialog", { name: "Editar gasto", exact: true });
-  await expect(reopened.getByRole("textbox", { name: "Servicios de prueba", exact: true })).toHaveValue("35.000");
-  await expect(reopened.getByRole("textbox", { name: "IVA de prueba", exact: true })).toHaveValue("28.500");
-  await expect(reopened.getByRole("textbox", { name: "ICA de prueba", exact: true })).toHaveValue("7.000");
+  const reopened = page.getByRole("dialog", { name: /^Gasto G-\d+$/ });
+  await expect(reopened.getByRole("textbox", { name: "Servicios de prueba", exact: true })).toHaveValue("35,000");
+  await expect(reopened.getByRole("textbox", { name: "IVA de prueba", exact: true })).toHaveValue("28,500");
+  await expect(reopened.getByRole("textbox", { name: "ICA de prueba", exact: true })).toHaveValue("7,000");
 });
 
 test("failed tax context can be retried without discarding the expense draft", async ({ page }, info) => {
@@ -158,9 +159,9 @@ test("failed tax context can be retried without discarding the expense draft", a
   await expect(add).toBeVisible();
   expect(requests).toBe(attemptsBeforeRetry + 1);
   await expect(dialog.getByRole("combobox", { name: /^Categoría/ })).toHaveValue("Mantenimiento sintético");
-  await expect(dialog.getByRole("textbox", { name: /^Subtotal/ })).toHaveValue("1.000.000");
+  await expect(dialog.getByRole("textbox", { name: /^Subtotal/ })).toHaveValue("1,000,000");
   await expect(dialog.getByRole("textbox", { name: "Descripción", exact: true })).toHaveValue("Evidencia local de retenciones");
   await add.selectOption(concepts[0]!.id);
-  await expect(dialog.getByRole("textbox", { name: concepts[0]!.name, exact: true })).toHaveValue("40.000");
+  await expect(dialog.getByRole("textbox", { name: concepts[0]!.name, exact: true })).toHaveValue("40,000");
   await page.screenshot({ path: info.outputPath("retentions-load-recovered.png"), fullPage: true });
 });

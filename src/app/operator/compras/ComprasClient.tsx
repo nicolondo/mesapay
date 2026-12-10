@@ -78,9 +78,6 @@ import {
   retentionsCents,
   totalsMatch,
 } from "@/lib/erp/purchaseTax";
-/** Mapa vacío estable: evita un render nuevo por identidad en cada pasada. */
-const EMPTY_TAX_DEFAULTS: Record<string, string> = {};
-
 import { SupportDocumentPanel } from "@/components/supportDocument/SupportDocumentPanel";
 
 /* ───────────────────────────── Tipos ───────────────────────────────── */
@@ -1464,36 +1461,6 @@ function InvoiceReviewSheet({
     [suppliers, supplier],
   );
 
-  // Con qué impuesto nace una fila AÑADIDA A MANO: lo resuelve el servidor
-  // con la misma regla que al guardar. Las filas leídas por la IA conservan
-  // sus cifras documentales y no lo usan.
-  // Se guarda CON su proveedor y se deriva: si el proveedor cambió y la
-  // respuesta todavía no llegó, el mapa vale vacío en vez de arrastrar el
-  // del anterior (y no hace falta limpiarlo dentro del efecto).
-  const [loadedDefaults, setLoadedDefaults] = useState<{ supplierId: string; defaults: Record<string, string> } | null>(null);
-  const taxDefaults = useMemo(
-    () => (loadedDefaults && loadedDefaults.supplierId === supplier?.id ? loadedDefaults.defaults : EMPTY_TAX_DEFAULTS),
-    [loadedDefaults, supplier?.id],
-  );
-  useEffect(() => {
-    const id = supplier?.id;
-    if (!id) return;
-    let alive = true;
-    fetch(`/api/operator/suppliers/${id}/line-tax-defaults`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("load"))))
-      .then((j: { defaults?: Record<string, string> }) => {
-        if (alive) setLoadedDefaults({ supplierId: id, defaults: j.defaults ?? {} });
-      })
-      .catch(() => {
-        // Sin el mapa, una fila manual nace sin tarifa elegida: el operador
-        // la pone. Nunca se inventa una.
-        if (alive) setLoadedDefaults({ supplierId: id, defaults: {} });
-      });
-    return () => {
-      alive = false;
-    };
-  }, [supplier?.id]);
-
   // Preview and confirmation share one interpretation, including exact VAT
   // and both discount levels (the same proration the server re-checks).
   const resolved = useMemo(
@@ -1734,10 +1701,7 @@ function InvoiceReviewSheet({
         qty: "",
         unit: BASE_UNIT_SYMBOL.count,
         cost: "",
-        // null = todavía sin elegir, NO «exento». Al elegir el insumo toma
-        // su impuesto por defecto; un 0 habría sido una decisión del
-        // operador y habría tapado la regla.
-        taxPct: null,
+        taxPct: 0,
         amountKind: "line",
         taxBasis: "net",
         taxBasisManual: true,
@@ -2143,7 +2107,6 @@ function InvoiceReviewSheet({
             lines={lines}
             currency={currency}
             taxRates={taxRates}
-            taxDefaults={taxDefaults}
             ingredients={ingredients}
             ingredientsError={ingredientsError}
             onRetryIngredients={retryIngredients}

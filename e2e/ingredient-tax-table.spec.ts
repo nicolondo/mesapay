@@ -262,7 +262,8 @@ test.describe("precedencia en la orden de compra", () => {
       await page.getByRole("option", { name: /^Proveedor/ }).click();
 
       const table = page.getByTestId("oc-lines-table");
-      await expect(table.getByRole("combobox", { name: t.ocItemOfLine.replace("{n}", "1") })).toBeFocused();
+      // El autofoco es solo de escritorio: se enfoca a mano.
+      await table.getByRole("combobox", { name: t.ocItemOfLine.replace("{n}", "1") }).click();
       await page.keyboard.type("Aceite con historial");
       await page.keyboard.press("Enter");
       // Manda el del insumo (19 % + consumo), no el 5 % de la última compra.
@@ -279,9 +280,8 @@ test.describe("precedencia en la orden de compra", () => {
       await page.getByRole("option", { name: /^Proveedor/ }).click();
 
       const table = page.getByTestId("oc-lines-table");
-      // Sin esperar a que la primera celda tenga el foco, lo que se teclea se
-      // pierde: el formulario crea la fila al cargar el catálogo.
-      await expect(table.getByRole("combobox", { name: t.ocItemOfLine.replace("{n}", "1") })).toBeFocused();
+      // El autofoco es solo de escritorio: se enfoca a mano.
+      await table.getByRole("combobox", { name: t.ocItemOfLine.replace("{n}", "1") }).click();
       await page.keyboard.type("Aceite con historial");
       await page.keyboard.press("Enter");
       await expect(table.getByRole("combobox", { name: `${t.poTaxLabel} · ${f.hist.name}` })).toHaveValue("iva:5");
@@ -290,39 +290,156 @@ test.describe("precedencia en la orden de compra", () => {
 });
 
 /**
- * Hallazgo 2 — Si el catálogo fiscal no responde, una compra NO puede
- * guardarse exenta por omisión.
+ * Bloqueantes 1 y 2 de la tercera vuelta — con la carga fiscal sin resolver,
+ * NINGÚN camino de guardado puede dejar una compra exenta.
+ *
+ * Todos comprueban lo PERSISTIDO en PostgreSQL, no solo lo que se ve.
  */
-test.describe("el endpoint de impuestos caído", () => {
+test.describe("la carga fiscal como puerta de guardado", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("un 503 avisa, no deja guardar, y al reintentar vuelve el impuesto", async ({ page }) => {
+  /** Abre «Nueva orden» con el proveedor elegido y una línea del insumo. */
+  async function openOrderWith(page: Page, supplierName: string, ingredientName: string) {
+    await page.goto("/operator/compras");
+    await page.locator("#operator-content").getByRole("button", { name: t.newOrder, exact: true }).click();
+    await page.getByTestId("oc-form").getByRole("combobox", { name: t.fieldSupplier, exact: true }).fill(supplierName);
+    await page.getByRole("option", { name: new RegExp(`^${supplierName}`) }).click();
+    const table = page.getByTestId("oc-lines-table");
+    // El autofoco de la primera celda es solo de escritorio: se enfoca a
+    // mano para que la prueba valga igual en los dos proyectos.
+    const item = table.getByRole("combobox", { name: t.ocItemOfLine.replace("{n}", "1") });
+    await item.click();
+    await page.keyboard.type(ingredientName);
+    await page.keyboard.press("Enter");
+    return table;
+  }
+
+  // El montaje ya crea una compra histórica: lo que se mide es si aparece
+  // una orden NUEVA, no cuántas hay.
+  const ordersOf = (restaurantId: string) =>
+    db.purchaseOrder.findMany({ where: { restaurantId }, include: { items: true } });
+  const countOrders = (restaurantId: string) => db.purchaseOrder.count({ where: { restaurantId } });
+
+  test("un 503 bloquea el botón Y el atajo de teclado", async ({ page }) => {
     const f = await setup(page);
     try {
-      // Solo el catálogo fiscal falla; el resto del catálogo carga bien.
-      let down = true;
-      await page.route("**/line-tax-defaults", (route) =>
-        down ? route.fulfill({ status: 503, body: "{}" }) : route.continue());
-
-      await page.goto("/operator/compras");
-      await page.locator("#operator-content").getByRole("button", { name: t.newOrder, exact: true }).click();
-      await page.getByTestId("oc-form").getByRole("combobox", { name: t.fieldSupplier, exact: true }).fill("Proveedor");
-      await page.getByRole("option", { name: /^Proveedor/ }).click();
-
-      // Se avisa y no se puede guardar.
+      const before = await countOrders(f.restaurant.id);
+      await page.route("**/line-tax-defaults", (route) => route.fulfill({ status: 503, body: "{}" }));
+      await openOrderWith(page, "Proveedor", f.hist.name);
       await expect(page.getByRole("alert").filter({ hasText: t.ocTaxDefaultsFailed })).toBeVisible();
-      const table = page.getByTestId("oc-lines-table");
-      await expect(table.getByRole("combobox", { name: t.ocItemOfLine.replace("{n}", "1") })).toBeFocused();
-      await page.keyboard.type("Aceite con historial");
-      await page.keyboard.press("Enter");
       await expect(page.getByTestId("oc-submit")).toBeDisabled();
 
-      // Al reintentar con el endpoint sano, la línea recupera su impuesto.
-      down = false;
+      // El atajo tiene que respetar la MISMA puerta que el botón.
+      await page.keyboard.press("Control+Enter");
+      await page.keyboard.press("Meta+Enter");
+      await page.waitForTimeout(700);
+      expect(await countOrders(f.restaurant.id)).toBe(before);
+    } finally { await f.cleanup(); }
+  });
+
+  test("un 200 con el cuerpo ILEGIBLE no es «sin impuesto»", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      const before = await countOrders(f.restaurant.id);
+      await page.route("**/line-tax-defaults", (route) =>
+        route.fulfill({ status: 200, contentType: "application/json", body: '{"defaults":"esto no es un mapa"}' }));
+      await openOrderWith(page, "Proveedor", f.hist.name);
+      await expect(page.getByRole("alert").filter({ hasText: t.ocTaxDefaultsFailed })).toBeVisible();
+      await expect(page.getByTestId("oc-submit")).toBeDisabled();
+      await page.keyboard.press("Control+Enter");
+      await page.waitForTimeout(700);
+      expect(await countOrders(f.restaurant.id)).toBe(before);
+    } finally { await f.cleanup(); }
+  });
+
+  test("con la respuesta RETENIDA, «Reintentar» no habilita el guardado", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      const before = await countOrders(f.restaurant.id);
+      let release: (() => void) | null = null;
+      let failFirst = true;
+      await page.route("**/line-tax-defaults", async (route) => {
+        if (failFirst) {
+          failFirst = false;
+          await route.fulfill({ status: 503, body: "{}" });
+          return;
+        }
+        // Segunda vuelta: se queda en vuelo hasta que la soltemos.
+        await new Promise<void>((resolve) => { release = resolve; });
+        await route.continue();
+      });
+      await openOrderWith(page, "Proveedor", f.hist.name);
+      await expect(page.getByTestId("oc-tax-retry")).toBeVisible();
       await page.getByTestId("oc-tax-retry").click();
-      await expect(page.getByRole("alert").filter({ hasText: t.ocTaxDefaultsFailed })).toHaveCount(0);
+      // Pendiente: ni aviso de fallo ni guardado posible.
+      await expect(page.getByTestId("oc-submit")).toBeDisabled();
+      await page.keyboard.press("Control+Enter");
+      await page.waitForTimeout(500);
+      expect(await countOrders(f.restaurant.id)).toBe(before);
+
+      // Al soltarla, se resuelve y ya se puede guardar con su impuesto.
+      await expect.poll(() => release !== null).toBe(true);
+      release!();
+      const table = page.getByTestId("oc-lines-table");
       await expect(table.getByRole("combobox", { name: `${t.poTaxLabel} · ${f.hist.name}` })).toHaveValue("iva:5");
       await expect(page.getByTestId("oc-submit")).toBeEnabled();
+    } finally { await f.cleanup(); }
+  });
+
+  test("al cambiar de proveedor, la línea NO sigue mostrando el impuesto del anterior", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      const otro = await db.supplier.create({ data: { restaurantId: f.restaurant.id, name: "Segundo" } });
+      // La consulta fiscal de B se queda en vuelo: durante esa ventana la
+      // línea no puede seguir enseñando el 5 % que era de A.
+      let release: (() => void) | null = null;
+      await page.route("**/line-tax-defaults", async (route) => {
+        if (route.request().url().includes(otro.id)) {
+          await new Promise<void>((resolve) => { release = resolve; });
+        }
+        await route.continue();
+      });
+
+      const table = await openOrderWith(page, "Proveedor", f.hist.name);
+      const taxCell = table.getByRole("combobox", { name: `${t.poTaxLabel} · ${f.hist.name}` });
+      await expect(taxCell).toHaveValue("iva:5");
+
+      await page.getByTestId("oc-form").getByRole("button", { name: t.changeSupplier, exact: true }).click();
+      await page.getByTestId("oc-form").getByRole("combobox", { name: t.fieldSupplier, exact: true }).fill("Segundo");
+      await page.getByRole("option", { name: /^Segundo/ }).click();
+
+      // Con la respuesta de B retenida: ni el 5 % de A, ni guardado posible.
+      await expect(taxCell).not.toHaveValue("iva:5");
+      await expect(page.getByTestId("oc-submit")).toBeDisabled();
+      await expect.poll(() => release !== null).toBe(true);
+      release!();
+    } finally { await f.cleanup(); }
+  });
+
+  test("si falla una consulta AUXILIAR, no se guarda con el impuesto del proveedor viejo", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      // B existe y tiene su propio impuesto; su FICHA de precios falla.
+      const previas = (await ordersOf(f.restaurant.id)).map((o) => o.id);
+      const otro = await db.supplier.create({ data: { restaurantId: f.restaurant.id, name: "Segundo" } });
+      await page.route(`**/api/operator/suppliers/${otro.id}`, (route) => route.fulfill({ status: 503, body: "{}" }));
+
+      const table = await openOrderWith(page, "Proveedor", f.hist.name);
+      await expect(table.getByRole("combobox", { name: `${t.poTaxLabel} · ${f.hist.name}` })).toHaveValue("iva:5");
+
+      // Se cambia a B: su ficha falla, pero lo fiscal es independiente.
+      await page.getByTestId("oc-form").getByRole("button", { name: t.changeSupplier, exact: true }).click();
+      await page.getByTestId("oc-form").getByRole("combobox", { name: t.fieldSupplier, exact: true }).fill("Segundo");
+      await page.getByRole("option", { name: /^Segundo/ }).click();
+      await page.waitForTimeout(900);
+
+      // Lo que NO puede pasar: guardar la línea con el 5 % de A.
+      await page.keyboard.press("Control+Enter");
+      await page.waitForTimeout(700);
+      const nuevas = (await ordersOf(f.restaurant.id)).filter((o) => !previas.includes(o.id));
+      for (const order of nuevas) {
+        for (const item of order.items) expect(item.taxPct, "guardó el IVA del proveedor anterior").not.toBe(5);
+      }
     } finally { await f.cleanup(); }
   });
 });

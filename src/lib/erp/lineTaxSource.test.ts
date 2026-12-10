@@ -8,8 +8,7 @@ describe("taxIsRecalculable", () => {
     expect(taxIsRecalculable(undefined)).toBe(true);
   });
 
-  it("lo que eligió el operador y lo que trae el documento, nunca", () => {
+  it("lo que eligió el operador, nunca — al cambiar de PROVEEDOR", () => {
     expect(taxIsRecalculable("edited")).toBe(false);
-    expect(taxIsRecalculable("document")).toBe(false);
   });
 });

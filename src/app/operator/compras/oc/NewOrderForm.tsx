@@ -67,6 +67,16 @@ import { LinesTable } from "./LinesTable";
 import { LineCards, LineEditorSheet } from "./LineCards";
 import { OrderFooter } from "./OrderFooter";
 import { DESKTOP_QUERY, useMediaQuery, WIDE_QUERY } from "./useMediaQuery";
+import {
+  IDLE_TAX_DEFAULTS,
+  TAX_DEFAULTS_TIMEOUT_MS,
+  acceptsResponse,
+  canSubmitWithTaxDefaults,
+  taxDefaultsFromResponse,
+  taxDefaultsPending,
+  usableDefaults,
+  type TaxDefaultsState,
+} from "./taxDefaultsState";
 
 type ApiIngredient = IngredientRef & {
   measureKind: MeasureKind;
@@ -134,12 +144,27 @@ export function NewOrderForm({
   const [history, setHistory] = useState<SupplierHistory | null>(null);
   // Con qué impuesto nace cada insumo con ESTE proveedor, resuelto por el
   // servidor con la regla única. Así la pantalla muestra lo que se guardará.
-  const [taxDefaults, setTaxDefaults] = useState<Record<string, string>>({});
-  // La consulta del impuesto por defecto falló: hay que avisarlo y no dejar
-  // guardar, porque las líneas nacerían exentas sin que nadie lo decidiera.
-  const [taxLoadFailed, setTaxLoadFailed] = useState(false);
+  // La carga fiscal. Se guarda el RESULTADO con su proveedor y su número de
+  // intento; «pendiente» se deriva de que no haya uno para esta pareja, así
+  // que el efecto no necesita escribir estado al arrancar. Ver
+  // `taxDefaultsState.ts`: pendiente → válida | fallida.
+  const [taxResult, setTaxResult] = useState<{ tick: number; state: TaxDefaultsState }>(
+    { tick: -1, state: IDLE_TAX_DEFAULTS },
+  );
   const [loadErr, setLoadErr] = useState(false);
   const [loadTick, setLoadTick] = useState(0);
+  /** «Reintentar» la carga fiscal: vuelve a pendiente y vuelve a pedir. */
+  const [taxTick, setTaxTick] = useState(0);
+  // El mapa fiscal solo se usa si está resuelto PARA EL PROVEEDOR ACTIVO.
+  // Sin él, `pickIngredient` deja la línea sin impuesto y el guardado está
+  // bloqueado: nunca se arrastra el del proveedor anterior.
+  const taxState: TaxDefaultsState = supplier == null
+    ? IDLE_TAX_DEFAULTS
+    : taxResult.tick === taxTick && acceptsResponse(taxResult.state, supplier.id)
+      ? taxResult.state
+      : taxDefaultsPending(supplier.id);
+  const taxDefaults = usableDefaults(taxState, supplier?.id ?? null);
+  const taxReady = canSubmitWithTaxDefaults(taxState, supplier?.id ?? null);
   const catalog = useMemo<OcCatalog | null>(
     () => (priceList && ingredients && history
       ? { priceList, ingredients, history: history.items, defaults: taxDefaults }
@@ -200,11 +225,10 @@ export function NewOrderForm({
     let cancelled = false;
     (async () => {
       try {
-        const [rs, ri, rh, rt] = await Promise.all([
+        const [rs, ri, rh] = await Promise.all([
           fetch(`/api/operator/suppliers/${supplier.id}`),
           fetch("/api/operator/ingredients"),
           fetch(`/api/operator/suppliers/${supplier.id}/recent-items`).catch(() => null),
-          fetch(`/api/operator/suppliers/${supplier.id}/line-tax-defaults`).catch(() => null),
         ]);
         if (!rs.ok || !ri.ok) throw new Error("load_failed");
         const js = await rs.json();
@@ -231,21 +255,9 @@ export function NewOrderForm({
             lastPriceCents: i.lastPriceCents,
             ingredient: byId.get(i.ingredient.id) ?? { id: i.ingredient.id, name: i.ingredient.name, measureKind: i.ingredient.measureKind },
           }));
-        // Un 503 o un timeout NO son «sin impuesto»: con el catálogo fiscal
-        // caído, una respuesta vacía guardaría la compra exenta. Se distingue
-        // la consulta FALLIDA de la respuesta válida y vacía, y mientras
-        // falle no se deja guardar.
-        const taxOk = Boolean(rt && rt.ok);
-        const jt: { defaults?: Record<string, string> } = taxOk ? await rt!.json().catch(() => ({})) : {};
-        const nextDefaults = taxOk ? (jt.defaults ?? {}) : {};
         setIngredients(ings);
         setPriceList(list);
         setHistory(jh);
-        setTaxDefaults(nextDefaults);
-        setTaxLoadFailed(!taxOk);
-        // Al cambiar de proveedor, las filas ya puestas se recalculan con el
-        // impuesto del nuevo, salvo las que el operador tocó a mano.
-        setLines((prev) => relineForSupplier(prev, nextDefaults));
         // Escritorio: la primera fila lista, con el foco en su insumo. En el
         // celular las filas se crean desde «Agregar producto».
         if (linesRef.current.length === 0 && window.matchMedia(DESKTOP_QUERY).matches) {
@@ -260,6 +272,46 @@ export function NewOrderForm({
       cancelled = true;
     };
   }, [supplier, loadTick]);
+
+  /**
+   * Carga fiscal, APARTE de las consultas auxiliares (bloqueante 2): que
+   * falle la ficha de precios o los ingredientes no puede impedir instalar
+   * el mapa del proveedor nuevo, ni dejar viva una línea con el impuesto del
+   * anterior. Va atada al proveedor y con su propio reintento.
+   */
+  useEffect(() => {
+    const supplierId = supplier?.id;
+    if (!supplierId) return;
+    const currentTick = taxTick;
+    let cancelled = false;
+    const abort = new AbortController();
+    // Un timeout es tan «fallida» como un 503: nunca «sin impuesto».
+    const timer = setTimeout(() => abort.abort(), TAX_DEFAULTS_TIMEOUT_MS);
+    (async () => {
+      let ok = false;
+      let body: unknown = null;
+      try {
+        const r = await fetch(`/api/operator/suppliers/${supplierId}/line-tax-defaults`, { signal: abort.signal });
+        ok = r.ok;
+        body = ok ? await r.json().catch(() => null) : null;
+      } catch {
+        ok = false;
+      } finally {
+        clearTimeout(timer);
+      }
+      if (cancelled) return;
+      const next = taxDefaultsFromResponse(supplierId, ok, body);
+      setTaxResult({ tick: currentTick, state: next });
+      // Las filas sugeridas toman el impuesto del proveedor NUEVO; si la
+      // consulta falló, se quedan sin él (y el guardado sigue bloqueado).
+      setLines((prev) => relineForSupplier(prev, next.status === "ready" ? next.defaults : undefined));
+    })();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      abort.abort();
+    };
+  }, [supplier?.id, taxTick]);
 
   /* ── Foco ── */
   function queueFocus(key: number, col: OcCol) {
@@ -288,7 +340,11 @@ export function NewOrderForm({
     setHistory(null);
     setLoadErr(false);
     if (switching && lines.some((l) => l.ingredient)) {
-      setLines((prev) => prev.map((l) => detachLine(l, fmt)));
+      // Se sueltan las presentaciones del proveedor viejo Y se invalida el
+      // impuesto SUGERIDO: hasta que llegue el mapa del nuevo, esas líneas
+      // no tienen impuesto resuelto (y el guardado está bloqueado). Lo
+      // editado por el operador se conserva.
+      setLines((prev) => relineForSupplier(prev.map((l) => detachLine(l, fmt)), undefined));
       setNotice({ text: t("ocSupplierChanged") });
     }
   }
@@ -514,6 +570,14 @@ export function NewOrderForm({
     setSubmitted(true);
     setErr(null);
     setConflict(null);
+    // LA PUERTA. Vive acá y no en el botón, para que la respeten todos los
+    // caminos de guardado: el botón, Ctrl/⌘+Enter, el pie del celular y «Ya
+    // recibí esta mercancía». Sin el mapa fiscal del proveedor ACTIVO, las
+    // líneas se guardarían exentas sin que nadie lo decidiera.
+    if (!taxReady) {
+      setErr(t("ocTaxDefaultsFailed"));
+      return;
+    }
     if (resolved.invalidKeys.length > 0) {
       setErr(t("ocErrFixLines", { count: resolved.invalidKeys.length }));
       const first = lines.find((l) => l.key === resolved.invalidKeys[0]);
@@ -667,9 +731,8 @@ export function NewOrderForm({
       <button
         type="button"
         onClick={() => void submit()}
-        // Con el catálogo fiscal caído no se guarda: las líneas quedarían
-        // exentas sin que nadie lo decidiera (ver `taxBanner`).
-        disabled={busy || !supplier || filledCount === 0 || taxLoadFailed}
+        // Espejo visual de la puerta de `submit()`, que es la que manda.
+        disabled={busy || !supplier || filledCount === 0 || !taxReady}
         className="mp-btn mp-btn--primary"
         data-testid="oc-submit"
       >
@@ -712,15 +775,14 @@ export function NewOrderForm({
    * puede guardar: una línea sin impuesto resuelto se guardaría exenta sin
    * que nadie lo decidiera. Con reintento, y sin perder lo ya escrito.
    */
-  const taxBanner = taxLoadFailed ? (
+  const taxBanner = taxState.status === "failed" && taxState.supplierId === supplier?.id ? (
     <div role="alert" className="mx-4 lg:mx-6 mt-3 rounded-xl border border-danger/40 bg-danger/5 p-3 text-sm flex items-center gap-3 flex-wrap">
       <span className="flex-1 min-w-0">{t("ocTaxDefaultsFailed")}</span>
       <button
         type="button"
-        onClick={() => {
-          setTaxLoadFailed(false);
-          setLoadTick((n) => n + 1);
-        }}
+        // Reintentar vuelve a PENDIENTE: el guardado sigue bloqueado hasta
+        // que llegue una respuesta válida, no al pulsar el botón.
+        onClick={() => setTaxTick((n) => n + 1)}
         className="mp-btn mp-btn--sm mp-btn--secondary shrink-0"
         data-testid="oc-tax-retry"
       >

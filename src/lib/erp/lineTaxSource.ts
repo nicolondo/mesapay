@@ -7,15 +7,29 @@
 //
 // Ahora cada línea dice su origen:
 //
-//   · "suggested" — lo puso la regla. Se RECALCULA al cambiar el insumo o el
-//     proveedor, incluido llegar a «sin impuesto».
-//   · "edited"    — lo eligió el operador. No se toca nunca.
-//   · "document"  — lo trae la factura leída. No se toca nunca; es la cifra
-//     con la que ya se contrastó el Total impreso.
+//   · "suggested" — lo puso la regla.
+//   · "edited"    — lo eligió el operador.
+//
+// Y DOS cambios distintos, con reglas distintas:
+//
+//   · cambiar el PRODUCTO de la línea recalcula SIEMPRE el impuesto y el
+//     consumo, estén como estén: lo que el operador eligió lo eligió para el
+//     producto anterior, y arrastrarlo al nuevo es justo el error que dejaba
+//     el IVA de A pegado a B;
+//   · cambiar el PROVEEDOR conserva lo "edited" —incluido un 0 y un importe
+//     de consumo digitado— y recalcula solo lo "suggested".
+//
+// `taxIsRecalculable` responde a la SEGUNDA pregunta (cambio de proveedor).
+// El cambio de producto no la consulta: siempre recalcula.
 
-export type LineTaxSource = "suggested" | "edited" | "document";
+export type LineTaxSource = "suggested" | "edited";
 
-/** ¿Se puede volver a calcular el impuesto de esta línea? */
+/**
+ * ¿Se recalcula el impuesto de esta línea al cambiar de PROVEEDOR?
+ *
+ * Para un cambio de producto la respuesta es siempre sí y no hace falta
+ * preguntarlo (ver arriba).
+ */
 export function taxIsRecalculable(source: LineTaxSource | undefined): boolean {
   // Sin marca explícita se trata como sugerido: una línea recién creada por
   // la pantalla no es una decisión del operador.

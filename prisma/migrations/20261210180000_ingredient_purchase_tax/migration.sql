@@ -10,8 +10,21 @@
 -- propósito, que SÍ manda sobre el historial.
 
 -- Ninguna de estas sentencias puede quedarse esperando detrás de un lector:
--- si no consigue el candado en 5 s, falla y el despliegue lo reintenta, en
--- vez de encolar al resto del tráfico tras un AccessExclusiveLock.
+-- si no consigue el candado en 5 s, FALLA, en vez de encolar al resto del
+-- tráfico tras un AccessExclusiveLock.
+--
+-- Ojo: repetir el despliegue sin más NO basta. Prisma deja registrado el
+-- intento fallido y devuelve P3009. Para recuperarlo:
+--   1. comprobar en qué quedó la base:
+--        SELECT conname, convalidated FROM pg_constraint
+--         WHERE conname LIKE 'Ingredient_purchaseTax%';
+--        SELECT column_name FROM information_schema.columns
+--         WHERE table_name = 'Ingredient' AND column_name LIKE 'purchaseTax%';
+--   2. marcar revertido el intento de ESTA carpeta (la que falló):
+--        npx prisma migrate resolve --rolled-back 20261210180000_ingredient_purchase_tax
+--   3. volver a desplegar cuando no haya un lector con la transacción abierta.
+-- La validación vive en 20261210180100_ingredient_purchase_tax_validate y se
+-- recupera igual, con SU propio nombre.
 SET LOCAL lock_timeout = '5s';
 
 -- El DEFAULT es constante: PostgreSQL 11+ lo resuelve en el catálogo, sin

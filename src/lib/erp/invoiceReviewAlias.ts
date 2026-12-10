@@ -13,21 +13,10 @@ export type ReviewSupplierMatch = {
   aliasUnavailable?: boolean;
 };
 
-/**
- * Only an explicit choice can instruct the server to learn an association.
- *
- * `ctx.defaults` lleva el impuesto que el servidor resolvería para ese
- * insumo con el proveedor de la factura: una fila añadida a mano nace con
- * él, como en «Nueva orden». Las filas leídas por la IA conservan sus
- * cifras documentales (ver `selectReviewIngredient`).
- */
-export function chooseInvoiceIngredient(
-  line: InvoiceReviewLine,
-  ingredient: IngredientChoice,
-  ctx?: { defaults?: Record<string, string> },
-): InvoiceReviewLine {
+/** Only an explicit choice can instruct the server to learn an association. */
+export function chooseInvoiceIngredient(line: InvoiceReviewLine, ingredient: IngredientChoice): InvoiceReviewLine {
   return {
-    ...selectReviewIngredient(line, ingredient, ctx),
+    ...selectReviewIngredient(line, ingredient),
     manuallySelected: true,
     rememberMatch: ingredient.id != null && Number.isInteger(line.sourceLineIndex)
       && (line.sourceLineIndex ?? -1) >= 0 && !!line.sourceDescription?.trim(),

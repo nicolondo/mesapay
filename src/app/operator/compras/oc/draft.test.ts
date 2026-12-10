@@ -217,6 +217,39 @@ describe("elegir el insumo recuerda lo de este proveedor", () => {
     expect(l).toMatchObject({ unit: PRES, qtyRaw: "4", priceRaw: "18000", priceSource: "history" });
   });
 
+  it("cambiar de PRODUCTO recalcula aunque el impuesto estuviera editado", () => {
+    // Lo que el operador eligió lo eligió para el producto anterior: no se
+    // arrastra. Es la otra cara de «cambiar de proveedor conserva lo suyo».
+    const editada = {
+      ...pickIngredient(blankLine(1), rice, catalog),
+      tax: { ivaPct: 0, inc: true },
+      incRaw: "50",
+      incIsPct: false,
+      taxSource: "edited" as const,
+    };
+    const conOtro = pickIngredient(editada, oil, catalog);
+    expect(conOtro).toMatchObject({
+      tax: { ivaPct: 19, inc: true },
+      incRaw: "",
+      taxSource: "suggested",
+    });
+  });
+
+  it("cambiar de PROVEEDOR conserva lo editado, incluido un 0 y el consumo", () => {
+    const editada = {
+      ...pickIngredient(blankLine(1), rice, catalog),
+      tax: { ivaPct: 0, inc: true },
+      incRaw: "50",
+      incIsPct: false,
+      taxSource: "edited" as const,
+    };
+    expect(relineForSupplier([editada], { rice: "iva:19" })[0]).toMatchObject({
+      tax: { ivaPct: 0, inc: true },
+      incRaw: "50",
+      incIsPct: false,
+    });
+  });
+
   it("H3: cambiar de insumo NO conserva el impuesto del anterior", () => {
     // A con 19 % + consumo; después B, sin impuesto propio ni compras.
     const conA = pickIngredient(blankLine(1), { ...rice, purchaseTaxIvaPct: 19, purchaseTaxInc: true }, catalog);

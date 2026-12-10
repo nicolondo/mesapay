@@ -14,6 +14,7 @@ import {
   type OcCatalog,
   type OcLine,
 } from "../src/app/operator/compras/oc/draft";
+import { deriveLineTax, editLineTax } from "../src/app/operator/compras/oc/lineTax";
 
 /**
  * «Nueva orden» rápida contra PostgreSQL real: lo que la pantalla muestra
@@ -73,8 +74,8 @@ const post = (body: unknown) =>
 function screenLines(): OcLine[] {
   const [flour, oil] = catalog.ingredients as [OcCatalog["ingredients"][number], OcCatalog["ingredients"][number]];
   return [
-    { ...pickIngredient(blankLine(1), flour, catalog), qtyRaw: "3", discRaw: "12,5", discIsPct: true, tax: { ivaPct: 5, inc: false } },
-    { ...pickIngredient(blankLine(2), oil, catalog), qtyRaw: "4", tax: { ivaPct: 19, inc: true }, incRaw: "8", incIsPct: true },
+    { ...pickIngredient(blankLine(1), flour, catalog), qtyRaw: "3", discRaw: "12,5", discIsPct: true, tax: editLineTax({ ivaPct: 5, inc: false }) },
+    { ...pickIngredient(blankLine(2), oil, catalog), qtyRaw: "4", tax: editLineTax({ ivaPct: 19, inc: true }, "8", true) },
     blankLine(3),
   ];
 }
@@ -91,7 +92,7 @@ const form = {
 
 describe("«Nueva orden» rápida", () => {
   it("guarda exactamente lo que muestra: descuentos, IVA, consumo y presentaciones", async () => {
-    const lines = resolveLines(screenLines()).lines;
+    const lines = resolveLines(screenLines(), {}).lines;
     const shown = draftTotals(lines, form.orderDiscRaw, form.orderDiscIsPct);
     const res = await post(buildCreateOrderPayload({ ...form, supplierId, receivedNow: false, lines }));
     expect(res.status).toBe(201);
@@ -105,7 +106,7 @@ describe("«Nueva orden» rápida", () => {
   });
 
   it("«Ya recibí esta mercancía»: queda recibida con su factura", async () => {
-    const lines = resolveLines(screenLines()).lines;
+    const lines = resolveLines(screenLines(), {}).lines;
     const res = await post(buildCreateOrderPayload({ ...form, supplierId, receivedNow: true, lines }));
     expect(res.status).toBe(201);
     const { order } = await res.json();
@@ -114,7 +115,7 @@ describe("«Nueva orden» rápida", () => {
   });
 
   it("recuerda lo que se le pide al proveedor (sin las órdenes anuladas)", async () => {
-    const lines = resolveLines(screenLines()).lines;
+    const lines = resolveLines(screenLines(), {}).lines;
     const first = await (await post(buildCreateOrderPayload({ ...form, supplierId, receivedNow: false, lines }))).json();
     await post(buildCreateOrderPayload({ ...form, supplierId, receivedNow: false, lines: lines.slice(0, 1) }));
     const canceled = await (await post(buildCreateOrderPayload({ ...form, supplierId, receivedNow: false, lines: lines.slice(1) }))).json();
@@ -143,8 +144,9 @@ describe("«Nueva orden» rápida", () => {
       priceList: catalog.priceList, history: history.items, defaults: borradores,
     });
     expect(again).toMatchObject({ unit: "L", qtyRaw: "4", priceRaw: "9000", priceSource: "history" });
-    expect(again.tax).toEqual({ ivaPct: 0, inc: false });
-    expect(again.incRaw).toBe("");
+    // La fila es SUGERIDA: lo que se ve sale del mapa, no de la fila.
+    expect(deriveLineTax(again.tax, borradores, catalog.ingredients[1]!.id))
+      .toMatchObject({ choice: { ivaPct: 0, inc: false }, incRaw: "" });
 
     // Recibida esa compra, su impuesto SÍ es evidencia y vuelve a la línea.
     await db.purchaseOrder.update({ where: { id: first.order.id }, data: { status: "received", receivedAt: new Date() } });
@@ -156,10 +158,10 @@ describe("«Nueva orden» rápida", () => {
     const tras = pickIngredient(blankLine(1), catalog.ingredients[1]!, {
       priceList: catalog.priceList, history: history.items, defaults: recibidas,
     });
-    expect(tras.tax).toEqual({ ivaPct: 19, inc: true });
     // El consumo queda MARCADO pero sin valor: su importe es de aquella
     // compra concreta y la base no guarda si se escribió como porcentaje.
-    expect(tras.incRaw).toBe("");
+    expect(deriveLineTax(tras.tax, recibidas, catalog.ingredients[1]!.id))
+      .toMatchObject({ choice: { ivaPct: 19, inc: true }, incRaw: "" });
   });
 
   it("otro comercio no ve la historia del proveedor", async () => {

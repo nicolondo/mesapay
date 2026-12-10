@@ -21,13 +21,25 @@
 //    impuestos por defecto), que es distinto de no haber podido preguntar.
 
 import { z } from "zod";
+import { parseLineTax } from "@/lib/erp/purchaseLineTax";
 
 /** Un timeout es tan «fallida» como un 503: nunca «sin impuesto». */
 export const TAX_DEFAULTS_TIMEOUT_MS = 10_000;
 
-/** Cuerpo de `/suppliers/{id}/line-tax-defaults`, validado de verdad. */
+/**
+ * Cuerpo de `/suppliers/{id}/line-tax-defaults`, validado de verdad: cada
+ * código tiene que pertenecer a la codificación que emite el servidor
+ * (`none`, `inc`, `iva:N`, `iva:N+inc`).
+ *
+ * Aceptar cualquier cadena dejó pasar un mapa con el código «ilegible», que
+ * `decodeLineTax` convertía en «sin impuesto» y guardaba compras al 0 %. Una
+ * sola entrada inválida invalida TODA la respuesta: con el catálogo fiscal
+ * en duda, no se guarda.
+ */
 const bodySchema = z.object({
-  defaults: z.record(z.string(), z.string()).optional(),
+  defaults: z
+    .record(z.string(), z.string().refine((v) => parseLineTax(v) !== null, { message: "código de impuesto desconocido" }))
+    .optional(),
 });
 
 export type TaxDefaultsState =

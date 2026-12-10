@@ -1,5 +1,6 @@
 import type { LineTaxChoice } from "@/lib/erp/purchaseLineTax";
 import type { LineIssue, LineIssues, OcCol, OcLine, OcOption } from "./draft";
+import type { DerivedLineTax } from "./lineTax";
 
 /** Lo que la tabla y las tarjetas necesitan del formulario. */
 export type LineCtl = {
@@ -16,7 +17,15 @@ export type LineCtl = {
   createIngredient: (key: number, text: string) => void;
   patch: (key: number, patch: Partial<OcLine>) => void;
   setUnit: (key: number, unit: string) => void;
+  /**
+   * El impuesto DERIVADO de la fila, o null si todavía no se puede saber
+   * (falta el mapa del proveedor activo). Las vistas no guardan ni calculan
+   * el impuesto: lo piden aquí cada vez que pintan.
+   */
+  tax: (l: OcLine) => DerivedLineTax | null;
   setTax: (key: number, choice: LineTaxChoice) => void;
+  /** El operador escribe el importe (o el %) del consumo: pasa a «editado». */
+  setInc: (key: number, incRaw: string, incIsPct: boolean) => void;
   remove: (key: number) => void;
   merge: (targetKey: number, sourceKey: number) => void;
   touch: (key: number, col: OcCol) => void;

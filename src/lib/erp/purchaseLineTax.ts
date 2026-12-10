@@ -58,13 +58,31 @@ export function encodeLineTax(c: LineTaxChoice): string {
   return c.inc ? "inc" : "none";
 }
 
-export function decodeLineTax(value: string): LineTaxChoice {
+/**
+ * Lee el valor del `<option>` de forma ESTRICTA: null si no pertenece a la
+ * codificación (`none`, `inc`, `iva:N`, `iva:N+inc`).
+ *
+ * Existe porque convertir lo desconocido en «sin impuesto» en silencio dejó
+ * pasar un mapa fiscal con el código «ilegible» y guardó compras al 0 %. Lo
+ * que no se entiende no es cero: es un error.
+ */
+export function parseLineTax(value: string): LineTaxChoice | null {
+  if (value === "none") return { ivaPct: 0, inc: false };
+  if (value === "inc") return { ivaPct: 0, inc: true };
   const m = /^iva:(\d{1,3})(\+inc)?$/.exec(value);
-  if (m) {
-    const pct = Number(m[1]);
-    return { ivaPct: pct >= 0 && pct <= 100 ? pct : 0, inc: Boolean(m[2]) };
-  }
-  return { ivaPct: 0, inc: value === "inc" };
+  if (!m) return null;
+  const pct = Number(m[1]);
+  if (pct < 0 || pct > 100) return null;
+  return { ivaPct: pct, inc: Boolean(m[2]) };
+}
+
+/**
+ * Lo mismo para un valor que YA viene de nuestras propias opciones (el
+ * `<select>` de una línea). Un valor imposible cae en «sin impuesto», que en
+ * ese contexto es el estado seguro.
+ */
+export function decodeLineTax(value: string): LineTaxChoice {
+  return parseLineTax(value) ?? { ivaPct: 0, inc: false };
 }
 
 /**

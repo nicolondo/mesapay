@@ -45,6 +45,26 @@ describe("lo que NO puede pasar por válido", () => {
     expect(canSubmitWithTaxDefaults(s, "prov")).toBe(false);
   });
 
+  it("caso 4: un código de impuesto DESCONOCIDO invalida toda la respuesta", () => {
+    // «ilegible» pasaba el esquema y decodeLineTax lo volvía 0 %.
+    for (const body of [
+      { defaults: { a: "ilegible" } },
+      { defaults: { a: "iva:5", b: "ilegible" } },
+      { defaults: { a: "iva:999" } },
+      { defaults: { a: "IVA:5" } },
+      { defaults: { a: "" } },
+    ]) {
+      const s = taxDefaultsFromResponse("prov", true, body);
+      expect(s.status, JSON.stringify(body)).toBe("failed");
+      expect(canSubmitWithTaxDefaults(s, "prov")).toBe(false);
+    }
+  });
+
+  it("los códigos que SÍ emite el servidor se aceptan", () => {
+    const body = { defaults: { a: "none", b: "inc", c: "iva:19", d: "iva:5+inc" } };
+    expect(taxDefaultsFromResponse("prov", true, body).status).toBe("ready");
+  });
+
   it("bloqueante 1: un 200 con el cuerpo ILEGIBLE es fallida, no mapa vacío", () => {
     for (const body of [null, "no soy json", { defaults: "mal" }, { defaults: { a: 7 } }, []]) {
       const s = taxDefaultsFromResponse("prov", true, body);

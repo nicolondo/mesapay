@@ -244,8 +244,12 @@ export function TotalInput({
   );
 }
 
+/** Valor del `<option>` mientras el impuesto se está calculando. */
+const PENDING_TAX = "__pending__";
+
 export function TaxSelect({
   choice,
+  pending = false,
   rates,
   variant,
   onChange,
@@ -254,6 +258,8 @@ export function TaxSelect({
   id,
 }: {
   choice: LineTaxChoice;
+  /** Todavía no se puede derivar (falta el mapa del proveedor activo). */
+  pending?: boolean;
   rates: number[];
   variant: CellVariant;
   onChange: (c: LineTaxChoice) => void;
@@ -275,12 +281,15 @@ export function TaxSelect({
   const select = (
     <select
       id={id}
-      value={encodeLineTax(choice)}
-      disabled={disabled}
+      // Mientras no se pueda derivar, la celda lo DICE en vez de enseñar un
+      // «Sin impuesto» que no es lo que se va a guardar.
+      value={pending ? PENDING_TAX : encodeLineTax(choice)}
+      disabled={disabled || pending}
       onChange={(e) => onChange(decodeLineTax(e.target.value))}
       aria-label={ariaLabel}
       className={controlCls(variant, variant === "cell" ? "appearance-none pr-6 text-[13px] truncate cursor-pointer" : "")}
     >
+      {pending && <option value={PENDING_TAX}>{t("ocTaxPending")}</option>}
       {lineTaxOptions(rates, choice).map((c) => (
         <option key={encodeLineTax(c)} value={encodeLineTax(c)}>
           {label(c)}

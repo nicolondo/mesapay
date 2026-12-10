@@ -10,6 +10,9 @@ export type FooterTotals = {
   discountCents: number;
   ivaCents: number;
   incCents: number;
+  /** Alguna línea todavía no puede derivar su impuesto: el pie lo dice en
+   * vez de sumar 0 y aparentar un total que no es el que se guardará. */
+  taxPending?: boolean;
   /** Retenciones por tipo (solo con «Ya recibí esta mercancía»). */
   retentions: { label: string; cents: number }[] | null;
   payableCents: number;
@@ -50,7 +53,7 @@ export function OrderFooter({
   const rows: { label: string; value: string; tone?: "ok" | "muted" }[] = [
     { label: t("subtotalLabel"), value: money(totals.subtotalCents) },
     ...(totals.discountCents > 0 ? [{ label: t("discountLabel"), value: `− ${money(totals.discountCents)}`, tone: "ok" as const }] : []),
-    { label: t("taxLabel"), value: money(totals.ivaCents) },
+    { label: t("taxLabel"), value: totals.taxPending ? t("ocTaxPending") : money(totals.ivaCents) },
     ...(totals.incCents > 0 ? [{ label: t("ocIncShort"), value: money(totals.incCents) }] : []),
     ...(totals.retentions
       ? totals.retentions.length > 0 && retained > 0

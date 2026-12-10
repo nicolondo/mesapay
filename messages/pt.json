@@ -9536,7 +9536,8 @@
     "bulkTaxClear": "Remover o imposto definido",
     "bulkTaxApplyConfirmOutside": "Aplicar a {count} insumos · {outside} fora do filtro",
     "ocTaxDefaultsFailed": "Não foi possível consultar o imposto de compra dos insumos. Tente de novo: salvar agora deixaria as linhas sem imposto.",
-    "bulkPartialFailed": "{count, plural, one {Foi aplicado a # insumo e depois falhou. Tente de novo com o resto.} other {Foi aplicado a # insumos e depois falhou. Tente de novo com o resto.}}"
+    "bulkPartialFailed": "{count, plural, one {Foi aplicado a # insumo e depois falhou. Tente de novo com o resto.} other {Foi aplicado a # insumos e depois falhou. Tente de novo com o resto.}}",
+    "ocTaxPending": "Calculando…"
   },
   "opDian": {
     "title": "Faturação eletrónica DIAN",

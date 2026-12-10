@@ -122,7 +122,7 @@ async function POSTHandler(req: Request) {
     getAccountingConfig(ctx.restaurantId),
   ]);
   const result = computeRetentions(
-    concepts.filter((c) => c.active),
+    concepts.filter((c) => c.active && !c.manualOnly),
     {
       subtotalCents: parsed.data.subtotalCents,
       taxCents: parsed.data.taxCents,

@@ -184,7 +184,7 @@ export function pickRetefuenteConcept<T extends ExpenseRetentionConcept>(
   concepts: readonly T[],
   ctx: { category?: string | null; accountCode?: string | null },
 ): T | null {
-  const candidates = concepts.filter((c) => c.kind === "retefuente");
+  const candidates = concepts.filter((c) => c.kind === "retefuente" && !c.manualOnly);
   if (candidates.length === 0) return null;
   if (candidates.length === 1) return candidates[0]!;
   const cat = (ctx.category ?? "").toLowerCase();

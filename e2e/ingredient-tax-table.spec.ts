@@ -289,6 +289,44 @@ test.describe("precedencia en la orden de compra", () => {
   });
 });
 
+/**
+ * Hallazgo 2 — Si el catálogo fiscal no responde, una compra NO puede
+ * guardarse exenta por omisión.
+ */
+test.describe("el endpoint de impuestos caído", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("un 503 avisa, no deja guardar, y al reintentar vuelve el impuesto", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      // Solo el catálogo fiscal falla; el resto del catálogo carga bien.
+      let down = true;
+      await page.route("**/line-tax-defaults", (route) =>
+        down ? route.fulfill({ status: 503, body: "{}" }) : route.continue());
+
+      await page.goto("/operator/compras");
+      await page.locator("#operator-content").getByRole("button", { name: t.newOrder, exact: true }).click();
+      await page.getByTestId("oc-form").getByRole("combobox", { name: t.fieldSupplier, exact: true }).fill("Proveedor");
+      await page.getByRole("option", { name: /^Proveedor/ }).click();
+
+      // Se avisa y no se puede guardar.
+      await expect(page.getByRole("alert").filter({ hasText: t.ocTaxDefaultsFailed })).toBeVisible();
+      const table = page.getByTestId("oc-lines-table");
+      await expect(table.getByRole("combobox", { name: t.ocItemOfLine.replace("{n}", "1") })).toBeFocused();
+      await page.keyboard.type("Aceite con historial");
+      await page.keyboard.press("Enter");
+      await expect(page.getByTestId("oc-submit")).toBeDisabled();
+
+      // Al reintentar con el endpoint sano, la línea recupera su impuesto.
+      down = false;
+      await page.getByTestId("oc-tax-retry").click();
+      await expect(page.getByRole("alert").filter({ hasText: t.ocTaxDefaultsFailed })).toHaveCount(0);
+      await expect(table.getByRole("combobox", { name: `${t.poTaxLabel} · ${f.hist.name}` })).toHaveValue("iva:5");
+      await expect(page.getByTestId("oc-submit")).toBeEnabled();
+    } finally { await f.cleanup(); }
+  });
+});
+
 test.describe("celular", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 

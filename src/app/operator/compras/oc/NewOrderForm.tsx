@@ -667,7 +667,9 @@ export function NewOrderForm({
       <button
         type="button"
         onClick={() => void submit()}
-        disabled={busy || !supplier || filledCount === 0}
+        // Con el catálogo fiscal caído no se guarda: las líneas quedarían
+        // exentas sin que nadie lo decidiera (ver `taxBanner`).
+        disabled={busy || !supplier || filledCount === 0 || taxLoadFailed}
         className="mp-btn mp-btn--primary"
         data-testid="oc-submit"
       >

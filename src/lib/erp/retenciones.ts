@@ -3,7 +3,7 @@
 // (RetentionConcept): tarifa, base subtotal o impuesto y umbral en UVT. El
 // cálculo es puro (retencionesCore.ts, lo usa también el cliente); la
 // siembra, la config y el alta/edición/baja de conceptos usan la BD.
-import { manualRetentionId } from "./manualRetention";
+import { manualRetentionEventId, manualRetentionId } from "./manualRetention";
 import { db } from "@/lib/db";
 import { ensureChartOfAccounts } from "./ledger";
 import {
@@ -16,6 +16,7 @@ import {
   conceptRateBps,
   conceptRatePpm,
   isRetentionKind,
+  normalizeConceptName,
   rateColumns,
   validateConceptFields,
   type ConceptFieldError,
@@ -32,13 +33,6 @@ export {
   type RetentionResult,
 } from "./retencionesCore";
 
-/**
- * Set estándar sembrado INACTIVO — el contador activa lo que aplique al
- * régimen del comercio (la mayoría de restaurantes pequeños no son agentes
- * retenedores). Cifras del catálogo del año (`retencionesCatalogo.ts`):
- * compras 10 UVT y servicios 2 UVT desde el Decreto 572 de 2025. La reteICA
- * depende del municipio: va una de referencia para editar.
- */
 /** Cuenta de cada tipo que trae el plan base (PUC NIIF de MESAPAY). */
 export const RETENTION_ACCOUNT_DEFAULT: Record<RetentionKind, string> = {
   retefuente: "236505",
@@ -46,7 +40,7 @@ export const RETENTION_ACCOUNT_DEFAULT: Record<RetentionKind, string> = {
   reteica: "236805",
 };
 
-type SeedConcept = Omit<RetentionConceptInput, "id"> & { ratePpm: number; catalogKey: string | null };
+type SeedConcept = Omit<RetentionConceptInput, "id"> & { active?: boolean; ratePpm: number; catalogKey: string | null };
 
 const seed = (key: string, name: string): SeedConcept => {
   const e = retentionCatalogEntry(key)!;
@@ -61,7 +55,20 @@ const seed = (key: string, name: string): SeedConcept => {
   };
 };
 
+const manualOnePercent = {
+  kind: "retefuente",
+  name: "Retención en la fuente (1%)",
+  ...rateColumns(10_000),
+  base: "subtotal",
+  thresholdUvt: 0,
+  accountCode: RETENTION_ACCOUNT_DEFAULT.retefuente,
+  catalogKey: null,
+  active: true,
+} satisfies SeedConcept;
+
+// Sólo el concepto de selección manual nace activo.
 export const DEFAULT_RETENTION_CONCEPTS: SeedConcept[] = [
+  manualOnePercent,
   seed("compras_declarante", "Compras (2,5%)"),
   seed("servicios_declarante", "Servicios (4%)"),
   seed("arrendamiento_inmuebles", "Arrendamientos (3,5%)"),
@@ -78,30 +85,68 @@ export const DEFAULT_RETENTION_CONCEPTS: SeedConcept[] = [
 ];
 
 /**
- * Siembra el set estándar UNA vez por comercio: la marca queda en
- * `AccountingConfig.retentionConceptsSeededAt`, así que borrar todos los
- * conceptos no los vuelve a crear. Un candado por comercio evita la doble
- * siembra cuando compras y gastos piden el contexto a la vez.
+ * La marca original impide resembrar los cinco conceptos históricos. El evento
+ * del 1 % guarda el id elegido y evita reactivarlo tras una baja del contador.
+ * También cubre una primera siembra hecha por el binario anterior al cambiar de color.
  */
-async function ensureRetentionConceptsSeeded(restaurantId: string): Promise<void> {
-  const cfg = await db.accountingConfig.findUnique({
-    where: { restaurantId },
-    select: { retentionConceptsSeededAt: true },
-  });
-  if (cfg?.retentionConceptsSeededAt) return;
-  await db.$transaction(async (tx) => {
+async function ensureRetentionConceptsSeeded(restaurantId: string): Promise<string> {
+  const known = await manualRetentionId(restaurantId);
+  if (known) return known;
+  return db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`retention-seed:${restaurantId}`}, 0))`;
-    const count = await tx.retentionConcept.count({ where: { restaurantId } });
-    if (count === 0) {
-      await tx.retentionConcept.createMany({
-        data: DEFAULT_RETENTION_CONCEPTS.map((c) => ({ restaurantId, ...c })),
+    const seeded = await manualRetentionId(restaurantId, tx);
+    if (seeded) return seeded;
+
+    const cfg = await tx.accountingConfig.findUnique({ where: { restaurantId }, select: { retentionConceptsSeededAt: true } });
+    const rows = await tx.retentionConcept.findMany({
+      where: { restaurantId }, orderBy: [{ active: "desc" }, { createdAt: "asc" }, { id: "asc" }],
+    });
+    if (!cfg?.retentionConceptsSeededAt) {
+      if (!rows.length) {
+        await tx.retentionConcept.createMany({
+          data: DEFAULT_RETENTION_CONCEPTS.filter(c => c !== manualOnePercent).map(c => ({ restaurantId, ...c })),
+        });
+      }
+      const retentionConceptsSeededAt = new Date();
+      await tx.accountingConfig.upsert({
+        where: { restaurantId },
+        create: { restaurantId, uvtCents: UVT_DEFAULT_CENTS, retentionConceptsSeededAt },
+        update: { retentionConceptsSeededAt },
       });
     }
-    await tx.accountingConfig.upsert({
-      where: { restaurantId },
-      create: { restaurantId, uvtCents: UVT_DEFAULT_CENTS, retentionConceptsSeededAt: new Date() },
-      update: { retentionConceptsSeededAt: new Date() },
-    });
+
+    const existing = rows.find(c => c.kind === "retefuente" && (c.ratePpm ?? c.rateBps * 100) === 10_000);
+    let concept;
+    let action;
+    let summary;
+    if (existing) {
+      const changed = [];
+      if (existing.rateBps !== 100) changed.push("ratePpm");
+      if (!existing.active) changed.push("active");
+      concept = changed.length
+        ? await tx.retentionConcept.update({ where: { id: existing.id }, data: { active: true, rateBps: 100 } })
+        : existing;
+      action = "update";
+      summary = changed.length
+        ? `Editó el concepto de retefuente «${concept.name}» (1 %) — cambió: ${changed.join(", ")}`
+        : `Habilitó la selección manual del concepto de retefuente «${concept.name}» (1 %)`;
+    } else {
+      const names = new Set(rows.filter(c => c.kind === "retefuente").map(c => normalizeConceptName(c.name)));
+      let name = manualOnePercent.name;
+      for (let n = 2; names.has(normalizeConceptName(name)); n++) name = `${manualOnePercent.name} (${n})`;
+      concept = await tx.retentionConcept.create({ data: {
+        ...manualOnePercent, id: `retefuente-1pct:${restaurantId}`, restaurantId, name,
+      } });
+      action = "create";
+      summary = `Creó el concepto de retefuente «${name}» (1 %)`;
+    }
+    const after = snapshot({ ...concept, ratePpm: concept.ratePpm ?? concept.rateBps * 100 });
+    await tx.auditEvent.create({ data: {
+      id: manualRetentionEventId(restaurantId), actorEmail: "system", actorRole: "system", restaurantId,
+      kind: `retention_concept.${action}`, targetType: "retention_concept", targetId: concept.id, summary,
+      diff: { ...(existing && { before: snapshot({ ...existing, ratePpm: conceptRatePpm(existing) }) }), after },
+    } });
+    return concept.id;
   });
 }
 
@@ -111,12 +156,11 @@ async function ensureRetentionConceptsSeeded(restaurantId: string): Promise<void
  * y la exacta en `ratePpm`.
  */
 export async function loadRetentionConcepts(restaurantId: string) {
-  await ensureRetentionConceptsSeeded(restaurantId);
+  const manualId = await ensureRetentionConceptsSeeded(restaurantId);
   const rows = await db.retentionConcept.findMany({
     where: { restaurantId },
     orderBy: [{ kind: "asc" }, { name: "asc" }],
   });
-  const manualId = await manualRetentionId(restaurantId);
   return rows.map((r) => ({ ...r, ...(r.id === manualId && { manualOnly: true }), rateBps: conceptRateBps(r), ratePpm: conceptRatePpm(r) }));
 }
 

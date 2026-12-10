@@ -363,6 +363,9 @@ test("payments can be paginated, filtered and opened for review", async ({
     page.getByRole("link", { name: shownCode, exact: true }),
   ).toHaveCount(50);
   await page.getByRole("link", { name: "Siguiente", exact: true }).click();
+  await expect(page).toHaveURL((url) => url.pathname === "/operator/payments"
+    && url.searchParams.get("q") === shortCode && url.searchParams.get("page") === "2", { timeout: 10_000 });
+  await expect(page.getByRole("navigation", { name: "Paginación" }).getByText("Página 2", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("link", { name: shownCode, exact: true }),
   ).toHaveCount(4);

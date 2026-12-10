@@ -9516,8 +9516,6 @@
     "insColSuppliers": "Suppliers",
     "insColStatus": "Status",
     "insColActions": "Actions",
-    "insSortedAsc": "Ascending order",
-    "insSortedDesc": "Descending order",
     "insSortBy": "Sort by {column}",
     "insRowDetails": "See details for {name}",
     "insStatusActive": "Active",

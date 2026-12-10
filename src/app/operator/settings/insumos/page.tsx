@@ -95,10 +95,12 @@ export default async function InsumosSettingsPage({
       >
         {tSettings("backToSettings")}
       </Link>
-      <div className="font-display text-3xl mt-2 mb-1">
+      {/* Cabecera compacta: el título y la introducción no pueden costarle
+          filas a la lista. Los botones suben a su lado desde 768 px. */}
+      <div className="font-display text-3xl mt-1 leading-tight">
         {t("insumosTitle")}
       </div>
-      <p className="text-sm text-op-muted mb-6">{t("insumosIntro")}</p>
+      <p className="text-sm text-op-muted mb-3">{t("insumosIntro")}</p>
 
       <InsumosClient
         initial={initial}

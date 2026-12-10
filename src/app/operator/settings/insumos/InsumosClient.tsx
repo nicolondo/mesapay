@@ -350,11 +350,12 @@ export function InsumosClient({
    */
   function toggleSelect(id: string, shift = false) {
     setBulkNote(null);
-    setSelected((prev) => {
-      const result = applyRangeSelection(prev, filteredIds, id, anchor.current, shift);
-      anchor.current = result.anchor;
-      return result.selected as Set<string>;
-    });
+    // El ancla se mueve ACÁ, no dentro del actualizador: React puede llamarlo
+    // dos veces y la segunda vez ya vería el ancla nueva, con lo que el tramo
+    // se reduciría a una sola fila.
+    const from = anchor.current;
+    anchor.current = id;
+    setSelected((prev) => applyRangeSelection(prev, filteredIds, id, from, shift).selected as Set<string>);
   }
 
   /** Marca/desmarca TODOS los visibles (respeta el filtro de categoría). */
@@ -538,42 +539,46 @@ export function InsumosClient({
   }
 
   return (
-    <div className="space-y-4">
-      {/* Crear + importar con IA + búsqueda + filtros */}
-      <div className={canImport ? "flex gap-2" : ""}>
-        <button
-          type="button"
-          onClick={() => setSheet({ mode: "create" })}
-          className="flex-1 mp-btn mp-btn--primary"
-        >
-          {t("newIngredient")}
-        </button>
-        {canImport && (
-          <button
-            type="button"
-            onClick={() => setImporting(true)}
-            className="flex-1 mp-btn mp-btn--secondary"
-          >
-            <span aria-hidden>{"✨"}</span>
-            {t("impInvButton")}
-          </button>
-        )}
-      </div>
-
-      <div className="space-y-2">
+    <div className="space-y-2">
+      {/* Crear + importar con IA + búsqueda + filtros. Desde 768 px el
+          buscador comparte fila con los botones: cada fila de cabecera que
+          se ahorra es una fila de insumo que se gana. */}
+      <div className="flex flex-col md:flex-row gap-2">
         <input
           type="search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder={t("insumosSearchPlaceholder")}
           aria-label={t("insumosSearchPlaceholder")}
-          className="w-full min-h-[44px] px-4 rounded-full border border-op-border bg-op-surface text-sm focus:outline-none focus:border-op-text/40"
+          className="md:order-last flex-1 min-h-[44px] px-4 rounded-full border border-op-border bg-op-surface text-sm focus:outline-none focus:border-op-text/40"
         />
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setSheet({ mode: "create" })}
+            className="flex-1 md:flex-none mp-btn mp-btn--primary"
+          >
+            {t("newIngredient")}
+          </button>
+          {canImport && (
+            <button
+              type="button"
+              onClick={() => setImporting(true)}
+              className="flex-1 md:flex-none mp-btn mp-btn--secondary"
+            >
+              <span aria-hidden>{"✨"}</span>
+              {t("impInvButton")}
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex items-center gap-2 flex-nowrap overflow-x-auto xl:flex-wrap xl:overflow-visible">
           <select
             value={cat}
             onChange={(e) => setCat(e.target.value)}
-            className="min-h-[44px] px-3 rounded-full border border-op-border bg-op-surface text-sm max-w-[220px]"
+            className="shrink-0 min-h-[44px] px-3 rounded-full border border-op-border bg-op-surface text-sm max-w-[220px]"
           >
             <option value="all">{t("allCategories")}</option>
             {categories.map((c) => (
@@ -593,7 +598,7 @@ export function InsumosClient({
                 setBulkNote(null);
               }}
               aria-label={t("insTaxFilterLabel")}
-              className="min-h-[44px] px-3 rounded-full border border-op-border bg-op-surface text-sm max-w-[220px]"
+              className="shrink-0 min-h-[44px] px-3 rounded-full border border-op-border bg-op-surface text-sm max-w-[220px]"
             >
               <option value={INGREDIENT_TAX_ALL}>{t("insTaxFilterAll")}</option>
               {taxFilterValues.map((value) => (
@@ -605,7 +610,7 @@ export function InsumosClient({
               ))}
             </select>
           )}
-          <div className="mp-seg" role="tablist">
+          <div className="mp-seg shrink-0" role="tablist">
             {(
               [
                 ["active", t("filterActive")],
@@ -635,14 +640,13 @@ export function InsumosClient({
               onClick={() => setOnlyDeletable((on) => !on)}
               aria-pressed={onlyDeletable}
               title={t("noMovementsHint")}
-              className="mp-chip"
+              className="mp-chip shrink-0"
             >
               {t("filterNoMovements")}
               <span className="mp-chip__count">{deletableScoped.length}</span>
             </button>
           )}
         </div>
-        <p className="text-xs text-op-muted">{t(onlyDeletable ? "noMovementsHint" : "ingredientArchiveHint")}</p>
       </div>
 
       {rowError && <div role="alert" className="text-xs text-danger">{rowError}</div>}
@@ -921,9 +925,11 @@ export function InsumosClient({
       ) : (
         <>
           {/* Cuántos se están viendo + cómo funciona el rango con Shift. */}
-          <div className="flex items-baseline justify-between gap-2 text-[11px] text-op-muted">
-            <span>{t("insCount", { count: filtered.length })}</span>
-            <span className="hidden md:inline">{t("insSelectHint")}</span>
+          {/* Recuento + las dos ayudas en UNA línea. */}
+          <div className="flex items-baseline justify-between gap-3 text-[11px] text-op-muted">
+            <span className="shrink-0">{t("insCount", { count: filtered.length })}</span>
+            <span className="hidden xl:inline truncate">{t(onlyDeletable ? "noMovementsHint" : "ingredientArchiveHint")}</span>
+            <span className="shrink-0">{t("insSelectHint")}</span>
           </div>
           {/* Desde 768 px, la tabla densa; abajo, tarjetas de dos líneas. */}
           {table ? (

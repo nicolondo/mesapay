@@ -30,10 +30,12 @@ export function TaxCell({ tax }: { tax: EffectiveIngredientTax | null }) {
   const label = useLineTaxLabel();
   if (!tax) return <span className="text-op-muted">{t("insTaxNone")}</span>;
   if (tax.origin === "ingredient") return <span>{label(tax.choice)}</span>;
+  // Atenuado y con su origen al lado, en la MISMA línea: así todas las filas
+  // miden lo mismo y caben más insumos por pantalla.
   return (
     <span className="text-op-muted" title={t("insTaxFromHistoryTitle")}>
       {label(tax.choice)}
-      <span className="block text-[10px] leading-tight">{t("insTaxFromHistory")}</span>
+      <span className="text-[10px]">{" · "}{t("insTaxFromHistory")}</span>
     </span>
   );
 }
@@ -51,14 +53,30 @@ export function costText(
   return `${formatMoney(cents, { currency, locale, fractionDigits: 2 })}/${referencePriceUnit(measureKind)}`;
 }
 
-const COLUMNS: { key: IngredientSortColumn; labelKey: string; align?: "right" | "center" }[] = [
+/**
+ * Las columnas, con revelado progresivo: en un escritorio angosto (con la
+ * barra lateral, 1024 px dejan ~710 px de ancho útil) mandan nombre,
+ * impuesto, costo y acciones; categoría, unidad y proveedores aparecen
+ * cuando hay sitio. Así la tabla nunca necesita scroll horizontal ni recorta
+ * las acciones.
+ *
+ * El ESTADO no gasta una columna: sus etiquetas («Archivado», «No
+ * inventariable») van junto al nombre, que es donde se leen. Ordenar por
+ * estado lo cubre el filtro Activos / Archivados / Todos, que ya existe.
+ */
+const COLUMNS: {
+  key: IngredientSortColumn;
+  labelKey: string;
+  align?: "right" | "center";
+  /** Clases que la esconden mientras no haya ancho. */
+  show?: string;
+}[] = [
   { key: "name", labelKey: "insColName" },
-  { key: "category", labelKey: "insColCategory" },
-  { key: "measure", labelKey: "insColMeasure" },
+  { key: "category", labelKey: "insColCategory", show: "hidden xl:table-cell" },
+  { key: "measure", labelKey: "insColMeasure", show: "hidden xl:table-cell" },
   { key: "tax", labelKey: "insTaxColumn" },
   { key: "cost", labelKey: "insColCost", align: "right" },
-  { key: "suppliers", labelKey: "insColSuppliers", align: "center" },
-  { key: "status", labelKey: "insColStatus" },
+  { key: "suppliers", labelKey: "insColSuppliers", align: "center", show: "hidden 2xl:table-cell" },
 ];
 
 const CELL = "px-2 py-1 align-middle";
@@ -108,7 +126,7 @@ export function InsumosTable({
     `${t({ mass: "dimMass", volume: "dimVolume", count: "dimCount" }[kind])} (${BASE_UNIT_SYMBOL[kind]})`;
 
   return (
-    <div className="bg-op-surface border border-op-border rounded-2xl overflow-hidden">
+    <div className="bg-op-surface border border-op-border rounded-2xl overflow-x-auto">
       <table className="w-full text-sm border-collapse" aria-label={t("insTableLabel")}>
         <thead className="sticky top-0 z-10 bg-op-bg/95 border-b border-op-border">
           <tr>
@@ -130,6 +148,7 @@ export function InsumosTable({
                   aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
                   className={
                     "px-2 py-1.5 font-mono text-[10px] tracking-[0.12em] uppercase text-op-muted " +
+                    (col.show ? col.show + " " : "") +
                     (col.align === "right" ? "text-right" : col.align === "center" ? "text-center" : "text-left")
                   }
                 >
@@ -184,7 +203,7 @@ export function InsumosTable({
                     className="accent-terracotta w-4 h-4 align-middle"
                   />
                 </td>
-                <td className={CELL + " max-w-[22rem]"}>
+                <td className={CELL + " max-w-[11rem] xl:max-w-[18rem]"}>
                   <button
                     type="button"
                     onClick={() => onEdit(i)}
@@ -194,12 +213,23 @@ export function InsumosTable({
                     {(i.sku || i.barcode) && (
                       <span className="ml-2 text-[11px] text-op-muted font-mono">{i.sku ?? i.barcode}</span>
                     )}
+                    {/* El estado, junto al nombre: no gasta una columna. */}
+                    {!i.active && (
+                      <span className="ml-2 px-1.5 py-0.5 rounded-full bg-paper text-op-muted text-[10px] font-medium">
+                        {t("ingredientArchivedBadge")}
+                      </span>
+                    )}
+                    {i.trackInventory === false && (
+                      <span className="ml-2 px-1.5 py-0.5 rounded-full bg-paper text-op-muted text-[10px] font-medium">
+                        {t("nonInventoriable")}
+                      </span>
+                    )}
                   </button>
                 </td>
-                <td className={CELL + " text-op-muted max-w-[10rem] truncate"}>
+                <td className={CELL + " hidden xl:table-cell text-op-muted max-w-[10rem] truncate"}>
                   {i.category ?? t("noCategory")}
                 </td>
-                <td className={CELL + " text-op-muted whitespace-nowrap"}>{dimName(i.measureKind)}</td>
+                <td className={CELL + " hidden xl:table-cell text-op-muted whitespace-nowrap"}>{dimName(i.measureKind)}</td>
                 <td className={CELL + " whitespace-nowrap"}>
                   <TaxCell tax={taxOf(i)} />
                 </td>
@@ -215,30 +245,15 @@ export function InsumosTable({
                     {cost ?? <span className="text-op-muted">{t("insTaxNone")}</span>}
                   </button>
                 </td>
-                <td className={CELL + " text-center tabular-nums text-op-muted"}>{i._count.supplierItems}</td>
-                <td className={CELL + " whitespace-nowrap"}>
-                  <span className="flex items-center gap-1">
-                    {!i.active && (
-                      <span className="px-1.5 h-5 inline-flex items-center rounded-full bg-paper text-op-muted text-[10px] font-medium">
-                        {t("ingredientArchivedBadge")}
-                      </span>
-                    )}
-                    {i.trackInventory === false && (
-                      <span className="px-1.5 h-5 inline-flex items-center rounded-full bg-paper text-op-muted text-[10px] font-medium">
-                        {t("nonInventoriable")}
-                      </span>
-                    )}
-                    {i.active && i.trackInventory !== false && (
-                      <span className="text-[11px] text-op-muted">{t("insStatusActive")}</span>
-                    )}
-                  </span>
+                <td className={CELL + " hidden 2xl:table-cell text-center tabular-nums text-op-muted"}>
+                  {i._count.supplierItems}
                 </td>
                 <td className={CELL + " text-right whitespace-nowrap"}>
                   <button
                     type="button"
                     onClick={() => onEdit(i)}
                     aria-label={t("editIngredientNamed", { name: i.name })}
-                    className="px-2 py-1 rounded-full text-xs font-medium hover:bg-op-bg focus-visible:outline-2 focus-visible:outline-offset-2"
+                    className="px-1.5 py-1 rounded-full text-[11px] font-medium hover:bg-op-bg focus-visible:outline-2 focus-visible:outline-offset-2"
                   >
                     {t("editIngredientAction")}
                   </button>
@@ -249,7 +264,7 @@ export function InsumosTable({
                     aria-label={t(i.active ? "archiveIngredientNamed" : "restoreIngredientNamed", { name: i.name })}
                     aria-busy={togglingId === i.id}
                     className={
-                      "px-2 py-1 rounded-full text-[11px] font-medium disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 " +
+                      "px-1.5 py-1 rounded-full text-[11px] font-medium disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 " +
                       (i.active ? "text-danger hover:bg-danger/10" : "text-ok hover:bg-ok/10")
                     }
                   >
@@ -261,7 +276,7 @@ export function InsumosTable({
                       onClick={() => onDelete(i)}
                       disabled={togglingId !== null || busy}
                       aria-label={t("deleteIngredientNamed", { name: i.name })}
-                      className="px-2 py-1 rounded-full text-[11px] font-medium text-danger hover:bg-danger/10 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2"
+                      className="px-1.5 py-1 rounded-full text-[11px] font-medium text-danger hover:bg-danger/10 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2"
                     >
                       {t("deleteIngredient")}
                     </button>
@@ -272,7 +287,7 @@ export function InsumosTable({
               isOpen ? (
                 <tr key={i.id + ":detail"} className="border-b border-op-border bg-op-bg/40">
                   <td className="px-2 py-2" />
-                  <td colSpan={8} className="px-2 py-2">
+                  <td colSpan={7} className="px-2 py-2">
                     <IngredientCostSummary ingredient={i} currency={currency} />
                     <div className="text-xs text-op-muted mt-1">
                       {i.referencePriceCents != null

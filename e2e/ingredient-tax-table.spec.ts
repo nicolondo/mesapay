@@ -1,0 +1,166 @@
+import { test, expect, type Page } from "@playwright/test";
+import { PrismaClient } from "@prisma/client";
+import bcrypt from "bcryptjs";
+import { randomUUID } from "node:crypto";
+import es from "../messages/es.json";
+
+const databaseUrl = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
+test.skip(!["localhost", "127.0.0.1"].includes(databaseUrl.hostname) || !/^\/mesapay_.*validation$/.test(databaseUrl.pathname) || !/^http:\/\/localhost:/.test(process.env.PLAYWRIGHT_BASE_URL ?? ""), "Isolated local app and validation database required");
+const db = new PrismaClient();
+const t = es.opErp;
+
+/**
+ * Un comercio con insumos de impuesto conocido:
+ *  · «Arroz…»  impuesto propio IVA 19 %;
+ *  · «Aceite…» sin impuesto propio pero comprado al 5 % (historial);
+ *  · «Azúcar…» sin impuesto ni compras («—»);
+ *  · ocho más para que el tramo con Shift tenga de dónde agarrar.
+ */
+async function setup(page: Page) {
+  const token = randomUUID(), password = `Tax-${token}`;
+  const clientHeaders = { "x-real-ip": `127.2.${parseInt(token.slice(0, 2), 16)}.${parseInt(token.slice(2, 4), 16)}` };
+  await page.setExtraHTTPHeaders(clientHeaders);
+  await page.route(/^https?:\/\//, route => ["localhost", "127.0.0.1"].includes(new URL(route.request().url()).hostname) ? route.continue() : route.abort());
+  const restaurant = await db.restaurant.create({ data: { name: "Impuesto de insumos", slug: `tax-${token}`, country: "CO", enabledModules: ["inventory", "purchasing", "recipes"] } });
+  const user = await db.user.create({ data: { email: `tax-${token}@example.test`, passwordHash: await bcrypt.hash(password, 4), role: "operator", restaurantId: restaurant.id } });
+  const mk = (name: string, data: Record<string, unknown> = {}) =>
+    db.ingredient.create({ data: { restaurantId: restaurant.id, name, measureKind: "mass", ...data } });
+
+  const own = await mk("Arroz con impuesto propio", { purchaseTaxIvaPct: 19 });
+  const hist = await mk("Aceite con historial");
+  const none = await mk("Azúcar sin nada");
+  const filler = [];
+  for (let n = 0; n < 8; n += 1) filler.push(await mk(`Relleno ${String(n).padStart(2, "0")}`));
+
+  const supplier = await db.supplier.create({ data: { restaurantId: restaurant.id, name: "Proveedor" } });
+  await db.purchaseOrder.create({ data: {
+    restaurantId: restaurant.id, supplierId: supplier.id, number: 1, status: "received",
+    items: { create: [{ ingredientId: hist.id, qtyOrderedBase: 1000, expectedCostCents: 100_000, taxPct: 5 }] },
+  } });
+
+  const csrf = await (await page.request.get("/api/auth/csrf")).json();
+  const login = await page.request.post("/api/auth/callback/credentials", {
+    headers: { ...clientHeaders, "X-Auth-Return-Redirect": "1" },
+    form: { csrfToken: csrf.csrfToken, email: user.email, password, callbackUrl: `${process.env.PLAYWRIGHT_BASE_URL}/operator/settings/insumos` },
+  });
+  expect(login.ok()).toBe(true);
+  await page.goto("/operator/settings/insumos");
+  await page.waitForLoadState("networkidle");
+  return { restaurant, own, hist, none, filler, cleanup: async () => {
+    await db.purchaseOrder.deleteMany({ where: { restaurantId: restaurant.id } });
+    await db.user.delete({ where: { id: user.id } });
+    await db.restaurant.delete({ where: { id: restaurant.id } });
+  } };
+}
+
+const row = (page: Page, name: string) => page.locator("tr, li").filter({ hasText: name }).first();
+/**
+ * Elige un impuesto en el filtro, reintentando hasta que el valor QUEDE: un
+ * select es un control de React y antes de hidratar la página el cambio no
+ * se sostiene (le pasa igual al filtro de categoría, que ya existía).
+ */
+async function setTaxFilter(page: Page, value: string) {
+  const filter = page.getByLabel(t.insTaxFilterLabel, { exact: true });
+  await expect(async () => {
+    await filter.selectOption(value);
+    expect(await filter.inputValue()).toBe(value);
+  }).toPass({ timeout: 10_000 });
+}
+const boxOf = (page: Page, name: string) => page.getByRole("checkbox", { name: t.bulkSelectRow.replace("{name}", name) });
+
+test.describe("escritorio", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("la columna de impuesto distingue el propio del de la última compra", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      await expect(page.getByRole("table", { name: t.insTableLabel })).toBeVisible();
+      // Propio: solo el impuesto, sin la coletilla del historial.
+      await expect(row(page, f.own.name)).toContainText("IVA 19%");
+      await expect(row(page, f.own.name)).not.toContainText(t.insTaxFromHistory);
+      // De la última compra: el impuesto Y dicho de dónde sale.
+      await expect(row(page, f.hist.name)).toContainText("IVA 5%");
+      await expect(row(page, f.hist.name)).toContainText(t.insTaxFromHistory);
+      // Sin ninguno: el guion.
+      await expect(row(page, f.none.name)).toContainText("—");
+      // La lista densa no obliga a desplazarse en horizontal.
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    } finally { await f.cleanup(); }
+  });
+
+  test("el filtro de impuesto usa el valor efectivo y se combina con la búsqueda", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      await setTaxFilter(page, "iva:19");
+      await expect(page.getByText(f.own.name, { exact: true })).toBeVisible();
+      await expect(page.getByText(f.hist.name, { exact: true })).toHaveCount(0);
+      // «Sin definir» encuentra justo los que no tienen ninguno.
+      await setTaxFilter(page, "unset");
+      await expect(page.getByText(f.none.name, { exact: true })).toBeVisible();
+      await expect(page.getByText(f.own.name, { exact: true })).toHaveCount(0);
+      await expect(page.getByText(f.hist.name, { exact: true })).toHaveCount(0);
+      // El de la última compra cae bajo SU valor, no bajo «sin definir».
+      await setTaxFilter(page, "iva:5");
+      await expect(page.getByText(f.hist.name, { exact: true })).toBeVisible();
+    } finally { await f.cleanup(); }
+  });
+
+  test("Shift selecciona el tramo y «Aplicar impuesto» lo guarda en todos", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      const first = f.filler[1].name, last = f.filler[4].name;
+      await boxOf(page, first).click();
+      await boxOf(page, last).click({ modifiers: ["Shift"] });
+      // El tramo son los cuatro: 1, 2, 3 y 4.
+      await expect(page.getByText(t.bulkSelectedCount.replace(/.*other \{#/, "4").replace(/\}.*/, ""), { exact: false })).toBeVisible();
+      for (const n of [1, 2, 3, 4]) await expect(boxOf(page, f.filler[n].name)).toBeChecked();
+      await expect(boxOf(page, f.filler[0].name)).not.toBeChecked();
+      await expect(boxOf(page, f.filler[5].name)).not.toBeChecked();
+      // Marcar con Shift no deja texto de la página seleccionado.
+      expect(await page.evaluate(() => (window.getSelection()?.toString() ?? "").trim())).toBe("");
+
+      await page.getByRole("button", { name: t.bulkChangeTax, exact: true }).click();
+      await page.getByLabel(t.insTaxFieldLabel, { exact: true }).selectOption("iva:19+inc");
+      await page.getByRole("button", { name: /Aplicar a 4/ }).click();
+
+      const ids = [1, 2, 3, 4].map((n) => f.filler[n].id);
+      await expect.poll(async () => (await db.ingredient.findMany({
+        where: { id: { in: ids } }, select: { purchaseTaxIvaPct: true, purchaseTaxInc: true },
+      })).every((i) => i.purchaseTaxIvaPct === 19 && i.purchaseTaxInc)).toBe(true);
+      // Y nadie más quedó tocado.
+      expect(await db.ingredient.findUniqueOrThrow({ where: { id: f.filler[0].id } })).toMatchObject({ purchaseTaxIvaPct: null, purchaseTaxInc: false });
+      await page.reload();
+      await expect(row(page, f.filler[2].name)).toContainText("IVA 19%");
+    } finally { await f.cleanup(); }
+  });
+
+  test("archivar en bloque archiva solo lo marcado", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      await boxOf(page, f.filler[0].name).click();
+      await boxOf(page, f.filler[2].name).click({ modifiers: ["Shift"] });
+      await page.getByRole("button", { name: t.bulkArchive, exact: true }).click();
+      await expect.poll(async () => (await db.ingredient.findMany({
+        where: { id: { in: [0, 1, 2].map((n) => f.filler[n].id) }, active: false },
+      })).length).toBe(3);
+      expect((await db.ingredient.findUniqueOrThrow({ where: { id: f.filler[3].id } })).active).toBe(true);
+    } finally { await f.cleanup(); }
+  });
+});
+
+test.describe("celular", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("la tarjeta compacta muestra el impuesto y no es una tabla apretada", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      await expect(page.getByRole("table", { name: t.insTableLabel })).toHaveCount(0);
+      await expect(row(page, f.own.name)).toContainText("IVA 19%");
+      await expect(row(page, f.hist.name)).toContainText(t.insTaxFromHistory);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+      // Sigue cabiendo lo esencial: editar y archivar, al abrir el detalle.
+      await page.getByRole("button", { name: t.insRowDetails.replace("{name}", f.own.name) }).click();
+      await expect(page.getByRole("button", { name: t.editIngredientNamed.replace("{name}", f.own.name) })).toBeVisible();
+    } finally { await f.cleanup(); }
+  });
+});

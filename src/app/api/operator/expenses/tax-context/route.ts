@@ -42,6 +42,7 @@ async function GETHandler() {
       accountCode: c.accountCode,
       active: c.active,
       catalogKey: c.catalogKey,
+      manualOnly: c.manualOnly,
     })),
     uvtCents: cfg.uvtCents,
     ivaDeductible: tenant?.purchaseIvaDeductible ?? false,

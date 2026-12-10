@@ -21,6 +21,8 @@ export type RetentionConceptInput = {
   base: "subtotal" | "tax" | string;
   thresholdUvt: number;
   accountCode: string;
+  /** Disponible para selección explícita, fuera de sugerencias y revisiones de umbral. */
+  manualOnly?: boolean;
   /** Clave del catálogo de donde nació (elige la retefuente por tema). */
   catalogKey?: string | null;
 };

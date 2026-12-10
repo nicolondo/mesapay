@@ -45,6 +45,7 @@ async function GETHandler() {
         thresholdUvt: c.thresholdUvt,
         accountCode: c.accountCode,
         catalogKey: c.catalogKey,
+        manualOnly: c.manualOnly,
       })),
     uvtCents: uvtDelAno(bogotaYear(), Math.round(cfg.uvtCents / 100)) * 100,
   });

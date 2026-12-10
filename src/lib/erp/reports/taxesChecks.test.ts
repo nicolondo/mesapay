@@ -214,6 +214,27 @@ describe("retenciones con conceptos creados por el comercio", () => {
   const ica: RetentionConceptFull = { kind: "reteica", name: "ReteICA Bogotá", rateBps: 41.4, base: "subtotal", thresholdUvt: 0, active: true };
   const line = (netCents: number) => [{ netCents, taxPct: 0, taxCents: null, nonDeductibleTaxCents: 0 }];
 
+  it.each([false, true])("el 1 % manual no altera omitidas ni bajo umbral en compras y gastos (%s)", (conCompras) => {
+    const manual = { ...uno, name: "Retención en la fuente (1%)", catalogKey: null, thresholdUvt: 0, manualOnly: true };
+    const input = base({
+      concepts: conCompras ? [manual, compras] : [manual],
+      purchases: [
+        purchase("sin", { lines: line(100_000_000) }),
+        purchase("con", { lines: line(UVT), retefuenteCents: 100 }),
+      ],
+      expenses: [0, 100].map((ret, i) => ({
+        expenseId: "g" + i, document: "Gasto", dateIso: "2026-10-06T15:00:00Z", category: "Otro",
+        documentType: "charge_account", supplierName: "Proveedor", supplierTaxId: null,
+        baseCents: ret ? UVT : 100_000_000, ivaPct: 0, ivaCents: 0, nonDeductibleIvaCents: 0,
+        incCents: 0, retefuenteCents: ret, reteIvaCents: 0, reteIcaCents: 0, href: "/",
+      })),
+    });
+    expect(get(input, "retencionOmitida").rows.map(r => [r.conceptName, r.amountCents])).toEqual(
+      conCompras ? [[compras.name, 2_500_000], [compras.name, 2_500_000]] : [],
+    );
+    expect(get(input, "retencionBajoUmbral").rows.map(r => r.conceptName)).toEqual(conCompras ? [compras.name, compras.name] : []);
+  });
+
   it("la del 1 % es la única retefuente activa: omitida si no se practicó desde 2 UVT", () => {
     const input = base({
       concepts: [uno],

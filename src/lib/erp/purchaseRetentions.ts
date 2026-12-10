@@ -55,10 +55,10 @@ export type SuggestedPurchaseRetention = {
  * UNO (no «compras» y «servicios» a la vez, aunque los dos estén activos
  * para los gastos); el operador cambia a otro desde «+ Agregar retención».
  */
-export function pickPurchaseRetefuenteConcept<T extends Pick<RetentionConceptInput, "kind" | "name" | "catalogKey">>(
+export function pickPurchaseRetefuenteConcept<T extends Pick<RetentionConceptInput, "kind" | "name" | "catalogKey" | "manualOnly">>(
   concepts: readonly T[],
 ): T | null {
-  const candidates = concepts.filter((c) => c.kind === "retefuente");
+  const candidates = concepts.filter((c) => c.kind === "retefuente" && !c.manualOnly);
   return candidates.find((c) => retentionTopic(c) === "compras") ?? candidates[0] ?? null;
 }
 

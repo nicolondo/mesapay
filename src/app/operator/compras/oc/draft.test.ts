@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_INC_PCT } from "@/lib/erp/purchaseLineTax";
 import {
   discountAmountCents,
   parseDiscountInput,
@@ -148,6 +149,39 @@ describe("elegir el insumo recuerda lo de este proveedor", () => {
   it("presentación pedida antes sin precio en la lista: las presentaciones y el precio de esa orden", () => {
     const l = pickIngredient(blankLine(1), eggs, catalog);
     expect(l).toMatchObject({ unit: PRES, qtyRaw: "4", priceRaw: "18000", priceSource: "history" });
+  });
+
+  it("el impuesto DEFINIDO en el insumo manda sobre el de la última compra", () => {
+    // El arroz se compró al 5 %; la ficha del insumo dice 19 % + consumo.
+    const l = pickIngredient(blankLine(1), { ...rice, purchaseTaxIvaPct: 19, purchaseTaxInc: true }, catalog);
+    expect(l).toMatchObject({ tax: { ivaPct: 19, inc: true }, incIsPct: true });
+    // Y lo demás que recuerda del proveedor no cambia.
+    expect(l).toMatchObject({ unit: "kg", qtyRaw: "0.5", priceRaw: "4500", priceSource: "history" });
+  });
+
+  it("«sin impuesto» definido en el insumo también manda sobre el historial", () => {
+    const l = pickIngredient(blankLine(1), { ...rice, purchaseTaxIvaPct: 0, purchaseTaxInc: false }, catalog);
+    expect(l).toMatchObject({ tax: { ivaPct: 0, inc: false } });
+  });
+
+  it("sin impuesto en el insumo, sigue mandando el de la última compra", () => {
+    const l = pickIngredient(blankLine(1), { ...rice, purchaseTaxIvaPct: null, purchaseTaxInc: false }, catalog);
+    expect(l).toMatchObject({ tax: { ivaPct: 5, inc: false } });
+  });
+
+  it("sin nada definido ni historial, el insumo con impuesto lo aporta igual", () => {
+    const l = pickIngredient(blankLine(1), { ...sugar, purchaseTaxIvaPct: 19, purchaseTaxInc: false }, catalog);
+    expect(l).toMatchObject({ tax: { ivaPct: 19, inc: false }, priceSource: "reference" });
+  });
+
+  it("el consumo del insumo arranca en el % por defecto y es editable", () => {
+    const l = pickIngredient(blankLine(1), { ...sugar, purchaseTaxIvaPct: 0, purchaseTaxInc: true }, catalog);
+    expect(l).toMatchObject({ tax: { ivaPct: 0, inc: true }, incRaw: String(DEFAULT_INC_PCT), incIsPct: true });
+  });
+
+  it("el insumo sin consumo no arrastra el % del consumo de la compra anterior", () => {
+    const l = pickIngredient(blankLine(1), { ...oil, purchaseTaxIvaPct: 19, purchaseTaxInc: false }, catalog);
+    expect(l).toMatchObject({ tax: { ivaPct: 19, inc: false }, incRaw: "" });
   });
 
   it("sin historia ni presentación: kg y el precio de referencia (como el formulario anterior)", () => {

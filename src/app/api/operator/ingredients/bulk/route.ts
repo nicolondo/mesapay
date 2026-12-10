@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
 import { lockStock } from "@/lib/orderLock";
 import { recordAuditEvent } from "@/lib/auditLog";
+import { ingredientTaxRow } from "@/lib/erp/ingredientTax";
 import type { ModuleSlug } from "@/lib/modules";
 
 export const dynamic = "force-dynamic";
@@ -23,6 +24,24 @@ const bodySchema = z.discriminatedUnion("action", [
     ids: z.array(z.string().min(1)).min(1).max(1000),
     measureKind: z.enum(["mass", "volume", "count"]),
   }),
+  // Impuesto de COMPRA por defecto: con qué impuesto nace la línea al agregar
+  // el insumo a una orden. `purchaseTaxIvaPct` null = QUITARLO (vuelve a
+  // mandar el historial de la última compra); 0 = «sin impuesto» a propósito.
+  // La tarifa es obligatoria aunque sea null: pedir solo el consumo dejaría
+  // la fila contradictoria (y el CHECK de la base la rechaza).
+  z.object({
+    action: z.literal("tax"),
+    ids: z.array(z.string().min(1)).min(1).max(1000),
+    purchaseTaxIvaPct: z.number().int().min(0).max(100).nullable(),
+    purchaseTaxInc: z.boolean().optional(),
+  }),
+  // Archivar / recuperar varios. Mismas reglas que el botón de la fila: el
+  // archivado es reversible y no borra existencias ni historial.
+  z.object({
+    action: z.literal("active"),
+    ids: z.array(z.string().min(1)).min(1).max(1000),
+    active: z.boolean(),
+  }),
   // Renombrar una categoría: afecta a TODOS los insumos de `from` (no depende
   // de la selección). Es gestión de categorías, no acción por-fila.
   z.object({
@@ -33,8 +52,9 @@ const bodySchema = z.discriminatedUnion("action", [
 ]);
 
 /**
- * Acciones masivas sobre insumos (misma sección Insumos): cambiar categoría
- * o cambiar la dimensión de medida de varios a la vez.
+ * Acciones masivas sobre insumos (misma sección Insumos): cambiar categoría,
+ * cambiar la dimensión de medida, fijar el impuesto de compra por defecto o
+ * archivar/recuperar varios a la vez.
  *
  * La dimensión NO se cambia en insumos con referencias que reinterpretarían
  * cantidades (proveedores, movimientos o saldo) — mismo criterio que el PATCH
@@ -92,6 +112,61 @@ async function POSTHandler(req: Request) {
       where: { id: { in: changedIds }, restaurantId: ctx.restaurantId },
       data: { category },
     });
+    return NextResponse.json({ updated: changedIds.length, skipped: 0, changedIds });
+  }
+
+  // Impuesto de compra por defecto. Solo se escriben (y se auditan) los que
+  // de verdad cambian: repetir la acción no infla la auditoría. Las dos
+  // columnas van JUNTAS — «sin definir» es un estado, no dos campos sueltos.
+  if (b.action === "tax") {
+    const next = ingredientTaxRow(
+      b.purchaseTaxIvaPct == null ? null : { ivaPct: b.purchaseTaxIvaPct, inc: b.purchaseTaxInc === true },
+    );
+    const current = await db.ingredient.findMany({
+      where: { id: { in: b.ids }, restaurantId: ctx.restaurantId },
+      select: { id: true, name: true, purchaseTaxIvaPct: true, purchaseTaxInc: true },
+    });
+    const changed = current.filter(
+      (item) => item.purchaseTaxIvaPct !== next.purchaseTaxIvaPct || item.purchaseTaxInc !== next.purchaseTaxInc,
+    );
+    if (changed.length > 0) {
+      await db.ingredient.updateMany({
+        where: { id: { in: changed.map((item) => item.id) }, restaurantId: ctx.restaurantId },
+        data: next,
+      });
+    }
+    await Promise.all(changed.map((item) => recordAuditEvent({
+      kind: "ingredient.purchase_tax.update",
+      restaurantId: ctx.restaurantId,
+      target: { type: "ingredient", id: item.id },
+      summary: item.name,
+      diff: {
+        before: { purchaseTaxIvaPct: item.purchaseTaxIvaPct, purchaseTaxInc: item.purchaseTaxInc },
+        after: next,
+      },
+    })));
+    return NextResponse.json({
+      updated: changed.length,
+      skipped: 0,
+      changedIds: changed.map((item) => item.id),
+    });
+  }
+
+  // Archivar / recuperar. El archivado es reversible y no toca existencias ni
+  // historial, así que no hay nada que omitir: los que ya estaban así
+  // simplemente no cuentan como cambiados.
+  if (b.action === "active") {
+    const current = await db.ingredient.findMany({
+      where: { id: { in: b.ids }, restaurantId: ctx.restaurantId, active: !b.active },
+      select: { id: true },
+    });
+    const changedIds = current.map((item) => item.id);
+    if (changedIds.length > 0) {
+      await db.ingredient.updateMany({
+        where: { id: { in: changedIds }, restaurantId: ctx.restaurantId },
+        data: { active: b.active },
+      });
+    }
     return NextResponse.json({ updated: changedIds.length, skipped: 0, changedIds });
   }
 

@@ -19,7 +19,8 @@ import {
   persistedOrderDiscounts,
   resolveOrderDiscounts,
 } from "@/lib/erp/purchaseDiscount";
-import { lineIncCents, PURCHASE_MAX_CENTS, type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
+import { DEFAULT_INC_PCT, lineIncCents, PURCHASE_MAX_CENTS, type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
+import { ingredientTax } from "@/lib/erp/ingredientTax";
 import { poTotals } from "@/lib/erp/purchaseTax";
 import type { PurchaseRetentionTotals } from "@/lib/erp/purchaseRetentions";
 import type { SupplierHistoryItem } from "@/lib/erp/supplierHistory";
@@ -39,6 +40,9 @@ export type OcIngredient = {
   measureKind: MeasureKind;
   /** Precio de referencia por kg/L/un, en centavos. */
   referencePriceCents?: number | null;
+  /** Impuesto de COMPRA definido en su ficha (null = sin definir). */
+  purchaseTaxIvaPct?: number | null;
+  purchaseTaxInc?: boolean;
 };
 
 /** Presentación de la lista de precios del proveedor (A0). */
@@ -312,6 +316,11 @@ export function defaultUnit(kind: MeasureKind, hasPresentation: boolean, hist: S
  * última vez (presentación o unidad, cantidad, IVA y consumo) y precarga el
  * precio: el último de la lista de precios, el de la última orden o el de
  * referencia del insumo, en ese orden.
+ *
+ * El IMPUESTO va aparte y con su propia precedencia: el definido en la ficha
+ * del insumo manda (incluido «sin impuesto», que alguien eligió a propósito);
+ * si no lo tiene, el de la última compra, como siempre; si no, nada. La línea
+ * sigue siendo editable y nada de esto toca compras ya hechas.
  */
 export function pickIngredient(
   line: OcLine,
@@ -334,7 +343,14 @@ export function pickIngredient(
     else if (unit !== PRES) qtyRaw = baseToUnitQty(hist.qtyBase, unit, kind, null, dec);
   }
   const price = suggestPrice(ingredient, supplierItem, hist, unit, fmt.step);
-  const tax: LineTaxChoice = hist ? { ivaPct: hist.taxPct, inc: hist.incPct != null } : line.tax;
+  const own = ingredientTax({
+    purchaseTaxIvaPct: ingredient.purchaseTaxIvaPct ?? null,
+    purchaseTaxInc: ingredient.purchaseTaxInc ?? false,
+  });
+  const tax: LineTaxChoice = own ?? (hist ? { ivaPct: hist.taxPct, inc: hist.incPct != null } : line.tax);
+  // El % del consumo: el de la última compra solo si ESE impuesto es el que
+  // quedó; con el del insumo se propone el % por defecto (y se edita).
+  const incFromHist = !own && hist?.incPct != null;
   return {
     ...line,
     ingredient,
@@ -345,8 +361,12 @@ export function pickIngredient(
     priceSource: price?.source ?? null,
     totalRaw: null,
     tax,
-    incRaw: hist?.incPct != null ? formatQty(hist.incPct, dec) : hist ? "" : line.incRaw,
-    incIsPct: hist ? true : line.incIsPct,
+    incRaw: incFromHist
+      ? formatQty(hist!.incPct!, dec)
+      : own
+        ? (own.inc ? String(DEFAULT_INC_PCT) : "")
+        : hist ? "" : line.incRaw,
+    incIsPct: own || hist ? true : line.incIsPct,
     dupDismissed: false,
   };
 }

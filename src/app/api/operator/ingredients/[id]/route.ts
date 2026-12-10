@@ -3,6 +3,7 @@ import { barcodeTakenResponse } from "@/lib/erp/barcodeOwner";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { ingredientTaxRow } from "@/lib/erp/ingredientTax";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
@@ -43,6 +44,10 @@ const patchSchema = z.object({
   // aviso / pedir hasta cubrir el punto).
   reorderPointBase: z.number().int().min(1).max(2_000_000_000).nullable().optional(),
   reorderQtyBase: z.number().int().min(1).max(2_000_000_000).nullable().optional(),
+  // Impuesto de COMPRA por defecto: null = sin definir (vuelve a mandar el
+  // historial de la última compra). Mandar la tarifa sin el consumo lo apaga.
+  purchaseTaxIvaPct: z.number().int().min(0).max(100).nullable().optional(),
+  purchaseTaxInc: z.boolean().optional(),
 }).refine((body) => body.resetStock === undefined || body.trackInventory === false, {
   path: ["resetStock"], message: "reset_requires_inventory_disable",
 });
@@ -155,6 +160,13 @@ async function PATCHHandler(
           ? { reorderQtyBase: b.reorderQtyBase }
           : {}),
         ...(!tracked ? { reorderPointBase: null, reorderQtyBase: null } : {}),
+        // Las dos columnas se escriben JUNTAS: «sin definir» es un estado,
+        // no dos campos que puedan quedar en desacuerdo (lo exige el CHECK).
+        ...(b.purchaseTaxIvaPct !== undefined
+          ? ingredientTaxRow(
+              b.purchaseTaxIvaPct == null ? null : { ivaPct: b.purchaseTaxIvaPct, inc: b.purchaseTaxInc === true },
+            )
+          : {}),
       },
     });
     return { ingredient, previousPrice: latest.referencePriceCents ?? null, previousMeasureKind: latest.measureKind };

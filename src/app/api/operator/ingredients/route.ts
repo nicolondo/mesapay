@@ -2,6 +2,7 @@ import { secureApi } from "@/lib/secureApi";
 import { barcodeTakenResponse } from "@/lib/erp/barcodeOwner";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { ingredientTaxRow } from "@/lib/erp/ingredientTax";
 import { Prisma, type Ingredient } from "@prisma/client";
 import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
@@ -28,6 +29,9 @@ const createSchema = z.object({
   barcode: z.string().max(BARCODE_MAX_LENGTH).nullable().optional(),
   notes: z.string().trim().max(1000).nullable().optional(),
   referencePriceCents: z.number().int().min(0).max(2_000_000_000).nullable().optional(),
+  // Impuesto de COMPRA por defecto. null = sin definir (manda el historial).
+  purchaseTaxIvaPct: z.number().int().min(0).max(100).nullable().optional(),
+  purchaseTaxInc: z.boolean().optional(),
 });
 
 async function GETHandler() {
@@ -97,6 +101,11 @@ async function POSTHandler(req: Request) {
         barcode,
         notes: b.notes || null,
         referencePriceCents: b.referencePriceCents ?? null,
+        // Las dos columnas van juntas: sin tarifa definida, el consumo no
+        // significa nada (y el CHECK de la base lo exige).
+        ...ingredientTaxRow(
+          b.purchaseTaxIvaPct == null ? null : { ivaPct: b.purchaseTaxIvaPct, inc: b.purchaseTaxInc === true },
+        ),
       },
     });
   } catch (error) {

@@ -574,11 +574,11 @@ export function InsumosClient({
       </div>
 
       <div className="space-y-2">
-        <div className="flex items-center gap-2 flex-nowrap overflow-x-auto xl:flex-wrap xl:overflow-visible">
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
           <select
             value={cat}
             onChange={(e) => setCat(e.target.value)}
-            className="shrink-0 min-h-[44px] px-3 rounded-full border border-op-border bg-op-surface text-sm max-w-[220px]"
+            className="w-full min-w-0 sm:flex-1 sm:min-w-[7rem] sm:max-w-[220px] min-h-[44px] px-3 rounded-full border border-op-border bg-op-surface text-sm"
           >
             <option value="all">{t("allCategories")}</option>
             {categories.map((c) => (
@@ -598,7 +598,7 @@ export function InsumosClient({
                 setBulkNote(null);
               }}
               aria-label={t("insTaxFilterLabel")}
-              className="shrink-0 min-h-[44px] px-3 rounded-full border border-op-border bg-op-surface text-sm max-w-[220px]"
+              className="w-full min-w-0 sm:flex-1 sm:min-w-[7rem] sm:max-w-[220px] min-h-[44px] px-3 rounded-full border border-op-border bg-op-surface text-sm"
             >
               <option value={INGREDIENT_TAX_ALL}>{t("insTaxFilterAll")}</option>
               {taxFilterValues.map((value) => (
@@ -610,7 +610,7 @@ export function InsumosClient({
               ))}
             </select>
           )}
-          <div className="mp-seg shrink-0" role="tablist">
+          <div className="mp-seg sm:shrink-0" role="tablist">
             {(
               [
                 ["active", t("filterActive")],
@@ -640,7 +640,7 @@ export function InsumosClient({
               onClick={() => setOnlyDeletable((on) => !on)}
               aria-pressed={onlyDeletable}
               title={t("noMovementsHint")}
-              className="mp-chip shrink-0"
+              className="mp-chip justify-center sm:justify-start sm:shrink-0"
             >
               {t("filterNoMovements")}
               <span className="mp-chip__count">{deletableScoped.length}</span>
@@ -661,7 +661,7 @@ export function InsumosClient({
           className="sticky top-0 z-20 rounded-2xl border border-terracotta/40 bg-terracotta/5 p-3 space-y-2"
         >
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <span className="text-sm font-medium">
+            <span className="text-sm font-medium min-w-0">
               {t("bulkSelectedCount", { count: selected.size })}
               {outside > 0 && (
                 <span className="ml-2 font-normal text-[11px] text-op-muted">
@@ -865,7 +865,7 @@ export function InsumosClient({
             </div>
           )}
           {bulkMode === "tax" && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
               <IngredientTaxPicker
                 country={country}
                 value={bulkTax}
@@ -879,7 +879,7 @@ export function InsumosClient({
                 type="button"
                 onClick={() => void applyBulkTax()}
                 disabled={bulkBusy}
-                className="mp-btn mp-btn--accent mp-btn--sm shrink-0"
+                className="mp-btn mp-btn--accent mp-btn--sm w-full sm:w-auto sm:shrink-0"
               >
                 {bulkBusy ? t("saving") : t("bulkTaxApplyConfirm", { count: selected.size })}
               </button>
@@ -925,11 +925,13 @@ export function InsumosClient({
       ) : (
         <>
           {/* Cuántos se están viendo + cómo funciona el rango con Shift. */}
-          {/* Recuento + las dos ayudas en UNA línea. */}
+          {/* Recuento + ayudas. La del tramo con Shift solo donde hay puntero
+              fino y teclado (`mp-fine-pointer`): en una pantalla táctil no
+              aplica y encima llegaba al borde. */}
           <div className="flex items-baseline justify-between gap-3 text-[11px] text-op-muted">
             <span className="shrink-0">{t("insCount", { count: filtered.length })}</span>
-            <span className="hidden xl:inline truncate">{t(onlyDeletable ? "noMovementsHint" : "ingredientArchiveHint")}</span>
-            <span className="shrink-0">{t("insSelectHint")}</span>
+            <span className="truncate">{t(onlyDeletable ? "noMovementsHint" : "ingredientArchiveHint")}</span>
+            <span className="mp-fine-pointer shrink-0">{t("insSelectHint")}</span>
           </div>
           {/* Desde 768 px, la tabla densa; abajo, tarjetas de dos líneas. */}
           {table ? (
@@ -954,6 +956,8 @@ export function InsumosClient({
             />
           ) : (
             <InsumosCards
+              allSelected={allFilteredSelected}
+              onToggleAll={toggleSelectAllFiltered}
               rows={filtered}
               taxOf={taxOf}
               currency={currency}

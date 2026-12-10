@@ -148,6 +148,56 @@ test.describe("escritorio", () => {
   });
 });
 
+/**
+ * El efecto del impuesto del insumo donde de verdad importa: al agregarlo a
+ * una orden de compra, la línea nace con ÉL y no con el de la última compra.
+ * `purchase-order-form.spec.ts` cubre el caso del historial, pero su
+ * aserción del impuesto queda detrás de una expectativa de formato de número
+ * anterior a #630 que falla también en main, así que la precedencia nueva se
+ * comprueba acá de punta a punta.
+ */
+test.describe("precedencia en la orden de compra", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("la línea nace con el impuesto del insumo, por encima del de la última compra", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      // «Aceite con historial» se compró al 5 %; le ponemos 19 % + consumo
+      // en su ficha y esa debe ser la que mande.
+      await db.ingredient.update({ where: { id: f.hist.id }, data: { purchaseTaxIvaPct: 19, purchaseTaxInc: true } });
+      await page.goto("/operator/compras");
+      await page.locator("#operator-content").getByRole("button", { name: t.newOrder, exact: true }).click();
+      await page.getByTestId("oc-form").getByRole("combobox", { name: t.fieldSupplier, exact: true }).fill("Proveedor");
+      await page.getByRole("option", { name: /^Proveedor/ }).click();
+
+      const table = page.getByTestId("oc-lines-table");
+      await expect(table.getByRole("combobox", { name: t.ocItemOfLine.replace("{n}", "1") })).toBeFocused();
+      await page.keyboard.type("Aceite con historial");
+      await page.keyboard.press("Enter");
+      // Manda el del insumo (19 % + consumo), no el 5 % de la última compra.
+      await expect(table.getByRole("combobox", { name: `${t.poTaxLabel} · ${f.hist.name}` })).toHaveValue("iva:19+inc");
+    } finally { await f.cleanup(); }
+  });
+
+  test("sin impuesto en el insumo sigue mandando el de la última compra", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      await page.goto("/operator/compras");
+      await page.locator("#operator-content").getByRole("button", { name: t.newOrder, exact: true }).click();
+      await page.getByTestId("oc-form").getByRole("combobox", { name: t.fieldSupplier, exact: true }).fill("Proveedor");
+      await page.getByRole("option", { name: /^Proveedor/ }).click();
+
+      const table = page.getByTestId("oc-lines-table");
+      // Sin esperar a que la primera celda tenga el foco, lo que se teclea se
+      // pierde: el formulario crea la fila al cargar el catálogo.
+      await expect(table.getByRole("combobox", { name: t.ocItemOfLine.replace("{n}", "1") })).toBeFocused();
+      await page.keyboard.type("Aceite con historial");
+      await page.keyboard.press("Enter");
+      await expect(table.getByRole("combobox", { name: `${t.poTaxLabel} · ${f.hist.name}` })).toHaveValue("iva:5");
+    } finally { await f.cleanup(); }
+  });
+});
+
 test.describe("celular", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 

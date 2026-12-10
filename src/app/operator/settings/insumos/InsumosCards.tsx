@@ -16,6 +16,8 @@ import type { Ingredient } from "./types";
 
 export function InsumosCards({
   rows,
+  allSelected,
+  onToggleAll,
   taxOf,
   currency,
   selected,
@@ -30,6 +32,8 @@ export function InsumosCards({
   onDelete,
 }: {
   rows: Ingredient[];
+  allSelected: boolean;
+  onToggleAll: () => void;
   taxOf: (i: Ingredient) => EffectiveIngredientTax | null;
   currency: string;
   selected: ReadonlySet<string>;
@@ -49,7 +53,21 @@ export function InsumosCards({
     `${t({ mass: "dimMass", volume: "dimVolume", count: "dimCount" }[kind])} (${BASE_UNIT_SYMBOL[kind]})`;
 
   return (
-    <ul className="bg-op-surface border border-op-border rounded-2xl overflow-hidden">
+    <div className="bg-op-surface border border-op-border rounded-2xl overflow-hidden">
+      {/* En la tabla «seleccionar todos los visibles» vive en el encabezado;
+          las tarjetas no tienen encabezado, así que va aquí: en una pantalla
+          táctil es la única forma de marcar todo (no hay Shift). */}
+      <label className="flex items-center gap-3 px-3 py-2 border-b border-op-border bg-op-bg/40 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={allSelected}
+          onChange={onToggleAll}
+          className="accent-terracotta w-5 h-5"
+          aria-label={t("bulkSelectAll")}
+        />
+        <span className="text-[11px] text-op-muted">{t("bulkSelectAll")}</span>
+      </label>
+      <ul>
       {rows.map((i) => {
         const cost = costText(i, currency, locale);
         const isOpen = expanded === i.id;
@@ -160,6 +178,7 @@ export function InsumosCards({
           </li>
         );
       })}
-    </ul>
+      </ul>
+    </div>
   );
 }

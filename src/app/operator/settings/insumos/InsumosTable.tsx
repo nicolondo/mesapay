@@ -76,8 +76,17 @@ const COLUMNS: {
   { key: "measure", labelKey: "insColMeasure", show: "hidden xl:table-cell" },
   { key: "tax", labelKey: "insTaxColumn" },
   { key: "cost", labelKey: "insColCost", align: "right" },
-  { key: "suppliers", labelKey: "insColSuppliers", align: "center", show: "hidden 2xl:table-cell" },
+  { key: "suppliers", labelKey: "insColSuppliers", align: "center", show: "hidden xl:table-cell" },
 ];
+
+/**
+ * Ancho real disponible: la barra lateral del operador se come ~250 px, así
+ * que 1440 px dejan ~1110 px de tabla. «Proveedores» tiene columna propia
+ * desde xl; por debajo el dato va PEGADO AL NOMBRE, en la misma línea y sin
+ * encogerse, de modo que «sin proveedores» nunca desaparece de la lista
+ * (es lo que se veía antes de la tabla). En una sola línea para que la fila
+ * siga midiendo ~33 px: una segunda línea costaba tres insumos por pantalla.
+ */
 
 const CELL = "px-2 py-1 align-middle";
 
@@ -203,12 +212,13 @@ export function InsumosTable({
                     className="accent-terracotta w-4 h-4 align-middle"
                   />
                 </td>
-                <td className={CELL + " max-w-[11rem] xl:max-w-[18rem]"}>
+                <td className={CELL + " max-w-[10rem] xl:max-w-[14rem] 2xl:max-w-[22rem]"}>
                   <button
                     type="button"
                     onClick={() => onEdit(i)}
-                    className="block w-full text-left truncate hover:underline focus-visible:outline-2 focus-visible:outline-offset-2"
+                    className="flex w-full items-baseline gap-2 text-left hover:underline focus-visible:outline-2 focus-visible:outline-offset-2"
                   >
+                    <span className="min-w-0 truncate">
                     <span className="font-medium">{i.name}</span>
                     {(i.sku || i.barcode) && (
                       <span className="ml-2 text-[11px] text-op-muted font-mono">{i.sku ?? i.barcode}</span>
@@ -224,6 +234,11 @@ export function InsumosTable({
                         {t("nonInventoriable")}
                       </span>
                     )}
+                    </span>
+                    {/* Proveedores, mientras su columna no quepa (ver arriba). */}
+                    <span className="xl:hidden shrink-0 text-[10px] text-op-muted">
+                      {t("supplierCount", { count: i._count.supplierItems })}
+                    </span>
                   </button>
                 </td>
                 <td className={CELL + " hidden xl:table-cell text-op-muted max-w-[10rem] truncate"}>
@@ -245,7 +260,7 @@ export function InsumosTable({
                     {cost ?? <span className="text-op-muted">{t("insTaxNone")}</span>}
                   </button>
                 </td>
-                <td className={CELL + " hidden 2xl:table-cell text-center tabular-nums text-op-muted"}>
+                <td className={CELL + " hidden xl:table-cell text-center tabular-nums text-op-muted"}>
                   {i._count.supplierItems}
                 </td>
                 <td className={CELL + " text-right whitespace-nowrap"}>

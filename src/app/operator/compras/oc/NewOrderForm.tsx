@@ -67,7 +67,12 @@ import { LineCards, LineEditorSheet } from "./LineCards";
 import { OrderFooter } from "./OrderFooter";
 import { DESKTOP_QUERY, useMediaQuery, WIDE_QUERY } from "./useMediaQuery";
 
-type ApiIngredient = IngredientRef & { measureKind: MeasureKind };
+type ApiIngredient = IngredientRef & {
+  measureKind: MeasureKind;
+  /** Impuesto de compra de su ficha (null = sin definir: manda el historial). */
+  purchaseTaxIvaPct?: number | null;
+  purchaseTaxInc?: boolean;
+};
 type ApiSupplierItem = {
   id: string;
   presentationLabel: string;
@@ -198,7 +203,14 @@ export function NewOrderForm({
         if (cancelled) return;
         const ings: OcIngredient[] = ((ji.ingredients ?? []) as ApiIngredient[])
           .filter((i) => i.active)
-          .map((i) => ({ id: i.id, name: i.name, measureKind: i.measureKind, referencePriceCents: i.referencePriceCents ?? null }));
+          .map((i) => ({
+            id: i.id,
+            name: i.name,
+            measureKind: i.measureKind,
+            referencePriceCents: i.referencePriceCents ?? null,
+            purchaseTaxIvaPct: i.purchaseTaxIvaPct ?? null,
+            purchaseTaxInc: i.purchaseTaxInc ?? false,
+          }));
         const byId = new Map(ings.map((i) => [i.id, i]));
         const list: OcSupplierItem[] = ((js.supplier?.items ?? []) as ApiSupplierItem[])
           .filter((i) => i.ingredient.active)
@@ -1037,6 +1049,8 @@ export function NewOrderForm({
             <IngredientInlineForm
               initialName={creatingIng.text}
               onCreated={(ing) => {
+                // Un insumo recién creado aquí todavía no tiene impuesto de
+                // compra propio: la línea lo toma del historial, como siempre.
                 const oc: OcIngredient = { id: ing.id, name: ing.name, measureKind: ing.measureKind, referencePriceCents: null };
                 const key = creatingIng.key;
                 setIngredients((prev) => [...(prev ?? []), oc]);

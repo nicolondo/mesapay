@@ -287,6 +287,36 @@
   border-radius: 0;
   overflow: hidden;
 }
+/* Anclarlo no basta por sí solo. En la app instalada de iOS el borde
+   inferior del viewport de los elementos fijos —el `bottom: 0` de arriba—
+   tampoco llega al borde físico de la pantalla, y lo que queda debajo lo
+   pinta el fondo del documento: la franja crema de `body` que reportó el
+   dueño. El cajón de navegación, que ya se anclaba igual que esta clase,
+   necesitó exactamente estos dos resguardos (2026-11-14, #631 y #548):
+
+   1. Mientras un diálogo a pantalla completa está abierto, el fondo del
+      documento es su misma superficie. Si queda franja, se lee como
+      continuación del pie y no como otra pantalla. Sin :has() (Firefox
+      107 del datáfono) no hace falta: el problema es de Safari de iOS.
+   2. En `display-mode: standalone`, además, el diálogo se estira esa
+      misma diferencia, como las hojas inferiores (.mp-sheet, más abajo).
+      `100dvh − 100vh` es cero o negativo —nunca deja hueco— y vale cero
+      en un navegador normal.
+
+   Los dos van limitados a < lg: en escritorio el diálogo es una tarjeta
+   centrada y lo que se ve detrás es el velo, que no hay que tocar. */
+@supports selector(:has(*)) {
+  @media (max-width: 1023.98px) {
+    html:has(dialog.mp-fullscreen[open]) {
+      background-color: var(--op-surface);
+    }
+  }
+}
+@media all and (display-mode: standalone) and (max-width: 1023.98px) {
+  .mp-fullscreen {
+    bottom: calc(100dvh - 100vh);
+  }
+}
 
 /* Cajón de navegación del celular (operador y admin de plataforma): de
    borde a borde vertical, anclado arriba Y abajo al viewport de los

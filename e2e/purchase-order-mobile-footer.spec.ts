@@ -99,11 +99,13 @@ async function geometria(page: Page) {
     const pie = document.querySelector('[data-testid="oc-footer"]')!.getBoundingClientRect();
     const boton = document.querySelector('[data-testid="oc-submit"]')!.getBoundingClientRect();
     const total = document.querySelector('[data-testid="oc-total"]')!.getBoundingClientRect();
+    const cabecera = document.querySelector('[data-testid="oc-form"] > header')!.getBoundingClientRect();
     const ultimaFila = document.elementFromPoint(Math.round(innerWidth / 2), innerHeight - 1);
     return {
       viewport: { w: innerWidth, h: innerHeight },
       dialogo: { top: dialogo.top, bottom: dialogo.bottom, left: dialogo.left, right: dialogo.right },
-      pie: { top: pie.top, bottom: pie.bottom, height: pie.height },
+      pie: { top: pie.top, bottom: pie.bottom, height: pie.height, left: pie.left, right: pie.right },
+      cabecera: { left: cabecera.left, right: cabecera.right },
       boton: { top: boton.top, bottom: boton.bottom, left: boton.left, right: boton.right, height: boton.height },
       total: { left: total.left, bottom: total.bottom },
       // Qué hay pintado en la última fila de píxeles: si el diálogo se
@@ -152,6 +154,70 @@ test("celular: el diálogo cubre la pantalla y el pie se pega al borde", async (
   }
 });
 
+test("celular: el fondo del documento acompaña al diálogo (resguardo de iOS)", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "la emulación de áreas seguras y de display-mode es de CDP");
+  test.setTimeout(90_000);
+  const f = await setup(page);
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/operator/compras");
+    await setInsets(page, portrait);
+    await abrirFormulario(page);
+
+    // Si el navegador deja pantalla por debajo de lo que pinta como fijo
+    // —la franja del iPhone instalado—, lo que se ve ahí es el fondo del
+    // documento. Con el diálogo abierto ese fondo es su misma superficie.
+    const superficie = await page.evaluate(() => {
+      const html = getComputedStyle(document.documentElement).backgroundColor;
+      const pie = getComputedStyle(document.querySelector('[data-testid="oc-footer"]')!).backgroundColor;
+      return { html, pie };
+    });
+    expect(superficie.html).toBe(superficie.pie);
+
+    // Y la regla que estira el diálogo en la app instalada viaja en la
+    // hoja servida. `display-mode` no se puede emular desde CDP, así que
+    // lo que se comprueba acá es que la regla llega al navegador y el
+    // motor la entiende; el efecto sólo se ve en un iPhone instalado.
+    const instalada = await page.evaluate(() =>
+      [...document.styleSheets].some((hoja) => {
+        try {
+          return [...hoja.cssRules].some(
+            (r) =>
+              r instanceof CSSMediaRule &&
+              r.conditionText.includes("display-mode: standalone") &&
+              [...r.cssRules].some(
+                (x) => x instanceof CSSStyleRule && x.selectorText === ".mp-fullscreen" && x.style.bottom !== "",
+              ),
+          );
+        } catch {
+          return false;
+        }
+      }),
+    );
+    expect(instalada, "la compensación de standalone no llegó al navegador").toBe(true);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("escritorio: el velo de fondo no cambia con el diálogo abierto", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "la emulación de áreas seguras es de CDP");
+  test.setTimeout(90_000);
+  const f = await setup(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/operator/compras");
+    const antes = await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
+    await abrirFormulario(page);
+    const despues = await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
+    // El resguardo del fondo es sólo para el celular: acá detrás está el
+    // velo del diálogo y el fondo del documento no se toca.
+    expect(despues).toBe(antes);
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("celular en horizontal: el pie respeta el área segura lateral", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "la emulación de áreas seguras es de CDP");
   test.setTimeout(90_000);
@@ -169,6 +235,12 @@ test("celular en horizontal: el pie respeta el área segura lateral", async ({ p
     expect(g.boton.right).toBeLessThanOrEqual(g.viewport.w - landscape.right + 1);
     expect(g.total.left).toBeGreaterThanOrEqual(landscape.left - 1);
     expect(g.boton.bottom).toBeLessThanOrEqual(g.viewport.h - landscape.bottom + 1);
+    // El fondo y las líneas sí llegan de lado a lado: el relleno del área
+    // segura va en el contenido, no en el contenedor del diálogo.
+    expect(g.pie.left).toBe(0);
+    expect(g.pie.right).toBeCloseTo(g.viewport.w, 0);
+    expect(g.cabecera.left).toBe(0);
+    expect(g.cabecera.right).toBeCloseTo(g.viewport.w, 0);
   } finally {
     await f.cleanup();
   }

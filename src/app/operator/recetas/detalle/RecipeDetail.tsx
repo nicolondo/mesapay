@@ -598,7 +598,9 @@ export function RecipeDetail({
           <header
             className={
               "shrink-0 border-b border-op-border " +
-              (desktop ? "px-6 pt-5 pb-4 space-y-4" : "px-4 pt-3 pb-3 space-y-2.5")
+              (desktop
+                ? "px-6 pt-5 pb-4 space-y-4"
+                : "pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))] pt-3 pb-3 space-y-2.5")
             }
           >
             <div className="flex items-start justify-between gap-3">
@@ -643,7 +645,9 @@ export function RecipeDetail({
           <div
             className={
               "flex-1 min-h-0 overflow-y-auto overscroll-contain " +
-              (desktop ? "px-4 pb-6 space-y-6" : "px-4 pt-3 pb-6 space-y-5")
+              (desktop
+                ? "px-4 pb-6 space-y-6"
+                : "pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))] pt-3 pb-6 space-y-5")
             }
           >
             <section aria-label={t("linesTitle")}>
@@ -667,7 +671,7 @@ export function RecipeDetail({
               "shrink-0 border-t border-op-border bg-op-surface " +
               (desktop
                 ? "px-6 py-3 flex items-center gap-4"
-                : "px-4 pt-2.5 pb-[calc(10px+env(safe-area-inset-bottom))] space-y-2")
+                : "pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))] pt-2.5 pb-[calc(10px+env(safe-area-inset-bottom))] space-y-2")
             }
           >
             {desktop ? (

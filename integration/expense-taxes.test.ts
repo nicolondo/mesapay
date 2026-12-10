@@ -78,7 +78,7 @@ describe("retención seleccionada manualmente de un catálogo inactivo", () => {
     scope.restaurantId = tenant.id;
     try {
       const concepts = await loadRetentionConcepts(tenant.id);
-      expect(concepts.every((c) => !c.active)).toBe(true);
+      expect(concepts.filter((c) => c.active)).toEqual([expect.objectContaining({ manualOnly: true })]);
       const concept = concepts.find((c) => c.kind === "retefuente" && c.name.startsWith("Servicios"))!;
       const supplier = await db.supplier.create({ data: { restaurantId: tenant.id, name: "Proveedor de prueba" } });
       const body = {
@@ -108,7 +108,7 @@ describe("retención seleccionada manualmente de un catálogo inactivo", () => {
         retentions: [expect.objectContaining({ conceptId: concept.id, amountCents: 5_000_000 })],
       });
       expect(await db.retentionConcept.findUniqueOrThrow({ where: { id: concept.id } })).toMatchObject({ active: false });
-      expect(await db.retentionConcept.count({ where: { restaurantId: tenant.id, active: true } })).toBe(0);
+      expect(await db.retentionConcept.count({ where: { restaurantId: tenant.id, active: true } })).toBe(1);
       const foreign = await db.retentionConcept.findFirstOrThrow({ where: { restaurantId } });
       expect((await post({ ...body, retentions: [{ conceptId: foreign.id, amountCents: 1_000_000 }] })).body)
         .toEqual({ error: "retention_not_found" });

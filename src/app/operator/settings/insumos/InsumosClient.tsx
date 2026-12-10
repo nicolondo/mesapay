@@ -53,7 +53,7 @@ import {
   type IngredientTableRow,
 } from "@/lib/erp/ingredientTable";
 import { applyRangeSelection, selectedOutsideCount } from "@/lib/rangeSelection";
-import { splitBulkIds } from "@/lib/erp/bulkBatches";
+import { BulkPartialError, splitBulkIds } from "@/lib/erp/bulkBatches";
 import { useMediaQuery } from "@/app/operator/compras/oc/useMediaQuery";
 
 /** Desde 768 px la lista es una tabla densa; abajo, tarjetas compactas. */
@@ -445,21 +445,46 @@ export function InsumosClient({
    * que de verdad cambió. Con una selección mayor, antes se mandaba una sola
    * petición y el API la rechazaba con un error genérico.
    */
-  async function postBulk(ids: string[], body: Record<string, unknown>) {
+  /**
+   * Manda una acción masiva en lotes de como mucho `BULK_MAX_IDS`.
+   *
+   * Cada lote CONFIRMADO se aplica a la pantalla en cuanto responde, así que
+   * si uno falla a mitad lo ya hecho queda a la vista y el aviso dice cuántos
+   * alcanzaron a cambiar. Antes, un 503 en el segundo lote dejaba los 1.000
+   * primeros cambiados en la base pero con el valor viejo en la lista.
+   */
+  async function postBulk(
+    ids: string[],
+    body: Record<string, unknown>,
+    applyBatch: (changedIds: string[]) => void,
+  ) {
     let updated = 0;
-    const changedIds: string[] = [];
-    for (const batch of splitBulkIds(ids)) {
-      const r = await fetch("/api/operator/ingredients/bulk", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...body, ids: batch }),
-      });
-      if (!r.ok) throw new Error("bulk_failed");
-      const j = (await r.json()) as { updated: number; changedIds: string[] };
+    const batches = splitBulkIds(ids);
+    for (const batch of batches) {
+      let j: { updated: number; changedIds: string[] };
+      try {
+        const r = await fetch("/api/operator/ingredients/bulk", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...body, ids: batch }),
+        });
+        if (!r.ok) throw new Error("bulk_failed");
+        j = (await r.json()) as { updated: number; changedIds: string[] };
+      } catch (error) {
+        // Lo confirmado hasta aquí ya está en pantalla; se informa el avance.
+        throw new BulkPartialError(updated, error);
+      }
       updated += j.updated;
-      changedIds.push(...j.changedIds);
+      applyBatch(j.changedIds);
     }
-    return { updated, changedIds };
+    return { updated };
+  }
+
+  /** El aviso de un fallo a mitad: dice cuántos sí se aplicaron. */
+  function bulkErrorText(error: unknown): string {
+    return error instanceof BulkPartialError && error.applied > 0
+      ? t("bulkPartialFailed", { count: error.applied })
+      : t("errSaveFailed");
   }
 
   /** Aplica el impuesto elegido a TODA la selección, visible o no. */
@@ -471,12 +496,7 @@ export function InsumosClient({
     setBulkBusy(true);
     setRowError(null);
     setBulkNote(null);
-    try {
-      const { updated, changedIds } = await postBulk(ids, {
-        action: "tax",
-        purchaseTaxIvaPct: choice ? choice.ivaPct : null,
-        purchaseTaxInc: choice?.inc ?? false,
-      });
+    const applyBatch = (changedIds: string[]) => {
       const changed = new Set(changedIds);
       setItems((prev) =>
         prev.map((it) =>
@@ -485,12 +505,19 @@ export function InsumosClient({
             : it,
         ),
       );
+    };
+    try {
+      const { updated } = await postBulk(ids, {
+        action: "tax",
+        purchaseTaxIvaPct: choice ? choice.ivaPct : null,
+        purchaseTaxInc: choice?.inc ?? false,
+      }, applyBatch);
       setSelected(new Set());
       anchor.current = null;
       setBulkMode(null);
       setArchiveNotice(t("bulkTaxDone", { count: updated }));
-    } catch {
-      setRowError(t("errSaveFailed"));
+    } catch (error) {
+      setRowError(bulkErrorText(error));
     } finally {
       setBulkBusy(false);
     }
@@ -504,20 +531,21 @@ export function InsumosClient({
     setRowError(null);
     setBulkNote(null);
     try {
-      const { updated, changedIds } = await postBulk(ids, { action: "active", active });
-      const changed = new Set(changedIds);
-      setItems((prev) =>
-        prev
-          .map((it) => (changed.has(it.id) ? { ...it, active } : it))
-          // Mismo orden que el server: activos primero, luego alfabético.
-          .sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name)),
-      );
+      const { updated } = await postBulk(ids, { action: "active", active }, (changedIds) => {
+        const changed = new Set(changedIds);
+        setItems((prev) =>
+          prev
+            .map((it) => (changed.has(it.id) ? { ...it, active } : it))
+            // Mismo orden que el server: activos primero, luego alfabético.
+            .sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name)),
+        );
+      });
       setSelected(new Set());
       anchor.current = null;
       setBulkMode(null);
       setArchiveNotice(t(active ? "bulkRestoreDone" : "bulkArchiveDone", { count: updated }));
-    } catch {
-      setRowError(t("errSaveFailed"));
+    } catch (error) {
+      setRowError(bulkErrorText(error));
     } finally {
       setBulkBusy(false);
     }

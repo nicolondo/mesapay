@@ -264,7 +264,9 @@ export function LineEditorSheet({
                     isPct={l.incIsPct}
                     currency={ctl.currency}
                     placeholder="0"
-                    onChange={(incRaw, incIsPct) => ctl.patch(l.key, { incRaw, incIsPct })}
+                    // Tocar el importe del consumo (o su modalidad) es una decisión
+                    // del operador: cambiar de proveedor ya no la pisa.
+                    onChange={(incRaw, incIsPct) => ctl.patch(l.key, { incRaw, incIsPct, taxSource: "edited" })}
                     hint={
                       amounts && amounts.incCents > 0
                         ? t("poTaxIncResult", { amount: formatMoney(amounts.incCents, { currency: ctl.currency, locale, fractionDigits: "auto" }) })

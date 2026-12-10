@@ -17,3 +17,11 @@ export function splitBulkIds(ids: readonly string[]): string[][] {
   }
   return batches;
 }
+
+/** Un lote falló: `applied` son los que SÍ se alcanzaron a aplicar antes. */
+export class BulkPartialError extends Error {
+  constructor(readonly applied: number, readonly cause?: unknown) {
+    super("bulk_partial_failed");
+    this.name = "BulkPartialError";
+  }
+}

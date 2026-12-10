@@ -5,7 +5,8 @@ import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
 import { lockStock } from "@/lib/orderLock";
 import { recordAuditEvent } from "@/lib/auditLog";
-import { ingredientTaxRow, type IngredientTaxRow } from "@/lib/erp/ingredientTax";
+import { Prisma } from "@prisma/client";
+import { ingredientTaxRow } from "@/lib/erp/ingredientTax";
 import { parseIngredientTaxInput } from "@/lib/erp/ingredientTaxInput";
 import { purchaseTaxRates } from "@/lib/erp/purchaseTax";
 import { auth } from "@/auth";
@@ -134,11 +135,23 @@ async function POSTHandler(req: Request) {
     }
     // `row` no puede ser null acá: el esquema exige `purchaseTaxIvaPct`.
     const next = parsed.row ?? ingredientTaxRow(null);
+    // El actor se resuelve UNA vez, fuera de la transacción (lee la sesión).
+    const actor = await resolveActor(ctx);
     const result = await db.$transaction(async (tx) => {
-      const current = await tx.ingredient.findMany({
-        where: { id: { in: requestedIds }, restaurantId: ctx.restaurantId },
-        select: { id: true, name: true, purchaseTaxIvaPct: true, purchaseTaxInc: true },
-      });
+      // Estado anterior CON BLOQUEO DE FILA y en orden estable: dos
+      // peticiones a la vez se serializan y la segunda ve lo que escribió la
+      // primera, en vez de que las dos lean el mismo «antes». El ORDER BY
+      // evita que se bloqueen entre sí en sentidos opuestos.
+      const current = await tx.$queryRaw<
+        { id: string; name: string; purchaseTaxIvaPct: number | null; purchaseTaxInc: boolean }[]
+      >(Prisma.sql`
+        SELECT id, name, "purchaseTaxIvaPct", "purchaseTaxInc"
+          FROM "Ingredient"
+         WHERE "restaurantId" = ${ctx.restaurantId}
+           AND id IN (${Prisma.join(requestedIds)})
+         ORDER BY id
+           FOR UPDATE
+      `);
       const changed = current.filter(
         (item) => item.purchaseTaxIvaPct !== next.purchaseTaxIvaPct || item.purchaseTaxInc !== next.purchaseTaxInc,
       );
@@ -148,15 +161,24 @@ async function POSTHandler(req: Request) {
           data: next,
         });
       }
-      return { owned: current.length, changed };
+      // La auditoría va con el MISMO cliente transaccional: o se guardan el
+      // dato y su rastro, o no se guarda ninguno de los dos.
+      for (const item of changed) {
+        await recordAuditEvent({
+          kind: "ingredient.purchase_tax.update",
+          restaurantId: ctx.restaurantId,
+          actor,
+          target: { type: "ingredient", id: item.id },
+          summary: item.name,
+          diff: {
+            before: { purchaseTaxIvaPct: item.purchaseTaxIvaPct, purchaseTaxInc: item.purchaseTaxInc },
+            after: next,
+          },
+        }, tx);
+      }
+      return { owned: current.length, changedIds: changed.map((i) => i.id) };
     });
-    await recordIngredientTaxEvents(ctx, result.changed.map((item) => ({
-      id: item.id,
-      name: item.name,
-      before: { purchaseTaxIvaPct: item.purchaseTaxIvaPct, purchaseTaxInc: item.purchaseTaxInc },
-      after: next,
-    })));
-    return NextResponse.json(bulkCounts(requestedIds, result.owned, result.changed.map((i) => i.id)));
+    return NextResponse.json(bulkCounts(requestedIds, result.owned, result.changedIds));
   }
 
   // Archivar / recuperar. Igual que el botón de la fila: bajo el MISMO cierre
@@ -239,32 +261,14 @@ function bulkCounts(requestedIds: string[], ownedCount: number, changedIds: stri
   };
 }
 
-/**
- * Un evento por insumo (su trazabilidad individual es lo que se consulta),
- * resolviendo el actor UNA vez y escribiéndolos de corrido en vez de abrir
- * una sesión por cada uno.
- */
-async function recordIngredientTaxEvents(
-  ctx: { restaurantId: string; userId: string | null },
-  changes: { id: string; name: string; before: IngredientTaxRow; after: IngredientTaxRow }[],
-) {
-  if (changes.length === 0) return;
+/** El actor de la auditoría, resuelto UNA vez por petición. */
+async function resolveActor(ctx: { userId: string | null }) {
   const session = await auth();
-  const actor = {
+  return {
     userId: ctx.userId ?? session?.user?.id ?? null,
     email: session?.user?.email ?? "",
     role: session?.user?.role ?? "system",
   };
-  for (const change of changes) {
-    await recordAuditEvent({
-      kind: "ingredient.purchase_tax.update",
-      restaurantId: ctx.restaurantId,
-      actor,
-      target: { type: "ingredient", id: change.id },
-      summary: change.name,
-      diff: { before: change.before, after: change.after },
-    });
-  }
 }
 
 export const POST = secureApi(POSTHandler);

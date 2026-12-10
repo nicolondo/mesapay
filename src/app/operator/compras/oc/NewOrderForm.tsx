@@ -135,6 +135,9 @@ export function NewOrderForm({
   // Con qué impuesto nace cada insumo con ESTE proveedor, resuelto por el
   // servidor con la regla única. Así la pantalla muestra lo que se guardará.
   const [taxDefaults, setTaxDefaults] = useState<Record<string, string>>({});
+  // La consulta del impuesto por defecto falló: hay que avisarlo y no dejar
+  // guardar, porque las líneas nacerían exentas sin que nadie lo decidiera.
+  const [taxLoadFailed, setTaxLoadFailed] = useState(false);
   const [loadErr, setLoadErr] = useState(false);
   const [loadTick, setLoadTick] = useState(0);
   const catalog = useMemo<OcCatalog | null>(
@@ -228,14 +231,18 @@ export function NewOrderForm({
             lastPriceCents: i.lastPriceCents,
             ingredient: byId.get(i.ingredient.id) ?? { id: i.ingredient.id, name: i.ingredient.name, measureKind: i.ingredient.measureKind },
           }));
-        // Si no se pudo resolver, las líneas nacen sin impuesto: mejor que
-        // adivinar uno que el servidor no va a guardar.
-        const jt: { defaults?: Record<string, string> } = rt && rt.ok ? await rt.json().catch(() => ({})) : {};
-        const nextDefaults = jt.defaults ?? {};
+        // Un 503 o un timeout NO son «sin impuesto»: con el catálogo fiscal
+        // caído, una respuesta vacía guardaría la compra exenta. Se distingue
+        // la consulta FALLIDA de la respuesta válida y vacía, y mientras
+        // falle no se deja guardar.
+        const taxOk = Boolean(rt && rt.ok);
+        const jt: { defaults?: Record<string, string> } = taxOk ? await rt!.json().catch(() => ({})) : {};
+        const nextDefaults = taxOk ? (jt.defaults ?? {}) : {};
         setIngredients(ings);
         setPriceList(list);
         setHistory(jh);
         setTaxDefaults(nextDefaults);
+        setTaxLoadFailed(!taxOk);
         // Al cambiar de proveedor, las filas ya puestas se recalculan con el
         // impuesto del nuevo, salvo las que el operador tocó a mano.
         setLines((prev) => relineForSupplier(prev, nextDefaults));
@@ -324,7 +331,7 @@ export function NewOrderForm({
               ...l,
               tax: choice,
               // Elegido a mano: cambiar de proveedor ya no lo pisa.
-              taxDirty: true,
+              taxSource: "edited" as const,
               // El consumo NO se precarga con un % inventado: es un importe
               // de una compra concreta y el campo admite importe o %.
               ...(choice.inc ? {} : { incRaw: "" }),
@@ -698,6 +705,28 @@ export function NewOrderForm({
     </div>
   );
 
+  /**
+   * El catálogo fiscal no respondió (503, timeout…). Mientras tanto no se
+   * puede guardar: una línea sin impuesto resuelto se guardaría exenta sin
+   * que nadie lo decidiera. Con reintento, y sin perder lo ya escrito.
+   */
+  const taxBanner = taxLoadFailed ? (
+    <div role="alert" className="mx-4 lg:mx-6 mt-3 rounded-xl border border-danger/40 bg-danger/5 p-3 text-sm flex items-center gap-3 flex-wrap">
+      <span className="flex-1 min-w-0">{t("ocTaxDefaultsFailed")}</span>
+      <button
+        type="button"
+        onClick={() => {
+          setTaxLoadFailed(false);
+          setLoadTick((n) => n + 1);
+        }}
+        className="mp-btn mp-btn--sm mp-btn--secondary shrink-0"
+        data-testid="oc-tax-retry"
+      >
+        {t("ocRetry")}
+      </button>
+    </div>
+  ) : null;
+
   const toolbar = catalog && (
     <div className="grid grid-cols-2 lg:flex lg:flex-wrap items-center gap-2 px-4 lg:px-6 pt-4 pb-2">
       <h3 className="col-span-2 font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted lg:mr-auto">
@@ -1003,6 +1032,7 @@ export function NewOrderForm({
             pending ?? (
               <div className="flex-1 min-h-0 flex flex-col min-[1440px]:flex-row overflow-y-auto min-[1440px]:overflow-hidden">
                 <div className="min-[1440px]:flex-1 min-w-0 min-[1440px]:overflow-y-auto">
+                  {taxBanner}
                   {toolbar}
                   {linesBlock}
                 </div>
@@ -1015,6 +1045,7 @@ export function NewOrderForm({
               <div className="px-4 pt-1 pb-4 border-b border-op-border">{headerGrid}</div>
               {pending ?? (
                 <>
+                  {taxBanner}
                   {toolbar}
                   {linesBlock}
                   {asideBlock}

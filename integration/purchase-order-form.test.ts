@@ -157,8 +157,9 @@ describe("«Nueva orden» rápida", () => {
       priceList: catalog.priceList, history: history.items, defaults: recibidas,
     });
     expect(tras.tax).toEqual({ ivaPct: 19, inc: true });
-    // El % del consumo sí sale del historial de ESTE proveedor.
-    expect(tras.incRaw).toBe("8");
+    // El consumo queda MARCADO pero sin valor: su importe es de aquella
+    // compra concreta y la base no guarda si se escribió como porcentaje.
+    expect(tras.incRaw).toBe("");
   });
 
   it("otro comercio no ve la historia del proveedor", async () => {

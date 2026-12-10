@@ -251,7 +251,9 @@ function LineRow({ line: l, index, ctl }: { line: OcLine; index: number; ctl: Li
                     isPct={l.incIsPct}
                     currency={ctl.currency}
                     placeholder="0"
-                    onChange={(incRaw, incIsPct) => ctl.patch(l.key, { incRaw, incIsPct })}
+                    // Tocar el importe del consumo (o su modalidad) es una decisión
+                    // del operador: cambiar de proveedor ya no la pisa.
+                    onChange={(incRaw, incIsPct) => ctl.patch(l.key, { incRaw, incIsPct, taxSource: "edited" })}
                   />
                   {amounts && amounts.incCents > 0 && (
                     <span className="tabular-nums text-op-text">{formatMoney(amounts.incCents, { currency: ctl.currency, locale, fractionDigits: "auto" })}</span>

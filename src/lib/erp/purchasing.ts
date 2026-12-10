@@ -68,16 +68,27 @@ export type CreatePoLine = {
    */
   expectedCostCents: number;
   /**
-   * IVA % de la línea (0/5/19 CO, 0/8/16 MX).
+   * IVA % de la línea (0/5/19 CO, 0/8/16 MX). Ausente = 0, como siempre.
    *
-   * AUSENTE (undefined) ≠ CERO. Ausente significa «resuélvelo tú» y el
-   * servidor aplica la regla única (`resolveLineTaxDefault`): ficha del
-   * insumo > última compra recibida a ESE proveedor > última recibida con
-   * cualquiera > sin impuesto. Un 0 explícito es una decisión y se respeta.
-   * Así la orden sugerida por proveedor, que no manda impuesto, deja de
-   * guardar compras gravadas con IVA cero.
+   * Resolver la ausencia por nuestra cuenta rompía a los llamadores que
+   * cuentan la omisión como 0 para validar un total y después guardan: una
+   * factura de 100.000 quedaba recibida por 119.000. El valor por defecto
+   * ahora se PIDE con `taxDefault`.
    */
   taxPct?: number | null;
+  /**
+   * «Resuelve tú el impuesto de esta línea» — OPT-IN explícito.
+   *
+   * Solo lo usan los puntos de entrada que crean líneas nuevas SIN que el
+   * operador haya visto un impuesto (hoy: la orden sugerida por proveedor).
+   * Se aplica la regla única `resolveLineTaxDefault`: ficha del insumo >
+   * última compra recibida a ESE proveedor > última recibida con cualquiera
+   * > sin impuesto. Un `taxPct` explícito —incluido 0— siempre manda.
+   *
+   * NUNCA en la confirmación de una factura: allí las cifras son las del
+   * documento y el total ya se contrastó con ellas.
+   */
+  taxDefault?: boolean;
   /** IVA documental total después de descuentos; null conserva taxPct. */
   expectedTaxCents?: number | null;
   /** Consumo fijo total de la línea, no por unidad. */
@@ -129,7 +140,8 @@ export async function createPurchaseOrder(
 
   // Impuesto por defecto de las líneas que llegan SIN uno explícito. Se
   // resuelve una sola vez para toda la orden (dos consultas, sin N+1).
-  const needDefault = lines.filter((l) => l.taxPct == null).map((l) => l.ingredientId);
+  // Solo las líneas que PIDEN el valor por defecto y no traen uno explícito.
+  const needDefault = lines.filter((l) => l.taxDefault === true && l.taxPct == null).map((l) => l.ingredientId);
   const [ownTax, supplierTax, anyTax] = needDefault.length === 0
     ? [new Map<string, LineTaxChoice>(), new Map<string, LineTaxChoice>(), new Map<string, LineTaxChoice>()]
     : await Promise.all([
@@ -203,7 +215,9 @@ export async function createPurchaseOrder(
         listCostCents: line.expectedCostCents,
         discountPct: line.discountPct ?? null,
         discountCents: line.discountCents ?? null,
-        taxPct: line.taxPct == null ? defaultTaxFor(line.ingredientId).ivaPct : normalizeTaxPct(line.taxPct),
+        taxPct: line.taxDefault === true && line.taxPct == null
+          ? defaultTaxFor(line.ingredientId).ivaPct
+          : normalizeTaxPct(line.taxPct ?? 0),
         expectedTaxCents: line.expectedTaxCents ?? null,
         expectedIncCents: line.expectedIncCents ?? 0,
       });
@@ -220,7 +234,9 @@ export async function createPurchaseOrder(
         listCostCents: line.expectedCostCents,
         discountPct: line.discountPct ?? null,
         discountCents: line.discountCents ?? null,
-        taxPct: line.taxPct == null ? defaultTaxFor(line.ingredientId).ivaPct : normalizeTaxPct(line.taxPct),
+        taxPct: line.taxDefault === true && line.taxPct == null
+          ? defaultTaxFor(line.ingredientId).ivaPct
+          : normalizeTaxPct(line.taxPct ?? 0),
         expectedTaxCents: line.expectedTaxCents ?? null,
         expectedIncCents: line.expectedIncCents ?? 0,
       });

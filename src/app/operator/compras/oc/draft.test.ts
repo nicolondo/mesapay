@@ -147,8 +147,23 @@ describe("H4: cambiar de proveedor recalcula el impuesto heredado", () => {
   });
 
   it("NUNCA pisa un impuesto que el operador eligió a mano", () => {
-    const l = { ...pickIngredient(blankLine(1), rice, catalog), tax: { ivaPct: 8, inc: false }, taxDirty: true };
+    const l = { ...pickIngredient(blankLine(1), rice, catalog), tax: { ivaPct: 8, inc: false }, taxSource: "edited" as const };
     expect(relineForSupplier([l], { rice: "iva:19" })[0].tax).toEqual({ ivaPct: 8, inc: false });
+  });
+
+  it("conserva el importe del consumo que el operador escribió", () => {
+    // Hallazgo 4: cambiar de proveedor lo vaciaba aunque fuera suyo.
+    const l = {
+      ...pickIngredient(blankLine(1), oil, catalog, { dec: ".", step: 1 }),
+      incRaw: "50", incIsPct: false, taxSource: "edited" as const,
+    };
+    expect(relineForSupplier([l], { oil: "iva:19" })[0]).toMatchObject({ incRaw: "50", incIsPct: false });
+  });
+
+  it("una línea sugerida sí se recalcula", () => {
+    const l = pickIngredient(blankLine(1), oil, catalog, { dec: ".", step: 1 });
+    expect(l.taxSource).toBe("suggested");
+    expect(relineForSupplier([l], { oil: "iva:19" })[0]).toMatchObject({ tax: { ivaPct: 19, inc: false }, incRaw: "" });
   });
 
   it("una fila sin insumo todavía no se toca", () => {
@@ -156,10 +171,11 @@ describe("H4: cambiar de proveedor recalcula el impuesto heredado", () => {
     expect(relineForSupplier([vacia], { rice: "iva:19" })[0]).toEqual(vacia);
   });
 
-  it("al cambiar el impuesto se borra el consumo que venía del proveedor viejo", () => {
+  it("al recalcular una línea sugerida, el consumo queda vacío", () => {
+    // Ya nace vacío (hallazgo 4); recalcular no lo rellena con nada.
     const l = pickIngredient(blankLine(1), oil, catalog, { dec: ".", step: 1 });
-    expect(l.incRaw).toBe("8");
-    expect(relineForSupplier([l], { oil: "iva:19" })[0]).toMatchObject({ incRaw: "" });
+    expect(l.incRaw).toBe("");
+    expect(relineForSupplier([l], { oil: "iva:19+inc" })[0]).toMatchObject({ incRaw: "" });
   });
 });
 
@@ -176,9 +192,12 @@ describe("elegir el insumo recuerda lo de este proveedor", () => {
     expect(l).toMatchObject({ unit: "kg", qtyRaw: "0.5", priceRaw: "4500", priceSource: "history", tax: { ivaPct: 5, inc: false } });
   });
 
-  it("con consumo, se precarga el % que trae la última compra a ESTE proveedor", () => {
+  it("hallazgo 4: el consumo nace VACÍO aunque el historial traiga un importe", () => {
+    // La base no guarda si el consumo se escribió como % o como importe,
+    // así que no hay tasa que precargar: deducirla dividiendo daría otro
+    // impuesto a otra cantidad o a otro precio.
     const l = pickIngredient(blankLine(1), oil, catalog, { dec: ".", step: 1 });
-    expect(l).toMatchObject({ unit: "L", qtyRaw: "3", priceRaw: "9000", tax: { ivaPct: 19, inc: true }, incRaw: "8", incIsPct: true });
+    expect(l).toMatchObject({ unit: "L", qtyRaw: "3", priceRaw: "9000", tax: { ivaPct: 19, inc: true }, incRaw: "" });
   });
 
   it("H8: con consumo pero SIN importe en el historial, el campo queda vacío", () => {

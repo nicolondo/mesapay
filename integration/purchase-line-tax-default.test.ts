@@ -1,9 +1,10 @@
-// H1 — Con qué impuesto nace una línea de compra NUEVA en el SERVIDOR.
+// H1 — La PRECEDENCIA con la que el servidor resuelve el impuesto de una
+// línea nueva, cuando la petición lo pide (`taxDefault: true`).
 //
-// La orden sugerida por proveedor manda cantidad, presentación y costo, pero
-// no impuesto. Antes el servidor convertía esa ausencia en 0 % y guardaba una
-// compra gravada sin IVA. Ahora «ausente» se resuelve con la regla única y
-// «0 explícito» se respeta.
+// El disparador —opt-in, nunca global— se prueba en
+// `purchase-line-tax-optin.test.ts`. Acá se comprueban los cuatro niveles:
+// ficha del insumo > última compra recibida a ESE proveedor > última
+// recibida con cualquiera > sin impuesto.
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { db } from "../src/lib/db";
@@ -68,14 +69,14 @@ afterAll(async () => {
 describe("una línea nueva sin impuesto explícito", () => {
   it("toma el impuesto DEFINIDO en el insumo (H1: la orden sugerida ya no guarda IVA 0)", async () => {
     const ing = await makeIngredient({ purchaseTaxIvaPct: 19, purchaseTaxInc: true });
-    const order = await createOrder([{ ingredientId: ing.id, qtyBase: 1000, expectedCostCents: 100_000 }]);
+    const order = await createOrder([{ ingredientId: ing.id, qtyBase: 1000, expectedCostCents: 100_000, taxDefault: true }]);
     expect(await lineOf(order.id)).toMatchObject({ taxPct: 19 });
   });
 
   it("si el insumo no dice nada, la última compra RECIBIDA a ESE proveedor", async () => {
     const ing = await makeIngredient();
     await pastPurchase(ing.id, 5);
-    const order = await createOrder([{ ingredientId: ing.id, qtyBase: 1000, expectedCostCents: 100_000 }]);
+    const order = await createOrder([{ ingredientId: ing.id, qtyBase: 1000, expectedCostCents: 100_000, taxDefault: true }]);
     expect((await lineOf(order.id)).taxPct).toBe(5);
   });
 
@@ -83,27 +84,27 @@ describe("una línea nueva sin impuesto explícito", () => {
     const ing = await makeIngredient();
     await pastPurchase(ing.id, 5, { supplier: supplierId, at: new Date("2026-01-01") });
     await pastPurchase(ing.id, 19, { supplier: otherSupplierId, at: new Date("2026-09-01") });
-    const order = await createOrder([{ ingredientId: ing.id, qtyBase: 1000, expectedCostCents: 100_000 }]);
+    const order = await createOrder([{ ingredientId: ing.id, qtyBase: 1000, expectedCostCents: 100_000, taxDefault: true }]);
     expect((await lineOf(order.id)).taxPct).toBe(5);
   });
 
   it("sin compras a ese proveedor, vale la de cualquier otro", async () => {
     const ing = await makeIngredient();
     await pastPurchase(ing.id, 19, { supplier: otherSupplierId });
-    const order = await createOrder([{ ingredientId: ing.id, qtyBase: 1000, expectedCostCents: 100_000 }]);
+    const order = await createOrder([{ ingredientId: ing.id, qtyBase: 1000, expectedCostCents: 100_000, taxDefault: true }]);
     expect((await lineOf(order.id)).taxPct).toBe(19);
   });
 
   it("sin ficha ni historial recibido, nace SIN impuesto", async () => {
     const ing = await makeIngredient();
     await pastPurchase(ing.id, 19, { received: false });
-    const order = await createOrder([{ ingredientId: ing.id, qtyBase: 1000, expectedCostCents: 100_000 }]);
+    const order = await createOrder([{ ingredientId: ing.id, qtyBase: 1000, expectedCostCents: 100_000, taxDefault: true }]);
     expect((await lineOf(order.id)).taxPct).toBe(0);
   });
 
   it("no inventa el importe del consumo: la marca no crea un valor", async () => {
     const ing = await makeIngredient({ purchaseTaxIvaPct: 0, purchaseTaxInc: true });
-    const order = await createOrder([{ ingredientId: ing.id, qtyBase: 1000, expectedCostCents: 100_000 }]);
+    const order = await createOrder([{ ingredientId: ing.id, qtyBase: 1000, expectedCostCents: 100_000, taxDefault: true }]);
     expect(await lineOf(order.id)).toMatchObject({ taxPct: 0, expectedIncCents: 0 });
   });
 });
@@ -111,14 +112,14 @@ describe("una línea nueva sin impuesto explícito", () => {
 describe("lo explícito se respeta siempre", () => {
   it("un 0 EXPLÍCITO no se reemplaza por el impuesto del insumo", async () => {
     const ing = await makeIngredient({ purchaseTaxIvaPct: 19 });
-    const order = await createOrder([{ ingredientId: ing.id, qtyBase: 1000, expectedCostCents: 100_000, taxPct: 0 }]);
+    const order = await createOrder([{ ingredientId: ing.id, qtyBase: 1000, expectedCostCents: 100_000, taxPct: 0, taxDefault: true }]);
     expect((await lineOf(order.id)).taxPct).toBe(0);
   });
 
   it("una tarifa explícita manda sobre la ficha y el historial", async () => {
     const ing = await makeIngredient({ purchaseTaxIvaPct: 19 });
     await pastPurchase(ing.id, 5);
-    const order = await createOrder([{ ingredientId: ing.id, qtyBase: 1000, expectedCostCents: 100_000, taxPct: 8 }]);
+    const order = await createOrder([{ ingredientId: ing.id, qtyBase: 1000, expectedCostCents: 100_000, taxPct: 8, taxDefault: true }]);
     expect((await lineOf(order.id)).taxPct).toBe(8);
   });
 
@@ -126,7 +127,7 @@ describe("lo explícito se respeta siempre", () => {
     const ing = await makeIngredient({ purchaseTaxIvaPct: 19 });
     const order = await createOrder([{
       ingredientId: ing.id, qtyBase: 1000, expectedCostCents: 100_000,
-      taxPct: 5, expectedTaxCents: 5_000, expectedIncCents: 7_500,
+      taxPct: 5, expectedTaxCents: 5_000, expectedIncCents: 7_500, taxDefault: true,
     }]);
     const line = await db.purchaseOrderItem.findFirstOrThrow({ where: { purchaseOrderId: order.id } });
     expect(line).toMatchObject({ taxPct: 5, expectedTaxCents: 5_000, expectedIncCents: 7_500 });
@@ -136,8 +137,8 @@ describe("lo explícito se respeta siempre", () => {
     const conIva = await makeIngredient({ purchaseTaxIvaPct: 19 });
     const sinNada = await makeIngredient();
     const order = await createOrder([
-      { ingredientId: conIva.id, qtyBase: 1000, expectedCostCents: 100_000 },
-      { ingredientId: sinNada.id, qtyBase: 1000, expectedCostCents: 100_000 },
+      { ingredientId: conIva.id, qtyBase: 1000, expectedCostCents: 100_000, taxDefault: true },
+      { ingredientId: sinNada.id, qtyBase: 1000, expectedCostCents: 100_000, taxDefault: true },
     ]);
     const items = await db.purchaseOrderItem.findMany({ where: { purchaseOrderId: order.id }, orderBy: { id: "asc" } });
     const byIngredient = new Map(items.map((i) => [i.ingredientId, i.taxPct]));

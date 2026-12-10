@@ -20,6 +20,7 @@ import {
   resolveOrderDiscounts,
 } from "@/lib/erp/purchaseDiscount";
 import { decodeLineTax, lineIncCents, PURCHASE_MAX_CENTS, type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
+import { taxIsRecalculable, type LineTaxSource } from "@/lib/erp/lineTaxSource";
 import { poTotals } from "@/lib/erp/purchaseTax";
 import type { PurchaseRetentionTotals } from "@/lib/erp/purchaseRetentions";
 import type { SupplierHistoryItem } from "@/lib/erp/supplierHistory";
@@ -96,10 +97,12 @@ export type OcLine = {
   discRaw: string;
   discIsPct: boolean;
   /**
-   * El operador cambió el impuesto a mano. Cambiar de proveedor recalcula
-   * las demás líneas, pero nunca pisa una decisión suya.
+   * De dónde salió el impuesto de la fila (`lineTaxSource`): "suggested" lo
+   * puso la regla y se recalcula al cambiar el insumo o el proveedor;
+   * "edited" lo eligió el operador —incluido el importe del consumo— y no se
+   * toca nunca.
    */
-  taxDirty?: boolean;
+  taxSource?: LineTaxSource;
   /** Ya se respondió «Dejar separadas» al aviso de insumo repetido. */
   dupDismissed: boolean;
 };
@@ -364,11 +367,6 @@ export function pickIngredient(
   const price = suggestPrice(ingredient, supplierItem, hist, unit, fmt.step);
   const encoded = catalog.defaults?.[ingredient.id];
   const tax: LineTaxChoice = encoded ? decodeLineTax(encoded) : NO_TAX;
-  // El consumo solo se precarga cuando la última compra a ESTE proveedor
-  // trae su porcentaje explícito Y el impuesto que queda también lo lleva.
-  // Si no, queda VACÍO: inventar un % dividiendo un importe por el neto da
-  // un impuesto distinto en cuanto cambia la cantidad o el precio.
-  const incFromHist = tax.inc && hist?.incPct != null;
   return {
     ...line,
     ingredient,
@@ -379,10 +377,15 @@ export function pickIngredient(
     priceSource: price?.source ?? null,
     totalRaw: null,
     tax,
-    incRaw: incFromHist ? formatQty(hist!.incPct!, dec) : "",
-    incIsPct: incFromHist ? true : line.incIsPct,
-    // El impuesto que acaba de poner la regla no es una edición del operador.
-    taxDirty: false,
+    // El consumo nace VACÍO, siempre. Es un importe de una compra concreta
+    // (una cantidad y un precio) y en la base no se guarda si se escribió
+    // como porcentaje: deducir una tasa dividiéndolo por el neto daría otro
+    // impuesto en cuanto cambie la cantidad o el precio. Lo pone el
+    // operador, en importe o en %, que el campo admite los dos.
+    incRaw: "",
+    incIsPct: line.incIsPct,
+    // Lo acaba de poner la regla: no es una decisión del operador.
+    taxSource: "suggested",
     dupDismissed: false,
   };
 }
@@ -427,7 +430,7 @@ export function relineForSupplier(
   defaults: Record<string, string> | undefined,
 ): OcLine[] {
   return lines.map((l) => {
-    if (!l.ingredient || l.taxDirty) return l;
+    if (!l.ingredient || !taxIsRecalculable(l.taxSource)) return l;
     const encoded = defaults?.[l.ingredient.id];
     const tax = encoded ? decodeLineTax(encoded) : NO_TAX;
     if (tax.ivaPct === l.tax.ivaPct && tax.inc === l.tax.inc) return l;

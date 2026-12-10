@@ -8,7 +8,7 @@ import { db } from "../src/lib/db";
 import { POST as bulkIngredients } from "../src/app/api/operator/ingredients/bulk/route";
 import { lockStock } from "../src/lib/orderLock";
 
-const scope = vi.hoisted(() => ({ restaurantId: "", denied: false, country: "CO" }));
+const scope = vi.hoisted(() => ({ restaurantId: "", denied: false, country: "CO", failAudit: false }));
 vi.mock("../src/lib/secureApi", () => ({ secureApi: (handler: unknown) => handler }));
 vi.mock("../src/lib/erp/access", () => ({
   getErpContext: async () => (scope.denied
@@ -17,6 +17,16 @@ vi.mock("../src/lib/erp/access", () => ({
   isDenied: (ctx: unknown) => typeof ctx === "object" && ctx !== null && "error" in ctx,
 }));
 vi.mock("../src/auth", () => ({ auth: async () => ({ user: { id: "bulk-tax-actor", email: "bulk-tax@example.invalid", role: "operator" } }) }));
+vi.mock("../src/lib/auditLog", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lib/auditLog")>();
+  return {
+    ...actual,
+    recordAuditEvent: async (...args: Parameters<typeof actual.recordAuditEvent>) => {
+      if (scope.failAudit) throw new Error("audit_down");
+      return actual.recordAuditEvent(...args);
+    },
+  };
+});
 
 const database = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
 if (!["127.0.0.1", "localhost"].includes(database.hostname) || !/^\/mesapay_.*(?:test|validation)$/.test(database.pathname)) {
@@ -151,7 +161,44 @@ describe("acción masiva «aplicar impuesto»", () => {
     expect(j.changedIds).toEqual([cambia.id]);
   });
 
-  it("H10: la auditoría registra la transición REAL, no una inventada", async () => {
+  it("H10 · hallazgo 5: dos peticiones CONCURRENTES encadenan sus eventos", async () => {
+    const mine = await makeIngredient(scope.restaurantId);
+    // De verdad a la vez: sin esperar la primera. Con la lectura fuera de la
+    // transacción, las dos leían NULL y guardaban «venía de NULL».
+    await Promise.all([
+      bulk({ action: "tax", ids: [mine.id], purchaseTaxIvaPct: 19 }),
+      bulk({ action: "tax", ids: [mine.id], purchaseTaxIvaPct: 5 }),
+    ]);
+    const audit = await db.auditEvent.findMany({
+      where: { restaurantId: scope.restaurantId, kind: "ingredient.purchase_tax.update" },
+      orderBy: [{ occurredAt: "asc" }, { id: "asc" }],
+    });
+    expect(audit).toHaveLength(2);
+    const diffs = audit.map((a) => a.diff as { before: { purchaseTaxIvaPct: number | null }; after: { purchaseTaxIvaPct: number | null } });
+    // Encadenados: el «antes» del segundo es el «después» del primero, en el
+    // orden que resulte. Nunca los dos partiendo de NULL.
+    expect(diffs[1].before.purchaseTaxIvaPct).toBe(diffs[0].after.purchaseTaxIvaPct);
+    expect(diffs[0].before.purchaseTaxIvaPct).toBeNull();
+    const final = await read(mine.id);
+    expect(final.purchaseTaxIvaPct).toBe(diffs[1].after.purchaseTaxIvaPct);
+  });
+
+  it("H10: si falla la auditoría, no queda el cambio a medias", async () => {
+    const mine = await makeIngredient(scope.restaurantId);
+    scope.failAudit = true;
+    try {
+      // La transacción se cae con la auditoría: el handler no devuelve una
+      // respuesta a medias, propaga (Next responde 500).
+      await expect(bulk({ action: "tax", ids: [mine.id], purchaseTaxIvaPct: 19 })).rejects.toThrow();
+    } finally {
+      scope.failAudit = false;
+    }
+    // Ni el dato ni el rastro: o las dos cosas, o ninguna.
+    expect(await read(mine.id)).toMatchObject({ purchaseTaxIvaPct: null });
+    expect(await db.auditEvent.count({ where: { restaurantId: scope.restaurantId, kind: "ingredient.purchase_tax.update" } })).toBe(0);
+  });
+
+  it("la auditoría encadena también en peticiones seguidas", async () => {
     const mine = await makeIngredient(scope.restaurantId);
     await bulk({ action: "tax", ids: [mine.id], purchaseTaxIvaPct: 19 });
     await bulk({ action: "tax", ids: [mine.id], purchaseTaxIvaPct: 5 });

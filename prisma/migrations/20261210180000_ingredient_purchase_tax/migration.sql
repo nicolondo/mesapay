@@ -32,7 +32,3 @@ ALTER TABLE "Ingredient" ADD CONSTRAINT "Ingredient_purchaseTax_defined_check"
 -- Misma validación que el API (tarifa de IVA en 0..100).
 ALTER TABLE "Ingredient" ADD CONSTRAINT "Ingredient_purchaseTaxIvaPct_range_check"
   CHECK ("purchaseTaxIvaPct" IS NULL OR ("purchaseTaxIvaPct" >= 0 AND "purchaseTaxIvaPct" <= 100)) NOT VALID;
-
--- Sin candado exclusivo: no bloquea a quien esté leyendo o escribiendo.
-ALTER TABLE "Ingredient" VALIDATE CONSTRAINT "Ingredient_purchaseTax_defined_check";
-ALTER TABLE "Ingredient" VALIDATE CONSTRAINT "Ingredient_purchaseTaxIvaPct_range_check";

@@ -226,13 +226,42 @@ describe("H2: la fila MANUAL de una factura toma el impuesto del insumo", () => 
   });
 
   it("NO pisa una tarifa que el operador ya eligió en la fila manual", () => {
-    const elegida = manual({ taxPct: 0 });
+    const elegida = manual({ taxPct: 0, taxSource: "edited" });
     const updated = selectReviewIngredient(
       elegida,
       { id: "rice", name: "Arroz", measureKind: "count" },
       { defaults: { rice: "iva:19" } },
     );
     expect(updated.taxPct).toBe(0);
+  });
+
+  it("hallazgo 3: sustituir el insumo RECALCULA el impuesto sugerido", () => {
+    // A al 19 %, después B al 5 %: la fila tiene que seguir a B.
+    const conA = selectReviewIngredient(
+      manual(), { id: "a", name: "A", measureKind: "count" }, { defaults: { a: "iva:19", b: "iva:5" } },
+    );
+    expect(conA).toMatchObject({ taxPct: 19, taxSource: "suggested" });
+    const conB = selectReviewIngredient(
+      conA, { id: "b", name: "B", measureKind: "count" }, { defaults: { a: "iva:19", b: "iva:5" } },
+    );
+    expect(conB.taxPct).toBe(5);
+  });
+
+  it("hallazgo 3: si el insumo nuevo no tiene impuesto, la fila queda sin tarifa", () => {
+    const conA = selectReviewIngredient(
+      manual(), { id: "a", name: "A", measureKind: "count" }, { defaults: { a: "iva:19" } },
+    );
+    expect(conA.taxPct).toBe(19);
+    const conB = selectReviewIngredient(conA, { id: "b", name: "B", measureKind: "count" }, { defaults: { a: "iva:19" } });
+    expect(conB.taxPct).toBeNull();
+  });
+
+  it("una fila del documento conserva su origen y sus cifras al corregir el insumo", () => {
+    const read = line({ sourceLineIndex: 0, taxPct: 5, taxAmount: "4242", taxSource: "document" });
+    const updated = selectReviewIngredient(
+      read, { id: "otro", name: "Otro", measureKind: "mass" }, { defaults: { otro: "iva:19" } },
+    );
+    expect(updated).toMatchObject({ taxPct: 5, taxAmount: "4242", taxSource: "document" });
   });
 
   it("sin contexto se comporta como antes (no rompe a quien no lo pasa)", () => {

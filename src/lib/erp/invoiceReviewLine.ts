@@ -3,6 +3,7 @@ import { invoiceLineAmounts, type InvoiceAmountKind, type InvoiceTaxBasis } from
 import { discountAmountCents, hasDiscount, parseDiscountInput, resolveOrderDiscounts, toPersistedDiscount, type DiscountInput } from "./purchaseDiscount";
 import { lineTaxCents } from "./purchaseTax";
 import { decodeLineTax } from "./purchaseLineTax";
+import type { LineTaxSource } from "./lineTaxSource";
 
 type SuggestedPresentation = {
   supplierItemId: string;
@@ -34,6 +35,14 @@ export type InvoiceReviewLine = {
   taxBasis: InvoiceTaxBasis;
   taxBasisManual?: boolean;
   taxPct: number | null; // null exige elegir una tarifa, no significa exento
+  /**
+   * De dónde salió esa tarifa (`lineTaxSource`): "document" la trae la
+   * factura leída, "edited" la eligió el operador y "suggested" la puso la
+   * regla al elegir el insumo. Solo la sugerida se recalcula al cambiar de
+   * insumo o de proveedor; inferirlo de «ya hay un valor» dejaba la fila con
+   * el impuesto del producto que se acababa de sustituir.
+   */
+  taxSource?: LineTaxSource;
   taxAmount: string; // IVA TOTAL explícito; vacío calcula desde tarifa/base
   incAmount: string; // consumo TOTAL de la línea, nunca por unidad
   amountLabel?: string | null;
@@ -254,15 +263,29 @@ export function selectReviewIngredient(
   ingredient: { id: string | null; name: string; measureKind: MeasureKind },
   ctx?: { defaults?: Record<string, string> },
 ): InvoiceReviewLine {
-  /** Solo para una fila manual nueva y sin tarifa elegida. */
-  const defaultTax = (): Partial<InvoiceReviewLine> => {
-    if (line.sourceLineIndex != null || line.taxPct != null || ingredient.id == null) return {};
+  /**
+   * El impuesto SUGERIDO para el insumo elegido. Solo se aplica a una fila
+   * cuyo impuesto sigue siendo sugerido: una leída del documento o elegida
+   * por el operador no se toca. Si el insumo nuevo no tiene impuesto por
+   * defecto, la fila vuelve a quedar sin tarifa elegida (null), que es lo
+   * correcto: no hereda la del producto anterior.
+   */
+  const suggestedTax = (): Partial<InvoiceReviewLine> => {
+    // Se sugiere cuando la fila YA está marcada como sugerida (y entonces
+    // seguir al insumo es lo correcto) o cuando es una fila nueva sin
+    // impuesto todavía. Una fila con un valor y sin marca viene del
+    // documento o del operador: no se toca. Nunca se deduce la intención de
+    // que «hay un valor», que era justo lo que dejaba el IVA del producto
+    // anterior pegado a la fila.
+    const esSugerible = line.taxSource === "suggested"
+      || (line.taxSource == null && line.taxPct == null);
+    if (line.sourceLineIndex != null || !esSugerible) return {};
+    if (ingredient.id == null) return {};
     const encoded = ctx?.defaults?.[ingredient.id];
-    if (!encoded) return {};
-    return { taxPct: decodeLineTax(encoded).ivaPct };
+    return { taxPct: encoded ? decodeLineTax(encoded).ivaPct : null, taxSource: "suggested" };
   };
   if (ingredient.id != null && ingredient.id === line.ingredientId && ingredient.measureKind === line.measureKind) {
-    return { ...line, ingredientName: ingredient.name, ...defaultTax() };
+    return { ...line, ingredientName: ingredient.name, ...suggestedTax() };
   }
   let qty = line.qty;
   let unit = line.unit;
@@ -286,6 +309,6 @@ export function selectReviewIngredient(
     presentations: "1",
     qty,
     unit,
-    ...defaultTax(),
+    ...suggestedTax(),
   };
 }

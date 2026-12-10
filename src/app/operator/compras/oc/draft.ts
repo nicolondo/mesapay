@@ -19,8 +19,7 @@ import {
   persistedOrderDiscounts,
   resolveOrderDiscounts,
 } from "@/lib/erp/purchaseDiscount";
-import { DEFAULT_INC_PCT, lineIncCents, PURCHASE_MAX_CENTS, type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
-import { ingredientTax } from "@/lib/erp/ingredientTax";
+import { decodeLineTax, lineIncCents, PURCHASE_MAX_CENTS, type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
 import { poTotals } from "@/lib/erp/purchaseTax";
 import type { PurchaseRetentionTotals } from "@/lib/erp/purchaseRetentions";
 import type { SupplierHistoryItem } from "@/lib/erp/supplierHistory";
@@ -63,6 +62,13 @@ export type OcCatalog = {
   ingredients: OcIngredient[];
   /** Lo que se le ha pedido a este proveedor, por insumo. */
   history: SupplierHistoryItem[];
+  /**
+   * Con qué impuesto nace la línea de cada insumo con ESTE proveedor, tal
+   * como lo resuelve el servidor (`/suppliers/{id}/line-tax-defaults`).
+   * Lo que no aparece acá nace SIN impuesto. La pantalla no adivina: muestra
+   * exactamente lo que se va a guardar.
+   */
+  defaults?: Record<string, string>;
 };
 
 /** De dónde salió el precio precargado (para la ayuda de la celda). */
@@ -89,6 +95,11 @@ export type OcLine = {
   incIsPct: boolean;
   discRaw: string;
   discIsPct: boolean;
+  /**
+   * El operador cambió el impuesto a mano. Cambiar de proveedor recalcula
+   * las demás líneas, pero nunca pisa una decisión suya.
+   */
+  taxDirty?: boolean;
   /** Ya se respondió «Dejar separadas» al aviso de insumo repetido. */
   dupDismissed: boolean;
 };
@@ -317,15 +328,23 @@ export function defaultUnit(kind: MeasureKind, hasPresentation: boolean, hist: S
  * precio: el último de la lista de precios, el de la última orden o el de
  * referencia del insumo, en ese orden.
  *
- * El IMPUESTO va aparte y con su propia precedencia: el definido en la ficha
- * del insumo manda (incluido «sin impuesto», que alguien eligió a propósito);
- * si no lo tiene, el de la última compra, como siempre; si no, nada. La línea
- * sigue siendo editable y nada de esto toca compras ya hechas.
+ * El IMPUESTO no se adivina acá: viene resuelto del servidor en
+ * `catalog.defaults` con la regla única (ficha del insumo > última compra
+ * recibida a este proveedor > última recibida con cualquiera > ninguno).
+ * Si el insumo no está en el mapa, la línea nace SIN impuesto — NUNCA con el
+ * del insumo que ocupaba antes la casilla, que daba resultados distintos
+ * según el orden en que se llenara la tabla.
+ *
+ * El CONSUMO viaja solo como marca. Su importe es específico de una compra
+ * (una cantidad y un precio concretos), así que no se precarga un porcentaje
+ * deducido de otra: el campo queda vacío para que el operador ponga el
+ * importe o el porcentaje. La única excepción es el consumo que la última
+ * compra a ESTE proveedor trae explícito, que sí es un dato de esa relación.
  */
 export function pickIngredient(
   line: OcLine,
   ingredient: OcIngredient,
-  catalog: Pick<OcCatalog, "priceList" | "history">,
+  catalog: Pick<OcCatalog, "priceList" | "history" | "defaults">,
   fmt: DraftFmt = DEFAULT_FMT,
 ): OcLine {
   const { dec } = fmt;
@@ -343,14 +362,13 @@ export function pickIngredient(
     else if (unit !== PRES) qtyRaw = baseToUnitQty(hist.qtyBase, unit, kind, null, dec);
   }
   const price = suggestPrice(ingredient, supplierItem, hist, unit, fmt.step);
-  const own = ingredientTax({
-    purchaseTaxIvaPct: ingredient.purchaseTaxIvaPct ?? null,
-    purchaseTaxInc: ingredient.purchaseTaxInc ?? false,
-  });
-  const tax: LineTaxChoice = own ?? (hist ? { ivaPct: hist.taxPct, inc: hist.incPct != null } : line.tax);
-  // El % del consumo: el de la última compra solo si ESE impuesto es el que
-  // quedó; con el del insumo se propone el % por defecto (y se edita).
-  const incFromHist = !own && hist?.incPct != null;
+  const encoded = catalog.defaults?.[ingredient.id];
+  const tax: LineTaxChoice = encoded ? decodeLineTax(encoded) : NO_TAX;
+  // El consumo solo se precarga cuando la última compra a ESTE proveedor
+  // trae su porcentaje explícito Y el impuesto que queda también lo lleva.
+  // Si no, queda VACÍO: inventar un % dividiendo un importe por el neto da
+  // un impuesto distinto en cuanto cambia la cantidad o el precio.
+  const incFromHist = tax.inc && hist?.incPct != null;
   return {
     ...line,
     ingredient,
@@ -361,12 +379,10 @@ export function pickIngredient(
     priceSource: price?.source ?? null,
     totalRaw: null,
     tax,
-    incRaw: incFromHist
-      ? formatQty(hist!.incPct!, dec)
-      : own
-        ? (own.inc ? String(DEFAULT_INC_PCT) : "")
-        : hist ? "" : line.incRaw,
-    incIsPct: own || hist ? true : line.incIsPct,
+    incRaw: incFromHist ? formatQty(hist!.incPct!, dec) : "",
+    incIsPct: incFromHist ? true : line.incIsPct,
+    // El impuesto que acaba de poner la regla no es una edición del operador.
+    taxDirty: false,
     dupDismissed: false,
   };
 }
@@ -399,6 +415,26 @@ export function changeUnit(l: OcLine, unit: string, fmt: DraftFmt = DEFAULT_FMT)
  * mismo total; el precio de la lista del otro proveedor deja de rotularse
  * como tal.
  */
+/**
+ * Cambiar el proveedor de una orden abierta: cada fila vuelve a nacer con el
+ * impuesto que resuelve el proveedor NUEVO, incluido «ninguno» si no lo
+ * cubre. Lo que el operador eligió a mano (`taxDirty`) no se toca nunca, y
+ * el consumo heredado del proveedor anterior se borra con el impuesto: su
+ * importe era de esa relación, no de esta.
+ */
+export function relineForSupplier(
+  lines: readonly OcLine[],
+  defaults: Record<string, string> | undefined,
+): OcLine[] {
+  return lines.map((l) => {
+    if (!l.ingredient || l.taxDirty) return l;
+    const encoded = defaults?.[l.ingredient.id];
+    const tax = encoded ? decodeLineTax(encoded) : NO_TAX;
+    if (tax.ivaPct === l.tax.ivaPct && tax.inc === l.tax.inc) return l;
+    return { ...l, tax, incRaw: "", incIsPct: l.incIsPct };
+  });
+}
+
 export function detachLine(l: OcLine, fmt: DraftFmt = DEFAULT_FMT): OcLine {
   if (!l.ingredient || !l.supplierItem) return l;
   const next = l.unit === PRES ? changeUnit(l, priceUnitSymbol(l.ingredient.measureKind), fmt) : l;

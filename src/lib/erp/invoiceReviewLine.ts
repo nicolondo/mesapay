@@ -2,6 +2,7 @@ import { DEFAULT_INPUT_UNIT, DISPLAY_UNITS, toBaseQty, type MeasureKind } from "
 import { invoiceLineAmounts, type InvoiceAmountKind, type InvoiceTaxBasis } from "./invoiceAmounts";
 import { discountAmountCents, hasDiscount, parseDiscountInput, resolveOrderDiscounts, toPersistedDiscount, type DiscountInput } from "./purchaseDiscount";
 import { lineTaxCents } from "./purchaseTax";
+import { decodeLineTax } from "./purchaseLineTax";
 
 type SuggestedPresentation = {
   supplierItemId: string;
@@ -236,13 +237,32 @@ export function reviewLineQtyBase(l: InvoiceReviewLine): number | null {
   return toBaseQty(Number(l.qty.replace(",", ".")), l.measureKind, l.unit);
 }
 
-/** A presentation belongs to its ingredient. Never reuse it after correcting a match. */
+/**
+ * A presentation belongs to its ingredient. Never reuse it after correcting a match.
+ *
+ * Con `ctx.defaults` (el impuesto que el servidor resolvería para ese insumo
+ * con ESTE proveedor), una fila AÑADIDA A MANO que todavía no tiene tarifa
+ * elegida nace con la del insumo, igual que en «Nueva orden de compra».
+ *
+ * Nunca se tocan: una fila leída por la IA (tiene `sourceLineIndex`, y sus
+ * cifras son las del documento) ni una tarifa que el operador ya eligió.
+ * El consumo solo se MARCA; su importe lo pone el operador, porque es
+ * específico de la compra y no se deduce de otra.
+ */
 export function selectReviewIngredient(
   line: InvoiceReviewLine,
   ingredient: { id: string | null; name: string; measureKind: MeasureKind },
+  ctx?: { defaults?: Record<string, string> },
 ): InvoiceReviewLine {
+  /** Solo para una fila manual nueva y sin tarifa elegida. */
+  const defaultTax = (): Partial<InvoiceReviewLine> => {
+    if (line.sourceLineIndex != null || line.taxPct != null || ingredient.id == null) return {};
+    const encoded = ctx?.defaults?.[ingredient.id];
+    if (!encoded) return {};
+    return { taxPct: decodeLineTax(encoded).ivaPct };
+  };
   if (ingredient.id != null && ingredient.id === line.ingredientId && ingredient.measureKind === line.measureKind) {
-    return { ...line, ingredientName: ingredient.name };
+    return { ...line, ingredientName: ingredient.name, ...defaultTax() };
   }
   let qty = line.qty;
   let unit = line.unit;
@@ -266,5 +286,6 @@ export function selectReviewIngredient(
     presentations: "1",
     qty,
     unit,
+    ...defaultTax(),
   };
 }

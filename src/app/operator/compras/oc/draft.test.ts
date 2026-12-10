@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_INC_PCT } from "@/lib/erp/purchaseLineTax";
 import {
   discountAmountCents,
   parseDiscountInput,
@@ -34,6 +33,7 @@ import {
   parsePesos,
   parseQty,
   pickIngredient,
+  relineForSupplier,
   PRES,
   rankOptions,
   removeLine,
@@ -71,7 +71,12 @@ const hist = (h: Partial<SupplierHistoryItem> & { ingredientId: string }): Suppl
   ...h,
 });
 
+// Lo que el servidor resuelve con la regla única para ESTE proveedor: arroz
+// al 5 % (su última compra), aceite al 19 % + consumo, los demás sin nada.
+const defaults: Record<string, string> = { rice: "iva:5", oil: "iva:19+inc" };
+
 const catalog: OcCatalog = {
+  defaults,
   priceList: [sack, tray],
   ingredients: [rice, beef, oil, eggs, sugar],
   history: [
@@ -128,6 +133,36 @@ describe("números del formulario", () => {
   });
 });
 
+describe("H4: cambiar de proveedor recalcula el impuesto heredado", () => {
+  it("las líneas sin impuesto tocado a mano toman el del proveedor NUEVO", () => {
+    const l = pickIngredient(blankLine(1), rice, catalog);
+    expect(l.tax).toEqual({ ivaPct: 5, inc: false });
+    const [recalculada] = relineForSupplier([l], { rice: "iva:19" });
+    expect(recalculada.tax).toEqual({ ivaPct: 19, inc: false });
+  });
+
+  it("una línea que el proveedor nuevo no cubre queda SIN impuesto", () => {
+    const l = pickIngredient(blankLine(1), rice, catalog);
+    expect(relineForSupplier([l], {})[0].tax).toEqual({ ivaPct: 0, inc: false });
+  });
+
+  it("NUNCA pisa un impuesto que el operador eligió a mano", () => {
+    const l = { ...pickIngredient(blankLine(1), rice, catalog), tax: { ivaPct: 8, inc: false }, taxDirty: true };
+    expect(relineForSupplier([l], { rice: "iva:19" })[0].tax).toEqual({ ivaPct: 8, inc: false });
+  });
+
+  it("una fila sin insumo todavía no se toca", () => {
+    const vacia = blankLine(1);
+    expect(relineForSupplier([vacia], { rice: "iva:19" })[0]).toEqual(vacia);
+  });
+
+  it("al cambiar el impuesto se borra el consumo que venía del proveedor viejo", () => {
+    const l = pickIngredient(blankLine(1), oil, catalog, { dec: ".", step: 1 });
+    expect(l.incRaw).toBe("8");
+    expect(relineForSupplier([l], { oil: "iva:19" })[0]).toMatchObject({ incRaw: "" });
+  });
+});
+
 /* ─────────────────── Precio y presentación recordados ──────────────── */
 
 describe("elegir el insumo recuerda lo de este proveedor", () => {
@@ -136,14 +171,26 @@ describe("elegir el insumo recuerda lo de este proveedor", () => {
     expect(l).toMatchObject({ unit: PRES, qtyRaw: "1", priceRaw: "180000", priceSource: "list", supplierItem: { id: "si-beef" } });
   });
 
-  it("pedido suelto antes: en kg (aunque fueran 500 g), con la cantidad, el precio por kg y el IVA de la última vez", () => {
+  it("pedido suelto antes: en kg (aunque fueran 500 g), con la cantidad, el precio por kg y el impuesto que resolvió el servidor", () => {
     const l = pickIngredient(blankLine(1), rice, catalog);
     expect(l).toMatchObject({ unit: "kg", qtyRaw: "0.5", priceRaw: "4500", priceSource: "history", tax: { ivaPct: 5, inc: false } });
   });
 
-  it("recuerda el impuesto al consumo de la última línea", () => {
+  it("con consumo, se precarga el % que trae la última compra a ESTE proveedor", () => {
     const l = pickIngredient(blankLine(1), oil, catalog, { dec: ".", step: 1 });
     expect(l).toMatchObject({ unit: "L", qtyRaw: "3", priceRaw: "9000", tax: { ivaPct: 19, inc: true }, incRaw: "8", incIsPct: true });
+  });
+
+  it("H8: con consumo pero SIN importe en el historial, el campo queda vacío", () => {
+    // No se inventa un %: el consumo es un importe de una compra concreta y
+    // aplicarlo a otra cantidad o precio daría un impuesto distinto.
+    const l = pickIngredient(blankLine(1), sugar, { ...catalog, defaults: { sugar: "iva:19+inc" } });
+    expect(l).toMatchObject({ tax: { ivaPct: 19, inc: true }, incRaw: "" });
+  });
+
+  it("H8: el impuesto sin consumo no arrastra el % de la compra anterior", () => {
+    const l = pickIngredient(blankLine(1), oil, { ...catalog, defaults: { oil: "iva:19" } });
+    expect(l).toMatchObject({ tax: { ivaPct: 19, inc: false }, incRaw: "" });
   });
 
   it("presentación pedida antes sin precio en la lista: las presentaciones y el precio de esa orden", () => {
@@ -151,38 +198,39 @@ describe("elegir el insumo recuerda lo de este proveedor", () => {
     expect(l).toMatchObject({ unit: PRES, qtyRaw: "4", priceRaw: "18000", priceSource: "history" });
   });
 
-  it("el impuesto DEFINIDO en el insumo manda sobre el de la última compra", () => {
-    // El arroz se compró al 5 %; la ficha del insumo dice 19 % + consumo.
-    const l = pickIngredient(blankLine(1), { ...rice, purchaseTaxIvaPct: 19, purchaseTaxInc: true }, catalog);
-    expect(l).toMatchObject({ tax: { ivaPct: 19, inc: true }, incIsPct: true });
-    // Y lo demás que recuerda del proveedor no cambia.
-    expect(l).toMatchObject({ unit: "kg", qtyRaw: "0.5", priceRaw: "4500", priceSource: "history" });
+  it("H3: cambiar de insumo NO conserva el impuesto del anterior", () => {
+    // A con 19 % + consumo; después B, sin impuesto propio ni compras.
+    const conA = pickIngredient(blankLine(1), { ...rice, purchaseTaxIvaPct: 19, purchaseTaxInc: true }, catalog);
+    const conB = pickIngredient(conA, { ...sugar, purchaseTaxIvaPct: null }, catalog);
+    expect(conB).toMatchObject({ tax: { ivaPct: 0, inc: false }, incRaw: "" });
   });
 
-  it("«sin impuesto» definido en el insumo también manda sobre el historial", () => {
-    const l = pickIngredient(blankLine(1), { ...rice, purchaseTaxIvaPct: 0, purchaseTaxInc: false }, catalog);
-    expect(l).toMatchObject({ tax: { ivaPct: 0, inc: false } });
+  it("H3: el resultado no depende de qué insumo ocupaba antes la casilla", () => {
+    const desdeVacia = pickIngredient(blankLine(1), sugar, catalog);
+    const desdeOtro = pickIngredient(
+      pickIngredient(blankLine(1), { ...rice, purchaseTaxIvaPct: 19, purchaseTaxInc: true }, catalog),
+      sugar,
+      catalog,
+    );
+    expect(desdeOtro.tax).toEqual(desdeVacia.tax);
+    expect(desdeOtro.incRaw).toEqual(desdeVacia.incRaw);
   });
 
-  it("sin impuesto en el insumo, sigue mandando el de la última compra", () => {
-    const l = pickIngredient(blankLine(1), { ...rice, purchaseTaxIvaPct: null, purchaseTaxInc: false }, catalog);
-    expect(l).toMatchObject({ tax: { ivaPct: 5, inc: false } });
+  it("el impuesto por defecto del servidor manda sobre el historial del proveedor", () => {
+    // `defaults` es lo que resuelve el servidor con la regla completa.
+    const l = pickIngredient(blankLine(1), rice, { ...catalog, defaults: { rice: "iva:19+inc" } });
+    expect(l.tax).toEqual({ ivaPct: 19, inc: true });
   });
 
-  it("sin nada definido ni historial, el insumo con impuesto lo aporta igual", () => {
-    const l = pickIngredient(blankLine(1), { ...sugar, purchaseTaxIvaPct: 19, purchaseTaxInc: false }, catalog);
-    expect(l).toMatchObject({ tax: { ivaPct: 19, inc: false }, priceSource: "reference" });
+  it("sin entrada en `defaults`, el insumo nace SIN impuesto", () => {
+    const l = pickIngredient(blankLine(1), sugar, { ...catalog, defaults: {} });
+    expect(l.tax).toEqual({ ivaPct: 0, inc: false });
   });
 
-  it("el consumo del insumo arranca en el % por defecto y es editable", () => {
-    const l = pickIngredient(blankLine(1), { ...sugar, purchaseTaxIvaPct: 0, purchaseTaxInc: true }, catalog);
-    expect(l).toMatchObject({ tax: { ivaPct: 0, inc: true }, incRaw: String(DEFAULT_INC_PCT), incIsPct: true });
-  });
-
-  it("el insumo sin consumo no arrastra el % del consumo de la compra anterior", () => {
-    const l = pickIngredient(blankLine(1), { ...oil, purchaseTaxIvaPct: 19, purchaseTaxInc: false }, catalog);
-    expect(l).toMatchObject({ tax: { ivaPct: 19, inc: false }, incRaw: "" });
-  });
+  // La PRECEDENCIA (ficha > proveedor > cualquiera > ninguno) se prueba donde
+  // vive: `src/lib/erp/purchaseLineTaxDefault.test.ts` para la regla pura y
+  // `integration/purchase-line-tax-default.test.ts` contra la base. Acá solo
+  // se comprueba que la fila usa lo que el servidor resolvió.
 
   it("sin historia ni presentación: kg y el precio de referencia (como el formulario anterior)", () => {
     const l = pickIngredient(blankLine(1), sugar, catalog);

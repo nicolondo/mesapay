@@ -11,7 +11,7 @@ import { SupplierCombobox } from "@/components/suppliers/SupplierCombobox";
 import { DuplicateDocumentAlert, useDuplicateDocumentCheck } from "@/components/suppliers/DuplicateDocumentAlert";
 import { parseDuplicateConflict, type DuplicateConflict } from "@/lib/erp/documentNumber";
 import { purchaseTaxRates } from "@/lib/erp/purchaseTax";
-import { DEFAULT_INC_PCT, type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
+import { type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
 import { retentionTotalCents } from "@/lib/erp/purchaseRetentions";
 import { habitualHistoryItems, type SupplierHistory } from "@/lib/erp/supplierHistory";
 import type { MeasureKind } from "@/lib/erp/units";
@@ -49,6 +49,7 @@ import {
   nextKey,
   patchLine,
   pickIngredient,
+  relineForSupplier,
   removeLine,
   resolveLines,
   suggestPrice,
@@ -131,11 +132,16 @@ export function NewOrderForm({
   const [priceList, setPriceList] = useState<OcSupplierItem[] | null>(null);
   const [ingredients, setIngredients] = useState<OcIngredient[] | null>(null);
   const [history, setHistory] = useState<SupplierHistory | null>(null);
+  // Con qué impuesto nace cada insumo con ESTE proveedor, resuelto por el
+  // servidor con la regla única. Así la pantalla muestra lo que se guardará.
+  const [taxDefaults, setTaxDefaults] = useState<Record<string, string>>({});
   const [loadErr, setLoadErr] = useState(false);
   const [loadTick, setLoadTick] = useState(0);
   const catalog = useMemo<OcCatalog | null>(
-    () => (priceList && ingredients && history ? { priceList, ingredients, history: history.items } : null),
-    [priceList, ingredients, history],
+    () => (priceList && ingredients && history
+      ? { priceList, ingredients, history: history.items, defaults: taxDefaults }
+      : null),
+    [priceList, ingredients, history, taxDefaults],
   );
   const options = useMemo(() => (catalog ? ingredientOptions(catalog) : []), [catalog]);
 
@@ -191,10 +197,11 @@ export function NewOrderForm({
     let cancelled = false;
     (async () => {
       try {
-        const [rs, ri, rh] = await Promise.all([
+        const [rs, ri, rh, rt] = await Promise.all([
           fetch(`/api/operator/suppliers/${supplier.id}`),
           fetch("/api/operator/ingredients"),
           fetch(`/api/operator/suppliers/${supplier.id}/recent-items`).catch(() => null),
+          fetch(`/api/operator/suppliers/${supplier.id}/line-tax-defaults`).catch(() => null),
         ]);
         if (!rs.ok || !ri.ok) throw new Error("load_failed");
         const js = await rs.json();
@@ -221,9 +228,17 @@ export function NewOrderForm({
             lastPriceCents: i.lastPriceCents,
             ingredient: byId.get(i.ingredient.id) ?? { id: i.ingredient.id, name: i.ingredient.name, measureKind: i.ingredient.measureKind },
           }));
+        // Si no se pudo resolver, las líneas nacen sin impuesto: mejor que
+        // adivinar uno que el servidor no va a guardar.
+        const jt: { defaults?: Record<string, string> } = rt && rt.ok ? await rt.json().catch(() => ({})) : {};
+        const nextDefaults = jt.defaults ?? {};
         setIngredients(ings);
         setPriceList(list);
         setHistory(jh);
+        setTaxDefaults(nextDefaults);
+        // Al cambiar de proveedor, las filas ya puestas se recalculan con el
+        // impuesto del nuevo, salvo las que el operador tocó a mano.
+        setLines((prev) => relineForSupplier(prev, nextDefaults));
         // Escritorio: la primera fila lista, con el foco en su insumo. En el
         // celular las filas se crean desde «Agregar producto».
         if (linesRef.current.length === 0 && window.matchMedia(DESKTOP_QUERY).matches) {
@@ -308,8 +323,11 @@ export function NewOrderForm({
           : {
               ...l,
               tax: choice,
-              // Al elegir consumo se propone el 8 % (lo típico).
-              ...(choice.inc && !l.tax.inc && l.incRaw.trim() === "" ? { incRaw: String(DEFAULT_INC_PCT), incIsPct: true } : {}),
+              // Elegido a mano: cambiar de proveedor ya no lo pisa.
+              taxDirty: true,
+              // El consumo NO se precarga con un % inventado: es un importe
+              // de una compra concreta y el campo admite importe o %.
+              ...(choice.inc ? {} : { incRaw: "" }),
             },
       ),
     );

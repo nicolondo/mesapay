@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { db } from "../src/lib/db";
 import { purchaseOrderTotals } from "../src/lib/erp/purchaseTax";
 import { POST as createOrder } from "../src/app/api/operator/purchase-orders/route";
+import { GET as lineTaxDefaults } from "../src/app/api/operator/suppliers/[id]/line-tax-defaults/route";
 import { GET as recentItems } from "../src/app/api/operator/suppliers/[id]/recent-items/route";
 import {
   blankLine,
@@ -128,9 +129,36 @@ describe("«Nueva orden» rápida", () => {
     expect(flour).toMatchObject({ orders: 2, presentations: 3, listCostCents: 54_000_000, taxPct: 5 });
     expect(oil).toMatchObject({ orders: 1, qtyBase: 4000, taxPct: 19, incPct: 8 });
 
-    // Con esa historia, elegir el aceite en otra orden recuerda L, 4, $9.000/L e IVA + consumo.
-    const again = pickIngredient(blankLine(1), catalog.ingredients[1]!, { priceList: catalog.priceList, history: history.items });
-    expect(again).toMatchObject({ unit: "L", qtyRaw: "4", priceRaw: "9000", priceSource: "history", tax: { ivaPct: 19, inc: true }, incRaw: "8" });
+    // Con esa historia, elegir el aceite en otra orden recuerda L, 4 y $9.000/L.
+    // El IMPUESTO va aparte: lo resuelve el servidor y solo cuenta lo que se
+    // RECIBIÓ, así que con órdenes en borrador la línea nace sin impuesto
+    // aunque la presentación y el precio sí se recuerden.
+    const defaultsOf = async () => (await (await lineTaxDefaults(
+      new Request(`http://localhost/api/operator/suppliers/${supplierId}/line-tax-defaults`),
+      { params: Promise.resolve({ id: supplierId }) },
+    )).json()).defaults as Record<string, string>;
+
+    const borradores = await defaultsOf();
+    const again = pickIngredient(blankLine(1), catalog.ingredients[1]!, {
+      priceList: catalog.priceList, history: history.items, defaults: borradores,
+    });
+    expect(again).toMatchObject({ unit: "L", qtyRaw: "4", priceRaw: "9000", priceSource: "history" });
+    expect(again.tax).toEqual({ ivaPct: 0, inc: false });
+    expect(again.incRaw).toBe("");
+
+    // Recibida esa compra, su impuesto SÍ es evidencia y vuelve a la línea.
+    await db.purchaseOrder.update({ where: { id: first.order.id }, data: { status: "received", receivedAt: new Date() } });
+    await db.purchaseOrderItem.updateMany({
+      where: { purchaseOrderId: first.order.id },
+      data: { receivedQtyBase: 4000, lastReceivedAt: new Date() },
+    });
+    const recibidas = await defaultsOf();
+    const tras = pickIngredient(blankLine(1), catalog.ingredients[1]!, {
+      priceList: catalog.priceList, history: history.items, defaults: recibidas,
+    });
+    expect(tras.tax).toEqual({ ivaPct: 19, inc: true });
+    // El % del consumo sí sale del historial de ESTE proveedor.
+    expect(tras.incRaw).toBe("8");
   });
 
   it("otro comercio no ve la historia del proveedor", async () => {

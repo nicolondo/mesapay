@@ -2,7 +2,10 @@ import type { Prisma, PurchaseOrderStatus } from "@prisma/client";
 import { applyStockMovement } from "@/lib/erp/stock";
 import { normalizeTaxPct, PURCHASE_LINE_AMOUNTS_SELECT, purchaseLineAmounts, purchaseOrderTotals, receivedPurchaseLineAmounts } from "@/lib/erp/purchaseTax";
 import { resolveOrderDiscounts } from "@/lib/erp/purchaseDiscount";
-import { lineTaxEditable, PURCHASE_MAX_CENTS, receptionLineTax } from "@/lib/erp/purchaseLineTax";
+import { lineTaxEditable, PURCHASE_MAX_CENTS, receptionLineTax, type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
+import { resolveLineTaxDefault } from "@/lib/erp/purchaseLineTaxDefault";
+import { ingredientTax } from "@/lib/erp/ingredientTax";
+import { lastPurchaseTaxByIngredient, lastPurchaseTaxBySupplier } from "@/lib/erp/ingredientPurchaseTaxHistory";
 import {
   purchaseRetentionError,
   retentionTotalCents,
@@ -64,7 +67,16 @@ export type CreatePoLine = {
    * este valor ya descontado.
    */
   expectedCostCents: number;
-  /** IVA % de la línea (0/5/19 CO, 0/8/16 MX). Default 0. */
+  /**
+   * IVA % de la línea (0/5/19 CO, 0/8/16 MX).
+   *
+   * AUSENTE (undefined) ≠ CERO. Ausente significa «resuélvelo tú» y el
+   * servidor aplica la regla única (`resolveLineTaxDefault`): ficha del
+   * insumo > última compra recibida a ESE proveedor > última recibida con
+   * cualquiera > sin impuesto. Un 0 explícito es una decisión y se respeta.
+   * Así la orden sugerida por proveedor, que no manda impuesto, deja de
+   * guardar compras gravadas con IVA cero.
+   */
   taxPct?: number | null;
   /** IVA documental total después de descuentos; null conserva taxPct. */
   expectedTaxCents?: number | null;
@@ -114,6 +126,32 @@ export async function createPurchaseOrder(
     expectedTaxCents: number | null;
     expectedIncCents: number;
   }> = [];
+
+  // Impuesto por defecto de las líneas que llegan SIN uno explícito. Se
+  // resuelve una sola vez para toda la orden (dos consultas, sin N+1).
+  const needDefault = lines.filter((l) => l.taxPct == null).map((l) => l.ingredientId);
+  const [ownTax, supplierTax, anyTax] = needDefault.length === 0
+    ? [new Map<string, LineTaxChoice>(), new Map<string, LineTaxChoice>(), new Map<string, LineTaxChoice>()]
+    : await Promise.all([
+        tx.ingredient
+          .findMany({
+            where: { id: { in: needDefault }, restaurantId },
+            select: { id: true, purchaseTaxIvaPct: true, purchaseTaxInc: true },
+          })
+          .then((rows) => new Map(rows.flatMap((row) => {
+            const own = ingredientTax(row);
+            return own ? [[row.id, own] as const] : [];
+          }))),
+        lastPurchaseTaxBySupplier(tx, restaurantId, supplierId, needDefault),
+        lastPurchaseTaxByIngredient(tx, restaurantId, needDefault),
+      ]);
+  /** El impuesto con el que nace la línea, por la regla única. */
+  const defaultTaxFor = (ingredientId: string): LineTaxChoice =>
+    resolveLineTaxDefault({
+      ingredient: ownTax.get(ingredientId) ?? null,
+      supplier: supplierTax.get(ingredientId) ?? null,
+      any: anyTax.get(ingredientId) ?? null,
+    }).choice;
 
   for (const line of lines) {
     if (
@@ -165,7 +203,7 @@ export async function createPurchaseOrder(
         listCostCents: line.expectedCostCents,
         discountPct: line.discountPct ?? null,
         discountCents: line.discountCents ?? null,
-        taxPct: normalizeTaxPct(line.taxPct ?? 0),
+        taxPct: line.taxPct == null ? defaultTaxFor(line.ingredientId).ivaPct : normalizeTaxPct(line.taxPct),
         expectedTaxCents: line.expectedTaxCents ?? null,
         expectedIncCents: line.expectedIncCents ?? 0,
       });
@@ -182,7 +220,7 @@ export async function createPurchaseOrder(
         listCostCents: line.expectedCostCents,
         discountPct: line.discountPct ?? null,
         discountCents: line.discountCents ?? null,
-        taxPct: normalizeTaxPct(line.taxPct ?? 0),
+        taxPct: line.taxPct == null ? defaultTaxFor(line.ingredientId).ivaPct : normalizeTaxPct(line.taxPct),
         expectedTaxCents: line.expectedTaxCents ?? null,
         expectedIncCents: line.expectedIncCents ?? 0,
       });

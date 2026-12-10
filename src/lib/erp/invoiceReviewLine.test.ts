@@ -178,3 +178,64 @@ describe("supplier discounts in the invoice review", () => {
     expect(resolved.lines[1]).toBeNull();
   });
 });
+
+describe("H2: la fila MANUAL de una factura toma el impuesto del insumo", () => {
+  /** Una fila añadida a mano: sin `sourceLineIndex`, sin tarifa elegida. */
+  const manual = (patch: Partial<InvoiceReviewLine> = {}) => line({
+    key: 99, sourceLineIndex: undefined, ingredientId: null, ingredientName: "",
+    suggestedPresentation: null, qtyMode: "direct", presentations: "1", qty: "", unit: "un",
+    measureKind: "count", cost: "", taxPct: null, taxAmount: "", incAmount: "", readUnit: null, readQty: 0,
+    ...patch,
+  });
+
+  it("al elegir el insumo, la fila nueva nace con su impuesto por defecto", () => {
+    const updated = selectReviewIngredient(
+      manual(),
+      { id: "rice", name: "Arroz", measureKind: "count" },
+      { defaults: { rice: "iva:19" } },
+    );
+    expect(updated).toMatchObject({ ingredientId: "rice", taxPct: 19 });
+  });
+
+  it("sin impuesto por defecto, la fila manual queda sin tarifa elegida", () => {
+    const updated = selectReviewIngredient(
+      manual(),
+      { id: "rice", name: "Arroz", measureKind: "count" },
+      { defaults: {} },
+    );
+    expect(updated.taxPct).toBeNull();
+  });
+
+  it("marca el consumo pero NUNCA inventa su importe", () => {
+    const updated = selectReviewIngredient(
+      manual(),
+      { id: "rice", name: "Arroz", measureKind: "count" },
+      { defaults: { rice: "iva:5+inc" } },
+    );
+    expect(updated).toMatchObject({ taxPct: 5, incAmount: "" });
+  });
+
+  it("NO toca los importes documentales de una fila leída por la IA", () => {
+    const read = line({ sourceLineIndex: 0, taxPct: 5, taxAmount: "4242", incAmount: "75" });
+    const updated = selectReviewIngredient(
+      read,
+      { id: "otro", name: "Otro", measureKind: "mass" },
+      { defaults: { otro: "iva:19+inc" } },
+    );
+    expect(updated).toMatchObject({ taxPct: 5, taxAmount: "4242", incAmount: "75" });
+  });
+
+  it("NO pisa una tarifa que el operador ya eligió en la fila manual", () => {
+    const elegida = manual({ taxPct: 0 });
+    const updated = selectReviewIngredient(
+      elegida,
+      { id: "rice", name: "Arroz", measureKind: "count" },
+      { defaults: { rice: "iva:19" } },
+    );
+    expect(updated.taxPct).toBe(0);
+  });
+
+  it("sin contexto se comporta como antes (no rompe a quien no lo pasa)", () => {
+    expect(selectReviewIngredient(manual(), { id: "rice", name: "Arroz", measureKind: "count" }).taxPct).toBeNull();
+  });
+});

@@ -39,6 +39,8 @@ type Props = {
   lines: InvoiceReviewLine[];
   currency: string;
   taxRates: number[];
+  /** Impuesto por defecto por insumo con el proveedor de esta factura. */
+  taxDefaults?: Record<string, string>;
   ingredients: IngredientRef[] | null;
   ingredientsError: boolean;
   onRetryIngredients: () => void;
@@ -426,7 +428,7 @@ function StatusChips({ line: l, needsReview, compact = false }: { line: InvoiceR
 /* ───────────────────── Detalles de la fila (desplegable) ───────────────────── */
 
 function LineDetails({
-  line: l, currency, ingredients, ingredientsError, onRetryIngredients, onChange, onRemove, columns, wide,
+  line: l, currency, ingredients, ingredientsError, onRetryIngredients, onChange, onRemove, columns, wide, taxDefaults,
 }: Props & { line: InvoiceReviewLine; wide: boolean }) {
   const t = useTranslations("opErp");
   const locale = useLocale() as Locale;
@@ -470,7 +472,7 @@ function LineDetails({
               ) : (
                 ingMatches.map((i) => (
                   <button key={i.id} type="button"
-                    onClick={() => { change(chooseInvoiceIngredient(l, i)); setPicking(false); setIngQ(""); }}
+                    onClick={() => { change(chooseInvoiceIngredient(l, i, { defaults: taxDefaults })); setPicking(false); setIngQ(""); }}
                     className="w-full min-h-[40px] px-3 py-1.5 text-left text-sm hover:bg-op-bg border-b border-op-border last:border-b-0">
                     <span>{i.name}</span>
                     <span className="font-mono text-[10px] text-op-muted ml-2">{unitSymbols(i.measureKind)}</span>
@@ -488,7 +490,7 @@ function LineDetails({
             <button type="button" onClick={() => setPicking(true)} className="text-[11px] font-medium text-op-muted hover:text-ink">
               {t("invReviewChangeIngredient")}
             </button>
-            <button type="button" onClick={() => change(chooseInvoiceIngredient(l, { id: null, name: "", measureKind: l.measureKind }))}
+            <button type="button" onClick={() => change(chooseInvoiceIngredient(l, { id: null, name: "", measureKind: l.measureKind }, { defaults: taxDefaults }))}
               className="text-[11px] font-medium text-op-muted hover:text-ink">
               {t("invReviewCreateNewIngredient")}
             </button>
@@ -504,7 +506,7 @@ function LineDetails({
             </Field>
             <Field label={t("invReviewMeasureKind")}>
               <select value={l.measureKind} className={inputCls}
-                onChange={(e) => change(chooseInvoiceIngredient(l, { id: null, name: l.ingredientName, measureKind: e.target.value as MeasureKind }))}>
+                onChange={(e) => change(chooseInvoiceIngredient(l, { id: null, name: l.ingredientName, measureKind: e.target.value as MeasureKind }, { defaults: taxDefaults }))}>
                 <option value="mass">{t("invReviewMeasureMass")}</option>
                 <option value="volume">{t("invReviewMeasureVolume")}</option>
                 <option value="count">{t("invReviewMeasureCount")}</option>

@@ -1457,6 +1457,32 @@ function InvoiceReviewSheet({
     [suppliers, supplier],
   );
 
+  // Con qué impuesto nace una fila AÑADIDA A MANO: lo resuelve el servidor
+  // con la misma regla que al guardar. Las filas leídas por la IA conservan
+  // sus cifras documentales y no lo usan.
+  const [taxDefaults, setTaxDefaults] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const id = supplier?.id;
+    if (!id) {
+      setTaxDefaults({});
+      return;
+    }
+    let alive = true;
+    fetch(`/api/operator/suppliers/${id}/line-tax-defaults`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("load"))))
+      .then((j: { defaults?: Record<string, string> }) => {
+        if (alive) setTaxDefaults(j.defaults ?? {});
+      })
+      .catch(() => {
+        // Sin el mapa, una fila manual nace sin tarifa elegida: el operador
+        // la pone. Nunca se inventa una.
+        if (alive) setTaxDefaults({});
+      });
+    return () => {
+      alive = false;
+    };
+  }, [supplier?.id]);
+
   // Preview and confirmation share one interpretation, including exact VAT
   // and both discount levels (the same proration the server re-checks).
   const resolved = useMemo(
@@ -1697,7 +1723,10 @@ function InvoiceReviewSheet({
         qty: "",
         unit: BASE_UNIT_SYMBOL.count,
         cost: "",
-        taxPct: 0,
+        // null = todavía sin elegir, NO «exento». Al elegir el insumo toma
+        // su impuesto por defecto; un 0 habría sido una decisión del
+        // operador y habría tapado la regla.
+        taxPct: null,
         amountKind: "line",
         taxBasis: "net",
         taxBasisManual: true,
@@ -2103,6 +2132,7 @@ function InvoiceReviewSheet({
             lines={lines}
             currency={currency}
             taxRates={taxRates}
+            taxDefaults={taxDefaults}
             ingredients={ingredients}
             ingredientsError={ingredientsError}
             onRetryIngredients={retryIngredients}

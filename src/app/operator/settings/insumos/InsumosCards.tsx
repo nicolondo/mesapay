@@ -138,12 +138,16 @@ export function InsumosCards({
                         })
                       : t("ingredientReferenceUnset")}
                   </div>
-                  <div className="flex items-center gap-1 flex-wrap">
+                </div>
+              )}
+              {/* Siempre a la vista, como antes de la tabla. */}
+              {(
+                <div className="-ml-1 flex items-center gap-1 flex-wrap">
                     <button
                       type="button"
                       onClick={() => onEdit(i)}
                       aria-label={t("editIngredientNamed", { name: i.name })}
-                      className="min-h-[40px] px-3 rounded-full text-xs font-medium hover:bg-op-bg"
+                      className="min-h-[36px] px-2 rounded-full text-[11px] font-medium hover:bg-op-bg"
                     >
                       {t("editIngredientAction")}
                     </button>
@@ -154,7 +158,7 @@ export function InsumosCards({
                       aria-label={t(i.active ? "archiveIngredientNamed" : "restoreIngredientNamed", { name: i.name })}
                       aria-busy={togglingId === i.id}
                       className={
-                        "min-h-[40px] px-3 rounded-full text-[11px] font-medium disabled:opacity-40 " +
+                        "min-h-[36px] px-2 rounded-full text-[11px] font-medium disabled:opacity-40 " +
                         (i.active ? "text-danger hover:bg-danger/10" : "text-ok hover:bg-ok/10")
                       }
                     >
@@ -166,12 +170,11 @@ export function InsumosCards({
                         onClick={() => onDelete(i)}
                         disabled={togglingId !== null || busy}
                         aria-label={t("deleteIngredientNamed", { name: i.name })}
-                        className="min-h-[40px] px-3 rounded-full text-[11px] font-medium text-danger hover:bg-danger/10 disabled:opacity-40"
+                        className="min-h-[36px] px-2 rounded-full text-[11px] font-medium text-danger hover:bg-danger/10 disabled:opacity-40"
                       >
                         {t("deleteIngredient")}
                       </button>
                     )}
-                  </div>
                 </div>
               )}
             </div>

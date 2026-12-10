@@ -9504,7 +9504,7 @@
     "insTaxFromHistory": "last purchase",
     "insTaxFromHistoryTitle": "This is how it came in the last purchase. The ingredient has no tax of its own yet.",
     "insTaxFilterLabel": "Tax",
-    "insTaxFilterAll": "All taxes",
+    "insTaxFilterAll": "Taxes",
     "insTaxNone": "—",
     "insTaxFieldLabel": "Purchase tax",
     "insTaxFieldHint": "Which tax a line starts with when you add this ingredient to a purchase order. If not set, its last purchase is used. You can always change it on the order.",

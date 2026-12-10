@@ -574,11 +574,11 @@ export function InsumosClient({
       </div>
 
       <div className="space-y-2">
-        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-row sm:flex-wrap sm:items-center">
           <select
             value={cat}
             onChange={(e) => setCat(e.target.value)}
-            className="w-full min-w-0 sm:flex-1 sm:min-w-[7rem] sm:max-w-[220px] min-h-[44px] px-3 rounded-full border border-op-border bg-op-surface text-sm"
+            className="w-full min-w-0 sm:flex-1 sm:min-w-[7rem] sm:max-w-[220px] min-h-[44px] px-2.5 sm:px-3 rounded-full border border-op-border bg-op-surface text-[13px] sm:text-sm"
           >
             <option value="all">{t("allCategories")}</option>
             {categories.map((c) => (
@@ -598,7 +598,7 @@ export function InsumosClient({
                 setBulkNote(null);
               }}
               aria-label={t("insTaxFilterLabel")}
-              className="w-full min-w-0 sm:flex-1 sm:min-w-[7rem] sm:max-w-[220px] min-h-[44px] px-3 rounded-full border border-op-border bg-op-surface text-sm"
+              className="w-full min-w-0 sm:flex-1 sm:min-w-[7rem] sm:max-w-[220px] min-h-[44px] px-2.5 sm:px-3 rounded-full border border-op-border bg-op-surface text-[13px] sm:text-sm"
             >
               <option value={INGREDIENT_TAX_ALL}>{t("insTaxFilterAll")}</option>
               {taxFilterValues.map((value) => (
@@ -610,7 +610,7 @@ export function InsumosClient({
               ))}
             </select>
           )}
-          <div className="mp-seg sm:shrink-0" role="tablist">
+          <div className="mp-seg col-span-2 sm:col-auto sm:shrink-0" role="tablist">
             {(
               [
                 ["active", t("filterActive")],
@@ -640,7 +640,7 @@ export function InsumosClient({
               onClick={() => setOnlyDeletable((on) => !on)}
               aria-pressed={onlyDeletable}
               title={t("noMovementsHint")}
-              className="mp-chip justify-center sm:justify-start sm:shrink-0"
+              className="mp-chip col-span-2 justify-center sm:col-auto sm:justify-start sm:shrink-0"
             >
               {t("filterNoMovements")}
               <span className="mp-chip__count">{deletableScoped.length}</span>

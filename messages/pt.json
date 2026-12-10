@@ -9504,7 +9504,7 @@
     "insTaxFromHistory": "última compra",
     "insTaxFromHistoryTitle": "Foi assim que veio na última compra. O insumo ainda não tem imposto próprio.",
     "insTaxFilterLabel": "Imposto",
-    "insTaxFilterAll": "Todos os impostos",
+    "insTaxFilterAll": "Impostos",
     "insTaxNone": "—",
     "insTaxFieldLabel": "Imposto de compra",
     "insTaxFieldHint": "Com qual imposto a linha nasce ao adicionar este insumo a um pedido de compra. Sem definir, usa-se o da última compra. Sempre dá para mudar no pedido.",

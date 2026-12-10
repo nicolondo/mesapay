@@ -115,17 +115,54 @@ export function InsumosCards({
                     dimName(i.measureKind),
                     ...(i.trackInventory === false ? [t("nonInventoriable")] : []),
                     ...(i.active ? [] : [t("ingredientArchivedBadge")]),
+                    // El número de proveedores, como en la lista anterior.
+                    t("supplierCount", { count: i._count.supplierItems }),
                   ].join(" · ")}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => onExpand(isOpen ? null : i.id)}
-                  aria-expanded={isOpen}
-                  aria-label={t("insRowDetails", { name: i.name })}
-                  className="shrink-0 tabular-nums underline underline-offset-2 min-h-[32px]"
-                >
-                  {cost ?? t("ingredientCostMissing")}
-                </button>
+                <span className="shrink-0 flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onExpand(isOpen ? null : i.id)}
+                    aria-expanded={isOpen}
+                    aria-label={t("insRowDetails", { name: i.name })}
+                    className="tabular-nums underline underline-offset-2 min-h-[32px] px-1"
+                  >
+                    {cost ?? t("ingredientCostMissing")}
+                  </button>
+                  {/* Editar y Archivar, a la vista como antes de la tabla. */}
+                  <button
+                    type="button"
+                    onClick={() => onEdit(i)}
+                    aria-label={t("editIngredientNamed", { name: i.name })}
+                    className="min-h-[32px] px-1.5 rounded-full font-medium text-op-text hover:bg-op-bg"
+                  >
+                    {t("editIngredientAction")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onArchive(i)}
+                    disabled={togglingId !== null || busy}
+                    aria-label={t(i.active ? "archiveIngredientNamed" : "restoreIngredientNamed", { name: i.name })}
+                    aria-busy={togglingId === i.id}
+                    className={
+                      "min-h-[32px] px-1.5 rounded-full font-medium disabled:opacity-40 " +
+                      (i.active ? "text-danger hover:bg-danger/10" : "text-ok hover:bg-ok/10")
+                    }
+                  >
+                    {togglingId === i.id ? t("saving") : t(i.active ? "archiveIngredient" : "restoreIngredient")}
+                  </button>
+                  {deletable.has(i.id) && (
+                    <button
+                      type="button"
+                      onClick={() => onDelete(i)}
+                      disabled={togglingId !== null || busy}
+                      aria-label={t("deleteIngredientNamed", { name: i.name })}
+                      className="min-h-[32px] px-1.5 rounded-full font-medium text-danger hover:bg-danger/10 disabled:opacity-40"
+                    >
+                      {t("deleteIngredient")}
+                    </button>
+                  )}
+                </span>
               </div>
               {isOpen && (
                 <div className="mt-2 space-y-1">
@@ -138,43 +175,6 @@ export function InsumosCards({
                         })
                       : t("ingredientReferenceUnset")}
                   </div>
-                </div>
-              )}
-              {/* Siempre a la vista, como antes de la tabla. */}
-              {(
-                <div className="-ml-1 flex items-center gap-1 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => onEdit(i)}
-                      aria-label={t("editIngredientNamed", { name: i.name })}
-                      className="min-h-[36px] px-2 rounded-full text-[11px] font-medium hover:bg-op-bg"
-                    >
-                      {t("editIngredientAction")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onArchive(i)}
-                      disabled={togglingId !== null || busy}
-                      aria-label={t(i.active ? "archiveIngredientNamed" : "restoreIngredientNamed", { name: i.name })}
-                      aria-busy={togglingId === i.id}
-                      className={
-                        "min-h-[36px] px-2 rounded-full text-[11px] font-medium disabled:opacity-40 " +
-                        (i.active ? "text-danger hover:bg-danger/10" : "text-ok hover:bg-ok/10")
-                      }
-                    >
-                      {togglingId === i.id ? t("saving") : t(i.active ? "archiveIngredient" : "restoreIngredient")}
-                    </button>
-                    {deletable.has(i.id) && (
-                      <button
-                        type="button"
-                        onClick={() => onDelete(i)}
-                        disabled={togglingId !== null || busy}
-                        aria-label={t("deleteIngredientNamed", { name: i.name })}
-                        className="min-h-[36px] px-2 rounded-full text-[11px] font-medium text-danger hover:bg-danger/10 disabled:opacity-40"
-                      >
-                        {t("deleteIngredient")}
-                      </button>
-                    )}
                 </div>
               )}
             </div>

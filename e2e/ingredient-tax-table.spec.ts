@@ -60,6 +60,15 @@ async function setup(page: Page) {
 }
 
 const row = (page: Page, name: string) => page.locator("tr, li").filter({ hasText: name }).first();
+/** El montaje crea una compra histórica: lo que se mide es si aparece una NUEVA. */
+const countOrders = (restaurantId: string) => db.purchaseOrder.count({ where: { restaurantId } });
+/** La línea de la ÚLTIMA orden creada, no la del montaje. */
+async function lastOrderItem(restaurantId: string, ingredientId: string) {
+  const order = await db.purchaseOrder.findFirstOrThrow({
+    where: { restaurantId }, orderBy: { number: "desc" }, include: { items: true },
+  });
+  return order.items.find((i) => i.ingredientId === ingredientId)!;
+}
 /**
  * Elige un impuesto en el filtro, reintentando hasta que el valor QUEDE: un
  * select es un control de React y antes de hidratar la página el cambio no
@@ -318,7 +327,7 @@ test.describe("la carga fiscal como puerta de guardado", () => {
   // una orden NUEVA, no cuántas hay.
   const ordersOf = (restaurantId: string) =>
     db.purchaseOrder.findMany({ where: { restaurantId }, include: { items: true } });
-  const countOrders = (restaurantId: string) => db.purchaseOrder.count({ where: { restaurantId } });
+
 
   test("caso 1: A→B→A con las respuestas retenidas no guarda el impuesto viejo", async ({ page }) => {
     const f = await setup(page);
@@ -555,6 +564,93 @@ test.describe("la carga fiscal como puerta de guardado", () => {
       for (const order of nuevas) {
         for (const item of order.items) expect(item.taxPct, "guardó el IVA del proveedor anterior").not.toBe(5);
       }
+    } finally { await f.cleanup(); }
+  });
+});
+
+/**
+ * Quinta vuelta — la ventana entre lo que se VE y lo que se guarda, y la
+ * vuelta al impuesto sugerido. Todo comprobando lo persistido.
+ */
+test.describe("lo mostrado y lo guardado", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  async function abrirOrden(page: Page, nombre: string) {
+    await page.goto("/operator/compras");
+    await page.locator("#operator-content").getByRole("button", { name: t.newOrder, exact: true }).click();
+    await page.getByTestId("oc-form").getByRole("combobox", { name: t.fieldSupplier, exact: true }).fill("Proveedor");
+    await page.getByRole("option", { name: /^Proveedor/ }).click();
+    const table = page.getByTestId("oc-lines-table");
+    await table.getByRole("combobox", { name: t.ocItemOfLine.replace("{n}", "1") }).click();
+    await page.keyboard.type(nombre);
+    await page.keyboard.press("Enter");
+    // Cantidad y precio con sus propias celdas: pulsar Enter añadiría filas.
+    await table.getByRole("textbox", { name: `${t.fieldQty} · ${nombre}` }).fill("1");
+    await table.getByRole("textbox", { name: `${t.ocColPrice} · ${nombre}` }).fill("1000");
+    return table;
+  }
+
+  test("si el impuesto cambia entre lo mostrado y guardar: 409, nada guardado, y segunda confirmación", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      const antes = await countOrders(f.restaurant.id);
+      const table = await abrirOrden(page, f.hist.name);
+      const celda = table.getByRole("combobox", { name: `${t.poTaxLabel} · ${f.hist.name}` });
+      await expect(celda).toHaveValue("iva:5");
+
+      // A espaldas de la pantalla, el insumo pasa a 19 %.
+      await db.ingredient.update({ where: { id: f.hist.id }, data: { purchaseTaxIvaPct: 19 } });
+
+      await page.getByTestId("oc-submit").click();
+      // No se guardó nada y se avisa.
+      await expect(page.getByText(/impuesto sugerido/i)).toBeVisible();
+      expect(await countOrders(f.restaurant.id)).toBe(antes);
+      // La celda ya muestra el valor NUEVO: el operador lo ve antes de guardar.
+      await expect(celda).toHaveValue("iva:19");
+
+      // Segunda confirmación: ahora sí, y con el impuesto que se mostró.
+      await page.getByTestId("oc-submit").click();
+      await expect.poll(() => countOrders(f.restaurant.id)).toBe(antes + 1);
+      expect((await lastOrderItem(f.restaurant.id, f.hist.id)).taxPct).toBe(19);
+    } finally { await f.cleanup(); }
+  });
+
+  test("«Usar el sugerido» vuelve al impuesto de la regla sin tocar la cantidad", async ({ page }) => {
+    const f = await setup(page);
+    try {
+      const antes = await countOrders(f.restaurant.id);
+      const table = await abrirOrden(page, f.hist.name);
+      const celda = table.getByRole("combobox", { name: `${t.poTaxLabel} · ${f.hist.name}` });
+      const cantidad = table.getByRole("textbox", { name: `${t.fieldQty} · ${f.hist.name}` });
+      await cantidad.fill("7");
+
+      // Se elige un impuesto a mano…
+      await celda.selectOption("iva:19");
+      await expect(celda).toHaveValue("iva:19");
+      // …y se vuelve al sugerido desde el propio selector.
+      await celda.selectOption("__suggested__");
+      await expect(celda).toHaveValue("iva:5");
+      // La cantidad digitada NO se tocó (antes había que reelegir el
+      // producto y volvía a 1).
+      await expect(cantidad).toHaveValue("7");
+      // Y la fila volvió a ser SUGERIDA de verdad, no «editada con el mismo
+      // valor»: la opción de volver al sugerido ya no se ofrece…
+      await expect(celda.locator('option[value="__suggested__"]')).toHaveCount(0);
+      // …y el servidor la trata como sugerida: si el catálogo cambia, avisa
+      // en vez de guardar en silencio.
+      await db.ingredient.update({ where: { id: f.hist.id }, data: { purchaseTaxIvaPct: 19 } });
+      await page.getByTestId("oc-submit").click();
+      await expect(page.getByText(/impuesto sugerido/i)).toBeVisible();
+      expect(await countOrders(f.restaurant.id)).toBe(antes);
+      await expect(celda).toHaveValue("iva:19");
+
+      // Segunda confirmación: se guarda lo que ahora se muestra, y la
+      // cantidad digitada sigue intacta de principio a fin.
+      await page.getByTestId("oc-submit").click();
+      await expect.poll(() => countOrders(f.restaurant.id)).toBe(antes + 1);
+      const item = await lastOrderItem(f.restaurant.id, f.hist.id);
+      expect(item.taxPct).toBe(19);
+      expect(item.qtyOrderedBase).toBe(7000);
     } finally { await f.cleanup(); }
   });
 });

@@ -250,24 +250,41 @@ async function POSTHandler(req: Request) {
           diff: { after: { providerRef, confirmedByHand: outcome.possibleDuplicateOf, daysAgo: outcome.confirmedDaysAgo } },
         });
       }
-      // El mismo ticket figura confirmado a mano en OTRO comercio: alguien se
-      // equivocó de ficha. El cobro de ESTE se aplicó (manda el webhook) y el
-      // otro no se toca, pero los dos quedan avisados para revisarlo.
-      if (outcome.ticketAlsoIn) {
-        const otro = await db.restaurant.findUnique({
-          where: { id: outcome.ticketAlsoIn },
-          select: { name: true },
-        });
+      // El mismo ticket figura ya en OTRA ficha: alguien se equivocó al
+      // confirmarlo a mano. El cobro de ESTE se aplicó (manda el webhook) y el
+      // otro no se toca, pero queda el aviso para revisarlo. Si ese comercio
+      // se eliminó, la huella sobrevive sin dueño y el aviso sólo va aquí.
+      if (outcome.ticketAlsoIn !== undefined) {
+        const otro = outcome.ticketAlsoIn
+          ? // Un fallo pasajero leyendo el nombre no puede convertir en 500 un
+            // cobro que YA se aplicó: el aviso vale igual con el id.
+            await db.restaurant
+              .findUnique({ where: { id: outcome.ticketAlsoIn }, select: { name: true } })
+              .catch(() => null)
+          : null;
+        const donde = outcome.ticketFromDeleted
+          ? "un comercio ya eliminado"
+          : (otro?.name ?? outcome.ticketAlsoIn);
         const summary =
           `Posible cobro duplicado: el webhook de Kushki registró el ticket ${providerRef} en ${sub.restaurant.name};` +
-          ` ese mismo ticket figura confirmado a mano en ${otro?.name ?? outcome.ticketAlsoIn}; revisar`;
-        for (const restaurantId of [sub.restaurantId, outcome.ticketAlsoIn]) {
+          ` ese mismo ticket figura confirmado a mano en ${donde}; revisar`;
+        const avisar = outcome.ticketAlsoIn
+          ? [sub.restaurantId, outcome.ticketAlsoIn]
+          : [sub.restaurantId];
+        for (const restaurantId of avisar) {
           await recordAuditEvent({
             kind: "membership.debit_possible_duplicate",
             restaurantId,
             target: { type: "restaurant", id: restaurantId },
             summary,
-            diff: { after: { providerRef, chargedTo: sub.restaurantId, alsoIn: outcome.ticketAlsoIn } },
+            diff: {
+              after: {
+                providerRef,
+                chargedTo: sub.restaurantId,
+                alsoIn: outcome.ticketAlsoIn,
+                fromDeletedRestaurant: outcome.ticketFromDeleted ?? false,
+              },
+            },
           });
         }
       }

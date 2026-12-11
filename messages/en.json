@@ -5887,6 +5887,7 @@
     "confirmDebitTicketInUse": "That ticket is already recorded for another merchant. Check the number in the Kushki console.",
     "confirmDebitInvalidAmount": "The subscription has no valid amount. Fix it before confirming the charge.",
     "confirmDebitSubmit": "Record the charge",
+    "confirmDebitSubmitCovered": "Record the ticket in the log",
     "confirmDebitBusy": "Recording…",
     "confirmDebitHint": "The ticket is in the Kushki console, under Transactions › Charges. MESAPAY does not ask Kushki: it is recorded on your word.",
     "confirmDebitConfirm": "Do you confirm that Kushki charged {amount} with ticket {ticket}? It will be recorded as a card payment and the period will move forward one month.",

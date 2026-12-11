@@ -347,7 +347,15 @@ export function ConfirmDebitForm({
         </div>
         <button
           type="button"
-          onClick={() => startTx(() => router.refresh())}
+          onClick={() => {
+            // Si el ciclo sigue pendiente (el ticket era de otro ciclo y
+            // respondió «ya estaba»), la `key` de la página no cambia: sin
+            // soltar el resultado aquí, el administrador no podría teclear el
+            // número correcto sin recargar la pantalla.
+            setDone(null);
+            setOpen(false);
+            startTx(() => router.refresh());
+          }}
           className="mp-btn mp-btn--primary mp-btn--sm w-full sm:w-auto"
         >
           {t("confirmDebitClose")}
@@ -402,7 +410,9 @@ export function ConfirmDebitForm({
           disabled={busy}
           className="mp-btn mp-btn--accent mp-btn--sm w-full md:w-auto"
         >
-          {busy ? t("confirmDebitBusy") : t("confirmDebitSubmit")}
+          {busy
+            ? t("confirmDebitBusy")
+            : t(covered ? "confirmDebitSubmitCovered" : "confirmDebitSubmit")}
         </button>
       </div>
       {err && <div className="text-danger text-xs" role="alert">{err}</div>}

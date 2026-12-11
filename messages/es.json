@@ -5887,6 +5887,7 @@
     "confirmDebitTicketInUse": "Ese ticket ya está registrado en otro comercio. Revisa el número en la consola de Kushki.",
     "confirmDebitInvalidAmount": "La suscripción no tiene un importe válido. Corrígelo antes de confirmar el cobro.",
     "confirmDebitSubmit": "Registrar el cobro",
+    "confirmDebitSubmitCovered": "Dejar constancia del ticket",
     "confirmDebitBusy": "Registrando…",
     "confirmDebitHint": "El ticket está en la consola de Kushki, en Transacciones › Cobros. MESAPAY no se lo pregunta a Kushki: queda registrado bajo tu palabra.",
     "confirmDebitConfirm": "¿Confirmas que Kushki cobró {amount} con el ticket {ticket}? Se registrará como pago con tarjeta y el período correrá un mes.",

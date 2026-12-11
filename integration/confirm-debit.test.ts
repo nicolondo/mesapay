@@ -637,6 +637,67 @@ describe("B2c · con el ticket en DOS comercios, cada uno ve lo suyo", () => {
   });
 });
 
+describe("B2d · las huellas de un comercio ELIMINADO siguen contando", () => {
+  // `MembershipPayment` y `KushkiWebhookEvent` son `onDelete: SetNull`: al
+  // borrar el comercio su `restaurantId` queda nulo, pero el ticket sigue
+  // usado. Confundir «no hay fila» con «la fila es de un borrado» duplica
+  // el ingreso de la plataforma.
+  const borrar = (id: string) => db.restaurant.delete({ where: { id } });
+
+  it("tras eliminar el comercio que lo confirmó, el ticket NO se puede volver a usar", async () => {
+    const x = await tenant();
+    const ticket = nuevoTicket();
+    expect((await confirm(x, ticket)).status).toBe(200);
+    await borrar(x);
+    expect(await db.membershipPayment.count({ where: { providerRef: ticket } })).toBe(1);
+
+    const y = await tenant();
+    const res = await confirm(y, ticket);
+    expect({ status: res.status, body: await res.json() }).toMatchObject({ status: 409, body: { error: "ticket_in_use" } });
+    expect(await payments(y)).toEqual([]);
+    // Y sobre todo: un solo pago con ese ticket en toda la plataforma.
+    expect(await db.membershipPayment.count({ where: { providerRef: ticket } })).toBe(1);
+  });
+
+  it("lo mismo con el RECLAMO de un ciclo cubierto: rechaza, no revienta con P2002", async () => {
+    const cubierto = new Date("2027-01-20T00:00:00Z");
+    const x = await tenant({ periodEndsAt: cubierto });
+    const ticket = ticketDe.get(x)!;
+    await db.membershipPayment.create({ data: {
+      restaurantId: x, amountCents: AMOUNT, method: "manual_transfer", currency: "COP",
+      periodStart: PERIOD_END, periodEnd: cubierto, recordedByEmail: "admin@mesapay.test",
+    } });
+    expect(await (await confirm(x)).json()).toMatchObject({ status: "already_covered" });
+    await borrar(x);
+
+    const y = await tenant({ periodEndsAt: cubierto });
+    await db.membershipPayment.create({ data: {
+      restaurantId: y, amountCents: AMOUNT, method: "manual_transfer", currency: "COP",
+      periodStart: PERIOD_END, periodEnd: cubierto, recordedByEmail: "admin@mesapay.test",
+    } });
+    const res = await confirm(y, ticket);
+    expect({ status: res.status, body: await res.json() }).toMatchObject({ status: 409, body: { error: "ticket_in_use" } });
+  });
+
+  it("el webhook SÍ aplica aunque el ticket venga de un comercio eliminado, y avisa", async () => {
+    const x = await tenant();
+    const ticket = nuevoTicket();
+    expect((await confirm(x, ticket)).status).toBe(200);
+    await borrar(x);
+
+    const a = await tenant();
+    const res = await webhookRoute(a, ticket);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, status: "approved" });
+    expect(await payments(a)).toEqual([expect.objectContaining({ providerRef: ticket })]);
+    const avisos = h.audit.mock.calls.map(([v]) => v)
+      .filter((v) => v.kind === "membership.debit_possible_duplicate");
+    // Sólo en este comercio: el otro ya no existe, y el texto lo dice.
+    expect(avisos.map((v) => v.restaurantId)).toEqual([a]);
+    expect(avisos[0].summary).toContain("eliminado");
+  });
+});
+
 describe("B3 · el webhook nunca descarta ni reescribe un cobro", () => {
   it("confirmación manual y, dos días después, un webhook con OTRO ticket: aplica y avisa", async () => {
     const id = await tenant();

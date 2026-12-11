@@ -243,17 +243,25 @@ async function ticketPlaces(
   tx: Prisma.TransactionClient,
   providerRef: string,
   restaurantId: string,
-): Promise<{ here: boolean; elsewhere: string | null }> {
+): Promise<{ here: boolean; usedElsewhere: boolean; elsewhere: string | null }> {
   const [payments, claim] = await Promise.all([
     tx.membershipPayment.findMany({ where: { providerRef }, select: { restaurantId: true } }),
     tx.kushkiWebhookEvent.findUnique({
       where: { eventId: ticketClaimId(providerRef) }, select: { restaurantId: true },
     }),
   ]);
-  const owners = [...payments.map((p) => p.restaurantId), claim?.restaurantId ?? null];
+  const huellas = [
+    ...payments.map((p) => p.restaurantId),
+    ...(claim ? [claim.restaurantId] : []),
+  ];
+  // `restaurantId` nulo = la huella es de un comercio ELIMINADO (las dos
+  // tablas son `onDelete: SetNull`). El ticket sigue usado: confundirlo con
+  // «no hay fila» duplicaría el ingreso de la plataforma.
+  const ajenas = huellas.filter((id) => id !== restaurantId);
   return {
-    here: owners.some((id) => id === restaurantId),
-    elsewhere: owners.find((id): id is string => id !== null && id !== restaurantId) ?? null,
+    here: huellas.some((id) => id === restaurantId),
+    usedElsewhere: ajenas.length > 0,
+    elsewhere: ajenas.find((id): id is string => id !== null) ?? null,
   };
 }
 
@@ -336,8 +344,13 @@ export type RecurringChargeOutcome =
       /** Ticket de una confirmación manual reciente de ESTE comercio. */
       possibleDuplicateOf?: string;
       confirmedDaysAgo?: number;
-      /** El mismo ticket figura ya en OTRO comercio: hay que revisarlo. */
-      ticketAlsoIn?: string;
+      /**
+       * El mismo ticket figura ya en OTRA ficha: hay que revisarlo. El id
+       * viene null cuando ese comercio se eliminó (la huella sobrevive al
+       * comercio: el pago de la mensualidad es ingreso de la plataforma).
+       */
+      ticketAlsoIn?: string | null;
+      ticketFromDeleted?: boolean;
     }
   | { status: "duplicate" };
 
@@ -349,11 +362,10 @@ export type RecurringChargeOutcome =
  *   2. Restaurant.periodEndsAt = nuevo fin de período, suspended=false
  *   3. BillingSubscription: status="active", failedAttempts=0, period/nextCharge
  *
- * Dos frenos, los dos dentro de la transacción y bajo bloqueo:
- *   - el ticket repetido no se cobra dos veces;
- *   - un ciclo YA saldado no se vuelve a cobrar. Si lo saldó un administrador
- *     con un ticket distinto (confirmó a mano y el webhook llegó después con
- *     el número real), se CONCILIA la referencia en vez de duplicar el pago.
+ * El ÚNICO freno es el ticket repetido EN ESTE comercio: un cobro firmado
+ * nunca se descarta por nada más. Si el número figura en otra ficha (porque
+ * alguien lo confirmó a mano donde no era, o porque ese comercio se eliminó),
+ * el cobro se aplica igual y el resultado lo señala para que quede un aviso.
  */
 export async function applyRecurringCharge(args: {
   restaurantId: string;
@@ -378,7 +390,9 @@ export async function applyRecurringCharge(args: {
     // cobrado, sin pago y sin extender) y se señala para revisarlo.
     const ticket = await ticketPlaces(tx, providerRef, args.restaurantId);
     if (ticket.here) return { status: "duplicate" } as const;
-    const ajeno = ticket.elsewhere !== null ? { ticketAlsoIn: ticket.elsewhere } : null;
+    const ajeno = ticket.usedElsewhere
+      ? { ticketAlsoIn: ticket.elsewhere, ticketFromDeleted: ticket.elsewhere === null }
+      : null;
     const now = new Date();
     // El webhook no decide que un cobro sobra: si el ciclo anterior lo
     // confirmó una persona con otro número hace poco, sólo deja el aviso.
@@ -393,7 +407,7 @@ export async function applyRecurringCharge(args: {
       now.getTime() - last.createdAt.getTime() < POSSIBLE_DUPLICATE_WINDOW_MS
         ? {
             possibleDuplicateOf: last.providerRef,
-            confirmedDaysAgo: Math.floor((now.getTime() - last.createdAt.getTime()) / 86_400_000),
+            confirmedDaysAgo: Math.max(0, Math.floor((now.getTime() - last.createdAt.getTime()) / 86_400_000)),
           }
         : null;
     const restaurant = await tx.restaurant.findUniqueOrThrow({ where: { id: args.restaurantId } });
@@ -475,7 +489,7 @@ export async function confirmUnconfirmedDebit(args: {
     // alguien se equivocó de ficha y no puede quedar contado dos veces.
     const ticket = await ticketPlaces(tx, args.providerRef, args.restaurantId);
     if (ticket.here) return { status: "duplicate" } as const;
-    if (ticket.elsewhere !== null) return { status: "ticket_in_use" } as const;
+    if (ticket.usedElsewhere) return { status: "ticket_in_use" } as const;
 
     const subscription = await lockSubscription(tx, args.restaurantId);
     if (!subscription?.kushkiSubscriptionId?.trim()) return { status: "no_subscription" } as const;

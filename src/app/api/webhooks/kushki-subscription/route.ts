@@ -250,6 +250,27 @@ async function POSTHandler(req: Request) {
           diff: { after: { providerRef, confirmedByHand: outcome.possibleDuplicateOf, daysAgo: outcome.confirmedDaysAgo } },
         });
       }
+      // El mismo ticket figura confirmado a mano en OTRO comercio: alguien se
+      // equivocó de ficha. El cobro de ESTE se aplicó (manda el webhook) y el
+      // otro no se toca, pero los dos quedan avisados para revisarlo.
+      if (outcome.ticketAlsoIn) {
+        const otro = await db.restaurant.findUnique({
+          where: { id: outcome.ticketAlsoIn },
+          select: { name: true },
+        });
+        const summary =
+          `Posible cobro duplicado: el webhook de Kushki registró el ticket ${providerRef} en ${sub.restaurant.name};` +
+          ` ese mismo ticket figura confirmado a mano en ${otro?.name ?? outcome.ticketAlsoIn}; revisar`;
+        for (const restaurantId of [sub.restaurantId, outcome.ticketAlsoIn]) {
+          await recordAuditEvent({
+            kind: "membership.debit_possible_duplicate",
+            restaurantId,
+            target: { type: "restaurant", id: restaurantId },
+            summary,
+            diff: { after: { providerRef, chargedTo: sub.restaurantId, alsoIn: outcome.ticketAlsoIn } },
+          });
+        }
+      }
       await recordAuditEvent({
         kind: "subscription.charge.recurring",
         restaurantId: sub.restaurantId,

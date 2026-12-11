@@ -321,7 +321,15 @@ async function writeRecurringCharge(
  *               un ciclo ya cubierto).
  */
 export type RecurringChargeOutcome =
-  | { status: "applied"; periodEnd: Date; possibleDuplicateOf?: string; confirmedDaysAgo?: number }
+  | {
+      status: "applied";
+      periodEnd: Date;
+      /** Ticket de una confirmación manual reciente de ESTE comercio. */
+      possibleDuplicateOf?: string;
+      confirmedDaysAgo?: number;
+      /** El mismo ticket figura ya en OTRO comercio: hay que revisarlo. */
+      ticketAlsoIn?: string;
+    }
   | { status: "duplicate" };
 
 /**
@@ -354,7 +362,14 @@ export async function applyRecurringCharge(args: {
     // la ventana «webhook en A / confirmación en B» con el mismo número.
     await lockTicket(tx, providerRef);
     await tx.$queryRaw`SELECT id FROM "Restaurant" WHERE id = ${args.restaurantId} FOR UPDATE`;
-    if (await ticketOwner(tx, providerRef)) return { status: "duplicate" } as const;
+    // El webhook viene FIRMADO y resuelve la suscripción, así que es la fuente
+    // autoritativa de a quién pertenece el ticket: sólo es repetido cuando ya
+    // está en ESTE comercio. Si figura en otro, el cobro se aplica igual (si no,
+    // un error de dedo en una confirmación manual dejaría a este comercio
+    // cobrado, sin pago y sin extender) y se señala para revisarlo.
+    const owner = await ticketOwner(tx, providerRef);
+    if (owner === args.restaurantId) return { status: "duplicate" } as const;
+    const ajeno = owner !== null ? { ticketAlsoIn: owner } : null;
     const now = new Date();
     // El webhook no decide que un cobro sobra: si el ciclo anterior lo
     // confirmó una persona con otro número hace poco, sólo deja el aviso.
@@ -385,7 +400,7 @@ export async function applyRecurringCharge(args: {
       recordedByEmail: WEBHOOK_ACTOR,
       ...(args.tracking ? { tracking: args.tracking } : {}),
     });
-    return { status: "applied", periodEnd, ...(sospecha ?? {}) } as const;
+    return { status: "applied", periodEnd, ...(sospecha ?? {}), ...(ajeno ?? {}) } as const;
   });
 }
 

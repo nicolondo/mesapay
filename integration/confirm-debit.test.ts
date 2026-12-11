@@ -517,7 +517,7 @@ describe("B2 · el ticket de un ciclo ya cubierto queda reclamado", () => {
     expect(await res.json()).toMatchObject({ ok: true, status: "duplicate" });
   });
 
-  it("webhook en A y confirmación en B con el mismo ticket, a la vez: sólo uno", async () => {
+  it("webhook en A y confirmación en B con el mismo ticket, a la vez: el cobro de A nunca se descarta", async () => {
     const a = await tenant();
     const b = await tenant();
     const repetido = nuevoTicket();
@@ -525,14 +525,76 @@ describe("B2 · el ticket de un ciclo ya cubierto queda reclamado", () => {
       webhook(a, repetido),
       confirmUnconfirmedDebit({ restaurantId: b, providerRef: repetido, recordedByEmail: "b@mesapay.test" }),
     ]);
-    // Cualquiera de los dos puede ganar el candado, y los dos órdenes son
-    // correctos: si gana el webhook, la confirmación ve el ticket tomado; si
-    // gana la confirmación, el webhook lo ve repetido. Lo que no puede pasar
-    // es que escriban los dos.
-    const escribio = [wa.status, cb.status].filter((x) => x === "applied" || x === "extended");
-    const rebotado = [wa.status, cb.status].filter((x) => x === "duplicate" || x === "ticket_in_use");
-    expect({ escribio: escribio.length, rebotado: rebotado.length }).toEqual({ escribio: 1, rebotado: 1 });
-    expect([...(await payments(a)), ...(await payments(b))]).toHaveLength(1);
+    // Gane quien gane el candado, el sistema queda en uno de dos estados
+    // coherentes: o B rechaza con `ticket_in_use`, o A aplica y avisa. Lo que
+    // NO puede pasar es que el cobro de A, que viene firmado de Kushki, se
+    // descarte: el webhook es la fuente autoritativa de a quién es el ticket.
+    expect(wa.status).toBe("applied");
+    expect(await payments(a)).toHaveLength(1);
+    if (cb.status === "ticket_in_use") {
+      expect(await payments(b)).toEqual([]);
+    } else {
+      expect(cb.status).toBe("extended");
+      expect(await payments(b)).toHaveLength(1);
+      expect(wa).toMatchObject({ ticketAlsoIn: b });
+    }
+  });
+});
+
+describe("B2b · un ticket registrado en OTRO comercio no descarta el cobro", () => {
+  it("a · confirmado a mano en B, el webhook de Kushki lo trae para A: A cobra y los dos quedan avisados", async () => {
+    // Alguien pegó en B el ticket de A. El webhook viene FIRMADO y resuelve la
+    // suscripción, así que manda él: A no puede quedarse cobrado y sin pago.
+    const a = await tenant();
+    const b = await tenant();
+    const ticket = nuevoTicket();
+    expect((await confirm(b, ticket)).status).toBe(200);
+    const bAntes = await read(b);
+    const bPagos = await payments(b);
+
+    const res = await webhookRoute(a, ticket);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, status: "approved" });
+    // A cobra y extiende.
+    expect(await payments(a)).toEqual([expect.objectContaining({ providerRef: ticket, recordedByEmail: "kushki-webhook" })]);
+    expect((await read(a)).periodEndsAt!.getTime()).toBeGreaterThan(Date.now());
+    // B queda INTACTO: ni un dato suyo se toca.
+    expect(await payments(b)).toEqual(bPagos);
+    expect(await read(b)).toMatchObject({ periodEndsAt: bAntes.periodEndsAt });
+    // Y los dos comercios quedan avisados para que alguien lo revise.
+    const avisos = h.audit.mock.calls
+      .map(([x]) => x)
+      .filter((x) => x.kind === "membership.debit_possible_duplicate");
+    expect(avisos.map((x) => x.restaurantId).sort()).toEqual([a, b].sort());
+    for (const aviso of avisos) expect(aviso.summary).toContain(ticket);
+  });
+
+  it("b · lo mismo cuando en B sólo hay el RECLAMO de un ciclo ya cubierto", async () => {
+    const cubierto = new Date("2027-01-20T00:00:00Z");
+    const b = await tenant({ periodEndsAt: cubierto });
+    await db.membershipPayment.create({ data: {
+      restaurantId: b, amountCents: AMOUNT, method: "manual_transfer", currency: "COP",
+      periodStart: PERIOD_END, periodEnd: cubierto, recordedByEmail: "admin@mesapay.test",
+    } });
+    const ticket = ticketDe.get(b)!;
+    expect(await (await confirm(b)).json()).toMatchObject({ status: "already_covered" });
+    expect(await payments(b)).toHaveLength(1); // sólo el manual: hay reclamo, no pago
+
+    const a = await tenant();
+    expect(await webhookRoute(a, ticket)).toMatchObject({ status: 200 });
+    expect(await payments(a)).toEqual([expect.objectContaining({ providerRef: ticket })]);
+    expect(await payments(b)).toHaveLength(1);
+    expect(await read(b)).toMatchObject({ periodEndsAt: cubierto });
+  });
+
+  it("c · el mismo ticket dos veces por webhook en el MISMO comercio sigue siendo duplicado", async () => {
+    const a = await tenant();
+    const ticket = nuevoTicket();
+    expect(await webhook(a, ticket)).toMatchObject({ status: "applied" });
+    const antes = await read(a);
+    expect(await webhook(a, ticket)).toMatchObject({ status: "duplicate" });
+    expect(await payments(a)).toHaveLength(1);
+    expect(await read(a)).toMatchObject({ periodEndsAt: antes.periodEndsAt });
   });
 });
 

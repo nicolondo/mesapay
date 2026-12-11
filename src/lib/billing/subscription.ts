@@ -163,16 +163,25 @@ export async function applyInitialCharge(args: ApplyInitialChargeArgs): Promise<
 export const WEBHOOK_ACTOR = "kushki-webhook";
 
 /**
- * Margen para decidir que el ciclo vencido YA está saldado.
+ * Margen para reconocer el ciclo que acaba de saldar una confirmación manual.
  *
- * Kushki agenda por día de calendario y `nextChargeAt` siempre queda en la
- * MEDIANOCHE UTC del día del cobro (`addMonthsIso` devuelve sólo la fecha), así
- * que un cobro legítimo llega con `nextChargeAt` ya pasado — el del 6 de
- * diciembre entró a las 11:20 UTC con `nextChargeAt` a las 00:00 UTC. Aun si el
- * procesador se adelantara un día entero, serían 24 h; 48 h deja el doble de
- * margen. Un `nextChargeAt` más lejos que eso sólo ocurre cuando el ciclo ya se
- * saldó (por el propio webhook o por el administrador), nunca en un cobro nuevo:
- * el alta la escribe `activate` y `subscriptionApproved` se ignora en el webhook.
+ * Esa confirmación deja `nextChargeAt` exactamente en ciclo + 1 mes, así que un
+ * cobro del MISMO ciclo que llegue después queda muy lejos de ese calendario:
+ * un cobro legítimo entra con `nextChargeAt` ya pasado —el del 6 de diciembre
+ * entró a las 11:20 UTC con `nextChargeAt` a las 00:00 UTC, porque
+ * `addMonthsIso` devuelve sólo la fecha y deja la medianoche UTC—, y aun si el
+ * procesador se adelantara un día entero serían 24 h.
+ *
+ * OJO: esto NO vale como «el ciclo está saldado» en general. Nuestro calendario
+ * SÍ deriva del de Kushki cuando un cobro falla y el reintento entra días
+ * después: el camino normal usa `base = max(periodEndsAt, now)` y deja
+ * `nextChargeAt` en (día del reintento) + 1 mes. Si Kushki conserva su
+ * calendario original, el cobro del mes siguiente llega con el nuestro varios
+ * días adelantado — con un reintento de 3 días o más, por encima de este
+ * margen. Por eso el freno se aplica ÚNICAMENTE cuando el último pago lo
+ * registró un administrador a mano: ahí no hay deriva posible. En cualquier
+ * otro caso el cobro se aplica como siempre; dejar un cobro real sin extender
+ * sería peor que el duplicado que se quiere evitar.
  */
 const RECURRING_SETTLED_MS = 48 * 60 * 60 * 1000;
 
@@ -274,16 +283,15 @@ async function writeRecurringCharge(
 
 /**
  * Qué hizo el webhook con un cobro recurrente aprobado.
- *   applied         — se registró el pago y el período corrió un mes.
- *   duplicate       — ese ticket ya estaba registrado.
- *   already_settled — el ciclo vencido ya se saldó; no se cobra dos veces.
- *   reconciled      — el ciclo lo había saldado un administrador con OTRO
- *                     ticket: se le pone el real y no se crea un segundo pago.
+ *   applied    — se registró el pago y el período corrió un mes (lo normal).
+ *   duplicate  — ese ticket ya estaba registrado.
+ *   reconciled — ese mismo ciclo lo acababa de saldar un administrador a mano
+ *                con OTRO número: se le pone el ticket real y no se crea un
+ *                segundo pago. Ocurre UNA vez por pago.
  */
 export type RecurringChargeOutcome =
   | { status: "applied"; periodEnd: Date }
   | { status: "duplicate" }
-  | { status: "already_settled" }
   | { status: "reconciled"; paymentId: string; previousRef: string | null };
 
 /**
@@ -318,8 +326,9 @@ export async function applyRecurringCharge(args: {
     }
     const subscription = await lockSubscription(tx, args.restaurantId);
     const now = new Date();
-    // El ciclo vencido ya está saldado: ningún cobro legítimo llega con el
-    // próximo cobro tan lejos (ver RECURRING_SETTLED_MS).
+    // ÚNICO caso con freno: el ciclo lo acaba de saldar una confirmación
+    // manual con otro número (ver RECURRING_SETTLED_MS). Fuera de ahí, el
+    // cobro se aplica como siempre, deriva de calendario incluida.
     if (subscription?.nextChargeAt && subscription.nextChargeAt.getTime() > now.getTime() + RECURRING_SETTLED_MS) {
       const last = await tx.membershipPayment.findFirst({
         where: { restaurantId: args.restaurantId, kind: "recurring" },
@@ -327,10 +336,21 @@ export async function applyRecurringCharge(args: {
         select: { id: true, providerRef: true, recordedByEmail: true },
       });
       if (last && last.recordedByEmail !== WEBHOOK_ACTOR && last.providerRef !== providerRef) {
-        await tx.membershipPayment.update({ where: { id: last.id }, data: { providerRef } });
-        return { status: "reconciled", paymentId: last.id, previousRef: last.providerRef } as const;
+        // Una sola conciliación por pago: el reclamo lo decide la clave única
+        // de KushkiWebhookEvent, igual que en `markRecurringChargeFailed`.
+        const claim = await tx.kushkiWebhookEvent.createMany({
+          data: [{
+            eventId: `subscription:reconciled:${last.id}`,
+            type: "membership.debit_reconciled", restaurantId: args.restaurantId,
+            payload: {}, processedAt: new Date(),
+          }],
+          skipDuplicates: true,
+        });
+        if (claim.count) {
+          await tx.membershipPayment.update({ where: { id: last.id }, data: { providerRef } });
+          return { status: "reconciled", paymentId: last.id, previousRef: last.providerRef } as const;
+        }
       }
-      return { status: "already_settled" } as const;
     }
     const restaurant = await tx.restaurant.findUniqueOrThrow({ where: { id: args.restaurantId } });
     const base = restaurant.periodEndsAt && restaurant.periodEndsAt > now ? restaurant.periodEndsAt : now;
@@ -360,13 +380,26 @@ export type ConfirmDebitResult =
   | { status: "no_subscription" }
   | { status: "no_unconfirmed_debit" }
   | { status: "invalid_amount" }
+  /** Se registró el cobro y el período corrió un mes. */
   | {
-      status: "extended" | "already_covered";
+      status: "extended";
       paymentId: string;
       periodEnd: Date;
       previousPeriodEnd: Date | null;
       amountCents: number;
       /** El cobro pendiente que se confirmó (`nextChargeAt`). */
+      cycleAt: Date;
+    }
+  /**
+   * Otro pago ya cubría ese ciclo: el cobro de Kushki y ése son el MISMO
+   * dinero, así que NO se crea una segunda fila (duplicaría el ingreso del
+   * resumen de plataforma y metería un recibo de más en la wallet). Sólo se
+   * resincroniza la suscripción para apagar la alerta.
+   */
+  | {
+      status: "already_covered";
+      periodEnd: Date;
+      previousPeriodEnd: Date | null;
       cycleAt: Date;
     };
 
@@ -390,6 +423,11 @@ export async function confirmUnconfirmedDebit(args: {
   recordedByEmail: string;
 }): Promise<ConfirmDebitResult> {
   return db.$transaction(async (tx) => {
+    // Candado por TICKET antes que nada: la lectura de más abajo mira filas de
+    // CUALQUIER comercio, así que sin él dos confirmaciones simultáneas del
+    // mismo número en comercios distintos pasarían las dos. Va primero y el
+    // webhook no lo toma, así que no hay inversión de orden con el de fila.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`membership-ticket:${args.providerRef}`}, 0))`;
     await tx.$queryRaw`SELECT id FROM "Restaurant" WHERE id = ${args.restaurantId} FOR UPDATE`;
     // Un ticket de Kushki identifica UN cobro: si ya está en otro comercio,
     // alguien se equivocó de ficha y no puede quedar contado dos veces.
@@ -422,9 +460,26 @@ export async function confirmUnconfirmedDebit(args: {
     const previousPeriodEnd = restaurant.periodEndsAt;
     // ¿El período ya cubre ESTE ciclo? La decisión es entre dos fechas de la
     // base (el vencimiento y el cobro programado), nunca una digitada.
-    const covered = previousPeriodEnd !== null && previousPeriodEnd > cycleAt;
+    if (previousPeriodEnd !== null && previousPeriodEnd > cycleAt) {
+      // Un cobro = una fila. El ciclo ya lo pagó otra fila, así que acá sólo
+      // se pone al día la suscripción: el período y la suspensión no se tocan.
+      await tx.billingSubscription.update({
+        where: { restaurantId: args.restaurantId },
+        data: { currentPeriodEnd: previousPeriodEnd, nextChargeAt: previousPeriodEnd },
+      });
+      await tx.restaurant.update({
+        where: { id: args.restaurantId },
+        data: { lastReminderKind: null, lastReminderSentAt: null },
+      });
+      return {
+        status: "already_covered" as const,
+        periodEnd: previousPeriodEnd,
+        previousPeriodEnd,
+        cycleAt,
+      };
+    }
     const periodStart = previousPeriodEnd ?? cycleAt;
-    const periodEnd = covered ? previousPeriodEnd : new Date(addMonthsIso(periodStart, 1));
+    const periodEnd = new Date(addMonthsIso(periodStart, 1));
     const tracking = verifiedTracking(subscription);
     const paymentId = await writeRecurringCharge(tx, {
       restaurantId: args.restaurantId,
@@ -438,7 +493,7 @@ export async function confirmUnconfirmedDebit(args: {
       ...(tracking ? { tracking } : {}),
     });
     return {
-      status: covered ? ("already_covered" as const) : ("extended" as const),
+      status: "extended" as const,
       paymentId,
       periodEnd,
       previousPeriodEnd,

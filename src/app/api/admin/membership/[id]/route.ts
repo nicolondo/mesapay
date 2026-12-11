@@ -179,23 +179,28 @@ async function POSTHandler(
     if (result.status !== "extended" && result.status !== "already_covered") {
       return NextResponse.json({ error: result.status }, { status: 409 });
     }
+    const cubierto = result.status === "already_covered";
     await recordAuditEvent({
       kind: "membership.debit_confirmed",
       restaurantId: id,
-      target: { type: "membership_payment", id: result.paymentId },
-      summary:
-        `Confirmó el débito automático de ${fmtCOP(result.amountCents)} (ticket Kushki ${ticketNumber})` +
-        (result.status === "already_covered"
-          ? " — el período ya estaba cubierto"
-          : ` — período hasta ${result.periodEnd.toISOString().slice(0, 10)}`),
+      // Cuando ya estaba cubierto no hay pago nuevo al que apuntar: el evento
+      // cuelga del comercio y el ticket queda en el resumen y en el diff.
+      target: cubierto
+        ? { type: "restaurant", id }
+        : { type: "membership_payment", id: result.paymentId },
+      summary: cubierto
+        ? `Confirmó el débito automático (ticket Kushki ${ticketNumber}) — el período ya estaba cubierto por un pago registrado; no se creó otro pago`
+        : `Confirmó el débito automático de ${fmtCOP(result.amountCents)} (ticket Kushki ${ticketNumber})` +
+          ` — período hasta ${result.periodEnd.toISOString().slice(0, 10)}`,
       diff: {
         before: { periodEndsAt: result.previousPeriodEnd },
         after: {
           periodEndsAt: result.periodEnd,
           cycleAt: result.cycleAt,
           providerRef: ticketNumber,
-          amountCents: result.amountCents,
-          method: "kushki_card",
+          ...(cubierto
+            ? { paymentCreated: false }
+            : { amountCents: result.amountCents, method: "kushki_card" }),
         },
       },
     });
@@ -203,7 +208,7 @@ async function POSTHandler(
       ok: true,
       status: result.status,
       periodEndsAt: result.periodEnd.toISOString(),
-      amountCents: result.amountCents,
+      ...(cubierto ? {} : { amountCents: result.amountCents }),
     });
   }
 

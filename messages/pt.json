@@ -5889,7 +5889,7 @@
     "confirmDebitHint": "O tíquete está no console da Kushki, em Transações › Cobranças. O MESAPAY não pergunta à Kushki: fica registrado sob a sua palavra.",
     "confirmDebitConfirm": "Você confirma que a Kushki cobrou {amount} com o tíquete {ticket}? Será registrado como pagamento com cartão e o período avançará um mês.",
     "confirmDebitDone": "Cobrança registrada. O período avançou um mês e o alerta foi desligado.",
-    "confirmDebitCovered": "Tíquete registrado. O período já estava coberto por outro pagamento, então não foi estendido de novo.",
+    "confirmDebitCovered": "O período já estava coberto por outro pagamento: não foi criado um segundo pagamento nem o período foi estendido. O tíquete fica no registro de auditoria.",
     "confirmDebitAlreadyDone": "Esse tíquete já estava registrado. Nada foi alterado.",
     "confirmDebitTicketInvalid": "O tíquete da Kushki são somente dígitos (de 6 a 40).",
     "confirmDebitNoSubscription": "Este comércio não tem débito automático com a Kushki. Use «Registrar pagamento».",

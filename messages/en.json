@@ -5889,7 +5889,7 @@
     "confirmDebitHint": "The ticket is in the Kushki console, under Transactions › Charges. MESAPAY does not ask Kushki: it is recorded on your word.",
     "confirmDebitConfirm": "Do you confirm that Kushki charged {amount} with ticket {ticket}? It will be recorded as a card payment and the period will move forward one month.",
     "confirmDebitDone": "Charge recorded. The period moved forward one month and the alert is off.",
-    "confirmDebitCovered": "Ticket recorded. The period was already covered by another payment, so it was not extended again.",
+    "confirmDebitCovered": "The period was already covered by another payment: no second payment was created and the period was not extended. The ticket is kept in the audit log.",
     "confirmDebitAlreadyDone": "That ticket was already recorded. Nothing changed.",
     "confirmDebitTicketInvalid": "The Kushki ticket is digits only (6 to 40).",
     "confirmDebitNoSubscription": "This merchant has no automatic debit with Kushki. Use “Record payment”.",

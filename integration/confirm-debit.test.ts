@@ -157,17 +157,51 @@ describe("confirmar el débito automático ya cobrado", () => {
     expect(await read(id)).toMatchObject({ suspended: false, periodEndsAt: NEXT_PERIOD_END });
   });
 
-  it("si un pago manual ya cubrió el ciclo, anota el ticket sin extender otra vez", async () => {
+  it("si un pago ya cubrió el ciclo, NO crea un segundo pago: sólo resincroniza", async () => {
     const covered = new Date("2027-01-20T00:00:00Z");
     const id = await tenant({ periodEndsAt: covered });
+    // Alguien ya registró ese ciclo a mano (una transferencia, por ejemplo):
+    // el cobro de Kushki y ese pago son EL MISMO dinero.
+    const manual = await db.membershipPayment.create({ data: {
+      restaurantId: id, amountCents: AMOUNT, method: "manual_transfer", currency: "COP",
+      periodStart: PERIOD_END, periodEnd: covered, recordedByEmail: "admin@mesapay.test",
+    } });
+
     const res = await confirm(id);
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ok: true, status: "already_covered", periodEndsAt: covered.toISOString() });
-    expect(await read(id)).toMatchObject({ periodEndsAt: covered });
-    // El ticket queda anotado y la alerta se apaga igual.
-    expect(await payments(id)).toEqual([expect.objectContaining({ providerRef: ticketDe.get(id)!, periodEnd: covered })]);
-    expect(await sub(id)).toMatchObject({ nextChargeAt: covered });
+    // Un cobro = una fila: el pago manual sigue solo, sin recibo duplicado.
+    expect((await payments(id)).map((p) => p.id)).toEqual([manual.id]);
+    expect(await read(id)).toMatchObject({ periodEndsAt: covered, suspended: false });
+    // Pero la suscripción sí se resincroniza y la alerta se apaga.
+    expect(await sub(id)).toMatchObject({ nextChargeAt: covered, currentPeriodEnd: covered });
     expect(unconfirmedDebitAt(await sub(id), new Date("2026-12-11T15:00:00Z"))).toBeNull();
+    expect(h.audit).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "membership.debit_confirmed",
+      target: { type: "restaurant", id },
+      summary: expect.stringContaining(ticketDe.get(id)!),
+    }));
+  });
+
+  it("tras un «ya cubierto», el ciclo SIGUIENTE se puede confirmar con normalidad", async () => {
+    const covered = new Date("2027-01-20T00:00:00Z");
+    const id = await tenant({ periodEndsAt: covered });
+    expect((await confirm(id)).status).toBe(200);
+    expect(await payments(id)).toEqual([]);
+
+    // Llega el 20 de enero, Kushki cobra y el webhook tampoco avisa.
+    const siguiente = new Date("2027-01-20T00:00:00Z");
+    await db.restaurant.update({ where: { id }, data: { periodEndsAt: siguiente } });
+    await db.billingSubscription.update({ where: { restaurantId: id }, data: { nextChargeAt: siguiente } });
+    vi.setSystemTime(new Date("2027-01-25T14:00:00Z"));
+    try {
+      const otro = nuevoTicket();
+      expect((await confirm(id, otro)).status).toBe(200);
+      expect(await payments(id)).toEqual([expect.objectContaining({ providerRef: otro, amountCents: AMOUNT })]);
+      expect(await read(id)).toMatchObject({ periodEndsAt: new Date("2027-02-20T00:00:00Z") });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([
@@ -296,6 +330,18 @@ describe("hallazgos de la revisión", () => {
     expect(await read(dos)).toMatchObject({ periodEndsAt: PERIOD_END });
   });
 
+  it("1d · el mismo ticket en dos comercios A LA VEZ: sólo uno pasa", async () => {
+    const uno = await tenant();
+    const dos = await tenant();
+    const repetido = nuevoTicket();
+    const [a, b] = await Promise.all([
+      confirmUnconfirmedDebit({ restaurantId: uno, providerRef: repetido, recordedByEmail: "a@mesapay.test" }),
+      confirmUnconfirmedDebit({ restaurantId: dos, providerRef: repetido, recordedByEmail: "b@mesapay.test" }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual(["extended", "ticket_in_use"]);
+    expect([...(await payments(uno)), ...(await payments(dos))]).toHaveLength(1);
+  });
+
   it("2 · cobro a las 12:00 UTC: extiende, nunca «already_covered» sin pago previo", async () => {
     const mediodia = new Date("2026-12-06T12:00:00Z");
     const id = await tenant({ periodEndsAt: mediodia, nextChargeAt: mediodia });
@@ -400,11 +446,26 @@ describe("el webhook de Kushki", () => {
     expect(await read(id)).toMatchObject({ periodEndsAt: after.periodEndsAt });
   });
 
-  it("un ciclo ya saldado por el propio webhook no se cobra dos veces", async () => {
+  it("deriva por reintento: con el último pago del webhook y nextChargeAt 5 días adelante, un cobro nuevo SÍ se aplica", async () => {
+    // Un reintento tardío deja `nextChargeAt` = día del reintento + 1 mes, así
+    // que el cobro del mes siguiente llega con nuestro calendario adelantado.
+    // Frenarlo dejaría al comercio cobrado y sin extender.
     const id = await tenant();
     expect(await webhook(id, ticketDe.get(id)!)).toMatchObject({ status: "applied" });
-    // Otro evento con un ticket nuevo sobre el ciclo ya saldado.
-    expect(await webhook(id, nuevoTicket())).toMatchObject({ status: "already_settled" });
-    expect(await payments(id)).toHaveLength(1);
+    const dentroDeCincoDias = new Date(Date.now() + 5 * 86_400_000);
+    await db.billingSubscription.update({ where: { restaurantId: id }, data: { nextChargeAt: dentroDeCincoDias } });
+
+    expect(await webhook(id, nuevoTicket())).toMatchObject({ status: "applied" });
+    expect(await payments(id)).toHaveLength(2);
+  });
+
+  it("la conciliación ocurre UNA sola vez: un segundo webhook con otro ticket se aplica como siempre", async () => {
+    const id = await tenant();
+    const equivocado = nuevoTicket();
+    expect((await confirm(id, equivocado)).status).toBe(200);
+    expect(await webhook(id, nuevoTicket())).toMatchObject({ status: "reconciled" });
+    // El pago ya quedó conciliado; otro evento distinto es un cobro más.
+    expect(await webhook(id, nuevoTicket())).toMatchObject({ status: "applied" });
+    expect(await payments(id)).toHaveLength(2);
   });
 });

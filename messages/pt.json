@@ -5887,7 +5887,7 @@
     "confirmDebitTicketInUse": "Esse tíquete já está registrado em outro comércio. Confira o número no console da Kushki.",
     "confirmDebitInvalidAmount": "A assinatura não tem um valor válido. Corrija antes de confirmar a cobrança.",
     "confirmDebitSubmit": "Registrar a cobrança",
-    "confirmDebitSubmitCovered": "Registrar o tíquete no histórico",
+    "confirmDebitSubmitCovered": "Registrar o tíquete na auditoria",
     "confirmDebitBusy": "Registrando…",
     "confirmDebitHint": "O tíquete está no console da Kushki, em Transações › Cobranças. O MESAPAY não pergunta à Kushki: fica registrado sob a sua palavra.",
     "confirmDebitConfirm": "Você confirma que a Kushki cobrou {amount} com o tíquete {ticket}? Será registrado como pagamento com cartão e o período avançará um mês.",

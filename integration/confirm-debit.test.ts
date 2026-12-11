@@ -33,12 +33,26 @@ const TICKET = "821796556048481066";
 // de la prueba lleva el suyo (salvo donde el caso exige repetirlo a propósito).
 let serie = 0;
 const corrida = String(Math.floor(Math.random() * 90_000) + 10_000);
-const nuevoTicket = () => `70${corrida}${String(++serie).padStart(11, "0")}`;
+// Cada ticket que emite este archivo. La limpieza borra POR AQUÍ y no por
+// comercio: las pruebas eliminan comercios, y `MembershipPayment` y
+// `KushkiWebhookEvent` son `onDelete: SetNull`, así que esas filas sobreviven
+// con `restaurantId` nulo. Un pago `kushki_card`/`recurring` olvidado es una
+// FUENTE DE PLATAFORMA para `walletTracking` (la consulta no filtra por
+// comercio: src/lib/walletTracking/sources.ts:17-21) y rompe a quien abra el
+// seguimiento de plataforma después.
+const tickets = new Set<string>();
+const nuevoTicket = () => {
+  const t = `70${corrida}${String(++serie).padStart(11, "0")}`;
+  tickets.add(t);
+  return t;
+};
 const ticketDe = new Map<string, string>();
 const PERIOD_END = new Date("2026-12-06T00:00:00Z");
 const NEXT_PERIOD_END = new Date("2027-01-06T00:00:00Z");
 const AMOUNT = 150_000_000;
 const tenants: string[] = [];
+/** Pagos que este archivo crea directamente (sin ticket): también se borran. */
+const pagosFixture: string[] = [];
 
 const call = (id: string, body: unknown) =>
   membership(
@@ -82,6 +96,13 @@ async function tenant(overrides: {
   return restaurant.id;
 }
 
+/** Crea un pago de fixture y lo apunta para borrarlo aunque su comercio ya no esté. */
+async function pagoFixture(data: Parameters<typeof db.membershipPayment.create>[0]["data"]) {
+  const row = await db.membershipPayment.create({ data });
+  pagosFixture.push(row.id);
+  return row;
+}
+
 const read = (id: string) => db.restaurant.findUniqueOrThrow({ where: { id } });
 const sub = (id: string) => db.billingSubscription.findUniqueOrThrow({ where: { restaurantId: id } });
 const payments = (id: string) => db.membershipPayment.findMany({ where: { restaurantId: id }, orderBy: { createdAt: "asc" } });
@@ -112,8 +133,21 @@ const webhook = (id: string, providerRef: string) => applyRecurringCharge({
 
 beforeEach(() => { vi.clearAllMocks(); h.role = "platform_admin"; h.email = "admin@mesapay.test"; });
 afterAll(async () => {
-  await db.membershipPayment.deleteMany({ where: { restaurantId: { in: tenants } } });
-  await db.kushkiWebhookEvent.deleteMany({ where: { restaurantId: { in: tenants } } });
+  tickets.add(TICKET);
+  const propios = [...tickets];
+  // Por ticket y por id ANTES que por comercio: lo que quedó huérfano al
+  // eliminar un comercio ya no se puede encontrar por `restaurantId`.
+  await db.membershipPayment.deleteMany({
+    where: { OR: [{ providerRef: { in: propios } }, { id: { in: pagosFixture } }, { restaurantId: { in: tenants } }] },
+  });
+  await db.kushkiWebhookEvent.deleteMany({
+    where: {
+      OR: [
+        { eventId: { in: propios.map((t) => `membership:ticket:${t}`) } },
+        { restaurantId: { in: tenants } },
+      ],
+    },
+  });
   await db.auditEvent.deleteMany({ where: { restaurantId: { in: tenants } } });
   await db.restaurant.deleteMany({ where: { id: { in: tenants } } });
   await db.$disconnect();
@@ -188,10 +222,10 @@ describe("confirmar el débito automático ya cobrado", () => {
     const id = await tenant({ periodEndsAt: covered });
     // Alguien ya registró ese ciclo a mano (una transferencia, por ejemplo):
     // el cobro de Kushki y ese pago son EL MISMO dinero.
-    const manual = await db.membershipPayment.create({ data: {
+    const manual = await pagoFixture({
       restaurantId: id, amountCents: AMOUNT, method: "manual_transfer", currency: "COP",
       periodStart: PERIOD_END, periodEnd: covered, recordedByEmail: "admin@mesapay.test",
-    } });
+    });
 
     const res = await confirm(id);
     expect(res.status).toBe(200);
@@ -486,10 +520,10 @@ describe("B2 · el ticket de un ciclo ya cubierto queda reclamado", () => {
   const cubierto = new Date("2027-01-20T00:00:00Z");
   async function yaCubierto() {
     const id = await tenant({ periodEndsAt: cubierto });
-    await db.membershipPayment.create({ data: {
+    await pagoFixture({
       restaurantId: id, amountCents: AMOUNT, method: "manual_transfer", currency: "COP",
       periodStart: PERIOD_END, periodEnd: cubierto, recordedByEmail: "admin@mesapay.test",
-    } });
+    });
     expect(await (await confirm(id)).json()).toMatchObject({ status: "already_covered" });
     return id;
   }
@@ -572,10 +606,10 @@ describe("B2b · un ticket registrado en OTRO comercio no descarta el cobro", ()
   it("b · lo mismo cuando en B sólo hay el RECLAMO de un ciclo ya cubierto", async () => {
     const cubierto = new Date("2027-01-20T00:00:00Z");
     const b = await tenant({ periodEndsAt: cubierto });
-    await db.membershipPayment.create({ data: {
+    await pagoFixture({
       restaurantId: b, amountCents: AMOUNT, method: "manual_transfer", currency: "COP",
       periodStart: PERIOD_END, periodEnd: cubierto, recordedByEmail: "admin@mesapay.test",
-    } });
+    });
     const ticket = ticketDe.get(b)!;
     expect(await (await confirm(b)).json()).toMatchObject({ status: "already_covered" });
     expect(await payments(b)).toHaveLength(1); // sólo el manual: hay reclamo, no pago
@@ -663,18 +697,18 @@ describe("B2d · las huellas de un comercio ELIMINADO siguen contando", () => {
     const cubierto = new Date("2027-01-20T00:00:00Z");
     const x = await tenant({ periodEndsAt: cubierto });
     const ticket = ticketDe.get(x)!;
-    await db.membershipPayment.create({ data: {
+    await pagoFixture({
       restaurantId: x, amountCents: AMOUNT, method: "manual_transfer", currency: "COP",
       periodStart: PERIOD_END, periodEnd: cubierto, recordedByEmail: "admin@mesapay.test",
-    } });
+    });
     expect(await (await confirm(x)).json()).toMatchObject({ status: "already_covered" });
     await borrar(x);
 
     const y = await tenant({ periodEndsAt: cubierto });
-    await db.membershipPayment.create({ data: {
+    await pagoFixture({
       restaurantId: y, amountCents: AMOUNT, method: "manual_transfer", currency: "COP",
       periodStart: PERIOD_END, periodEnd: cubierto, recordedByEmail: "admin@mesapay.test",
-    } });
+    });
     const res = await confirm(y, ticket);
     expect({ status: res.status, body: await res.json() }).toMatchObject({ status: 409, body: { error: "ticket_in_use" } });
   });

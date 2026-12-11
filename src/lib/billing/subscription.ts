@@ -216,7 +216,7 @@ async function lockSubscription(
 
 /**
  * Candado por TICKET. Un número de Kushki identifica UN cobro en toda la
- * plataforma, y `ticketOwner` mira filas de CUALQUIER comercio: sin este
+ * plataforma, y `ticketPlaces` mira filas de CUALQUIER comercio: sin este
  * candado, dos escrituras simultáneas del mismo número en fichas distintas
  * pasarían las dos. Se toma SIEMPRE antes del bloqueo de `Restaurant`, en los
  * dos caminos (webhook y confirmación manual), así que no hay inversión.
@@ -229,23 +229,32 @@ async function lockTicket(tx: Prisma.TransactionClient, providerRef: string) {
 const ticketClaimId = (providerRef: string) => `membership:ticket:${providerRef}`;
 
 /**
- * ¿De qué comercio es este ticket, si es de alguno? Mira las dos huellas que
- * puede dejar: el pago con ese `providerRef` y el reclamo de un ciclo que ya
- * estaba cubierto (donde a propósito NO se crea un pago). Devuelve el
- * `restaurantId` o null.
+ * ¿Dónde figura ya este ticket? Mira las dos huellas que puede dejar: el pago
+ * con ese `providerRef` y el reclamo de un ciclo que ya estaba cubierto (donde
+ * a propósito NO se crea un pago).
+ *
+ * Responde las dos preguntas POR SEPARADO, y la del propio comercio primero.
+ * Un mismo número puede acabar en dos fichas —alguien lo confirma a mano en B
+ * y el webhook firmado lo cobra en A— y ahí «¿de quién es?» no tiene una sola
+ * respuesta: preguntarlo así devolvería una cualquiera y un reintento de
+ * Kushki para A acabaría cobrándole un segundo mes.
  */
-async function ticketOwner(
+async function ticketPlaces(
   tx: Prisma.TransactionClient,
   providerRef: string,
-): Promise<string | null> {
-  const paid = await tx.membershipPayment.findFirst({
-    where: { providerRef }, select: { restaurantId: true },
-  });
-  if (paid) return paid.restaurantId;
-  const claimed = await tx.kushkiWebhookEvent.findUnique({
-    where: { eventId: ticketClaimId(providerRef) }, select: { restaurantId: true },
-  });
-  return claimed?.restaurantId ?? null;
+  restaurantId: string,
+): Promise<{ here: boolean; elsewhere: string | null }> {
+  const [payments, claim] = await Promise.all([
+    tx.membershipPayment.findMany({ where: { providerRef }, select: { restaurantId: true } }),
+    tx.kushkiWebhookEvent.findUnique({
+      where: { eventId: ticketClaimId(providerRef) }, select: { restaurantId: true },
+    }),
+  ]);
+  const owners = [...payments.map((p) => p.restaurantId), claim?.restaurantId ?? null];
+  return {
+    here: owners.some((id) => id === restaurantId),
+    elsewhere: owners.find((id): id is string => id !== null && id !== restaurantId) ?? null,
+  };
 }
 
 /**
@@ -367,9 +376,9 @@ export async function applyRecurringCharge(args: {
     // está en ESTE comercio. Si figura en otro, el cobro se aplica igual (si no,
     // un error de dedo en una confirmación manual dejaría a este comercio
     // cobrado, sin pago y sin extender) y se señala para revisarlo.
-    const owner = await ticketOwner(tx, providerRef);
-    if (owner === args.restaurantId) return { status: "duplicate" } as const;
-    const ajeno = owner !== null ? { ticketAlsoIn: owner } : null;
+    const ticket = await ticketPlaces(tx, providerRef, args.restaurantId);
+    if (ticket.here) return { status: "duplicate" } as const;
+    const ajeno = ticket.elsewhere !== null ? { ticketAlsoIn: ticket.elsewhere } : null;
     const now = new Date();
     // El webhook no decide que un cobro sobra: si el ciclo anterior lo
     // confirmó una persona con otro número hace poco, sólo deja el aviso.
@@ -464,9 +473,9 @@ export async function confirmUnconfirmedDebit(args: {
     await tx.$queryRaw`SELECT id FROM "Restaurant" WHERE id = ${args.restaurantId} FOR UPDATE`;
     // Un ticket de Kushki identifica UN cobro: si ya está en otro comercio,
     // alguien se equivocó de ficha y no puede quedar contado dos veces.
-    const owner = await ticketOwner(tx, args.providerRef);
-    if (owner === args.restaurantId) return { status: "duplicate" } as const;
-    if (owner !== null) return { status: "ticket_in_use" } as const;
+    const ticket = await ticketPlaces(tx, args.providerRef, args.restaurantId);
+    if (ticket.here) return { status: "duplicate" } as const;
+    if (ticket.elsewhere !== null) return { status: "ticket_in_use" } as const;
 
     const subscription = await lockSubscription(tx, args.restaurantId);
     if (!subscription?.kushkiSubscriptionId?.trim()) return { status: "no_subscription" } as const;

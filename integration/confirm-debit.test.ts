@@ -598,6 +598,45 @@ describe("B2b · un ticket registrado en OTRO comercio no descarta el cobro", ()
   });
 });
 
+describe("B2c · con el ticket en DOS comercios, cada uno ve lo suyo", () => {
+  /** Deja T confirmado a mano en B y cobrado por webhook en A. */
+  async function enLosDos() {
+    const a = await tenant();
+    const b = await tenant();
+    const ticket = nuevoTicket();
+    expect((await confirm(b, ticket)).status).toBe(200);
+    expect(await webhook(a, ticket)).toMatchObject({ status: "applied", ticketAlsoIn: b });
+    return { a, b, ticket };
+  }
+
+  it("Kushki reentrega el webhook de A: duplicado, no un segundo mes", async () => {
+    const { a, ticket } = await enLosDos();
+    const antes = await read(a);
+    // DIRECTO a la librería, saltándose la comprobación previa de la ruta.
+    expect(await webhook(a, ticket)).toMatchObject({ status: "duplicate" });
+    expect(await payments(a)).toHaveLength(1);
+    expect(await read(a)).toMatchObject({ periodEndsAt: antes.periodEndsAt });
+  });
+
+  it("dos entregas SIMULTÁNEAS del webhook de A: exactamente un pago", async () => {
+    const a = await tenant();
+    const b = await tenant();
+    const ticket = nuevoTicket();
+    expect((await confirm(b, ticket)).status).toBe(200);
+    const [uno, dos] = await Promise.all([webhook(a, ticket), webhook(a, ticket)]);
+    expect([uno.status, dos.status].sort()).toEqual(["applied", "duplicate"]);
+    expect(await payments(a)).toHaveLength(1);
+  });
+
+  it("confirmar T a mano en A cuando ya está en A y en B: «ya estaba», no «en uso»", async () => {
+    const { a, ticket } = await enLosDos();
+    const res = await confirm(a, ticket);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, status: "duplicate" });
+    expect(await payments(a)).toHaveLength(1);
+  });
+});
+
 describe("B3 · el webhook nunca descarta ni reescribe un cobro", () => {
   it("confirmación manual y, dos días después, un webhook con OTRO ticket: aplica y avisa", async () => {
     const id = await tenant();

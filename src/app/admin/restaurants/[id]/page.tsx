@@ -2,14 +2,16 @@ import { requestTime } from "@/lib/requestTime";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { cookies } from "next/headers";
-import { getTranslations } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
+import type { Locale } from "@/i18n/config";
 import { db } from "@/lib/db";
 import { auth } from "@/auth";
 import { fmtBogotaDateTime } from "@/lib/bogota";
-import { fmtCOP } from "@/lib/format";
+import { fmtCOP, formatDate, formatMoney } from "@/lib/format";
 import { IMPERSONATE_COOKIE } from "@/lib/activeRestaurant";
 import {
   billingHealthSelection,
+  debitCycleCovered,
   deriveMembershipStatus,
   unconfirmedDebitAt,
   type MembershipStatus,
@@ -53,17 +55,19 @@ export default async function RestaurantDetail({
 }) {
   const { id } = await params;
   const t = await getTranslations("opAdmin");
+  const locale = (await getLocale()) as Locale;
   const METHOD_LABEL: Record<string, string> = {
     manual_cash: t("methodCash"),
     manual_transfer: t("methodTransfer"),
     wompi: t("methodWompi"),
+    kushki_card: t("methodKushkiCard"),
   };
   const [rest, operators, counts, lastOrder, firstOrder, payments, planCatalog, allGroups, currentLegalEntity, comerciales, platformConfig] =
     await Promise.all([
       db.restaurant.findUnique({ where: { id }, include: { billingSubscription: {
         // `billingHealthSelection` + el importe pactado, que prellena
         // «Confirmar débito automático».
-        select: { ...billingHealthSelection.select, amountCents: true },
+        select: { ...billingHealthSelection.select, amountCents: true, currency: true },
       } } }),
       db.user.findMany({
         where: {
@@ -164,6 +168,10 @@ export default async function RestaurantDetail({
   // La misma señal que la alerta del listado: un cobro programado en el
   // pasado con la suscripción sana = Kushki cobró y no nos avisó.
   const unconfirmedAt = unconfirmedDebitAt(rest.billingSubscription, new Date(await requestTime()));
+  // Hay comercios fuera de Colombia: el importe se muestra en la moneda de la
+  // suscripción, no en pesos por defecto.
+  const subscriptionAmountCents = rest.billingSubscription?.amountCents ?? rest.monthlyPriceCents;
+  const subscriptionCurrency = rest.billingSubscription?.currency ?? restCurrency;
 
   async function impersonate() {
     "use server";
@@ -317,9 +325,18 @@ export default async function RestaurantDetail({
               <UnconfirmedDebitBadge date={unconfirmedAt} />
             </div>
             <ConfirmDebitForm
+              // Una `key` por ciclo: si tras confirmar queda OTRO ciclo
+              // pendiente, el formulario vuelve limpio en vez de quedarse con
+              // el mensaje y el ticket del anterior.
+              key={unconfirmedAt.toISOString()}
               restaurantId={id}
-              dueAtLabel={fmtBogotaDateTime(unconfirmedAt).date}
-              amountLabel={fmtCOP(rest.billingSubscription?.amountCents ?? rest.monthlyPriceCents)}
+              // El cobro es una fecha de CALENDARIO a medianoche UTC: leerla
+              // en Bogotá la correría un día hacia atrás.
+              dueAtLabel={formatDate(unconfirmedAt, { locale, timeZone: "UTC", dateStyle: "medium", timeStyle: undefined })}
+              amountLabel={formatMoney(subscriptionAmountCents, { currency: subscriptionCurrency, locale })}
+              // La MISMA regla que usa el servidor, para que el texto previo
+              // prometa lo que de verdad va a pasar.
+              covered={debitCycleCovered(rest.periodEndsAt, unconfirmedAt, new Date(await requestTime()))}
             />
           </div>
         )}

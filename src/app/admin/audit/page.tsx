@@ -37,7 +37,7 @@ export default async function AdminAuditPage({
     "membership.suspend",
     "membership.suspend_held",
     "membership.debit_confirmed",
-    "membership.debit_reconciled",
+    "membership.debit_possible_duplicate",
     "membership.unsuspend",
     "membership.service_mode.update",
     "membership.pickup.toggle",

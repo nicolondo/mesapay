@@ -236,20 +236,20 @@ async function POSTHandler(req: Request) {
         periodEnd,
         ...(tracking ? { tracking } : {}),
       });
-      // El ciclo lo había saldado un administrador a mano con otro número:
-      // el ticket del pago pasa a ser el real y NO se cobra dos veces.
-      if (outcome.status === "reconciled") {
-        await recordAuditEvent({
-          kind: "membership.debit_reconciled",
-          restaurantId: sub.restaurantId,
-          target: { type: "membership_payment", id: outcome.paymentId },
-          summary: `Concilió el cobro recurrente de ${sub.restaurant.name} con el ticket ${providerRef} de Kushki` +
-            (outcome.previousRef ? ` (antes ${outcome.previousRef})` : ""),
-          diff: { before: { providerRef: outcome.previousRef }, after: { providerRef } },
-        });
-        return NextResponse.json({ ok: true, status: "reconciled" });
-      }
       if (outcome.status !== "applied") return NextResponse.json({ ok: true, status: "already_processed" });
+      // Nada se descarta ni se reescribe: si el ciclo anterior lo confirmó una
+      // persona con otro número hace poco, queda el aviso para que alguien lo
+      // mire. Puede ser un falso positivo y no cambia ningún dato.
+      if (outcome.possibleDuplicateOf) {
+        await recordAuditEvent({
+          kind: "membership.debit_possible_duplicate",
+          restaurantId: sub.restaurantId,
+          target: { type: "restaurant", id: sub.restaurantId },
+          summary: `Posible cobro duplicado en ${sub.restaurant.name}: el webhook registró el ticket ${providerRef}` +
+            ` y hace ${outcome.confirmedDaysAgo} día(s) se confirmó a mano el ticket ${outcome.possibleDuplicateOf}; revisar`,
+          diff: { after: { providerRef, confirmedByHand: outcome.possibleDuplicateOf, daysAgo: outcome.confirmedDaysAgo } },
+        });
+      }
       await recordAuditEvent({
         kind: "subscription.charge.recurring",
         restaurantId: sub.restaurantId,

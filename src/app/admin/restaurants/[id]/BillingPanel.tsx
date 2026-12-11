@@ -262,12 +262,18 @@ export function ConfirmDebitForm({
   restaurantId,
   dueAtLabel,
   amountLabel,
+  covered,
 }: {
   restaurantId: string;
   /** El cobro pendiente que se va a confirmar, ya formateado. */
   dueAtLabel: string;
   /** El importe pactado en la suscripción, ya formateado. */
   amountLabel: string;
+  /**
+   * Si el período ya cubre ese ciclo (misma regla pura que el servidor), el
+   * texto no puede prometer un pago nuevo ni un mes más.
+   */
+  covered: boolean;
 }) {
   const t = useTranslations("opAdminBilling");
   const router = useRouter();
@@ -288,19 +294,26 @@ export function ConfirmDebitForm({
       setErr(t("confirmDebitTicketInvalid"));
       return;
     }
-    if (!window.confirm(t("confirmDebitConfirm", { ticket: digits, amount: amountLabel }))) return;
+    const aviso = covered ? "confirmDebitConfirmCovered" : "confirmDebitConfirm";
+    if (!window.confirm(t(aviso, { ticket: digits, amount: amountLabel }))) return;
     setBusy(true);
     setErr(null);
-    const res = await fetch(`/api/admin/membership/${restaurantId}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "confirm_debit", ticketNumber: digits }),
-    });
-    const body = (await res.json().catch(() => ({}))) as {
-      error?: string;
-      status?: "extended" | "already_covered" | "duplicate";
-    };
-    setBusy(false);
+    let res: Response;
+    let body: { error?: string; status?: "extended" | "already_covered" | "duplicate" };
+    try {
+      res = await fetch(`/api/admin/membership/${restaurantId}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "confirm_debit", ticketNumber: digits }),
+      });
+      body = (await res.json().catch(() => ({}))) as typeof body;
+    } catch {
+      // Un fallo de red no puede dejar el botón inservible para siempre.
+      setErr(t("confirmDebitFailed"));
+      return;
+    } finally {
+      setBusy(false);
+    }
     if (!res.ok) {
       // Cada rechazo tiene su propio texto: el administrador necesita saber si
       // falta la suscripción, si alguien ya la canceló o si el ticket es de
@@ -363,7 +376,9 @@ export function ConfirmDebitForm({
       {/* Qué se va a registrar, en texto: el administrador no lo teclea, así
           que tiene que verlo antes de confirmar. */}
       <div className="text-xs text-op-muted">
-        {t("confirmDebitWhat", { amount: amountLabel, date: dueAtLabel })}
+        {covered
+          ? t("confirmDebitWhatCovered")
+          : t("confirmDebitWhat", { amount: amountLabel, date: dueAtLabel })}
       </div>
       {/* Móvil: el ticket (18 dígitos) y el botón, cada uno a todo el ancho.
           En md+ van en una fila. */}

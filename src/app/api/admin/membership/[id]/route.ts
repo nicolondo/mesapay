@@ -7,7 +7,7 @@ import { db } from "@/lib/db";
 import { extendOneMonth } from "@/lib/membership";
 import { confirmUnconfirmedDebit } from "@/lib/billing/subscription";
 import { recordAuditEvent } from "@/lib/auditLog";
-import { fmtCOP } from "@/lib/format";
+import { fmtCOP, formatMoney } from "@/lib/format";
 import { MEMBERSHIP_MAX_CENTS } from "@/lib/billing/limits";
 import {
   resolveCommissionBps,
@@ -190,7 +190,7 @@ async function POSTHandler(
         : { type: "membership_payment", id: result.paymentId },
       summary: cubierto
         ? `Confirmó el débito automático (ticket Kushki ${ticketNumber}) — el período ya estaba cubierto por un pago registrado; no se creó otro pago`
-        : `Confirmó el débito automático de ${fmtCOP(result.amountCents)} (ticket Kushki ${ticketNumber})` +
+        : `Confirmó el débito automático de ${formatMoney(result.amountCents, { currency: result.currency })} (ticket Kushki ${ticketNumber})` +
           ` — período hasta ${result.periodEnd.toISOString().slice(0, 10)}`,
       diff: {
         before: { periodEndsAt: result.previousPeriodEnd },

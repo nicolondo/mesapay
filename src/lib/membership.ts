@@ -50,6 +50,39 @@ export function hasScheduledRenewal(
   return debitInRenewalWindow(scheduledDebitAt(subscription), now.getTime() - RENEWAL_GRACE_MS, periodEndsAt);
 }
 
+/**
+ * ¿El período pagado ya cubre ESTE ciclo de cobro?
+ *
+ * Pura y compartida: la usan la confirmación manual (para no registrar dos
+ * veces el mismo dinero) y la pantalla (para que el texto diga lo que va a
+ * pasar). No basta con `periodEndsAt > cycleAt`: el cobro es una fecha de
+ * CALENDARIO a medianoche UTC —`activate` lo deja así— y el período casi
+ * siempre tiene hora, de modo que el mismo día daría «cubierto» y el comercio
+ * se quedaría vencido y sin pago. Hacen falta las dos cosas:
+ *
+ *   - el período sigue vigente (si ya venció, no cubre nada), y
+ *   - pasa del ciclo por más de la ventana del débito (48 h), que es lo que
+ *     separa «otro pago cubrió este mes» de «es el mismo día».
+ */
+export function debitCycleCovered(
+  periodEndsAt: Date | null,
+  cycleAt: Date,
+  now: Date,
+): boolean {
+  return periodEndsAt !== null && periodEndsAt > now &&
+    periodEndsAt.getTime() > cycleAt.getTime() + PERIOD_END_DEBIT_WINDOW_MS;
+}
+
+/**
+ * Desde dónde corre el mes nuevo cuando el ciclo NO está cubierto: el final
+ * del período o el ciclo, lo que vaya más adelante. Con un `periodEndsAt`
+ * anterior al ciclo (o nulo) manda el ciclo, así `nextChargeAt` nunca
+ * retrocede.
+ */
+export function debitPeriodBase(periodEndsAt: Date | null, cycleAt: Date): Date {
+  return periodEndsAt !== null && periodEndsAt > cycleAt ? periodEndsAt : cycleAt;
+}
+
 // A successful renewal moves nextChargeAt forward in the payment transaction.
 export function unconfirmedDebitAt(subscription: BillingHealth | null | undefined, now: Date) {
   const chargeAt = scheduledDebitAt(subscription);

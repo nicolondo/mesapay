@@ -5493,6 +5493,7 @@
     "audit_membership_plan_update": "Alterou plano",
     "audit_membership_payment_record": "Registrou pagamento",
     "audit_membership_suspend": "Suspendeu comércio",
+    "audit_membership_suspend_held": "Suspensão adiada por falta de confirmação do débito automático",
     "audit_membership_unsuspend": "Reativou comércio",
     "audit_membership_service_mode_update": "Alterou modo de serviço",
     "audit_membership_pickup_toggle": "Alterou pedido antecipado",

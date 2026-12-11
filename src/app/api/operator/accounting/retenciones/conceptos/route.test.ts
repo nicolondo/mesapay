@@ -15,6 +15,7 @@ const m = vi.hoisted(() => ({
   accounts: [] as { code: string; name: string; postable: boolean; active: boolean }[],
   audit: vi.fn(),
   seq: 0,
+  provisionEvents: new Map<string, { targetId: string }>(),
 }));
 
 vi.mock("@/lib/secureApi", () => ({ secureApi: (h: unknown) => h }));
@@ -39,6 +40,13 @@ vi.mock("@/lib/db", () => {
       String(a.kind).localeCompare(String(b.kind)) || String(a.name).localeCompare(String(b.name)),
     );
   const db = {
+    auditEvent: {
+      findUnique: async ({ where }: { where: { id: string } }) => m.provisionEvents.get(where.id) ?? null,
+      create: async ({ data }: { data: { id: string; targetId: string } }) => {
+        m.provisionEvents.set(data.id, data);
+        return data;
+      },
+    },
     accountingConfig: {
       findUnique: async () => m.config,
       upsert: async ({ create, update }: { create: Record<string, unknown>; update: Record<string, unknown> }) => {
@@ -117,6 +125,7 @@ beforeEach(() => {
   m.expenseRetentions = [];
   m.config = null;
   m.seq = 0;
+  m.provisionEvents.clear();
   m.audit.mockReset();
   m.accounts = [
     { code: "2365", name: "Retención en la fuente", postable: false, active: true },
@@ -252,7 +261,7 @@ describe("PATCH / DELETE /retenciones/conceptos/[id]", () => {
 
   it("borrar todos no los vuelve a sembrar", async () => {
     const first = await (await GET_CONFIG(new Request("http://x"))).json();
-    expect(first.concepts.length).toBe(5);
+    expect(first.concepts).toHaveLength(6);
     for (const c of first.concepts) expect((await del(c.id)).status).toBe(200);
     const again = await (await GET_CONFIG(new Request("http://x"))).json();
     expect(again.concepts).toEqual([]);
@@ -269,9 +278,14 @@ describe("PATCH / DELETE /retenciones/conceptos/[id]", () => {
 });
 
 describe("GET /retenciones — la pantalla", () => {
-  it("siembra el set estándar con las bases de 2026 (compras 10 UVT, servicios 2 UVT), inactivo", async () => {
+  it("siembra sólo el 1 % activo y conserva las bases de los conceptos estándar de 2026", async () => {
     const body = await (await GET_CONFIG(new Request("http://x"))).json();
     const byName = Object.fromEntries(body.concepts.map((c: Row) => [c.name, c]));
+    expect(body.concepts).toHaveLength(6);
+    expect(body.concepts.filter((c: Row) => c.active)).toEqual([expect.objectContaining({
+      name: "Retención en la fuente (1%)", kind: "retefuente", base: "subtotal", thresholdUvt: 0,
+      ratePpm: 10_000, rateBps: 100, accountCode: "236505", manualOnly: true, catalogKey: null,
+    })]);
     expect(byName["Compras (2,5%)"]).toMatchObject({ thresholdUvt: 10, ratePpm: 25_000, active: false, catalogKey: "compras_declarante" });
     expect(byName["Servicios (4%)"]).toMatchObject({ thresholdUvt: 2, ratePpm: 40_000 });
     expect(byName["ReteIVA (15% del IVA)"]).toMatchObject({ thresholdUvt: 10, base: "tax" });
@@ -291,8 +305,9 @@ describe("el concepto nuevo aparece de inmediato en compras y gastos", () => {
     const ica = await (await post({ ...UNO, kind: "reteica", name: "ReteICA 4,14", ratePpm: 4_140, thresholdUvt: 0, accountCode: "236805", active: false })).json();
 
     const purchase = await (await GET_PURCHASE_CTX(new Request("http://x"))).json();
-    expect(purchase.concepts.map((c: Row) => c.id)).toEqual([concept.id]);
-    expect(purchase.concepts[0]).toMatchObject({ rateBps: 100, thresholdUvt: 2, accountCode: "236505", catalogKey: null });
+    expect(purchase.concepts).toHaveLength(2);
+    expect(purchase.concepts.find((c: Row) => c.manualOnly)).toMatchObject({ name: "Retención en la fuente (1%)" });
+    expect(purchase.concepts.find((c: Row) => c.id === concept.id)).toMatchObject({ rateBps: 100, thresholdUvt: 2, accountCode: "236505", catalogKey: null });
 
     const expense = await (await GET_EXPENSE_CTX(new Request("http://x"))).json();
     const ids = expense.concepts.map((c: Row) => c.id);

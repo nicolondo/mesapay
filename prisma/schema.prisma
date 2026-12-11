@@ -2206,6 +2206,15 @@ model Ingredient {
   // sugerida de compra (null = pedir hasta cubrir el punto).
   reorderPointBase Int?
   reorderQtyBase   Int?
+  // Impuesto de COMPRA por defecto: con qué impuesto nace la línea cuando se
+  // agrega el insumo a una orden de compra. `purchaseTaxIvaPct` NULL = «sin
+  // definir» (manda el historial de la última compra, como antes); 0 = «sin
+  // IVA» definido a propósito. `purchaseTaxInc` solo es significativo con la
+  // tarifa definida — un CHECK lo garantiza, para que «sin definir» sea UN
+  // estado y no dos columnas que se contradigan. No afecta ventas, compras ya
+  // hechas ni contabilidad asentada.
+  purchaseTaxIvaPct Int?
+  purchaseTaxInc   Boolean     @default(false)
   createdAt        DateTime    @default(now())
   updatedAt        DateTime    @updatedAt
 

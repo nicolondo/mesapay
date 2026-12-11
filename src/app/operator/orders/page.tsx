@@ -161,8 +161,7 @@ export default async function OrdersPage({
   const tManual = await getTranslations("manualInvoices");
   // Estado de una FACTURA MANUAL en la lista: Borrador / Enviada (con link,
   // cuenta abierta) · Por cobrar / Vencida (emitida) · Cobrada. Las
-  // descartadas siguen con «Cancelada». null = no es manual (va el estado
-  // de siempre).
+  // cerradas sin cobro usan el mismo estado de cierre que las demás órdenes.
   const manualChip = (o: { id: string; status: string; table: { kind: string } }, info: ManualInvoiceSendInfo | undefined) => {
     if (o.table.kind !== "manual" || o.status === "cancelled") return null;
     const r = info?.receivable;
@@ -194,7 +193,7 @@ export default async function OrdersPage({
       matched: o.matchedDocument === true,
       code: displayOrderCode(o.shortCode),
       shortCode: o.shortCode,
-      status: o.status,
+      status: o.closedWithoutSale ? "closed_without_sale" : o.status,
       when: fmtWhen(historyDate(o)),
       items: o.items.reduce((s, i) => s + i.qty, 0),
       // Pagada: lo cobrado (`totalCents`, con impuestos y propina: lo mismo
@@ -659,6 +658,8 @@ function statusMeta(s: string, t: (key: string) => string) {
       return { label: t("pillPaying"), tint: "bg-ink/10 text-ink" };
     case "paid":
       return { label: t("pillPaid"), tint: "bg-[#2E6B4C]/15 text-[#1E5339]" };
+    case "closed_without_sale":
+      return { label: t("pillClosedWithoutSale"), tint: "bg-paper text-op-muted" };
     case "cancelled":
       return { label: t("pillCancelled"), tint: "bg-danger/15 text-danger" };
     default:

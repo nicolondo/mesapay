@@ -277,7 +277,9 @@ export function LineEditorSheet({
             </>
           )}
         </div>
-        <div className="shrink-0 flex items-center gap-2 px-5 py-3 border-t border-op-border pb-[max(12px,env(safe-area-inset-bottom))]">
+        {/* El área segura de abajo la pone .mp-sheet, que es quien toca
+            el borde; repetirla acá dejaba doble relleno bajo «Listo». */}
+        <div className="shrink-0 flex items-center gap-2 px-5 py-3 border-t border-op-border">
           {!isNew && (
             <button
               type="button"

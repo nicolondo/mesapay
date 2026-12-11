@@ -94,6 +94,12 @@ const MIGRATED = [
   // Landing pública (mesapay.co): migrada entera al namespace `landing`.
   "src/app/page.tsx",
   "src/components/landing/**/*.{ts,tsx}",
+  // Estudio público de competencia (/comparativa): nació trilingüe. Las
+  // cifras y la evidencia salen de src/content/competencia/estudio.json, no
+  // de los catálogos; la interfaz va por el namespace `comparativa`.
+  "src/app/comparativa/**/*.{ts,tsx}",
+  "src/components/comparativa/**/*.{ts,tsx}",
+  "src/content/competencia/**/*.{ts,tsx}",
   "src/app/cuenta/**/*.{ts,tsx}",
   "src/app/me/**/*.{ts,tsx}",
   // Cuenta del comensal DENTRO del comercio (login, registro, enlace

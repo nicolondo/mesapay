@@ -3,6 +3,8 @@ import { applyStockMovement } from "@/lib/erp/stock";
 import { normalizeTaxPct, PURCHASE_LINE_AMOUNTS_SELECT, purchaseLineAmounts, purchaseOrderTotals, receivedPurchaseLineAmounts } from "@/lib/erp/purchaseTax";
 import { resolveOrderDiscounts } from "@/lib/erp/purchaseDiscount";
 import { lineTaxEditable, PURCHASE_MAX_CENTS, receptionLineTax } from "@/lib/erp/purchaseLineTax";
+import { NO_LINE_TAX, resolveLineTaxDefault } from "@/lib/erp/purchaseLineTaxDefault";
+import { lineTaxSourcesFor } from "@/lib/erp/ingredientPurchaseTaxHistory";
 import {
   purchaseRetentionError,
   retentionTotalCents,
@@ -64,8 +66,28 @@ export type CreatePoLine = {
    * este valor ya descontado.
    */
   expectedCostCents: number;
-  /** IVA % de la línea (0/5/19 CO, 0/8/16 MX). Default 0. */
+  /**
+   * IVA % de la línea (0/5/19 CO, 0/8/16 MX). Ausente = 0, como siempre.
+   *
+   * Resolver la ausencia por nuestra cuenta rompía a los llamadores que
+   * cuentan la omisión como 0 para validar un total y después guardan: una
+   * factura de 100.000 quedaba recibida por 119.000. El valor por defecto
+   * ahora se PIDE con `taxDefault`.
+   */
   taxPct?: number | null;
+  /**
+   * «Resuelve tú el impuesto de esta línea» — OPT-IN explícito.
+   *
+   * Solo lo usan los puntos de entrada que crean líneas nuevas SIN que el
+   * operador haya visto un impuesto (hoy: la orden sugerida por proveedor).
+   * Se aplica la regla única `resolveLineTaxDefault`: ficha del insumo >
+   * última compra recibida a ESE proveedor > última recibida con cualquiera
+   * > sin impuesto. Un `taxPct` explícito —incluido 0— siempre manda.
+   *
+   * NUNCA en la confirmación de una factura: allí las cifras son las del
+   * documento y el total ya se contrastó con ellas.
+   */
+  taxDefault?: boolean;
   /** IVA documental total después de descuentos; null conserva taxPct. */
   expectedTaxCents?: number | null;
   /** Consumo fijo total de la línea, no por unidad. */
@@ -114,6 +136,17 @@ export async function createPurchaseOrder(
     expectedTaxCents: number | null;
     expectedIncCents: number;
   }> = [];
+
+  // Impuesto de las líneas que PIDEN el valor por defecto (`taxDefault`) y
+  // no traen uno explícito. UNA sola consulta —una sola instantánea— con
+  // los tres niveles de la regla para todos esos insumos a la vez.
+  const needDefault = lines.filter((l) => l.taxDefault === true && l.taxPct == null).map((l) => l.ingredientId);
+  const taxSources = await lineTaxSourcesFor(tx, restaurantId, supplierId, needDefault);
+  /** El impuesto con el que nace la línea, por la regla única. */
+  const defaultTaxFor = (ingredientId: string): number => {
+    const sources = taxSources.get(ingredientId);
+    return (sources ? resolveLineTaxDefault(sources).choice : NO_LINE_TAX).ivaPct;
+  };
 
   for (const line of lines) {
     if (
@@ -165,7 +198,9 @@ export async function createPurchaseOrder(
         listCostCents: line.expectedCostCents,
         discountPct: line.discountPct ?? null,
         discountCents: line.discountCents ?? null,
-        taxPct: normalizeTaxPct(line.taxPct ?? 0),
+        taxPct: line.taxDefault === true && line.taxPct == null
+          ? defaultTaxFor(line.ingredientId)
+          : normalizeTaxPct(line.taxPct ?? 0),
         expectedTaxCents: line.expectedTaxCents ?? null,
         expectedIncCents: line.expectedIncCents ?? 0,
       });
@@ -182,7 +217,9 @@ export async function createPurchaseOrder(
         listCostCents: line.expectedCostCents,
         discountPct: line.discountPct ?? null,
         discountCents: line.discountCents ?? null,
-        taxPct: normalizeTaxPct(line.taxPct ?? 0),
+        taxPct: line.taxDefault === true && line.taxPct == null
+          ? defaultTaxFor(line.ingredientId)
+          : normalizeTaxPct(line.taxPct ?? 0),
         expectedTaxCents: line.expectedTaxCents ?? null,
         expectedIncCents: line.expectedIncCents ?? 0,
       });

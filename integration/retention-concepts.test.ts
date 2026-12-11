@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { db } from "../src/lib/db";
 import { POST as createConcept } from "../src/app/api/operator/accounting/retenciones/conceptos/route";
 import { DELETE as deleteConcept, PATCH as patchConcept } from "../src/app/api/operator/accounting/retenciones/conceptos/[id]/route";
-import { GET as configGet } from "../src/app/api/operator/accounting/retenciones/route";
+import { GET as configGet, POST as preview } from "../src/app/api/operator/accounting/retenciones/route";
 import { GET as purchaseTaxContext } from "../src/app/api/operator/purchase-orders/tax-context/route";
 import { GET as expenseTaxContext } from "../src/app/api/operator/expenses/tax-context/route";
 import { POST as createExpense } from "../src/app/api/operator/expenses/route";
@@ -54,6 +54,22 @@ afterAll(async () => {
 });
 
 describe("conceptos de retención propios (PostgreSQL)", () => {
+  it("ofrece el 1 % en las dos pantallas y lo excluye de la sugerencia de la factura leída", async () => {
+    const request = () => new Request("http://localhost");
+    const purchase = await (await purchaseTaxContext(request())).json();
+    const expense = await (await expenseTaxContext(request())).json();
+    const manual = expect.objectContaining({ name: "Retención en la fuente (1%)", rateBps: 100, manualOnly: true });
+    expect(purchase.concepts).toEqual([manual]);
+    expect(expense.concepts.filter((c: { active: boolean }) => c.active)).toEqual([manual]);
+    const compras = await db.retentionConcept.findFirstOrThrow({ where: { restaurantId, catalogKey: "compras_declarante" } });
+    for (const active of [false, true]) {
+      await db.retentionConcept.update({ where: { id: compras.id }, data: { active } });
+      const result = await (await preview(new Request("http://localhost", json({ subtotalCents: 100_000_000 })))).json();
+      expect(result.retefuenteCents).toBe(active ? 2_500_000 : 0);
+    }
+    await db.retentionConcept.update({ where: { id: compras.id }, data: { active: false } });
+  });
+
   it("crea la del 1 % y una reteICA de 4,14 ‰, aparecen en compras y gastos, y una usada no se borra", async () => {
     // La pantalla siembra el set estándar (una vez) y lista las cuentas por tipo.
     const config = (await (await configGet(new Request("http://localhost"))).json()) as {
@@ -72,10 +88,10 @@ describe("conceptos de retención propios (PostgreSQL)", () => {
       rateBps: 41, ratePpm: 4_140, catalogKey: "reteica_municipio", isCustom: false, active: true,
     });
     expect((await create({ kind: "retefuente", name: "RETENCION 1 %", ratePpm: 10_000, thresholdUvt: 0, accountCode: "236505" })).status).toBe(409);
-    expect(await db.auditEvent.count({ where: { restaurantId, kind: "retention_concept.create" } })).toBe(2);
+    expect(await db.auditEvent.count({ where: { restaurantId, kind: "retention_concept.create", actorRole: "operator" } })).toBe(2);
 
     const purchase = (await (await purchaseTaxContext(new Request("http://localhost"))).json()) as { concepts: { id: string }[] };
-    expect(purchase.concepts.map((c) => c.id).sort()).toEqual([uno.body.concept!.id, ica.body.concept!.id].sort());
+    expect(purchase.concepts.map((c) => c.id).sort()).toEqual([uno.body.concept!.id, ica.body.concept!.id, `retefuente-1pct:${restaurantId}`].sort());
     const expense = (await (await expenseTaxContext(new Request("http://localhost"))).json()) as { concepts: { id: string }[] };
     expect(expense.concepts.map((c) => c.id)).toEqual(expect.arrayContaining([uno.body.concept!.id, ica.body.concept!.id]));
 

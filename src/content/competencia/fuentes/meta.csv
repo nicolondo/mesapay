@@ -1,0 +1,5 @@
+clave,valor,fuente_url,fecha_consulta
+fecha_corte,2026-12-08,,2026-12-08
+verificado,no,,2026-12-08
+umbral_matriz_destacada,6,,2026-12-08
+trm_usd_cop,3490.52,https://www.datos.gov.co/resource/32sa-8pi3.json,2026-12-08

@@ -8,6 +8,16 @@ const database = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/inv
 test.skip(!["localhost", "127.0.0.1"].includes(application.hostname) || !["localhost", "127.0.0.1"].includes(database.hostname) || !/^\/mesapay_.*(?:test|validation)$/.test(database.pathname), "Source filters require isolated local services");
 test.setTimeout(90_000); test.use({ actionTimeout: 15_000, navigationTimeout: 60_000 });
 const db = new PrismaClient(); const tenantIds = new Set<string>();
+// Al recargar el documento WebKit cancela el sondeo del layout anterior. Esperar
+// su respuesta conserva la comprobación de errores de la página en los tres idiomas.
+async function loadOrdersDocument(page: Page, url?: string) {
+  const [health] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/terminal-health")),
+    url ? page.goto(url) : page.reload(),
+  ]);
+  expect(health.ok()).toBe(true);
+  await health.finished();
+}
 async function fixture(page: Page) {
   const uid = randomUUID(); const errors: string[] = [];
   page.on("pageerror", error => {
@@ -33,7 +43,7 @@ async function fixture(page: Page) {
   const csrf = await (await page.request.get("/api/auth/csrf")).json();
   const login = await page.request.post("/api/auth/callback/credentials", { headers: { ...headers, "X-Auth-Return-Redirect": "1" }, form: { csrfToken: csrf.csrfToken, email: user.email, password: uid, callbackUrl: `${application.origin}/operator/orders` } }); expect(login.ok()).toBe(true);
   expect((await (await page.request.get("/api/auth/session")).json()).user.id).toBe(user.id);
-  await page.goto("/operator/orders?desde=2026-11-09&hasta=2026-11-09&status=paid");
+  await loadOrdersDocument(page, "/operator/orders?desde=2026-11-09&hasta=2026-11-09&status=paid");
   return { table1, table2, orders, errors };
 }
 const sourceGroup = (page: Page) => page.getByRole("group", { name: "Tipo de cuenta", exact: true });
@@ -76,17 +86,47 @@ test("invoice search obeys source, and empty results offer clearing type and tab
 
 test("unknown table fails closed and filters remain usable in all three languages", async ({ page }, info) => {
   const f = await fixture(page);
-  await page.goto("/operator/orders?desde=2026-11-09&hasta=2026-11-09&source=tables&tableId=missing-table&fechas=todas");
+  await loadOrdersDocument(page, "/operator/orders?desde=2026-11-09&hasta=2026-11-09&source=tables&tableId=missing-table&fechas=todas");
   await expect(page.getByLabel("Mesa", { exact: true })).toHaveValue("missing-table");
   await expect(page.getByRole("option", { name: "Mesa no disponible", exact: true })).toHaveCount(1);
   for (const order of f.orders) await expect(orderLink(page, order.id)).toHaveCount(0);
   await page.getByLabel("Mesa", { exact: true }).selectOption(f.table2.id); await expect(orderLink(page, f.orders[1].id)).toBeVisible();
   expect(new URL(page.url()).searchParams.get("fechas")).toBe("todas");
   for (const [locale, label] of [["en", "Account type"], ["pt", "Tipo de conta"], ["es", "Tipo de cuenta"]]) {
-    await page.context().addCookies([{ name: "MESAPAY_LOCALE", value: locale, domain: application.hostname, path: "/" }]); await page.reload();
+    await page.context().addCookies([{ name: "MESAPAY_LOCALE", value: locale, domain: application.hostname, path: "/" }]); await loadOrdersDocument(page);
     await expect(page.getByRole("group", { name: label, exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   }
   await page.screenshot({ path: info.outputPath("orders-source-filter-mobile.png"), animations: "disabled" });
   expect(f.errors).toEqual([]);
+});
+
+test("Todas distingue el cierre sin venta de la anulación que cuenta el chip Canceladas", async ({ page }, info) => {
+  const mobile = info.project.name === "mobile";
+  await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+  const { table1, table2 } = await fixture(page);
+  const day = "2026-11-10";
+  const createdAt = new Date(day + "T18:00:00Z");
+  const restaurantId = table1.restaurantId;
+  const empty = await db.order.create({ data: {
+    restaurantId, tableId: table1.id, shortCode: "A120", status: "cancelled", createdAt,
+  } });
+  const sale = await db.order.create({ data: {
+    restaurantId, tableId: table2.id, shortCode: "A121", status: "cancelled", createdAt,
+    rounds: { create: { seq: 1, status: "cancelled", cancelledAt: createdAt } },
+  }, include: { rounds: true } });
+  await db.orderItem.create({ data: { orderId: sale.id, roundId: sale.rounds[0].id, nameSnapshot: "Sopa", priceCentsSnapshot: 650000 } });
+  await page.goto(`/operator/orders?desde=${day}&hasta=${day}`);
+  const badge = (id: string, label: string) => page.getByRole("listitem")
+    .filter({ has: page.locator(`a[href="/operator/orders/${id}"]`) })
+    .getByText(label, { exact: true }).filter({ visible: true });
+  await expect(badge(empty.id, "Cerrada sin venta")).toBeVisible();
+  await expect(badge(sale.id, "Cancelada")).toBeVisible();
+  const chip = page.getByRole("link", { name: /^Canceladas\s+1$/ });
+  await expect(chip).toBeVisible();
+  await badge(empty.id, "Cerrada sin venta").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("ordenes-canceladas.png"), animations: "disabled", scale: "css" });
+  await chip.click();
+  await expect(orderLink(page, empty.id)).toHaveCount(0);
+  await expect(badge(sale.id, "Cancelada")).toBeVisible();
 });

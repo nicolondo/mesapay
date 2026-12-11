@@ -1,20 +1,32 @@
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { BrandMark } from "./BrandMark";
+import { ESTUDIO } from "@/content/competencia";
 import { ROUTES, SECTION, btnHeader, demoMailto } from "./links";
 
 /**
  * Cabecera fija y ligera. En el celular sólo caben la marca, "Ingresar" y
  * el botón de demo (con la etiqueta corta); las anclas a secciones
  * aparecen desde escritorio. Sin JS de cliente.
+ *
+ * `homeAnchors` es para las páginas que reusan esta cabecera fuera de la
+ * portada (/comparativa): allí las anclas de sección no existen, así que
+ * apuntan a la portada en vez de no hacer nada. En la portada se quedan
+ * como anclas puras, que no provocan navegación.
  */
-export async function SiteHeader() {
+export async function SiteHeader({ homeAnchors = false }: { homeAnchors?: boolean } = {}) {
   const t = await getTranslations("landing");
+  const base = homeAnchors ? "/" : "";
+  // Mientras el estudio esté en verificación no se anuncia desde el
+  // landing: sigue accesible por su URL, pero no se invita a leerlo.
   const anchors = [
-    { id: SECTION.product, label: t("nav.product") },
-    { id: SECTION.start, label: t("nav.start") },
-    { id: SECTION.plans, label: t("nav.plans") },
-    { id: SECTION.faq, label: t("nav.faq") },
+    { href: `${base}#${SECTION.product}`, label: t("nav.product") },
+    { href: `${base}#${SECTION.start}`, label: t("nav.start") },
+    { href: `${base}#${SECTION.plans}`, label: t("nav.plans") },
+    ...(ESTUDIO.verificado
+      ? [{ href: ROUTES.comparativa, label: t("nav.comparativa") }]
+      : []),
+    { href: `${base}#${SECTION.faq}`, label: t("nav.faq") },
   ];
 
   return (
@@ -42,11 +54,7 @@ export async function SiteHeader() {
           className="hidden items-center gap-8 text-[14px] text-ink-3 lg:flex"
         >
           {anchors.map((a) => (
-            <a
-              key={a.id}
-              href={`#${a.id}`}
-              className="transition-colors hover:text-ink"
-            >
+            <a key={a.href} href={a.href} className="transition-colors hover:text-ink">
               {a.label}
             </a>
           ))}

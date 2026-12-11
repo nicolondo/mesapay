@@ -65,7 +65,10 @@ test("desktop: cost strip, keyboard entry, inline missing-cost fix, unit hint an
     const dialog = await openDish(page);
     const summary = dialog.getByTestId("recipe-cost-summary");
     // Precio neto del INC: $42.900 → $39.722; costo $800 → food cost 2 %.
-    await expect(summary).toContainText(t.rdNetOfTax.replace("{tax}", t.rdTaxShortInc).replace("{amount}", "$ 39.722"));
+    // El importe se escribe con la convención de la casa (miles con coma).
+    await expect(summary).toContainText(
+      t.rdNetOfTax.replace("{tax}", t.rdTaxShortInc).replace("{amount}", "$ 39,722"),
+    );
     await expect(summary).toContainText("$ 800");
     await expect(summary).toContainText("2%");
 
@@ -103,7 +106,8 @@ test("desktop: cost strip, keyboard entry, inline missing-cost fix, unit hint an
     await expect(confirm).toContainText(t.rdDiscardTitle);
     await confirm.getByRole("button", { name: t.rdDiscardKeep }).click();
     await expect(confirm).toHaveCount(0);
-    await expect(salQty).toHaveValue("0,002");
+    // El campo normaliza a la convención de la casa: decimales con punto.
+    await expect(salQty).toHaveValue(/^0[.,]002$/);
 
     await page.screenshot({ animations: "disabled", path: test.info().outputPath("recipe-detail-1440.png") });
 

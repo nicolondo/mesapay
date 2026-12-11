@@ -51,6 +51,20 @@ async function fixture(page: Page) {
 
 const costCard = (page: Page | Locator, name: string) => page.getByRole("group", { name: `Costo de ${name}`, exact: true });
 
+/**
+ * En la LISTA, el desglose del costo (de dónde sale: promedio del
+ * inventario, compra recibida o referencia manual) vive en el detalle de la
+ * fila, que se abre desde la celda del costo. Dentro de la ficha sigue
+ * siempre visible, así que allí se usa `costCard` directo.
+ *
+ * Solo hay un detalle abierto a la vez: cada llamada abre el suyo.
+ */
+async function openCostCard(page: Page, name: string) {
+  const toggle = page.getByRole("button", { name: `Ver el detalle de ${name}`, exact: true });
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  return costCard(page, name);
+}
+
 test.afterEach(async () => {
   for (const restaurantId of tenants) {
     await db.recipe.deleteMany({ where: { restaurantId } });
@@ -65,7 +79,7 @@ test.afterAll(() => db.$disconnect());
 test("ingredients distinguish effective costs, manual references, received purchases and drafts", async ({ page }, info) => {
   const f = await fixture(page);
   await page.goto("/operator/settings/insumos");
-  const bought = costCard(page, f.purchased.name);
+  const bought = await openCostCard(page, f.purchased.name);
   await expect(bought).toContainText("Costo usado en recetas");
   await expect(bought).toContainText(/5[.,]000/);
   await expect(bought).toContainText("Compra recibida");
@@ -74,18 +88,22 @@ test("ingredients distinguish effective costs, manual references, received purch
   await expect(bought).toContainText("Proveedor de prueba de costos");
   await expect(bought).toContainText("Recibida el");
   await expect(bought).toContainText(/4.*oct/i);
-  await expect(costCard(page, f.manual.name)).toContainText(/9[.,]000/);
-  await expect(costCard(page, f.manual.name)).toContainText("Referencia manual");
-  await expect(costCard(page, f.stocked.name)).toContainText(/8[.,]000/);
-  await expect(costCard(page, f.stocked.name)).toContainText("Promedio del inventario");
-  await expect(costCard(page, f.unknown.name)).toContainText("Sin costo disponible");
-  await expect(costCard(page, f.unknown.name)).not.toContainText(/\$\s*0/);
-  await expect(costCard(page, f.unknown.name)).not.toContainText(/15[.,]000/);
-  await expect(costCard(page, f.partial.name)).toContainText(/7[.,]000/);
-  await expect(costCard(page, f.partial.name)).toContainText("Compra registrada el");
-  await expect(costCard(page, f.partial.name)).not.toContainText("Recibida el");
+  const manual = await openCostCard(page, f.manual.name);
+  await expect(manual).toContainText(/9[.,]000/);
+  await expect(manual).toContainText("Referencia manual");
+  const stocked = await openCostCard(page, f.stocked.name);
+  await expect(stocked).toContainText(/8[.,]000/);
+  await expect(stocked).toContainText("Promedio del inventario");
+  const unknown = await openCostCard(page, f.unknown.name);
+  await expect(unknown).toContainText("Sin costo disponible");
+  await expect(unknown).not.toContainText(/\$\s*0/);
+  await expect(unknown).not.toContainText(/15[.,]000/);
+  const partial = await openCostCard(page, f.partial.name);
+  await expect(partial).toContainText(/7[.,]000/);
+  await expect(partial).toContainText("Compra registrada el");
+  await expect(partial).not.toContainText("Recibida el");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await bought.scrollIntoViewIfNeeded();
+  await (await openCostCard(page, f.purchased.name)).scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("ingredient-cost-sources.png"), animations: "disabled" });
   expect(await db.stockMovement.count({ where: { restaurantId: f.restaurant.id } })).toBe(0);
   expect((await db.ingredient.findUniqueOrThrow({ where: { id: f.purchased.id } })).referencePriceCents).toBeNull();
@@ -109,14 +127,16 @@ test("editing a manual reference changes its source and removing it restores the
   await expect(reference).toHaveValue("3.000");
   await dialog.getByRole("button", { name: t.save, exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(costCard(page, f.purchased.name)).toContainText("Referencia manual");
-  await expect(costCard(page, f.purchased.name)).toContainText(/3[.,]000/);
+  const afterManual = await openCostCard(page, f.purchased.name);
+  await expect(afterManual).toContainText("Referencia manual");
+  await expect(afterManual).toContainText(/3[.,]000/);
   await page.getByRole("button", { name: t.editIngredientNamed.replace("{name}", f.purchased.name), exact: true }).click();
   await reference.fill("");
   await dialog.getByRole("button", { name: t.save, exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(costCard(page, f.purchased.name)).toContainText("Compra recibida");
-  await expect(costCard(page, f.purchased.name)).toContainText(/5[.,]000/);
+  const afterClear = await openCostCard(page, f.purchased.name);
+  await expect(afterClear).toContainText("Compra recibida");
+  await expect(afterClear).toContainText(/5[.,]000/);
   expect((await db.ingredient.findUniqueOrThrow({ where: { id: f.purchased.id } })).referencePriceCents).toBeNull();
   expect(await db.stockMovement.count({ where: { restaurantId: f.restaurant.id } })).toBe(0);
 });

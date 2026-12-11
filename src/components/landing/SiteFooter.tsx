@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { LocaleSwitcher } from "@/components/LocaleSwitcher";
+import { ESTUDIO } from "@/content/competencia";
 import { BrandMark } from "./BrandMark";
 import { CONTACT_EMAIL, ROUTES, SECTION, demoMailto, eyebrow } from "./links";
 
@@ -33,22 +34,30 @@ export async function SiteFooter() {
           </p>
           <ul className="space-y-2.5 text-[15px]">
             <li>
-              <a href={`#${SECTION.product}`} className={linkCls}>
+              <a href={`/#${SECTION.product}`} className={linkCls}>
                 {t("nav.product")}
               </a>
             </li>
             <li>
-              <a href={`#${SECTION.start}`} className={linkCls}>
+              <a href={`/#${SECTION.start}`} className={linkCls}>
                 {t("nav.start")}
               </a>
             </li>
             <li>
-              <a href={`#${SECTION.plans}`} className={linkCls}>
+              <a href={`/#${SECTION.plans}`} className={linkCls}>
                 {t("nav.plans")}
               </a>
             </li>
+            {/* Mientras el estudio esté en verificación no se anuncia. */}
+            {ESTUDIO.verificado ? (
+              <li>
+                <Link href={ROUTES.comparativa} className={linkCls}>
+                  {t("nav.comparativa")}
+                </Link>
+              </li>
+            ) : null}
             <li>
-              <a href={`#${SECTION.faq}`} className={linkCls}>
+              <a href={`/#${SECTION.faq}`} className={linkCls}>
                 {t("nav.faq")}
               </a>
             </li>

@@ -11,10 +11,12 @@ import { IMPERSONATE_COOKIE } from "@/lib/activeRestaurant";
 import {
   billingHealthSelection,
   deriveMembershipStatus,
+  unconfirmedDebitAt,
   type MembershipStatus,
 } from "@/lib/membership";
 import { getPlanCatalog } from "@/lib/planCatalog";
 import {
+  ConfirmDebitForm,
   PickupSchedulePanel,
   PickupToggle,
   PlanEditor,
@@ -22,6 +24,7 @@ import {
   ServiceModePicker,
   SuspendButton,
 } from "./BillingPanel";
+import { UnconfirmedDebitBadge } from "../../UnconfirmedDebitBadge";
 import { UsersPanel } from "./UsersPanel";
 import { RestaurantNameEditor } from "./RestaurantNameEditor";
 import { RestaurantCountryEditor } from "./RestaurantCountryEditor";
@@ -57,7 +60,11 @@ export default async function RestaurantDetail({
   };
   const [rest, operators, counts, lastOrder, firstOrder, payments, planCatalog, allGroups, currentLegalEntity, comerciales, platformConfig] =
     await Promise.all([
-      db.restaurant.findUnique({ where: { id }, include: { billingSubscription: billingHealthSelection } }),
+      db.restaurant.findUnique({ where: { id }, include: { billingSubscription: {
+        // `billingHealthSelection` + el importe pactado, que prellena
+        // «Confirmar débito automático».
+        select: { ...billingHealthSelection.select, amountCents: true },
+      } } }),
       db.user.findMany({
         where: {
           restaurantId: id,
@@ -154,6 +161,9 @@ export default async function RestaurantDetail({
   });
 
   const status = deriveMembershipStatus(rest);
+  // La misma señal que la alerta del listado: un cobro programado en el
+  // pasado con la suscripción sana = Kushki cobró y no nos avisó.
+  const unconfirmedAt = unconfirmedDebitAt(rest.billingSubscription, new Date(await requestTime()));
 
   async function impersonate() {
     "use server";
@@ -295,6 +305,24 @@ export default async function RestaurantDetail({
             suggestedAmountCents={rest.monthlyPriceCents}
           />
         </div>
+
+        {/* Section 2b — el débito que Kushki ya cobró pero cuyo webhook no
+            llegó. Va junto al pago manual y sólo cuando hay algo pendiente. */}
+        {unconfirmedAt && (
+          <div className="p-5 border-t border-op-border bg-op-bg/30">
+            <div className="flex flex-wrap items-center gap-2 mb-3">
+              <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-op-muted">
+                {t("confirmDebitSection")}
+              </div>
+              <UnconfirmedDebitBadge date={unconfirmedAt} />
+            </div>
+            <ConfirmDebitForm
+              restaurantId={id}
+              dueAtLabel={fmtBogotaDateTime(unconfirmedAt).date}
+              amountLabel={fmtCOP(rest.billingSubscription?.amountCents ?? rest.monthlyPriceCents)}
+            />
+          </div>
+        )}
 
         {/* Section 3 — historial */}
         <div className="p-5 border-t border-op-border">

@@ -227,7 +227,7 @@ async function POSTHandler(req: Request) {
       const periodEnd = new Date(addMonthsIso(base, 1));
       const tracking = await recurringTrackingContext({ ...sub, subscriptionId });
 
-      const applied = await applyRecurringCharge({
+      const outcome = await applyRecurringCharge({
         restaurantId: sub.restaurantId,
         amountCents: sub.amountCents,
         currency: sub.currency,
@@ -236,12 +236,25 @@ async function POSTHandler(req: Request) {
         periodEnd,
         ...(tracking ? { tracking } : {}),
       });
-      if (!applied) return NextResponse.json({ ok: true, status: "already_processed" });
+      // El ciclo lo había saldado un administrador a mano con otro número:
+      // el ticket del pago pasa a ser el real y NO se cobra dos veces.
+      if (outcome.status === "reconciled") {
+        await recordAuditEvent({
+          kind: "membership.debit_reconciled",
+          restaurantId: sub.restaurantId,
+          target: { type: "membership_payment", id: outcome.paymentId },
+          summary: `Concilió el cobro recurrente de ${sub.restaurant.name} con el ticket ${providerRef} de Kushki` +
+            (outcome.previousRef ? ` (antes ${outcome.previousRef})` : ""),
+          diff: { before: { providerRef: outcome.previousRef }, after: { providerRef } },
+        });
+        return NextResponse.json({ ok: true, status: "reconciled" });
+      }
+      if (outcome.status !== "applied") return NextResponse.json({ ok: true, status: "already_processed" });
       await recordAuditEvent({
         kind: "subscription.charge.recurring",
         restaurantId: sub.restaurantId,
         target: { type: "restaurant", id: sub.restaurantId },
-        summary: `Cobro recurrente aprobado de ${sub.restaurant.name} · período hasta ${periodEnd.toISOString().slice(0, 10)}`,
+        summary: `Cobro recurrente aprobado de ${sub.restaurant.name} · período hasta ${outcome.periodEnd.toISOString().slice(0, 10)}`,
       });
       return NextResponse.json({ ok: true, status: "approved" });
     }

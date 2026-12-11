@@ -5,6 +5,7 @@ import { Prisma } from "@prisma/client";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { extendOneMonth } from "@/lib/membership";
+import { confirmUnconfirmedDebit } from "@/lib/billing/subscription";
 import { recordAuditEvent } from "@/lib/auditLog";
 import { fmtCOP } from "@/lib/format";
 import { MEMBERSHIP_MAX_CENTS } from "@/lib/billing/limits";
@@ -29,6 +30,20 @@ const paymentSchema = z.object({
   amountCents: z.number().int().min(0).max(MEMBERSHIP_MAX_CENTS),
   method: z.enum(["manual_cash", "manual_transfer", "wompi"]),
   note: z.string().trim().max(240).optional(),
+});
+
+/**
+ * Confirmar a mano un débito automático que Kushki YA cobró pero cuyo webhook
+ * nunca llegó. El administrador da fe del cobro con el número de ticket de la
+ * consola de Kushki (Transacciones › Cobros): MESAPAY no le pregunta nada al
+ * procesador. El ticket es también la llave contra duplicados.
+ */
+const confirmDebitSchema = z.object({
+  action: z.literal("confirm_debit"),
+  // Lo ÚNICO que se teclea. La fecha y el importe salen de la suscripción: no
+  // hay forma de contradecir con el teclado lo que el procesador cobró.
+  // Los tickets de Kushki son numéricos; el de referencia mide 18 dígitos.
+  ticketNumber: z.string().regex(/^\d{6,40}$/),
 });
 
 const serviceModeSchema = z.object({
@@ -76,6 +91,7 @@ const bodySchema = z.discriminatedUnion("action", [
   planSchema,
   suspendSchema,
   paymentSchema,
+  confirmDebitSchema,
   serviceModeSchema,
   pickupEnabledSchema,
   pickupHoursSchema,
@@ -147,6 +163,48 @@ async function POSTHandler(
         : "Reactivó el comercio",
     });
     return NextResponse.json({ ok: true });
+  }
+
+  if (parsed.data.action === "confirm_debit") {
+    const { ticketNumber } = parsed.data;
+    const result = await confirmUnconfirmedDebit({
+      restaurantId: id,
+      providerRef: ticketNumber,
+      recordedByEmail: session.user.email ?? "platform-admin",
+    });
+    // Repetir la acción no es un error: el cobro ya quedó confirmado.
+    if (result.status === "duplicate") {
+      return NextResponse.json({ ok: true, status: "duplicate" });
+    }
+    if (result.status !== "extended" && result.status !== "already_covered") {
+      return NextResponse.json({ error: result.status }, { status: 409 });
+    }
+    await recordAuditEvent({
+      kind: "membership.debit_confirmed",
+      restaurantId: id,
+      target: { type: "membership_payment", id: result.paymentId },
+      summary:
+        `Confirmó el débito automático de ${fmtCOP(result.amountCents)} (ticket Kushki ${ticketNumber})` +
+        (result.status === "already_covered"
+          ? " — el período ya estaba cubierto"
+          : ` — período hasta ${result.periodEnd.toISOString().slice(0, 10)}`),
+      diff: {
+        before: { periodEndsAt: result.previousPeriodEnd },
+        after: {
+          periodEndsAt: result.periodEnd,
+          cycleAt: result.cycleAt,
+          providerRef: ticketNumber,
+          amountCents: result.amountCents,
+          method: "kushki_card",
+        },
+      },
+    });
+    return NextResponse.json({
+      ok: true,
+      status: result.status,
+      periodEndsAt: result.periodEnd.toISOString(),
+      amountCents: result.amountCents,
+    });
   }
 
   if (parsed.data.action === "set_pickup_enabled") {

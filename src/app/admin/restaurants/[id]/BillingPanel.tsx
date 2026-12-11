@@ -248,6 +248,154 @@ export function RecordPaymentForm({
   );
 }
 
+/**
+ * Confirmar a mano el débito que Kushki YA cobró y cuyo webhook no llegó.
+ *
+ * Sólo se muestra cuando hay un cobro programado en el pasado y la suscripción
+ * está sana (la misma condición que enciende la alerta «cobro automático sin
+ * confirmar»). Lo ÚNICO que se teclea es el ticket: la fecha y el importe los
+ * pone el cobro programado, así que no hay manera de registrar un mes que
+ * Kushki no cobró. MESAPAY no le pregunta nada a Kushki — el administrador da
+ * fe del cobro, y por eso el formulario lo dice y pide confirmación.
+ */
+export function ConfirmDebitForm({
+  restaurantId,
+  dueAtLabel,
+  amountLabel,
+}: {
+  restaurantId: string;
+  /** El cobro pendiente que se va a confirmar, ya formateado. */
+  dueAtLabel: string;
+  /** El importe pactado en la suscripción, ya formateado. */
+  amountLabel: string;
+}) {
+  const t = useTranslations("opAdminBilling");
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [ticket, setTicket] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  // El resultado se guarda y se muestra hasta que el administrador lo cierra:
+  // al refrescar, esta sección desaparece (ya no hay nada sin confirmar) y el
+  // mensaje se iría con ella sin que le diera tiempo a leerlo.
+  const [done, setDone] = useState<string | null>(null);
+  const [, startTx] = useTransition();
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const digits = ticket.trim();
+    if (!/^\d{6,40}$/.test(digits)) {
+      setErr(t("confirmDebitTicketInvalid"));
+      return;
+    }
+    if (!window.confirm(t("confirmDebitConfirm", { ticket: digits, amount: amountLabel }))) return;
+    setBusy(true);
+    setErr(null);
+    const res = await fetch(`/api/admin/membership/${restaurantId}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "confirm_debit", ticketNumber: digits }),
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      status?: "extended" | "already_covered" | "duplicate";
+    };
+    setBusy(false);
+    if (!res.ok) {
+      // Cada rechazo tiene su propio texto: el administrador necesita saber si
+      // falta la suscripción, si alguien ya la canceló o si el ticket es de
+      // otro comercio.
+      const byError: Record<string, string> = {
+        no_subscription: "confirmDebitNoSubscription",
+        no_unconfirmed_debit: "confirmDebitNothingPending",
+        ticket_in_use: "confirmDebitTicketInUse",
+        invalid_amount: "confirmDebitInvalidAmount",
+      };
+      setErr(t(byError[body.error ?? ""] ?? "confirmDebitFailed"));
+      return;
+    }
+    setDone(
+      t(
+        body.status === "duplicate"
+          ? "confirmDebitAlreadyDone"
+          : body.status === "already_covered"
+            ? "confirmDebitCovered"
+            : "confirmDebitDone",
+      ),
+    );
+    setTicket("");
+  }
+
+  if (done) {
+    return (
+      <div className="space-y-2">
+        <div className="text-ok text-sm" role="status">
+          {done}
+        </div>
+        <button
+          type="button"
+          onClick={() => startTx(() => router.refresh())}
+          className="mp-btn mp-btn--primary mp-btn--sm w-full sm:w-auto"
+        >
+          {t("confirmDebitClose")}
+        </button>
+      </div>
+    );
+  }
+
+  if (!open) {
+    return (
+      <div className="space-y-2">
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="mp-btn mp-btn--accent mp-btn--sm w-full sm:w-auto"
+        >
+          {t("confirmDebitCta")}
+        </button>
+        <div className="text-[11px] text-op-muted">{t("confirmDebitIntro")}</div>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-2">
+      {/* Qué se va a registrar, en texto: el administrador no lo teclea, así
+          que tiene que verlo antes de confirmar. */}
+      <div className="text-xs text-op-muted">
+        {t("confirmDebitWhat", { amount: amountLabel, date: dueAtLabel })}
+      </div>
+      {/* Móvil: el ticket (18 dígitos) y el botón, cada uno a todo el ancho.
+          En md+ van en una fila. */}
+      <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-end">
+        <label className="flex flex-col min-w-0 md:flex-1 md:min-w-[220px]">
+          <span className="font-mono text-[10px] tracking-wider uppercase text-op-muted mb-1">
+            {t("confirmDebitTicket")}
+          </span>
+          <input
+            value={ticket}
+            onChange={(e) => setTicket(e.target.value)}
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={40}
+            placeholder={t("confirmDebitTicketPlaceholder")}
+            className="h-10 md:h-9 w-full px-2 rounded-lg border border-op-border bg-op-bg font-mono text-sm tabular"
+          />
+        </label>
+        <button
+          type="submit"
+          disabled={busy}
+          className="mp-btn mp-btn--accent mp-btn--sm w-full md:w-auto"
+        >
+          {busy ? t("confirmDebitBusy") : t("confirmDebitSubmit")}
+        </button>
+      </div>
+      {err && <div className="text-danger text-xs" role="alert">{err}</div>}
+      <div className="text-[11px] text-op-muted">{t("confirmDebitHint")}</div>
+    </form>
+  );
+}
+
 export function SuspendButton({
   restaurantId,
   suspended,

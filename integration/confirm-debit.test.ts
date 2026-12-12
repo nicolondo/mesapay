@@ -9,6 +9,7 @@ import type { Role } from "@prisma/client";
 import { db } from "@/lib/db";
 import { unconfirmedDebitAt } from "@/lib/membership";
 import { addMonthsIso, applyRecurringCharge, confirmUnconfirmedDebit } from "@/lib/billing/subscription";
+import { debitTicketsElsewhere, duplicateDebitSignals } from "@/lib/billing/duplicateDebits";
 import { POST as membership } from "@/app/api/admin/membership/[id]/route";
 
 const h = vi.hoisted(() => ({ role: "platform_admin" as Role, email: "admin@mesapay.test", audit: vi.fn(), secret: "secreto-de-prueba" }));
@@ -16,6 +17,19 @@ const m = vi.hoisted(() => ({ send: vi.fn(async () => true), render: vi.fn(async
 vi.mock("@/lib/mailer", () => ({ renderMembershipReminderEmail: m.render, sendEmail: m.send }));
 vi.mock("@/auth", () => ({ auth: async () => ({ user: { id: "u1", role: h.role, email: h.email } }) }));
 vi.mock("@/lib/rateLimit", () => ({ rateLimit: async () => true }));
+// `secureApi` trata como «cara» cualquier ruta cuyo texto contenga «ocr»,
+// «import» o «insights» —el id del comercio incluido— y entonces pide el
+// contexto activo, que lee cookies. Aquí no hay petición de Next que las
+// provea, así que se simula igual que la sesión y el límite de peticiones.
+vi.mock("@/lib/activeRestaurant", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/activeRestaurant")>()),
+  getActiveContext: async () => ({
+    session: { user: { id: "u1", role: h.role, email: h.email } },
+    restaurantId: null,
+    impersonating: false,
+    groupId: null,
+  }),
+}));
 vi.mock("@/lib/platformConfig", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/platformConfig")>()),
   getBillingWebhookSecret: async () => h.secret,
@@ -34,19 +48,10 @@ if (!["localhost", "127.0.0.1"].includes(url.hostname) || !/^\/mesapay_.*(?:test
 // de la prueba lleva el suyo (salvo donde el caso exige repetirlo a propósito).
 let serie = 0;
 const corrida = String(Math.floor(Math.random() * 90_000) + 10_000);
-// Cada ticket que emite este archivo. La limpieza borra POR AQUÍ y no por
-// comercio: las pruebas eliminan comercios, y `MembershipPayment` y
-// `KushkiWebhookEvent` son `onDelete: SetNull`, así que esas filas sobreviven
-// con `restaurantId` nulo. Un pago `kushki_card`/`recurring` olvidado es una
-// FUENTE DE PLATAFORMA para `walletTracking` (la consulta no filtra por
-// comercio: src/lib/walletTracking/sources.ts:17-21) y rompe a quien abra el
-// seguimiento de plataforma después.
-const tickets = new Set<string>();
-const nuevoTicket = () => {
-  const t = `70${corrida}${String(++serie).padStart(11, "0")}`;
-  tickets.add(t);
-  return t;
-};
+// El prefijo de la corrida evita que dos ejecuciones se pisen los tickets.
+// La limpieza NO los usa: borra por los IDs que de verdad creó, porque un
+// prefijo puede coincidir con el de otro archivo y llevarse una fila ajena.
+const nuevoTicket = () => `70${corrida}${String(++serie).padStart(11, "0")}`;
 const ticketDe = new Map<string, string>();
 // El caso real fue el cobro del 6-dic-2026 con período nuevo al 6-ene-2027.
 // Los escenarios se construyen RELATIVOS a HOY para que el archivo dé el mismo
@@ -912,4 +917,51 @@ describe("el webhook de Kushki", () => {
     expect(await payments(id)).toHaveLength(2);
   });
 
+});
+
+describe("señales de posible duplicado: la CONSULTA, no sólo la función pura", () => {
+  it("una huella huérfana sigue contando: eliminar el otro comercio no apaga el aviso", async () => {
+    // B confirma T a mano; el webhook registra T en A. Los dos pagos siguen
+    // contando como ingreso de la plataforma aunque B desaparezca: el pago de
+    // B sobrevive con `restaurantId` nulo (`onDelete: SetNull`).
+    const b = await tenant();
+    const a = await tenant();
+    const ticket = nuevoTicket();
+    expect((await confirm(b, ticket)).status).toBe(200);
+    expect(await webhook(a, ticket)).toMatchObject({ status: "applied" });
+    expect((await duplicateDebitSignals(a)).sharedTickets).toEqual([ticket]);
+
+    await eliminarComercio(b);
+    // La fila de B sigue ahí, sin comercio.
+    expect(await db.membershipPayment.count({ where: { providerRef: ticket, restaurantId: null } })).toBe(1);
+    // Y A tiene que seguir avisado: `{ not: id }` en SQL es
+    // `NOT (restaurantId = id)`, que para NULL no es cierto y perdía la fila.
+    expect((await duplicateDebitSignals(a)).sharedTickets).toEqual([ticket]);
+  });
+
+  it("sin ticket repetido fuera, no inventa un aviso", async () => {
+    const a = await tenant();
+    expect((await confirm(a)).status).toBe(200);
+    expect(await duplicateDebitSignals(a)).toMatchObject({ sharedTickets: [], pair: null });
+  });
+
+  it("`debitTicketsElsewhere` sin referencias no consulta nada", async () => {
+    const a = await tenant();
+    expect(await debitTicketsElsewhere(a, [])).toEqual([]);
+  });
+});
+
+describe("un cuid con «ocr» dentro no tumba la petición", () => {
+  it("el clasificador de secureApi trata la ruta como «cara» y pide el contexto activo", async () => {
+    // `src/lib/secureApi.ts` marca como cara cualquier ruta que contenga
+    // «import», «ocr» o «insights» EN CUALQUIER PARTE —incluido el id— y
+    // entonces llama a `getActiveContext`, que lee cookies. Sin contexto HTTP
+    // eso reventaba y la respuesta era 500: una de cada cuatro corridas
+    // completas se caía porque a Prisma le tocaba un cuid con esas letras.
+    const res = await call("clocrfake00000000000000", {
+      action: "confirm_debit", ticketNumber: nuevoTicket(),
+      expectedCycleAt: PERIOD_END.toISOString(),
+    });
+    expect(res.status).toBe(404); // el comercio no existe; lo que importa es que NO es 500
+  });
 });

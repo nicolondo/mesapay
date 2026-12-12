@@ -13,11 +13,10 @@ import {
   billingHealthSelection,
   debitCycleCovered,
   deriveMembershipStatus,
-  possibleDuplicateDebit,
-  sharedDebitTickets,
   unconfirmedDebitAt,
   type MembershipStatus,
 } from "@/lib/membership";
+import { duplicateDebitSignals } from "@/lib/billing/duplicateDebits";
 import { getPlanCatalog } from "@/lib/planCatalog";
 import {
   ConfirmDebitForm,
@@ -177,30 +176,11 @@ export default async function RestaurantDetail({
   const cicloCubierto = unconfirmedAt !== null &&
     debitCycleCovered(rest.periodEndsAt, unconfirmedAt, new Date(await requestTime()));
 
-  // Señales DERIVADAS de los pagos: no dependen de que la auditoría del
-  // webhook se haya escrito (ese insert puede fallar). Y NO se calculan sobre
-  // las 12 filas del historial: llevan su propia consulta, porque el par
-  // sospechoso puede quedar fuera de esa página.
-  const cobrosDelComercio = await db.membershipPayment.findMany({
-    where: { restaurantId: id, method: "kushki_card", kind: "recurring" },
-    orderBy: { createdAt: "desc" },
-    select: { method: true, kind: true, providerRef: true, recordedByEmail: true, createdAt: true },
-  });
-  const refsDelComercio = cobrosDelComercio
-    .map((pay) => pay.providerRef)
-    .filter((ref): ref is string => ref !== null);
-  // El MISMO ticket en otro comercio (o en uno ya eliminado, con el comercio
-  // en null): un número de Kushki es UN cobro, así que uno de los dos sobra.
-  const refsEnOtroComercio = refsDelComercio.length
-    ? (await db.membershipPayment.findMany({
-        where: { providerRef: { in: refsDelComercio }, NOT: { restaurantId: id } },
-        select: { providerRef: true },
-      }))
-        .map((pay) => pay.providerRef)
-        .filter((ref): ref is string => ref !== null)
-    : [];
-  const posibleDuplicado = possibleDuplicateDebit(cobrosDelComercio);
-  const ticketsCompartidos = sharedDebitTickets(cobrosDelComercio, refsEnOtroComercio);
+  // Señales DERIVADAS de los pagos, con su propia consulta (ver
+  // `duplicateDebitSignals`): no dependen de la auditoría del webhook ni de
+  // las 12 filas que muestra el historial.
+  const { pair: posibleDuplicado, sharedTickets: ticketsCompartidos } =
+    await duplicateDebitSignals(id);
 
   async function impersonate() {
     "use server";

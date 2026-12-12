@@ -5896,7 +5896,7 @@
     "confirmDebitConfirmSeparate": "Record ticket {ticket} as a separate {amount} card charge? The period is not extended: it is already covered.",
     "confirmDebitLinked": "Done. The manually recorded payment is now the card charge, with its ticket. The income was not duplicated.",
     "confirmDebitSeparate": "Charge recorded separately. The period was not extended because it was already covered.",
-    "confirmDebitLinkNotEligible": "That payment cannot be this charge (another merchant, already has a ticket, not manual, or far older than the charge). Check the list.",
+    "confirmDebitLinkNotEligible": "That payment cannot be this charge: it belongs to another merchant, already has a ticket, is not a manual payment, predates the charge, has a commission calculated on a different amount, or the period is not covered yet. Check the list or use “It is a separate charge”.",
     "confirmDebitCycleChanged": "The pending charge changed while you had this page open. The screen was refreshed: review the new cycle before confirming.",
     "confirmDebitBusy": "Recording…",
     "confirmDebitHint": "The ticket is in the Kushki console, under Transactions › Charges. MESAPAY does not ask Kushki: it is recorded on your word.",

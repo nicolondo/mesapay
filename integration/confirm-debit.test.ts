@@ -68,6 +68,8 @@ const AMOUNT = 150_000_000;
 const tenants: string[] = [];
 /** Pagos que este archivo crea directamente (sin ticket): también se borran. */
 const pagosFixture: string[] = [];
+/** Comerciales de fixture: no cuelgan de ningún comercio, hay que borrarlos. */
+const usuariosFixture: string[] = [];
 
 const call = (id: string, body: unknown) =>
   membership(
@@ -166,6 +168,7 @@ afterAll(async () => {
   });
   await db.auditEvent.deleteMany({ where: { restaurantId: { in: tenants } } });
   await db.restaurant.deleteMany({ where: { id: { in: tenants } } });
+  await db.user.deleteMany({ where: { id: { in: usuariosFixture } } });
   await db.$disconnect();
 });
 
@@ -1054,4 +1057,93 @@ describe("el webhook de Kushki", () => {
     expect(await payments(id)).toHaveLength(2);
   });
 
+});
+
+describe("C6 · el vínculo no cubre un ciclo vencido ni rompe una comisión", () => {
+  /** Un comercial al que ya se le calculó la comisión de ese pago. */
+  async function conComision(paymentId: string, baseAmountCents: number) {
+    const comercial = await db.user.create({ data: {
+      email: randomUUID() + "@comercial.test", passwordHash: "fixture", role: "comercial",
+    } });
+    usuariosFixture.push(comercial.id);
+    return db.commissionEntry.create({ data: {
+      salesRepUserId: comercial.id, membershipPaymentId: paymentId,
+      baseAmountCents, bps: 1000, amountCents: Math.round(baseAmountCents / 10),
+    } });
+  }
+  /** Comercio con el período CUBIERTO y una fila manual dentro de la ventana. */
+  async function cubiertoConManual(amountCents: number) {
+    const id = await tenant({ periodEndsAt: CUBIERTO });
+    const manual = await pagoFixture({
+      restaurantId: id, amountCents, method: "manual_transfer", currency: "COP",
+      periodStart: PERIOD_END, periodEnd: CUBIERTO, recordedByEmail: "admin@mesapay.test",
+      createdAt: new Date(+PERIOD_END + dia / 2),
+    });
+    return { id, manual };
+  }
+  const vincular = (id: string, linkPaymentId: string) =>
+    call(id, { action: "confirm_debit", ticketNumber: ticketDe.get(id)!, linkPaymentId });
+
+  it("1 · con el ciclo SIN cubrir, vincular se rechaza y el comercio no queda vencido a medias", async () => {
+    // El período está vencido: vincular una fila vieja dejaría al comercio sin
+    // mes nuevo, con `nextChargeAt` en el pasado y la alerta encendida.
+    const id = await tenant();
+    const manual = await pagoFixture({
+      restaurantId: id, amountCents: AMOUNT, method: "manual_transfer", currency: "COP",
+      periodStart: PERIOD_END, periodEnd: PERIOD_END, recordedByEmail: "admin@mesapay.test",
+      createdAt: new Date(+PERIOD_END + dia / 2),
+    });
+    const antes = await payments(id);
+
+    const res = await vincular(id, manual.id);
+    expect({ status: res.status, body: await res.json() }).toMatchObject({
+      status: 409, body: { error: "link_not_eligible" },
+    });
+    expect(await payments(id)).toEqual(antes);
+    expect(await read(id)).toMatchObject({ periodEndsAt: PERIOD_END });
+    expect((await sub(id)).nextChargeAt).toEqual(PERIOD_END);
+  });
+
+  it("2 · candidato CON comisión y el mismo importe: vincula y la comisión queda intacta", async () => {
+    const { id, manual } = await cubiertoConManual(AMOUNT);
+    const comision = await conComision(manual.id, AMOUNT);
+
+    const res = await vincular(id, manual.id);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, status: "linked" });
+    expect(await payments(id)).toEqual([expect.objectContaining({
+      id: manual.id, method: "kushki_card", kind: "recurring", amountCents: AMOUNT,
+      providerRef: ticketDe.get(id)!,
+    })]);
+    // La base de la comisión sigue siendo el importe de la fila: no cambió.
+    expect(await db.commissionEntry.findUniqueOrThrow({ where: { id: comision.id } }))
+      .toMatchObject({ baseAmountCents: AMOUNT, amountCents: comision.amountCents, bps: 1000 });
+  });
+
+  it("3 · candidato CON comisión y otro importe: se rechaza sin tocar nada", async () => {
+    const { id, manual } = await cubiertoConManual(AMOUNT / 2);
+    const comision = await conComision(manual.id, AMOUNT / 2);
+    const antes = await payments(id);
+
+    const res = await vincular(id, manual.id);
+    expect({ status: res.status, body: await res.json() }).toMatchObject({
+      status: 409, body: { error: "link_not_eligible" },
+    });
+    expect(await payments(id)).toEqual(antes);
+    expect(await db.commissionEntry.findUniqueOrThrow({ where: { id: comision.id } }))
+      .toMatchObject({ baseAmountCents: AMOUNT / 2 });
+    expect(await read(id)).toMatchObject({ periodEndsAt: CUBIERTO });
+  });
+
+  it("4 · cortesía de $0 SIN comisión: vincula con el importe de la suscripción y no crea comisión", async () => {
+    const { id, manual } = await cubiertoConManual(0);
+
+    const res = await vincular(id, manual.id);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, status: "linked" });
+    expect(await payments(id)).toEqual([expect.objectContaining({
+      id: manual.id, method: "kushki_card", kind: "recurring", amountCents: AMOUNT,
+    })]);
+    expect(await db.commissionEntry.findUnique({ where: { membershipPaymentId: manual.id } })).toBeNull();
+  });
 });

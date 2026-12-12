@@ -5896,7 +5896,7 @@
     "confirmDebitConfirmSeparate": "¿Registrar el ticket {ticket} como un cobro con tarjeta de {amount} aparte? El período no se extiende: ya está cubierto.",
     "confirmDebitLinked": "Listo. El pago que estaba anotado a mano quedó como el cobro con tarjeta, con su ticket. No se duplicó el ingreso.",
     "confirmDebitSeparate": "Cobro registrado aparte. El período no se extendió porque ya estaba cubierto.",
-    "confirmDebitLinkNotEligible": "Ese pago no puede ser este cobro (es de otro comercio, ya tiene ticket, no es manual o es muy anterior al cobro). Revisa la lista.",
+    "confirmDebitLinkNotEligible": "Ese pago no puede ser este cobro: es de otro comercio, ya tiene ticket, no es manual, es muy anterior al cobro, tiene una comisión calculada sobre otro importe, o el período todavía no está cubierto. Revisa la lista o usa «Es un cobro aparte».",
     "confirmDebitCycleChanged": "El cobro pendiente cambió mientras tenías la ficha abierta. Se actualizó la pantalla: revisa el ciclo nuevo antes de confirmar.",
     "confirmDebitBusy": "Registrando…",
     "confirmDebitHint": "El ticket está en la consola de Kushki, en Transacciones › Cobros. MESAPAY no se lo pregunta a Kushki: queda registrado bajo tu palabra.",

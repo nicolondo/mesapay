@@ -3,6 +3,7 @@ import {
   POSSIBLE_DUPLICATE_WINDOW_MS,
   WEBHOOK_ACTOR,
   debitCycleCovered,
+  debitLinkEligible,
   debitPeriodBase,
 } from "@/lib/membership";
 import { getPlanByTier } from "@/lib/planCatalog";
@@ -510,9 +511,6 @@ async function syncSubscriptionToPeriod(
   });
 }
 
-/** Cuánto antes del ciclo puede haberse anotado a mano el mismo cobro. */
-const LINK_WINDOW_MS = 48 * 60 * 60 * 1000;
-
 export async function confirmUnconfirmedDebit(args: {
   restaurantId: string;
   providerRef: string;
@@ -567,15 +565,20 @@ export async function confirmUnconfirmedDebit(args: {
     // se convierte en la verdad en vez de crear una segunda.
     if (args.linkPaymentId) {
       const candidate = await tx.membershipPayment.findFirst({
-        where: {
-          id: args.linkPaymentId,
-          restaurantId: args.restaurantId,
-          method: { in: ["manual_cash", "manual_transfer"] },
-          providerRef: null,
-          createdAt: { gte: new Date(cycleAt.getTime() - LINK_WINDOW_MS) },
-        },
+        // Del comercio y nada más: lo demás lo decide la MISMA regla que usa
+        // la pantalla para listar candidatos.
+        where: { id: args.linkPaymentId, restaurantId: args.restaurantId },
+        include: { commissionEntry: { select: { id: true } } },
       });
-      if (!candidate) return { status: "link_not_eligible" } as const;
+      if (
+        !candidate ||
+        !debitLinkEligible(
+          { ...candidate, hasCommission: candidate.commissionEntry !== null },
+          { covered, cycleAt, subscriptionAmountCents: subscription.amountCents },
+        )
+      ) {
+        return { status: "link_not_eligible" } as const;
+      }
       const updated = await tx.membershipPayment.updateMany({
         // `updateMany` con las MISMAS condiciones: dos vínculos a la vez sobre
         // la misma fila no pueden escribir los dos.

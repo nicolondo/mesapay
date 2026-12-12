@@ -5896,7 +5896,7 @@
     "confirmDebitConfirmSeparate": "Registrar o tíquete {ticket} como uma cobrança no cartão de {amount} separada? O período não é estendido: já está coberto.",
     "confirmDebitLinked": "Pronto. O pagamento registrado à mão ficou como a cobrança no cartão, com o tíquete. A receita não foi duplicada.",
     "confirmDebitSeparate": "Cobrança registrada à parte. O período não foi estendido porque já estava coberto.",
-    "confirmDebitLinkNotEligible": "Esse pagamento não pode ser esta cobrança (é de outro comércio, já tem tíquete, não é manual ou é muito anterior à cobrança). Confira a lista.",
+    "confirmDebitLinkNotEligible": "Esse pagamento não pode ser esta cobrança: é de outro comércio, já tem ticket, não é manual, é muito anterior à cobrança, tem uma comissão calculada sobre outro valor, ou o período ainda não está coberto. Reveja a lista ou use «É uma cobrança à parte».",
     "confirmDebitCycleChanged": "A cobrança pendente mudou enquanto a ficha estava aberta. A tela foi atualizada: confira o novo ciclo antes de confirmar.",
     "confirmDebitBusy": "Registrando…",
     "confirmDebitHint": "O tíquete está no console da Kushki, em Transações › Cobranças. O MESAPAY não pergunta à Kushki: fica registrado sob a sua palavra.",

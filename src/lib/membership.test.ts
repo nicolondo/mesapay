@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   WEBHOOK_ACTOR,
+  debitLinkEligible,
   deriveMembershipStatus,
   possibleDuplicateDebit,
   shouldHoldForUnconfirmedDebit,
@@ -173,5 +174,49 @@ describe("possibleDuplicateDebit", () => {
 
   it("sin pagos no hay sospecha", () => {
     expect(possibleDuplicateDebit([])).toBeNull();
+  });
+});
+
+describe("debitLinkEligible", () => {
+  const cycleAt = new Date("2026-12-06T00:00:00Z");
+  const ctx = { covered: true, cycleAt, subscriptionAmountCents: 150_000_000 };
+  const manual = {
+    method: "manual_transfer", providerRef: null, createdAt: cycleAt,
+    amountCents: 150_000_000, hasCommission: false,
+  };
+
+  it("acepta la fila manual sin ticket de la ventana del cobro", () => {
+    expect(debitLinkEligible(manual, ctx)).toBe(true);
+  });
+
+  it("sólo en modo cubierto: con el ciclo sin cubrir, vincular no crearía el mes nuevo", () => {
+    expect(debitLinkEligible(manual, { ...ctx, covered: false })).toBe(false);
+  });
+
+  it.each([
+    ["de tarjeta", { method: "kushki_card" }],
+    ["con ticket", { providerRef: "821796556048481066" }],
+  ])("rechaza una fila %s", (_label, cambio) => {
+    expect(debitLinkEligible({ ...manual, ...cambio }, ctx)).toBe(false);
+  });
+
+  it("la ventana son 48 h ANTES del cobro, ni una hora más", () => {
+    const en = (h: number) => debitLinkEligible({ ...manual, createdAt: new Date(+cycleAt - h * 3600_000) }, ctx);
+    expect(en(48)).toBe(true);
+    expect(en(49)).toBe(false);
+    // Después del cobro no hay tope: el pago se anota cuando alguien lo ve.
+    expect(debitLinkEligible({ ...manual, createdAt: new Date(+cycleAt + 30 * day) }, ctx)).toBe(true);
+  });
+
+  it("con comisión calculada sobre OTRO importe, no: vincular reescribe el importe", () => {
+    expect(debitLinkEligible({ ...manual, amountCents: 1, hasCommission: true }, ctx)).toBe(false);
+  });
+
+  it("con comisión y el MISMO importe, sí: la base no cambia", () => {
+    expect(debitLinkEligible({ ...manual, hasCommission: true }, ctx)).toBe(true);
+  });
+
+  it("sin comisión, el importe da igual (una cortesía de $0 se puede vincular)", () => {
+    expect(debitLinkEligible({ ...manual, amountCents: 0 }, ctx)).toBe(true);
   });
 });

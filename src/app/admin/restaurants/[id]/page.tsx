@@ -12,6 +12,7 @@ import { IMPERSONATE_COOKIE } from "@/lib/activeRestaurant";
 import {
   billingHealthSelection,
   debitCycleCovered,
+  debitLinkEligible,
   deriveMembershipStatus,
   possibleDuplicateDebit,
   unconfirmedDebitAt,
@@ -106,6 +107,9 @@ export default async function RestaurantDetail({
         where: { restaurantId: id },
         orderBy: { createdAt: "desc" },
         take: 12,
+        // La comisión del comercial decide si una fila se puede vincular:
+        // sin ella, la pantalla ofrecería candidatos que el servidor rechaza.
+        include: { commissionEntry: { select: { id: true } } },
       }),
       getPlanCatalog(),
       // Todos los grupos para el dropdown del GroupAssignPanel.
@@ -175,14 +179,14 @@ export default async function RestaurantDetail({
   const subscriptionCurrency = rest.billingSubscription?.currency ?? restCurrency;
   const cicloCubierto = unconfirmedAt !== null &&
     debitCycleCovered(rest.periodEndsAt, unconfirmedAt, new Date(await requestTime()));
-  // Sólo pagos manuales sin ticket y dentro de la ventana del ciclo: los
-  // mismos que el servidor aceptaría vincular.
-  const candidatosDelCiclo = unconfirmedAt && cicloCubierto
+  // EXACTAMENTE los que el servidor aceptaría vincular: la misma función.
+  const candidatosDelCiclo = unconfirmedAt
     ? payments
         .filter((pay) =>
-          (pay.method === "manual_cash" || pay.method === "manual_transfer") &&
-          pay.providerRef === null &&
-          pay.createdAt.getTime() >= unconfirmedAt.getTime() - 48 * 60 * 60 * 1000)
+          debitLinkEligible(
+            { ...pay, hasCommission: pay.commissionEntry !== null },
+            { covered: cicloCubierto, cycleAt: unconfirmedAt, subscriptionAmountCents },
+          ))
         .map((pay) => ({
           id: pay.id,
           label: `${formatDate(pay.createdAt, { locale, dateStyle: "medium", timeStyle: undefined })} · ${METHOD_LABEL[pay.method] ?? pay.method} · ${formatMoney(pay.amountCents, { currency: pay.currency ?? subscriptionCurrency, locale })}`,
@@ -364,8 +368,9 @@ export default async function RestaurantDetail({
               // pueden confirmar dos números para un solo cobro.
               cycleAtIso={unconfirmedAt.toISOString()}
               // Pagos anotados a mano que PODRÍAN ser este mismo cobro. La
-              // elección es del administrador: el servidor no la supone.
-              candidates={cicloCubierto ? candidatosDelCiclo : []}
+              // elección es del administrador: el servidor no la supone. La
+              // lista ya sale vacía si el ciclo no está cubierto.
+              candidates={candidatosDelCiclo}
             />
           </div>
         )}

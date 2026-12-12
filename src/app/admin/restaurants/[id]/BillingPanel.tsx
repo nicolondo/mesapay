@@ -248,6 +248,246 @@ export function RecordPaymentForm({
   );
 }
 
+/**
+ * Confirmar a mano el débito que Kushki YA cobró y cuyo webhook no llegó.
+ *
+ * Sólo se muestra cuando hay un cobro programado en el pasado y la suscripción
+ * está sana (la misma condición que enciende la alerta «cobro automático sin
+ * confirmar»). Lo ÚNICO que se teclea es el ticket: la fecha y el importe los
+ * pone el cobro programado, así que no hay manera de registrar un mes que
+ * Kushki no cobró. MESAPAY no le pregunta nada a Kushki — el administrador da
+ * fe del cobro, y por eso el formulario lo dice y pide confirmación.
+ */
+export function ConfirmDebitForm({
+  restaurantId,
+  dueAtLabel,
+  amountLabel,
+  covered,
+  cycleAtIso,
+  candidates,
+}: {
+  restaurantId: string;
+  /** El cobro pendiente que se va a confirmar, ya formateado. */
+  dueAtLabel: string;
+  /** El importe pactado en la suscripción, ya formateado. */
+  amountLabel: string;
+  /**
+   * Si el período ya cubre ese ciclo (misma regla pura que el servidor), hay
+   * que preguntar: el cobro puede ser el mismo dinero de un pago ya anotado o
+   * uno aparte, y sólo el administrador lo sabe.
+   */
+  covered: boolean;
+  /** El ciclo que esta pantalla mostró; viaja con la petición. */
+  cycleAtIso: string;
+  /** Pagos manuales que podrían ser este mismo cobro. */
+  candidates: { id: string; label: string; note: string | null }[];
+}) {
+  const t = useTranslations("opAdminBilling");
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [ticket, setTicket] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  // El resultado se guarda y se muestra hasta que el administrador lo cierra:
+  // al refrescar, esta sección desaparece (ya no hay nada sin confirmar) y el
+  // mensaje se iría con ella sin que le diera tiempo a leerlo.
+  const [done, setDone] = useState<string | null>(null);
+  const [, startTx] = useTransition();
+
+  const [linkId, setLinkId] = useState<string | null>(null);
+
+  async function submit(e: React.FormEvent, link?: string) {
+    e.preventDefault();
+    const digits = ticket.trim();
+    if (!/^\d{6,40}$/.test(digits)) {
+      setErr(t("confirmDebitTicketInvalid"));
+      return;
+    }
+    const aviso = link
+      ? "confirmDebitConfirmLink"
+      : covered
+        ? "confirmDebitConfirmSeparate"
+        : "confirmDebitConfirm";
+    if (!window.confirm(t(aviso, { ticket: digits, amount: amountLabel }))) return;
+    setBusy(true);
+    setErr(null);
+    let res: Response;
+    let body: { error?: string; status?: "extended" | "recorded_no_extension" | "linked" | "duplicate" };
+    try {
+      res = await fetch(`/api/admin/membership/${restaurantId}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+        action: "confirm_debit", ticketNumber: digits, expectedCycleAt: cycleAtIso,
+        ...(link ? { linkPaymentId: link } : {}),
+      }),
+      });
+      body = (await res.json().catch(() => ({}))) as typeof body;
+    } catch {
+      // Un fallo de red no puede dejar el botón inservible para siempre.
+      setErr(t("confirmDebitFailed"));
+      return;
+    } finally {
+      setBusy(false);
+    }
+    if (!res.ok) {
+      // Cada rechazo tiene su propio texto: el administrador necesita saber si
+      // falta la suscripción, si alguien ya la canceló o si el ticket es de
+      // otro comercio.
+      const byError: Record<string, string> = {
+        no_subscription: "confirmDebitNoSubscription",
+        no_unconfirmed_debit: "confirmDebitNothingPending",
+        ticket_in_use: "confirmDebitTicketInUse",
+        invalid_amount: "confirmDebitInvalidAmount",
+        link_not_eligible: "confirmDebitLinkNotEligible",
+        cycle_changed: "confirmDebitCycleChanged",
+      };
+      setErr(t(byError[body.error ?? ""] ?? "confirmDebitFailed"));
+      // El ciclo cambió mientras la ficha estaba abierta: la pantalla tiene
+      // que traer el nuevo, o el administrador seguiría confirmando el viejo.
+      if (body.error === "cycle_changed") startTx(() => router.refresh());
+      return;
+    }
+    setDone(
+      t(
+        body.status === "duplicate"
+          ? "confirmDebitAlreadyDone"
+          : body.status === "linked"
+            ? "confirmDebitLinked"
+            : body.status === "recorded_no_extension"
+              ? "confirmDebitSeparate"
+              : "confirmDebitDone",
+      ),
+    );
+    setTicket("");
+  }
+
+  if (done) {
+    return (
+      <div className="space-y-2">
+        <div className="text-ok text-sm" role="status">
+          {done}
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            // Si el ciclo sigue pendiente (el ticket era de otro ciclo y
+            // respondió «ya estaba»), la `key` de la página no cambia: sin
+            // soltar el resultado aquí, el administrador no podría teclear el
+            // número correcto sin recargar la pantalla.
+            setDone(null);
+            setOpen(false);
+            startTx(() => router.refresh());
+          }}
+          className="mp-btn mp-btn--primary mp-btn--sm w-full sm:w-auto"
+        >
+          {t("confirmDebitClose")}
+        </button>
+      </div>
+    );
+  }
+
+  if (!open) {
+    return (
+      <div className="space-y-2">
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="mp-btn mp-btn--accent mp-btn--sm w-full sm:w-auto"
+        >
+          {t("confirmDebitCta")}
+        </button>
+        <div className="text-[11px] text-op-muted">{t("confirmDebitIntro")}</div>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-2">
+      {/* Qué se va a registrar, en texto: el administrador no lo teclea, así
+          que tiene que verlo antes de confirmar. */}
+      <div className="text-xs text-op-muted">
+        {covered
+          ? t("confirmDebitWhatCovered", { amount: amountLabel, date: dueAtLabel })
+          : t("confirmDebitWhat", { amount: amountLabel, date: dueAtLabel })}
+      </div>
+      {/* Móvil: el ticket (18 dígitos) y el botón, cada uno a todo el ancho.
+          En md+ van en una fila. */}
+      <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-end">
+        <label className="flex flex-col min-w-0 md:flex-1 md:min-w-[220px]">
+          <span className="font-mono text-[10px] tracking-wider uppercase text-op-muted mb-1">
+            {t("confirmDebitTicket")}
+          </span>
+          <input
+            value={ticket}
+            onChange={(e) => setTicket(e.target.value)}
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={40}
+            placeholder={t("confirmDebitTicketPlaceholder")}
+            className="h-10 md:h-9 w-full px-2 rounded-lg border border-op-border bg-op-bg font-mono text-sm tabular"
+          />
+        </label>
+        {!covered && (
+          <button
+            type="submit"
+            disabled={busy}
+            className="mp-btn mp-btn--accent mp-btn--sm w-full md:w-auto"
+          >
+            {busy ? t("confirmDebitBusy") : t("confirmDebitSubmit")}
+          </button>
+        )}
+      </div>
+      {/* Período ya cubierto: la pregunta es de quién es el dinero, y sólo el
+          administrador la puede responder. Con candidatos, puede señalar cuál
+          es; sin ellos, sólo queda registrarlo aparte. */}
+      {covered && (
+        <div className="space-y-2 rounded-lg border border-op-border bg-op-bg/60 p-3">
+          <div className="text-xs font-medium">{t("confirmDebitWhichMoney")}</div>
+          {candidates.length > 0 && (
+            <ul className="space-y-1.5">
+              {candidates.map((c) => (
+                <li key={c.id} className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+                  <label className="flex items-start gap-2 min-w-0 text-sm">
+                    <input
+                      type="radio"
+                      name="confirm-debit-link"
+                      checked={linkId === c.id}
+                      onChange={() => setLinkId(c.id)}
+                      className="mt-1 h-4 w-4 shrink-0 accent-terracotta"
+                    />
+                    <span className="min-w-0">
+                      <span className="tabular">{c.label}</span>
+                      {c.note && <span className="block text-[11px] text-op-muted">{c.note}</span>}
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={busy || linkId !== c.id}
+                    onClick={(e) => submit(e, c.id)}
+                    className="mp-btn mp-btn--primary mp-btn--sm w-full sm:w-auto sm:shrink-0"
+                  >
+                    {busy ? t("confirmDebitBusy") : t("confirmDebitSameCharge")}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <button
+            type="submit"
+            disabled={busy}
+            className="mp-btn mp-btn--accent mp-btn--sm w-full sm:w-auto"
+          >
+            {busy ? t("confirmDebitBusy") : t("confirmDebitSeparateCharge")}
+          </button>
+        </div>
+      )}
+      {err && <div className="text-danger text-xs" role="alert">{err}</div>}
+      <div className="text-[11px] text-op-muted">{t("confirmDebitHint")}</div>
+    </form>
+  );
+}
+
 export function SuspendButton({
   restaurantId,
   suspended,

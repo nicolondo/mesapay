@@ -5,8 +5,9 @@ import { Prisma } from "@prisma/client";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { extendOneMonth } from "@/lib/membership";
+import { confirmUnconfirmedDebit } from "@/lib/billing/subscription";
 import { recordAuditEvent } from "@/lib/auditLog";
-import { fmtCOP } from "@/lib/format";
+import { fmtCOP, formatMoney } from "@/lib/format";
 import { MEMBERSHIP_MAX_CENTS } from "@/lib/billing/limits";
 import {
   resolveCommissionBps,
@@ -29,6 +30,26 @@ const paymentSchema = z.object({
   amountCents: z.number().int().min(0).max(MEMBERSHIP_MAX_CENTS),
   method: z.enum(["manual_cash", "manual_transfer", "wompi"]),
   note: z.string().trim().max(240).optional(),
+});
+
+/**
+ * Confirmar a mano un débito automático que Kushki YA cobró pero cuyo webhook
+ * nunca llegó. El administrador da fe del cobro con el número de ticket de la
+ * consola de Kushki (Transacciones › Cobros): MESAPAY no le pregunta nada al
+ * procesador. El ticket es también la llave contra duplicados.
+ */
+const confirmDebitSchema = z.object({
+  action: z.literal("confirm_debit"),
+  // Lo ÚNICO que se teclea. La fecha y el importe salen de la suscripción: no
+  // hay forma de contradecir con el teclado lo que el procesador cobró.
+  // Los tickets de Kushki son numéricos; el de referencia mide 18 dígitos.
+  ticketNumber: z.string().regex(/^\d{6,40}$/),
+  // El ciclo que la pantalla mostró, para no confirmar otro distinto si
+  // cambió mientras la ficha estaba abierta. No lo teclea nadie.
+  expectedCycleAt: z.string().datetime().optional(),
+  // «Ese pago anotado a mano ES este cobro»: lo elige el administrador de una
+  // lista; el servidor nunca lo supone.
+  linkPaymentId: z.string().min(1).max(64).optional(),
 });
 
 const serviceModeSchema = z.object({
@@ -76,6 +97,7 @@ const bodySchema = z.discriminatedUnion("action", [
   planSchema,
   suspendSchema,
   paymentSchema,
+  confirmDebitSchema,
   serviceModeSchema,
   pickupEnabledSchema,
   pickupHoursSchema,
@@ -147,6 +169,64 @@ async function POSTHandler(
         : "Reactivó el comercio",
     });
     return NextResponse.json({ ok: true });
+  }
+
+  if (parsed.data.action === "confirm_debit") {
+    const { ticketNumber, expectedCycleAt, linkPaymentId } = parsed.data;
+    const result = await confirmUnconfirmedDebit({
+      restaurantId: id,
+      providerRef: ticketNumber,
+      recordedByEmail: session.user.email ?? "platform-admin",
+      ...(expectedCycleAt ? { expectedCycleAt: new Date(expectedCycleAt) } : {}),
+      ...(linkPaymentId ? { linkPaymentId } : {}),
+    });
+    // Repetir la acción no es un error: el cobro ya quedó confirmado.
+    if (result.status === "duplicate") {
+      return NextResponse.json({ ok: true, status: "duplicate" });
+    }
+    if (result.status === "cycle_changed") {
+      return NextResponse.json(
+        { error: "cycle_changed", cycleAt: result.cycleAt.toISOString() },
+        { status: 409 },
+      );
+    }
+    if (result.status !== "extended" && result.status !== "recorded_no_extension" && result.status !== "linked") {
+      return NextResponse.json({ error: result.status }, { status: 409 });
+    }
+    const dinero = formatMoney(result.amountCents, { currency: result.currency });
+    const detalle =
+      result.status === "linked"
+        ? ` — marcó como este cobro el pago ${result.before.method} de ${formatMoney(result.before.amountCents, { currency: result.currency })}` +
+          (result.before.note ? ` («${result.before.note}»)` : "")
+        : result.status === "recorded_no_extension"
+          ? ` — cobro aparte: el período ya estaba cubierto hasta ${result.periodEnd.toISOString().slice(0, 10)} y no se extendió`
+          : ` — período hasta ${result.periodEnd.toISOString().slice(0, 10)}`;
+    await recordAuditEvent({
+      kind: "membership.debit_confirmed",
+      restaurantId: id,
+      target: { type: "membership_payment", id: result.paymentId },
+      summary: `Confirmó el débito automático de ${dinero} (ticket Kushki ${ticketNumber})${detalle}`,
+      diff: {
+        before: {
+          periodEndsAt: result.previousPeriodEnd,
+          ...(result.status === "linked" ? result.before : {}),
+        },
+        after: {
+          periodEndsAt: result.periodEnd,
+          cycleAt: result.cycleAt,
+          providerRef: ticketNumber,
+          amountCents: result.amountCents,
+          method: "kushki_card",
+          extended: result.status === "extended",
+        },
+      },
+    });
+    return NextResponse.json({
+      ok: true,
+      status: result.status,
+      periodEndsAt: result.periodEnd.toISOString(),
+      amountCents: result.amountCents,
+    });
   }
 
   if (parsed.data.action === "set_pickup_enabled") {

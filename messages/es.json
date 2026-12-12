@@ -5885,6 +5885,7 @@
     "confirmDebitTicket": "Ticket de Kushki",
     "confirmDebitTicketPlaceholder": "Solo dígitos",
     "confirmDebitWhat": "Se registrará {amount} como cobro con tarjeta del {date}, el débito que quedó pendiente.",
+    "confirmDebitWhatCovered": "Kushki cobró {amount} el {date}, pero el período ya está cubierto más allá de esa fecha.",
     "confirmDebitTicketInUse": "Ese ticket ya está registrado en otro comercio. Revisa el número en la consola de Kushki.",
     "confirmDebitInvalidAmount": "La suscripción no tiene un importe válido. Corrígelo antes de confirmar el cobro.",
     "confirmDebitSubmit": "Registrar el cobro",

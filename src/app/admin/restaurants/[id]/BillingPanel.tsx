@@ -408,7 +408,7 @@ export function ConfirmDebitForm({
           que tiene que verlo antes de confirmar. */}
       <div className="text-xs text-op-muted">
         {covered
-          ? t("confirmDebitWhatCovered")
+          ? t("confirmDebitWhatCovered", { amount: amountLabel, date: dueAtLabel })
           : t("confirmDebitWhat", { amount: amountLabel, date: dueAtLabel })}
       </div>
       {/* Móvil: el ticket (18 dígitos) y el botón, cada uno a todo el ancho.

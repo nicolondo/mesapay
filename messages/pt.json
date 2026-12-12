@@ -5885,6 +5885,7 @@
     "confirmDebitTicket": "Tíquete da Kushki",
     "confirmDebitTicketPlaceholder": "Somente dígitos",
     "confirmDebitWhat": "Será registrado {amount} como cobrança no cartão de {date}, o débito que ficou pendente.",
+    "confirmDebitWhatCovered": "A Kushki cobrou {amount} em {date}, mas o período já está coberto além dessa data.",
     "confirmDebitTicketInUse": "Esse tíquete já está registrado em outro comércio. Confira o número no console da Kushki.",
     "confirmDebitInvalidAmount": "A assinatura não tem um valor válido. Corrija antes de confirmar a cobrança.",
     "confirmDebitSubmit": "Registrar a cobrança",

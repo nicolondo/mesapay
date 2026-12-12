@@ -5885,6 +5885,7 @@
     "confirmDebitTicket": "Kushki ticket",
     "confirmDebitTicketPlaceholder": "Digits only",
     "confirmDebitWhat": "{amount} will be recorded as a card charge dated {date}, the debit that was left pending.",
+    "confirmDebitWhatCovered": "Kushki charged {amount} on {date}, but the period is already covered beyond that date.",
     "confirmDebitTicketInUse": "That ticket is already recorded for another merchant. Check the number in the Kushki console.",
     "confirmDebitInvalidAmount": "The subscription has no valid amount. Fix it before confirming the charge.",
     "confirmDebitSubmit": "Record the charge",

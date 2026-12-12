@@ -8,7 +8,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Role } from "@prisma/client";
 import { db } from "@/lib/db";
 import { unconfirmedDebitAt } from "@/lib/membership";
-import { applyRecurringCharge, confirmUnconfirmedDebit } from "@/lib/billing/subscription";
+import { addMonthsIso, applyRecurringCharge, confirmUnconfirmedDebit } from "@/lib/billing/subscription";
 import { POST as membership } from "@/app/api/admin/membership/[id]/route";
 
 const h = vi.hoisted(() => ({ role: "platform_admin" as Role, email: "admin@mesapay.test", audit: vi.fn(), secret: "secreto-de-prueba" }));
@@ -30,7 +30,6 @@ if (!["localhost", "127.0.0.1"].includes(url.hostname) || !/^\/mesapay_.*(?:test
   throw new Error("Isolated local database required");
 }
 
-const TICKET = "821796556048481066";
 // Un ticket identifica UN cobro en toda la plataforma, así que cada comercio
 // de la prueba lleva el suyo (salvo donde el caso exige repetirlo a propósito).
 let serie = 0;
@@ -49,8 +48,22 @@ const nuevoTicket = () => {
   return t;
 };
 const ticketDe = new Map<string, string>();
-const PERIOD_END = new Date("2026-12-06T00:00:00Z");
-const NEXT_PERIOD_END = new Date("2027-01-06T00:00:00Z");
+// El caso real fue el cobro del 6-dic-2026 con período nuevo al 6-ene-2027.
+// Los escenarios se construyen RELATIVOS a HOY para que el archivo dé el mismo
+// resultado el día que se corra: con fechas fijas, en febrero de 2027 el ciclo
+// «vencido hace cinco días» pasaba a estar vencido hace dos meses y once
+// pruebas cambiaban de rama. El reloj NO se toca, así las fechas que pone
+// Postgres (`createdAt`) y las que pone JS siguen siendo del mismo día.
+const dia = 86_400_000;
+const hoyUtc = Math.floor(Date.now() / dia) * dia;
+const diasDeHoy = (n: number) => new Date(hoyUtc + n * dia);
+/** La misma aritmética del webhook: clampa el día si el mes destino es corto. */
+const mesesDesde = (from: Date, meses: number) => new Date(`${addMonthsIso(from, meses)}T00:00:00.000Z`);
+/** El ciclo vencido: el 6-dic visto el 11-dic. */
+const PERIOD_END = diasDeHoy(-5);
+const NEXT_PERIOD_END = mesesDesde(PERIOD_END, 1);
+/** Un período holgadamente por delante del ciclo (el 20-ene del caso real). */
+const CUBIERTO = diasDeHoy(40);
 const AMOUNT = 150_000_000;
 const tenants: string[] = [];
 /** Pagos que este archivo crea directamente (sin ticket): también se borran. */
@@ -64,7 +77,7 @@ const call = (id: string, body: unknown) =>
     }),
     { params: Promise.resolve({ id }) },
   );
-const confirm = (id: string, ticketNumber = ticketDe.get(id) ?? TICKET) =>
+const confirm = (id: string, ticketNumber = ticketDe.get(id)!) =>
   call(id, { action: "confirm_debit", ticketNumber });
 
 /** El comercio real: débito sano, período vencido y cobro sin confirmar. */
@@ -78,7 +91,7 @@ async function tenant(overrides: {
     name: "Son & Melona", slug: randomUUID(), plan: "pro", monthlyPriceCents: AMOUNT,
     periodEndsAt: overrides.periodEndsAt === undefined ? PERIOD_END : overrides.periodEndsAt,
     suspended: overrides.suspended ?? false,
-    lastReminderKind: "overdue", lastReminderSentAt: new Date("2026-12-08T14:00:00Z"),
+    lastReminderKind: "overdue", lastReminderSentAt: diasDeHoy(-3),
   } });
   tenants.push(restaurant.id);
   ticketDe.set(restaurant.id, nuevoTicket());
@@ -130,12 +143,13 @@ async function webhookRoute(restaurantId: string, ticketNumber: string) {
 /** El webhook REAL de Kushki, por la misma puerta que usa la ruta. */
 const webhook = (id: string, providerRef: string) => applyRecurringCharge({
   restaurantId: id, amountCents: AMOUNT, currency: "COP", providerRef,
-  periodStart: new Date(), periodEnd: new Date("2027-02-06T00:00:00Z"),
+  periodStart: new Date(), periodEnd: mesesDesde(NEXT_PERIOD_END, 1),
 });
 
 beforeEach(() => { vi.clearAllMocks(); h.role = "platform_admin"; h.email = "admin@mesapay.test"; });
 afterAll(async () => {
-  tickets.add(TICKET);
+  // SÓLO lo que este archivo creó: sus tickets (todos llevan el prefijo de la
+  // corrida), los pagos que insertó y sus comercios.
   const propios = [...tickets];
   // Por ticket y por id ANTES que por comercio: lo que quedó huérfano al
   // eliminar un comercio ya no se puede encontrar por `restaurantId`.
@@ -158,8 +172,10 @@ afterAll(async () => {
 describe("confirmar el débito automático ya cobrado", () => {
   it("registra el ticket como cobro recurrente, corre el período y apaga la alerta", async () => {
     const id = await tenant();
-    ticketDe.set(id, TICKET); // el ticket real del cobro del 6 de diciembre
-    const now = new Date("2026-12-11T15:00:00Z");
+    // En producción fue el ticket 821796556048481066 ($1.500.000); aquí lleva
+    // el prefijo de la corrida para no pisar filas de nadie.
+    const ticket = ticketDe.get(id)!;
+    const now = new Date();
     expect(unconfirmedDebitAt(await sub(id), now)).toEqual(PERIOD_END);
 
     const res = await confirm(id);
@@ -170,7 +186,7 @@ describe("confirmar el débito automático ya cobrado", () => {
     });
 
     expect(await payments(id)).toEqual([expect.objectContaining({
-      method: "kushki_card", kind: "recurring", providerRef: TICKET, amountCents: AMOUNT,
+      method: "kushki_card", kind: "recurring", providerRef: ticket, amountCents: AMOUNT,
       currency: "COP", recordedByEmail: "admin@mesapay.test",
       periodStart: PERIOD_END, periodEnd: NEXT_PERIOD_END,
     })]);
@@ -184,7 +200,7 @@ describe("confirmar el débito automático ya cobrado", () => {
     expect(unconfirmedDebitAt(await sub(id), now)).toBeNull();
     expect(h.audit).toHaveBeenCalledWith(expect.objectContaining({
       kind: "membership.debit_confirmed", restaurantId: id,
-      summary: expect.stringContaining(TICKET),
+      summary: expect.stringContaining(ticket),
     }));
   });
 
@@ -220,7 +236,7 @@ describe("confirmar el débito automático ya cobrado", () => {
   });
 
   it("si un pago ya cubrió el ciclo, el débito queda con su propia fila y el período no se mueve", async () => {
-    const covered = new Date("2027-01-20T00:00:00Z");
+    const covered = CUBIERTO;
     const id = await tenant({ periodEndsAt: covered });
     const manual = await pagoFixture({
       restaurantId: id, amountCents: AMOUNT, method: "manual_transfer", currency: "COP",
@@ -236,11 +252,11 @@ describe("confirmar el débito automático ya cobrado", () => {
     expect(rows).toHaveLength(2);
     expect(await read(id)).toMatchObject({ periodEndsAt: covered, suspended: false });
     expect(await sub(id)).toMatchObject({ nextChargeAt: covered, currentPeriodEnd: covered });
-    expect(unconfirmedDebitAt(await sub(id), new Date("2026-12-11T15:00:00Z"))).toBeNull();
+    expect(unconfirmedDebitAt(await sub(id), new Date())).toBeNull();
   });
 
   it("tras un «ya cubierto», el ciclo SIGUIENTE se puede confirmar con normalidad", async () => {
-    const covered = new Date("2027-01-20T00:00:00Z");
+    const covered = CUBIERTO;
     const id = await tenant({ periodEndsAt: covered });
     expect((await confirm(id)).status).toBe(200);
     expect(await payments(id)).toHaveLength(1); // el cobro aparte, sin extender
@@ -248,14 +264,14 @@ describe("confirmar el débito automático ya cobrado", () => {
     // Llega el 20 de enero y Kushki cobra; el webhook tampoco avisa. No hace
     // falta tocar la base: la resincronización ya dejó el ciclo ahí.
     expect(await sub(id)).toMatchObject({ nextChargeAt: covered, currentPeriodEnd: covered });
-    vi.setSystemTime(new Date("2027-01-25T14:00:00Z"));
+    vi.setSystemTime(new Date(+covered + 5 * dia));
     try {
       const otro = nuevoTicket();
       expect((await confirm(id, otro)).status).toBe(200);
       expect(await payments(id)).toHaveLength(2);
       expect(await payments(id)).toContainEqual(expect.objectContaining({ providerRef: otro, amountCents: AMOUNT }));
-      expect(await read(id)).toMatchObject({ periodEndsAt: new Date("2027-02-20T00:00:00Z") });
-      expect((await sub(id)).nextChargeAt).toEqual(new Date("2027-02-20T00:00:00Z"));
+      expect(await read(id)).toMatchObject({ periodEndsAt: mesesDesde(covered, 1) });
+      expect((await sub(id)).nextChargeAt).toEqual(mesesDesde(covered, 1));
     } finally {
       vi.useRealTimers();
     }
@@ -267,7 +283,7 @@ describe("confirmar el débito automático ya cobrado", () => {
     ["suscripción cancelada", { canceledAt: PERIOD_END }, "no_unconfirmed_debit"],
     ["con un cobro fallido", { failedAttempts: 1 }, "no_unconfirmed_debit"],
     ["suscripción past_due", { status: "past_due" }, "no_unconfirmed_debit"],
-    ["sin cobro pendiente (fecha futura)", { nextChargeAt: new Date("2099-01-01T00:00:00Z") }, "no_unconfirmed_debit"],
+    ["sin cobro pendiente (fecha futura)", { nextChargeAt: diasDeHoy(30) }, "no_unconfirmed_debit"],
     ["sin fecha de cobro", { nextChargeAt: null }, "no_unconfirmed_debit"],
   ] as const)("rechaza %s", async (_label, overrides, error) => {
     const id = await tenant(overrides);
@@ -307,14 +323,9 @@ describe("confirmar el débito automático ya cobrado", () => {
     // Fijo el ciclo RELATIVO a hoy en vez de tocar el reloj: así el cron cae
     // siempre en el mismo umbral (5 días de vencido) corra el día que corra,
     // y el período nuevo siempre queda en el futuro.
-    const dia = 86_400_000;
-    const hoyUtc = Math.floor(Date.now() / dia) * dia;
-    const vencido = new Date(hoyUtc - 5 * dia);
+    const vencido = diasDeHoy(-5);
     const id = await tenant({ periodEndsAt: vencido, nextChargeAt: vencido });
-    // La misma aritmética que `addMonthsIso`: clampar el día si el mes
-    // destino es más corto (31-ene + 1 mes = 28/29-feb, no 3-mar).
-    const { addMonthsIso } = await import("@/lib/billing/subscription");
-    const nuevoFin = new Date(`${addMonthsIso(vencido, 1)}T00:00:00.000Z`);
+    const nuevoFin = mesesDesde(vencido, 1);
     vi.stubEnv("CRON_SECRET", "demo");
     try {
       const { POST: cron } = await import("@/app/api/cron/membership-reminders/route");
@@ -408,16 +419,16 @@ describe("hallazgos de la revisión", () => {
   });
 
   it("2 · cobro a las 12:00 UTC: extiende, nunca «already_covered» sin pago previo", async () => {
-    const mediodia = new Date("2026-12-06T12:00:00Z");
+    const mediodia = new Date(+PERIOD_END + dia / 2);
     const id = await tenant({ periodEndsAt: mediodia, nextChargeAt: mediodia });
     const res = await confirm(id);
     expect(await res.json()).toMatchObject({ ok: true, status: "extended" });
     // El ciclo se decide entre dos fechas de la base, no con una digitada. El
     // mes se suma con `addMonthsIso` (la misma aritmética del webhook), que
     // trabaja en días: el período nuevo cierra a medianoche UTC.
-    expect(await read(id)).toMatchObject({ periodEndsAt: new Date("2027-01-06T00:00:00Z") });
+    expect(await read(id)).toMatchObject({ periodEndsAt: NEXT_PERIOD_END });
     expect(await payments(id)).toHaveLength(1);
-    expect(unconfirmedDebitAt(await sub(id), new Date("2026-12-11T15:00:00Z"))).toBeNull();
+    expect(unconfirmedDebitAt(await sub(id), new Date())).toBeNull();
   });
 
   it("3 · importe de la suscripción en 0: rechazo sin asiento", async () => {
@@ -483,18 +494,18 @@ describe("B1 · la cobertura del ciclo", () => {
     // `activate` deja `nextChargeAt` a medianoche UTC del día de `periodEndsAt`,
     // que casi siempre tiene hora: `periodEndsAt > cycleAt` sería verdadero el
     // mismo día y el comercio se quedaría vencido y sin pago.
-    const vence = new Date("2026-12-06T15:30:00Z");
-    const ciclo = new Date("2026-12-06T00:00:00Z");
+    const vence = new Date(+PERIOD_END + 15.5 * 60 * 60 * 1000);
+    const ciclo = PERIOD_END;
     const id = await tenant({ periodEndsAt: vence, nextChargeAt: ciclo, suspended: true });
     const res = await confirm(id);
     expect(await res.json()).toMatchObject({ ok: true, status: "extended" });
     expect(await payments(id)).toHaveLength(1);
     expect(await read(id)).toMatchObject({ periodEndsAt: NEXT_PERIOD_END, suspended: false });
-    expect(unconfirmedDebitAt(await sub(id), new Date("2026-12-11T15:00:00Z"))).toBeNull();
+    expect(unconfirmedDebitAt(await sub(id), new Date())).toBeNull();
   });
 
   it("con el período dos meses ANTES del ciclo, extiende desde el ciclo y nextChargeAt nunca retrocede", async () => {
-    const id = await tenant({ periodEndsAt: new Date("2026-10-06T00:00:00Z") });
+    const id = await tenant({ periodEndsAt: mesesDesde(PERIOD_END, -2) });
     const antes = (await sub(id)).nextChargeAt!;
     expect((await confirm(id)).status).toBe(200);
     // base = max(periodEndsAt, cycleAt) = el ciclo → un mes desde el 6-dic.
@@ -504,7 +515,6 @@ describe("B1 · la cobertura del ciclo", () => {
   });
 
   it("período que pasa del ciclo por más de 48 h pero YA venció: extiende", async () => {
-    const dia = 86_400_000;
     const ciclo = new Date(Date.now() - 40 * dia);
     const vence = new Date(Date.now() - 10 * dia);
     const id = await tenant({ periodEndsAt: vence, nextChargeAt: ciclo });
@@ -514,7 +524,7 @@ describe("B1 · la cobertura del ciclo", () => {
 });
 
 describe("B2 · el ticket de un ciclo ya cubierto lo retiene su propio pago", () => {
-  const cubierto = new Date("2027-01-20T00:00:00Z");
+  const cubierto = CUBIERTO;
   async function yaCubierto() {
     const id = await tenant({ periodEndsAt: cubierto });
     await pagoFixture({
@@ -601,7 +611,7 @@ describe("B2b · un ticket registrado en OTRO comercio no descarta el cobro", ()
   });
 
   it("b · lo mismo cuando en B el ticket lo retiene el pago de un ciclo cubierto", async () => {
-    const cubierto = new Date("2027-01-20T00:00:00Z");
+    const cubierto = CUBIERTO;
     const b = await tenant({ periodEndsAt: cubierto });
     await pagoFixture({
       restaurantId: b, amountCents: AMOUNT, method: "manual_transfer", currency: "COP",
@@ -691,7 +701,7 @@ describe("B2d · las huellas de un comercio ELIMINADO siguen contando", () => {
   });
 
   it("lo mismo con el pago del débito de un ciclo cubierto: rechaza sin romperse", async () => {
-    const cubierto = new Date("2027-01-20T00:00:00Z");
+    const cubierto = CUBIERTO;
     const x = await tenant({ periodEndsAt: cubierto });
     const ticket = ticketDe.get(x)!;
     await pagoFixture({
@@ -730,7 +740,7 @@ describe("B2d · las huellas de un comercio ELIMINADO siguen contando", () => {
 });
 
 describe("C1 · cobertura del período ≠ identidad del dinero", () => {
-  const cubierto = new Date("2027-01-20T00:00:00Z");
+  const cubierto = CUBIERTO;
   /** Un comercio cuyo período ya pasa del ciclo por un pago manual. */
   async function conPagoManual(amountCents: number, extra: Record<string, unknown> = {}) {
     const id = await tenant({ periodEndsAt: cubierto });
@@ -863,7 +873,7 @@ describe("C2 · dos fichas abiertas sobre el mismo ciclo", () => {
     // Reproducción del revisor: ambas fichas muestran el 6-nov y mandan dos
     // números para ese único cobro. Sin la comprobación del ciclo, la segunda
     // se tomaba como la de diciembre: dos pagos y el período al 6-ene.
-    const ciclo = new Date("2026-11-06T00:00:00Z");
+    const ciclo = mesesDesde(PERIOD_END, -1);
     const id = await tenant({ periodEndsAt: ciclo, nextChargeAt: ciclo });
     const visto = ciclo.toISOString();
     const [a, b] = await Promise.all([
@@ -875,16 +885,16 @@ describe("C2 · dos fichas abiertas sobre el mismo ciclo", () => {
     expect(cuerpos.map((c) => c.status ?? c.error).sort()).toEqual(["cycle_changed", "extended"]);
     expect(await payments(id)).toHaveLength(1);
     // El período avanza UN mes desde noviembre, no dos.
-    expect(await read(id)).toMatchObject({ periodEndsAt: new Date("2026-12-06T00:00:00Z") });
+    expect(await read(id)).toMatchObject({ periodEndsAt: mesesDesde(ciclo, 1) });
   });
 
   it("el error trae el ciclo nuevo para que la pantalla lo muestre", async () => {
-    const ciclo = new Date("2026-11-06T00:00:00Z");
+    const ciclo = mesesDesde(PERIOD_END, -1);
     const id = await tenant({ periodEndsAt: ciclo, nextChargeAt: ciclo });
     expect((await call(id, { action: "confirm_debit", ticketNumber: nuevoTicket(), expectedCycleAt: ciclo.toISOString() })).status).toBe(200);
     const res = await call(id, { action: "confirm_debit", ticketNumber: nuevoTicket(), expectedCycleAt: ciclo.toISOString() });
     expect({ status: res.status, body: await res.json() }).toMatchObject({
-      status: 409, body: { error: "cycle_changed", cycleAt: new Date("2026-12-06T00:00:00Z").toISOString() },
+      status: 409, body: { error: "cycle_changed", cycleAt: mesesDesde(ciclo, 1).toISOString() },
     });
     expect(await payments(id)).toHaveLength(1);
   });
@@ -901,9 +911,7 @@ describe("C3 · el cron no suspende a quien acaba de pagar", () => {
     // Reproducción del revisor: el cron lee el período vencido, se queda en
     // el envío del correo, y entre tanto se confirma el débito. Al continuar
     // escribía `suspended = true` sobre un período ya vigente.
-    const dia = 86_400_000;
-    const hoyUtc = Math.floor(Date.now() / dia) * dia;
-    const vencido = new Date(hoyUtc - 31 * dia); // pasada la retención de #682
+    const vencido = diasDeHoy(-31); // pasada la retención de #682
     const id = await tenant({ periodEndsAt: vencido, nextChargeAt: vencido });
     await db.user.create({ data: {
       restaurantId: id, email: randomUUID() + "@demo.test", passwordHash: "fixture", role: "operator",
@@ -941,11 +949,7 @@ describe("C3 · el cron no suspende a quien acaba de pagar", () => {
   });
 
   it("sin carrera, el cron sigue suspendiendo igual que siempre", async () => {
-    const dia = 86_400_000;
-    const hoyUtc = Math.floor(Date.now() / dia) * dia;
-    const id = await tenant({
-      periodEndsAt: new Date(hoyUtc - 31 * dia), nextChargeAt: null, subscription: false,
-    });
+    const id = await tenant({ periodEndsAt: diasDeHoy(-31), nextChargeAt: null, subscription: false });
     await db.user.create({ data: {
       restaurantId: id, email: randomUUID() + "@demo.test", passwordHash: "fixture", role: "operator",
     } });
@@ -980,7 +984,6 @@ describe("B3 · el webhook nunca descarta ni reescribe un cobro", () => {
   });
 
   it("reproducción del revisor: con deriva previa, el cobro del mes nuevo se aplica y el ticket anterior queda intacto", async () => {
-    const dia = 86_400_000;
     const id = await tenant();
     const manual = nuevoTicket();
     expect((await confirm(id, manual)).status).toBe(200);

@@ -5684,6 +5684,8 @@
     "confirmDebitSection": "Confirmar débito automático",
     "history": "Histórico · {count}",
     "noPaymentsRecorded": "Sem pagamentos registrados.",
+    "possibleDuplicateDebitTitle": "Possível cobrança duplicada",
+    "possibleDuplicateDebitBody": "Há duas cobranças da mensalidade com tickets diferentes e apenas {days, plural, =0 {algumas horas} one {# dia} other {# dias}} entre elas: {confirmed} (confirmada no painel) e {webhook} (do webhook da Kushki). Verifique na Kushki se foram duas cobranças reais; se foi só uma, há um lançamento sobrando.",
     "recordedBy": "Por {email}",
     "methodCash": "Dinheiro",
     "methodTransfer": "Transferência",

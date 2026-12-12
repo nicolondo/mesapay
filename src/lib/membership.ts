@@ -83,6 +83,80 @@ export function debitPeriodBase(periodEndsAt: Date | null, cycleAt: Date): Date 
   return periodEndsAt !== null && periodEndsAt > cycleAt ? periodEndsAt : cycleAt;
 }
 
+/** Quién firma el asiento cuando lo escribe el webhook y no una persona. */
+export const WEBHOOK_ACTOR = "kushki-webhook";
+
+/**
+ * Cuánto tiempo después de una confirmación manual seguimos considerando que
+ * otro cobro recurrente puede ser EL MISMO con otro número de ticket.
+ *
+ * Menos de un ciclo: dos cobros recurrentes del mismo comercio separados por
+ * menos de 25 días no pueden ser dos mensualidades.
+ */
+export const POSSIBLE_DUPLICATE_WINDOW_MS = 25 * 24 * 60 * 60 * 1000;
+
+/** Lo mínimo de un pago para juzgar si dos cobros recurrentes se solapan. */
+export type RecurringChargeRow = {
+  method: string;
+  kind: string;
+  providerRef: string | null;
+  recordedByEmail: string;
+  createdAt: Date;
+};
+
+/** El par sospechoso, con el ticket de cada lado. */
+export type PossibleDuplicateDebit = {
+  /** Ticket que confirmó una persona desde el panel. */
+  confirmedRef: string;
+  /** Ticket que trajo el webhook de Kushki. */
+  webhookRef: string;
+  /** Días enteros entre los dos apuntes. */
+  daysApart: number;
+};
+
+/**
+ * Señal DERIVADA de los pagos del comercio: ¿hay un cobro recurrente que
+ * confirmó una persona y otro que trajo el webhook, con tickets distintos y
+ * separados por menos de un ciclo?
+ *
+ * No depende de que la auditoría del webhook se haya escrito (ese insert puede
+ * fallar), así que el aviso del panel sobrevive a ese fallo. Al ser derivada
+ * desaparece sola cuando alguien corrige los apuntes, y un falso positivo no
+ * cambia ningún dato: sólo pide que alguien lo mire.
+ *
+ * Si hay varios pares sospechosos devuelve el más reciente.
+ */
+export function possibleDuplicateDebit(
+  payments: readonly RecurringChargeRow[],
+): PossibleDuplicateDebit | null {
+  const cobros = payments.filter(
+    (p): p is RecurringChargeRow & { providerRef: string } =>
+      p.method === "kushki_card" && p.kind === "recurring" && p.providerRef !== null,
+  );
+  const confirmados = cobros.filter((p) => p.recordedByEmail !== WEBHOOK_ACTOR);
+  const delWebhook = cobros.filter((p) => p.recordedByEmail === WEBHOOK_ACTOR);
+
+  let peor: (PossibleDuplicateDebit & { at: number }) | null = null;
+  for (const confirmado of confirmados) {
+    for (const automatico of delWebhook) {
+      if (confirmado.providerRef === automatico.providerRef) continue;
+      const diff = Math.abs(confirmado.createdAt.getTime() - automatico.createdAt.getTime());
+      if (diff >= POSSIBLE_DUPLICATE_WINDOW_MS) continue;
+      const at = Math.max(confirmado.createdAt.getTime(), automatico.createdAt.getTime());
+      if (peor && peor.at >= at) continue;
+      peor = {
+        at,
+        confirmedRef: confirmado.providerRef,
+        webhookRef: automatico.providerRef,
+        daysApart: Math.floor(diff / 86_400_000),
+      };
+    }
+  }
+  if (!peor) return null;
+  const { confirmedRef, webhookRef, daysApart } = peor;
+  return { confirmedRef, webhookRef, daysApart };
+}
+
 // A successful renewal moves nextChargeAt forward in the payment transaction.
 export function unconfirmedDebitAt(subscription: BillingHealth | null | undefined, now: Date) {
   const chargeAt = scheduledDebitAt(subscription);

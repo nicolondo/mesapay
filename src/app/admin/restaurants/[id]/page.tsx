@@ -13,6 +13,7 @@ import {
   billingHealthSelection,
   debitCycleCovered,
   deriveMembershipStatus,
+  possibleDuplicateDebit,
   unconfirmedDebitAt,
   type MembershipStatus,
 } from "@/lib/membership";
@@ -188,6 +189,11 @@ export default async function RestaurantDetail({
           note: pay.note,
         }))
     : [];
+
+  // Señal DERIVADA de los pagos (no depende de que la auditoría del webhook
+  // se haya escrito): un cobro recurrente confirmado a mano y otro del webhook
+  // con tickets distintos y menos de un ciclo entre ellos.
+  const posibleDuplicado = possibleDuplicateDebit(payments);
 
   async function impersonate() {
     "use server";
@@ -369,6 +375,18 @@ export default async function RestaurantDetail({
           <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-op-muted mb-3">
             {t("history", { count: payments.length })}
           </div>
+          {posibleDuplicado && (
+            <div className="mb-3 rounded border border-[#C98A2E]/50 bg-[#C98A2E]/15 p-3 text-xs text-[#7F5A1F]">
+              <div className="font-medium">{t("possibleDuplicateDebitTitle")}</div>
+              <p className="mt-1">
+                {t("possibleDuplicateDebitBody", {
+                  confirmed: posibleDuplicado.confirmedRef,
+                  webhook: posibleDuplicado.webhookRef,
+                  days: posibleDuplicado.daysApart,
+                })}
+              </p>
+            </div>
+          )}
           {payments.length === 0 ? (
             <div className="text-sm text-op-muted">{t("noPaymentsRecorded")}</div>
           ) : (

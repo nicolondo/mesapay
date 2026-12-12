@@ -1,5 +1,10 @@
 import { db } from "@/lib/db";
-import { debitCycleCovered, debitPeriodBase } from "@/lib/membership";
+import {
+  POSSIBLE_DUPLICATE_WINDOW_MS,
+  WEBHOOK_ACTOR,
+  debitCycleCovered,
+  debitPeriodBase,
+} from "@/lib/membership";
 import { getPlanByTier } from "@/lib/planCatalog";
 import type { Plan, Prisma } from "@prisma/client";
 import type { TrackingCapture } from "@/lib/walletTracking/contracts";
@@ -160,12 +165,10 @@ export async function applyInitialCharge(args: ApplyInitialChargeArgs): Promise<
  * El caller ya debe tener el `Restaurant` bloqueado y haber descartado el
  * ticket repetido dentro de la MISMA transacción.
  */
-/** Quién firma el asiento cuando lo escribe el webhook y no una persona. */
-export const WEBHOOK_ACTOR = "kushki-webhook";
-
 /**
- * Cuánto tiempo después de una confirmación manual seguimos avisando de un
- * posible cobro duplicado.
+ * `WEBHOOK_ACTOR` y `POSSIBLE_DUPLICATE_WINDOW_MS` viven en `@/lib/membership`
+ * porque el panel los necesita para la señal derivada (`possibleDuplicateDebit`)
+ * y ese módulo no toca la base.
  *
  * El webhook NUNCA descarta ni reescribe un cobro: nuestro calendario deriva
  * del de Kushki (un reintento tardío deja `nextChargeAt` en el día del
@@ -179,7 +182,7 @@ export const WEBHOOK_ACTOR = "kushki-webhook";
  * queda una auditoría para que alguien lo mire. Un falso positivo no cambia
  * ningún dato.
  */
-const POSSIBLE_DUPLICATE_WINDOW_MS = 25 * 24 * 60 * 60 * 1000;
+export { WEBHOOK_ACTOR };
 
 /** El cobro de la suscripción tal como lo ve el asiento, ya bloqueado. */
 type LockedSubscription = {

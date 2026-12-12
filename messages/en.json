@@ -5684,6 +5684,8 @@
     "confirmDebitSection": "Confirm automatic debit",
     "history": "History · {count}",
     "noPaymentsRecorded": "No payments recorded.",
+    "possibleDuplicateDebitTitle": "Possible duplicate charge",
+    "possibleDuplicateDebitBody": "There are two monthly-fee charges with different tickets and only {days, plural, =0 {a few hours} one {# day} other {# days}} apart: {confirmed} (confirmed from the panel) and {webhook} (from the Kushki webhook). Check in Kushki whether both charges are real; if there was only one, there is an extra record.",
     "recordedBy": "By {email}",
     "methodCash": "Cash",
     "methodTransfer": "Transfer",

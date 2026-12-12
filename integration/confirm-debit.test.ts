@@ -856,6 +856,44 @@ describe("C1 · cobertura del período ≠ identidad del dinero", () => {
   });
 });
 
+describe("C2 · dos fichas abiertas sobre el mismo ciclo", () => {
+  it("con DOS ciclos vencidos, las dos ven el de noviembre: sólo una confirma", async () => {
+    // Reproducción del revisor: ambas fichas muestran el 6-nov y mandan dos
+    // números para ese único cobro. Sin la comprobación del ciclo, la segunda
+    // se tomaba como la de diciembre: dos pagos y el período al 6-ene.
+    const ciclo = new Date("2026-11-06T00:00:00Z");
+    const id = await tenant({ periodEndsAt: ciclo, nextChargeAt: ciclo });
+    const visto = ciclo.toISOString();
+    const [a, b] = await Promise.all([
+      call(id, { action: "confirm_debit", ticketNumber: nuevoTicket(), expectedCycleAt: visto }),
+      call(id, { action: "confirm_debit", ticketNumber: nuevoTicket(), expectedCycleAt: visto }),
+    ]);
+    const cuerpos = await Promise.all([a.json(), b.json()]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect(cuerpos.map((c) => c.status ?? c.error).sort()).toEqual(["cycle_changed", "extended"]);
+    expect(await payments(id)).toHaveLength(1);
+    // El período avanza UN mes desde noviembre, no dos.
+    expect(await read(id)).toMatchObject({ periodEndsAt: new Date("2026-12-06T00:00:00Z") });
+  });
+
+  it("el error trae el ciclo nuevo para que la pantalla lo muestre", async () => {
+    const ciclo = new Date("2026-11-06T00:00:00Z");
+    const id = await tenant({ periodEndsAt: ciclo, nextChargeAt: ciclo });
+    expect((await call(id, { action: "confirm_debit", ticketNumber: nuevoTicket(), expectedCycleAt: ciclo.toISOString() })).status).toBe(200);
+    const res = await call(id, { action: "confirm_debit", ticketNumber: nuevoTicket(), expectedCycleAt: ciclo.toISOString() });
+    expect({ status: res.status, body: await res.json() }).toMatchObject({
+      status: 409, body: { error: "cycle_changed", cycleAt: new Date("2026-12-06T00:00:00Z").toISOString() },
+    });
+    expect(await payments(id)).toHaveLength(1);
+  });
+
+  it("sin `expectedCycleAt` la acción sigue funcionando (compatibilidad)", async () => {
+    const id = await tenant();
+    expect((await confirm(id)).status).toBe(200);
+    expect(await payments(id)).toHaveLength(1);
+  });
+});
+
 describe("B3 · el webhook nunca descarta ni reescribe un cobro", () => {
   it("confirmación manual y, dos días después, un webhook con OTRO ticket: aplica y avisa", async () => {
     const id = await tenant();

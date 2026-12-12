@@ -343,6 +343,9 @@ export function ConfirmDebitForm({
         cycle_changed: "confirmDebitCycleChanged",
       };
       setErr(t(byError[body.error ?? ""] ?? "confirmDebitFailed"));
+      // El ciclo cambió mientras la ficha estaba abierta: la pantalla tiene
+      // que traer el nuevo, o el administrador seguiría confirmando el viejo.
+      if (body.error === "cycle_changed") startTx(() => router.refresh());
       return;
     }
     setDone(

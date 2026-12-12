@@ -2,19 +2,24 @@ import { requestTime } from "@/lib/requestTime";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { cookies } from "next/headers";
-import { getTranslations } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
+import type { Locale } from "@/i18n/config";
 import { db } from "@/lib/db";
 import { auth } from "@/auth";
 import { fmtBogotaDateTime } from "@/lib/bogota";
-import { fmtCOP } from "@/lib/format";
+import { fmtCOP, formatDate, formatMoney } from "@/lib/format";
 import { IMPERSONATE_COOKIE } from "@/lib/activeRestaurant";
 import {
   billingHealthSelection,
+  debitCycleCovered,
   deriveMembershipStatus,
+  unconfirmedDebitAt,
   type MembershipStatus,
 } from "@/lib/membership";
+import { duplicateDebitSignals } from "@/lib/billing/duplicateDebits";
 import { getPlanCatalog } from "@/lib/planCatalog";
 import {
+  ConfirmDebitForm,
   PickupSchedulePanel,
   PickupToggle,
   PlanEditor,
@@ -22,6 +27,7 @@ import {
   ServiceModePicker,
   SuspendButton,
 } from "./BillingPanel";
+import { UnconfirmedDebitBadge } from "../../UnconfirmedDebitBadge";
 import { UsersPanel } from "./UsersPanel";
 import { RestaurantNameEditor } from "./RestaurantNameEditor";
 import { RestaurantCountryEditor } from "./RestaurantCountryEditor";
@@ -50,14 +56,20 @@ export default async function RestaurantDetail({
 }) {
   const { id } = await params;
   const t = await getTranslations("opAdmin");
+  const locale = (await getLocale()) as Locale;
   const METHOD_LABEL: Record<string, string> = {
     manual_cash: t("methodCash"),
     manual_transfer: t("methodTransfer"),
     wompi: t("methodWompi"),
+    kushki_card: t("methodKushkiCard"),
   };
   const [rest, operators, counts, lastOrder, firstOrder, payments, planCatalog, allGroups, currentLegalEntity, comerciales, platformConfig] =
     await Promise.all([
-      db.restaurant.findUnique({ where: { id }, include: { billingSubscription: billingHealthSelection } }),
+      db.restaurant.findUnique({ where: { id }, include: { billingSubscription: {
+        // `billingHealthSelection` + el importe pactado, que prellena
+        // «Confirmar débito automático».
+        select: { ...billingHealthSelection.select, amountCents: true, currency: true },
+      } } }),
       db.user.findMany({
         where: {
           restaurantId: id,
@@ -154,6 +166,21 @@ export default async function RestaurantDetail({
   });
 
   const status = deriveMembershipStatus(rest);
+  // La misma señal que la alerta del listado: un cobro programado en el
+  // pasado con la suscripción sana = Kushki cobró y no nos avisó.
+  const unconfirmedAt = unconfirmedDebitAt(rest.billingSubscription, new Date(await requestTime()));
+  // Hay comercios fuera de Colombia: el importe se muestra en la moneda de la
+  // suscripción, no en pesos por defecto.
+  const subscriptionAmountCents = rest.billingSubscription?.amountCents ?? rest.monthlyPriceCents;
+  const subscriptionCurrency = rest.billingSubscription?.currency ?? restCurrency;
+  const cicloCubierto = unconfirmedAt !== null &&
+    debitCycleCovered(rest.periodEndsAt, unconfirmedAt, new Date(await requestTime()));
+
+  // Señales DERIVADAS de los pagos, con su propia consulta (ver
+  // `duplicateDebitSignals`): no dependen de la auditoría del webhook ni de
+  // las 12 filas que muestra el historial.
+  const { pair: posibleDuplicado, sharedTickets: ticketsCompartidos } =
+    await duplicateDebitSignals(id);
 
   async function impersonate() {
     "use server";
@@ -296,11 +323,65 @@ export default async function RestaurantDetail({
           />
         </div>
 
+        {/* Section 2b — el débito que Kushki ya cobró pero cuyo webhook no
+            llegó. Va junto al pago manual y sólo cuando hay algo pendiente. */}
+        {unconfirmedAt && (
+          <div className="p-5 border-t border-op-border bg-op-bg/30">
+            <div className="flex flex-wrap items-center gap-2 mb-3">
+              <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-op-muted">
+                {t("confirmDebitSection")}
+              </div>
+              <UnconfirmedDebitBadge date={unconfirmedAt} />
+            </div>
+            <ConfirmDebitForm
+              // Una `key` por ciclo: si tras confirmar queda OTRO ciclo
+              // pendiente, el formulario vuelve limpio en vez de quedarse con
+              // el mensaje y el ticket del anterior.
+              key={unconfirmedAt.toISOString()}
+              restaurantId={id}
+              // El cobro es una fecha de CALENDARIO a medianoche UTC: leerla
+              // en Bogotá la correría un día hacia atrás.
+              dueAtLabel={formatDate(unconfirmedAt, { locale, timeZone: "UTC", dateStyle: "medium", timeStyle: undefined })}
+              amountLabel={formatMoney(subscriptionAmountCents, { currency: subscriptionCurrency, locale })}
+              // Con el período ya cubierto no hay nada que confirmar aquí: el
+              // formulario no se muestra, sólo el texto que lo explica. La
+              // MISMA regla que usa el servidor.
+              covered={cicloCubierto}
+              coveredUntilLabel={rest.periodEndsAt
+                ? formatDate(rest.periodEndsAt, { locale, dateStyle: "medium", timeStyle: undefined })
+                : ""}
+              // El ciclo que ESTA pantalla mostró: el servidor lo compara bajo
+              // bloqueo, así que dos fichas abiertas con ciclos distintos no
+              // pueden confirmar dos números para un solo cobro.
+              cycleAtIso={unconfirmedAt.toISOString()}
+            />
+          </div>
+        )}
+
         {/* Section 3 — historial */}
         <div className="p-5 border-t border-op-border">
           <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-op-muted mb-3">
             {t("history", { count: payments.length })}
           </div>
+          {(posibleDuplicado || ticketsCompartidos.length > 0) && (
+            <div className="mb-3 rounded border border-[#C98A2E]/50 bg-[#C98A2E]/15 p-3 text-xs text-[#7F5A1F]">
+              <div className="font-medium">{t("possibleDuplicateDebitTitle")}</div>
+              {posibleDuplicado && (
+                <p className="mt-1">
+                  {t("possibleDuplicateDebitBody", {
+                    confirmed: posibleDuplicado.confirmedRef,
+                    webhook: posibleDuplicado.webhookRef,
+                    days: posibleDuplicado.daysApart,
+                  })}
+                </p>
+              )}
+              {ticketsCompartidos.length > 0 && (
+                <p className="mt-1">
+                  {t("sharedDebitTicketsBody", { tickets: ticketsCompartidos.join(", ") })}
+                </p>
+              )}
+            </div>
+          )}
           {payments.length === 0 ? (
             <div className="text-sm text-op-muted">{t("noPaymentsRecorded")}</div>
           ) : (

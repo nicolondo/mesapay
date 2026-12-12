@@ -227,7 +227,7 @@ async function POSTHandler(req: Request) {
       const periodEnd = new Date(addMonthsIso(base, 1));
       const tracking = await recurringTrackingContext({ ...sub, subscriptionId });
 
-      const applied = await applyRecurringCharge({
+      const outcome = await applyRecurringCharge({
         restaurantId: sub.restaurantId,
         amountCents: sub.amountCents,
         currency: sub.currency,
@@ -236,12 +236,63 @@ async function POSTHandler(req: Request) {
         periodEnd,
         ...(tracking ? { tracking } : {}),
       });
-      if (!applied) return NextResponse.json({ ok: true, status: "already_processed" });
+      if (outcome.status !== "applied") return NextResponse.json({ ok: true, status: "already_processed" });
+      // Nada se descarta ni se reescribe: si el ciclo anterior lo confirmó una
+      // persona con otro número hace poco, queda el aviso para que alguien lo
+      // mire. Puede ser un falso positivo y no cambia ningún dato.
+      if (outcome.possibleDuplicateOf) {
+        await recordAuditEvent({
+          kind: "membership.debit_possible_duplicate",
+          restaurantId: sub.restaurantId,
+          target: { type: "restaurant", id: sub.restaurantId },
+          summary: `Posible cobro duplicado en ${sub.restaurant.name}: el webhook registró el ticket ${providerRef}` +
+            ` y hace ${outcome.confirmedDaysAgo} día(s) se confirmó a mano el ticket ${outcome.possibleDuplicateOf}; revisar`,
+          diff: { after: { providerRef, confirmedByHand: outcome.possibleDuplicateOf, daysAgo: outcome.confirmedDaysAgo } },
+        });
+      }
+      // El mismo ticket figura ya en OTRA ficha: alguien se equivocó al
+      // confirmarlo a mano. El cobro de ESTE se aplicó (manda el webhook) y el
+      // otro no se toca, pero queda el aviso para revisarlo. Si ese comercio
+      // se eliminó, la huella sobrevive sin dueño y el aviso sólo va aquí.
+      if (outcome.ticketAlsoIn !== undefined) {
+        const otro = outcome.ticketAlsoIn
+          ? // Un fallo pasajero leyendo el nombre no puede convertir en 500 un
+            // cobro que YA se aplicó: el aviso vale igual con el id.
+            await db.restaurant
+              .findUnique({ where: { id: outcome.ticketAlsoIn }, select: { name: true } })
+              .catch(() => null)
+          : null;
+        const donde = outcome.ticketFromDeleted
+          ? "un comercio ya eliminado"
+          : (otro?.name ?? outcome.ticketAlsoIn);
+        const summary =
+          `Posible cobro duplicado: el webhook de Kushki registró el ticket ${providerRef} en ${sub.restaurant.name};` +
+          ` ese mismo ticket figura confirmado a mano en ${donde}; revisar`;
+        const avisar = outcome.ticketAlsoIn
+          ? [sub.restaurantId, outcome.ticketAlsoIn]
+          : [sub.restaurantId];
+        for (const restaurantId of avisar) {
+          await recordAuditEvent({
+            kind: "membership.debit_possible_duplicate",
+            restaurantId,
+            target: { type: "restaurant", id: restaurantId },
+            summary,
+            diff: {
+              after: {
+                providerRef,
+                chargedTo: sub.restaurantId,
+                alsoIn: outcome.ticketAlsoIn,
+                fromDeletedRestaurant: outcome.ticketFromDeleted ?? false,
+              },
+            },
+          });
+        }
+      }
       await recordAuditEvent({
         kind: "subscription.charge.recurring",
         restaurantId: sub.restaurantId,
         target: { type: "restaurant", id: sub.restaurantId },
-        summary: `Cobro recurrente aprobado de ${sub.restaurant.name} · período hasta ${periodEnd.toISOString().slice(0, 10)}`,
+        summary: `Cobro recurrente aprobado de ${sub.restaurant.name} · período hasta ${outcome.periodEnd.toISOString().slice(0, 10)}`,
       });
       return NextResponse.json({ ok: true, status: "approved" });
     }

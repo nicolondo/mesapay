@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { deriveMembershipStatus, shouldHoldForUnconfirmedDebit, unconfirmedDebitAt } from "./membership";
+import {
+  WEBHOOK_ACTOR,
+  deriveMembershipStatus,
+  possibleDuplicateDebit,
+  sharedDebitTickets,
+  shouldHoldForUnconfirmedDebit,
+  unconfirmedDebitAt,
+} from "./membership";
 
 const now = new Date("2026-12-01T12:00:00Z");
 const day = 86400000;
@@ -99,5 +106,107 @@ describe("protection for a healthy debit without confirmation", () => {
     const now = new Date(+end + 7 * day);
     expect(unconfirmedDebitAt(subscription, now)).toBeNull();
     expect(shouldHoldForUnconfirmedDebit(subscription, end, now)).toBe(false);
+  });
+});
+
+describe("possibleDuplicateDebit", () => {
+  const base = { method: "kushki_card", kind: "recurring" };
+  const confirmado = (ref: string, at: Date) => ({ ...base, providerRef: ref, recordedByEmail: "admin@mesapay.co", createdAt: at });
+  const automatico = (ref: string, at: Date) => ({ ...base, providerRef: ref, recordedByEmail: WEBHOOK_ACTOR, createdAt: at });
+
+  it("señala el par cuando una persona y el webhook anotan tickets distintos en el mismo ciclo", () => {
+    expect(possibleDuplicateDebit([
+      confirmado("111", new Date("2026-12-06T10:00:00Z")),
+      automatico("222", new Date("2026-12-09T22:00:00Z")),
+    ])).toEqual({ confirmedRef: "111", webhookRef: "222", daysApart: 3 });
+  });
+
+  it("vale en los dos órdenes: el webhook puede llegar antes que la confirmación", () => {
+    expect(possibleDuplicateDebit([
+      automatico("222", new Date("2026-12-06T10:00:00Z")),
+      confirmado("111", new Date("2026-12-09T10:00:00Z")),
+    ])).toEqual({ confirmedRef: "111", webhookRef: "222", daysApart: 3 });
+  });
+
+  it("no señala nada cuando los dos apuntes son del mismo ticket", () => {
+    const at = new Date("2026-12-06T10:00:00Z");
+    expect(possibleDuplicateDebit([confirmado("111", at), automatico("111", new Date(+at + day))])).toBeNull();
+  });
+
+  it("no señala dos mensualidades consecutivas (>= 25 días)", () => {
+    expect(possibleDuplicateDebit([
+      confirmado("111", new Date("2026-12-06T10:00:00Z")),
+      automatico("222", new Date("2026-12-31T10:00:00Z")),
+    ])).toBeNull();
+  });
+
+  it("24 días sí, 25 no — el borde exacto de la ventana", () => {
+    const uno = new Date("2026-12-06T10:00:00Z");
+    const par = (dias: number) => possibleDuplicateDebit([confirmado("111", uno), automatico("222", new Date(+uno + dias * day))]);
+    expect(par(24)).toMatchObject({ daysApart: 24 });
+    expect(par(25)).toBeNull();
+  });
+
+  it("ignora lo que no es un cobro recurrente de tarjeta", () => {
+    const at = new Date("2026-12-06T10:00:00Z");
+    expect(possibleDuplicateDebit([
+      confirmado("111", at),
+      { ...automatico("222", at), kind: "initial" },
+      { ...automatico("333", at), method: "manual_transfer" },
+      { ...automatico("444", at), providerRef: null },
+    ])).toBeNull();
+  });
+
+  it("dos confirmaciones manuales no son sospecha: el aviso es para el cruce con el webhook", () => {
+    const at = new Date("2026-12-06T10:00:00Z");
+    expect(possibleDuplicateDebit([confirmado("111", at), confirmado("222", new Date(+at + day))])).toBeNull();
+    expect(possibleDuplicateDebit([automatico("111", at), automatico("222", new Date(+at + day))])).toBeNull();
+  });
+
+  it("con varios pares devuelve el más reciente", () => {
+    expect(possibleDuplicateDebit([
+      confirmado("111", new Date("2026-10-06T10:00:00Z")),
+      automatico("222", new Date("2026-10-08T10:00:00Z")),
+      confirmado("333", new Date("2026-12-06T10:00:00Z")),
+      automatico("444", new Date("2026-12-07T10:00:00Z")),
+    ])).toMatchObject({ confirmedRef: "333", webhookRef: "444" });
+  });
+
+  it("sin pagos no hay sospecha", () => {
+    expect(possibleDuplicateDebit([])).toBeNull();
+  });
+});
+
+
+describe("sharedDebitTickets", () => {
+  const cobro = (ref: string | null, extra: Record<string, unknown> = {}) => ({
+    method: "kushki_card", kind: "recurring", providerRef: ref,
+    recordedByEmail: WEBHOOK_ACTOR, createdAt: new Date("2026-12-06T00:00:00Z"), ...extra,
+  });
+
+  it("señala el ticket que la consulta encontró también fuera de este comercio", () => {
+    expect(sharedDebitTickets([cobro("111"), cobro("222")], ["222"])).toEqual(["222"]);
+  });
+
+  it("ignora lo que está fuera pero no es un cobro de este comercio", () => {
+    expect(sharedDebitTickets([cobro("111")], ["999"])).toEqual([]);
+  });
+
+  it("sin coincidencias no señala nada", () => {
+    expect(sharedDebitTickets([cobro("111"), cobro(null)], [])).toEqual([]);
+  });
+
+  it("no cuenta lo que no es un cobro recurrente de tarjeta", () => {
+    expect(sharedDebitTickets([cobro("111", { kind: "initial" })], ["111"])).toEqual([]);
+    expect(sharedDebitTickets([cobro("111", { method: "manual_cash" })], ["111"])).toEqual([]);
+  });
+
+  it("repetido en varios comercios sale una sola vez, y ordenado", () => {
+    expect(sharedDebitTickets([cobro("222"), cobro("111")], ["222", "111", "222"])).toEqual(["111", "222"]);
+  });
+
+  it("no depende de cuántos pagos haya: el par puede estar fuera de las 12 últimas filas", () => {
+    const viejos = Array.from({ length: 20 }, (_, i) => cobro(`9${i}`));
+    expect(sharedDebitTickets([...viejos, cobro("111")], ["90"])).toEqual(["90"]);
   });
 });

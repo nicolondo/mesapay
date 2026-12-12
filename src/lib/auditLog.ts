@@ -23,6 +23,8 @@ export type AuditKind =
   | "membership.payment.record"
   | "membership.suspend"
   | "membership.suspend_held"
+  | "membership.debit_confirmed"
+  | "membership.debit_possible_duplicate"
   | "membership.unsuspend"
   | "membership.service_mode.update"
   | "membership.pickup.toggle"
@@ -127,6 +129,8 @@ const AUDIT_KIND_LABEL: Record<string, string> = {
   "membership.payment.record": "Registró pago",
   "membership.suspend": "Suspendió comercio",
   "membership.suspend_held": "Suspensión aplazada por débito automático sin confirmar",
+  "membership.debit_confirmed": "Confirmó el débito automático",
+  "membership.debit_possible_duplicate": "Posible cobro duplicado de la mensualidad",
   "membership.unsuspend": "Reactivó comercio",
   "membership.service_mode.update": "Cambió modo de servicio",
   "membership.pickup.toggle": "Cambió pedido anticipado",

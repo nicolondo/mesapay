@@ -225,13 +225,10 @@ async function lockTicket(tx: Prisma.TransactionClient, providerRef: string) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`membership-ticket:${providerRef}`}, 0))`;
 }
 
-/** Id del evento que reclama un ticket sin pago (ciclo ya cubierto). */
-const ticketClaimId = (providerRef: string) => `membership:ticket:${providerRef}`;
-
 /**
- * ¿Dónde figura ya este ticket? Mira las dos huellas que puede dejar: el pago
- * con ese `providerRef` y el reclamo de un ciclo que ya estaba cubierto (donde
- * a propósito NO se crea un pago).
+ * ¿Dónde figura ya este ticket? Todo ticket confirmado termina en EXACTAMENTE
+ * una fila `kushki_card`/`recurring` con ese `providerRef`, así que basta con
+ * mirar los pagos.
  *
  * Responde las dos preguntas POR SEPARADO, y la del propio comercio primero.
  * Un mismo número puede acabar en dos fichas —alguien lo confirma a mano en B
@@ -244,16 +241,10 @@ async function ticketPlaces(
   providerRef: string,
   restaurantId: string,
 ): Promise<{ here: boolean; usedElsewhere: boolean; elsewhere: string | null }> {
-  const [payments, claim] = await Promise.all([
-    tx.membershipPayment.findMany({ where: { providerRef }, select: { restaurantId: true } }),
-    tx.kushkiWebhookEvent.findUnique({
-      where: { eventId: ticketClaimId(providerRef) }, select: { restaurantId: true },
-    }),
-  ]);
-  const huellas = [
-    ...payments.map((p) => p.restaurantId),
-    ...(claim ? [claim.restaurantId] : []),
-  ];
+  const payments = await tx.membershipPayment.findMany({
+    where: { providerRef }, select: { restaurantId: true },
+  });
+  const huellas = payments.map((p) => p.restaurantId);
   // `restaurantId` nulo = la huella es de un comercio ELIMINADO (las dos
   // tablas son `onDelete: SetNull`). El ticket sigue usado: confundirlo con
   // «no hay fila» duplicaría el ingreso de la plataforma.
@@ -451,17 +442,37 @@ export type ConfirmDebitResult =
       cycleAt: Date;
     }
   /**
-   * Otro pago ya cubría ese ciclo: el cobro de Kushki y ése son el MISMO
-   * dinero, así que NO se crea una segunda fila (duplicaría el ingreso del
-   * resumen de plataforma y metería un recibo de más en la wallet). Sólo se
-   * resincroniza la suscripción para apagar la alerta.
+   * El período YA cubría ese ciclo y el administrador dijo que el cobro de
+   * Kushki es dinero APARTE: queda su propio pago, sin extender el período.
    */
   | {
-      status: "already_covered";
+      status: "recorded_no_extension";
+      paymentId: string;
       periodEnd: Date;
       previousPeriodEnd: Date | null;
+      amountCents: number;
+      currency: string;
       cycleAt: Date;
-    };
+    }
+  /**
+   * El administrador señaló QUÉ pago anotado a mano es este mismo cobro: esa
+   * fila se convierte en la verdad (tarjeta, ticket, importe de la
+   * suscripción) en vez de crear una segunda.
+   */
+  | {
+      status: "linked";
+      paymentId: string;
+      periodEnd: Date;
+      previousPeriodEnd: Date | null;
+      amountCents: number;
+      currency: string;
+      cycleAt: Date;
+      before: { method: string; amountCents: number; note: string | null };
+    }
+  /** El pago señalado no puede ser este cobro (ajeno, con ticket, de tarjeta o fuera de ventana). */
+  | { status: "link_not_eligible" }
+  /** El ciclo cambió entre lo que vio la pantalla y lo que hay ahora. */
+  | { status: "cycle_changed"; cycleAt: Date };
 
 /**
  * Registra el cobro recurrente que Kushki aprobó pero cuyo webhook nunca
@@ -477,10 +488,40 @@ export type ConfirmDebitResult =
  * `BillingSubscription` bloqueados y releídos: una cancelación o una segunda
  * confirmación que lleguen mientras esperábamos el bloqueo se ven aquí.
  */
+/**
+ * Pone la suscripción y los avisos al día SIN tocar el período: lo usa el
+ * vínculo, donde el pago ya existía y el período no se mueve.
+ */
+async function syncSubscriptionToPeriod(
+  tx: Prisma.TransactionClient,
+  restaurantId: string,
+  periodEnd: Date,
+) {
+  await tx.billingSubscription.update({
+    where: { restaurantId },
+    data: { status: "active", failedAttempts: 0, currentPeriodEnd: periodEnd, nextChargeAt: periodEnd },
+  });
+  await tx.restaurant.update({
+    where: { id: restaurantId },
+    data: { lastReminderKind: null, lastReminderSentAt: null },
+  });
+}
+
+/** Cuánto antes del ciclo puede haberse anotado a mano el mismo cobro. */
+const LINK_WINDOW_MS = 48 * 60 * 60 * 1000;
+
 export async function confirmUnconfirmedDebit(args: {
   restaurantId: string;
   providerRef: string;
   recordedByEmail: string;
+  /** El ciclo que mostró la pantalla. Si cambió, no se confirma a ciegas. */
+  expectedCycleAt?: Date;
+  /**
+   * «Ese pago anotado a mano ES este cobro». Sólo lo decide una persona: el
+   * servidor no puede saber si una transferencia es el mismo dinero o uno
+   * aparte, y suponerlo hacía desaparecer débitos reales del ingreso.
+   */
+  linkPaymentId?: string;
 }): Promise<ConfirmDebitResult> {
   return db.$transaction(async (tx) => {
     await lockTicket(tx, args.providerRef);
@@ -505,41 +546,89 @@ export async function confirmUnconfirmedDebit(args: {
     ) {
       return { status: "no_unconfirmed_debit" } as const;
     }
+    // Dos fichas abiertas con DOS ciclos vencidos veían el mismo y mandaban
+    // dos números para un solo cobro. La pantalla manda el ciclo que mostró.
+    if (args.expectedCycleAt && args.expectedCycleAt.getTime() !== cycleAt.getTime()) {
+      return { status: "cycle_changed", cycleAt } as const;
+    }
     if (!Number.isInteger(subscription.amountCents) || subscription.amountCents <= 0) {
       return { status: "invalid_amount" } as const;
     }
 
     const restaurant = await tx.restaurant.findUniqueOrThrow({ where: { id: args.restaurantId } });
     const previousPeriodEnd = restaurant.periodEndsAt;
-    // ¿El período ya cubre ESTE ciclo? La decisión es entre dos fechas de la
-    // base (el vencimiento y el cobro programado), nunca una digitada.
-    if (debitCycleCovered(previousPeriodEnd, cycleAt, new Date())) {
-      // Un cobro = una fila. El ciclo ya lo pagó otra fila, así que acá sólo
-      // se pone al día la suscripción: el período y la suspensión no se tocan.
-      // El ticket SÍ queda reclamado, o el webhook lo cobraría después como
-      // si fuera nuevo y otro comercio podría usarlo.
-      await tx.kushkiWebhookEvent.create({ data: {
-        eventId: ticketClaimId(args.providerRef), type: "membership.debit_confirmed",
-        restaurantId: args.restaurantId, payload: {}, processedAt: new Date(),
-      } });
-      await tx.billingSubscription.update({
-        where: { restaurantId: args.restaurantId },
-        data: { currentPeriodEnd: previousPeriodEnd!, nextChargeAt: previousPeriodEnd! },
+    const tracking = verifiedTracking(subscription);
+    const covered = debitCycleCovered(previousPeriodEnd, cycleAt, new Date());
+
+    // (a) El administrador señaló la fila que YA anotó para este mismo cobro:
+    // se convierte en la verdad en vez de crear una segunda.
+    if (args.linkPaymentId) {
+      const candidate = await tx.membershipPayment.findFirst({
+        where: {
+          id: args.linkPaymentId,
+          restaurantId: args.restaurantId,
+          method: { in: ["manual_cash", "manual_transfer"] },
+          providerRef: null,
+          createdAt: { gte: new Date(cycleAt.getTime() - LINK_WINDOW_MS) },
+        },
       });
-      await tx.restaurant.update({
-        where: { id: args.restaurantId },
-        data: { lastReminderKind: null, lastReminderSentAt: null },
+      if (!candidate) return { status: "link_not_eligible" } as const;
+      const updated = await tx.membershipPayment.updateMany({
+        // `updateMany` con las MISMAS condiciones: dos vínculos a la vez sobre
+        // la misma fila no pueden escribir los dos.
+        where: { id: candidate.id, providerRef: null, method: { in: ["manual_cash", "manual_transfer"] } },
+        data: {
+          method: "kushki_card",
+          kind: "recurring",
+          amountCents: subscription.amountCents,
+          currency: subscription.currency,
+          providerRef: args.providerRef,
+          walletTrackingKey: tracking?.trackingKey ?? null,
+          walletTrackingMode: tracking?.mode ?? null,
+        },
+      });
+      if (!updated.count) return { status: "link_not_eligible" } as const;
+      await syncSubscriptionToPeriod(tx, args.restaurantId, previousPeriodEnd ?? cycleAt);
+      return {
+        status: "linked" as const,
+        paymentId: candidate.id,
+        periodEnd: previousPeriodEnd ?? cycleAt,
+        previousPeriodEnd,
+        amountCents: subscription.amountCents,
+        currency: subscription.currency,
+        cycleAt,
+        before: { method: candidate.method, amountCents: candidate.amountCents, note: candidate.note },
+      };
+    }
+
+    // (b) Ciclo ya cubierto y el administrador NO señaló ninguna fila: el
+    // cobro es dinero aparte. Queda su pago, sin extender el período.
+    if (covered) {
+      const periodEnd = previousPeriodEnd!;
+      const paymentId = await writeRecurringCharge(tx, {
+        restaurantId: args.restaurantId,
+        amountCents: subscription.amountCents,
+        currency: subscription.currency,
+        providerRef: args.providerRef,
+        periodStart: periodEnd,
+        periodEnd,
+        recordedByEmail: args.recordedByEmail,
+        clearReminder: true,
+        ...(tracking ? { tracking } : {}),
       });
       return {
-        status: "already_covered" as const,
-        periodEnd: previousPeriodEnd!,
+        status: "recorded_no_extension" as const,
+        paymentId,
+        periodEnd,
         previousPeriodEnd,
+        amountCents: subscription.amountCents,
+        currency: subscription.currency,
         cycleAt,
       };
     }
+
     const periodStart = debitPeriodBase(previousPeriodEnd, cycleAt);
     const periodEnd = new Date(addMonthsIso(periodStart, 1));
-    const tracking = verifiedTracking(subscription);
     const paymentId = await writeRecurringCharge(tx, {
       restaurantId: args.restaurantId,
       amountCents: subscription.amountCents,

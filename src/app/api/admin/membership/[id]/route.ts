@@ -44,6 +44,12 @@ const confirmDebitSchema = z.object({
   // hay forma de contradecir con el teclado lo que el procesador cobró.
   // Los tickets de Kushki son numéricos; el de referencia mide 18 dígitos.
   ticketNumber: z.string().regex(/^\d{6,40}$/),
+  // El ciclo que la pantalla mostró, para no confirmar otro distinto si
+  // cambió mientras la ficha estaba abierta. No lo teclea nadie.
+  expectedCycleAt: z.string().datetime().optional(),
+  // «Ese pago anotado a mano ES este cobro»: lo elige el administrador de una
+  // lista; el servidor nunca lo supone.
+  linkPaymentId: z.string().min(1).max(64).optional(),
 });
 
 const serviceModeSchema = z.object({
@@ -166,41 +172,52 @@ async function POSTHandler(
   }
 
   if (parsed.data.action === "confirm_debit") {
-    const { ticketNumber } = parsed.data;
+    const { ticketNumber, expectedCycleAt, linkPaymentId } = parsed.data;
     const result = await confirmUnconfirmedDebit({
       restaurantId: id,
       providerRef: ticketNumber,
       recordedByEmail: session.user.email ?? "platform-admin",
+      ...(expectedCycleAt ? { expectedCycleAt: new Date(expectedCycleAt) } : {}),
+      ...(linkPaymentId ? { linkPaymentId } : {}),
     });
     // Repetir la acción no es un error: el cobro ya quedó confirmado.
     if (result.status === "duplicate") {
       return NextResponse.json({ ok: true, status: "duplicate" });
     }
-    if (result.status !== "extended" && result.status !== "already_covered") {
+    if (result.status === "cycle_changed") {
+      return NextResponse.json(
+        { error: "cycle_changed", cycleAt: result.cycleAt.toISOString() },
+        { status: 409 },
+      );
+    }
+    if (result.status !== "extended" && result.status !== "recorded_no_extension" && result.status !== "linked") {
       return NextResponse.json({ error: result.status }, { status: 409 });
     }
-    const cubierto = result.status === "already_covered";
+    const dinero = formatMoney(result.amountCents, { currency: result.currency });
+    const detalle =
+      result.status === "linked"
+        ? ` — marcó como este cobro el pago ${result.before.method} de ${formatMoney(result.before.amountCents, { currency: result.currency })}` +
+          (result.before.note ? ` («${result.before.note}»)` : "")
+        : result.status === "recorded_no_extension"
+          ? ` — cobro aparte: el período ya estaba cubierto hasta ${result.periodEnd.toISOString().slice(0, 10)} y no se extendió`
+          : ` — período hasta ${result.periodEnd.toISOString().slice(0, 10)}`;
     await recordAuditEvent({
       kind: "membership.debit_confirmed",
       restaurantId: id,
-      // Cuando ya estaba cubierto no hay pago nuevo al que apuntar: el evento
-      // cuelga del comercio y el ticket queda en el resumen y en el diff.
-      target: cubierto
-        ? { type: "restaurant", id }
-        : { type: "membership_payment", id: result.paymentId },
-      summary: cubierto
-        ? `Confirmó el débito automático (ticket Kushki ${ticketNumber}) — el período ya estaba cubierto por un pago registrado; no se creó otro pago`
-        : `Confirmó el débito automático de ${formatMoney(result.amountCents, { currency: result.currency })} (ticket Kushki ${ticketNumber})` +
-          ` — período hasta ${result.periodEnd.toISOString().slice(0, 10)}`,
+      target: { type: "membership_payment", id: result.paymentId },
+      summary: `Confirmó el débito automático de ${dinero} (ticket Kushki ${ticketNumber})${detalle}`,
       diff: {
-        before: { periodEndsAt: result.previousPeriodEnd },
+        before: {
+          periodEndsAt: result.previousPeriodEnd,
+          ...(result.status === "linked" ? result.before : {}),
+        },
         after: {
           periodEndsAt: result.periodEnd,
           cycleAt: result.cycleAt,
           providerRef: ticketNumber,
-          ...(cubierto
-            ? { paymentCreated: false }
-            : { amountCents: result.amountCents, method: "kushki_card" }),
+          amountCents: result.amountCents,
+          method: "kushki_card",
+          extended: result.status === "extended",
         },
       },
     });
@@ -208,7 +225,7 @@ async function POSTHandler(
       ok: true,
       status: result.status,
       periodEndsAt: result.periodEnd.toISOString(),
-      ...(cubierto ? {} : { amountCents: result.amountCents }),
+      amountCents: result.amountCents,
     });
   }
 

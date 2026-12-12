@@ -217,11 +217,9 @@ describe("confirmar el débito automático ya cobrado", () => {
     expect(await read(id)).toMatchObject({ suspended: false, periodEndsAt: NEXT_PERIOD_END });
   });
 
-  it("si un pago ya cubrió el ciclo, NO crea un segundo pago: sólo resincroniza", async () => {
+  it("si un pago ya cubrió el ciclo, el débito queda con su propia fila y el período no se mueve", async () => {
     const covered = new Date("2027-01-20T00:00:00Z");
     const id = await tenant({ periodEndsAt: covered });
-    // Alguien ya registró ese ciclo a mano (una transferencia, por ejemplo):
-    // el cobro de Kushki y ese pago son EL MISMO dinero.
     const manual = await pagoFixture({
       restaurantId: id, amountCents: AMOUNT, method: "manual_transfer", currency: "COP",
       periodStart: PERIOD_END, periodEnd: covered, recordedByEmail: "admin@mesapay.test",
@@ -229,25 +227,21 @@ describe("confirmar el débito automático ya cobrado", () => {
 
     const res = await confirm(id);
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ ok: true, status: "already_covered", periodEndsAt: covered.toISOString() });
-    // Un cobro = una fila: el pago manual sigue solo, sin recibo duplicado.
-    expect((await payments(id)).map((p) => p.id)).toEqual([manual.id]);
+    expect(await res.json()).toMatchObject({ ok: true, status: "recorded_no_extension", periodEndsAt: covered.toISOString() });
+    // El dinero de Kushki NO desaparece: tiene su fila, además de la manual.
+    const rows = await payments(id);
+    expect(rows.map((r) => r.id).sort()).toEqual([manual.id, rows.find((r) => r.id !== manual.id)!.id].sort());
+    expect(rows).toHaveLength(2);
     expect(await read(id)).toMatchObject({ periodEndsAt: covered, suspended: false });
-    // Pero la suscripción sí se resincroniza y la alerta se apaga.
     expect(await sub(id)).toMatchObject({ nextChargeAt: covered, currentPeriodEnd: covered });
     expect(unconfirmedDebitAt(await sub(id), new Date("2026-12-11T15:00:00Z"))).toBeNull();
-    expect(h.audit).toHaveBeenCalledWith(expect.objectContaining({
-      kind: "membership.debit_confirmed",
-      target: { type: "restaurant", id },
-      summary: expect.stringContaining(ticketDe.get(id)!),
-    }));
   });
 
   it("tras un «ya cubierto», el ciclo SIGUIENTE se puede confirmar con normalidad", async () => {
     const covered = new Date("2027-01-20T00:00:00Z");
     const id = await tenant({ periodEndsAt: covered });
     expect((await confirm(id)).status).toBe(200);
-    expect(await payments(id)).toEqual([]);
+    expect(await payments(id)).toHaveLength(1); // el cobro aparte, sin extender
 
     // Llega el 20 de enero y Kushki cobra; el webhook tampoco avisa. No hace
     // falta tocar la base: la resincronización ya dejó el ciclo ahí.
@@ -256,7 +250,8 @@ describe("confirmar el débito automático ya cobrado", () => {
     try {
       const otro = nuevoTicket();
       expect((await confirm(id, otro)).status).toBe(200);
-      expect(await payments(id)).toEqual([expect.objectContaining({ providerRef: otro, amountCents: AMOUNT })]);
+      expect(await payments(id)).toHaveLength(2);
+      expect(await payments(id)).toContainEqual(expect.objectContaining({ providerRef: otro, amountCents: AMOUNT }));
       expect(await read(id)).toMatchObject({ periodEndsAt: new Date("2027-02-20T00:00:00Z") });
       expect((await sub(id)).nextChargeAt).toEqual(new Date("2027-02-20T00:00:00Z"));
     } finally {
@@ -516,7 +511,7 @@ describe("B1 · la cobertura del ciclo", () => {
   });
 });
 
-describe("B2 · el ticket de un ciclo ya cubierto queda reclamado", () => {
+describe("B2 · el ticket de un ciclo ya cubierto lo retiene su propio pago", () => {
   const cubierto = new Date("2027-01-20T00:00:00Z");
   async function yaCubierto() {
     const id = await tenant({ periodEndsAt: cubierto });
@@ -524,7 +519,7 @@ describe("B2 · el ticket de un ciclo ya cubierto queda reclamado", () => {
       restaurantId: id, amountCents: AMOUNT, method: "manual_transfer", currency: "COP",
       periodStart: PERIOD_END, periodEnd: cubierto, recordedByEmail: "admin@mesapay.test",
     });
-    expect(await (await confirm(id)).json()).toMatchObject({ status: "already_covered" });
+    expect(await (await confirm(id)).json()).toMatchObject({ status: "recorded_no_extension" });
     return id;
   }
 
@@ -532,7 +527,7 @@ describe("B2 · el ticket de un ciclo ya cubierto queda reclamado", () => {
     const id = await yaCubierto();
     const antes = await read(id);
     expect(await webhook(id, ticketDe.get(id)!)).toMatchObject({ status: "duplicate" });
-    expect(await payments(id)).toHaveLength(1);
+    expect(await payments(id)).toHaveLength(2); // el manual y el del débito
     expect(await read(id)).toMatchObject({ periodEndsAt: antes.periodEndsAt });
   });
 
@@ -603,7 +598,7 @@ describe("B2b · un ticket registrado en OTRO comercio no descarta el cobro", ()
     for (const aviso of avisos) expect(aviso.summary).toContain(ticket);
   });
 
-  it("b · lo mismo cuando en B sólo hay el RECLAMO de un ciclo ya cubierto", async () => {
+  it("b · lo mismo cuando en B el ticket lo retiene el pago de un ciclo cubierto", async () => {
     const cubierto = new Date("2027-01-20T00:00:00Z");
     const b = await tenant({ periodEndsAt: cubierto });
     await pagoFixture({
@@ -611,13 +606,13 @@ describe("B2b · un ticket registrado en OTRO comercio no descarta el cobro", ()
       periodStart: PERIOD_END, periodEnd: cubierto, recordedByEmail: "admin@mesapay.test",
     });
     const ticket = ticketDe.get(b)!;
-    expect(await (await confirm(b)).json()).toMatchObject({ status: "already_covered" });
-    expect(await payments(b)).toHaveLength(1); // sólo el manual: hay reclamo, no pago
+    expect(await (await confirm(b)).json()).toMatchObject({ status: "recorded_no_extension" });
+    expect(await payments(b)).toHaveLength(2); // el manual y el del débito
 
     const a = await tenant();
     expect(await webhookRoute(a, ticket)).toMatchObject({ status: 200 });
     expect(await payments(a)).toEqual([expect.objectContaining({ providerRef: ticket })]);
-    expect(await payments(b)).toHaveLength(1);
+    expect(await payments(b)).toHaveLength(2);
     expect(await read(b)).toMatchObject({ periodEndsAt: cubierto });
   });
 
@@ -693,7 +688,7 @@ describe("B2d · las huellas de un comercio ELIMINADO siguen contando", () => {
     expect(await db.membershipPayment.count({ where: { providerRef: ticket } })).toBe(1);
   });
 
-  it("lo mismo con el RECLAMO de un ciclo cubierto: rechaza, no revienta con P2002", async () => {
+  it("lo mismo con el pago del débito de un ciclo cubierto: rechaza sin romperse", async () => {
     const cubierto = new Date("2027-01-20T00:00:00Z");
     const x = await tenant({ periodEndsAt: cubierto });
     const ticket = ticketDe.get(x)!;
@@ -701,7 +696,7 @@ describe("B2d · las huellas de un comercio ELIMINADO siguen contando", () => {
       restaurantId: x, amountCents: AMOUNT, method: "manual_transfer", currency: "COP",
       periodStart: PERIOD_END, periodEnd: cubierto, recordedByEmail: "admin@mesapay.test",
     });
-    expect(await (await confirm(x)).json()).toMatchObject({ status: "already_covered" });
+    expect(await (await confirm(x)).json()).toMatchObject({ status: "recorded_no_extension" });
     await borrar(x);
 
     const y = await tenant({ periodEndsAt: cubierto });
@@ -729,6 +724,135 @@ describe("B2d · las huellas de un comercio ELIMINADO siguen contando", () => {
     // Sólo en este comercio: el otro ya no existe, y el texto lo dice.
     expect(avisos.map((v) => v.restaurantId)).toEqual([a]);
     expect(avisos[0].summary).toContain("eliminado");
+  });
+});
+
+describe("C1 · cobertura del período ≠ identidad del dinero", () => {
+  const cubierto = new Date("2027-01-20T00:00:00Z");
+  /** Un comercio cuyo período ya pasa del ciclo por un pago manual. */
+  async function conPagoManual(amountCents: number, extra: Record<string, unknown> = {}) {
+    const id = await tenant({ periodEndsAt: cubierto });
+    const manual = await pagoFixture({
+      restaurantId: id, amountCents, method: "manual_transfer", currency: "COP",
+      periodStart: PERIOD_END, periodEnd: cubierto, recordedByEmail: "admin@mesapay.test",
+      note: "transferencia independiente", ...extra,
+    });
+    return { id, manual };
+  }
+
+  it("cortesía de $0 + «es un cobro aparte» → el débito real SÍ queda registrado", async () => {
+    const { id } = await conPagoManual(0);
+    const ticket = ticketDe.get(id)!;
+    const res = await confirm(id);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, status: "recorded_no_extension" });
+
+    const rows = await payments(id);
+    expect(rows).toHaveLength(2);
+    const tarjeta = rows.find((r) => r.method === "kushki_card")!;
+    expect(tarjeta).toMatchObject({ kind: "recurring", providerRef: ticket, amountCents: AMOUNT });
+    // El período NO se extiende: ya estaba cubierto.
+    expect(await read(id)).toMatchObject({ periodEndsAt: cubierto });
+    expect(await sub(id)).toMatchObject({ nextChargeAt: cubierto, currentPeriodEnd: cubierto });
+    // Y el webhook con ese mismo ticket ya no lo cobra otra vez.
+    expect(await webhook(id, ticket)).toMatchObject({ status: "duplicate" });
+    expect(await payments(id)).toHaveLength(2);
+  });
+
+  it("transferencia independiente del mismo importe + «aparte» → dos pagos, período intacto", async () => {
+    const { id } = await conPagoManual(AMOUNT);
+    expect(await (await confirm(id)).json()).toMatchObject({ status: "recorded_no_extension" });
+    const rows = await payments(id);
+    expect(rows.map((r) => r.method).sort()).toEqual(["kushki_card", "manual_transfer"]);
+    expect(rows.reduce((t, r) => t + r.amountCents, 0)).toBe(2 * AMOUNT);
+    expect(await read(id)).toMatchObject({ periodEndsAt: cubierto });
+  });
+
+  it("«es este mismo cobro» → convierte la fila manual, sin duplicar el ingreso", async () => {
+    const { id, manual } = await conPagoManual(AMOUNT);
+    const ticket = ticketDe.get(id)!;
+    const res = await call(id, { action: "confirm_debit", ticketNumber: ticket, linkPaymentId: manual.id });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, status: "linked" });
+
+    const rows = await payments(id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      id: manual.id, method: "kushki_card", kind: "recurring",
+      providerRef: ticket, amountCents: AMOUNT,
+    });
+    expect(await read(id)).toMatchObject({ periodEndsAt: cubierto });
+    expect(await sub(id)).toMatchObject({ nextChargeAt: cubierto });
+    expect(h.audit).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "membership.debit_confirmed",
+      diff: expect.objectContaining({ before: expect.objectContaining({ method: "manual_transfer" }) }),
+    }));
+  });
+
+  it("al vincular copia el seguimiento de wallet de la suscripción", async () => {
+    const id = await tenant({ periodEndsAt: cubierto, walletTrackingKey: "plataforma-co", walletTrackingMode: "production" });
+    const manual = await pagoFixture({
+      restaurantId: id, amountCents: AMOUNT, method: "manual_transfer", currency: "COP",
+      periodStart: PERIOD_END, periodEnd: cubierto, recordedByEmail: "admin@mesapay.test",
+    });
+    expect((await call(id, { action: "confirm_debit", ticketNumber: ticketDe.get(id)!, linkPaymentId: manual.id })).status).toBe(200);
+    expect(await payments(id)).toEqual([expect.objectContaining({
+      walletTrackingKey: "plataforma-co", walletTrackingMode: "production",
+    })]);
+  });
+
+  it.each([
+    ["de otro comercio", "otro"],
+    ["que ya tiene ticket", "conTicket"],
+    ["que es de tarjeta", "tarjeta"],
+    ["anterior a la ventana", "viejo"],
+    ["inexistente", "fantasma"],
+  ] as const)("rechaza vincular un pago %s, sin cambiar nada", async (_label, caso) => {
+    const { id, manual } = await conPagoManual(AMOUNT);
+    let linkPaymentId = manual.id;
+    if (caso === "otro") {
+      const otro = await conPagoManual(AMOUNT);
+      linkPaymentId = otro.manual.id;
+    }
+    if (caso === "conTicket") {
+      await db.membershipPayment.update({ where: { id: manual.id }, data: { providerRef: nuevoTicket() } });
+    }
+    if (caso === "tarjeta") {
+      await db.membershipPayment.update({ where: { id: manual.id }, data: { method: "kushki_card", kind: "recurring" } });
+    }
+    if (caso === "viejo") {
+      // Más de 48 h ANTES del ciclo: no puede ser ese cobro.
+      await db.membershipPayment.update({
+        where: { id: manual.id }, data: { createdAt: new Date(+PERIOD_END - 5 * 86_400_000) },
+      });
+    }
+    if (caso === "fantasma") linkPaymentId = "cl000000000000000000000";
+
+    const antes = await payments(id);
+    const res = await call(id, { action: "confirm_debit", ticketNumber: ticketDe.get(id)!, linkPaymentId });
+    expect({ status: res.status, body: await res.json() }).toMatchObject({ status: 409, body: { error: "link_not_eligible" } });
+    expect(await payments(id)).toEqual(antes);
+    expect(await read(id)).toMatchObject({ periodEndsAt: cubierto });
+  });
+
+  it("dos vínculos simultáneos sobre la misma fila: sólo uno", async () => {
+    const { id, manual } = await conPagoManual(AMOUNT);
+    const uno = nuevoTicket(), dos = nuevoTicket();
+    const [a, b] = await Promise.all([
+      call(id, { action: "confirm_debit", ticketNumber: uno, linkPaymentId: manual.id }),
+      call(id, { action: "confirm_debit", ticketNumber: dos, linkPaymentId: manual.id }),
+    ]);
+    const estados = [a.status, b.status].sort();
+    expect(estados).toEqual([200, 409]);
+    const rows = await payments(id);
+    expect(rows).toHaveLength(1);
+    expect([uno, dos]).toContain(rows[0].providerRef);
+  });
+
+  it("ya no existe `already_covered`: el servidor no decide solo", async () => {
+    const { id } = await conPagoManual(AMOUNT);
+    const body = await (await confirm(id)).json();
+    expect(body.status).not.toBe("already_covered");
   });
 });
 

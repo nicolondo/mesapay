@@ -172,6 +172,22 @@ export default async function RestaurantDetail({
   // suscripción, no en pesos por defecto.
   const subscriptionAmountCents = rest.billingSubscription?.amountCents ?? rest.monthlyPriceCents;
   const subscriptionCurrency = rest.billingSubscription?.currency ?? restCurrency;
+  const cicloCubierto = unconfirmedAt !== null &&
+    debitCycleCovered(rest.periodEndsAt, unconfirmedAt, new Date(await requestTime()));
+  // Sólo pagos manuales sin ticket y dentro de la ventana del ciclo: los
+  // mismos que el servidor aceptaría vincular.
+  const candidatosDelCiclo = unconfirmedAt && cicloCubierto
+    ? payments
+        .filter((pay) =>
+          (pay.method === "manual_cash" || pay.method === "manual_transfer") &&
+          pay.providerRef === null &&
+          pay.createdAt.getTime() >= unconfirmedAt.getTime() - 48 * 60 * 60 * 1000)
+        .map((pay) => ({
+          id: pay.id,
+          label: `${formatDate(pay.createdAt, { locale, dateStyle: "medium", timeStyle: undefined })} · ${METHOD_LABEL[pay.method] ?? pay.method} · ${formatMoney(pay.amountCents, { currency: pay.currency ?? subscriptionCurrency, locale })}`,
+          note: pay.note,
+        }))
+    : [];
 
   async function impersonate() {
     "use server";
@@ -336,7 +352,14 @@ export default async function RestaurantDetail({
               amountLabel={formatMoney(subscriptionAmountCents, { currency: subscriptionCurrency, locale })}
               // La MISMA regla que usa el servidor, para que el texto previo
               // prometa lo que de verdad va a pasar.
-              covered={debitCycleCovered(rest.periodEndsAt, unconfirmedAt, new Date(await requestTime()))}
+              covered={cicloCubierto}
+              // El ciclo que ESTA pantalla mostró: el servidor lo compara bajo
+              // bloqueo, así que dos fichas abiertas con ciclos distintos no
+              // pueden confirmar dos números para un solo cobro.
+              cycleAtIso={unconfirmedAt.toISOString()}
+              // Pagos anotados a mano que PODRÍAN ser este mismo cobro. La
+              // elección es del administrador: el servidor no la supone.
+              candidates={cicloCubierto ? candidatosDelCiclo : []}
             />
           </div>
         )}

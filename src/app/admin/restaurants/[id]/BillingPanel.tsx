@@ -263,6 +263,8 @@ export function ConfirmDebitForm({
   dueAtLabel,
   amountLabel,
   covered,
+  cycleAtIso,
+  candidates,
 }: {
   restaurantId: string;
   /** El cobro pendiente que se va a confirmar, ya formateado. */
@@ -270,10 +272,15 @@ export function ConfirmDebitForm({
   /** El importe pactado en la suscripción, ya formateado. */
   amountLabel: string;
   /**
-   * Si el período ya cubre ese ciclo (misma regla pura que el servidor), el
-   * texto no puede prometer un pago nuevo ni un mes más.
+   * Si el período ya cubre ese ciclo (misma regla pura que el servidor), hay
+   * que preguntar: el cobro puede ser el mismo dinero de un pago ya anotado o
+   * uno aparte, y sólo el administrador lo sabe.
    */
   covered: boolean;
+  /** El ciclo que esta pantalla mostró; viaja con la petición. */
+  cycleAtIso: string;
+  /** Pagos manuales que podrían ser este mismo cobro. */
+  candidates: { id: string; label: string; note: string | null }[];
 }) {
   const t = useTranslations("opAdminBilling");
   const router = useRouter();
@@ -287,24 +294,33 @@ export function ConfirmDebitForm({
   const [done, setDone] = useState<string | null>(null);
   const [, startTx] = useTransition();
 
-  async function submit(e: React.FormEvent) {
+  const [linkId, setLinkId] = useState<string | null>(null);
+
+  async function submit(e: React.FormEvent, link?: string) {
     e.preventDefault();
     const digits = ticket.trim();
     if (!/^\d{6,40}$/.test(digits)) {
       setErr(t("confirmDebitTicketInvalid"));
       return;
     }
-    const aviso = covered ? "confirmDebitConfirmCovered" : "confirmDebitConfirm";
+    const aviso = link
+      ? "confirmDebitConfirmLink"
+      : covered
+        ? "confirmDebitConfirmSeparate"
+        : "confirmDebitConfirm";
     if (!window.confirm(t(aviso, { ticket: digits, amount: amountLabel }))) return;
     setBusy(true);
     setErr(null);
     let res: Response;
-    let body: { error?: string; status?: "extended" | "already_covered" | "duplicate" };
+    let body: { error?: string; status?: "extended" | "recorded_no_extension" | "linked" | "duplicate" };
     try {
       res = await fetch(`/api/admin/membership/${restaurantId}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "confirm_debit", ticketNumber: digits }),
+        body: JSON.stringify({
+        action: "confirm_debit", ticketNumber: digits, expectedCycleAt: cycleAtIso,
+        ...(link ? { linkPaymentId: link } : {}),
+      }),
       });
       body = (await res.json().catch(() => ({}))) as typeof body;
     } catch {
@@ -323,6 +339,8 @@ export function ConfirmDebitForm({
         no_unconfirmed_debit: "confirmDebitNothingPending",
         ticket_in_use: "confirmDebitTicketInUse",
         invalid_amount: "confirmDebitInvalidAmount",
+        link_not_eligible: "confirmDebitLinkNotEligible",
+        cycle_changed: "confirmDebitCycleChanged",
       };
       setErr(t(byError[body.error ?? ""] ?? "confirmDebitFailed"));
       return;
@@ -331,9 +349,11 @@ export function ConfirmDebitForm({
       t(
         body.status === "duplicate"
           ? "confirmDebitAlreadyDone"
-          : body.status === "already_covered"
-            ? "confirmDebitCovered"
-            : "confirmDebitDone",
+          : body.status === "linked"
+            ? "confirmDebitLinked"
+            : body.status === "recorded_no_extension"
+              ? "confirmDebitSeparate"
+              : "confirmDebitDone",
       ),
     );
     setTicket("");
@@ -405,16 +425,60 @@ export function ConfirmDebitForm({
             className="h-10 md:h-9 w-full px-2 rounded-lg border border-op-border bg-op-bg font-mono text-sm tabular"
           />
         </label>
-        <button
-          type="submit"
-          disabled={busy}
-          className="mp-btn mp-btn--accent mp-btn--sm w-full md:w-auto"
-        >
-          {busy
-            ? t("confirmDebitBusy")
-            : t(covered ? "confirmDebitSubmitCovered" : "confirmDebitSubmit")}
-        </button>
+        {!covered && (
+          <button
+            type="submit"
+            disabled={busy}
+            className="mp-btn mp-btn--accent mp-btn--sm w-full md:w-auto"
+          >
+            {busy ? t("confirmDebitBusy") : t("confirmDebitSubmit")}
+          </button>
+        )}
       </div>
+      {/* Período ya cubierto: la pregunta es de quién es el dinero, y sólo el
+          administrador la puede responder. Con candidatos, puede señalar cuál
+          es; sin ellos, sólo queda registrarlo aparte. */}
+      {covered && (
+        <div className="space-y-2 rounded-lg border border-op-border bg-op-bg/60 p-3">
+          <div className="text-xs font-medium">{t("confirmDebitWhichMoney")}</div>
+          {candidates.length > 0 && (
+            <ul className="space-y-1.5">
+              {candidates.map((c) => (
+                <li key={c.id} className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+                  <label className="flex items-start gap-2 min-w-0 text-sm">
+                    <input
+                      type="radio"
+                      name="confirm-debit-link"
+                      checked={linkId === c.id}
+                      onChange={() => setLinkId(c.id)}
+                      className="mt-1 h-4 w-4 shrink-0 accent-terracotta"
+                    />
+                    <span className="min-w-0">
+                      <span className="tabular">{c.label}</span>
+                      {c.note && <span className="block text-[11px] text-op-muted">{c.note}</span>}
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={busy || linkId !== c.id}
+                    onClick={(e) => submit(e, c.id)}
+                    className="mp-btn mp-btn--primary mp-btn--sm w-full sm:w-auto sm:shrink-0"
+                  >
+                    {busy ? t("confirmDebitBusy") : t("confirmDebitSameCharge")}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <button
+            type="submit"
+            disabled={busy}
+            className="mp-btn mp-btn--accent mp-btn--sm w-full sm:w-auto"
+          >
+            {busy ? t("confirmDebitBusy") : t("confirmDebitSeparateCharge")}
+          </button>
+        </div>
+      )}
       {err && <div className="text-danger text-xs" role="alert">{err}</div>}
       <div className="text-[11px] text-op-muted">{t("confirmDebitHint")}</div>
     </form>

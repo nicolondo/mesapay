@@ -83,47 +83,6 @@ export function debitPeriodBase(periodEndsAt: Date | null, cycleAt: Date): Date 
   return periodEndsAt !== null && periodEndsAt > cycleAt ? periodEndsAt : cycleAt;
 }
 
-/** Cuánto antes del ciclo puede haberse anotado a mano el mismo cobro. */
-export const LINK_WINDOW_MS = 48 * 60 * 60 * 1000;
-
-/** Lo que hace falta de un pago para saber si puede SER el cobro del ticket. */
-export type DebitLinkCandidate = {
-  method: string;
-  providerRef: string | null;
-  createdAt: Date;
-  amountCents: number;
-  /** Ya tiene comisión de comercial calculada sobre su importe. */
-  hasCommission: boolean;
-};
-
-/**
- * ¿Esa fila anotada a mano puede convertirse en el cobro del ticket?
- *
- * La misma regla la usan el servidor y la lista de candidatos del panel: la
- * pantalla no debe ofrecer un pago que el servidor va a rechazar.
- *
- * - Sólo en modo CUBIERTO. Con el ciclo sin cubrir, vincular no crearía el mes
- *   nuevo: el comercio quedaría vencido, con `nextChargeAt` en el pasado y la
- *   alerta encendida. Ahí lo que corresponde es confirmar y extender.
- * - Sólo una fila manual sin ticket y de la ventana del cobro.
- * - Y sólo si no rompe una comisión: vincular reescribe el importe con el de
- *   la suscripción, así que una comisión ya calculada sobre otro número
- *   quedaría apuntando a una base que dejó de existir. Si los importes
- *   coinciden, la base no cambia y la comisión sigue valiendo. Si no coinciden,
- *   el administrador tiene «Es un cobro aparte».
- */
-export function debitLinkEligible(
-  payment: DebitLinkCandidate,
-  ctx: { covered: boolean; cycleAt: Date; subscriptionAmountCents: number },
-): boolean {
-  if (!ctx.covered) return false;
-  if (payment.method !== "manual_cash" && payment.method !== "manual_transfer") return false;
-  if (payment.providerRef !== null) return false;
-  if (payment.createdAt.getTime() < ctx.cycleAt.getTime() - LINK_WINDOW_MS) return false;
-  if (payment.hasCommission && payment.amountCents !== ctx.subscriptionAmountCents) return false;
-  return true;
-}
-
 /** Quién firma el asiento cuando lo escribe el webhook y no una persona. */
 export const WEBHOOK_ACTOR = "kushki-webhook";
 
@@ -196,6 +155,29 @@ export function possibleDuplicateDebit(
   if (!peor) return null;
   const { confirmedRef, webhookRef, daysApart } = peor;
   return { confirmedRef, webhookRef, daysApart };
+}
+
+/**
+ * Tickets de este comercio que ALGUIEN registró también en otro (o en un
+ * comercio ya eliminado): un número de Kushki identifica UN cobro, así que
+ * aparecer dos veces significa que uno de los dos apuntes sobra.
+ *
+ * Se deriva de los pagos, no de la auditoría: el aviso del webhook es un
+ * `recordAuditEvent` que puede fallar, y entonces el cruce quedaba invisible.
+ *
+ * `elsewhere` son las referencias que la consulta encontró FUERA de este
+ * comercio; aquí se quedan sólo las que además son cobros suyos.
+ */
+export function sharedDebitTickets(
+  payments: readonly RecurringChargeRow[],
+  elsewhere: readonly string[],
+): string[] {
+  const fuera = new Set(elsewhere);
+  const propios = payments
+    .filter((p) => p.method === "kushki_card" && p.kind === "recurring" && p.providerRef !== null)
+    .map((p) => p.providerRef as string)
+    .filter((ref) => fuera.has(ref));
+  return [...new Set(propios)].sort();
 }
 
 // A successful renewal moves nextChargeAt forward in the payment transaction.

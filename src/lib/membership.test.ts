@@ -1,9 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
   WEBHOOK_ACTOR,
-  debitLinkEligible,
   deriveMembershipStatus,
   possibleDuplicateDebit,
+  sharedDebitTickets,
   shouldHoldForUnconfirmedDebit,
   unconfirmedDebitAt,
 } from "./membership";
@@ -177,46 +177,36 @@ describe("possibleDuplicateDebit", () => {
   });
 });
 
-describe("debitLinkEligible", () => {
-  const cycleAt = new Date("2026-12-06T00:00:00Z");
-  const ctx = { covered: true, cycleAt, subscriptionAmountCents: 150_000_000 };
-  const manual = {
-    method: "manual_transfer", providerRef: null, createdAt: cycleAt,
-    amountCents: 150_000_000, hasCommission: false,
-  };
 
-  it("acepta la fila manual sin ticket de la ventana del cobro", () => {
-    expect(debitLinkEligible(manual, ctx)).toBe(true);
+describe("sharedDebitTickets", () => {
+  const cobro = (ref: string | null, extra: Record<string, unknown> = {}) => ({
+    method: "kushki_card", kind: "recurring", providerRef: ref,
+    recordedByEmail: WEBHOOK_ACTOR, createdAt: new Date("2026-12-06T00:00:00Z"), ...extra,
   });
 
-  it("sólo en modo cubierto: con el ciclo sin cubrir, vincular no crearía el mes nuevo", () => {
-    expect(debitLinkEligible(manual, { ...ctx, covered: false })).toBe(false);
+  it("señala el ticket que la consulta encontró también fuera de este comercio", () => {
+    expect(sharedDebitTickets([cobro("111"), cobro("222")], ["222"])).toEqual(["222"]);
   });
 
-  it.each([
-    ["de tarjeta", { method: "kushki_card" }],
-    ["con ticket", { providerRef: "821796556048481066" }],
-  ])("rechaza una fila %s", (_label, cambio) => {
-    expect(debitLinkEligible({ ...manual, ...cambio }, ctx)).toBe(false);
+  it("ignora lo que está fuera pero no es un cobro de este comercio", () => {
+    expect(sharedDebitTickets([cobro("111")], ["999"])).toEqual([]);
   });
 
-  it("la ventana son 48 h ANTES del cobro, ni una hora más", () => {
-    const en = (h: number) => debitLinkEligible({ ...manual, createdAt: new Date(+cycleAt - h * 3600_000) }, ctx);
-    expect(en(48)).toBe(true);
-    expect(en(49)).toBe(false);
-    // Después del cobro no hay tope: el pago se anota cuando alguien lo ve.
-    expect(debitLinkEligible({ ...manual, createdAt: new Date(+cycleAt + 30 * day) }, ctx)).toBe(true);
+  it("sin coincidencias no señala nada", () => {
+    expect(sharedDebitTickets([cobro("111"), cobro(null)], [])).toEqual([]);
   });
 
-  it("con comisión calculada sobre OTRO importe, no: vincular reescribe el importe", () => {
-    expect(debitLinkEligible({ ...manual, amountCents: 1, hasCommission: true }, ctx)).toBe(false);
+  it("no cuenta lo que no es un cobro recurrente de tarjeta", () => {
+    expect(sharedDebitTickets([cobro("111", { kind: "initial" })], ["111"])).toEqual([]);
+    expect(sharedDebitTickets([cobro("111", { method: "manual_cash" })], ["111"])).toEqual([]);
   });
 
-  it("con comisión y el MISMO importe, sí: la base no cambia", () => {
-    expect(debitLinkEligible({ ...manual, hasCommission: true }, ctx)).toBe(true);
+  it("repetido en varios comercios sale una sola vez, y ordenado", () => {
+    expect(sharedDebitTickets([cobro("222"), cobro("111")], ["222", "111", "222"])).toEqual(["111", "222"]);
   });
 
-  it("sin comisión, el importe da igual (una cortesía de $0 se puede vincular)", () => {
-    expect(debitLinkEligible({ ...manual, amountCents: 0 }, ctx)).toBe(true);
+  it("no depende de cuántos pagos haya: el par puede estar fuera de las 12 últimas filas", () => {
+    const viejos = Array.from({ length: 20 }, (_, i) => cobro(`9${i}`));
+    expect(sharedDebitTickets([...viejos, cobro("111")], ["90"])).toEqual(["90"]);
   });
 });

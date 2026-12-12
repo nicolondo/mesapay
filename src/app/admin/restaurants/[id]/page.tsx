@@ -12,9 +12,9 @@ import { IMPERSONATE_COOKIE } from "@/lib/activeRestaurant";
 import {
   billingHealthSelection,
   debitCycleCovered,
-  debitLinkEligible,
   deriveMembershipStatus,
   possibleDuplicateDebit,
+  sharedDebitTickets,
   unconfirmedDebitAt,
   type MembershipStatus,
 } from "@/lib/membership";
@@ -107,9 +107,6 @@ export default async function RestaurantDetail({
         where: { restaurantId: id },
         orderBy: { createdAt: "desc" },
         take: 12,
-        // La comisión del comercial decide si una fila se puede vincular:
-        // sin ella, la pantalla ofrecería candidatos que el servidor rechaza.
-        include: { commissionEntry: { select: { id: true } } },
       }),
       getPlanCatalog(),
       // Todos los grupos para el dropdown del GroupAssignPanel.
@@ -179,25 +176,31 @@ export default async function RestaurantDetail({
   const subscriptionCurrency = rest.billingSubscription?.currency ?? restCurrency;
   const cicloCubierto = unconfirmedAt !== null &&
     debitCycleCovered(rest.periodEndsAt, unconfirmedAt, new Date(await requestTime()));
-  // EXACTAMENTE los que el servidor aceptaría vincular: la misma función.
-  const candidatosDelCiclo = unconfirmedAt
-    ? payments
-        .filter((pay) =>
-          debitLinkEligible(
-            { ...pay, hasCommission: pay.commissionEntry !== null },
-            { covered: cicloCubierto, cycleAt: unconfirmedAt, subscriptionAmountCents },
-          ))
-        .map((pay) => ({
-          id: pay.id,
-          label: `${formatDate(pay.createdAt, { locale, dateStyle: "medium", timeStyle: undefined })} · ${METHOD_LABEL[pay.method] ?? pay.method} · ${formatMoney(pay.amountCents, { currency: pay.currency ?? subscriptionCurrency, locale })}`,
-          note: pay.note,
-        }))
-    : [];
 
-  // Señal DERIVADA de los pagos (no depende de que la auditoría del webhook
-  // se haya escrito): un cobro recurrente confirmado a mano y otro del webhook
-  // con tickets distintos y menos de un ciclo entre ellos.
-  const posibleDuplicado = possibleDuplicateDebit(payments);
+  // Señales DERIVADAS de los pagos: no dependen de que la auditoría del
+  // webhook se haya escrito (ese insert puede fallar). Y NO se calculan sobre
+  // las 12 filas del historial: llevan su propia consulta, porque el par
+  // sospechoso puede quedar fuera de esa página.
+  const cobrosDelComercio = await db.membershipPayment.findMany({
+    where: { restaurantId: id, method: "kushki_card", kind: "recurring" },
+    orderBy: { createdAt: "desc" },
+    select: { method: true, kind: true, providerRef: true, recordedByEmail: true, createdAt: true },
+  });
+  const refsDelComercio = cobrosDelComercio
+    .map((pay) => pay.providerRef)
+    .filter((ref): ref is string => ref !== null);
+  // El MISMO ticket en otro comercio (o en uno ya eliminado, con el comercio
+  // en null): un número de Kushki es UN cobro, así que uno de los dos sobra.
+  const refsEnOtroComercio = refsDelComercio.length
+    ? (await db.membershipPayment.findMany({
+        where: { providerRef: { in: refsDelComercio }, NOT: { restaurantId: id } },
+        select: { providerRef: true },
+      }))
+        .map((pay) => pay.providerRef)
+        .filter((ref): ref is string => ref !== null)
+    : [];
+  const posibleDuplicado = possibleDuplicateDebit(cobrosDelComercio);
+  const ticketsCompartidos = sharedDebitTickets(cobrosDelComercio, refsEnOtroComercio);
 
   async function impersonate() {
     "use server";
@@ -360,17 +363,17 @@ export default async function RestaurantDetail({
               // en Bogotá la correría un día hacia atrás.
               dueAtLabel={formatDate(unconfirmedAt, { locale, timeZone: "UTC", dateStyle: "medium", timeStyle: undefined })}
               amountLabel={formatMoney(subscriptionAmountCents, { currency: subscriptionCurrency, locale })}
-              // La MISMA regla que usa el servidor, para que el texto previo
-              // prometa lo que de verdad va a pasar.
+              // Con el período ya cubierto no hay nada que confirmar aquí: el
+              // formulario no se muestra, sólo el texto que lo explica. La
+              // MISMA regla que usa el servidor.
               covered={cicloCubierto}
+              coveredUntilLabel={rest.periodEndsAt
+                ? formatDate(rest.periodEndsAt, { locale, dateStyle: "medium", timeStyle: undefined })
+                : ""}
               // El ciclo que ESTA pantalla mostró: el servidor lo compara bajo
               // bloqueo, así que dos fichas abiertas con ciclos distintos no
               // pueden confirmar dos números para un solo cobro.
               cycleAtIso={unconfirmedAt.toISOString()}
-              // Pagos anotados a mano que PODRÍAN ser este mismo cobro. La
-              // elección es del administrador: el servidor no la supone. La
-              // lista ya sale vacía si el ciclo no está cubierto.
-              candidates={candidatosDelCiclo}
             />
           </div>
         )}
@@ -380,16 +383,23 @@ export default async function RestaurantDetail({
           <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-op-muted mb-3">
             {t("history", { count: payments.length })}
           </div>
-          {posibleDuplicado && (
+          {(posibleDuplicado || ticketsCompartidos.length > 0) && (
             <div className="mb-3 rounded border border-[#C98A2E]/50 bg-[#C98A2E]/15 p-3 text-xs text-[#7F5A1F]">
               <div className="font-medium">{t("possibleDuplicateDebitTitle")}</div>
-              <p className="mt-1">
-                {t("possibleDuplicateDebitBody", {
-                  confirmed: posibleDuplicado.confirmedRef,
-                  webhook: posibleDuplicado.webhookRef,
-                  days: posibleDuplicado.daysApart,
-                })}
-              </p>
+              {posibleDuplicado && (
+                <p className="mt-1">
+                  {t("possibleDuplicateDebitBody", {
+                    confirmed: posibleDuplicado.confirmedRef,
+                    webhook: posibleDuplicado.webhookRef,
+                    days: posibleDuplicado.daysApart,
+                  })}
+                </p>
+              )}
+              {ticketsCompartidos.length > 0 && (
+                <p className="mt-1">
+                  {t("sharedDebitTicketsBody", { tickets: ticketsCompartidos.join(", ") })}
+                </p>
+              )}
             </div>
           )}
           {payments.length === 0 ? (

@@ -45,11 +45,9 @@ const confirmDebitSchema = z.object({
   // Los tickets de Kushki son numéricos; el de referencia mide 18 dígitos.
   ticketNumber: z.string().regex(/^\d{6,40}$/),
   // El ciclo que la pantalla mostró, para no confirmar otro distinto si
-  // cambió mientras la ficha estaba abierta. No lo teclea nadie.
-  expectedCycleAt: z.string().datetime().optional(),
-  // «Ese pago anotado a mano ES este cobro»: lo elige el administrador de una
-  // lista; el servidor nunca lo supone.
-  linkPaymentId: z.string().min(1).max(64).optional(),
+  // cambió mientras la ficha estaba abierta. No lo teclea nadie, y es
+  // OBLIGATORIO: la acción es nueva, no hay clientes antiguos que la omitan.
+  expectedCycleAt: z.string().datetime(),
 });
 
 const serviceModeSchema = z.object({
@@ -172,13 +170,12 @@ async function POSTHandler(
   }
 
   if (parsed.data.action === "confirm_debit") {
-    const { ticketNumber, expectedCycleAt, linkPaymentId } = parsed.data;
+    const { ticketNumber, expectedCycleAt } = parsed.data;
     const result = await confirmUnconfirmedDebit({
       restaurantId: id,
       providerRef: ticketNumber,
       recordedByEmail: session.user.email ?? "platform-admin",
-      ...(expectedCycleAt ? { expectedCycleAt: new Date(expectedCycleAt) } : {}),
-      ...(linkPaymentId ? { linkPaymentId } : {}),
+      expectedCycleAt: new Date(expectedCycleAt),
     });
     // Repetir la acción no es un error: el cobro ya quedó confirmado.
     if (result.status === "duplicate") {
@@ -186,38 +183,34 @@ async function POSTHandler(
     }
     if (result.status === "cycle_changed") {
       return NextResponse.json(
-        { error: "cycle_changed", cycleAt: result.cycleAt.toISOString() },
+        { error: "cycle_changed", cycleAt: result.cycleAt?.toISOString() ?? null },
         { status: 409 },
       );
     }
-    if (result.status !== "extended" && result.status !== "recorded_no_extension" && result.status !== "linked") {
+    if (result.status === "cycle_covered") {
+      return NextResponse.json(
+        { error: "cycle_covered", periodEndsAt: result.periodEndsAt.toISOString() },
+        { status: 409 },
+      );
+    }
+    if (result.status !== "extended") {
       return NextResponse.json({ error: result.status }, { status: 409 });
     }
     const dinero = formatMoney(result.amountCents, { currency: result.currency });
-    const detalle =
-      result.status === "linked"
-        ? ` — marcó como este cobro el pago ${result.before.method} de ${formatMoney(result.before.amountCents, { currency: result.currency })}` +
-          (result.before.note ? ` («${result.before.note}»)` : "")
-        : result.status === "recorded_no_extension"
-          ? ` — cobro aparte: el período ya estaba cubierto hasta ${result.periodEnd.toISOString().slice(0, 10)} y no se extendió`
-          : ` — período hasta ${result.periodEnd.toISOString().slice(0, 10)}`;
+    const detalle = ` — período hasta ${result.periodEnd.toISOString().slice(0, 10)}`;
     await recordAuditEvent({
       kind: "membership.debit_confirmed",
       restaurantId: id,
       target: { type: "membership_payment", id: result.paymentId },
       summary: `Confirmó el débito automático de ${dinero} (ticket Kushki ${ticketNumber})${detalle}`,
       diff: {
-        before: {
-          periodEndsAt: result.previousPeriodEnd,
-          ...(result.status === "linked" ? result.before : {}),
-        },
+        before: { periodEndsAt: result.previousPeriodEnd },
         after: {
           periodEndsAt: result.periodEnd,
           cycleAt: result.cycleAt,
           providerRef: ticketNumber,
           amountCents: result.amountCents,
           method: "kushki_card",
-          extended: result.status === "extended",
         },
       },
     });
@@ -226,6 +219,10 @@ async function POSTHandler(
       status: result.status,
       periodEndsAt: result.periodEnd.toISOString(),
       amountCents: result.amountCents,
+      // Con DOS ciclos vencidos, confirmar uno no apaga la alerta: queda el
+      // siguiente. El mensaje de la pantalla sale de aquí, no de una
+      // suposición.
+      stillOverdue: result.periodEnd.getTime() < Date.now(),
     });
   }
 

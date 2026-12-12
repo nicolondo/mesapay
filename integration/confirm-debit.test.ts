@@ -12,6 +12,8 @@ import { applyRecurringCharge, confirmUnconfirmedDebit } from "@/lib/billing/sub
 import { POST as membership } from "@/app/api/admin/membership/[id]/route";
 
 const h = vi.hoisted(() => ({ role: "platform_admin" as Role, email: "admin@mesapay.test", audit: vi.fn(), secret: "secreto-de-prueba" }));
+const m = vi.hoisted(() => ({ send: vi.fn(async () => true), render: vi.fn(async () => ({ subject: "", html: "", text: "" })) }));
+vi.mock("@/lib/mailer", () => ({ renderMembershipReminderEmail: m.render, sendEmail: m.send }));
 vi.mock("@/auth", () => ({ auth: async () => ({ user: { id: "u1", role: h.role, email: h.email } }) }));
 vi.mock("@/lib/rateLimit", () => ({ rateLimit: async () => true }));
 vi.mock("@/lib/platformConfig", async (importOriginal) => ({
@@ -891,6 +893,75 @@ describe("C2 · dos fichas abiertas sobre el mismo ciclo", () => {
     const id = await tenant();
     expect((await confirm(id)).status).toBe(200);
     expect(await payments(id)).toHaveLength(1);
+  });
+});
+
+describe("C3 · el cron no suspende a quien acaba de pagar", () => {
+  it("si la confirmación entra mientras el cron manda el correo, no lo suspende", async () => {
+    // Reproducción del revisor: el cron lee el período vencido, se queda en
+    // el envío del correo, y entre tanto se confirma el débito. Al continuar
+    // escribía `suspended = true` sobre un período ya vigente.
+    const dia = 86_400_000;
+    const hoyUtc = Math.floor(Date.now() / dia) * dia;
+    const vencido = new Date(hoyUtc - 31 * dia); // pasada la retención de #682
+    const id = await tenant({ periodEndsAt: vencido, nextChargeAt: vencido });
+    await db.user.create({ data: {
+      restaurantId: id, email: randomUUID() + "@demo.test", passwordHash: "fixture", role: "operator",
+    } });
+    vi.stubEnv("CRON_SECRET", "cron-c3");
+
+    let enElCorreo!: () => void, soltar!: () => void;
+    const llego = new Promise<void>((r) => { enElCorreo = r; });
+    const seguir = new Promise<void>((r) => { soltar = r; });
+    m.send.mockImplementation(async () => { enElCorreo(); await seguir; return true; });
+    try {
+      const { POST: cron } = await import("@/app/api/cron/membership-reminders/route");
+      const corriendo = (cron as (r: Request) => Promise<Response>)(
+        new Request("http://localhost/api/cron/membership-reminders", {
+          method: "POST", headers: { host: "localhost", "x-cron-secret": "cron-c3" },
+        }),
+      );
+      await llego;
+      // El administrador confirma el débito justo ahora.
+      expect((await confirm(id)).status).toBe(200);
+      const durante = await read(id);
+      expect(durante.suspended).toBe(false);
+      soltar();
+      const resultado = await (await corriendo).json();
+
+      const despues = await read(id);
+      expect(despues.suspended).toBe(false);                       // NO lo suspende
+      expect(despues.periodEndsAt).toEqual(durante.periodEndsAt);  // el período vigente queda
+      expect(resultado.suspended).toBe(0);                         // y no lo cuenta
+    } finally {
+      soltar();
+      m.send.mockResolvedValue(true);
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("sin carrera, el cron sigue suspendiendo igual que siempre", async () => {
+    const dia = 86_400_000;
+    const hoyUtc = Math.floor(Date.now() / dia) * dia;
+    const id = await tenant({
+      periodEndsAt: new Date(hoyUtc - 31 * dia), nextChargeAt: null, subscription: false,
+    });
+    await db.user.create({ data: {
+      restaurantId: id, email: randomUUID() + "@demo.test", passwordHash: "fixture", role: "operator",
+    } });
+    vi.stubEnv("CRON_SECRET", "cron-c3");
+    try {
+      const { POST: cron } = await import("@/app/api/cron/membership-reminders/route");
+      const r = await (await (cron as (f: Request) => Promise<Response>)(
+        new Request("http://localhost/api/cron/membership-reminders", {
+          method: "POST", headers: { host: "localhost", "x-cron-secret": "cron-c3" },
+        }),
+      )).json();
+      expect(r.suspended).toBeGreaterThanOrEqual(1);
+      expect(await read(id)).toMatchObject({ suspended: true });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

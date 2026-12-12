@@ -233,14 +233,24 @@ async function POSTHandler(req: Request) {
     // re-intentará (porque el RESEND_THRESHOLD se cumple). Pero si
     // shouldSuspend, suspendemos aunque el email falle (el operador
     // se enterará por otros medios — la app deja de funcionar).
-    await db.restaurant.update({
-      where: { id: rest.id },
+    //
+    // CONDICIONAL al período que leímos: entre esa lectura y este momento
+    // pasó el envío del correo, y ahí puede haberse confirmado un pago que
+    // reactivó el comercio. Escribir sin condición lo volvía a suspender con
+    // el período ya vigente. Si no se aplica, el comercio se paga: no hay
+    // nada que anunciar.
+    const applied = await db.restaurant.updateMany({
+      where: { id: rest.id, periodEndsAt: rest.periodEndsAt, suspended: false },
       data: {
         lastReminderSentAt: now,
         lastReminderKind: kind,
         ...(shouldSuspend && { suspended: true }),
       },
     });
+    if (!applied.count) {
+      result.skipped += 1;
+      continue;
+    }
 
     if (shouldSuspend) {
       result.suspended += 1;

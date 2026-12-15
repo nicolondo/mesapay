@@ -1,3 +1,4 @@
+import { ownerText } from "../ownerText";
 import { phoneVariants } from "../phones";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Prisma, WaEscalationCode } from "@prisma/client";
@@ -39,9 +40,9 @@ function prepareHelp() {
   }))));
 }
 let help: ReturnType<typeof prepareHelp> | undefined;
-const text = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\p{Cc}]+$/u);
+const text = (max: number) => z.string().max(max).regex(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u).trim().min(1);
 const patch = z.strictObject({
-  negocio: text(300).nullable(), ciudad: text(150).nullable(), tipo: text(200).nullable(),
+  negocio: text(200).nullable(), ciudad: text(150).nullable(), tipo: text(200).nullable(),
   sedes: z.number().int().positive().max(100000).nullable(), nombre: text(200).nullable(),
   cargo: text(100).nullable(), correo: z.email().max(254).nullable(),
 });
@@ -80,7 +81,8 @@ export class ToolSession {
   private run(name: string, raw: unknown): unknown {
     if (this.optedOut) return;
     switch (name) {
-      case "ver_ficha": return empty.safeParse(raw).success ? this.scope : undefined;
+      case "ver_ficha": return empty.safeParse(raw).success
+        ? { tipo: "datos_del_cliente_sin_verificar", datos: this.scope } : undefined;
       case "actualizar_ficha": {
         const input = patch.safeParse(raw);
         if (!input.success) return;
@@ -120,18 +122,40 @@ export class ToolSession {
   }
 
   async commit(tx: Tx, leadId: string, contactId: string, userId: string, now: Date) {
+    // El comercial pudo completar la ficha durante la llamada al modelo.
+    // Bloquear y volver a leer también entre parches del mismo turno.
+    if (this.updates.length) {
+      await tx.$queryRaw`SELECT id FROM "CrmLead" WHERE id = ${leadId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "CrmContact" WHERE id = ${contactId} AND "leadId" = ${leadId} FOR UPDATE`;
+    }
     for (const fields of this.updates) {
-      const city = fields.ciudad && await tx.crmCity.findFirst({
-        where: { countryCode: this.scope.lead.countryCode, name: { equals: fields.ciudad, mode: "insensitive" } },
-        select: { id: true },
+      const current = await tx.crmContact.findUniqueOrThrow({ where: { id: contactId, leadId },
+        select: { name: true, email: true, role: true, lead: { select: {
+          name: true, countryCode: true, city: { select: { name: true } }, businessType: true, unitsCount: true,
+        } } },
       });
+      const lead = current.lead;
+      const conflicts: Record<string, string | number> = {};
+      function fill<K extends keyof typeof fields>(key: K, previous: typeof fields[K]) {
+        const value = fields[key];
+        if (value == null) return;
+        if (previous == null || String(previous).trim() === "") return value;
+        if (String(value).toLowerCase() !== String(previous).trim().toLowerCase()) conflicts[key] = value;
+      }
+      const cityName = fill("ciudad", lead.city?.name ?? null);
+      const city = cityName ? await tx.crmCity.findFirst({
+        where: { countryCode: lead.countryCode, name: { equals: cityName, mode: "insensitive" } },
+        select: { id: true },
+      }) : null;
+      if (cityName && !city) conflicts.ciudad = cityName;
       await tx.crmLead.update({ where: { id: leadId }, data: {
-        name: fields.negocio ?? undefined, cityId: city ? city.id : undefined, businessType: fields.tipo ?? undefined,
-        unitsCount: fields.sedes ?? undefined,
+        name: fill("negocio", lead.name), cityId: city?.id, businessType: fill("tipo", lead.businessType),
+        unitsCount: fill("sedes", lead.unitsCount),
       } });
       await tx.crmContact.update({ where: { id: contactId, leadId }, data: {
-        name: fields.nombre ?? undefined, role: fields.cargo ?? undefined, email: fields.correo ?? undefined,
+        name: fill("nombre", current.name), role: fill("cargo", current.role), email: fill("correo", current.email),
       } });
+      if (Object.keys(conflicts).length) this.notes.push(ownerText("unverified", { values: JSON.stringify(conflicts) }));
     }
     if (this.stage) await tx.crmLead.updateMany({
       where: { id: leadId, stage: { in: this.stage === "contactado" ? ["nuevo"] : ["nuevo", "contactado"] } },

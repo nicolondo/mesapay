@@ -99,3 +99,28 @@ export async function activeConnection(epoch: number) {
        AND "leaseExpiresAt" > clock_timestamp() AT TIME ZONE 'UTC'`;
   return state;
 }
+
+// El panel no revoca por su cuenta una sesión con socket activo. El bloqueo
+// exclusivo delimita la orden respecto de acquire/renew y escrituras de claves.
+export async function requestDisconnect(): Promise<"requested" | "disconnected"> {
+  await ensureConnection();
+  return db.$transaction(async tx => {
+    const [state] = await tx.$queryRaw<WaConnection[]>`SELECT * FROM "WaConnection" WHERE id = ${id} FOR UPDATE`;
+    const now = await databaseNow(tx);
+    const order = { desiredState: "disconnected", agentEnabled: false, qrEnc: null, qrExpiresAt: null } as const;
+    if (state.leaseOwner && state.leaseExpiresAt && state.leaseExpiresAt > now) {
+      await tx.waConnection.update({ where: { id }, data: order });
+      return "requested";
+    }
+    // Tomar una época bajo el bloqueo y liberarla en la misma transacción.
+    await tx.waConnection.update({ where: { id }, data: {
+      ...order, leaseEpoch: { increment: 1 }, leaseOwner: "disconnect", leaseExpiresAt: new Date(now.getTime() + 30_000),
+    } });
+    await tx.waAuthKey.deleteMany();
+    await tx.waConnection.update({ where: { id }, data: {
+      status: "disconnected", leaseOwner: null, leaseExpiresAt: null, phoneE164: null, displayNameEnc: null,
+      connectedAt: null, lastError: state.connectedAt ? "logout_failed" : null,
+    } });
+    return "disconnected";
+  });
+}

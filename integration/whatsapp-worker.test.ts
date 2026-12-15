@@ -10,7 +10,7 @@ import { databaseAuth } from "../src/lib/whatsapp/baileysTransport";
 import { FakeTransport } from "../src/lib/whatsapp/fakeTransport";
 import type { WireMessage } from "../src/lib/whatsapp/transport";
 import * as auth from "../src/lib/whatsapp/store/authKeys";
-import { acquire, readConnection, writeConnection } from "../src/lib/whatsapp/store/connection";
+import { acquire, readConnection, writeConnection, requestDisconnect } from "../src/lib/whatsapp/store/connection";
 import { excludeChat, resolveChat } from "../src/lib/whatsapp/store/chats";
 import { readThread, recordMessage } from "../src/lib/whatsapp/store/messages";
 import { claimNext, enqueue } from "../src/lib/whatsapp/store/outbox";
@@ -330,4 +330,34 @@ it("runs the actual tsx entry in fake mode and exits cleanly when current moves"
     await exit;
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+it("orders a real logout under the active lease and fences a racing credentials update", async () => {
+  const { worker, epoch } = await boot();
+  const key = { type: "creds", keyId: "me", value: "opaque" };
+  keyIds.push({ type: key.type, keyId: key.keyId });
+  await auth.setMany([key], epoch);
+  expect(await requestDisconnect()).toBe("requested");
+  expect(await auth.get("creds", "me")).toBe("opaque");
+  await Promise.all([worker.control(), auth.setMany([key], epoch)]);
+  await auth.setMany([key], epoch);
+  expect(socket().logouts).toBe(1);
+  expect((await readConnection()).status).toBe("disconnected");
+  expect(await db.waAuthKey.count()).toBe(0);
+});
+
+it("takes a fresh epoch to clear credentials without a worker and fences its predecessor", async () => {
+  const { epoch } = await boot();
+  const key = { type: "creds", keyId: "me", value: "opaque" };
+  keyIds.push({ type: key.type, keyId: key.keyId });
+  await auth.setMany([key], epoch);
+  await db.waConnection.update({ where: { id: "platform" }, data: { leaseExpiresAt: new Date(Date.now() - 60_000) } });
+  expect(await requestDisconnect()).toBe("disconnected");
+  await expect(auth.setMany([key], epoch)).rejects.toThrow("WA_LEASE_LOST");
+  expect(await readConnection()).toMatchObject({ status: "disconnected", leaseOwner: null, leaseEpoch: epoch + 1 });
+  const next = makeWorker();
+  await next.start();
+  await next.control();
+  expect(sockets).toHaveLength(1);
+  expect(await db.waAuthKey.count()).toBe(0);
 });

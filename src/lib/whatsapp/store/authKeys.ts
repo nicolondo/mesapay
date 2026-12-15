@@ -23,6 +23,11 @@ export async function setMany(changes: Change[], epoch?: number) {
   }));
   await db.$transaction(async tx => {
     if (epoch !== undefined && !await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
+    // Una actualización en vuelo al pedir logout ya no puede guardar
+    // credenciales. No abortar el cierre del socket por una baja voluntaria.
+    if (epoch !== undefined && !await tx.waConnection.findFirst({
+      where: { id: "platform", desiredState: "connected", leaseEpoch: epoch }, select: { id: true },
+    })) return;
     // Un bloque de historial puede aportar miles de secretos. Evitar una
     // ida y vuelta por clave. La última operación gana para cada (type,keyId).
     const batch = JSON.stringify(values);

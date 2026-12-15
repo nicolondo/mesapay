@@ -5901,7 +5901,7 @@ model WaOutbox {
   // Al excluir se elimina el contenido, conservando la clave de idempotencia.
   textEnc        String?
   status         WaOutboxStatus @default(queued)
-  notBefore      DateTime       @default(now())
+  notBefore      DateTime       @default(dbgenerated("date_trunc('milliseconds'::text, (clock_timestamp() AT TIME ZONE 'UTC'::text))"))
   attempts       Int            @default(0)
   leaseEpoch     Int?
   lastError      WaOutboxError?

@@ -1,3 +1,4 @@
+import { databaseNow } from "@/lib/whatsapp/store/clock";
 import { setTimeout as wait } from "node:timers/promises";
 import { db } from "@/lib/db";
 import { decrypt } from "@/lib/crypto";
@@ -26,7 +27,7 @@ export async function acknowledge(waMessageId: string, epoch: number) {
   const row = await db.waOutbox.findUnique({ where: { waMessageId } });
   if (!row?.textEnc || !row.attempts || !["sending", "uncertain"].includes(row.status)) return;
   await recordMessage({
-    chatId: row.chatId, waMessageId, fromMe: true, sentAt: new Date(), source: "live",
+    chatId: row.chatId, waMessageId, fromMe: true, sentAt: await databaseNow(), source: "live",
     text: decrypt(row.textEnc), author: row.author,
   }, { epoch });
 }

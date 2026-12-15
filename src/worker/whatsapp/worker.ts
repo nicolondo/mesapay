@@ -1,3 +1,4 @@
+import { databaseNow } from "@/lib/whatsapp/store/clock";
 import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { db } from "@/lib/db";
@@ -42,7 +43,7 @@ export class WhatsAppWorker {
     if (!epoch) return false;
     this.epoch = epoch;
     await recoverSending(epoch);
-    await this.publish({ lastHeartbeatAt: new Date(), qr: null });
+    await this.publish({ lastHeartbeatAt: await databaseNow(), qr: null });
     return true;
   }
 
@@ -53,7 +54,7 @@ export class WhatsAppWorker {
       await this.closeSocket();
       return false;
     }
-    await this.publish({ lastHeartbeatAt: new Date() });
+    await this.publish({ lastHeartbeatAt: await databaseNow() });
     return true;
   }
 
@@ -89,12 +90,16 @@ export class WhatsAppWorker {
 
   private async handle(event: TransportEvent, session: Session) {
     switch (event.type) {
-      case "qr": return this.publish({ status: "pairing", qr: event });
+      case "qr": {
+        const remaining = event.expiresAt.getTime() - Date.now();
+        const expiresAt = new Date((await databaseNow()).getTime() + remaining);
+        return this.publish({ status: "pairing", qr: { value: event.value, expiresAt } });
+      }
       case "open":
         this.failures = this.retryAt = 0;
         await this.publish({
           status: "open", phoneE164: event.phone ?? null, displayName: event.displayName ?? null,
-          connectedAt: new Date(), lastError: null,
+          connectedAt: await databaseNow(), lastError: null,
         });
         session.open = true;
         break;

@@ -155,7 +155,7 @@ CREATE TABLE "WaOutbox" (
     "author" "WaAuthor" NOT NULL,
     "textEnc" TEXT,
     "status" "WaOutboxStatus" NOT NULL DEFAULT 'queued',
-    "notBefore" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "notBefore" TIMESTAMP(3) NOT NULL DEFAULT date_trunc('milliseconds', clock_timestamp() AT TIME ZONE 'UTC'),
     "attempts" INTEGER NOT NULL DEFAULT 0,
     "leaseEpoch" INTEGER,
     "lastError" "WaOutboxError",

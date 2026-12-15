@@ -404,3 +404,30 @@ it("uses the database clock when the process clock is wrong", async () => {
     expect(Math.abs(after.notBefore.getTime() - now)).toBeLessThan(60_000);
   } finally { vi.useRealTimers(); }
 });
+
+it.each([-1, 1])("claims a default deadline immediately with host skew of %i day", async direction => {
+  const c = await chat();
+  const epoch = await lease();
+  const host = Date.now();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(host + direction * 86400_000);
+    const row = await enqueue(outgoing(c.id));
+    expect(Math.abs(row.notBefore.getTime() - host)).toBeLessThan(60_000);
+    expect(await claimNext(epoch)).toMatchObject({ id: row.id });
+  } finally { vi.useRealTimers(); }
+});
+
+it("a panel message pauses once, cancels only the agent and preserves opt-out", async () => {
+  const c = await chat();
+  const auto = await enqueue(outgoing(c.id));
+  const manual = { ...outgoing(c.id), author: "owner_panel" as const };
+  await enqueue(manual);
+  await enqueue(manual);
+  expect(await db.waOutbox.findUnique({ where: { id: auto.id } })).toMatchObject({ status: "cancelled", cancelReason: "owner_panel" });
+  const paused = await resolveChat({ jid: c.jid });
+  expect(paused).toMatchObject({ version: c.version + 1, agentState: "paused_human", pausedReason: "owner_panel" });
+  await transitionChat(c.id, paused.version, { agentState: "opted_out" });
+  await enqueue({ ...manual, idempotencyKey: randomUUID() });
+  expect((await resolveChat({ jid: c.jid })).agentState).toBe("opted_out");
+});

@@ -1,3 +1,4 @@
+import { databaseNow } from "./clock";
 import { recordCrmActivity } from "../crm";
 import type { WaMessage } from "@prisma/client";
 import { decrypt, encrypt } from "@/lib/crypto";
@@ -54,7 +55,7 @@ export async function recordMessage(input: IncomingMessage, options: { epoch?: n
       where: { id: chatId },
       data: {
         ...(human && !chat.optedOutAt && chat.agentState !== "opted_out" ? {
-          agentState: "paused_human", pausedAt: new Date(), pausedReason: "owner_phone",
+          agentState: "paused_human", pausedAt: await databaseNow(tx), pausedReason: "owner_phone",
           pendingSince: null, replyDueAt: null, nextFollowUpAt: null,
         } : {}),
         ...(newer(chat.lastMessageAt) ? {

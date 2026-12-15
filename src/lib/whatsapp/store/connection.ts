@@ -1,3 +1,4 @@
+import { databaseNow } from "./clock";
 import type { Prisma, WaConnection } from "@prisma/client";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
@@ -12,7 +13,7 @@ async function ensureConnection() {
 export async function readConnection() {
   await ensureConnection();
   const { qrEnc, displayNameEnc, ...state } = await db.waConnection.findUniqueOrThrow({ where: { id } });
-  const valid = state.status === "pairing" && state.qrExpiresAt && state.qrExpiresAt > new Date();
+  const valid = state.status === "pairing" && state.qrExpiresAt && state.qrExpiresAt > await databaseNow();
   return { ...state, displayName: displayNameEnc ? decrypt(displayNameEnc) : null, qr: valid && qrEnc ? decrypt(qrEnc) : null };
 }
 

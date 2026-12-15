@@ -1,3 +1,4 @@
+import { databaseNow } from "./clock";
 import { createHash, randomBytes } from "node:crypto";
 import type { Prisma, WaOutbox, WaOutboxError, WaCancelReason } from "@prisma/client";
 import { decrypt, encrypt } from "@/lib/crypto";
@@ -27,19 +28,26 @@ export async function enqueue({ text, ...data }: Outgoing) {
     const chat = await lockChat(tx, data.chatId);
     if (chat.kind !== "individual" || chat.storage === "excluded") throw new Error("WA_CHAT_UNAVAILABLE");
     // Nunca regenerar el id al reclamar o reintentar.
-    await tx.waOutbox.createMany({
-      data: [{ ...data, textEnc: encrypt(text), waMessageId: generateOutgoingId() }],
+    const now = await databaseNow(tx);
+    const { count } = await tx.waOutbox.createMany({
+      data: [{ ...data, notBefore: data.notBefore ?? now, textEnc: encrypt(text), waMessageId: generateOutgoingId() }],
       skipDuplicates: true,
     });
     const row = await tx.waOutbox.findUnique({ where: { idempotencyKey: data.idempotencyKey } });
     if (!row || row.chatId !== chat.id) throw new Error("WA_OUTBOX_KEY_CONFLICT");
+    if (count && row.author === "owner_panel" && row.status === "queued") {
+      await tx.waOutbox.updateMany({
+        where: { chatId: chat.id, author: "agent", status: { in: ["queued", "proposed"] } },
+        data: { status: "cancelled", cancelReason: "owner_panel" },
+      });
+      await tx.waChat.update({ where: { id: chat.id }, data: {
+        version: { increment: 1 }, lastHumanOutAt: now, pendingSince: null, replyDueAt: null, nextFollowUpAt: null,
+        ...(!chat.optedOutAt && chat.agentState !== "opted_out"
+          ? { agentState: "paused_human", pausedReason: "owner_panel", pausedAt: now } : {}),
+      } });
+    }
     return { ...row, conflict: row.textEnc === null || decrypt(row.textEnc) !== text };
   });
-}
-
-async function databaseNow(tx: Prisma.TransactionClient) {
-  const [row] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
-  return row.now;
 }
 
 export async function claimNext(leaseEpoch: number) {

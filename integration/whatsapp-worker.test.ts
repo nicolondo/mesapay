@@ -135,7 +135,7 @@ it("sends the persisted id after typing, waits for an ACK and treats phone messa
   expect(await db.waOutbox.findUnique({ where: { id: row.id } })).toMatchObject({ status: "sending" });
   await socket().emit({ type: "message", message: message(c.jid, true, row.waMessageId) });
   expect(await db.waOutbox.findUnique({ where: { id: row.id } })).toMatchObject({ status: "sent" });
-  expect(await resolveChat({ jid: c.jid })).toMatchObject({ agentState: "idle" });
+  expect(await resolveChat({ jid: c.jid })).toMatchObject({ agentState: "paused_human", pausedReason: "owner_panel" });
   const pending = await queue(c.id);
   const owner = message(c.jid, true);
   await socket().emit({ type: "message", message: owner });

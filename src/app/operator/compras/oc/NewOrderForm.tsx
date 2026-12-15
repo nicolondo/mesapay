@@ -973,7 +973,7 @@ export function NewOrderForm({
             void submit();
           }}
         >
-          <header className={"shrink-0 pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))] lg:px-6 pt-3 lg:pt-4 pb-2 lg:pb-4 " + (desktop ? "border-b border-op-border" : "")}>
+          <header className={"sticky top-0 z-20 shrink-0 bg-op-surface pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))] lg:px-6 pt-3 lg:pt-4 pb-2 lg:pb-4 " + (desktop ? "border-b border-op-border" : "")}>
             <div className="flex items-center justify-between gap-3 lg:mb-3">
               <h2 className="font-display text-2xl lg:text-[28px] leading-tight">{t("newOrderTitle")}</h2>
               <button type="button" onClick={requestClose} aria-label={t("cancel")} className="mp-icobtn -mr-1 shrink-0">

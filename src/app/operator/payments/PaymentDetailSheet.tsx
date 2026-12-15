@@ -73,7 +73,7 @@ export function PaymentDetailSheet({ detail }: { detail: PaymentDetail }) {
           onClick={() => setOpen(false)}
         >
           <div
-            className="max-h-[90dvh] w-full overflow-y-auto rounded-t-3xl border border-op-border bg-op-surface p-5 md:max-w-md md:rounded-3xl"
+            className="max-h-[90dvh] w-full overflow-y-auto rounded-t-3xl border border-op-border bg-op-surface px-5 pb-5 pt-0 md:max-w-md md:rounded-3xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className={scrollDialogStickyHeaderPaperSpaceY}>

@@ -12,6 +12,8 @@ import { ingredientMatchesSearch } from "@/lib/erp/ingredientSearch";
 import { applyArchive } from "@/lib/erp/inventoryView";
 import { MoneyInput } from "@/components/MoneyInput";
 import {
+  scrollDialogScrollPadOp,
+  scrollDialogBodyScroll,
   scrollDialogStickyHeaderOp,
   scrollDialogStickyHeaderOpMb1,
 } from "@/components/ui/scrollDialogStickyHeader";
@@ -500,7 +502,7 @@ function InventorySettingsSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-lg bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[90dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-lg bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[90dvh]"
         role="dialog"
         aria-modal="true"
         aria-label={t("invSettingsTitle")}
@@ -517,6 +519,7 @@ function InventorySettingsSheet({
             {"✕"}
           </button>
         </div>
+        <div className={`${scrollDialogBodyScroll} ${scrollDialogScrollPadOp}`}>
         <p className="text-xs text-op-muted mb-4">{t("invSettingsHint")}</p>
 
         {loadErr ? (
@@ -578,7 +581,8 @@ function InventorySettingsSheet({
           </button>
         </div>
       </div>
-    </div>
+            </div>
+</div>
   );
 }
 
@@ -689,7 +693,7 @@ function MovementSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-lg bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[90dvh] overflow-y-auto"
+        className="w-full md:max-w-lg bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pb-5 pt-0 max-h-[90dvh] overflow-y-auto"
         role="dialog"
         aria-modal="true"
         aria-label={t(SHEET_TITLE_KEYS[mode])}
@@ -975,7 +979,7 @@ function NewCountSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-lg bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[90dvh] overflow-y-auto"
+        className="w-full md:max-w-lg bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pb-5 pt-0 max-h-[90dvh] overflow-y-auto"
         role="dialog"
         aria-modal="true"
         aria-label={t("newCountTitle")}

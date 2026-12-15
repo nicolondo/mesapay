@@ -670,7 +670,7 @@ export function ServeBoard({
           onClick={() => setInvoiceAfterSettle(null)}
         >
           <div
-            className="w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 space-y-3 max-h-[92dvh] overflow-y-auto"
+            className="w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pb-5 pt-0 space-y-3 max-h-[92dvh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className={scrollDialogStickyHeaderOpSpaceYCenter}>

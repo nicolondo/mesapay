@@ -220,7 +220,7 @@ export function PayToSupplierSheet({
         role="dialog"
         aria-modal="true"
         aria-labelledby="pay-supplier-title"
-        className="w-full md:max-w-3xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[94dvh] overflow-y-auto"
+        className="w-full md:max-w-3xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pb-5 pt-0 max-h-[94dvh] overflow-y-auto"
       >
         <div className={scrollDialogStickyHeaderOpMb1}>
           <h2 id="pay-supplier-title" className="font-display text-2xl">

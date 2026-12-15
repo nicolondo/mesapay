@@ -82,10 +82,15 @@ function rowFor(fullRel, text) {
     estado = "no aplica";
     nota = "Scroll sin ✕ en cabecera (cancelar en pie o flujo dedicado).";
     cabeceraFija = flexCol || stickyManual ? "sí (sin ✕)" : "n/a";
+  }
+  if (/TemplatesClient|WhatsappTemplatesClient|CrmCalendario|CrmNewLeadSheet|CrmTeamClient/.test(fullRel) && hasClose && flexCol) {
+    estado = "ya estaba bien";
+    nota = "Flex-col: ✕ en cabecera shrink-0 fuera del overflow; cierre siempre visible.";
+    cabeceraFija = "sí";
   } else if (!canScroll && hasClose) {
     estado = "no aplica";
     nota = "Confirmación o panel corto sin overflow acotado.";
-  } else {
+  } else if (!canScroll && !hasClose) {
     nota = "Overlay/backdrop sin popup desplazable típico.";
   }
 

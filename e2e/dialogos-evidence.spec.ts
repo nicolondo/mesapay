@@ -11,6 +11,9 @@ import es from "../messages/es.json";
 
 const db = new PrismaClient();
 const tErp = es.opErp;
+const tMenuEditor = es.opMenuEditor;
+const tGuestMenu = es.menu;
+const tCrm = es.crm;
 
 const SCRATCH_DIALOGOS =
   "/private/tmp/claude-501/-Users-nicolas-Documents-APPS-MESAPAY/cfb00752-6d82-4c78-aa03-d048f1179049/scratchpad/dialogos";
@@ -102,23 +105,92 @@ async function login(page: Page, email: string, callbackPath: string) {
   expect(login.ok()).toBe(true);
 }
 
+async function hideNextPortal(page: Page) {
+  await page.addStyleTag({ content: "nextjs-portal{display:none!important}" });
+}
+
+function scrollNode(el: HTMLElement) {
+  const scrollable =
+    el.scrollHeight > el.clientHeight + 2
+      ? el
+      : (el.querySelector(".overflow-y-auto, [class*=\"overflow-y-auto\"]") as HTMLElement | null);
+  const node = scrollable ?? el;
+  node.scrollTop = node.scrollHeight;
+  return node;
+}
+
+async function assertStickyHeaderOpaque(dialog: ReturnType<Page["locator"]>) {
+  const check = await dialog.evaluate((dialogEl) => {
+    const headerEl =
+      (Array.from(dialogEl.children).find(
+        (c) =>
+          c instanceof HTMLElement &&
+          (/\bshrink-0\b/.test(c.className) ||
+            (/\bsticky\b/.test(c.className) && /\btop-0\b/.test(c.className))) &&
+          c.querySelector("button, h1, h2, h3"),
+      ) as HTMLElement | undefined) ??
+      (dialogEl.querySelector('[class*="sticky"][class*="top-0"]') as HTMLElement | null) ??
+      (dialogEl.querySelector("header") as HTMLElement | null) ??
+      null;
+    if (!headerEl) return { ok: false, reason: "no-header" };
+    const dr = dialogEl.getBoundingClientRect();
+    const hr = headerEl.getBoundingClientRect();
+    const topGap = hr.top - dr.top;
+    if (topGap < -1 || topGap > 40) {
+      return { ok: false, reason: "top-mismatch", top: hr.top, dialogTop: dr.top, topGap };
+    }
+    const yTitle = hr.top + Math.min(24, Math.max(10, hr.height * 0.35));
+    const sampleYs = [yTitle, hr.top + hr.height * 0.65];
+    for (const y of sampleYs) {
+      for (let x = dr.left + 12; x < dr.right - 12; x += Math.max(24, (dr.width - 24) / 5)) {
+        const hit = document.elementFromPoint(x, y);
+        if (!hit || !(hit instanceof Element) || !headerEl.contains(hit)) {
+          return {
+            ok: false,
+            reason: "content-above-header",
+            x,
+            y,
+            hit: hit?.nodeName,
+            headerTop: hr.top,
+            dialogTop: dr.top,
+          };
+        }
+      }
+    }
+    return { ok: true };
+  });
+  expect(check.ok, JSON.stringify(check)).toBe(true);
+}
+
 async function snapScrolledDialog(
   page: Page,
   fileBase: string,
   viewport: { width: number; height: number },
-  scrollY = 420,
   root?: ReturnType<Page["locator"]>,
 ) {
+  await hideNextPortal(page);
   const dialog = root ?? page.locator('[role="dialog"]').last();
   await expect(dialog).toBeVisible({ timeout: 30_000 });
-  await dialog.evaluate((el, y) => {
-    const scrollable =
-      el.scrollHeight > el.clientHeight
-        ? el
-        : (el.querySelector(".overflow-y-auto, [class*=\"overflow-y-auto\"]") as HTMLElement | null);
-    (scrollable ?? el).scrollTop = y;
-  }, scrollY);
-  await page.waitForTimeout(200);
+  await dialog.evaluate((el) => {
+    const root = el instanceof HTMLElement ? el : null;
+    if (!root) return;
+    const inner =
+      (root.querySelector(".overflow-y-auto.flex-1") as HTMLElement | null) ??
+      (root.querySelector('[class*="flex-1"][class*="overflow-y-auto"]') as HTMLElement | null) ??
+      (root.querySelector(".overflow-y-auto") as HTMLElement | null);
+    if (inner && inner.scrollHeight > inner.clientHeight + 2) {
+      inner.scrollTop = inner.scrollHeight;
+    } else {
+      const scrollable =
+        root.scrollHeight > root.clientHeight + 2
+          ? root
+          : (root.querySelector(".overflow-y-auto, [class*=\"overflow-y-auto\"]") as HTMLElement | null);
+      const node = scrollable ?? root;
+      node.scrollTop = node.scrollHeight;
+    }
+  });
+  await page.waitForTimeout(250);
+  await assertStickyHeaderOpaque(dialog);
   const suffix = `${viewport.width}x${viewport.height}`;
   await page.screenshot({
     path: join(SCRATCH_DIALOGOS, `${fileBase}-${suffix}-scrolled.png`),
@@ -150,40 +222,42 @@ for (const viewport of [
 
       await login(page, EMAIL, `/operator/settings/insumos?editar=${ingredientId}`);
 
-      // Editar insumo (URL profunda + ficha abierta)
-      await page.goto(`/operator/settings/insumos?editar=${ingredientId}`);
-      await expect(page.getByRole("dialog", { name: tErp.editIngredient })).toBeVisible({
-        timeout: 30_000,
+      await step("insumo-editar", async () => {
+        await page.goto(`/operator/settings/insumos?editar=${ingredientId}`);
+        await expect(page.getByRole("dialog", { name: tErp.editIngredient })).toBeVisible({
+          timeout: 30_000,
+        });
+        await snapScrolledDialog(page, "insumo-editar", viewport);
+        await page.keyboard.press("Escape");
       });
-      await snapScrolledDialog(page, "insumo-editar", viewport);
 
-      // Gasto
-      await page.keyboard.press("Escape");
-      await page.goto("/operator/contabilidad?tab=expenses");
-      await page.getByRole("button", { name: tErp.newExpense, exact: true }).click({
-        timeout: 30_000,
+      await step("gasto-hoja", async () => {
+        await page.goto("/operator/contabilidad?tab=expenses");
+        await page.getByRole("button", { name: tErp.newExpense, exact: true }).click({
+          timeout: 30_000,
+        });
+        await expect(page.getByRole("dialog")).toBeVisible({ timeout: 30_000 });
+        await snapScrolledDialog(page, "gasto-hoja", viewport);
+        await page.keyboard.press("Escape");
       });
-      await snapScrolledDialog(page, "gasto-hoja", viewport);
-      await page.keyboard.press("Escape");
 
-      // Orden de compra nueva
-      await page.goto("/operator/compras");
-      await page
-        .locator("#operator-content")
-        .getByRole("button", { name: tErp.newOrder, exact: true })
-        .click({ timeout: 30_000 });
-      await expect(page.locator(".mp-fullscreen").last()).toBeVisible({ timeout: 15_000 });
-      await snapScrolledDialog(page, "oc-nueva", viewport, 480, page.locator(".mp-fullscreen").last());
-      await page.keyboard.press("Escape");
+      await step("oc-nueva", async () => {
+        await page.goto("/operator/compras");
+        await page
+          .locator("#operator-content")
+          .getByRole("button", { name: tErp.newOrder, exact: true })
+          .click({ timeout: 30_000 });
+        const oc = page.getByRole("dialog", { name: tErp.newOrder });
+        await expect(oc).toBeVisible({ timeout: 30_000 });
+        await snapScrolledDialog(page, "oc-nueva", viewport, oc);
+        await page.keyboard.press("Escape");
+      });
 
-      await step("inventario-conteo", async () => {
-        await page.goto("/operator/inventario");
-        const countBtn = page.getByRole("button", { name: /conteo|Conteo|Iniciar/i }).first();
-        if (await countBtn.isVisible()) {
-          await countBtn.click();
-          await snapScrolledDialog(page, "inventario-conteo", viewport);
-          await page.keyboard.press("Escape");
-        }
+      await step("inventario-nuevo-conteo", async () => {
+        await page.goto("/operator/inventario?tab=conteos");
+        await page.getByRole("button", { name: tErp.newCount, exact: true }).click({ timeout: 30_000 });
+        await snapScrolledDialog(page, "inventario-conteo-nuevo", viewport);
+        await page.keyboard.press("Escape");
       });
 
       // Compras — revisión con PDF (mock IA: puede fallar; igual capturamos la hoja)
@@ -294,69 +368,74 @@ for (const viewport of [
           );
         }
       }
-      await snapScrolledDialog(page, "compras-revision-factura", viewport, 520);
-      const expand = page.getByRole("button", { name: tErp.invReviewPreviewExpand, exact: true });
-      if (await expand.isVisible().catch(() => false)) {
-        await expand.click();
+      await snapScrolledDialog(page, "compras-revision-factura", viewport);
+      if (viewport.width < 500) {
+        const expand = page.getByRole("button", { name: tErp.invReviewPreviewExpand, exact: true });
+        await expand.click({ timeout: 10_000 });
         await page.waitForTimeout(400);
-        await snapScrolledDialog(page, "compras-pdf-ampliado", viewport, 200);
+        await snapScrolledDialog(page, "compras-pdf-ampliado-movil", viewport);
         const collapse = page.getByRole("button", { name: tErp.invReviewPreviewCollapse, exact: true });
-        if (await collapse.isVisible().catch(() => false)) {
-          await collapse.click();
-          await page.waitForTimeout(300);
-          await snapScrolledDialog(page, "compras-pdf-contraido", viewport, 200);
-        }
+        await collapse.click({ timeout: 10_000 });
+        await page.waitForTimeout(300);
+        await snapScrolledDialog(page, "compras-pdf-contraido-movil", viewport);
       }
 
       await page.keyboard.press("Escape");
       });
 
+      await step("menu-carta-editar", async () => {
+        await page.goto("/operator/menu");
+        await page.getByRole("button", { name: tMenuEditor.edit, exact: true }).first().click({ timeout: 30_000 });
+        await snapScrolledDialog(page, "menu-carta-editar-producto", viewport);
+        await page.keyboard.press("Escape");
+      });
+
       await ctx.close();
 
-      // Menú público
-      await step("menu-pickup", async () => {
-      const menuCtx = await browser.newContext({ baseURL: application.origin });
-      const menuPage = await menuCtx.newPage();
-      await menuPage.goto("/t/casa-teresita/menu");
-      const pickup = menuPage.getByRole("button", { name: /Recoger|Pickup|llevar/i }).first();
-      if (await pickup.isVisible().catch(() => false)) {
-        await pickup.click();
-        await snapScrolledDialog(menuPage, "menu-pickup", viewport);
-      }
-      await menuCtx.close();
+      await step("comensal-pickup", async () => {
+        const menuCtx = await browser.newContext({ baseURL: application.origin, viewport });
+        const menuPage = await menuCtx.newPage();
+        await hideNextPortal(menuPage);
+        await menuPage.goto("/t/casa-teresita/menu");
+        await menuPage.getByRole("button", { name: tGuestMenu.pickupTitle, exact: true }).click({ timeout: 30_000 });
+        await snapScrolledDialog(menuPage, "comensal-menu-pickup", viewport);
+        await menuCtx.close();
       });
 
       // Admin
       await step("admin-dialog", async () => {
-      const adminCtx = await browser.newContext({ baseURL: application.origin });
-      const adminPage = await adminCtx.newPage();
-      await login(adminPage, ADMIN_EMAIL, "/admin/restaurants");
-      await adminPage.goto("/admin/restaurants");
-      await adminPage.getByRole("link", { name: /Teresita|Casa/i }).first().click({ timeout: 30_000 });
-      const danger = adminPage.getByRole("button", { name: /Eliminar|peligro|Reset/i }).first();
-      if (await danger.isVisible().catch(() => false)) {
-        await danger.click();
-        await snapScrolledDialog(adminPage, "admin-delete-restaurant", viewport);
-      }
-      await adminCtx.close();
+        const adminCtx = await browser.newContext({ baseURL: application.origin, viewport });
+        const adminPage = await adminCtx.newPage();
+        await login(adminPage, ADMIN_EMAIL, "/admin/restaurants");
+        await adminPage.goto("/admin/restaurants");
+        await adminPage.getByRole("link", { name: /Teresita|Casa/i }).first().click({ timeout: 30_000 });
+        await adminPage.getByRole("button", { name: es.adminDelete.openButton, exact: true }).click({
+          timeout: 30_000,
+        });
+        await snapScrolledDialog(adminPage, "admin-eliminar-restaurante", viewport);
+        await adminCtx.close();
+      });
+
+      await step("crm-plantilla", async () => {
+        const crmCtx = await browser.newContext({ baseURL: application.origin, viewport });
+        const crmPage = await crmCtx.newPage();
+        await login(crmPage, ADMIN_EMAIL, "/comercial/mas/plantillas");
+        await crmPage.goto("/comercial/mas/plantillas");
+        await crmPage.getByRole("button", { name: tCrm.templateNewBtn, exact: true }).click({ timeout: 30_000 });
+        const crmDialog = crmPage.getByRole("dialog").locator(".bg-op-surface").first();
+        await snapScrolledDialog(crmPage, "crm-plantilla-nueva", viewport, crmDialog);
+        await crmCtx.close();
       });
 
       // Mesero
-      await step("mesero-dialog", async () => {
-      const meseroCtx = await browser.newContext({ baseURL: application.origin });
-      const meseroPage = await meseroCtx.newPage();
-      await login(meseroPage, EMAIL, "/mesero");
-      await meseroPage.goto("/mesero");
-      const yo = meseroPage.getByRole("link", { name: /Yo|Perfil|Turno/i }).first();
-      if (await yo.isVisible().catch(() => false)) {
-        await yo.click();
-        const openSheet = meseroPage.getByRole("button").filter({ hasText: /cerrar|turno|propina/i }).first();
-        if (await openSheet.isVisible().catch(() => false)) {
-          await openSheet.click();
-          await snapScrolledDialog(meseroPage, "mesero-yo-dialogo", viewport);
-        }
-      }
-      await meseroCtx.close();
+      await step("mesero-yo", async () => {
+        const meseroCtx = await browser.newContext({ baseURL: application.origin, viewport });
+        const meseroPage = await meseroCtx.newPage();
+        await login(meseroPage, EMAIL, "/mesero/yo");
+        await meseroPage.goto("/mesero/yo");
+        await meseroPage.getByRole("button", { name: "Cerrar turno", exact: true }).click({ timeout: 30_000 });
+        await snapScrolledDialog(meseroPage, "mesero-cerrar-turno", viewport);
+        await meseroCtx.close();
       });
     });
   });

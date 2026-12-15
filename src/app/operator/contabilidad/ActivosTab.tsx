@@ -579,7 +579,7 @@ export function ActivosTab({ currency }: { currency: string }) {
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="w-full md:max-w-2xl max-h-[92dvh] overflow-y-auto rounded-t-2xl md:rounded-2xl bg-op-surface border border-op-border p-4 space-y-4"
+            className="w-full md:max-w-2xl max-h-[92dvh] overflow-y-auto rounded-t-2xl md:rounded-2xl bg-op-surface border border-op-border px-4 pb-4 pt-0 space-y-4"
             // Hoja pegada al borde inferior: reserva la franja del indicador
             // de inicio en la PWA de iOS (env() = 0 en escritorio).
             style={{ paddingBottom: "calc(1rem + env(safe-area-inset-bottom, 0px))" }}

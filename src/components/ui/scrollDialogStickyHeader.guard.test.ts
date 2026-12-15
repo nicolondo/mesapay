@@ -89,6 +89,10 @@ function requiereSticky(archivo: string, fuente: string): boolean {
 }
 
 describe("cabeceras sticky en diálogos con scroll", () => {
+  it("la utilidad compartida no compensa con -mt-* (provoca bleed sobre la cabecera)", () => {
+    const util = leer("src/components/ui/scrollDialogStickyHeader.ts");
+    expect(util).not.toMatch(/-mt-\d/);
+  });
   const archivos = fuentes();
 
   it("hay fuentes .tsx", () => {

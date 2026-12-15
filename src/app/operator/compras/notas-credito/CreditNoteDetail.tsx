@@ -160,7 +160,7 @@ export function CreditNoteDetail({
         role="dialog"
         aria-modal="true"
         aria-labelledby="credit-note-detail-title"
-        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[94dvh] overflow-y-auto"
+        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pb-5 pt-0 max-h-[94dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderOpMb1}>

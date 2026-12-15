@@ -36,6 +36,8 @@ import { parseDiscountInput, persistedOrderDiscounts, resolveOrderDiscounts } fr
 import { retentionTotalCents } from "@/lib/erp/purchaseRetentions";
 import { useLocale, useTranslations } from "next-intl";
 import {
+  scrollDialogBodyScroll,
+  scrollDialogScrollPadOp,
   scrollDialogStickyHeaderOpMb1,
   scrollDialogStickyHeaderOpMb1Gap2,
   scrollDialogStickyHeaderOpPt5,
@@ -753,7 +755,7 @@ function SuggestedSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
+        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pt-0 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderOpMb1}>
@@ -1923,21 +1925,23 @@ function InvoiceReviewSheet({
         role="dialog"
         aria-modal="true"
         aria-label={t("invReviewTitle")}
-        className="w-full md:max-w-3xl xl:max-w-[1360px] bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pt-5 max-h-[92dvh] overflow-y-auto"
+        className="w-full md:max-w-3xl xl:max-w-[1360px] bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <fieldset disabled={busy} className="min-w-0">
         <div className={scrollDialogStickyHeaderOpPt5}>
           <h2 className="font-display text-2xl">{t("invReviewTitle")}</h2>
           <button
             type="button"
             onClick={closeReview}
+            disabled={busy}
             className="text-op-muted text-sm shrink-0 min-h-[44px] min-w-[44px] -mt-2 -mr-2"
             aria-label={t("cancel")}
           >
             {"✕"}
           </button>
         </div>
+        <div className={`${scrollDialogBodyScroll} ${scrollDialogScrollPadOp}`}>
+        <fieldset disabled={busy} className="min-w-0">
         <p className="text-[11px] text-op-muted mb-4">{t("invReviewHint")}</p>
 
         <div className="grid md:grid-cols-2 gap-4 items-start">
@@ -2380,6 +2384,7 @@ function InvoiceReviewSheet({
           </div>
         </div>
         </fieldset>
+        </div>
       </div>
     </div>
   );
@@ -2686,7 +2691,7 @@ function OrderDetailSheet({
       }}
     >
       <div
-        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
+        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pt-0 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Recorrido de la lista: «3 de 28» + flechas (también para quien no
@@ -3572,7 +3577,7 @@ function ReceiveSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
+        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pt-0 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderOpMb1}>
@@ -4057,7 +4062,7 @@ function RegisterPaymentSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
+        className="w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pt-0 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderOpMb1}>
@@ -4152,7 +4157,7 @@ function InvoiceSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
+        className="w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pt-0 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderOpMb1}>

@@ -380,7 +380,7 @@ export function InvoiceFormSheet({
         onClick={onClose}
       >
         <div
-          className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4"
+          className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline px-5 pb-5 pt-0 space-y-4"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-start justify-between gap-3">

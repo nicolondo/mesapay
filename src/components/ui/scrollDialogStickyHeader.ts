@@ -1,72 +1,90 @@
 /**
- * Cabeceras sticky para diálogos/hojas cuyo `role="dialog"` tiene
- * `overflow-y-auto`: el título y el botón ✕ quedan visibles al desplazar.
+ * Cabeceras y pies fijos para diálogos desplazables.
+ *
+ * Patrón recomendado: el `role="dialog"` usa `scrollDialogShell` (columna sin scroll);
+ * el cuerpo usa `scrollDialogBodyScroll` + padding; la cabecera `scrollDialogStickyHeader*`
+ * va fuera del overflow (`shrink-0`, no `sticky` dentro del scroll).
  */
 
-const STICKY_ROW =
-  "sticky top-0 z-10 flex items-start justify-between gap-3 border-b rounded-t-3xl";
+const HEADER_ROW =
+  "shrink-0 z-20 flex items-start justify-between gap-3 border-b bg-op-surface";
 
-/** Contenedor con `p-5` y scroll en el propio diálogo. */
+const FOOTER_ROW = "shrink-0 z-20 border-t bg-op-surface";
+
+/** Contenedor dialog: columna, altura acotada, sin scroll en la raíz. */
+export const scrollDialogShell = "flex min-h-0 flex-col overflow-hidden";
+
+/** Cuerpo desplazable (hermano de la cabecera, no hijo del scroll con sticky). */
+export const scrollDialogBodyScroll = "flex-1 min-h-0 overflow-y-auto";
+
+/** Padding del cuerpo (no usar en el mismo nodo que overflow-y-auto del dialog). */
+export const scrollDialogScrollPadOp = "px-5 pb-5";
+export const scrollDialogScrollPadOpSafe =
+  "px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5";
+export const scrollDialogScrollPadOpSm6 = "px-5 pb-5 sm:px-6";
+export const scrollDialogScrollPadOpSm6Safe =
+  "px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 sm:px-6";
+export const scrollDialogScrollPadPaper = "px-5 pb-5";
+export const scrollDialogScrollPadPaperSafe = "px-5 pb-5 md:pb-5";
+export const scrollDialogScrollPadOpP4 = "px-4 pb-4";
+
 export const scrollDialogStickyHeaderOp =
-  `${STICKY_ROW} -mx-5 -mt-5 mb-4 border-op-border bg-op-surface px-5 pb-3 pt-5`;
+  `${HEADER_ROW} rounded-t-3xl border-op-border px-5 pb-3 pt-5`;
 
 export const scrollDialogStickyHeaderOpMb1 =
-  `${STICKY_ROW} -mx-5 -mt-5 mb-1 border-op-border bg-op-surface px-5 pb-3 pt-5`;
+  `${HEADER_ROW} rounded-t-3xl border-op-border px-5 pb-3 pt-5 mb-1`;
 
 export const scrollDialogStickyHeaderOpMb1Gap2 =
-  `${STICKY_ROW} -mx-5 -mt-5 mb-1 gap-2 border-op-border bg-op-surface px-5 pb-3 pt-5`;
+  `${HEADER_ROW} gap-2 rounded-t-3xl border-op-border px-5 pb-3 pt-5 mb-1`;
 
 export const scrollDialogStickyHeaderOpMb3 =
-  `${STICKY_ROW} -mx-5 -mt-5 mb-3 border-op-border bg-op-surface px-5 pb-3 pt-5`;
+  `${HEADER_ROW} rounded-t-3xl border-op-border px-5 pb-3 pt-5 mb-3`;
 
 export const scrollDialogStickyHeaderOpMb2 =
-  `${STICKY_ROW} -mx-5 -mt-5 mb-2 border-op-border bg-op-surface px-5 pb-3 pt-5`;
+  `${HEADER_ROW} rounded-t-3xl border-op-border px-5 pb-3 pt-5 mb-2`;
 
 export const scrollDialogStickyHeaderOpSpaceYCenter =
-  "sticky top-0 z-10 flex items-center justify-between gap-3 border-b rounded-t-3xl -mx-5 -mt-5 border-op-border bg-op-surface px-5 pb-3 pt-5";
+  `shrink-0 z-20 flex items-center justify-between gap-3 border-b rounded-t-3xl border-op-border bg-op-surface px-5 pb-3 pt-5`;
 
-/** Sin margen inferior extra (contenedor con `space-y-*`). */
 export const scrollDialogStickyHeaderOpSpaceY =
-  `${STICKY_ROW} -mx-5 -mt-5 border-op-border bg-op-surface px-5 pb-3 pt-5`;
+  `${HEADER_ROW} rounded-t-3xl border-op-border px-5 pb-3 pt-5`;
 
 export const scrollDialogStickyHeaderPaper =
-  `${STICKY_ROW} -mx-5 -mt-5 mb-4 border-hairline bg-paper px-5 pb-3 pt-5`;
+  `shrink-0 z-20 flex items-start justify-between gap-3 border-b rounded-t-3xl border-hairline bg-paper px-5 pb-3 pt-5 mb-4`;
 
 export const scrollDialogStickyHeaderPaperSpaceY =
-  `${STICKY_ROW} -mx-5 -mt-5 border-hairline bg-paper px-5 pb-3 pt-5`;
+  `shrink-0 z-20 flex items-start justify-between gap-3 border-b rounded-t-3xl border-hairline bg-paper px-5 pb-3 pt-5`;
 
-/** Contenedor con `px-5 pt-5` (sin `p-5` completo). */
 export const scrollDialogStickyHeaderOpPt5 =
-  `${STICKY_ROW} -mx-5 -mt-5 mb-1 border-op-border bg-op-surface px-5 pb-3 pt-5`;
+  `${HEADER_ROW} rounded-t-3xl border-op-border px-5 pb-3 pt-5 mb-1`;
 
-/** Contenedor con `px-5 pt-5 sm:px-6`. */
 export const scrollDialogStickyHeaderOpWide =
-  `${STICKY_ROW} -mx-5 -mt-5 mb-4 border-op-border bg-op-surface px-5 pb-3 pt-5 sm:-mx-6 sm:px-6`;
+  `${HEADER_ROW} rounded-t-3xl border-op-border px-5 pb-3 pt-5 mb-4 sm:px-6`;
 
-/** Contenedor con `p-4`. */
 export const scrollDialogStickyHeaderOpP4 =
-  `${STICKY_ROW} -mx-4 -mt-4 mb-4 border-op-border bg-op-surface px-4 pb-3 pt-4 rounded-t-2xl`;
+  `shrink-0 z-20 flex items-start justify-between gap-3 border-b rounded-t-2xl border-op-border bg-op-surface px-4 pb-3 pt-4 mb-4`;
 
 export const scrollDialogStickyHeaderOpP4Wrap =
-  "sticky top-0 z-10 flex flex-wrap items-start justify-between gap-3 border-b rounded-t-2xl -mx-4 -mt-4 border-op-border bg-op-surface px-4 pb-3 pt-4";
+  `shrink-0 z-20 flex flex-wrap items-start justify-between gap-3 border-b rounded-t-2xl border-op-border bg-op-surface px-4 pb-3 pt-4`;
 
-/** Cabecera con padding propio (sin `p-*` en el contenedor scroll). */
 export const scrollDialogStickyHeaderNestedPaper =
-  `${STICKY_ROW} border-hairline bg-paper p-5 pb-3`;
+  `sticky top-0 z-20 flex items-start justify-between gap-3 border-b rounded-t-3xl border-hairline bg-paper p-5 pb-3`;
 
 export const scrollDialogStickyHeaderNestedOp =
-  `${STICKY_ROW} border-op-border bg-op-surface px-5 pt-5 pb-4`;
+  `sticky top-0 z-20 flex items-start justify-between gap-3 border-b border-op-border bg-op-surface px-5 pt-5 pb-4`;
 
 export const scrollDialogStickyHeaderNestedBone =
-  `${STICKY_ROW} border-hairline bg-bone p-5 pb-3`;
+  `sticky top-0 z-20 flex items-start justify-between gap-3 border-b rounded-t-3xl border-hairline bg-bone p-5 pb-3`;
 
 export const scrollDialogStickyHeaderNestedBoneCenter =
-  "sticky top-0 z-10 flex items-center justify-between gap-3 border-b rounded-t-3xl border-hairline bg-bone p-5 pb-3";
+  `sticky top-0 z-20 flex items-center justify-between gap-3 border-b rounded-t-3xl border-hairline bg-bone p-5 pb-3`;
 
-/** Rail para un botón ✕ absoluto que debe quedar fijo al desplazar. */
 export const scrollDialogStickyCloseRailPaper =
-  "sticky top-0 z-10 flex justify-end border-b border-hairline bg-paper px-5 pt-3 pb-1 sm:px-6 rounded-t-3xl";
+  `shrink-0 z-20 flex justify-end border-b border-hairline bg-paper px-5 pt-3 pb-1 sm:px-6 rounded-t-3xl`;
 
-/** Hojas CRM con `overflow-y-auto` en `SheetContent`. */
 export const scrollDialogStickyHeaderCrm =
-  "sticky top-0 z-10 flex items-center justify-between shrink-0 border-b border-op-border bg-op-surface px-4 py-3";
+  "sticky top-0 z-20 flex items-center justify-between shrink-0 border-b border-op-border bg-op-surface px-4 py-3";
+
+/** Pie de acciones al final del cuerpo scroll (gastos): sticky bottom dentro del cuerpo. */
+export const scrollDialogStickyFooterOp =
+  `sticky bottom-0 z-20 -mx-5 sm:-mx-6 px-5 sm:px-6 pt-3 mt-1 border-op-border bg-op-surface border-t`;

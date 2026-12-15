@@ -1035,7 +1035,7 @@ export function TableDetailSheet({
             aria-label={tableLabel}
             tabIndex={-1}
             onKeyDown={trapTabWithin}
-            className="w-full md:max-w-lg bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
+            className="w-full md:max-w-lg bg-paper rounded-t-3xl md:rounded-3xl border border-hairline px-5 pb-5 pt-0 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
             onClick={(e) => e.stopPropagation()}
           >
             <div className={scrollDialogStickyHeaderPaperSpaceY}>
@@ -2128,7 +2128,7 @@ function MoveTableSheet({
         aria-label={tr("movePickTitle")}
         tabIndex={-1}
         onKeyDown={trapTabWithin}
-        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
+        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline px-5 pb-5 pt-0 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderPaperSpaceY}>
@@ -2232,7 +2232,7 @@ function MoveItemSheet({
         aria-label={eyebrow ?? tr("moveItemFromDish")}
         tabIndex={-1}
         onKeyDown={trapTabWithin}
-        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
+        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline px-5 pb-5 pt-0 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderPaperSpaceY}>
@@ -2434,7 +2434,7 @@ function FreeLineSheet({
         aria-label={tr("addFreeLine")}
         tabIndex={-1}
         onKeyDown={trapTabWithin}
-        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
+        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline px-5 pb-5 pt-0 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderPaperSpaceY}>
@@ -2681,7 +2681,7 @@ function CancelItemSheet({
         aria-label={title}
         tabIndex={-1}
         onKeyDown={trapTabWithin}
-        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
+        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline px-5 pb-5 pt-0 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderPaperSpaceY}>

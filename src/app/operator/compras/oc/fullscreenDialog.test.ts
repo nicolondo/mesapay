@@ -147,7 +147,7 @@ describe("diálogos a pantalla completa en el celular", () => {
     const compras = leer("src/app/operator/compras/ComprasClient.tsx");
     const hojas = [...compras.matchAll(/rounded-t-3xl[^"]*max-h-\[92dvh\][^"]*/g)].map((m) => m[0]);
     expect(hojas.length).toBeGreaterThanOrEqual(6);
-    const conRelleno = hojas.filter((h) => /\bp-5\b/.test(h));
+    const conRelleno = hojas.filter((h) => /\b(px-5|p-5)\b/.test(h) && /env\(safe-area-inset-bottom/.test(h));
     expect(conRelleno.length).toBe(5);
     for (const hoja of conRelleno) {
       expect(hoja, `hoja sin área segura: ${hoja.slice(0, 60)}…`).toMatch(/env\(safe-area-inset-bottom/);

@@ -92,7 +92,7 @@ export function CreditStatementSheet({ customer, currency, onClose, onChanged }:
   const TH = "px-2 py-1.5 text-left font-mono text-[10px] uppercase tracking-wider text-muted font-normal";
   const NUM = "px-2 py-1.5 text-right font-mono tabular whitespace-nowrap";
   return <div className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6" onClick={onClose}>
-    <div role="dialog" aria-label={t("stTitle", { name: customer.customerName })} onClick={e => e.stopPropagation()} className="w-full md:max-w-2xl bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto">
+    <div role="dialog" aria-label={t("stTitle", { name: customer.customerName })} onClick={e => e.stopPropagation()} className="w-full md:max-w-2xl bg-paper rounded-t-3xl md:rounded-3xl border border-hairline px-5 pb-5 pt-0 space-y-4 max-h-[90dvh] overflow-y-auto">
       <div className={scrollDialogStickyHeaderPaperSpaceY}>
         <div>
           <div className="font-mono text-[10px] tracking-[0.16em] uppercase text-muted">{t("stDebt")}</div>

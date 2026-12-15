@@ -1,3 +1,4 @@
+import { onInbound } from "../agent/schedule";
 import { databaseNow } from "./clock";
 import { recordCrmActivity } from "../crm";
 import type { WaMessage } from "@prisma/client";
@@ -70,7 +71,10 @@ export async function recordMessage(input: IncomingMessage, options: { epoch?: n
         ...(input.source === "live" ? { version: { increment: 1 } } : {}),
       },
     });
-    if (input.source === "live") await recordCrmActivity(tx, chat, sentAt, fromMe);
+    if (input.source === "live") {
+      await recordCrmActivity(tx, chat, sentAt, fromMe);
+      if (!fromMe) await onInbound(tx, chat);
+    }
     return { inserted: true, message };
   });
 }

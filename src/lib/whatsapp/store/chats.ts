@@ -99,6 +99,16 @@ export async function transitionChat(chatId: string, version: number, changes: T
       },
     });
     if (count && changes.agentMode && changes.agentMode !== "off") await ensureLeadForChat(chatId, tx);
+    if (count && (changes.agentMode === "off" || state === "opted_out" || state === "paused_human")) {
+      await tx.waOutbox.updateMany({
+        where: { chatId, author: "agent", status: { in: ["proposed", "queued"] } },
+        data: { status: "cancelled", cancelReason: state === "opted_out" ? "opted_out" : "manual" },
+      });
+      await tx.waChat.update({ where: { id: chatId }, data: {
+        pendingSince: null, replyDueAt: null, nextFollowUpAt: null,
+        ...(["running", "pending"].includes(state) ? { agentState: "idle" } : {}),
+      } });
+    }
     return count === 1;
   });
 }

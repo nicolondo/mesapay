@@ -5,6 +5,14 @@ import { db } from "@/lib/db";
 
 const id = "platform";
 
+async function stopAutomation(tx: Prisma.TransactionClient) {
+  await tx.waChat.updateMany({ where: { agentState: { in: ["pending", "running"] } }, data: {
+    agentState: "idle", replyDueAt: null, pendingSince: null, nextFollowUpAt: null, version: { increment: 1 },
+  } });
+  await tx.waOutbox.updateMany({ where: { author: "agent", status: { in: ["queued", "proposed"] } },
+    data: { status: "cancelled", cancelReason: "manual" } });
+}
+
 async function ensureConnection() {
   // Dos procesos pueden arrancar a la vez, incluso antes de la primera vinculación.
   await db.waConnection.createMany({ data: [{ id }], skipDuplicates: true });
@@ -41,14 +49,18 @@ export async function writeConnection({ qr, displayName, ...data }: ConnectionCh
       // simultáneos (estado del socket y latido) a escritores.
       await tx.$queryRaw`SELECT id FROM "WaConnection" WHERE id = ${id} FOR UPDATE`;
       if (!await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
-      return tx.waConnection.update({ where: { id }, data: change });
+      const updated = await tx.waConnection.update({ where: { id }, data: change });
+      if (data.agentEnabled === false) await stopAutomation(tx);
+      return updated;
     });
   }
   await ensureConnection();
   return db.$transaction(async tx => {
     const [state] = await tx.$queryRaw<WaConnection[]>`SELECT * FROM "WaConnection" WHERE id = ${id} FOR UPDATE`;
     if (state.disconnectRequestedAt && data.desiredState === "connected") throw new Error("WA_DISCONNECT_PENDING");
-    return tx.waConnection.update({ where: { id }, data: change });
+    const updated = await tx.waConnection.update({ where: { id }, data: change });
+    if (data.agentEnabled === false) await stopAutomation(tx);
+    return updated;
   });
 }
 
@@ -118,6 +130,7 @@ export async function requestDisconnect(): Promise<"requested" | "disconnected">
     const now = await databaseNow(tx);
     if (state.status === "disconnected" && state.desiredState === "disconnected" && !state.disconnectRequestedAt &&
         !await tx.waAuthKey.findFirst({ select: { type: true } })) return "disconnected";
+    await stopAutomation(tx);
     const order = { desiredState: "disconnected", agentEnabled: false, qrEnc: null, qrExpiresAt: null } as const;
     if (state.leaseOwner && state.leaseExpiresAt && state.leaseExpiresAt > now) {
       await tx.waConnection.update({ where: { id }, data: { ...order, disconnectRequestedAt: now } });

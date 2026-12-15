@@ -5953,6 +5953,8 @@ model WaAgentRun {
   chat                 WaChat         @relation(fields: [chatId], references: [id], onDelete: Cascade)
   trigger              WaRunTrigger
   mode                 WaAgentMode
+  fallbackUsed         Boolean        @default(false)
+  servedModel          String?
   chatVersionAtStart   Int
   lastInboundMessageId String?
   model                String
@@ -5972,7 +5974,20 @@ model WaAgentRun {
   @@index([startedAt])
 }
 
+enum WaEffort {
+  low
+  medium
+  high
+  xhigh
+  max
+}
+
 model WaAgentSettings {
+  agentName             String?
+  effort                WaEffort @default(medium)
+  maxRunsPerHour        Int      @default(12)
+  maxRepliesPerWindow   Int      @default(5)
+  loopWindowMinutes     Int      @default(10)
   id                    String   @id @default("platform")
   approvedFactsEnc      String?
   approvedFactsVersion  Int      @default(0)

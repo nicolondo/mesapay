@@ -23,31 +23,33 @@ export function generateOutgoingId() {
   return "3EB0" + createHash("sha256").update(data).digest("hex").slice(0, 18).toUpperCase();
 }
 
-export async function enqueue({ text, ...data }: Outgoing) {
-  return db.$transaction(async tx => {
-    const chat = await lockChat(tx, data.chatId);
-    if (chat.kind !== "individual" || chat.storage === "excluded") throw new Error("WA_CHAT_UNAVAILABLE");
-    // Nunca regenerar el id al reclamar o reintentar.
-    const now = await databaseNow(tx);
-    const { count } = await tx.waOutbox.createMany({
-      data: [{ ...data, notBefore: data.notBefore ?? now, textEnc: encrypt(text), waMessageId: generateOutgoingId() }],
-      skipDuplicates: true,
-    });
-    const row = await tx.waOutbox.findUnique({ where: { idempotencyKey: data.idempotencyKey } });
-    if (!row || row.chatId !== chat.id) throw new Error("WA_OUTBOX_KEY_CONFLICT");
-    if (count && row.author === "owner_panel" && row.status === "queued") {
-      await tx.waOutbox.updateMany({
-        where: { chatId: chat.id, author: "agent", status: { in: ["queued", "proposed"] } },
-        data: { status: "cancelled", cancelReason: "owner_panel" },
-      });
-      await tx.waChat.update({ where: { id: chat.id }, data: {
-        version: { increment: 1 }, lastHumanOutAt: now, pendingSince: null, replyDueAt: null, nextFollowUpAt: null,
-        ...(!chat.optedOutAt && chat.agentState !== "opted_out"
-          ? { agentState: "paused_human", pausedReason: "owner_panel", pausedAt: now } : {}),
-      } });
-    }
-    return { ...row, conflict: row.textEnc === null || decrypt(row.textEnc) !== text };
+export function enqueue(input: Outgoing, tx?: Prisma.TransactionClient) {
+  return tx ? enqueueInside(tx, input) : db.$transaction(client => enqueueInside(client, input));
+}
+
+async function enqueueInside(tx: Prisma.TransactionClient, { text, ...data }: Outgoing) {
+  const chat = await lockChat(tx, data.chatId);
+  if (chat.kind !== "individual" || chat.storage === "excluded") throw new Error("WA_CHAT_UNAVAILABLE");
+  // Nunca regenerar el id al reclamar o reintentar.
+  const now = await databaseNow(tx);
+  const { count } = await tx.waOutbox.createMany({
+    data: [{ ...data, notBefore: data.notBefore ?? now, textEnc: encrypt(text), waMessageId: generateOutgoingId() }],
+    skipDuplicates: true,
   });
+  const row = await tx.waOutbox.findUnique({ where: { idempotencyKey: data.idempotencyKey } });
+  if (!row || row.chatId !== chat.id) throw new Error("WA_OUTBOX_KEY_CONFLICT");
+  if (count && row.author === "owner_panel" && row.status === "queued") {
+    await tx.waOutbox.updateMany({
+      where: { chatId: chat.id, author: "agent", status: { in: ["queued", "proposed"] } },
+      data: { status: "cancelled", cancelReason: "owner_panel" },
+    });
+    await tx.waChat.update({ where: { id: chat.id }, data: {
+      version: { increment: 1 }, lastHumanOutAt: now, pendingSince: null, replyDueAt: null, nextFollowUpAt: null,
+      ...(!chat.optedOutAt && chat.agentState !== "opted_out"
+        ? { agentState: "paused_human", pausedReason: "owner_panel", pausedAt: now } : {}),
+    } });
+  }
+  return { ...row, conflict: row.textEnc === null || decrypt(row.textEnc) !== text };
 }
 
 export async function claimNext(leaseEpoch: number) {

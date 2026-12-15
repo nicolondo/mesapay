@@ -4,13 +4,26 @@ import { startTransition } from "react";
 import { useApplePaySupport } from "@/lib/browser/capabilities";
 import { useChargeDeclineText } from "@/lib/useChargeDeclineText";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 // Bloqueo del scroll del fondo (position: fixed en el body): la carta
 // scrollea en la ventana, así que al abrir la lista de categorías se bloquea
 // el body. Compartido con los menús móviles del operador y del admin.
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
 import { useRouter } from "next/navigation";
 import { dinerAuthHref } from "@/lib/dinerMenuReturn";
+import {
+  consumeSignedInQuery,
+  markDinerAuthReturn,
+  peekDinerAuthReturn,
+  takeDinerAuthReturn,
+} from "@/lib/dinerAuthFlow";
+import { shouldRunAutoIdentify } from "@/lib/dinerAutoIdentify";
+import {
+  onSearchInputFocus,
+  onSearchInputPointerDown,
+  onSearchInputPointerUp,
+  shouldBlurSearchOnClear,
+} from "@/lib/menuSearchField";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { fmtCOP } from "@/lib/format";
@@ -313,7 +326,14 @@ export function MenuClient({
   // Nombre del comensal ya identificado en ESTA cuenta (lo devuelve el
   // endpoint). Sirve para confirmar en pantalla que el descuento aplica.
   const [identifiedName, setIdentifiedName] = useState<string | null>(null);
+  const [sessionStatus, setSessionStatus] = useState<string | null>(null);
+  const [identifyNotice, setIdentifyNotice] = useState<
+    { kind: "discount"; pct: number } | { kind: "named"; name: string } | null
+  >(null);
   const [hydrated, setHydrated] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const autoIdentifyRan = useRef(false);
+  const signedInChecked = useRef(false);
   // Aviso «¡Agregado!» que apunta al botón del carrito: sale sólo con el
   // primer plato de cada carrito y se va solo a los 2 s (ver ./cartHint.ts).
   // Mientras la hoja del plato está abierta el dock no se pinta, así que el
@@ -862,7 +882,6 @@ export function MenuClient({
     }
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const subtotal = cart.reduce((s, l) => s + l.priceCents * l.qty, 0);
@@ -972,29 +991,85 @@ export function MenuClient({
    * ningún id: el servidor usa SU sesión. Si el restaurante le tiene un
    * descuento pactado, queda aplicado a la cuenta.
    */
-  async function identifyDiner() {
-    if (readOnly || !diner) return;
+  async function identifyDiner(): Promise<{
+    name: string;
+    discountPct: number | null;
+  } | null> {
+    if (readOnly || !diner) return null;
     if (!activeOrder) {
-      // The order endpoint links the authenticated diner on its first round.
       saveGuestName(diner.name ?? diner.email);
-      return;
+      return { name: diner.name ?? diner.email, discountPct: null };
     }
     try {
       const res = await fetch(
         `/api/tenant/${tenant.slug}/orders/${activeOrder.id}/identify`,
         { method: "POST" },
       );
-      if (!res.ok) return;
-      const j = await res.json().catch(() => ({}));
+      if (res.status === 409 || !res.ok) return null;
+      const j = (await res.json().catch(() => ({}))) as {
+        name?: string;
+        discountPct?: number | null;
+      };
       const name = j.name ?? diner.name ?? diner.email;
+      const discountPct =
+        typeof j.discountPct === "number" && j.discountPct > 0 ? j.discountPct : null;
       setIdentifiedName(name);
       saveGuestName(name);
       router.refresh();
+      return { name, discountPct };
     } catch {
-      // Identificarse es una mejora, no un requisito para pedir: si falla,
-      // el comensal sigue con su nombre suelto y sin descuento.
+      return null;
     }
   }
+
+  // Vuelta tras iniciar sesión (`?signedIn=1`): aviso breve, una sola vez.
+  // La carta NUNCA intenta cerrar su pestaña: puede ser la única que tiene
+  // el comensal (QR abierto desde la cámara o desde el enlace del correo).
+  useEffect(() => {
+    if (!hydrated || readOnly || signedInChecked.current) return;
+    signedInChecked.current = true;
+    if (consumeSignedInQuery() && diner) {
+      const label = diner.name ?? diner.email;
+      startTransition(() => setSessionStatus(label));
+    }
+  }, [hydrated, readOnly, diner]);
+
+  // Identificarse con un cierre fresco (pedido y comensal actuales) sin que
+  // el efecto dependa de la función, que cambia en cada render.
+  const runAutoIdentify = useEffectEvent(async () => {
+    const result = await identifyDiner();
+    if (!result) return;
+    setIdentifyNotice(
+      result.discountPct
+        ? { kind: "discount", pct: result.discountPct }
+        : { kind: "named", name: result.name },
+    );
+  });
+
+  // Autoidentificación: sólo si ESTA pestaña dejó el marcador al tocar
+  // «¿Tienes cuenta?» y el pedido abierto es el mismo. El marcador se borra
+  // antes de llamar, así que recargar o ir atrás no lo repite.
+  const hasDiner = diner !== null;
+  const activeOrderId = activeOrder?.id ?? null;
+  useEffect(() => {
+    if (!hydrated || readOnly || !hasDiner || autoIdentifyRan.current) return;
+    if (!shouldRunAutoIdentify(peekDinerAuthReturn(tenant.slug), activeOrderId)) return;
+    autoIdentifyRan.current = true;
+    takeDinerAuthReturn(tenant.slug);
+    startTransition(() => void runAutoIdentify());
+  }, [hydrated, readOnly, hasDiner, activeOrderId, tenant.slug]);
+
+  useEffect(() => {
+    if (!sessionStatus) return;
+    const id = setTimeout(() => setSessionStatus(null), 6000);
+    return () => clearTimeout(id);
+  }, [sessionStatus]);
+
+  useEffect(() => {
+    if (!identifyNotice) return;
+    const id = setTimeout(() => setIdentifyNotice(null), 8000);
+    return () => clearTimeout(id);
+  }, [identifyNotice]);
 
   /**
    * «Revisar» antes de enviar (sólo personal, cuenta ya abierta): el
@@ -1228,6 +1303,25 @@ export function MenuClient({
               )}
             </div>
           </div>
+          {(sessionStatus || identifyNotice) && (
+            <div className="mt-2 space-y-1.5" aria-live="polite">
+              {sessionStatus && (
+                <div role="status" className="rounded-xl border border-hairline bg-ivory px-3 py-2 text-sm">
+                  {tMenu("sessionSignedIn", { name: sessionStatus })}
+                </div>
+              )}
+              {identifyNotice?.kind === "discount" && (
+                <div role="status" className="rounded-xl border border-hairline bg-ivory px-3 py-2 text-sm">
+                  {tMenu("discountAppliedToAccount", { pct: identifyNotice.pct })}
+                </div>
+              )}
+              {identifyNotice?.kind === "named" && (
+                <div role="status" className="rounded-xl border border-hairline bg-ivory px-3 py-2 text-sm">
+                  {tMenu("identifiedOnAccount", { name: identifyNotice.name })}
+                </div>
+              )}
+            </div>
+          )}
           <div className="mt-2.5 flex items-center gap-2">
             {hydrated && !readOnly && !operatorMode && !isPickup && (
               <button
@@ -1252,12 +1346,16 @@ export function MenuClient({
             )}
             <div className="relative flex-1 min-w-0">
               <input
+                ref={searchInputRef}
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                onFocus={(e) => onSearchInputFocus(e.currentTarget)}
+                onPointerDown={(e) => onSearchInputPointerDown(e.currentTarget)}
+                onPointerUp={(e) => onSearchInputPointerUp(e.currentTarget)}
                 placeholder={tMenu("searchPlaceholder")}
                 aria-label={tMenu("searchPlaceholder")}
-                className="w-full h-10 pl-9 pr-9 rounded-full border border-hairline bg-paper text-sm focus:outline-none focus:border-terracotta"
+                className="mp-menu-search w-full h-10 pl-9 pr-9 rounded-full border border-hairline bg-paper text-sm focus:outline-none focus:border-terracotta"
               />
               <svg
                 aria-hidden="true"
@@ -1273,7 +1371,14 @@ export function MenuClient({
               {query && (
                 <button
                   type="button"
-                  onClick={() => setQuery("")}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onTouchStart={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setQuery("");
+                    if (shouldBlurSearchOnClear()) {
+                      searchInputRef.current?.blur();
+                    }
+                  }}
                   aria-label={tMenu("clearSearch")}
                   className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-ink/5 text-ink-3 flex items-center justify-center text-base leading-none hover:bg-ink/10"
                 >
@@ -1701,6 +1806,13 @@ export function MenuClient({
           loginHref={dinerAuthHref(tenant.slug, "entrar", menuHref ?? `/t/${tenant.slug}/menu`)}
           diner={diner}
           identified={identifiedName}
+          onPrepareLogin={() =>
+            markDinerAuthReturn(
+              tenant.slug,
+              menuHref ?? `/t/${tenant.slug}/menu`,
+              activeOrder?.id ?? null,
+            )
+          }
           onIdentify={identifyDiner}
           onSave={saveGuestName}
           onClose={() => {
@@ -2993,6 +3105,7 @@ function GuestNameSheet({
   loginHref,
   diner,
   identified,
+  onPrepareLogin,
   onIdentify,
   onSave,
   onClose,
@@ -3007,7 +3120,8 @@ function GuestNameSheet({
   diner: { name: string | null; email: string } | null;
   // Nombre ya identificado en esta cuenta (tras tocar "soy yo").
   identified: string | null;
-  onIdentify: () => void | Promise<void>;
+  onPrepareLogin: () => void;
+  onIdentify: () => void | Promise<unknown>;
   onSave: (name: string) => void;
   onClose: () => void;
 }) {
@@ -3123,6 +3237,7 @@ function GuestNameSheet({
           ) : (
             <Link
               href={loginHref}
+              onClick={onPrepareLogin}
               className="block text-center text-sm text-terracotta underline"
             >
               {t("haveAccount")}

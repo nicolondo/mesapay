@@ -1,6 +1,7 @@
+import { z } from "zod";
 import { mediaFileName, parseRange } from "@/lib/whatsapp/media";
-import { readMedia } from "@/lib/whatsapp/panel/media";
-import { panelRoute } from "../../../../../guard";
+import { readMedia, requestMedia } from "@/lib/whatsapp/panel/media";
+import { fail, json, limit, panelRoute, readJson } from "../../../../../guard";
 
 type Params = { id: string; messageId: string };
 
@@ -24,10 +25,20 @@ export const GET = panelRoute<Params>(async (_actor, req, { id, messageId }) => 
     return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${data.length}` } });
   }
   if (range) {
-    const part = data.subarray(range.start, range.end + 1);
-    return new Response(new Uint8Array(part), { status: 206, headers: {
+    // Vistas sobre el mismo búfer descifrado: ninguna copia más por petición.
+    const part = new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset + range.start, range.end + 1 - range.start);
+    return new Response(part, { status: 206, headers: {
       ...headers, "Content-Length": String(part.length), "Content-Range": `bytes ${range.start}-${range.end}/${data.length}`,
     } });
   }
-  return new Response(new Uint8Array(data), { status: 200, headers: { ...headers, "Content-Length": String(data.length) } });
+  return new Response(new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength), { status: 200, headers: { ...headers, "Content-Length": String(data.length) } });
+});
+
+const requestSchema = z.object({ action: z.literal("download") }).strict();
+
+/** Pide descargar un adjunto «a pedido» (historial antiguo, caducado o tope). */
+export const POST = panelRoute<Params>(async (actor, req, { id, messageId }) => {
+  if (!requestSchema.safeParse(await readJson(req)).success) return fail("invalid", 400);
+  await limit(actor, "bulk");
+  return json({ media: await requestMedia(id, messageId) });
 });

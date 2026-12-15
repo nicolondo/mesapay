@@ -27,7 +27,9 @@ const FIELD_ORDER: SettingsField[] = [
 const DEFAULT_FOLLOW_UP_DAY = "3";
 const inputId = (field: SettingsField) => `wa-${field}`;
 
-type Loaded = AgentSettings & { usage: AgentUsage };
+/** Total de audios e imágenes guardados frente al techo de almacenamiento. */
+type MediaStorage = { usedBytes: number; limitBytes: number; full: boolean };
+type Loaded = AgentSettings & { usage: AgentUsage; media?: MediaStorage };
 type ErrorKey = SettingsField | "followUpNeedsApproval" | "followUpBase";
 type SaveFlags = { auto: boolean; cancel: boolean };
 
@@ -248,6 +250,12 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
           ))}
         </dl>
       </section>
+
+      {settings.media?.full && (
+        <p className="wa-banner wa-banner--warn rounded-xl" role="status">
+          {t("settings.mediaFull", { limit: gigabytes(settings.media!.limitBytes, locale) })}
+        </p>
+      )}
 
       <section className="wa-card space-y-4" aria-labelledby="wa-voice-title">
         <h3 id="wa-voice-title" className="font-medium">{t("settings.voiceTitle")}</h3>
@@ -480,4 +488,8 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
       )}
     </form>
   );
+}
+
+function gigabytes(bytes: number, locale: string) {
+  return new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1024 ** 3);
 }

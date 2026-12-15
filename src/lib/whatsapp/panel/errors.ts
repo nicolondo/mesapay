@@ -16,6 +16,8 @@ export type PanelErrorCode =
   | "agent_unavailable"
   | "settings_conflict"
   | "unsupported_media"
+  | "media_unavailable"
+  | "no_phone"
   | "rate_limited";
 
 const STATUS: Record<PanelErrorCode, number> = {
@@ -36,6 +38,10 @@ const STATUS: Record<PanelErrorCode, number> = {
   settings_conflict: 409,
   // Adjunto de un tipo que el panel no sirve (ni se descarga).
   unsupported_media: 415,
+  // El adjunto no se puede pedir: sin referencia de descarga o ya descartado.
+  media_unavailable: 409,
+  // El chat aún no tiene número: el agente no puede atenderlo.
+  no_phone: 409,
   rate_limited: 429,
 };
 

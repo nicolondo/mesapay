@@ -53,7 +53,7 @@ describe("adjuntos en el hilo de WhatsApp", () => {
     expect(render("image", { state: "pending" })).toContain("Descargando la imagen…");
     expect(render("audio", { state: "unavailable", reason: "legacy" })).toContain("vuelve a vincular WhatsApp para recuperarlo si WhatsApp aún lo conserva".replace("vuelve", "Vuelve"));
     for (const locale of ["es", "en", "pt"] as const) {
-      for (const reason of ["expired", "too_large", "unsupported", "download_failed", "legacy"] as const) {
+      for (const reason of ["expired", "too_large", "unsupported", "download_failed", "unlinked", "legacy"] as const) {
         const html = render("audio", { state: "unavailable", reason }, locale);
         expect(html).toContain(catalogs[locale].adminWhatsapp.media.unavailable[reason].replace(/'/g, "&#x27;"));
         expect(html).not.toContain("<audio");
@@ -61,6 +61,19 @@ describe("adjuntos en el hilo de WhatsApp", () => {
       }
     }
     expect(render("image", { state: "unavailable", reason: "expired" }, "en")).toContain("WhatsApp no longer keeps it");
+  });
+
+  it("a pedido: explica el motivo y ofrece «Descargar audio/imagen», en los tres idiomas", () => {
+    for (const locale of ["es", "en", "pt"] as const) {
+      const m = catalogs[locale].adminWhatsapp.media;
+      for (const reason of ["old", "expired", "retry_later"] as const) {
+        const audio = render("audio", { state: "on_demand", reason }, locale);
+        expect(audio).toContain(m.onDemand[reason].replace(/'/g, "&#x27;"));
+        expect(audio).toContain(`>${m.downloadAudio}</button>`);
+        expect(audio).not.toContain("<audio");
+      }
+      expect(render("image", { state: "on_demand", reason: "old" }, locale)).toContain(`>${m.downloadImage}</button>`);
+    }
   });
 
   it("la URL codifica los ids y la duración se formatea en m:ss", () => {

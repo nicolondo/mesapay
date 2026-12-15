@@ -171,6 +171,10 @@ async function mergeMessages(tx: Tx, keep: string, remove: string) {
   await tx.$executeRaw`
     DELETE FROM "WaMedia" d USING (${pairs}) p JOIN "WaMessage" a ON a.id = p.survivor
      WHERE d."messageId" IN (p.survivor, p.duplicate) AND a."revokedAt" IS NOT NULL`;
+  // Un archivo ya descargado en el duplicado gana a uno sin descargar.
+  await tx.$executeRaw`
+    DELETE FROM "WaMedia" s USING (${pairs}) p JOIN "WaMedia" d ON d."messageId" = p.duplicate
+     WHERE s."messageId" = p.survivor AND s.status <> 'ready' AND d.status = 'ready'`;
   await tx.$executeRaw`
     UPDATE "WaMedia" d SET "messageId" = p.survivor FROM (${pairs}) p
      WHERE d."messageId" = p.duplicate AND NOT EXISTS (SELECT 1 FROM "WaMedia" s WHERE s."messageId" = p.survivor)`;

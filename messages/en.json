@@ -12851,7 +12851,9 @@
       "disconnect_pending": "Wait for the unlinking to finish before linking again.",
       "not_connected": "To turn the agent on, WhatsApp has to be connected. Check the Connection tab.",
       "settings_conflict": "These settings changed in another tab or device. Reload the page to see the current ones; nothing was saved.",
-      "unsupported_media": "This file is of a type that can't be shown here."
+      "unsupported_media": "This file is of a type that can't be shown here.",
+      "media_unavailable": "This file can no longer be downloaded.",
+      "no_phone": "This chat doesn't have a number yet: the agent can't reply until WhatsApp provides it."
     },
     "connection": {
       "eyebrow": "Linked device",
@@ -12996,7 +12998,8 @@
       "result": "{updated, plural, one {# chat updated} other {# chats updated}}{skipped, plural, =0 {.} one {; # skipped (excluded, do not contact or no longer exists).} other {; # skipped (excluded, do not contact or no longer exist).}}",
       "excludeTitle": "{count, plural, one {Exclude # chat?} other {Exclude # chats?}}",
       "excludeConfirm": "{count, plural, one {Exclude # chat} other {Exclude # chats}}",
-      "excludeHint": "Stops saving the selected chats in MESAPAY: deletes their saved messages here, cancels anything pending and turns the agent off. Nothing changes in WhatsApp and the contacts aren’t notified; you can include them again from the “Excluded” filter."
+      "excludeHint": "Stops saving the selected chats in MESAPAY: deletes their saved messages here, cancels anything pending and turns the agent off. Nothing changes in WhatsApp and the contacts aren’t notified; you can include them again from the “Excluded” filter.",
+      "noPhone": "{count, plural, one {# chat doesn't have a number yet: the agent can't reply until WhatsApp provides it.} other {# chats don't have a number yet: the agent can't reply until WhatsApp provides them.}}"
     },
     "exclude": {
       "title": "Exclude this chat?",
@@ -13026,7 +13029,8 @@
       "followUpOff": "Follow-up turned off in Settings",
       "followUpStopped": "Follow-ups stopped: check them in Settings",
       "followUpInFlight": "Follow-up on its way",
-      "excludeHint": "Stops saving this chat in MESAPAY: deletes its saved messages here, cancels anything pending and turns the agent off. Nothing changes in WhatsApp and the contact isn’t notified; you can include it again from the “Excluded” filter."
+      "excludeHint": "Stops saving this chat in MESAPAY: deletes its saved messages here, cancels anything pending and turns the agent off. Nothing changes in WhatsApp and the contact isn’t notified; you can include it again from the “Excluded” filter.",
+      "noPhone": "This chat doesn't have a number yet: the agent can't reply until WhatsApp provides it."
     },
     "author": {
       "contact": "Contact",
@@ -13266,7 +13270,8 @@
         "newYork": "New York time",
         "madrid": "Spain time (Madrid)",
         "utc": "Coordinated Universal Time (UTC)"
-      }
+      },
+      "mediaFull": "Stored audio and images reached the {limit} GB limit: history is no longer downloaded automatically. New incoming files and those you request from a chat are still downloaded."
     },
     "help": "How it works",
     "modeShort": {
@@ -13328,7 +13333,16 @@
         "too_large": "Unavailable: the file is too large to store.",
         "unsupported": "Unavailable: this format can't be shown here.",
         "download_failed": "Unavailable: it couldn't be downloaded from WhatsApp.",
-        "legacy": "Unavailable: it was imported before MESAPAY stored audio and images. Link WhatsApp again to recover it if WhatsApp still keeps it."
+        "legacy": "Unavailable: it was imported before MESAPAY stored audio and images. Link WhatsApp again to recover it if WhatsApp still keeps it.",
+        "unlinked": "Unavailable: WhatsApp was unlinked before it was downloaded. Link it again to recover it if WhatsApp still keeps it."
+      },
+      "downloadAudio": "Download audio",
+      "downloadImage": "Download image",
+      "loadFailed": "The file couldn't be loaded. Reload the page to try again.",
+      "onDemand": {
+        "old": "It's from older history: it isn't downloaded automatically.",
+        "expired": "WhatsApp no longer has it on its servers: we'll ask your phone for it.",
+        "retry_later": "Too many files were requested from the phone in the last hour. Try again later."
       }
     }
   }

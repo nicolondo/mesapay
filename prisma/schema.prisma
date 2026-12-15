@@ -5911,6 +5911,10 @@ model WaMessage {
 
 enum WaMediaStatus {
   pending
+  /// Con referencia guardada, sin descarga automática: historial de más de
+  /// 30 días, caducado en el historial, techo de almacenamiento o tope de
+  /// resubidas. El dueño lo pide desde el hilo.
+  on_demand
   ready
   failed
 }
@@ -5920,11 +5924,14 @@ enum WaMediaError {
   too_large
   unsupported
   download_failed
+  retry_later
+  unlinked
 }
 
 /// Nota de voz, audio o imagen de un mensaje, descargada por el worker.
 /// refEnc (claves de descarga de WhatsApp) se borra al terminar; dataEnc es
 /// el archivo cifrado (AES-256-GCM). Nunca seleccionar dataEnc en listados.
+/// lane: 0 en vivo, 1 pedido a mano, 2 historial (orden de la cola).
 model WaMedia {
   messageId       String        @id
   message         WaMessage     @relation(fields: [messageId], references: [id], onDelete: Cascade)
@@ -5934,16 +5941,20 @@ model WaMedia {
   ptt             Boolean       @default(false)
   bytes           Int?
   durationSeconds Int?
+  lane            Int           @default(2)
+  sentAt          DateTime
   refEnc          String?
   dataEnc         Bytes?
   attempts        Int           @default(0)
-  reuploaded      Boolean       @default(false)
+  reuploadedAt    DateTime?
+  requestedAt     DateTime?
   nextAttemptAt   DateTime      @default(now())
   claimedAt       DateTime?
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
-  @@index([status, nextAttemptAt])
+  @@index([status, lane, sentAt])
+  @@index([reuploadedAt])
 }
 
 enum WaOutboxStatus {

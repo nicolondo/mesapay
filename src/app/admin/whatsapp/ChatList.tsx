@@ -17,7 +17,7 @@ export type ChatFiltersState = {
   status: "" | "paused" | "escalated" | "opted_out" | "excluded" | "linked" | "unlinked" | "identity";
 };
 type BulkAction = "sales" | "support" | "off" | "exclude";
-type BulkResult = { requested: number; updated: number; skipped: number };
+type BulkResult = { requested: number; updated: number; skipped: number; noPhone?: number };
 
 function query(filters: ChatFiltersState, extra: { cursor?: string | null; limit?: number } = {}) {
   const params = new URLSearchParams();
@@ -175,7 +175,8 @@ export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
     setBulkBusy(true); setBulkResult(null); setExcludeError(null);
     try {
       const result = await api<BulkResult>("chats", { method: "POST", body: { ids: [...selected], action } });
-      setBulkResult(t("bulk.result", { updated: result.updated, skipped: result.skipped }));
+      const summary = t("bulk.result", { updated: result.updated, skipped: result.skipped });
+      setBulkResult(result.noPhone ? `${summary} ${t("bulk.noPhone", { count: result.noPhone })}` : summary);
       setSelected(new Set());
       setAnchor(null);
       setConfirmExclude(false);

@@ -11,7 +11,8 @@ import { acquire, activeConnection, authFailure, confirmStableAuth, releaseClose
 import type { Transport, TransportEvent, WireMessage } from "@/lib/whatsapp/transport";
 import { drainHistory, inbound, revoke, stageHistory } from "./inbound";
 import { ContactHints, identity, pair, reconcilePage, type IdentitySession } from "./identities";
-import { downloadNextMedia, recoverMedia } from "./media";
+import { MEDIA_HISTORY_INTERVAL_MS, MEDIA_LANE } from "@/lib/whatsapp/media";
+import { downloadNextMedia, dropPendingMedia, recoverMedia } from "./media";
 import { acknowledge, recoverSending, rejected, sendNext } from "./outbound";
 
 type Factory = (epoch: number) => Promise<Transport>;
@@ -45,6 +46,7 @@ export class WhatsAppWorker {
   private spill?: { messages: WireMessage[]; saved: Promise<void>; flush: () => void };
   get pendingMessages() { return this.queued + (this.spill?.messages.length ?? 0); }
   private failed = false;
+  private historyAt = 0;
   private readonly shutdown = new AbortController();
 
   constructor(private readonly factory: Factory, private readonly ai?: { agent: ClaudeClient; judge: JudgeClient }) {}
@@ -105,6 +107,7 @@ export class WhatsAppWorker {
     }
     if (code === 401) {
       await clearAll(this.epoch);
+      await dropPendingMedia(this.epoch);
       await this.publish({ status: "logged_out", desiredState: "disconnected", lastError: "logged_out", agentEnabled: false, connectedAt: null, phoneE164: null, displayName: null });
       return;
     }
@@ -284,6 +287,7 @@ export class WhatsAppWorker {
         failed = true;
       }
       await clearAll(this.epoch);
+      await dropPendingMedia(this.epoch);
       await recoverSending(this.epoch);
       this.retryAt = this.failures = 0;
       await this.publish({
@@ -314,7 +318,12 @@ export class WhatsAppWorker {
   // Descargas de adjuntos en su propio bucle, nunca en la cola de eventos.
   async media() {
     const session = this.current;
-    if (session?.open && !this.stopping) await downloadNextMedia(this.epoch, session.socket, session.abort.signal);
+    if (session?.open && !this.stopping) {
+      // El historial toma turno como mucho una vez cada MEDIA_HISTORY_INTERVAL_MS.
+      const history = Date.now() >= this.historyAt;
+      const lane = await downloadNextMedia(this.epoch, session.socket, session.abort.signal, history);
+      if (lane === MEDIA_LANE.history) this.historyAt = Date.now() + MEDIA_HISTORY_INTERVAL_MS;
+    }
     // Siempre espaciar: como mucho una descarga por intervalo.
     return false;
   }

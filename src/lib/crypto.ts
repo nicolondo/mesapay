@@ -75,8 +75,9 @@ export function tryDecrypt(payload: string | null | undefined): string | null {
 export function encryptBytes(plaintext: Uint8Array): Buffer {
   const iv = randomBytes(IV_BYTES);
   const cipher = createCipheriv("aes-256-gcm", keyBuffer(), iv) as CipherGCM;
-  const enc = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-  return Buffer.concat([iv, cipher.getAuthTag(), enc]);
+  const enc = cipher.update(plaintext);
+  const rest = cipher.final();
+  return Buffer.concat([iv, cipher.getAuthTag(), enc, rest]);
 }
 
 export function decryptBytes(payload: Uint8Array): Buffer {
@@ -90,7 +91,10 @@ export function decryptBytes(payload: Uint8Array): Buffer {
     buf.subarray(0, IV_BYTES),
   ) as DecipherGCM;
   decipher.setAuthTag(buf.subarray(IV_BYTES, IV_BYTES + TAG_BYTES));
-  return Buffer.concat([decipher.update(buf.subarray(IV_BYTES + TAG_BYTES)), decipher.final()]);
+  const plaintext = decipher.update(buf.subarray(IV_BYTES + TAG_BYTES));
+  // GCM no retiene bloques: final() sólo verifica la etiqueta (sin copiar todo otra vez).
+  const rest = decipher.final();
+  return rest.length ? Buffer.concat([plaintext, rest]) : plaintext;
 }
 
 /** Bytes added by `encryptBytes` to the plaintext. */

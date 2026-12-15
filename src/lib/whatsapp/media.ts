@@ -11,6 +11,17 @@ export const MEDIA_MAX_BYTES: Record<MediaKind, number> = {
   image: 8 * 1024 * 1024,
 };
 
+/** El historial sólo se descarga solo si el mensaje es de los últimos 30 días. */
+export const MEDIA_HISTORY_DAYS = 30;
+/** Techo del total guardado: al alcanzarlo, el historial deja de descargarse solo. */
+export const MEDIA_STORAGE_LIMIT_BYTES = 2 * 1024 ** 3;
+/** Pedidos de resubida al teléfono por hora (sólo en vivo y a pedido). */
+export const MEDIA_REUPLOADS_PER_HOUR = 20;
+/** El historial va más despacio que lo vivo: una descarga cada tantos ms. */
+export const MEDIA_HISTORY_INTERVAL_MS = 6_000;
+/** Carriles de la cola, en orden de prioridad. */
+export const MEDIA_LANE = { live: 0, requested: 1, history: 2 } as const;
+
 /** Únicos tipos que el panel sirve. Cualquier otro queda «unsupported». */
 export const MEDIA_MIME_TYPES = [
   "audio/ogg", "audio/mpeg", "audio/mp4", "audio/aac", "audio/amr",

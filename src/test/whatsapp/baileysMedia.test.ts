@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
-import { encryptedStream } from "baileys";
+import { EventEmitter } from "node:events";
+import { aesEncryptGCM, encryptedStream, hkdf, proto } from "baileys";
 import { afterEach, expect, it, vi } from "vitest";
 import { BaileysTransport } from "@/lib/whatsapp/baileysTransport";
 import { MediaDownloadError, type MediaRef } from "@/lib/whatsapp/transport";
@@ -68,6 +69,56 @@ it("el tope corta la descarga aunque el tamaño no venga declarado", async () =>
   expect(declared).not.toHaveBeenCalled();
   serve(200, body);
   expect(await failure(transport.downloadMedia({ ...ref, fileLength: undefined }, options(100_000)))).toBe("too_large");
+});
+
+// Socket mínimo: sólo lo que usa reuploadMedia.
+function connected() {
+  const ev = new EventEmitter();
+  const sent: unknown[] = [];
+  const transport = new BaileysTransport(1);
+  Object.assign(transport as object, {
+    open: true,
+    socket: { ev, sendNode: async (node: unknown) => { sent.push(node); }, getMediaHost: () => "mmg.whatsapp.net" },
+    session: { state: { creds: { me: { id: "573009998877:4@s.whatsapp.net" } } } },
+  });
+  return { transport, ev, sent };
+}
+// Respuesta del teléfono cifrada como la cifra WhatsApp (MediaRetryNotification).
+function phoneAnswer(mediaKey: string, messageId: string, result: number, directPath?: string) {
+  const plaintext = proto.MediaRetryNotification.encode({ stanzaId: messageId, directPath, result }).finish();
+  const iv = randomBytes(12);
+  const key = hkdf(Buffer.from(mediaKey, "base64"), 32, { info: "WhatsApp Media Retry Notification" });
+  return { key: { id: messageId }, media: { ciphertext: aesEncryptGCM(plaintext, key, iv, Buffer.from(messageId)), iv } };
+}
+
+it("resubida: un único pedido, ruta nueva y el listener se retira (también al vencer el plazo)", async () => {
+  const { ref } = await encrypted(randomBytes(10), "audio");
+  const ok = connected();
+  const pending = ok.transport.reuploadMedia({ messageId: "MSG1", fromMe: false }, ref, new AbortController().signal);
+  await vi.waitFor(() => expect(ok.sent.length).toBe(1));
+  expect(ok.ev.listenerCount("messages.media-update")).toBe(1);
+  // Otro mensaje no responde a este pedido.
+  ok.ev.emit("messages.media-update", [phoneAnswer(ref.mediaKey, "OTRO", proto.MediaRetryNotification.ResultType.SUCCESS, "/x")]);
+  ok.ev.emit("messages.media-update", [phoneAnswer(ref.mediaKey, "MSG1", proto.MediaRetryNotification.ResultType.SUCCESS, "/v/t62/nuevo.enc")]);
+  expect(await pending).toMatchObject({ directPath: "/v/t62/nuevo.enc", url: "https://mmg.whatsapp.net/v/t62/nuevo.enc" });
+  expect(ok.ev.listenerCount("messages.media-update")).toBe(0);
+
+  // El teléfono ya no lo tiene: «gone» y sin listener.
+  const missing = connected();
+  const refused = missing.transport.reuploadMedia({ messageId: "MSG2", fromMe: false }, ref, new AbortController().signal);
+  await vi.waitFor(() => expect(missing.sent.length).toBe(1));
+  missing.ev.emit("messages.media-update", [phoneAnswer(ref.mediaKey, "MSG2", proto.MediaRetryNotification.ResultType.NOT_FOUND)]);
+  expect(await failure(refused)).toBe("gone");
+  expect(missing.ev.listenerCount("messages.media-update")).toBe(0);
+
+  // Sin respuesta: el plazo (o el apagado) lo corta y retira el listener.
+  const silent = connected();
+  const abort = new AbortController();
+  const waiting = silent.transport.reuploadMedia({ messageId: "MSG3", fromMe: false }, ref, abort.signal);
+  await vi.waitFor(() => expect(silent.ev.listenerCount("messages.media-update")).toBe(1));
+  abort.abort();
+  expect(await failure(waiting)).toBe("failed");
+  expect(silent.ev.listenerCount("messages.media-update")).toBe(0);
 });
 
 it("sin sesión abierta no pide resubidas", async () => {

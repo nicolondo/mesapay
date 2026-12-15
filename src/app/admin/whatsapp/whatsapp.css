@@ -271,3 +271,6 @@
 .wa-media-dialog::backdrop { background: rgba(10, 8, 7, .72); }
 .wa-media-dialog-body { display: grid; justify-items: center; gap: 12px; padding: 12px; }
 .wa-media-dialog-body img { display: block; max-width: 100%; max-height: calc(100dvh - 120px); object-fit: contain; border-radius: 8px; }
+.wa-media-demand { display: grid; justify-items: start; gap: 6px; }
+.wa-no-phone { flex-basis: 100%; font-size: 12px; color: #7a4f0e; }
+.wa-segmented label.is-disabled { opacity: .5; cursor: not-allowed; }

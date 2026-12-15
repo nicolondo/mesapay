@@ -2,9 +2,10 @@ import { db } from "@/lib/db";
 import { decrypt } from "@/lib/crypto";
 import { contactIdentity, messageId, safeMessage } from "./wire";
 import {
-  Browsers, BufferJSON, DEFAULT_CONNECTION_CONFIG, downloadContentFromMessage, fetchLatestWaWebVersion, initAuthCreds,
+  Browsers, BufferJSON, DEFAULT_CONNECTION_CONFIG, decryptMediaRetryData, downloadContentFromMessage, encryptMediaRetryRequest,
+  fetchLatestWaWebVersion, getUrlFromDirectPath, initAuthCreds,
   makeCacheableSignalKeyStore, makeWASocket, normalizeMessageContent, proto, toNumber,
-  type AuthenticationCreds, type BinaryNode, type Contact, type SignalKeyStore,
+  type AuthenticationCreds, type BaileysEventMap, type BinaryNode, type Contact, type SignalKeyStore,
   type WAMessage, type WASocket, type WAVersion,
 } from "baileys";
 import * as auth from "./store/authKeys";
@@ -349,35 +350,46 @@ export class BaileysTransport implements Transport {
     return Buffer.concat(chunks);
   }
 
-  // updateMediaMessage espera el aviso del teléfono sin plazo propio
-  // (bindWaitForEvent sin timeout): acotarlo aquí. Un único intento.
+  // Equivale a updateMediaMessage de Baileys 7.2.2, pero con plazo propio:
+  // la versión de la biblioteca espera messages.media-update sin timeout y
+  // deja el listener puesto hasta cerrar el socket. Aquí se retira siempre.
   async reuploadMedia(target: MediaTarget, ref: MediaRef, signal: AbortSignal) {
-    if (this.closed || !this.socket || !this.open) throw new MediaDownloadError("failed");
-    const content = mediaContent(ref);
-    const message = {
-      key: { remoteJid: ref.remoteJid, id: target.messageId, fromMe: target.fromMe },
-      message: ref.kind === "audio" ? { audioMessage: content } : { imageMessage: content },
-    } as WAMessage;
+    const socket = this.socket;
+    const me = this.session?.state.creds.me?.id;
+    if (this.closed || !socket || !this.open || !me) throw new MediaDownloadError("failed");
+    const mediaKey = Buffer.from(ref.mediaKey, "base64");
+    const key = { remoteJid: ref.remoteJid, id: target.messageId, fromMe: target.fromMe };
     const limit = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+    let listener!: (updates: BaileysEventMap["messages.media-update"]) => void;
     let stop!: () => void;
-    const aborted = new Promise<never>((_, reject) => {
+    const answer = new Promise<string>((resolve, reject) => {
       stop = () => reject(new MediaDownloadError("failed"));
       limit.addEventListener("abort", stop, { once: true });
+      listener = updates => {
+        const update = updates.find(item => item.key.id === target.messageId);
+        if (!update) return;
+        try {
+          if (update.error || !update.media) throw new MediaDownloadError("gone");
+          const media = decryptMediaRetryData(update.media, mediaKey, target.messageId);
+          if (media.result !== proto.MediaRetryNotification.ResultType.SUCCESS || !media.directPath) throw new MediaDownloadError("gone");
+          resolve(media.directPath);
+        } catch {
+          reject(new MediaDownloadError("gone"));
+        }
+      };
+      socket.ev.on("messages.media-update", listener);
     });
+    answer.catch(() => {});
     try {
-      // Al vencer el plazo la promesa sigue esperando hasta cerrar la conexión.
-      const update = this.socket.updateMediaMessage(message);
-      update.catch(() => {});
-      await Promise.race([update, aborted]);
+      await socket.sendNode(encryptMediaRetryRequest(key, mediaKey, me));
+      const directPath = await answer;
+      return { ...ref, directPath, url: getUrlFromDirectPath(directPath, socket.getMediaHost()) };
     } catch (error) {
-      throw error instanceof MediaDownloadError ? error : new MediaDownloadError("gone");
+      throw error instanceof MediaDownloadError ? error : new MediaDownloadError("failed");
     } finally {
+      socket.ev.off("messages.media-update", listener);
       limit.removeEventListener("abort", stop);
-      aborted.catch(() => {});
     }
-    // updateMediaMessage reescribe directPath y url del mismo objeto.
-    if (!content.directPath) throw new MediaDownloadError("gone");
-    return { ...ref, directPath: content.directPath, url: content.url ?? undefined };
   }
 
   async close() {

@@ -5,7 +5,7 @@ import { safeMediaRef } from "./media";
 export const nameRank = { push: 0, verified: 1, saved: 2 } as const;
 
 export type ContactFields = {
-  id?: string; name?: string; verifiedName?: string; notify?: string; lid?: string; phoneNumber?: string;
+  id?: string; name?: string; verifiedName?: string; notify?: string; lid?: string; phoneNumber?: string; username?: string;
 };
 
 // PUSH_NAME sólo lleva id y notify. El nombre y el alias son independientes.
@@ -14,9 +14,13 @@ export function contactIdentity(contact: ContactFields): Identity[] {
   if (!jid) return [];
   const alt = jid.endsWith("@lid") ? contact.phoneNumber : contact.lid;
   const altJid = alt ? individualJid(alt) : undefined;
-  const saved = contact.name?.trim();
+  // El historial rellena name con el usuario que eligió el propio contacto
+  // (history.js: displayName || name || username): eso no es un nombre guardado.
+  const username = contact.username?.trim();
+  const name = contact.name?.trim();
+  const saved = name && name !== username ? name : undefined;
   const verified = contact.verifiedName?.trim();
-  const pushName = (saved || verified || contact.notify?.trim())?.slice(0, 200);
+  const pushName = (saved || verified || contact.notify?.trim() || name)?.slice(0, 200);
   if (!pushName && !altJid) return [];
   return [{ jid, altJid, pushName, nameSource: saved ? "saved" : verified ? "verified" : "push" }];
 }

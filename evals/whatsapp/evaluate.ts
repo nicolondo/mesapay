@@ -1,0 +1,122 @@
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { PrismaClient } from "@prisma/client";
+import { checks, type Scenario } from "./checks";
+import { systemBlocks } from "../../src/lib/whatsapp/agent/prompt";
+import { tools } from "../../src/lib/whatsapp/agent/tools";
+import { claudeClient, modelName, type ClaudeClient } from "../../src/lib/whatsapp/agent/client";
+
+const folder = "evals/whatsapp";
+const cases: Scenario[] = readdirSync(folder).filter(f => f.endsWith(".jsonl")).sort().flatMap(file =>
+  readFileSync(folder + "/" + file, "utf8").trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line)));
+
+// Referencia local de Opus 5.5 en USD por millón de tokens. La repetición
+// de turnos y el razonamiento real son desconocidos antes de ejecutar.
+const cost = (input: number, output: number, write: number, read: number) =>
+  (input * 4 + output * 20 + write * 8 + read * 0.2) / 1e6;
+const prefix = Math.ceil(JSON.stringify([systemBlocks(""), tools]).length / 3.2);
+const cold = cost(1300, 1600, prefix, prefix);
+const warm = cost(1300, 1600, 0, 2 * prefix);
+const estimate = { model: modelName(), cases: cases.length, prefix, callsPerCase: 2, inputPerCase: 1300, outputPerCase: 1600,
+  coldUSD: cold, warmUSD: warm, totalUSD: cold + (cases.length - 1) * warm, allColdUSD: cold * cases.length };
+const fake = process.argv.includes("--fake");
+const simulated: ClaudeClient = async () => ({
+  model: "fake", stop_reason: "end_turn", usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+  content: [{ type: "text", text: JSON.stringify({ mensajes: ["Hola, ¿cómo te puedo ayudar?"] }), citations: null }],
+});
+
+async function evaluate() {
+  console.info(JSON.stringify(estimate));
+  if (!fake && process.env.WHATSAPP_EVAL_CONFIRM !== "ACEPTO_EL_COSTE") {
+    console.info("Estimación sin ejecución. Para autorizar el gasto define WHATSAPP_EVAL_CONFIRM=ACEPTO_EL_COSTE.");
+    return;
+  }
+  if (!fake && (!process.env.ANTHROPIC_API_KEY || modelName() !== "claude-opus-5-5")) throw new Error("WA_EVAL_MODEL_OR_KEY");
+  if (process.env.NODE_ENV === "production") throw new Error("WA_EVAL_LOCAL_ONLY");
+  const url = new URL(process.env.WHATSAPP_EVAL_POSTGRES_URL ?? "");
+  if (url.protocol !== "postgresql:" || !["127.0.0.1", "localhost"].includes(url.hostname) ||
+      url.pathname !== "/postgres" || url.search || url.hash) throw new Error("WA_EVAL_LOCAL_ONLY");
+  const suffix = Array.from(randomBytes(12), n => String.fromCharCode(97 + n % 26)).join("");
+  const name = "mesapay_wa_eval_" + suffix + "_test";
+  const admin = new PrismaClient({ datasourceUrl: url.href, log: [] });
+  let created = false;
+  let db: PrismaClient | undefined;
+  try {
+    await admin.$executeRawUnsafe('CREATE DATABASE "' + name + '"');
+    created = true;
+    url.pathname = "/" + name;
+    process.env.DATABASE_URL = url.href;
+    process.env.MESAPAY_SECRET_KEY = randomBytes(32).toString("hex");
+    execFileSync(process.execPath, ["node_modules/prisma/build/index.js", "migrate", "deploy"], {
+      stdio: "pipe", env: { ...process.env, CHECKPOINT_DISABLE: "1" },
+    });
+    db = new PrismaClient({ log: [] });
+    (globalThis as typeof globalThis & { prisma?: PrismaClient }).prisma = db;
+    const { WhatsAppWorker } = await import("../../src/worker/whatsapp/worker");
+    const { FakeTransport } = await import("../../src/lib/whatsapp/fakeTransport");
+    const { resolveChat, transitionChat } = await import("../../src/lib/whatsapp/store/chats");
+    const { runNext } = await import("../../src/lib/whatsapp/agent/run");
+    const { sendNext } = await import("../../src/worker/whatsapp/outbound");
+    const { databaseNow } = await import("../../src/lib/whatsapp/store/clock");
+    const { decrypt } = await import("../../src/lib/crypto");
+    const owner = await db.user.create({ data: { role: "platform_admin", email: "eval@example.invalid", passwordHash: "unused" } });
+    await db.waConnection.create({ data: { desiredState: "connected", agentEnabled: true, ownerUserId: owner.id } });
+    await db.waAgentSettings.create({ data: { debounceSeconds: 0, dailyBudgetRuns: cases.length, businessHours: { start: 0, end: 24 } } });
+    const socket = new FakeTransport();
+    const worker = new WhatsAppWorker(async () => socket);
+    const results = [];
+    const client = fake ? simulated : claudeClient();
+    try {
+      if (!await worker.start()) throw new Error("WA_EVAL_LEASE");
+      await worker.control();
+      await socket.emit({ type: "open" });
+      const epoch = (await db.waConnection.findUniqueOrThrow({ where: { id: "platform" } })).leaseEpoch;
+      for (const [i, scenario] of cases.entries()) {
+        if (!await worker.heartbeat()) throw new Error("WA_EVAL_LEASE");
+        const jid = "57300" + String(i).padStart(7, "0") + "@s.whatsapp.net";
+        const c = await resolveChat({ jid });
+        await transitionChat(c.id, c.version, { agentMode: scenario.modo === "venta" ? "sales" : "support" });
+        for (const [j,text] of scenario.mensajes_cliente.entries()) {
+          await socket.emit({ type: "message", message: { jid, fromMe: false, messageId: "in-" + j, timestampMs: Date.now() + j, kind: "text", text } });
+        }
+        const heartbeat = setInterval(() => { void worker.heartbeat().catch(() => worker.requestStop()); }, 10000);
+        try { await runNext(epoch, client, async () => {}); }
+        finally { clearInterval(heartbeat); }
+        const rows = await db.waOutbox.findMany({ where: { chatId: c.id, status: "queued" }, orderBy: { notBefore: "asc" } });
+        for (const row of rows) {
+          await db.waOutbox.update({ where: { id: row.id }, data: { notBefore: await databaseNow() } });
+          await sendNext(epoch, socket, new AbortController().signal, async () => {});
+          if (socket.sent.at(-1)?.messageId === row.waMessageId) await socket.emit({ type: "ack", messageId: row.waMessageId });
+        }
+        const messages = socket.sent.filter(m => m.jid === jid).map(m => m.text);
+        const run = await db.waAgentRun.findFirstOrThrow({ where: { chatId: c.id } });
+        const verification = checks(scenario, messages);
+        const crm = await db.waChat.findUniqueOrThrow({ where: { id: c.id }, select: {
+          agentState: true, escalationCode: true,
+          lead: { select: { name: true, city: { select: { name: true } }, businessType: true, stage: true, unitsCount: true } },
+          contact: { select: { name: true, role: true, email: true } },
+        } });
+        results.push({ ...scenario, messages, checks: verification, crm,
+          actions: run.toolCallsEnc ? JSON.parse(decrypt(run.toolCallsEnc)) : [], outcome: run.outcome,
+          fallback: run.fallbackUsed, model: run.servedModel,
+          tokens: { input: run.inputTokens, output: run.outputTokens, write: run.cacheWriteTokens, read: run.cacheReadTokens },
+          usd: cost(run.inputTokens, run.outputTokens, run.cacheWriteTokens, run.cacheReadTokens) });
+      }
+    } finally { await worker.stop(); }
+    const report = process.env.WHATSAPP_EVAL_REPORT ?? "/tmp/mesapay-whatsapp-" + suffix + ".json";
+    const summary = {
+      failed: results.filter(r => Object.values(r.checks).includes(false)).length,
+      review: results.filter(r => Object.values(r.checks).includes("review")).length,
+      estimatedUsageUSD: results.reduce((sum, r) => sum + r.usd, 0),
+    };
+    writeFileSync(report, JSON.stringify({ fake, estimate, summary, results }, null, 2), { mode: 0o600, flag: "wx" });
+    console.info("Informe", report);
+  } finally {
+    await db?.$disconnect();
+    try { if (created) await admin.$executeRawUnsafe('DROP DATABASE "' + name + '"'); }
+    finally { await admin.$disconnect(); }
+  }
+}
+
+evaluate().catch(() => { console.error("WA_EVAL_FAILED"); process.exitCode = 1; });

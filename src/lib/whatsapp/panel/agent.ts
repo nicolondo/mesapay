@@ -12,6 +12,12 @@ export type AgentSummary = {
   /** Sólo la hora: el texto ya está en el hilo. */
   lastReply: { at: string } | null;
   lastRun: { at: string; outcome: WaRunOutcome | null } | null;
+  /**
+   * Seguimiento en soporte (sólo en chats en modo soporte). `next` es la
+   * primera fecha posible según el agente (WaChat.nextFollowUpAt, de solo
+   * lectura); `pending`, un seguimiento esperando tu aprobación.
+   */
+  followUp: { enabled: boolean; next: string | null; pending: boolean } | null;
 };
 
 /** Estado y resumen del agente en un chat. Sin tokens ni costes. */
@@ -44,10 +50,19 @@ export async function chatAgent(chatId: string, now = new Date()): Promise<Agent
     loop: availability.loop,
     pauseHoursAfterHuman: settings.pauseHoursAfterHuman,
   });
+  const support = chat.agentMode === "support" && chat.storage === "full" && !chat.optedOutAt && chat.agentState !== "opted_out";
+  const pending = support && settings.followUpDays.length > 0 && !!await db.waOutbox.findFirst({
+    where: { chatId, status: "proposed", agentRun: { trigger: "followup" } }, select: { id: true },
+  });
   return {
     status,
     lastReply: lastReply ? { at: lastReply.sentAt.toISOString() } : null,
     lastRun: lastRun ? { at: lastRun.startedAt.toISOString(), outcome: lastRun.outcome } : null,
+    followUp: support ? {
+      enabled: settings.followUpDays.length > 0,
+      next: settings.followUpDays.length ? chat.nextFollowUpAt?.toISOString() ?? null : null,
+      pending,
+    } : null,
   };
 }
 

@@ -40,7 +40,15 @@ export const businessHoursSchema = z.object({
 export type BusinessHours = z.infer<typeof businessHoursSchema>;
 export const DEFAULT_BUSINESS_HOURS: BusinessHours = { start: "07:00", end: "22:00", timeZone: "America/Bogota" };
 
-/** Contrato de WaAgentSettings (T5). Los reservados para seguimientos no se editan aquí. */
+/** Seguimiento en soporte: de 0 a 3 intervalos de 1 a 365 días ([] = apagado). */
+export const FOLLOW_UP_MAX = 3;
+export const followUpDaysSchema = z.array(z.number().int().min(1).max(365)).max(FOLLOW_UP_MAX);
+
+/**
+ * Contrato de WaAgentSettings. Los dos campos de seguimiento son opcionales:
+ * si faltan, no cambian. Pasar a enviar seguimientos SIN aprobación exige
+ * `confirmAutoSend: true` (el panel lo pide en un diálogo aparte).
+ */
 export const settingsSchema = z.object({
   // Entra al contexto del agente: una sola línea, sin caracteres de control.
   agentName: z.string().trim().max(40).regex(SINGLE_LINE).nullable(),
@@ -56,9 +64,16 @@ export const settingsSchema = z.object({
   dailyBudgetRuns: z.number().int().min(0).max(10_000),
   markReadOnReply: z.boolean(),
   approvedFacts: z.string().max(8000),
+  followUpDays: followUpDaysSchema.optional(),
+  followUpNeedsApproval: z.boolean().optional(),
+  confirmAutoSend: z.literal(true).optional(),
 }).strict().refine(value => value.maxDebounceSeconds >= value.debounceSeconds, { path: ["maxDebounceSeconds"] });
 
-export type SettingsInput = z.infer<typeof settingsSchema>;
+type ParsedSettings = z.infer<typeof settingsSchema>;
+export type SettingsInput = Omit<ParsedSettings, "followUpDays" | "followUpNeedsApproval" | "confirmAutoSend"> & {
+  followUpDays: number[];
+  followUpNeedsApproval: boolean;
+};
 export type AgentSettings = SettingsInput & {
   approvedFactsVersion: number;
   agentEnabled: boolean;
@@ -90,6 +105,9 @@ export async function readSettings(): Promise<AgentSettings> {
     dailyBudgetRuns: row.dailyBudgetRuns,
     markReadOnReply: row.markReadOnReply,
     approvedFacts: tryDecrypt(row.approvedFactsEnc) ?? "",
+    // Una lista guardada fuera de rango la trata el agente como apagada.
+    followUpDays: followUpDaysSchema.safeParse(row.followUpDays).success ? row.followUpDays : [],
+    followUpNeedsApproval: row.followUpNeedsApproval,
     approvedFactsVersion: row.approvedFactsVersion,
     agentEnabled: connection.agentEnabled,
     agentAvailable: WHATSAPP_AGENT_AVAILABLE,
@@ -105,8 +123,18 @@ export function invalidFields(error: z.ZodError): string[] {
 export async function updateSettings(input: unknown) {
   const parsed = settingsSchema.safeParse(input);
   if (!parsed.success) throw new PanelError("invalid", invalidFields(parsed.error));
-  const next = { ...parsed.data, agentName: parsed.data.agentName || null };
+  const { confirmAutoSend, ...data } = parsed.data;
   const current = await readSettings();
+  const next: SettingsInput = {
+    ...data, agentName: data.agentName || null,
+    followUpDays: data.followUpDays ?? current.followUpDays,
+    followUpNeedsApproval: data.followUpNeedsApproval ?? current.followUpNeedsApproval,
+  };
+  // Que los seguimientos salgan solos es un riesgo (bloqueo por WhatsApp):
+  // el cambio exige confirmación explícita además del diálogo del panel.
+  if (current.followUpNeedsApproval && !next.followUpNeedsApproval && !confirmAutoSend) {
+    throw new PanelError("invalid", ["followUpNeedsApproval"]);
+  }
   const changed = (Object.keys(next) as (keyof SettingsInput)[])
     .filter(key => JSON.stringify(next[key]) !== JSON.stringify(current[key]));
   if (!changed.length) return { changed, settings: current };

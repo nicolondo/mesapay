@@ -10,6 +10,7 @@ import {
   rankSuppliers,
   type SupplierSearchItem,
 } from "@/lib/suppliers/supplierSearch";
+import { unmatchedSupplierText } from "@/lib/suppliers/unmatchedSupplier";
 
 /** Proveedor tal como lo recibe el campo: `{ id, name, taxId?, aliases? }`. */
 export type SupplierOption = SupplierSearchItem;
@@ -39,6 +40,13 @@ export type SupplierComboboxProps = {
   "aria-labelledby"?: string;
   "aria-describedby"?: string;
   "aria-invalid"?: boolean;
+  /**
+   * Opcional: avisa lo escrito que NO quedó como proveedor elegido (texto
+   * recortado), o null cuando no hay (se eligió, se creó o se borró). Así
+   * el anfitrión puede marcar el campo y bloquear el guardado en vez de
+   * perder lo escrito. Sin esta propiedad el campo se comporta como antes.
+   */
+  onUnmatchedTextChange?: (text: string | null) => void;
 };
 
 const RECENT_KEY = "mesapay.recentSuppliers";
@@ -123,6 +131,7 @@ export function SupplierCombobox({
   "aria-labelledby": ariaLabelledBy,
   "aria-describedby": ariaDescribedBy,
   "aria-invalid": ariaInvalid,
+  onUnmatchedTextChange,
 }: SupplierComboboxProps) {
   const t = useTranslations("supplierCombobox");
   const listId = useId();
@@ -296,6 +305,18 @@ export function SupplierCombobox({
       ?.scrollIntoView({ block: "nearest" });
   }, [open, active]);
 
+  // Texto pendiente (escrito, no elegido) hacia el anfitrión que lo pida.
+  // Se avisa DESPUÉS de cada render: al salir del campo con el nombre exacto
+  // ya quedó elegido, y no se reporta como pendiente.
+  const unmatched = unmatchedSupplierText(value, query);
+  const unmatchedCb = useRef(onUnmatchedTextChange);
+  useEffect(() => {
+    unmatchedCb.current = onUnmatchedTextChange;
+  });
+  useEffect(() => {
+    unmatchedCb.current?.(unmatched);
+  }, [unmatched]);
+
   // `required` exige elegir de la lista: escribir un nombre no basta.
   useEffect(() => {
     inputRef.current?.setCustomValidity(required && value === null && typed ? t("pickOne") : "");
@@ -331,7 +352,7 @@ export function SupplierCombobox({
           if (!open) openList(-1);
         }}
         onKeyDown={onKeyDown}
-        className="w-full min-h-[44px] pl-3 pr-11 rounded-lg border border-op-border bg-op-bg text-base sm:text-sm text-op-text placeholder:text-op-muted focus:outline-none focus:border-op-text/40 disabled:opacity-60 scroll-mt-16"
+        className="w-full min-h-[44px] pl-3 pr-11 rounded-lg border border-op-border bg-op-bg text-base sm:text-sm text-op-text placeholder:text-op-muted focus:outline-none focus:border-op-text/40 disabled:opacity-60 scroll-mt-16 aria-[invalid=true]:border-danger aria-[invalid=true]:bg-danger/5"
       />
       {name !== undefined && <input type="hidden" name={name} value={value ?? ""} />}
       {text !== "" && !disabled && (

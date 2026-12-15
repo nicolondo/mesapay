@@ -11,7 +11,7 @@
 // El proveedor se elige o se crea ahí mismo («+ Nuevo proveedor»): una hoja
 // encima del gasto, sin perder lo que ya se escribió.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import {
   scrollDialogBodyScroll,
@@ -43,10 +43,16 @@ import {
   type SupplierTaxIdType,
 } from "@/lib/erp/supplierTaxId";
 import { MoneyInput } from "@/components/MoneyInput";
+import { Icon } from "@/components/ui/Icon";
 import { formatExpenseNumber } from "@/lib/erp/expenseNumberFormat";
 import { parseDuplicateConflict, type DuplicateConflict } from "@/lib/erp/documentNumber";
 import { DuplicateDocumentAlert, useDuplicateDocumentCheck } from "@/components/suppliers/DuplicateDocumentAlert";
 import { SupplierCombobox } from "@/components/suppliers/SupplierCombobox";
+import {
+  showUnmatchedSupplierError,
+  unmatchedSupplierBlocksSave,
+} from "@/lib/suppliers/unmatchedSupplier";
+import { expenseAccountAiErrorKey, hasEnoughExpenseData } from "@/lib/erp/expenseAccountAi";
 import { AccountCombobox } from "@/components/accounts/AccountCombobox";
 import { SupportDocumentPanel } from "@/components/supportDocument/SupportDocumentPanel";
 
@@ -248,6 +254,20 @@ export function ExpenseSheet({
   // Alta rápida de proveedor: null = cerrada; string = abierta con ese
   // nombre (lo que se escribió en el campo, o lo que leyó la IA).
   const [createSupplierText, setCreateSupplierText] = useState<string | null>(null);
+  // Proveedor ESCRITO pero no elegido: el texto pendiente (lo informa el
+  // buscador) y si ya se revisó (salió del campo o intentó guardar).
+  const [supplierUnmatched, setSupplierUnmatched] = useState<string | null>(null);
+  const [supplierChecked, setSupplierChecked] = useState(false);
+  const supplierError = showUnmatchedSupplierError({
+    unmatched: supplierUnmatched,
+    checked: supplierChecked,
+    creating: createSupplierText !== null,
+  });
+  const onSupplierUnmatched = useCallback((text: string | null) => {
+    setSupplierUnmatched(text);
+    // Elegido, creado o borrado: el error se va; un texto nuevo se revisa al salir.
+    if (text === null) setSupplierChecked(false);
+  }, []);
 
   const [category, setCategory] = useState(expense?.category ?? "");
   const [description, setDescription] = useState(expense?.description ?? "");
@@ -561,6 +581,60 @@ export function ExpenseSheet({
     setAiNote({ tone: "ok", text: notes.join(" ") });
   }
 
+  // ── «Sugerir con IA» de la cuenta del gasto (solo a petición) ──
+  const [acctAiBusy, setAcctAiBusy] = useState(false);
+  // Candado síncrono: dos toques seguidos no alcanzan a ver `acctAiBusy`.
+  const acctAiInFlight = useRef(false);
+  // `code`: la cuenta que propuso la IA; el motivo se muestra mientras siga elegida.
+  const [acctAi, setAcctAi] = useState<
+    { tone: "ok"; code: string; reason: string | null } | { tone: "warn"; text: string } | null
+  >(null);
+
+  // El motivo se ve mientras la cuenta sugerida siga elegida; si el operador
+  // la cambia, deja de aplicar.
+  const acctAiLine = !acctAi
+    ? ""
+    : acctAi.tone === "warn"
+      ? acctAi.text
+      : acctAi.code !== accountCode
+        ? ""
+        : acctAi.reason
+          ? t("expenseAccountAiWhy", { reason: acctAi.reason })
+          : t("expenseAccountAiPicked");
+
+  async function suggestAccount() {
+    if (acctAiInFlight.current) return;
+    if (!hasEnoughExpenseData({ description, category })) {
+      setAcctAi({ tone: "warn", text: t("expenseAccountAiNeedsData") });
+      return;
+    }
+    setAcctAi(null);
+    acctAiInFlight.current = true;
+    setAcctAiBusy(true);
+    const r = await fetch("/api/operator/expenses/account-suggest", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        description: description.trim() || null,
+        category: category.trim() || null,
+        supplierId: supplierId || null,
+        documentType,
+        locale,
+      }),
+    }).catch(() => null);
+    const j = (r ? await r.json().catch(() => null) : null) as
+      | { choice?: { code: string; reason: string | null }; error?: string }
+      | null;
+    acctAiInFlight.current = false;
+    setAcctAiBusy(false);
+    if (r?.ok && j?.choice && accounts.some((a) => a.code === j.choice!.code)) {
+      setAccountCode(j.choice.code);
+      setAcctAi({ tone: "ok", code: j.choice.code, reason: j.choice.reason });
+      return;
+    }
+    setAcctAi({ tone: "warn", text: t(expenseAccountAiErrorKey(r?.ok ? "no_match" : j?.error)) });
+  }
+
   /**
    * `possibleDuplicate`: "check" pide al servidor la advertencia de un
    * documento sin número igual a otro (mismo proveedor, día y total);
@@ -569,6 +643,15 @@ export function ExpenseSheet({
   async function save(possibleDuplicate: "check" | "allow" = "check") {
     setErr(null);
     setDup(null);
+    // Escribió un proveedor y no lo eligió: no se guarda (ni sin proveedor
+    // ni perdiendo lo escrito). El foco va al campo, con el error a la vista.
+    if (unmatchedSupplierBlocksSave(supplierUnmatched)) {
+      setSupplierChecked(true);
+      const input = document.getElementById("expense-supplier");
+      input?.scrollIntoView({ block: "center", behavior: "smooth" });
+      input?.focus({ preventScroll: true });
+      return;
+    }
     // No guardar impuestos con IVA descontable/sugerencias aún desconocidos.
     if (taxMode && !taxCtx) {
       setErr(t(taxLoadError ? "expenseTaxLoadError" : "loading"));
@@ -813,6 +896,10 @@ export function ExpenseSheet({
                 options={supplierOptions}
                 onChange={selectSupplier}
                 onCreateRequested={(text) => setCreateSupplierText(text)}
+                unmatched={supplierUnmatched}
+                showError={supplierError}
+                onUnmatchedChange={onSupplierUnmatched}
+                onLeave={() => setSupplierChecked(true)}
               />
               {prefillName && !supplierId && (
                 <p className="text-[11px] text-op-muted mt-0.5">
@@ -1140,7 +1227,25 @@ export function ExpenseSheet({
               palabras clave, que es lo que se hacía siempre; con plan de
               cuentas propio conviene fijarla. */}
           {accounts.length > 0 && (
-            <ComboField label={t("fieldExpenseAccount")} htmlFor="expense-account" hint={t("expenseAccountHint")}>
+            <ComboField
+              label={t("fieldExpenseAccount")}
+              htmlFor="expense-account"
+              hint={t("expenseAccountHint")}
+              action={
+                // Solo a petición: propone una cuenta EXISTENTE del plan; el
+                // operador la puede cambiar en el combo.
+                <button
+                  type="button"
+                  onClick={() => void suggestAccount()}
+                  disabled={acctAiBusy || busy}
+                  aria-busy={acctAiBusy || undefined}
+                  aria-describedby={acctAiLine ? "expense-account-ai" : undefined}
+                  className="mp-btn mp-btn--sm mp-btn--ghost -my-2 shrink-0"
+                >
+                  {acctAiBusy ? t("expenseAccountAiBusy") : t("expenseAccountAiButton")}
+                </button>
+              }
+            >
               {/* Se escribe el código («5135») o el nombre; la primera
                   opción, vacía, es «Automática (por la categoría)». */}
               <AccountCombobox
@@ -1150,6 +1255,15 @@ export function ExpenseSheet({
                 onChange={(code) => setAccountCode(code ?? "")}
                 emptyLabel={t("expenseAccountAuto")}
               />
+              {/* Región viva siempre presente (vacía no ocupa sitio): así el
+                  lector de pantalla anuncia la sugerencia o el error. */}
+              <p
+                id="expense-account-ai"
+                role="status"
+                className={`text-xs mt-1 empty:hidden ${acctAi?.tone === "warn" ? "text-[#7F5A1F]" : "text-op-text"}`}
+              >
+                {acctAiLine}
+              </p>
             </ComboField>
           )}
 
@@ -1390,6 +1504,10 @@ function SupplierSlot({
   options,
   onChange,
   onCreateRequested,
+  unmatched,
+  showError,
+  onUnmatchedChange,
+  onLeave,
 }: {
   label: string;
   required?: boolean;
@@ -1397,9 +1515,23 @@ function SupplierSlot({
   options: SupplierRef[];
   onChange: (id: string) => void;
   onCreateRequested: (text: string) => void;
+  /** Lo escrito que no quedó como proveedor elegido (null si no hay). */
+  unmatched: string | null;
+  /** Pintar el error (ya salió del campo o intentó guardar). */
+  showError: boolean;
+  onUnmatchedChange: (text: string | null) => void;
+  /** El foco salió del campo (y de su aviso). */
+  onLeave: () => void;
 }) {
+  const t = useTranslations("opErp");
+  const errorId = "expense-supplier-error";
   return (
-    <div className="min-w-0">
+    <div
+      className="min-w-0"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onLeave();
+      }}
+    >
       <label
         htmlFor="expense-supplier"
         className="block font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted mb-1"
@@ -1413,7 +1545,27 @@ function SupplierSlot({
         value={value || null}
         onChange={(id) => onChange(id ?? "")}
         onCreateRequested={onCreateRequested}
+        onUnmatchedTextChange={onUnmatchedChange}
+        aria-invalid={showError || undefined}
+        aria-describedby={showError ? errorId : undefined}
       />
+      {/* Escrito pero no elegido: en rojo, con la salida directa (crearlo
+          con ese nombre). Elegir, crear o borrar el texto lo quita. */}
+      {showError && unmatched !== null && (
+        <div className="mt-1.5 rounded-lg border border-danger/30 bg-danger/5 px-3 pt-2">
+          <p id={errorId} role="alert" className="text-xs text-danger">
+            {t("expenseSupplierUnmatched", { name: unmatched })}
+          </p>
+          <button
+            type="button"
+            onClick={() => onCreateRequested(unmatched)}
+            className="inline-flex min-h-[44px] items-center gap-1.5 text-xs font-semibold text-danger underline underline-offset-4"
+          >
+            <Icon name="plus" width={14} height={14} className="shrink-0" />
+            <span className="min-w-0 break-words">{t("expenseSupplierUnmatchedCreate", { name: unmatched })}</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -1839,18 +1991,31 @@ function ComboField({
   label,
   htmlFor,
   hint,
+  action,
   children,
 }: {
   label: string;
   htmlFor: string;
   hint?: string;
+  /** Botón junto al rótulo (p. ej. «Sugerir con IA»). */
+  action?: React.ReactNode;
   children: React.ReactNode;
 }) {
+  const labelEl = (
+    <label htmlFor={htmlFor} className="block font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted mb-1">
+      {label}
+    </label>
+  );
   return (
     <div className="min-w-0">
-      <label htmlFor={htmlFor} className="block font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted mb-1">
-        {label}
-      </label>
+      {action ? (
+        <div className="flex items-center justify-between gap-2">
+          {labelEl}
+          {action}
+        </div>
+      ) : (
+        labelEl
+      )}
       {children}
       {hint && <div className="text-[10px] text-op-muted mt-1">{hint}</div>}
     </div>

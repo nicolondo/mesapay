@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
+import { scrollDialogStickyHeaderOpMb3 } from "@/components/ui/scrollDialogStickyHeader";
 import { formatMoney, localeTag, numberFormatter } from "@/lib/format";
 import type { Locale } from "@/i18n/config";
 import type { BlockerCode, DeletionCounts, WarningCode } from "@/lib/restaurantDeletion";
@@ -276,7 +277,7 @@ function DeleteDialog({
         className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border-2 border-danger/60 p-5 max-h-[90dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-3">
+        <div className={scrollDialogStickyHeaderOpMb3}>
           <h2 className="font-display text-2xl text-danger min-w-0 break-words">{t("dialogTitle", { name })}</h2>
           <button
             type="button"

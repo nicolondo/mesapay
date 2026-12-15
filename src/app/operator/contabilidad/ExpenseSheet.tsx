@@ -13,6 +13,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
+import {
+  scrollDialogStickyHeaderOpMb1,
+  scrollDialogStickyHeaderOpWide,
+} from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
 import { formatDate, formatMoney, formatNumber, pesosToCents } from "@/lib/format";
 import { conceptRateBps } from "@/lib/erp/retencionesCore";
@@ -743,7 +747,7 @@ export function ExpenseSheet({
         aria-modal="true"
         aria-label={title}
       >
-        <div className="flex items-start justify-between gap-3 mb-4">
+        <div className={scrollDialogStickyHeaderOpWide}>
           <div className="min-w-0">
             <h2 className="font-display text-2xl">{title}</h2>
             <p className="text-xs text-op-muted mt-0.5">{subtitle}</p>
@@ -1678,7 +1682,7 @@ export function SupplierQuickCreate({
         aria-modal="true"
         aria-label={t("supplierNewTitle")}
       >
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOpMb1}>
           <h3 className="font-display text-xl">{t("supplierNewTitle")}</h3>
           <button
             type="button"

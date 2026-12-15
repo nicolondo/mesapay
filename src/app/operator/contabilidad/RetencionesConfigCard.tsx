@@ -9,6 +9,7 @@
 
 import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
+import { scrollDialogStickyHeaderOpMb3 } from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
 import { formatMoney, formatNumber } from "@/lib/format";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -496,7 +497,7 @@ function ConceptSheet({
         aria-modal="true"
         aria-label={title}
       >
-        <div className="flex items-start justify-between gap-3 mb-3">
+        <div className={scrollDialogStickyHeaderOpMb3}>
           <h2 className="font-display text-2xl">{title}</h2>
           <button
             type="button"

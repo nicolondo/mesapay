@@ -8,6 +8,7 @@ import {
   invoicePrintHref,
   type StaffPrintAccess,
 } from "@/lib/print/staffPrint";
+import { scrollDialogStickyHeaderPaperSpaceY } from "@/components/ui/scrollDialogStickyHeader";
 
 /**
  * "Factura genérica" (tirilla a consumidor final): a lo sumo un correo, sin
@@ -129,7 +130,7 @@ export function SimpleInvoiceSheet({
         className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className={scrollDialogStickyHeaderPaperSpaceY}>
           <div>
             <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-muted">
               {t("invSimpleLabel")}

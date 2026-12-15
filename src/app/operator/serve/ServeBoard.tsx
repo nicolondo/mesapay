@@ -6,6 +6,7 @@ import { groupsPerOrder, orderPlace, orderPlaceLabel } from "@/lib/orders/orderP
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { scrollDialogStickyHeaderOpSpaceYCenter } from "@/components/ui/scrollDialogStickyHeader";
 import { fmtCOP } from "@/lib/format";
 import { terminalChargeOutcomeText } from "@/components/payments/TerminalAmountNote";
 import { useVisibleEventSource } from "@/lib/useVisibleEventSource";
@@ -672,7 +673,7 @@ export function ServeBoard({
             className="w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 space-y-3 max-h-[92dvh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between gap-3">
+            <div className={scrollDialogStickyHeaderOpSpaceYCenter}>
               <span className="font-medium">{tr("invoiceAfterSettle")}</span>
               <button
                 type="button"

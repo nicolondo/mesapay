@@ -35,6 +35,11 @@ import { sanitizeDecimalInput } from "@/lib/decimalInput";
 import { parseDiscountInput, persistedOrderDiscounts, resolveOrderDiscounts } from "@/lib/erp/purchaseDiscount";
 import { retentionTotalCents } from "@/lib/erp/purchaseRetentions";
 import { useLocale, useTranslations } from "next-intl";
+import {
+  scrollDialogStickyHeaderOpMb1,
+  scrollDialogStickyHeaderOpMb1Gap2,
+  scrollDialogStickyHeaderOpPt5,
+} from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
 import { formatDate, formatMoney, pesosToCents } from "@/lib/format";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -751,7 +756,7 @@ function SuggestedSheet({
         className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOpMb1}>
           <h2 className="font-display text-2xl">{t("suggestedTitle")}</h2>
           <button
             type="button"
@@ -1917,7 +1922,7 @@ function InvoiceReviewSheet({
         onClick={(e) => e.stopPropagation()}
       >
         <fieldset disabled={busy} className="min-w-0">
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOpPt5}>
           <h2 className="font-display text-2xl">{t("invReviewTitle")}</h2>
           <button
             type="button"
@@ -2714,7 +2719,7 @@ function OrderDetailSheet({
           </div>
         ) : (
           <>
-            <div className="flex items-start justify-between gap-2 mb-1">
+            <div className={scrollDialogStickyHeaderOpMb1Gap2}>
               <div className="flex items-center gap-2 min-w-0">
                 <h2 className="font-display text-2xl shrink-0">
                   {t("poNumber", { number: padNumber(order.number) })}
@@ -3558,7 +3563,7 @@ function ReceiveSheet({
         className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOpMb1}>
           <h2 className="font-display text-2xl">{t("receiveGoods")}</h2>
           <button
             type="button"
@@ -4043,7 +4048,7 @@ function RegisterPaymentSheet({
         className="w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOpMb1}>
           <h2 className="font-display text-2xl">{t("registerPaymentTitle")}</h2>
           <button
             type="button"
@@ -4138,7 +4143,7 @@ function InvoiceSheet({
         className="w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOpMb1}>
           <h2 className="font-display text-2xl">{t("editInvoiceTitle")}</h2>
           <button
             type="button"

@@ -37,6 +37,7 @@ import {
 import { StaffPrintNotice, useStaffPrint } from "@/components/print/StaffPrintButton";
 import { PrintDestinationPicker } from "@/components/print/PrintDestinationPicker";
 import { trapTabWithin, useDialogFocus } from "@/components/ui/focusTrap";
+import { scrollDialogStickyHeaderPaperSpaceY } from "@/components/ui/scrollDialogStickyHeader";
 import {
   lineTaxEmbeddedCents,
   lineTaxOnTopCents,
@@ -1037,7 +1038,7 @@ export function TableDetailSheet({
             className="w-full md:max-w-lg bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3">
+            <div className={scrollDialogStickyHeaderPaperSpaceY}>
               <div>
                 <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-muted">
                   {tableLabel}
@@ -2130,7 +2131,7 @@ function MoveTableSheet({
         className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className={scrollDialogStickyHeaderPaperSpaceY}>
           <div>
             <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-muted">
               {tr("moveFromTable", { number: sourceTableNumber })}
@@ -2234,7 +2235,7 @@ function MoveItemSheet({
         className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className={scrollDialogStickyHeaderPaperSpaceY}>
           <div>
             <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-muted">
               {eyebrow ?? tr("moveItemFromDish")}
@@ -2436,7 +2437,7 @@ function FreeLineSheet({
         className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className={scrollDialogStickyHeaderPaperSpaceY}>
           <div>
             <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-muted">
               {tr("freeLinesTitle")}
@@ -2683,7 +2684,7 @@ function CancelItemSheet({
         className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className={scrollDialogStickyHeaderPaperSpaceY}>
           <div>
             <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-muted">
               {title}

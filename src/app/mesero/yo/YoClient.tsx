@@ -1,5 +1,6 @@
 "use client";
 
+import { scrollDialogStickyHeaderPaperSpaceY } from "@/components/ui/scrollDialogStickyHeader";
 import { MoneyInput } from "@/components/MoneyInput";
 
 import { useEffect, useState, type ReactNode } from "react";
@@ -104,7 +105,7 @@ export function YoClient({
     <>
       {/* Card "Tu turno" / "Hoy" */}
       <section className="rounded-2xl border border-hairline bg-paper p-5 space-y-4">
-        <div className="flex items-start justify-between gap-3">
+        <div className={scrollDialogStickyHeaderPaperSpaceY}>
           <div>
             <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-muted">
               {hasOpenShift ? "Tu turno" : "Hoy"}
@@ -257,7 +258,7 @@ function CloseSummarySheet({
         className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className={scrollDialogStickyHeaderPaperSpaceY}>
           <div>
             <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-muted">
               Turno cerrado
@@ -427,7 +428,7 @@ function SheetShell({
         className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className={scrollDialogStickyHeaderPaperSpaceY}>
           <div>
             <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-muted">
               {eyebrow}

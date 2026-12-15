@@ -19,6 +19,10 @@ import {
   type MeasureKind,
 } from "@/lib/erp/units";
 import { SupplierCreditSummary } from "@/components/suppliers/SupplierCreditSummary";
+import {
+  scrollDialogStickyHeaderOp,
+  scrollDialogStickyHeaderOpMb1Gap2,
+} from "@/components/ui/scrollDialogStickyHeader";
 
 type Supplier = {
   id: string;
@@ -445,7 +449,7 @@ function SupplierSheet({
         className="w-full md:max-w-lg bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[90dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-4">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">
             {editing ? t("editSupplier") : t("newSupplier")}
           </h2>
@@ -705,7 +709,7 @@ function SupplierDetailSheet({
         className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-2 mb-1">
+        <div className={scrollDialogStickyHeaderOpMb1Gap2}>
           <h2 className="font-display text-2xl min-w-0 truncate">
             {supplier.name}
           </h2>

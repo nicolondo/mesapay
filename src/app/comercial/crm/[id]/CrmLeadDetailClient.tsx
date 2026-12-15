@@ -7,6 +7,7 @@ import { MoneyInput } from "@/components/MoneyInput";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
+import { scrollDialogStickyHeaderCrm } from "@/components/ui/scrollDialogStickyHeader";
 import { useRouter } from "next/navigation";
 import { BackToListLink } from "@/components/BackToListLink";
 import type { LeadDetailPayload } from "@/lib/crm/leadDetail";
@@ -226,7 +227,7 @@ function SheetHandle() {
 
 function SheetHeader({ title, onClose }: { title: string; onClose: () => void }) {
   return (
-    <div className="flex items-center justify-between px-4 py-3 border-b border-op-border shrink-0">
+    <div className={scrollDialogStickyHeaderCrm}>
       <div className="font-display text-xl">{title}</div>
       <button onClick={onClose} className="p-2 rounded-lg text-op-muted hover:text-op-text min-h-[44px] min-w-[44px] flex items-center justify-center">
         <svg viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5">

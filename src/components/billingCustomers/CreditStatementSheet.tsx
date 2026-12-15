@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { formatDate, formatMoney } from "@/lib/format";
 import type { Locale } from "@/i18n/config";
 import type { BillingCustomerRecord } from "./types";
+import { scrollDialogStickyHeaderPaperSpaceY } from "@/components/ui/scrollDialogStickyHeader";
 
 type Charge = {
   id: string;
@@ -92,7 +93,7 @@ export function CreditStatementSheet({ customer, currency, onClose, onChanged }:
   const NUM = "px-2 py-1.5 text-right font-mono tabular whitespace-nowrap";
   return <div className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6" onClick={onClose}>
     <div role="dialog" aria-label={t("stTitle", { name: customer.customerName })} onClick={e => e.stopPropagation()} className="w-full md:max-w-2xl bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto">
-      <div className="flex items-start justify-between gap-3">
+      <div className={scrollDialogStickyHeaderPaperSpaceY}>
         <div>
           <div className="font-mono text-[10px] tracking-[0.16em] uppercase text-muted">{t("stDebt")}</div>
           <h2 className="font-display text-2xl mt-1">{st ? money(st.debtCents) : "…"}</h2>

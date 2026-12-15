@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
+import { scrollDialogStickyHeaderOpMb1 } from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
 import { formatDate, formatMoney } from "@/lib/format";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -221,7 +222,7 @@ export function PayToSupplierSheet({
         aria-labelledby="pay-supplier-title"
         className="w-full md:max-w-3xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[94dvh] overflow-y-auto"
       >
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOpMb1}>
           <h2 id="pay-supplier-title" className="font-display text-2xl">
             {t("sheetTitle")}
           </h2>

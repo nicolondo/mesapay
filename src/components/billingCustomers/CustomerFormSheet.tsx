@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useRef } from "react";
 import { useTranslations } from "next-intl";
 import { CustomerForm } from "./CustomerForm";
 import type { BillingCustomerRecord } from "./types";
+import { scrollDialogStickyCloseRailPaper } from "@/components/ui/scrollDialogStickyHeader";
 
 /**
  * Alta / edición de un cliente en una hoja: abajo en el celular, centrada
@@ -50,16 +51,18 @@ export function CustomerFormSheet({
         onClick={(e) => e.stopPropagation()}
         className="relative w-full md:max-w-2xl max-h-[92dvh] overflow-y-auto rounded-t-3xl md:rounded-3xl border border-hairline bg-paper shadow-[var(--shadow-3)]"
       >
+        <div className={scrollDialogStickyCloseRailPaper}>
         <button
           type="button"
           onClick={onClose}
           aria-label={t("close")}
-          className="mp-icobtn absolute right-3 top-3 z-10 border-transparent! bg-transparent!"
+          className="mp-icobtn border-transparent! bg-transparent!"
         >
           <svg aria-hidden viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             <path d="M6 6l12 12M18 6 6 18" />
           </svg>
         </button>
+        </div>
         <CustomerForm
           key={initial?.id ?? "new"}
           initial={initial}

@@ -4,6 +4,7 @@ import { displayOrderCode } from "@/lib/orderCode";
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { fmtCOP } from "@/lib/format";
+import { scrollDialogStickyHeaderPaperSpaceY } from "@/components/ui/scrollDialogStickyHeader";
 
 export type PaymentCardInfo = {
   brand: string | null;
@@ -75,7 +76,7 @@ export function PaymentDetailSheet({ detail }: { detail: PaymentDetail }) {
             className="max-h-[90dvh] w-full overflow-y-auto rounded-t-3xl border border-op-border bg-op-surface p-5 md:max-w-md md:rounded-3xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3">
+            <div className={scrollDialogStickyHeaderPaperSpaceY}>
               <div>
                 <div className="font-mono text-[10px] uppercase tracking-[0.15em] text-op-muted" title={detail.shortCode}>
                   {displayOrderCode(detail.shortCode)}

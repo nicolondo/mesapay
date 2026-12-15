@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { sanitizeDecimalInput } from "@/lib/decimalInput";
 import { useLocale, useTranslations } from "next-intl";
+import { scrollDialogStickyHeaderOp } from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
 import { formatDate, formatMoney } from "@/lib/format";
 import { grossQty } from "@/lib/erp/recipes";
@@ -491,7 +492,7 @@ function ProduceSheet({
         className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-4">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl truncate">
             {t("productionSheetTitle")}
           </h2>

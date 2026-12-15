@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
+import { scrollDialogStickyHeaderOpP4Wrap } from "@/components/ui/scrollDialogStickyHeader";
 import { formatDate, formatMoney } from "@/lib/format";
 import { MoneyInput } from "@/components/MoneyInput";
 import type { Locale } from "@/i18n/config";
@@ -587,7 +588,7 @@ export function ActivosTab({ currency }: { currency: string }) {
               <div className="text-sm text-op-muted">{err ? errText(err) : t("loadingEllipsis")}</div>
             ) : (
               <>
-                <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className={scrollDialogStickyHeaderOpP4Wrap}>
                   <div className="min-w-0">
                     <div className="font-display text-2xl truncate">{detail.asset.name}</div>
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-op-muted">

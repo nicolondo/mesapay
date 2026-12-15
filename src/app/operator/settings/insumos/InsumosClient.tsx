@@ -28,6 +28,7 @@ import { IngredientDeleteDialog } from "@/components/IngredientDeleteDialog";
 import { skippedIngredientsText, type BulkDeleteResult } from "@/lib/erp/ingredientDeletionText";
 import { BulkDeleteIngredientsDialog } from "./BulkDeleteIngredientsDialog";
 import { IngredientDeletePanel } from "./IngredientDeletePanel";
+import { scrollDialogStickyHeaderOp } from "@/components/ui/scrollDialogStickyHeader";
 import { InsumosTable } from "./InsumosTable";
 import { InsumosCards } from "./InsumosCards";
 import { BulkTaxPicker, BULK_TAX_UNCHOSEN, IngredientTaxPicker, useLineTaxLabel, type BulkTaxChoice } from "./IngredientTaxPicker";
@@ -1356,7 +1357,7 @@ function IngredientSheet({
         className="w-full md:max-w-lg bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[90dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-4">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">
             {editing ? t("editIngredient") : t("newIngredient")}
           </h2>

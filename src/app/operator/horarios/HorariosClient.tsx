@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
+import { scrollDialogStickyHeaderOp, scrollDialogStickyHeaderOpMb2 } from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
 import { formatDate, formatMoney, localeTag, pesosToCents, numberFormatter } from "@/lib/format";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -1361,7 +1362,7 @@ function ShiftSheet({
         className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-4">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">
             {shift ? t("shiftEdit") : t("shiftNew")}
           </h2>
@@ -1752,7 +1753,7 @@ function EmployeeSheet({
         className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-4">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">
             {employee ? t("staffEditEmployee") : t("staffNewEmployee")}
           </h2>
@@ -2235,7 +2236,7 @@ function FaceEnrollSheet({
         className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-4">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t("faceEnroll")}</h2>
           <button
             type="button"
@@ -2419,7 +2420,7 @@ function ReviewsSheet({
         className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-4">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t("reviewsTitle")}</h2>
           <button
             type="button"
@@ -2651,7 +2652,7 @@ function SettingsSheet({
         className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-4">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t("staffSettingsTitle")}</h2>
           <button
             type="button"
@@ -2797,7 +2798,7 @@ function AttendanceReportSheet({ onClose }: { onClose: () => void }) {
         className="w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-2">
+        <div className={scrollDialogStickyHeaderOpMb2}>
           <h2 className="font-display text-2xl">{t("attReportTitle")}</h2>
           <button
             type="button"

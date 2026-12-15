@@ -12,6 +12,10 @@ import { ingredientMatchesSearch } from "@/lib/erp/ingredientSearch";
 import { applyArchive } from "@/lib/erp/inventoryView";
 import { MoneyInput } from "@/components/MoneyInput";
 import {
+  scrollDialogStickyHeaderOp,
+  scrollDialogStickyHeaderOpMb1,
+} from "@/components/ui/scrollDialogStickyHeader";
+import {
   DEFAULT_INPUT_UNIT,
   DISPLAY_UNITS,
   formatBaseQty,
@@ -502,7 +506,7 @@ function InventorySettingsSheet({
         aria-label={t("invSettingsTitle")}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOpMb1}>
           <h2 className="font-display text-2xl">{t("invSettingsTitle")}</h2>
           <button
             type="button"
@@ -691,7 +695,7 @@ function MovementSheet({
         aria-label={t(SHEET_TITLE_KEYS[mode])}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-4">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t(SHEET_TITLE_KEYS[mode])}</h2>
           <button
             type="button"
@@ -977,7 +981,7 @@ function NewCountSheet({
         aria-label={t("newCountTitle")}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOpMb1}>
           <h2 className="font-display text-2xl">{t("newCountTitle")}</h2>
           <button
             type="button"

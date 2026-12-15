@@ -3973,6 +3973,8 @@ enum CrmLeadDataSource {
 /// Lead comercial — el corazón del CRM.
 /// Un lead es un restaurante potencial que el comercial está trabajando.
 model CrmLead {
+  // Sólo mientras el nombre sea provisional, asignado al crear desde WhatsApp.
+  waAutoNameHash String?
   waChats      WaChat[]
   id           String   @id @default(cuid())
   name         String

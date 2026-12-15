@@ -1,4 +1,5 @@
-import { ownerText } from "../ownerText";
+import { discrepancyNote } from "../ownerText";
+import { autoNameHash } from "../autoName";
 import { phoneVariants } from "../phones";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Prisma, WaEscalationCode } from "@prisma/client";
@@ -41,10 +42,13 @@ function prepareHelp() {
 }
 let help: ReturnType<typeof prepareHelp> | undefined;
 const text = (max: number) => z.string().max(max).regex(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u).trim().min(1);
+const descriptive = text(60).regex(/^\p{L}[\p{L}\p{M} .,'’&()/\-]*$/u);
+const notesPerRun = 3;
+const notesPerDay = 6;
 const patch = z.strictObject({
-  negocio: text(200).nullable(), ciudad: text(150).nullable(), tipo: text(200).nullable(),
+  negocio: text(200).nullable(), ciudad: text(150).nullable(), tipo: descriptive.nullable(),
   sedes: z.number().int().positive().max(100000).nullable(), nombre: text(200).nullable(),
-  cargo: text(100).nullable(), correo: z.email().max(254).nullable(),
+  cargo: descriptive.nullable(), correo: z.email().max(254).nullable(),
 });
 const empty = z.strictObject({});
 type Tx = Prisma.TransactionClient;
@@ -97,7 +101,7 @@ export class ToolSession {
       }
       case "registrar_nota": {
         const input = z.strictObject({ nota: text(450) }).safeParse(raw);
-        if (!input.success || this.notes.length >= 3) return;
+        if (!input.success || this.notes.length >= notesPerRun) return;
         this.notes.push(input.data.nota);
         return { ok: true };
       }
@@ -121,49 +125,62 @@ export class ToolSession {
     }
   }
 
-  async commit(tx: Tx, leadId: string, contactId: string, userId: string, now: Date) {
+  async commit(tx: Tx, chatId: string, leadId: string, contactId: string, userId: string, now: Date) {
     // El comercial pudo completar la ficha durante la llamada al modelo.
     // Bloquear y volver a leer también entre parches del mismo turno.
     if (this.updates.length) {
       await tx.$queryRaw`SELECT id FROM "CrmLead" WHERE id = ${leadId} FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM "CrmContact" WHERE id = ${contactId} AND "leadId" = ${leadId} FOR UPDATE`;
     }
+    const conflicts = new Set<keyof z.infer<typeof patch>>();
     for (const fields of this.updates) {
       const current = await tx.crmContact.findUniqueOrThrow({ where: { id: contactId, leadId },
         select: { name: true, email: true, role: true, lead: { select: {
-          name: true, countryCode: true, city: { select: { name: true } }, businessType: true, unitsCount: true,
+          name: true, waAutoNameHash: true, createdVia: true, countryCode: true, city: { select: { name: true } }, businessType: true, unitsCount: true,
         } } },
       });
       const lead = current.lead;
-      const conflicts: Record<string, string | number> = {};
+      const provisional = lead.createdVia === "whatsapp" && lead.waAutoNameHash === autoNameHash(lead.name);
       function fill<K extends keyof typeof fields>(key: K, previous: typeof fields[K]) {
         const value = fields[key];
         if (value == null) return;
         if (previous == null || String(previous).trim() === "") return value;
-        if (String(value).toLowerCase() !== String(previous).trim().toLowerCase()) conflicts[key] = value;
+        if (String(value).toLowerCase() !== String(previous).trim().toLowerCase()) conflicts.add(key);
       }
       const cityName = fill("ciudad", lead.city?.name ?? null);
       const city = cityName ? await tx.crmCity.findFirst({
         where: { countryCode: lead.countryCode, name: { equals: cityName, mode: "insensitive" } },
         select: { id: true },
       }) : null;
-      if (cityName && !city) conflicts.ciudad = cityName;
+      if (cityName && !city) conflicts.add("ciudad");
       await tx.crmLead.update({ where: { id: leadId }, data: {
-        name: fill("negocio", lead.name), cityId: city?.id, businessType: fill("tipo", lead.businessType),
+        name: fill("negocio", provisional ? null : lead.name),
+        waAutoNameHash: lead.waAutoNameHash && (!provisional || fields.negocio) ? null : undefined,
+        cityId: city?.id, businessType: fill("tipo", lead.businessType),
         unitsCount: fill("sedes", lead.unitsCount),
       } });
       await tx.crmContact.update({ where: { id: contactId, leadId }, data: {
         name: fill("nombre", current.name), role: fill("cargo", current.role), email: fill("correo", current.email),
       } });
-      if (Object.keys(conflicts).length) this.notes.push(ownerText("unverified", { values: JSON.stringify(conflicts) }));
     }
     if (this.stage) await tx.crmLead.updateMany({
       where: { id: leadId, stage: { in: this.stage === "contactado" ? ["nuevo"] : ["nuevo", "contactado"] } },
       data: { stage: this.stage },
     });
-    for (const content of this.notes) {
-      await tx.crmActivity.create({ data: { leadId, userId, type: "note", content, createdAt: now } });
-    }
-    if (this.notes.length) await tx.crmLead.update({ where: { id: leadId }, data: { lastActivityAt: now } });
+    // El chat sigue bloqueado desde runNext. Reservar la primera plaza
+    // para una sola discrepancia con etiquetas internas, nunca valores externos.
+    const notes = conflicts.size ? [discrepancyNote(conflicts), ...this.notes] : this.notes;
+    if (!notes.length) return;
+    const start = new Date(+now - 5 * 3600_000);
+    start.setUTCHours(5, 0, 0, 0);
+    const used = await tx.crmActivity.count({ where: {
+      type: "note", createdAt: { gte: start }, meta: { path: ["waAgentChatId"], equals: chatId },
+    } });
+    const remaining = Math.min(notesPerRun, notesPerDay - used);
+    if (remaining <= 0) return;
+    await tx.crmActivity.createMany({ data: notes.slice(0, remaining).map(content => ({
+      leadId, userId, type: "note", content, createdAt: now, meta: { waAgentChatId: chatId },
+    })) });
+    await tx.crmLead.update({ where: { id: leadId }, data: { lastActivityAt: now } });
   }
 }

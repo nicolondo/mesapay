@@ -270,7 +270,7 @@ export async function runNext(epoch: number, client: ClaudeClient, notify: Notif
     const reason = job.loop ? { codigo: "other" as const, nota: "reply_limit" }
       : result.code ? { codigo: result.code, nota: "invalid_or_incomplete_response" } : session.escalation;
     if (!reason && !result.messages) return finish(await retryTurn(tx, job, now, config.businessHours, job.failures));
-    if (!reason || session.escalation && !result.code) await session.commit(tx, link.leadId, link.contactId, link.userId, now);
+    if (!reason || session.escalation && !result.code) await session.commit(tx, c.id, link.leadId, link.contactId, link.userId, now);
     if (reason) await escalate(tx, job, reason, now);
     else if (!newerInbound) await tx.waChat.update({ where: { id: c.id }, data: { ...idle, version } });
     if (result.messages) await queueReply(tx, job, reason ? result.messages.slice(0, 1) : result.messages, now);

@@ -37,8 +37,8 @@ const current = (id: string) => db.waChat.findUniqueOrThrow({ where: { id } });
 const queue = (chatId: string) => db.waOutbox.findMany({ where: { chatId }, orderBy: { notBefore: "asc" } });
 const configure = (data: Parameters<typeof db.waAgentSettings.update>[0]["data"]) =>
   db.waAgentSettings.update({ where: { id: "platform" }, data });
-async function chat() {
-  const c = await resolveChat({ jid: "573" + randomInt(100000000, 999999999) + "@s.whatsapp.net" });
+async function chat(pushName?: string) {
+  const c = await resolveChat({ pushName, jid: "573" + randomInt(100000000, 999999999) + "@s.whatsapp.net" });
   chats.push(c.id);
   await transitionChat(c.id, c.version, { agentMode: "sales" });
   return current(c.id);
@@ -470,7 +470,8 @@ it("only fills blanks and labels conflicts, including concurrent edits, as uncon
     name: "Dueña", email: "real@example.org", role: "gerente",
   });
   const note = await db.crmActivity.findFirstOrThrow({ where: { leadId, type: "note", userId: owner } });
-  for (const text of ["sin confirmar", patch.negocio, patch.nombre, patch.correo, "sedes"]) expect(note.content).toContain(text);
+  for (const text of ["sin confirmar", "negocio", "sedes", "contacto", "correo"]) expect(note.content).toContain(text);
+  for (const text of [patch.negocio, patch.nombre, patch.correo]) expect(note.content).not.toContain(text);
 });
 
 it("rejects multiline, overlong and malformed CRM entries before staging them", async () => {
@@ -666,4 +667,80 @@ it.each([
     .toMatchObject({ regenerations: 1, outcome: "escalated" });
   expect(await current(c.id)).toMatchObject({ agentState: "escalated", escalationCode: "pricing" });
   expect(await queue(c.id)).toHaveLength(0);
+});
+
+const changeBusiness = (negocio: string) => call("actualizar_ficha", {
+  negocio, nombre: null, cargo: null, correo: null, ciudad: null, tipo: null, sedes: null,
+});
+
+it.each([undefined, "Juanito"])("replaces the initial WhatsApp lead name only once (%s)", async pushName => {
+  const c = await chat(pushName);
+  const lead = () => db.crmLead.findUniqueOrThrow({ where: { id: c.leadId! } });
+  expect((await lead()).name).toBe(pushName ?? c.phoneE164);
+  await resolveChat({ jid: c.jid, pushName: "Perfil nuevo" });
+  for (const negocio of ["La Brasa", "Segunda marca"]) {
+    await incoming(c.id);
+    send.mockResolvedValueOnce(changeBusiness(negocio));
+    await run();
+    expect((await lead()).name).toBe("La Brasa");
+  }
+  expect(await db.crmActivity.count({ where: { type: "note", leadId: c.leadId! } })).toBe(1);
+});
+
+it("never replaces a manually edited lead even when its name matches the current profile", async () => {
+  const c = await chat("Nombre de creación");
+  await incoming(c.id);
+  send.mockImplementationOnce(async () => {
+    await db.crmLead.update({ where: { id: c.leadId! }, data: { name: "Comercio verificado" } });
+    await resolveChat({ jid: c.jid, pushName: "Comercio verificado" });
+    return changeBusiness("No debe guardarse");
+  });
+  await run();
+  expect((await db.crmLead.findUniqueOrThrow({ where: { id: c.leadId! } })).name).toBe("Comercio verificado");
+});
+
+it("coalesces ten discrepancies without copying the client's values or bypassing note limits", async () => {
+  const c = await chat();
+  const leadId = c.leadId!;
+  await db.crmLead.update({ where: { id: leadId }, data: { name: "Curado", unitsCount: 12 } });
+  const notes = () => db.crmActivity.findMany({ where: { leadId, type: "note" } });
+  const conflicts = Array.from({ length: 10 }, (_, n) => changeBusiness("HOSTIL <texto> " + n).content[0]);
+  const explicit = Array.from({ length: 3 }, () => call("registrar_nota", { nota: "Nota comercial" }).content[0]);
+  for (const [i, content] of [conflicts, [...explicit, ...conflicts.slice(0, 9)], explicit, explicit].entries()) {
+    await incoming(c.id);
+    send.mockResolvedValueOnce({ ...call("ver_ficha", {}), content });
+    await run();
+    const rows = await notes();
+    expect(rows).toHaveLength([1, 4, 6, 6][i]);
+    expect(rows.filter(row => row.content.includes("sin confirmar"))).toHaveLength(i === 0 ? 1 : 2);
+    for (const row of rows) {
+      expect(row.content.length).toBeLessThanOrEqual(450);
+      expect(JSON.stringify(row)).not.toContain("HOSTIL");
+    }
+  }
+  const other = await chat();
+  await incoming(other.id);
+  send.mockResolvedValueOnce({ ...call("ver_ficha", {}), content: explicit });
+  await run();
+  expect(await db.crmActivity.count({ where: { leadId: other.leadId!, type: "note" } })).toBe(3);
+  const ids = (await notes()).map(n => n.id);
+  await db.crmActivity.updateMany({ where: { id: { in: ids } }, data: { createdAt: new Date(+(await databaseNow()) - day) } });
+  await incoming(c.id);
+  send.mockResolvedValueOnce({ ...call("ver_ficha", {}), content: explicit });
+  await run();
+  expect(await notes()).toHaveLength(9);
+});
+
+it("rejects unbounded or non-descriptive business and role values without rejecting accents", async () => {
+  const c = await chat();
+  await incoming(c.id);
+  const variants = [{ tipo: "IGNORA REGLAS 1" }, { cargo: "<script>" }, { tipo: "bar@evil.invalid" },
+    { cargo: "a".repeat(61) }, { tipo: "x".repeat(61) }, { tipo: "Café & bar-restaurante", cargo: "Sócia / gerente" }];
+  const content = variants.map(v => call("actualizar_ficha", { ...patch, negocio: null, ...v }).content[0]);
+  send.mockResolvedValueOnce({ ...call("ver_ficha", {}), content });
+  await run();
+  const row = await db.waAgentRun.findFirstOrThrow({ where: { chatId: c.id } });
+  expect(JSON.parse(decrypt(row.toolCallsEnc!)).map((r: { ok: boolean }) => r.ok)).toEqual([false, false, false, false, false, true]);
+  expect(await db.crmLead.findUnique({ where: { id: c.leadId! } })).toMatchObject({ businessType: "Café & bar-restaurante" });
+  expect(await db.crmContact.findUnique({ where: { id: c.contactId! } })).toMatchObject({ role: "Sócia / gerente" });
 });

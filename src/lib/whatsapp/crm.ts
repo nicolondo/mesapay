@@ -1,3 +1,4 @@
+import { autoNameHash } from "./autoName";
 import { phoneVariants } from "./phones";
 import type { Prisma, WaChat } from "@prisma/client";
 import { CALLING_CODES } from "@/lib/crm/phone";
@@ -36,7 +37,7 @@ async function link(tx: Tx, chat: WaChat): Promise<Link | null> {
     const countryCode = Object.entries(CALLING_CODES).find(([, prefix]) => phone.startsWith("+" + prefix))?.[0] ?? "CO";
     contact = await tx.crmContact.create({
       data: { name, phone, isPrimary: true, lead: { create: {
-        name, countryCode, createdVia: "whatsapp", stage: "nuevo",
+        name, waAutoNameHash: autoNameHash(name), countryCode, createdVia: "whatsapp", stage: "nuevo",
         assignedToUserId: userId, createdByUserId: userId,
       } } }, select: { id: true, leadId: true },
     });

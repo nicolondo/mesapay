@@ -157,6 +157,7 @@ export const UNRELATED_MODELS: Readonly<Record<string, string>> = {
   WaConnection: "Sesión del administrador de plataforma.",
   WaAuthKey: "Claves de la sesión de WhatsApp de plataforma.",
   WaChat: "Buzón de plataforma vinculado al CRM, que se conserva.",
+  WaHistoryBatch: "Historial cifrado pendiente de importar al buzón de plataforma.",
   WaMessage: "Historial del buzón de plataforma.",
   WaOutbox: "Cola e idempotencia del buzón de plataforma.",
   WaAgentRun: "Ejecuciones del agente de plataforma.",

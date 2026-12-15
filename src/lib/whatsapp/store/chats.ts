@@ -13,7 +13,13 @@ export async function lockChat(tx: Tx, chatId: string) {
   return chat;
 }
 
-async function purgeContent(tx: Tx, chatId: string) {
+async function purgeContent(tx: Tx, chat: WaChat, other?: WaChat) {
+  const chatId = chat.id;
+  // Coordinar con el alta de bloques que todavía no tienen una FK a WaChat.
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(873, 1)`;
+  const aliases = [chat.jid, chat.lidJid, chat.pnJid, other?.jid, other?.lidJid, other?.pnJid]
+    .filter((value): value is string => !!value);
+  await tx.waHistoryBatch.deleteMany({ where: { OR: [{ jid: { in: aliases } }, { altJid: { in: aliases } }] } });
   await tx.waMessage.deleteMany({ where: { chatId } });
   // Conservar identificadores para que un reintento tardío no vuelva a enviar.
   await tx.waOutbox.updateMany({
@@ -37,7 +43,7 @@ const excluded = {
 export async function excludeChat(chatId: string) {
   return db.$transaction(async tx => {
     const chat = await lockChat(tx, chatId);
-    await purgeContent(tx, chatId);
+    await purgeContent(tx, chat);
     return tx.waChat.update({
       where: { id: chatId },
       data: {
@@ -170,7 +176,7 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
   await tx.waAgentRun.updateMany({ where: { chatId: lid.id }, data: { chatId: pn.id } });
   await tx.waOutbox.updateMany({ where: { chatId: lid.id }, data: { chatId: pn.id } });
   if (hidden) {
-    await purgeContent(tx, pn.id);
+    await purgeContent(tx, pn, lid);
   } else {
     await mergeMessages(tx, pn.id, lid.id);
     if (!active) {
@@ -189,6 +195,7 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
   // ON DELETE CASCADE elimina también los mensajes que quedaban en el LID.
   await tx.waChat.delete({ where: { id: lid.id } });
   return {
+    identityConflictAt: latest(pn.identityConflictAt, lid.identityConflictAt),
     leadId, contactId, pushNameEnc: pn.pushNameEnc ?? lid.pushNameEnc,
     agentMode: mode,
     agentState: optedOut ? "opted_out" : hidden ? "idle" : escalated ? "escalated" :
@@ -211,7 +218,7 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
 
 type Identity = { jid: string; altJid?: string | null; pushName?: string | null };
 
-export async function resolveChat(input: Identity) {
+export async function resolveChat(input: Identity, onConflict: "throw" | "mark" = "throw") {
   const jid = normalizeJid(input.jid);
   const kind = chatKind(jid);
   const alt = kind === "individual" && input.altJid ? normalizeJid(input.altJid) : null;
@@ -232,13 +239,27 @@ export async function resolveChat(input: Identity) {
       return tx.waChat.create({ data: { jid: pnJid ?? jid, kind, ...identity, pushNameEnc: pushName && encrypt(pushName) } });
     }
     if (rows.some(c => (lidJid && c.lidJid && c.lidJid !== lidJid) || (pnJid && c.pnJid && c.pnJid !== pnJid))) {
-      throw new Error("WA_IDENTITY_CONFLICT");
+      if (onConflict === "throw") throw new Error("WA_IDENTITY_CONFLICT");
+      // Número reciclado o cambio de LID: conservar los vínculos anteriores.
+      // Sólo confiar en el identificador principal del evento.
+      const primary = rows.find(c => c.jid === jid || c.lidJid === jid || c.pnJid === jid);
+      const identityConflictAt = new Date();
+      if (primary) return tx.waChat.update({
+        where: { id: primary.id }, data: { identityConflictAt, version: { increment: 1 } },
+      });
+      return tx.waChat.create({ data: {
+        jid, kind, identityConflictAt, phoneE164: phoneFromJid(jid),
+        ...(jid.endsWith("@lid") ? { lidJid: jid } : { pnJid: jid }),
+      } });
     }
     const keep = rows.find(c => c.pnJid) ?? rows[0];
     const other = rows.find(c => c.id !== keep.id);
     const merged = other ? await mergeChats(tx, keep, other) : {};
     if (!other && (!lidJid || keep.lidJid) && (!pnJid || keep.pnJid) && (!pushName || (keep.pushNameEnc && pushName === decrypt(keep.pushNameEnc)))) {
       return keep;
+    }
+    if (!other && keep.storage === "excluded" && ((lidJid && !keep.lidJid) || (pnJid && !keep.pnJid))) {
+      await purgeContent(tx, { ...keep, lidJid: lidJid ?? keep.lidJid, pnJid: pnJid ?? keep.pnJid });
     }
     return tx.waChat.update({
       where: { id: keep.id }, data: { ...identity, ...merged, ...(pushName ? { pushNameEnc: encrypt(pushName) } : {}) },

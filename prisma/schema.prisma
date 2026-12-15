@@ -5787,6 +5787,7 @@ model WaChat {
   phoneE164            String?
   kind                 WaChatKind
   pushNameEnc          String?
+  identityConflictAt   DateTime?
   leadId               String?
   lead                 CrmLead?     @relation(fields: [leadId], references: [id], onDelete: SetNull)
   contactId            String?
@@ -5968,4 +5969,18 @@ model WaAgentSettings {
   dailyBudgetRuns       Int      @default(0)
   followUpNeedsApproval Boolean  @default(true)
   updatedAt             DateTime @updatedAt
+}
+
+// Bandeja durable hasta confirmar recordMessage de TODO el bloque.
+// Un solo par de identidades por fila para poder purgarlo al excluir el chat.
+model WaHistoryBatch {
+  id         String   @id
+  jid        String
+  altJid     String?
+  payloadEnc String
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt, id])
+  @@index([jid])
+  @@index([altJid])
 }

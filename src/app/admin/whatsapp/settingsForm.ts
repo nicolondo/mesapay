@@ -20,8 +20,13 @@ export type SettingsForm = {
   timeZone: string;
   markReadOnReply: boolean;
   approvedFacts: string;
+  /** Seguimiento en soporte: apagado = lista vacía al guardar. */
+  followUpOn: boolean;
+  /** Hasta 3 intervalos en días, como texto de cada campo. */
+  followUpDays: string[];
+  followUpNeedsApproval: boolean;
 };
-export type SettingsField = Exclude<keyof SettingsForm, "effort" | "markReadOnReply">;
+export type SettingsField = Exclude<keyof SettingsForm, "effort" | "markReadOnReply" | "followUpOn" | "followUpNeedsApproval">;
 export type FieldErrorCode = "required" | "range" | "tooLong" | "maxBelowMin" | "time" | "singleLine";
 
 export type ValidSettings = {
@@ -37,7 +42,19 @@ export type ValidSettings = {
   businessHours: { start: string; end: string; timeZone: string };
   markReadOnReply: boolean;
   approvedFacts: string;
+  followUpDays: number[];
+  followUpNeedsApproval: boolean;
 };
+
+/** Seguimiento: como mucho 3 intervalos de 1 a 365 días (igual que el servidor). */
+export const FOLLOW_UP_MAX = 3;
+export const FOLLOW_UP_RANGE = [1, 365] as const;
+
+/** ¿Es válido el texto de un intervalo de seguimiento? */
+export function validFollowUpDay(text: string) {
+  const n = Number(text.trim());
+  return /^\d+$/.test(text.trim()) && n >= FOLLOW_UP_RANGE[0] && n <= FOLLOW_UP_RANGE[1];
+}
 
 /** Rangos por campo [mínimo, máximo]; el de pausa admite vacío (= hasta reanudar). */
 export const LIMITS = {
@@ -76,6 +93,10 @@ export function validateSettingsForm(form: SettingsForm):
   if (!TIME.test(form.start)) errors.start = form.start ? "time" : "required";
   if (!TIME.test(form.end)) errors.end = form.end ? "time" : "required";
   if (!form.timeZone) errors.timeZone = "required";
+  if (form.followUpOn) {
+    if (!form.followUpDays.length) errors.followUpDays = "required";
+    else if (form.followUpDays.length > FOLLOW_UP_MAX || !form.followUpDays.every(validFollowUpDay)) errors.followUpDays = "range";
+  }
   if (Object.keys(errors).length) return { ok: false, errors };
   return { ok: true, value: {
     agentName: form.agentName.trim() || null,
@@ -86,5 +107,7 @@ export function validateSettingsForm(form: SettingsForm):
     businessHours: { start: form.start, end: form.end, timeZone: form.timeZone },
     markReadOnReply: form.markReadOnReply,
     approvedFacts: form.approvedFacts,
+    followUpDays: form.followUpOn ? form.followUpDays.map(text => Number(text.trim())) : [],
+    followUpNeedsApproval: form.followUpNeedsApproval,
   } };
 }

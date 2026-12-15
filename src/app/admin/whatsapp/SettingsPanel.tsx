@@ -5,7 +5,7 @@ import { useLocale, useTranslations } from "next-intl";
 import type { WaEffort } from "@prisma/client";
 import { ApiError, api, errorCode, type AgentSettings, type AgentUsage } from "./client";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { validateSettingsForm, type SettingsField, type SettingsForm } from "./settingsForm";
+import { FOLLOW_UP_MAX, validateSettingsForm, validFollowUpDay, type SettingsField, type SettingsForm } from "./settingsForm";
 
 // Zonas horarias ofrecidas, con su nombre legible en el catálogo (el
 // servidor acepta cualquier zona IANA válida).
@@ -19,8 +19,10 @@ const EFFORTS: WaEffort[] = ["low", "medium", "high", "xhigh", "max"];
 
 const FIELD_ORDER: SettingsField[] = [
   "agentName", "approvedFacts", "start", "end", "timeZone", "debounceSeconds", "maxDebounceSeconds", "pauseHoursAfterHuman",
-  "maxRunsPerHour", "maxRepliesPerWindow", "loopWindowMinutes", "dailyBudgetRuns",
+  "maxRunsPerHour", "maxRepliesPerWindow", "loopWindowMinutes", "dailyBudgetRuns", "followUpDays",
 ];
+// Primer intervalo que se propone al encender el seguimiento.
+const DEFAULT_FOLLOW_UP_DAY = "3";
 const inputId = (field: SettingsField) => `wa-${field}`;
 
 type Loaded = AgentSettings & { usage: AgentUsage };
@@ -41,6 +43,9 @@ function toForm(s: AgentSettings): SettingsForm {
     timeZone: s.businessHours.timeZone,
     markReadOnReply: s.markReadOnReply,
     approvedFacts: s.approvedFacts,
+    followUpOn: s.followUpDays.length > 0,
+    followUpDays: s.followUpDays.length ? s.followUpDays.map(String) : [DEFAULT_FOLLOW_UP_DAY],
+    followUpNeedsApproval: s.followUpNeedsApproval,
   };
 }
 
@@ -61,6 +66,7 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
   const [confirmOn, setConfirmOn] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [switchError, setSwitchError] = useState<string | null>(null);
+  const [confirmAutoSend, setConfirmAutoSend] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -97,7 +103,9 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
     }
     setSaving(true); setError(null); setSaved(false); setErrors({});
     try {
-      const value = await api<AgentSettings>("settings", { method: "PUT", body: result.value });
+      // Pasar a enviar sin aprobación ya se confirmó en su diálogo; el servidor lo exige explícito.
+      const autoSend = settings?.followUpNeedsApproval && !result.value.followUpNeedsApproval;
+      const value = await api<AgentSettings>("settings", { method: "PUT", body: autoSend ? { ...result.value, confirmAutoSend: true } : result.value });
       setSettings(current => current && { ...current, ...value });
       setForm(toForm(value));
       setSaved(true);
@@ -105,7 +113,9 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
       setError(t(`errors.${errorCode(e)}`));
       // El servidor también marca qué campos rechazó.
       if (e instanceof ApiError && e.fields?.length) {
-        setErrors(Object.fromEntries(e.fields.map(f => [f === "businessHours" ? "start" : f, t("settings.errors.rejected")])));
+        setErrors(Object.fromEntries(e.fields.map(f => [
+          f === "businessHours" ? "start" : f === "followUpNeedsApproval" ? "followUpDays" : f, t("settings.errors.rejected"),
+        ])));
       }
     } finally {
       setSaving(false);
@@ -272,12 +282,60 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
         <p id="wa-read-help" className="text-sm text-op-muted">{t("settings.markReadHelp")}</p>
       </section>
 
-      <section className="wa-card wa-card--muted" aria-labelledby="wa-followup-title">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 id="wa-followup-title" className="font-medium">{t("settings.followUp")}</h3>
-          <span className="wa-chip">{t("settings.soon")}</span>
+      <section className="wa-card space-y-3" aria-labelledby="wa-followup-title">
+        <div>
+          <h3 id="wa-followup-title" className="font-medium">{t("settings.followUp.title")}</h3>
+          <p className="mt-1 text-sm text-op-muted" id="wa-followup-help">{t("settings.followUp.help")}</p>
         </div>
-        <p className="mt-1 text-sm text-op-muted">{t("settings.followUpSoon")}</p>
+        <label className="wa-check-label">
+          <input type="checkbox" className="wa-check" checked={form.followUpOn} aria-describedby="wa-followup-help"
+            onChange={e => set("followUpOn", e.target.checked)} />
+          <span>{t("settings.followUp.toggle")}</span>
+        </label>
+        {form.followUpOn && (
+          <>
+            <fieldset className="wa-followup-days" aria-describedby={described("followUpDays", "wa-followup-days-help")}>
+              <legend className="text-sm font-medium">{t("settings.followUp.daysLabel")}</legend>
+              <p id="wa-followup-days-help" className="text-xs text-op-muted">{t("settings.followUp.daysHelp")}</p>
+              <ol className="wa-followup-list">
+                {form.followUpDays.map((value, index) => {
+                  const id = index === 0 ? inputId("followUpDays") : `${inputId("followUpDays")}-${index}`;
+                  return (
+                    <li key={index} className="wa-followup-day">
+                      <label htmlFor={id}>{t("settings.followUp.nth", { n: index + 1 })}</label>
+                      <input id={id} className="wa-input" inputMode="numeric" value={value}
+                        aria-invalid={!!errors.followUpDays && !validFollowUpDay(value)}
+                        onChange={e => set("followUpDays", form.followUpDays.map((d, i) => i === index ? e.target.value.replace(/[^\d]/g, "") : d))} />
+                      <span className="text-sm text-op-muted">{t("settings.followUp.daysUnit")}</span>
+                      {form.followUpDays.length > 1 && (
+                        <button type="button" className="mp-btn mp-btn--sm mp-btn--ghost"
+                          aria-label={t("settings.followUp.removeLabel", { n: index + 1 })}
+                          onClick={() => set("followUpDays", form.followUpDays.filter((_, i) => i !== index))}>
+                          {t("settings.followUp.remove")}
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+              {form.followUpDays.length < FOLLOW_UP_MAX && (
+                <button type="button" className="mp-btn mp-btn--sm mp-btn--secondary"
+                  onClick={() => set("followUpDays", [...form.followUpDays, form.followUpDays.at(-1) ?? DEFAULT_FOLLOW_UP_DAY])}>
+                  {t("settings.followUp.add")}
+                </button>
+              )}
+              {errorText("followUpDays")}
+            </fieldset>
+            <label className="wa-check-label">
+              <input type="checkbox" className="wa-check" checked={form.followUpNeedsApproval} aria-describedby="wa-followup-approval-help"
+                onChange={e => e.target.checked ? set("followUpNeedsApproval", true) : setConfirmAutoSend(true)} />
+              <span>{t("settings.followUp.approval")}</span>
+            </label>
+            <p id="wa-followup-approval-help" className="text-sm text-op-muted">
+              {form.followUpNeedsApproval ? t("settings.followUp.approvalOnHelp") : t("settings.followUp.approvalOffHelp")}
+            </p>
+          </>
+        )}
       </section>
 
       <div className="wa-settings-actions">
@@ -285,6 +343,17 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
         {saved && <p role="status" className="wa-notice-ok">{t("settings.saved")}</p>}
         <button type="submit" className="mp-btn mp-btn--primary" disabled={saving} aria-busy={saving}>{saving ? t("working") : t("settings.save")}</button>
       </div>
+
+      {confirmAutoSend && (
+        <ConfirmDialog
+          title={t("settings.followUp.autoSendTitle")}
+          body={t("settings.followUp.autoSendBody")}
+          confirmLabel={t("settings.followUp.autoSendConfirm")}
+          danger
+          onConfirm={() => { set("followUpNeedsApproval", false); setConfirmAutoSend(false); }}
+          onClose={() => setConfirmAutoSend(false)}
+        />
+      )}
 
       {confirmOn && (
         <ConfirmDialog

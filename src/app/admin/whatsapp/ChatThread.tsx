@@ -229,6 +229,7 @@ export function ChatThread({ chatId, onBack, onChanged }: {
           {agent
             ? <AgentPanel agent={agent} fallback={<p className="text-xs text-op-muted">{t("thread.modeHelp")}</p>} />
             : <p className="text-xs text-op-muted">{t("thread.modeHelp")}</p>}
+          {agent?.followUp && <FollowUpLine followUp={agent.followUp} />}
         </div>
       )}
 
@@ -393,4 +394,15 @@ function StateBanner({ chat, busy, onResume, onAllowContact, onInclude }: {
 
 function dayKey(iso: string, locale: Locale) {
   return formatDate(iso, { locale, dateStyle: "medium", timeStyle: undefined });
+}
+
+/** Seguimiento en soporte: una línea discreta con la próxima fecha posible. */
+function FollowUpLine({ followUp }: { followUp: NonNullable<AgentSummary["followUp"]> }) {
+  const t = useTranslations("adminWhatsapp");
+  const locale = useLocale() as Locale;
+  const text = !followUp.enabled ? t("thread.followUpOff")
+    : followUp.pending ? t("thread.followUpPending")
+    : followUp.next ? t("thread.followUpNext", { date: formatDate(followUp.next, { locale, dateStyle: undefined, timeStyle: undefined, day: "numeric", month: "short" }) })
+    : t("thread.followUpNone");
+  return <p className="wa-followup-line">{text}</p>;
 }

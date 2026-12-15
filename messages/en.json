@@ -13016,7 +13016,11 @@
       "liveFromHere": "Live messages from here",
       "goneTitle": "This chat no longer exists",
       "goneBody": "It may have been merged with another chat from the same contact. Go back to the list to find it.",
-      "revoked": "Message deleted"
+      "revoked": "Message deleted",
+      "followUpNext": "Next follow-up: {date}",
+      "followUpNone": "No follow-up scheduled",
+      "followUpPending": "Follow-up waiting for your approval in Proposals",
+      "followUpOff": "Follow-up turned off in Settings"
     },
     "author": {
       "contact": "Contact",
@@ -13119,7 +13123,11 @@
       "reject": "Discard",
       "approved": "Message approved: it's queued to be sent.",
       "rejected": "Proposal discarded.",
-      "showing": "Showing the {shown} oldest of {total}."
+      "showing": "Showing the {shown} oldest of {total}.",
+      "followUpBadge": "Follow-up",
+      "followUpSilence": "{days, plural, =0 {No messages since today} one {# day without messages} other {# days without messages}}",
+      "followUpRejectHelp": "If you discard it, no follow-up will be proposed again until the customer writes.",
+      "followUpRejected": "Follow-up discarded. It won’t be proposed again until the customer writes."
     },
     "settings": {
       "title": "Agent settings",
@@ -13140,7 +13148,24 @@
       "hours": "Reply hours",
       "from": "From",
       "to": "To",
-      "followUp": "Follow-ups in support mode",
+      "followUp": {
+        "title": "Support follow-up",
+        "help": "The agent can check in now and then on support-mode chats that have been quiet for a few days. It never writes to anyone who hasn’t written to you first, only does so during reply hours and sends at most 20 follow-ups a day.",
+        "toggle": "Follow up on support-mode chats",
+        "daysLabel": "When to check in",
+        "daysHelp": "Days without messages before each follow-up (up to 3, from 1 to 365). If the customer replies, it starts over.",
+        "nth": "Follow-up {n}: after",
+        "daysUnit": "days without messages",
+        "remove": "Remove",
+        "removeLabel": "Remove follow-up {n}",
+        "add": "Add another follow-up",
+        "approval": "Ask for my approval before sending",
+        "approvalOnHelp": "Each follow-up first goes to Proposals and is only sent if you approve it.",
+        "approvalOffHelp": "Follow-ups are sent automatically, without going through Proposals.",
+        "autoSendTitle": "Send follow-ups without your approval?",
+        "autoSendBody": "Messages will go out automatically to support customers who haven’t written for days. If WhatsApp sees them as unwanted automated messages, it may block the number. You can ask for your approval again at any time.",
+        "autoSendConfirm": "Yes, send without approval"
+      },
       "save": "Save settings",
       "saved": "Settings saved.",
       "hoursHelp": "The agent only replies within these hours; anything that arrives outside them is answered when they open. If the end is before the start, the hours run past midnight; if they're the same, it replies all day.",
@@ -13212,8 +13237,6 @@
       "loopWindowHelp": "Time in which replies in a row are counted.",
       "markRead": "Mark as read when replying",
       "markReadHelp": "The contact will see the blue double check when the agent replies, and that chat will stop showing as unread on your phone.",
-      "soon": "Coming soon",
-      "followUpSoon": "The agent will be able to propose follow-up messages in support mode. It will be enabled in an upcoming release.",
       "turnOnHours": "between {start} and {end} ({zone})",
       "turnOnAnyTime": "at any time",
       "zones": {

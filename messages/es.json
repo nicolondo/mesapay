@@ -13016,7 +13016,11 @@
       "liveFromHere": "Desde aquí, mensajes en vivo",
       "goneTitle": "Este chat ya no existe",
       "goneBody": "Pudo unirse con otro chat del mismo contacto. Vuelve a la lista para encontrarlo.",
-      "revoked": "Mensaje eliminado"
+      "revoked": "Mensaje eliminado",
+      "followUpNext": "Próximo seguimiento: {date}",
+      "followUpNone": "Sin seguimiento programado",
+      "followUpPending": "Seguimiento esperando tu aprobación en Propuestas",
+      "followUpOff": "Seguimiento apagado en Ajustes"
     },
     "author": {
       "contact": "Contacto",
@@ -13119,7 +13123,11 @@
       "reject": "Descartar",
       "approved": "Mensaje aprobado: queda en cola para enviarse.",
       "rejected": "Propuesta descartada.",
-      "showing": "Se muestran las {shown} más antiguas de {total}."
+      "showing": "Se muestran las {shown} más antiguas de {total}.",
+      "followUpBadge": "Seguimiento",
+      "followUpSilence": "{days, plural, =0 {Sin mensajes desde hoy} one {Lleva # día sin mensajes} other {Lleva # días sin mensajes}}",
+      "followUpRejectHelp": "Si lo descartas, no se le volverá a proponer un seguimiento hasta que el cliente escriba.",
+      "followUpRejected": "Seguimiento descartado. No se le volverá a proponer hasta que el cliente escriba."
     },
     "settings": {
       "title": "Ajustes del agente",
@@ -13140,7 +13148,24 @@
       "hours": "Horario de respuesta",
       "from": "Desde",
       "to": "Hasta",
-      "followUp": "Seguimientos en modo soporte",
+      "followUp": {
+        "title": "Seguimiento en soporte",
+        "help": "El agente puede preguntar de vez en cuando si todo anda bien en los chats en modo soporte que llevan unos días en silencio. Nunca escribe a quien no te ha escrito antes, solo lo hace dentro del horario de respuesta y envía como mucho 20 seguimientos al día.",
+        "toggle": "Hacer seguimiento en los chats en modo soporte",
+        "daysLabel": "Cuándo preguntar",
+        "daysHelp": "Días sin mensajes antes de cada seguimiento (hasta 3, de 1 a 365). Si el cliente responde, se empieza de nuevo.",
+        "nth": "Seguimiento {n}: tras",
+        "daysUnit": "días sin mensajes",
+        "remove": "Quitar",
+        "removeLabel": "Quitar el seguimiento {n}",
+        "add": "Añadir otro seguimiento",
+        "approval": "Pedir mi aprobación antes de enviar",
+        "approvalOnHelp": "Cada seguimiento llega primero a Propuestas y solo sale si lo apruebas.",
+        "approvalOffHelp": "Los seguimientos salen solos, sin pasar por Propuestas.",
+        "autoSendTitle": "¿Enviar seguimientos sin tu aprobación?",
+        "autoSendBody": "Los mensajes saldrán solos a los clientes en soporte que lleven días sin escribir. Si WhatsApp los toma por mensajes automáticos no deseados, puede bloquear el número. Puedes volver a pedir tu aprobación cuando quieras.",
+        "autoSendConfirm": "Sí, enviar sin aprobación"
+      },
       "save": "Guardar ajustes",
       "saved": "Ajustes guardados.",
       "hoursHelp": "El agente sólo responde en este horario; lo que llegue fuera se responde al abrir. Si el fin es antes que el inicio, el horario cruza la medianoche; si son iguales, responde todo el día.",
@@ -13212,8 +13237,6 @@
       "loopWindowHelp": "Tiempo en el que se cuentan las respuestas seguidas.",
       "markRead": "Marcar como leído al responder",
       "markReadHelp": "El contacto verá el doble check azul cuando el agente responda, y ese chat dejará de aparecer como no leído en tu teléfono.",
-      "soon": "Próximamente",
-      "followUpSoon": "El agente podrá proponerte mensajes de seguimiento en modo soporte. Se activará en una próxima entrega.",
       "turnOnHours": "entre las {start} y las {end} ({zone})",
       "turnOnAnyTime": "a cualquier hora",
       "zones": {

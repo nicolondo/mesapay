@@ -20,7 +20,7 @@ vi.mock("@/lib/mailer", () => ({ sendMagicLinkEmail: m.send }));
 vi.mock("@/lib/rateLimit", () => ({ rateLimit: m.limit }));
 vi.mock("next-intl/server", () => ({ getLocale: async () => "es" }));
 
-const diner = { id: "d1", name: "Ana", email: "ana@example.test", disabledAt: null };
+const diner = { id: "d1", name: "Ana", email: "ana@example.test", cedula: null, disabledAt: null };
 const customer = { customerName: "Ana", email: "ANA@example.test", docNumber: "12.345", docType: "CC" };
 async function request(identifier: string, slug = "local", ip = "ip1") {
   const response = await POST(new Request(`http://localhost/api/tenant/${slug}/diner/magic-link`, {
@@ -46,7 +46,7 @@ describe("POST magic-link", () => {
   it("sustituye enlaces previos y enmascara el correo del comensal existente", async () => {
     m.query.mockResolvedValueOnce([diner]);
     expect(await request("12-345")).toMatchObject({
-      status: 200, body: { ok: true, sentTo: "a•••a@example.test" },
+      status: 200, body: { ok: true, sentTo: "an***@ex***.test" },
     });
     expect(m.invalidate).toHaveBeenCalledWith({
       where: { dinerId: diner.id, usedAt: null }, data: { usedAt: expect.any(Date) },
@@ -56,10 +56,40 @@ describe("POST magic-link", () => {
       expect.stringContaining("/t/local/cuenta/enlace/"), "es");
   });
 
-  it.each(["a", "ab"])("no muestra el usuario corto %s completo", async (local) => {
-    const email = local + "@example.test";
+  it.each([
+    ["a@x.co", "a***@x***.co"],
+    ["ab@familia-rodriguez.com", "a***@fa***.com"],
+    ["abc@miempresa.com.co", "ab***@mi***.com.co"],
+    ["ana@ventas.empresa.com.co", "an***@em***.com.co"],
+  ])("oculta también el dominio de %s al entrar por cédula", async (email, masked) => {
     m.query.mockResolvedValueOnce([{ ...diner, email }]);
-    expect((await request(email)).body.sentTo).not.toContain(local + "@");
+    expect((await request("12345")).body.sentTo).toBe(masked);
+  });
+
+  it.each(["11111111", "victima@example.test"])("bloquea documentos contradictorios por %s", async (value) => {
+    const account = { ...diner, email: "victima@example.test", cedula: "77777777" };
+    const record = { ...customer, email: account.email, docNumber: "11.111.111" };
+    if (value.includes("@")) m.query.mockResolvedValueOnce([account]).mockResolvedValueOnce([record]);
+    else m.query.mockResolvedValueOnce([]).mockResolvedValueOnce([record]).mockResolvedValueOnce([account]);
+    expect(await request(value)).toMatchObject({ status: 409, body: { error: "account_conflict" } });
+    expect(m.insert).not.toHaveBeenCalled();
+    expect(m.create).not.toHaveBeenCalled();
+    expect(m.invalidate).not.toHaveBeenCalled();
+    expect(m.send).not.toHaveBeenCalled();
+  });
+
+  it("comprueba de nuevo la cédula si gana un registro simultáneo", async () => {
+    m.query.mockResolvedValueOnce([]).mockResolvedValueOnce([customer])
+      .mockResolvedValueOnce([{ ...diner, cedula: "77777777" }]);
+    m.insert.mockResolvedValue({ count: 0 });
+    expect((await request(diner.email)).status).toBe(409);
+    expect(m.send).not.toHaveBeenCalled();
+  });
+
+  it("no elige entre dos cuentas antiguas con el mismo correo", async () => {
+    m.query.mockResolvedValueOnce([diner, { ...diner, email: diner.email.toUpperCase() }]);
+    expect((await request(diner.email)).status).toBe(409);
+    expect(m.send).not.toHaveBeenCalled();
   });
 
   it.each(["ANA@example.test", "12-345"])("crea desde ficha única por %s y usa el correo de la ficha", async (value) => {
@@ -132,11 +162,11 @@ describe("POST magic-link", () => {
   });
 
   it("cuenta incluso datos inválidos por IP y restaurante", async () => {
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 20; i++) {
       expect(await request("x@")).toMatchObject({ status: 400, body: { error: "invalid_identifier" } });
     }
     expect(await request("12345")).toMatchObject({ status: 429, body: { error: "rate_limited" } });
-    expect(m.limit).toHaveBeenCalledWith("magic:local:ip:ip1", 5, 900);
+    expect(m.limit).toHaveBeenCalledWith("magic:local:ip:ip1", 20, 900);
     expect((await request("12345", "otro")).status).toBe(404);
   });
 

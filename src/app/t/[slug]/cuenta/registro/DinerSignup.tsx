@@ -30,15 +30,20 @@ export function DinerSignup({
   const tLegal = useTranslations("legal");
   const router = useRouter();
   const [name, setName] = useState("");
-  const [prefill] = useState(() => {
-    try { return resolveLoginIdentifier(sessionStorage.getItem(`signup:${slug}`)); }
-    catch { return null; }
-  });
+  const [cedula, setCedula] = useState("");
+  const [email, setEmail] = useState("");
   useEffect(() => {
-    try { sessionStorage.removeItem(`signup:${slug}`); } catch { /* opcional */ }
+    const frame = requestAnimationFrame(() => {
+      try {
+        const key = `signup:${slug}`;
+        const prefill = resolveLoginIdentifier(sessionStorage.getItem(key));
+        sessionStorage.removeItem(key);
+        if (prefill.kind === "cedula") setCedula(current => current || prefill.value);
+        if (prefill.kind === "email") setEmail(current => current || prefill.value);
+      } catch { /* El registro también funciona sin almacenamiento local. */ }
+    });
+    return () => cancelAnimationFrame(frame);
   }, [slug]);
-  const [cedula, setCedula] = useState(prefill?.kind === "cedula" ? prefill.value : "");
-  const [email, setEmail] = useState(prefill?.kind === "email" ? prefill.value : "");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [marketingOptIn, setMarketingOptIn] = useState(true);

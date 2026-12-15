@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { sendMagicLinkEmail } from "@/lib/mailer";
 import { resolveTenantId } from "@/lib/dinerTenant";
 import { createMagicOnlyPassword } from "@/lib/dinerPassword";
+import { maskEmail } from "@/lib/invoiceCustomerMemory";
 import { rateLimit } from "@/lib/rateLimit";
 import { isValidCedula, normalizeCedula, resolveLoginIdentifier, type LoginIdentifier } from "@/lib/customerIdentity";
 import {
@@ -19,12 +20,16 @@ const BASE_URL = process.env.NEXTAUTH_URL ?? "https://mesapay.co";
 const WINDOW_SECONDS = 15 * 60;
 const schema = z.object({ identifier: z.string().trim().min(1).max(160) });
 type Identifier = Exclude<LoginIdentifier, { kind: "invalid" }>;
-type Account = Pick<Diner, "id" | "email" | "name" | "disabledAt">;
+type Account = Pick<Diner, "id" | "email" | "name" | "cedula" | "disabledAt">;
 type Customer = Pick<BillingCustomer, "customerName" | "email" | "docNumber" | "docType">;
 
-function maskEmail(email: string) {
-  const [local, domain] = email.split("@");
-  return `${local.length > 1 ? local[0] : ""}•••${local.length > 2 ? local.at(-1) : ""}@${domain}`;
+const CONFLICT = "account_conflict" as const;
+
+function checkDocument(account: Account, customer: Customer) {
+  if (account.cedula !== null && normalizeCedula(account.cedula) !== normalizeCedula(customer.docNumber)) {
+    return CONFLICT;
+  }
+  return account;
 }
 
 function limited() {
@@ -38,16 +43,18 @@ async function resolveAccount(tx: Prisma.TransactionClient, restaurantId: string
   // Serializa también la sustitución de enlaces cuando ya existe la cuenta.
   async function lockAccount(key: Identifier) {
     const filter = key.kind === "email"
-      ? Prisma.sql`"email" = ${key.value}`
+      ? Prisma.sql`lower(email) = ${key.value}`
       : Prisma.sql`"cedula" = ${key.value}`;
-    const [account] = await tx.$queryRaw<Account[]>`
-      SELECT id, email, name, "disabledAt" FROM "Diner"
-      WHERE "restaurantId" = ${restaurantId} AND ${filter} FOR UPDATE`;
-    return account;
+    const accounts = await tx.$queryRaw<Account[]>`
+      SELECT id, email, name, cedula, "disabledAt" FROM "Diner"
+      WHERE "restaurantId" = ${restaurantId} AND ${filter} LIMIT 2 FOR UPDATE`;
+    // Puede haber dos cuentas antiguas que solo difieran por mayúsculas.
+    return accounts.length > 1 ? CONFLICT : accounts[0];
   }
 
   const existing = await lockAccount(id);
-  if (existing) return existing;
+  if (existing === CONFLICT || existing?.disabledAt) return existing;
+  if (existing && (id.kind === "cedula" || existing.cedula === null)) return existing;
 
   // Igualdad literal (incluidos % y _). Admite documentos antiguos con
   // separadores, con la misma normalización ASCII que normalizeCedula.
@@ -56,7 +63,13 @@ async function resolveAccount(tx: Prisma.TransactionClient, restaurantId: string
     : Prisma.sql`upper(regexp_replace("docNumber", '[^0-9a-zA-Z]', '', 'g')) = ${id.value}`;
   const matches = await tx.$queryRaw<Customer[]>`
     SELECT "customerName", email, "docNumber", "docType" FROM "BillingCustomer"
-    WHERE "restaurantId" = ${restaurantId} AND ${filter} LIMIT 2`;
+    WHERE "restaurantId" = ${restaurantId} AND "selfService" = false AND ${filter} LIMIT 2`;
+  // El correo propio sigue dando acceso sin ficha. Solo una ficha personal
+  // inequívoca del comercio puede contradecir el documento de la cuenta.
+  if (existing) {
+    return matches.length === 1 && matches[0].docType !== "NIT"
+      ? checkDocument(existing, matches[0]) : existing;
+  }
   if (matches.length !== 1) return null;
   const customer = matches[0];
   const email = customer.email?.trim().toLowerCase();
@@ -64,11 +77,12 @@ async function resolveAccount(tx: Prisma.TransactionClient, restaurantId: string
   const emailKey = { kind: "email", value: email } as const;
   if (id.kind === "cedula") {
     const account = await lockAccount(emailKey);
-    if (account) return account;
+    if (account === CONFLICT || account?.disabledAt) return account;
+    if (account) return checkDocument(account, customer);
     // Una ficha por documento puede compartir buzón con otra persona.
     const sameEmail = await tx.$queryRaw<{ id: string }[]>`
       SELECT id FROM "BillingCustomer"
-      WHERE "restaurantId" = ${restaurantId} AND lower(trim(email)) = ${email} LIMIT 2`;
+      WHERE "restaurantId" = ${restaurantId} AND "selfService" = false AND lower(trim(email)) = ${email} LIMIT 2`;
     if (sameEmail.length !== 1) return null;
   }
 
@@ -84,7 +98,10 @@ async function resolveAccount(tx: Prisma.TransactionClient, restaurantId: string
   if (!inserted.count && cedula) {
     await tx.diner.createMany({ data: [data], skipDuplicates: true });
   }
-  return lockAccount(emailKey);
+  // Un registro simultáneo pudo ganar el UNIQUE con otra cédula.
+  const winner = await lockAccount(emailKey);
+  if (!winner || winner === CONFLICT || winner.disabledAt) return winner;
+  return id.kind === "email" && customer.docType === "NIT" ? winner : checkDocument(winner, customer);
 }
 
 async function POSTHandler(
@@ -98,7 +115,7 @@ async function POSTHandler(
   }
 
   const ip = req.headers.get("x-real-ip") ?? "unattributed";
-  if (!await rateLimit(`magic:${restaurantId}:ip:${ip}`, 5, WINDOW_SECONDS)) return limited();
+  if (!await rateLimit(`magic:${restaurantId}:ip:${ip}`, 20, WINDOW_SECONDS)) return limited();
   const parsed = schema.safeParse(await req.json().catch(() => null));
   const id = resolveLoginIdentifier(parsed.data?.identifier);
   if (id.kind === "invalid" || (id.kind === "email" && !z.email().safeParse(id.value).success)) {
@@ -111,7 +128,7 @@ async function POSTHandler(
   const tokenHash = hashMagicLinkToken(token);
   const diner = await db.$transaction(async (tx) => {
     const account = await resolveAccount(tx, restaurantId, id);
-    if (!account || account.disabledAt) return account;
+    if (!account || account === CONFLICT || account.disabledAt) return account;
     await tx.dinerMagicLink.updateMany({
       where: { dinerId: account.id, usedAt: null },
       data: { usedAt: new Date() },
@@ -126,6 +143,7 @@ async function POSTHandler(
     return account;
   });
   if (!diner) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  if (diner === CONFLICT) return NextResponse.json({ error: CONFLICT }, { status: 409 });
   if (diner.disabledAt) return NextResponse.json({ error: "account_disabled" }, { status: 403 });
 
   const sent = await sendMagicLinkEmail(

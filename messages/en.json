@@ -1526,6 +1526,7 @@
     "magicMissing": "We couldn’t find an account or customer matching those details at {restaurant}.",
     "magicCreate": "Create my account",
     "magicAnother": "Try a different email or ID",
+    "magicConflict": "We couldn’t give you access with those details. Please check with the restaurant.",
     "magicDisabled": "We couldn’t give you access. Please check with the restaurant.",
     "magicLimited": "Too many attempts. Try again in {minutes, plural, one {one minute} other {# minutes}}.",
     "magicFailed": "We couldn’t send the link. Please try again.",

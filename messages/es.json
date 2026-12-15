@@ -1526,6 +1526,7 @@
     "magicMissing": "No encontramos una cuenta ni un cliente con ese dato en {restaurant}.",
     "magicCreate": "Crear mi cuenta",
     "magicAnother": "Probar con otro dato",
+    "magicConflict": "No pudimos darte acceso con ese dato. Consulta en el restaurante.",
     "magicDisabled": "No pudimos darte acceso. Consulta en el restaurante.",
     "magicLimited": "Demasiados intentos. Vuelve a intentarlo en {minutes, plural, one {un minuto} other {# minutos}}.",
     "magicFailed": "No pudimos enviar el enlace. Inténtalo de nuevo.",

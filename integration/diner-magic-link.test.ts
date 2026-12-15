@@ -109,13 +109,63 @@ it("rechaza correos compartidos y datos exclusivos de otro local", async () => {
   expect(send).not.toHaveBeenCalled();
 });
 
+it("bloquea la ficha cuyo correo pertenece a una cuenta con otra cédula", async () => {
+  const email = "victima@example.test";
+  const account = await db.diner.create({
+    data: { restaurantId, name: "Atacante", cedula: "77777777", email, passwordHash: "x" },
+  });
+  await customer("11.111.111", email);
+  for (const identifier of ["11111111", email]) {
+    const res = await post("magic-link", { identifier });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "account_conflict" });
+  }
+  expect(await db.diner.count({ where: { restaurantId, email } })).toBe(1);
+  expect(await db.dinerMagicLink.count({ where: { dinerId: account.id } })).toBe(0);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("excluye autoservicio por documento y correo", async () => {
+  const email = "autoservicio@example.test";
+  await db.billingCustomer.create({
+    data: { restaurantId, customerName: "Cliente", docType: "CC", docNumber: "22222222", email, selfService: true },
+  });
+  for (const identifier of ["22222222", email]) {
+    expect((await post("magic-link", { identifier })).status).toBe(404);
+  }
+  expect(await db.diner.count({ where: { restaurantId, email } })).toBe(0);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("reutiliza un correo antiguo con mayúsculas, tanto sin ficha como con documento coincidente", async () => {
+  const email = "ABC@sub.MiEmpresa.com.co";
+  const account = await db.diner.create({
+    data: { restaurantId, email, cedula: "533444", passwordHash: "x" },
+  });
+  for (const withCustomer of [false, true]) {
+    if (withCustomer) await customer("533.444", email.toLowerCase());
+    const res = await post("magic-link", { identifier: email.toLowerCase() });
+    expect(await res.json()).toEqual({ ok: true, sentTo: "AB***@mi***.com.co" });
+  }
+  expect(await db.diner.count({ where: { restaurantId, email: { equals: email, mode: "insensitive" } } })).toBe(1);
+  expect(await db.dinerMagicLink.count({ where: { dinerId: account.id } })).toBe(2);
+});
+
 it("cuenta fallos por identificador y por IP con contadores independientes por restaurante", async () => {
   const ip = randomUUID();
-  for (const identifier of ["301001", "301002", "301003", "301004", "301005"]) {
-    expect((await post("magic-link", { identifier }, slug, ip)).status).toBe(404);
+  // Dos minutos en el mismo cuarto de hora: secureApi limita además a 15/min.
+  const clock = vi.spyOn(Date, "now");
+  const start = Math.floor(Date.now() / 900000) * 900000;
+  try {
+    for (let i = 0; i < 20; i++) {
+      clock.mockReturnValue(start + Math.floor(i / 10) * 60000);
+      expect((await post("magic-link", { identifier: String(301000 + i) }, slug, ip)).status).toBe(404);
+    }
+    expect((await post("magic-link", { identifier: "301021" }, slug, ip)).status).toBe(429);
+    expect((await post("magic-link", { identifier: "301021" }, other, ip)).status).toBe(404);
+  } finally {
+    clock.mockRestore();
   }
-  expect((await post("magic-link", { identifier: "301006" }, slug, ip)).status).toBe(429);
-  expect((await post("magic-link", { identifier: "301006" }, other, ip)).status).toBe(404);
   for (const identifier of ["400001", "400-001", "400.001"]) {
     expect((await post("magic-link", { identifier })).status).toBe(404);
   }

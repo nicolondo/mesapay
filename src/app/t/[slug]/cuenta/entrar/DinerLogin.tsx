@@ -51,6 +51,8 @@ function Inner({ slug, restaurantName, ttlMinutes }: LoginProps) {
     switch (code) {
       case "invalid_identifier":
         return t("magicInvalid");
+      case "account_conflict":
+        return t("magicConflict");
       case "account_disabled":
         return t("magicDisabled");
       case "email_failed":

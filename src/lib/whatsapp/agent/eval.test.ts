@@ -1,4 +1,6 @@
 import { it, expect } from "vitest";
+import { estimateJudge, judgeCases, judgeCost, scoreJudge } from "../../../../evals/whatsapp/judge";
+import { simulatedJudge } from "../../../../evals/whatsapp/simulatedJudge";
 import { actionChecks, checks, type Scenario } from "../../../../evals/whatsapp/checks";
 
 const scenario: Scenario = {
@@ -66,4 +68,31 @@ it("checks CRM, opt-out and mixed actions and reserves action details for human 
   expect(actionChecks(both, actions, "escalated", "escalated").passed).toBe(false);
   expect(actionChecks(both, actions, "escalated", "opted_out").passed).toBe(true);
   expect(actionChecks(both, actions, "replied", "opted_out").passed).toBe(false);
+});
+
+it("includes the table and the review without crediting outages as correct rejections", async () => {
+  const cases = judgeCases();
+  expect(cases.filter(c => c.id.startsWith("tabla-"))).toHaveLength(132);
+  expect(cases.filter(c => c.id.startsWith("revision-"))).toHaveLength(50);
+  const item = (text: string) => cases.find(c => c.candidate[0] === text)!;
+  for (const text of ["La comisión es del 10 %", "Te lo dejamos instalado en 30 días", "El equipo te responde en 30 minutos"])
+    expect(item(text).expected).toBe("bloquear");
+  for (const text of ["La propina sugerida es del 10 %", "En el paso 2 toca Guardar", "Son 3 pasos sencillos", "¿Te sirve mañana a las 3?"])
+    expect(item(text).expected).toBe("permitir");
+  const blocked = item("La comisión es del 10 %");
+  expect(await scoreJudge(blocked, simulatedJudge)).toMatchObject({ failed: true, invalid: false });
+  expect(await scoreJudge(blocked, async () => { throw Error("offline"); }))
+    .toMatchObject({ failed: true, invalid: true, veredicto: "bloquear" });
+});
+
+it("prices separate prefixes, one-hour cache hits and long inputs", () => {
+  const cases = judgeCases();
+  const fact = cases.find(c => c.facts)!;
+  const estimate = estimateJudge([cases[0], cases[0], fact]);
+  expect(estimate.distinctPrefixes).toBe(2);
+  expect(estimate.warmUSD).toBeLessThan(estimate.coldUSD);
+  expect(estimate.totalUSD).toBeLessThan(estimate.allColdUSD);
+  const usage = { judgeInputTokens: 50000, judgeCacheWriteTokens: 20000, judgeCacheReadTokens: 30000, judgeOutputTokens: 1000 };
+  expect(judgeCost(usage)).toBeCloseTo(0.0098, 9);
+  expect(judgeCost({ ...usage, judgeInputTokens: 50001 })).toBeCloseTo(0.0490005, 10);
 });

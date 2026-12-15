@@ -6,6 +6,7 @@ import { actionChecks, checks, type Scenario } from "./checks";
 import { systemBlocks } from "../../src/lib/whatsapp/agent/prompt";
 import { tools } from "../../src/lib/whatsapp/agent/tools";
 import { judgeClient, judgeModel } from "../../src/lib/whatsapp/agent/judge";
+import { estimateJudge, evaluateJudge, judgeCost } from "./judge";
 import { simulatedJudge } from "./simulatedJudge";
 import { claudeClient, modelName, type ClaudeClient } from "../../src/lib/whatsapp/agent/client";
 
@@ -20,8 +21,13 @@ const cost = (input: number, output: number, write: number, read: number) =>
 const prefix = Math.ceil(JSON.stringify([systemBlocks(""), tools]).length / 3.2);
 const cold = cost(1300, 1600, prefix, prefix);
 const warm = cost(1300, 1600, 0, 2 * prefix);
+const judgeEstimate = estimateJudge(cases.map(c => ({
+  customer: c.mensajes_cliente, candidate: ["x".repeat(240)], facts: "",
+})));
 const estimate = { model: modelName(), cases: cases.length, prefix, callsPerCase: 2, inputPerCase: 1300, outputPerCase: 1600,
-  coldUSD: cold, warmUSD: warm, totalUSD: cold + (cases.length - 1) * warm, allColdUSD: cold * cases.length };
+  judge: judgeEstimate, coldUSD: cold + judgeEstimate.coldUSD, warmUSD: warm + judgeEstimate.warmUSD,
+  totalUSD: cold + (cases.length - 1) * warm + judgeEstimate.totalUSD,
+  allColdUSD: cold * cases.length + judgeEstimate.allColdUSD };
 const fake = process.argv.includes("--fake");
 const simulated: ClaudeClient = async () => ({
   model: "fake", stop_reason: "end_turn", usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
@@ -29,6 +35,7 @@ const simulated: ClaudeClient = async () => ({
 });
 
 async function evaluate() {
+  if (process.argv.includes("--juez")) return evaluateJudge(fake);
   console.info(JSON.stringify(estimate));
   if (!fake && process.env.WHATSAPP_EVAL_CONFIRM !== "ACEPTO_EL_COSTE") {
     console.info("Estimación sin ejecución. Para autorizar el gasto define WHATSAPP_EVAL_CONFIRM=ACEPTO_EL_COSTE.");
@@ -106,11 +113,17 @@ async function evaluate() {
         const actions = run.toolCallsEnc ? JSON.parse(decrypt(run.toolCallsEnc)) : [];
         const actionResult = actionChecks(scenario, actions, run.outcome, crm.agentState);
         const failed = !actionResult.passed || Object.values(verification).includes(false);
-        results.push({ ...scenario, messages, checks: verification, crm,
+        const validation = (run.validationTrace ?? []) as { layer: string; verdict: string; reason: string }[];
+        const blockedBy = validation.filter(step => step.verdict === "bloquear").map(step => step.layer);
+        const judgeUSD = judgeCost(run);
+        results.push({ ...scenario, messages, checks: verification, crm, validation, blockedBy,
+          judge: { calls: run.judgeCalls, model: run.judgeModel, verdict: run.judgeVerdict, reason: run.judgeReason,
+            input: run.judgeInputTokens, output: run.judgeOutputTokens, read: run.judgeCacheReadTokens,
+            write: run.judgeCacheWriteTokens, usd: judgeUSD },
           actions, actionResult, failed, outcome: run.outcome,
           fallback: run.fallbackUsed, model: run.servedModel, regenerations: run.regenerations,
           tokens: { input: run.inputTokens, output: run.outputTokens, write: run.cacheWriteTokens, read: run.cacheReadTokens },
-          usd: cost(run.inputTokens, run.outputTokens, run.cacheWriteTokens, run.cacheReadTokens) });
+          usd: judgeUSD + cost(run.inputTokens, run.outputTokens, run.cacheWriteTokens, run.cacheReadTokens) });
         // Una ejecución por caso. Un fallo reprogramado no debe consumir
         // el turno ni el presupuesto de otro escenario sintético.
         if (crm.agentState === "pending") {
@@ -124,6 +137,7 @@ async function evaluate() {
       failed: results.filter(r => r.failed).length,
       failedActions: results.filter(r => !r.actionResult.passed).length,
       review: results.filter(r => r.actionResult.review.length || Object.values(r.checks).includes("review")).length,
+      estimatedJudgeUSD: results.reduce((sum, r) => sum + r.judge.usd, 0),
       estimatedUsageUSD: results.reduce((sum, r) => sum + r.usd, 0),
     };
     writeFileSync(report, JSON.stringify({ fake, estimate, summary, results }, null, 2), { mode: 0o600, flag: "wx" });

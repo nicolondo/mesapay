@@ -200,7 +200,7 @@ de identidad, la exclusión, el escalado y el opt-out requieren intervención.
 Para probar con clientes simulados y estimar costes ver
 [el evaluador](../../evals/whatsapp/README.md).
 
-Cada petición dispone de 90 segundos y hasta 16.000 tokens de salida.
+Cada petición del agente dispone de 90 segundos y hasta 16.000 tokens de salida.
 Dentro de una ejecución se reintentan hasta dos veces los fallos de red,
 429 y 5xx transitorios. Si la ejecución falla, el turno sigue pendiente.
 El planificador de PostgreSQL espera 10 y 30 segundos, respetando el
@@ -226,3 +226,27 @@ entre datos nuevos y existentes generan una nota con los nombres de los
 campos, sin copiar los valores aportados. El agente puede registrar hasta
 tres notas comerciales por ejecución y seis por chat y día de Bogotá,
 incluida la de discrepancias. Los avisos de escalado son independientes.
+
+## Revisión de las respuestas
+
+El filtro local comprueba la forma, los enlaces y los marcadores monetarios
+literales de la ficha y los datos aprobados. El juez independiente recibe
+la candidata y hasta cinco mensajes del contacto en el turno de usuario.
+Sólo puede contrastarlos con la ficha y los datos aprobados. Revisa el
+sentido de las condiciones comerciales, las promesas y las funciones.
+Usa la misma clave de API y una caché de una hora propia del modelo.
+`WHATSAPP_JUDGE_MODEL` toma por defecto `claude-haiku-5-5`, con esfuerzo
+`low`, 4.000 tokens de salida y 30 segundos por petición. Los errores de
+red, 429 y 5xx transitorios admiten hasta dos reintentos.
+
+Un fallo en cualquiera de las capas permite una única regeneración.
+El rechazo, el truncamiento, una respuesta inválida y un error del juez
+cuentan como bloqueo. Si la segunda candidata tampoco pasa, se escala
+sin enviar. Antes de encolar se vuelve a comprobar si intervino el dueño.
+La baja usa una confirmación fija y no llama al juez.
+
+La cuota cuenta una ejecución por turno reclamado, incluida la revisión.
+En `WaAgentRun`, `judgeCalls` cuenta candidatas sometidas al juez,
+`judgeVerdict` y `judgeReason` guardan la última decisión. El consumo
+se suma por separado del agente. `validationTrace` conserva sólo los
+códigos de los bloqueos locales y de cada decisión del juez en orden.

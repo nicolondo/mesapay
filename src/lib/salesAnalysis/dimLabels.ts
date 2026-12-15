@@ -66,8 +66,11 @@ export function dimValueLabel<D extends Dimension>(
       const c = options.categories.find((x) => x.id === ids[0]);
       return c ? categoryName(c, t) : t("unknownValue");
     }
-    case "producto":
-      return options.products.find((p) => p.id === value)?.name ?? t("unknownValue");
+    case "producto": {
+      const ids = value as string[];
+      if (ids.length > 1) return t("productCount", { count: ids.length });
+      return options.products.find((p) => p.id === ids[0])?.name ?? t("unknownValue");
+    }
     case "mesa": {
       const table = options.tables.find((x) => x.id === value);
       return table ? tableName(table, t) : t("unknownValue");

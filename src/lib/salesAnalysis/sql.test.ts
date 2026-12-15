@@ -31,7 +31,7 @@ const scope = (dims: SalesScope["dims"] = {}, axis: SalesScope["axis"] = "pago")
 const AXES: SalesScope["axis"][] = ["pago", "pedido"];
 
 const ALL_FILTERS: SalesScope["dims"] = {
-  canal: "salon", mesero: "waiter-xyz", categoria: ["cat-xyz", "cat-child"], producto: "item-xyz",
+  canal: "salon", mesero: "waiter-xyz", categoria: ["cat-xyz", "cat-child"], producto: ["item-xyz"],
   pago: "cash", mesa: "table-xyz", dia: 5, hora: 21,
 };
 
@@ -74,7 +74,7 @@ describe("consultas acotadas por comercio", () => {
       for (const value of ["waiter-xyz", "cat-xyz", "cat-child", "item-xyz", "table-xyz", RID]) {
         expect(sql.sql).not.toContain(value);
       }
-      expect(sql.values).toEqual(expect.arrayContaining(["salon", "waiter-xyz", "cat-xyz", "cat-child", "item-xyz", "table-xyz", "cash", "demo_cash"]));
+      expect(sql.values).toEqual(expect.arrayContaining(["salon", "waiter-xyz", "cat-xyz", "cat-child", ["item-xyz"], "table-xyz", "cash", "demo_cash"]));
     }
   });
 
@@ -85,9 +85,13 @@ describe("consultas acotadas por comercio", () => {
     expect(totalsSql(scope()).sql).toContain(`inv."restaurantId" = o."restaurantId"`);
   });
 
+  it("el filtro de varios productos usa ANY en SQL", () => {
+    expect(totalsSql(scope({ producto: ["p1", "p2"] })).sql).toContain("= ANY");
+  });
+
   it("el filtro de producto o categoría cambia los hechos a nivel de línea", () => {
     expect(totalsSql(scope()).sql).toContain(`fo."tipCents"::numeric AS "tip"`);
-    expect(totalsSql(scope({ producto: "p" })).sql).toContain(`NULL::numeric AS "tip"`);
+    expect(totalsSql(scope({ producto: ["p"] })).sql).toContain(`NULL::numeric AS "tip"`);
   });
 
   it("el rango llega en UTC aunque la sesión de la base tenga otra zona", () => {
@@ -159,7 +163,7 @@ describe("capa de datos", () => {
     const sql = (queryRaw.mock.calls[0] as unknown as [Prisma.Sql])[0];
     expect(sql.values).toContain(RID);
     // Con filtro de producto la propina no aplica.
-    await expect(loadTotals(client, scope({ producto: "p" }))).resolves.toMatchObject({ tipCents: null });
+    await expect(loadTotals(client, scope({ producto: ["p"] }))).resolves.toMatchObject({ tipCents: null });
   });
 
   it("notas, reembolsos y opciones de filtros siempre filtran por el comercio", async () => {

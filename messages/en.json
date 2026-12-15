@@ -10844,7 +10844,7 @@
     "noAccess": "This screen is only for the restaurant's management.",
     "exportLabel": "Export the current view",
     "exportExcel": "Export to Excel",
-    "exportCsv": "Export CSV",
+    "exportPdf": "Export PDF",
     "breadcrumbs": "Analysis path",
     "filtersLabel": "Analysis filters",
     "periodLabel": "Period",
@@ -10856,8 +10856,17 @@
     "apply": "Apply",
     "all": "All",
     "allCategories": "All",
-    "categoryCount": "{count} categories",
+    "allProducts": "All",
+    "categoryCount": "{count, plural, one {# category} other {# categories}}",
+    "productCount": "{count, plural, one {# product} other {# products}}",
     "clearCategories": "Clear",
+    "clearProducts": "Clear",
+    "filterSearchPlaceholder": "Search…",
+    "filterSearchLabel": "Search in {filter}",
+    "filterNoResults": "No results",
+    "filterSearchResults": "{count, plural, one {# result} other {# results}}",
+    "filterSelectedHidden": "{count, plural, one {# selected hidden by search} other {# selected hidden by search}}",
+    "filterSearchAllVisible": "Full list",
     "moreFilters": "More filters",
     "moreFiltersCount": "More filters ({count})",
     "activeFilters": "Applied filters",
@@ -11131,7 +11140,23 @@
       "productsCount": "Products",
       "payments": "Payments",
       "placedAtCol": "Order time",
-      "paidAtCol": "Payment time"
+      "paidAtCol": "Payment time",
+      "filtersMore": "+ {count} more",
+      "pdfPage": "Page {page} of {total}",
+      "pdfBrandFooter": "{name} · MESAPAY",
+      "rowLimitNote": "Showing the first {count} rows; use Excel for the full detail.",
+      "kpiSection": "Key indicators",
+      "appliedFiltersTitle": "Applied filters",
+      "trendChart": "Net sales trend",
+      "pdfComparedWith": "Compared with",
+      "pdfNoFilters": "None: all sales in the period",
+      "pdfGeneratedLabel": "Generated",
+      "pdfDeltaNote": "Change versus {range}.",
+      "pdfVsValue": "vs. {value}",
+      "pdfContinued": "{title} (continued)",
+      "pdfActiveOnly": "Only periods with sales are listed; the rest are zero.",
+      "pdfMoreColumns": "{title}: more columns",
+      "pdfOrderAmounts": "{title}: amounts and payment"
     },
     "def": {
       "title": "How is each figure calculated?",
@@ -11203,7 +11228,9 @@
         "term": "Business day",
         "body": "Each day runs from {hour}:00 to {hour}:00 the next day (Colombia time), by order time or by payment time: what happens after midnight counts for the previous night."
       }
-    }
+    },
+    "filterLimit": "You can pick up to {max} at a time. Remove one to add another.",
+    "filterOutsideCategory": "Outside the chosen category"
   },
   "adminDelete": {
     "zoneTitle": "Danger zone · Delete merchant",

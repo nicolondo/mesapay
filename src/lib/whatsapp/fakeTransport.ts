@@ -1,6 +1,6 @@
 import { contactIdentity, type ContactFields } from "./wire";
 import { normalizeJid } from "./store/jid";
-import type { Transport, Receive, TransportEvent, WireMessage } from "./transport";
+import { MediaDownloadError, type MediaRef, type MediaTarget, type Receive, type Transport, type TransportEvent, type WireMessage } from "./transport";
 
 export class FakeTransport implements Transport {
   private receive?: Receive;
@@ -65,4 +65,33 @@ export class FakeTransport implements Transport {
 
   async logout() { this.logouts++; if (this.failLogout) throw new Error("WA_FAKE_LOGOUT"); }
   async close() { this.closed++; }
+
+  // Adjuntos por directPath. Una entrada "gone" simula un archivo caducado en
+  // WhatsApp; "fail" un error transitorio. reuploads guarda las resubidas pedidas.
+  media = new Map<string, Buffer | "gone" | "fail">();
+  downloads: string[] = [];
+  reuploads: MediaTarget[] = [];
+  /** directPath nuevo tras la resubida; undefined simula que el teléfono no lo tiene. */
+  reuploadTo?: string;
+  /** Una descarga pendiente hasta que la prueba la libere. */
+  hold?: Promise<void>;
+
+  async downloadMedia(ref: MediaRef, { maxBytes, signal }: { maxBytes: number; signal: AbortSignal }) {
+    const path = ref.directPath ?? "";
+    this.downloads.push(path);
+    if (this.hold) await this.hold;
+    signal.throwIfAborted();
+    if (ref.fileLength && ref.fileLength > maxBytes) throw new MediaDownloadError("too_large");
+    const data = this.media.get(path);
+    if (data === "gone" || data === undefined) throw new MediaDownloadError("gone");
+    if (data === "fail") throw new MediaDownloadError("failed");
+    if (data.length > maxBytes) throw new MediaDownloadError("too_large");
+    return data;
+  }
+
+  async reuploadMedia(target: MediaTarget, ref: MediaRef) {
+    this.reuploads.push(target);
+    if (!this.reuploadTo) throw new MediaDownloadError("gone");
+    return { ...ref, directPath: this.reuploadTo };
+  }
 }

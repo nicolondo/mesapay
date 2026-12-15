@@ -66,3 +66,36 @@ export function tryDecrypt(payload: string | null | undefined): string | null {
     return null;
   }
 }
+
+/**
+ * Binary variant for large payloads stored as BYTEA (e.g. WhatsApp voice
+ * notes and images). Same `iv || tag || ciphertext` layout and key as
+ * `encrypt`, without the base64 step that would inflate it by a third.
+ */
+export function encryptBytes(plaintext: Uint8Array): Buffer {
+  const iv = randomBytes(IV_BYTES);
+  const cipher = createCipheriv("aes-256-gcm", keyBuffer(), iv) as CipherGCM;
+  const enc = cipher.update(plaintext);
+  const rest = cipher.final();
+  return Buffer.concat([iv, cipher.getAuthTag(), enc, rest]);
+}
+
+export function decryptBytes(payload: Uint8Array): Buffer {
+  const buf = Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength);
+  if (buf.length < IV_BYTES + TAG_BYTES) {
+    throw new Error("ciphertext too short");
+  }
+  const decipher = createDecipheriv(
+    "aes-256-gcm",
+    keyBuffer(),
+    buf.subarray(0, IV_BYTES),
+  ) as DecipherGCM;
+  decipher.setAuthTag(buf.subarray(IV_BYTES, IV_BYTES + TAG_BYTES));
+  const plaintext = decipher.update(buf.subarray(IV_BYTES + TAG_BYTES));
+  // GCM no retiene bloques: final() sólo verifica la etiqueta (sin copiar todo otra vez).
+  const rest = decipher.final();
+  return rest.length ? Buffer.concat([plaintext, rest]) : plaintext;
+}
+
+/** Bytes added by `encryptBytes` to the plaintext. */
+export const ENCRYPTED_BYTES_OVERHEAD = IV_BYTES + TAG_BYTES;

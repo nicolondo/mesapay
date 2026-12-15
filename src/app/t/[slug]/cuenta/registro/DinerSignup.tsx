@@ -2,10 +2,10 @@
 
 import { resolveLoginIdentifier } from "@/lib/customerIdentity";
 import { useEffect, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { BackToMenu } from "../BackToMenu";
-import { dinerAuthHref, dinerMenuReturn } from "@/lib/dinerMenuReturn";
+import { dinerAuthHref } from "@/lib/dinerMenuReturn";
 import { useTranslations } from "next-intl";
 
 /**
@@ -24,15 +24,15 @@ import { useTranslations } from "next-intl";
 export function DinerSignup({
   slug,
   restaurantName,
+  menu,
 }: {
+  menu: string;
   slug: string;
   restaurantName: string;
 }) {
   const t = useTranslations("customerAuth");
   const tLegal = useTranslations("legal");
   const router = useRouter();
-  const search = useSearchParams();
-  const menu = dinerMenuReturn(slug, search.get("from"));
   const [name, setName] = useState("");
   const [cedula, setCedula] = useState("");
   const [email, setEmail] = useState("");

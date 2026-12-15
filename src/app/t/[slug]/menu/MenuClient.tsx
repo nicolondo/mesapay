@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 // scrollea en la ventana, así que al abrir la lista de categorías se bloquea
 // el body. Compartido con los menús móviles del operador y del admin.
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { dinerAuthHref } from "@/lib/dinerMenuReturn";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
@@ -172,6 +172,7 @@ export function MenuClient({
   tenant,
   tableId,
   tableQrToken,
+  menuHref,
   resumeOrderId,
   initialWaiterCalled = false,
   locationLabel,
@@ -200,6 +201,7 @@ export function MenuClient({
   // pickup, mesero/pedir cuando todavía no se ha resuelto la mesa);
   // si falta, el FAB no se renderea.
   tableQrToken?: string;
+  menuHref?: string;
   resumeOrderId?: string;
   // Estado inicial del FAB — true si ya hay llamada pendiente (sea
   // a nivel de orden o de mesa) cuando se cargó la página.
@@ -258,7 +260,6 @@ export function MenuClient({
   modalBottomReserveRem?: number;
 }) {
   const router = useRouter();
-  const search = useSearchParams();
   const tMenu = useTranslations("menu");
   // Active top-level menu tab. Hidden entirely when there's only one
   // menu (default case). Falls back to first menu id if anything is off.
@@ -1696,7 +1697,7 @@ export function MenuClient({
           initial={guestName}
           canCancel={true}
           browseInstead={!guestName}
-          loginHref={dinerAuthHref(tenant.slug, "entrar", `/t/${tenant.slug}/menu?${search}`)}
+          loginHref={dinerAuthHref(tenant.slug, "entrar", menuHref ?? `/t/${tenant.slug}/menu`)}
           diner={diner}
           identified={identifiedName}
           onIdentify={identifyDiner}

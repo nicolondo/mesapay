@@ -213,6 +213,11 @@ export default async function MenuPage({
     label: tr("MenuTag", tag.slug, "label", tag.label),
   }));
 
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(sp)) {
+    if (typeof value === "string") query.set(key, value);
+  }
+
   return (
     <MenuClient
       key={`${tenant.id}:${readOnly ? "browse" : table?.id}:${operatorMode ? "staff" : "diner"}`}
@@ -230,6 +235,7 @@ export default async function MenuPage({
       }}
       tableId={table?.id ?? ""}
       tableQrToken={table?.qrToken ?? tableToken}
+      menuHref={`/t/${tenant.slug}/menu${query.size ? `?${query}` : ""}`}
       resumeOrderId={sp.order}
       // Llamada al mesero "ya pendiente" para hidratar el FAB:
       // (a) si hay orden activa con needsWaiter, o

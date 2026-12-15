@@ -101,6 +101,7 @@ type ClientProps = {
   readOnly: boolean;
   tableId: string;
   tableQrToken?: string;
+  menuHref: string;
   activeOrder: unknown;
   diner: unknown;
   operatorMode: boolean;
@@ -236,4 +237,10 @@ it("pasa a la carta el porcentaje exacto de la cuenta activa", async () => {
   h.orderRead.mockResolvedValue({ items: [], rounds: [], subtotalCents: 10000, discountCents: 1250,
     discountBps: 1250, discountPct: 13 });
   expect((await render()).activeOrder).toMatchObject({ discountPct: 12.5, subtotalCents: 8750 });
+});
+
+it("genera el retorno en el servidor y omite el signo de interrogación sin parámetros", async () => {
+  expect((await render({})).menuHref).toBe("/t/demo/menu");
+  expect((await render({ table: "A+B", order: "123", browse: "1" })).menuHref)
+    .toBe("/t/demo/menu?table=A%2BB&order=123&browse=1");
 });

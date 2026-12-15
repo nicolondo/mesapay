@@ -3,14 +3,16 @@ import type { MessageCreateParamsNonStreaming } from "@anthropic-ai/sdk/resource
 import { setTimeout as wait } from "node:timers/promises";
 import { requireAnthropicKey } from "@/lib/env";
 import type { WaAgentSettings } from "@prisma/client";
-import { systemBlocks } from "./prompt";
+import { systemBlocks, type Turn } from "./prompt";
 import { tools, ToolSession } from "./tools";
 import { format, validateReply } from "./validate";
 
 export const modelName = () => process.env.WHATSAPP_AGENT_MODEL?.trim() || "claude-opus-5-5";
-// 0.98.1 transmite el campo adicional, pero aún no declara el respaldo
-// 2026-07-01. La prueba con fetch simulado comprueba la serialización real.
-export type Request = MessageCreateParamsNonStreaming & { fallbacks: "default" };
+// El SDK 0.98.1 transmite los dos campos aunque sus tipos aún no
+// contemplan el respaldo y los mensajes de operador de Opus 5.5.
+export type Request = Omit<MessageCreateParamsNonStreaming, "messages"> & {
+  messages: Turn[]; fallbacks: "default";
+};
 type Response = Pick<Anthropic.Beta.BetaMessage, "stop_reason" | "model" | "content"> & {
   usage: Pick<Anthropic.Beta.BetaUsage, "input_tokens" | "output_tokens" | "cache_read_input_tokens" | "cache_creation_input_tokens">
     & { iterations?: { type: string }[] | null };
@@ -21,7 +23,7 @@ export function claudeClient(injected?: Anthropic): ClaudeClient {
   let client = injected;
   return async (request, signal) => {
     client ??= new Anthropic({ apiKey: requireAnthropicKey(), logLevel: "off" });
-    return client.beta.messages.create(request, { signal, maxRetries: 0, timeout: 45_000 });
+    return client.beta.messages.create(request as MessageCreateParamsNonStreaming, { signal, maxRetries: 0, timeout: 45_000 });
   };
 }
 
@@ -55,7 +57,7 @@ export function usage() {
 
 export async function respond(args: {
   client: ClaudeClient; model: string; effort: WaAgentSettings["effort"]; facts: string;
-  messages: Anthropic.Beta.BetaMessageParam[]; session: ToolSession;
+  messages: Turn[]; session: ToolSession;
   totals: ReturnType<typeof usage>; signal?: AbortSignal; active: () => Promise<boolean>;
 }) {
   const { client, model, effort, facts, session, totals, signal } = args;

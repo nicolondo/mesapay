@@ -3,6 +3,13 @@ import { databaseNow } from "../store/clock";
 
 type Tx = Prisma.TransactionClient;
 const zone = "America/Bogota";
+export function businessZone(hours: Prisma.JsonValue) {
+  const value = hours && typeof hours === "object" && !Array.isArray(hours) ? hours.timeZone : null;
+  if (typeof value !== "string" || value === zone) return zone;
+  try { return new Intl.DateTimeFormat("es-CO", { timeZone: value }).resolvedOptions().timeZone; }
+  catch { return zone; }
+}
+
 function minute(value: unknown, fallback: number) {
   if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 24) return value * 60;
   if (typeof value !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$|^24:00$/.test(value)) return fallback;
@@ -17,11 +24,9 @@ export function nextOpening(date: Date, hours: Prisma.JsonValue): Date {
   const start = minute(h.start ?? h.startHour, 420) % 1440;
   const end = minute(h.end ?? h.endHour, 1320);
   if (start === end || start === 0 && end === 1440) return date;
-  const options = { timeZone: typeof h.timeZone === "string" ? h.timeZone : zone,
-    hourCycle: "h23", hour: "2-digit", minute: "2-digit" } as const;
-  let formatter: Intl.DateTimeFormat;
-  try { formatter = new Intl.DateTimeFormat("en-GB", options); }
-  catch { formatter = new Intl.DateTimeFormat("en-GB", { ...options, timeZone: zone }); }
+  const formatter = new Intl.DateTimeFormat("en-GB", {
+    timeZone: businessZone(hours), hourCycle: "h23", hour: "2-digit", minute: "2-digit",
+  });
   const local = (d: Date) => minute(formatter.format(d), 0);
   const current = local(date);
   const open = (m: number) => start < end ? m >= start && m < end : m >= start || m < end;

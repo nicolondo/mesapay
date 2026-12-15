@@ -1522,7 +1522,16 @@
     "magicSubmit": "Send link",
     "magicSubmitting": "Sending…",
     "magicSentTitle": "Check your email",
-    "magicSentBody": "If that ID number or email has an account at this restaurant, the access link is already on its way. It expires in 20 minutes.",
+    "magicSentBody": "We sent the link to {email}. It expires in {minutes} minutes.",
+    "magicMissing": "We couldn’t find an account or customer matching those details at {restaurant}.",
+    "magicCreate": "Create my account",
+    "magicAnother": "Try a different email or ID",
+    "magicConflict": "We couldn’t give you access with those details. Please check with the restaurant.",
+    "magicDisabled": "We couldn’t give you access. Please check with the restaurant.",
+    "magicLimited": "Too many attempts. Try again in {minutes, plural, one {one minute} other {# minutes}}.",
+    "magicFailed": "We couldn’t send the link. Please try again.",
+    "magicRetry": "Try again",
+    "magicInvalid": "Enter a valid ID number or email address.",
     "linkTitle": "Sign in to your account",
     "linkBody": "Confirm to sign in as {email}.",
     "linkWhy": "We ask for this tap so no email filter can open your account for you.",
@@ -1597,6 +1606,7 @@
     "closing": "Closing…",
     "closedNone": "There were no other open sessions.",
     "closedOthers": "We closed {count} sessions.",
+    "setPassword": "Create password",
     "passwordTitle": "Change password",
     "fieldCurrentPassword": "Current password",
     "fieldNewPassword": "New password",
@@ -9336,7 +9346,15 @@
     "countColFirst": "1st count",
     "countColExpected": "Expected",
     "countColDiff": "Difference",
-    "countCompactHint": "Scan or search for the ingredient, type the quantity and press Enter to move on to the next code. Whatever you count last goes to the top, under “Recently counted”.",
+    "countCompactHint": "Scan or search for the ingredient, type the quantity and press Enter to move on to the next code. In the search box, Enter jumps to the first result’s quantity field. Whatever you count last goes to the top, under “Recently counted”.",
+    "countUncountedWarnTitleInitial": "Items still not counted",
+    "countUncountedWarnTitleRecount": "First count incomplete",
+    "countUncountedWarnBodyInitial": "{uncounted, plural, one {# trackable item is still not counted} other {# trackable items are still not counted}} {total, plural, one {out of # in the first pass} other {out of # in the first pass}}. If you open the preliminary report now, the definitive count will ask you to {uncounted, plural, one {count it} other {count those # items}} as well as items with a difference or stock movements.",
+    "countUncountedWarnBodyRecount": "{uncounted, plural, one {# trackable item was not counted in the first pass} other {# trackable items were not counted in the first pass}} {total, plural, one {out of # trackable item} other {out of # trackable items}}. You can no longer complete the first count from the preliminary step; if you start the definitive count, you will {uncounted, plural, one {count it there} other {count them there}} along with items that had a difference or movements.",
+    "countUncountedKeepCounting": "Keep counting",
+    "countUncountedProceedPreliminary": "Open preliminary anyway",
+    "countUncountedReviewPending": "View first-count pendings",
+    "countUncountedStartRecountAnyway": "Start definitive count",
     "countCreateNamed": "Create “{name}”",
     "countRecentGroup": "Recently counted",
     "countRestGroup": "Other ingredients",
@@ -12877,7 +12895,10 @@
       "identity_conflict": "This number changed identity on WhatsApp: review it before turning the agent on.",
       "disconnect_pending": "Wait for the unlinking to finish before linking again.",
       "not_connected": "To turn the agent on, WhatsApp has to be connected. Check the Connection tab.",
-      "settings_conflict": "These settings changed in another tab or device. Reload the page to see the current ones; nothing was saved."
+      "settings_conflict": "These settings changed in another tab or device. Reload the page to see the current ones; nothing was saved.",
+      "unsupported_media": "This file is of a type that can't be shown here.",
+      "media_unavailable": "This file can no longer be downloaded.",
+      "no_phone": "This chat doesn't have a number yet: the agent can't reply until WhatsApp provides it."
     },
     "connection": {
       "eyebrow": "Linked device",
@@ -13022,7 +13043,8 @@
       "result": "{updated, plural, one {# chat updated} other {# chats updated}}{skipped, plural, =0 {.} one {; # skipped (excluded, do not contact or no longer exists).} other {; # skipped (excluded, do not contact or no longer exist).}}",
       "excludeTitle": "{count, plural, one {Exclude # chat?} other {Exclude # chats?}}",
       "excludeConfirm": "{count, plural, one {Exclude # chat} other {Exclude # chats}}",
-      "excludeHint": "Stops saving the selected chats in MESAPAY: deletes their saved messages here, cancels anything pending and turns the agent off. Nothing changes in WhatsApp and the contacts aren’t notified; you can include them again from the “Excluded” filter."
+      "excludeHint": "Stops saving the selected chats in MESAPAY: deletes their saved messages here, cancels anything pending and turns the agent off. Nothing changes in WhatsApp and the contacts aren’t notified; you can include them again from the “Excluded” filter.",
+      "noPhone": "{count, plural, one {# chat doesn't have a number yet: the agent can't reply until WhatsApp provides it.} other {# chats don't have a number yet: the agent can't reply until WhatsApp provides them.}}"
     },
     "exclude": {
       "title": "Exclude this chat?",
@@ -13052,7 +13074,8 @@
       "followUpOff": "Follow-up turned off in Settings",
       "followUpStopped": "Follow-ups stopped: check them in Settings",
       "followUpInFlight": "Follow-up on its way",
-      "excludeHint": "Stops saving this chat in MESAPAY: deletes its saved messages here, cancels anything pending and turns the agent off. Nothing changes in WhatsApp and the contact isn’t notified; you can include it again from the “Excluded” filter."
+      "excludeHint": "Stops saving this chat in MESAPAY: deletes its saved messages here, cancels anything pending and turns the agent off. Nothing changes in WhatsApp and the contact isn’t notified; you can include it again from the “Excluded” filter.",
+      "noPhone": "This chat doesn't have a number yet: the agent can't reply until WhatsApp provides it."
     },
     "author": {
       "contact": "Contact",
@@ -13292,7 +13315,8 @@
         "newYork": "New York time",
         "madrid": "Spain time (Madrid)",
         "utc": "Coordinated Universal Time (UTC)"
-      }
+      },
+      "mediaFull": "Stored audio and images reached the {limit} GB limit: history is no longer downloaded automatically. New incoming files and those you request from a chat are still downloaded."
     },
     "help": "How it works",
     "modeShort": {
@@ -13337,6 +13361,34 @@
       "activity": "Activity",
       "loopLimit": "Replies-in-a-row limit reached: if the contact writes again, the agent will hand the chat to you.",
       "loopLimitUntil": "Replies-in-a-row limit reached: if the contact writes before {time}, the agent will hand the chat to you"
+    },
+    "media": {
+      "voiceNote": "Voice note",
+      "audio": "Audio",
+      "playLabelDuration": "{label}, {duration}",
+      "downloadingAudio": "Downloading the audio…",
+      "downloadingImage": "Downloading the image…",
+      "cannotPlay": "Your browser can't play this format.",
+      "download": "Download",
+      "openImage": "View the image full size",
+      "imageAlt": "Chat image",
+      "imageDialog": "Chat image",
+      "unavailable": {
+        "expired": "Unavailable: WhatsApp no longer keeps it.",
+        "too_large": "Unavailable: the file is too large to store.",
+        "unsupported": "Unavailable: this format can't be shown here.",
+        "download_failed": "Unavailable: it couldn't be downloaded from WhatsApp.",
+        "legacy": "Unavailable: it was imported before MESAPAY stored audio and images. Link WhatsApp again to recover it if WhatsApp still keeps it.",
+        "unlinked": "Unavailable: WhatsApp was unlinked before it was downloaded. Link it again to recover it if WhatsApp still keeps it."
+      },
+      "downloadAudio": "Download audio",
+      "downloadImage": "Download image",
+      "loadFailed": "The file couldn't be loaded. Reload the page to try again.",
+      "onDemand": {
+        "old": "It's from older history: it isn't downloaded automatically.",
+        "expired": "WhatsApp no longer has it on its servers: we'll ask your phone for it.",
+        "retry_later": "Too many files were requested from the phone in the last hour. Try again later."
+      }
     }
   }
 }

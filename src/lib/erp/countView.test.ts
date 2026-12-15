@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   buildCountBarcodeIndex, canAppendScanOwner, classifyScanOwner, countCategoryOptions, countOrderReducer, countRowState, countScopeCategories,
-  countStats, EMPTY_COUNT_ORDER, filterCountItems, orderCountItems, pruneBlankCountParts, restoreCountOrder, serializeCountOrder, summarizeCountParts,
+  countStats, EMPTY_COUNT_ORDER, filterCountItems, orderCountItems, pruneBlankCountParts, resolveCountSearchEnter, restoreCountOrder,
+  serializeCountOrder, summarizeCountParts, summarizeUncountedBeforeAdvance, visibleCountItemOrder,
   type CountOrderAction, type CountOrderState,
 } from "./countView";
 
@@ -282,5 +283,82 @@ describe("código escaneado → insumo", () => {
   it("solo se puede sumar al conteo lo activo e inventariable", () => {
     expect(["in_count", "archived", "not_tracked", "category_excluded", "outside_scope", "added_later"].filter((state) => canAppendScanOwner(state as never)))
       .toEqual(["outside_scope", "added_later"]);
+  });
+});
+
+describe("sin contar antes de avanzar", () => {
+  const items = [
+    { id: "a", ingredient: { trackInventory: true }, preliminaryQty: null },
+    { id: "b", ingredient: { trackInventory: true }, preliminaryQty: 10 },
+    { id: "c", ingredient: { trackInventory: false }, preliminaryQty: null },
+    { id: "d", ingredient: { trackInventory: true }, preliminaryQty: null },
+  ];
+
+  it("en inicial cuenta pendientes con la misma regla que el chip", () => {
+    const qty = (item: (typeof items)[number]) => (item.id === "b" ? 5 : null);
+    expect(summarizeUncountedBeforeAdvance(items, "initial", qty)).toEqual({
+      uncounted: 2,
+      total: 3,
+      firstId: "a",
+    });
+  });
+
+  it("en preliminar usa preliminaryQty congelado", () => {
+    const withFrozen = items.map((item) => (item.id === "d" ? { ...item, preliminaryQty: 2 } : item));
+    expect(summarizeUncountedBeforeAdvance(withFrozen, "preliminary", () => null)).toEqual({
+      uncounted: 1,
+      total: 3,
+      firstId: "a",
+    });
+  });
+});
+
+describe("Enter en el buscador del conteo", () => {
+  const index = new Map([["7700000000015", "item-bar"]]);
+
+  it("con código exacto prioriza el escaneo sobre el primer resultado", () => {
+    expect(
+      resolveCountSearchEnter("7700000000015", {
+        canEdit: true,
+        barcodeIndex: index,
+        visibleItemIds: ["other"],
+      }),
+    ).toEqual({ type: "barcode", itemId: "item-bar" });
+  });
+
+  it("sin coincidencia de código enfoca el primer resultado visible", () => {
+    expect(
+      resolveCountSearchEnter("harina", { canEdit: true, barcodeIndex: index, visibleItemIds: ["x", "y"] }),
+    ).toEqual({ type: "firstResult", itemId: "x" });
+  });
+
+  it("sin edición, vacío o sin resultados no hace nada", () => {
+    expect(resolveCountSearchEnter("", { canEdit: true, barcodeIndex: index, visibleItemIds: ["x"] })).toEqual({ type: "none" });
+    expect(resolveCountSearchEnter("q", { canEdit: false, barcodeIndex: index, visibleItemIds: ["x"] })).toEqual({ type: "none" });
+    expect(resolveCountSearchEnter("q", { canEdit: true, barcodeIndex: index, visibleItemIds: [] })).toEqual({ type: "none" });
+  });
+});
+
+describe("orden visible del conteo", () => {
+  it("respeta grupos del definitivo y si no hay plan solo recientes + resto", () => {
+    const mk = (id: string) => ({ id });
+    expect(
+      visibleCountItemOrder({
+        recent: [mk("r1")],
+        toRecount: [mk("t1")],
+        recounted: [mk("rc1")],
+        others: [mk("o1")],
+        grouped: true,
+      }),
+    ).toEqual(["r1", "t1", "rc1", "o1"]);
+    expect(
+      visibleCountItemOrder({
+        recent: [mk("r1")],
+        toRecount: [],
+        recounted: [],
+        others: [mk("o1"), mk("o2")],
+        grouped: false,
+      }),
+    ).toEqual(["r1", "o1", "o2"]);
   });
 });

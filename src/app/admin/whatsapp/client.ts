@@ -20,6 +20,7 @@ export class ApiError extends Error {
 const KNOWN = new Set([
   "forbidden", "invalid", "not_found", "version_conflict", "chat_unavailable", "opted_out", "identity_conflict",
   "key_conflict", "not_retryable", "owner_taken", "disconnect_pending", "not_connected", "agent_unavailable", "settings_conflict", "rate_limited", "network",
+  "unsupported_media", "media_unavailable", "no_phone",
 ]);
 
 export function errorCode(error: unknown): string {

@@ -1522,7 +1522,16 @@
     "magicSubmit": "Enviar link",
     "magicSubmitting": "Enviando…",
     "magicSentTitle": "Confira seu e-mail",
-    "magicSentBody": "Se esse documento ou esse e-mail tiverem conta neste restaurante, o link de acesso já foi enviado. Ele expira em 20 minutos.",
+    "magicSentBody": "Enviamos o link para {email}. Ele expira em {minutes} minutos.",
+    "magicMissing": "Não encontramos uma conta nem um cliente com esse dado em {restaurant}.",
+    "magicCreate": "Criar minha conta",
+    "magicAnother": "Tentar com outro dado",
+    "magicConflict": "Não foi possível liberar seu acesso com esse dado. Consulte o restaurante.",
+    "magicDisabled": "Não foi possível liberar seu acesso. Consulte o restaurante.",
+    "magicLimited": "Muitas tentativas. Tente novamente em {minutes, plural, one {um minuto} other {# minutos}}.",
+    "magicFailed": "Não foi possível enviar o link. Tente novamente.",
+    "magicRetry": "Tentar novamente",
+    "magicInvalid": "Digite um documento ou e-mail válido.",
     "linkTitle": "Entrar na sua conta",
     "linkBody": "Confirme para entrar como {email}.",
     "linkWhy": "Pedimos esse toque para que nenhum filtro de e-mail abra sua conta por você.",
@@ -1597,6 +1606,7 @@
     "closing": "Encerrando…",
     "closedNone": "Não havia outras sessões abertas.",
     "closedOthers": "Encerramos {count} sessões.",
+    "setPassword": "Criar senha",
     "passwordTitle": "Alterar senha",
     "fieldCurrentPassword": "Senha atual",
     "fieldNewPassword": "Nova senha",
@@ -9336,7 +9346,15 @@
     "countColFirst": "1.ª contagem",
     "countColExpected": "Esperado",
     "countColDiff": "Diferença",
-    "countCompactHint": "Escaneie ou busque o insumo, digite a quantidade e pressione Enter para seguir com o próximo código. O último que você contar fica no topo, em “Contados recentemente”.",
+    "countCompactHint": "Escaneie ou busque o insumo, digite a quantidade e pressione Enter para seguir com o próximo código. No buscador, Enter vai para a quantidade do primeiro resultado. O último que você contar fica no topo, em “Contados recentemente”.",
+    "countUncountedWarnTitleInitial": "Faltam insumos por contar",
+    "countUncountedWarnTitleRecount": "Primeira contagem incompleta",
+    "countUncountedWarnBodyInitial": "{uncounted, plural, one {Falta # insumo por contar} other {Faltam # insumos por contar}} {total, plural, one {de # inventariável} other {de # inventariáveis}} na primeira contagem. Se você passar ao preliminar agora, a contagem definitiva pedirá {uncounted, plural, one {contar esse insumo} other {contar esses # insumos}} além dos que tiverem diferença ou movimentações.",
+    "countUncountedWarnBodyRecount": "{uncounted, plural, one {Na primeira contagem ficou # insumo sem contar} other {Na primeira contagem ficaram # insumos sem contar}} {total, plural, one {de # inventariável} other {de # inventariáveis}}. No preliminar você já não pode completar a primeira contagem; se iniciar a definitiva, {uncounted, plural, one {terá de contá-lo lá} other {terá de contá-los lá}} junto com os que tiveram diferença ou movimentações.",
+    "countUncountedKeepCounting": "Continuar contando",
+    "countUncountedProceedPreliminary": "Ver preliminar mesmo assim",
+    "countUncountedReviewPending": "Ver pendentes da primeira contagem",
+    "countUncountedStartRecountAnyway": "Iniciar contagem definitiva",
     "countCreateNamed": "Criar “{name}”",
     "countRecentGroup": "Contados recentemente",
     "countRestGroup": "Os demais insumos",
@@ -12877,7 +12895,10 @@
       "identity_conflict": "Este número mudou de identidade no WhatsApp: revise-o antes de ligar o agente.",
       "disconnect_pending": "Aguarde o fim da desvinculação para vincular de novo.",
       "not_connected": "Para ligar o agente, o WhatsApp precisa estar conectado. Veja a aba Conexão.",
-      "settings_conflict": "Estes ajustes mudaram em outra aba ou dispositivo. Recarregue a página para ver os atuais; nada foi salvo."
+      "settings_conflict": "Estes ajustes mudaram em outra aba ou dispositivo. Recarregue a página para ver os atuais; nada foi salvo.",
+      "unsupported_media": "Este arquivo é de um tipo que não pode ser exibido aqui.",
+      "media_unavailable": "Este arquivo não pode mais ser baixado.",
+      "no_phone": "Esta conversa ainda não tem número: o agente não pode respondê-la até o WhatsApp informá-lo."
     },
     "connection": {
       "eyebrow": "Dispositivo conectado",
@@ -13022,7 +13043,8 @@
       "result": "{updated, plural, one {# conversa atualizada} other {# conversas atualizadas}}{skipped, plural, =0 {.} one {; # ignorada (excluída, não contatar ou não existe mais).} other {; # ignoradas (excluídas, não contatar ou não existem mais).}}",
       "excludeTitle": "{count, plural, one {Excluir # conversa?} other {Excluir # conversas?}}",
       "excludeConfirm": "{count, plural, one {Excluir # conversa} other {Excluir # conversas}}",
-      "excludeHint": "Deixa de salvar as conversas selecionadas no MESAPAY: apaga aqui as mensagens salvas, cancela o que estiver pendente e desliga o agente. No WhatsApp nada muda e os contatos não são avisados; você pode incluí-las de novo pelo filtro «Excluída»."
+      "excludeHint": "Deixa de salvar as conversas selecionadas no MESAPAY: apaga aqui as mensagens salvas, cancela o que estiver pendente e desliga o agente. No WhatsApp nada muda e os contatos não são avisados; você pode incluí-las de novo pelo filtro «Excluída».",
+      "noPhone": "{count, plural, one {# conversa ainda não tem número: o agente não pode respondê-la até o WhatsApp informá-lo.} other {# conversas ainda não têm número: o agente não pode respondê-las até o WhatsApp informá-los.}}"
     },
     "exclude": {
       "title": "Excluir esta conversa?",
@@ -13052,7 +13074,8 @@
       "followUpOff": "Acompanhamento desligado em Ajustes",
       "followUpStopped": "Acompanhamentos parados: veja em Ajustes",
       "followUpInFlight": "Acompanhamento a caminho",
-      "excludeHint": "Deixa de salvar esta conversa no MESAPAY: apaga aqui as mensagens salvas, cancela o que estiver pendente e desliga o agente. No WhatsApp nada muda e o contato não é avisado; você pode incluí-la de novo pelo filtro «Excluída»."
+      "excludeHint": "Deixa de salvar esta conversa no MESAPAY: apaga aqui as mensagens salvas, cancela o que estiver pendente e desliga o agente. No WhatsApp nada muda e o contato não é avisado; você pode incluí-la de novo pelo filtro «Excluída».",
+      "noPhone": "Esta conversa ainda não tem número: o agente não pode respondê-la até o WhatsApp informá-lo."
     },
     "author": {
       "contact": "Contato",
@@ -13292,7 +13315,8 @@
         "newYork": "horário de Nova York",
         "madrid": "horário da Espanha (Madri)",
         "utc": "horário universal (UTC)"
-      }
+      },
+      "mediaFull": "Os áudios e imagens guardados chegaram ao limite de {limit} GB: o histórico não é mais baixado automaticamente. O que chega ao vivo e o que você pedir numa conversa continua sendo baixado."
     },
     "help": "Como funciona",
     "modeShort": {
@@ -13337,6 +13361,34 @@
       "activity": "Atividade",
       "loopLimit": "Limite de respostas seguidas atingido: se o contato escrever de novo, o agente vai passar a conversa para você.",
       "loopLimitUntil": "Limite de respostas seguidas atingido: se o contato escrever antes de {time}, o agente vai passar a conversa para você"
+    },
+    "media": {
+      "voiceNote": "Mensagem de voz",
+      "audio": "Áudio",
+      "playLabelDuration": "{label}, {duration}",
+      "downloadingAudio": "Baixando o áudio…",
+      "downloadingImage": "Baixando a imagem…",
+      "cannotPlay": "Seu navegador não reproduz este formato.",
+      "download": "Baixar",
+      "openImage": "Ver a imagem em tamanho grande",
+      "imageAlt": "Imagem da conversa",
+      "imageDialog": "Imagem da conversa",
+      "unavailable": {
+        "expired": "Indisponível: o WhatsApp não o guarda mais.",
+        "too_large": "Indisponível: o arquivo é grande demais para ser guardado.",
+        "unsupported": "Indisponível: este formato não pode ser exibido aqui.",
+        "download_failed": "Indisponível: não foi possível baixá-lo do WhatsApp.",
+        "legacy": "Indisponível: foi importado antes de o MESAPAY guardar áudios e imagens. Vincule o WhatsApp de novo para recuperá-lo, se o WhatsApp ainda o guardar.",
+        "unlinked": "Indisponível: o WhatsApp foi desvinculado antes de baixá-lo. Vincule de novo para recuperá-lo, se o WhatsApp ainda o guardar."
+      },
+      "downloadAudio": "Baixar áudio",
+      "downloadImage": "Baixar imagem",
+      "loadFailed": "Não foi possível carregar o arquivo. Recarregue a página para tentar de novo.",
+      "onDemand": {
+        "old": "É do histórico antigo: não é baixado automaticamente.",
+        "expired": "O WhatsApp não o tem mais nos servidores: vamos pedi-lo ao seu telefone.",
+        "retry_later": "Muitos arquivos foram pedidos ao telefone na última hora. Tente mais tarde."
+      }
     }
   }
 }

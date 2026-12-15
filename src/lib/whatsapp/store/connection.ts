@@ -1,6 +1,7 @@
 import { storeTransaction } from "./retry";
 import { databaseNow } from "./clock";
 import { lockAuthKeys, lockChatIds, lockQueue } from "./locks";
+import { failUnlinkedPendingMedia } from "./media";
 import { Prisma, type WaConnection } from "@prisma/client";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
@@ -199,6 +200,7 @@ export async function requestDisconnect(): Promise<"requested" | "disconnected">
       ...order, leaseEpoch: { increment: 1 }, leaseOwner: "disconnect", leaseExpiresAt: new Date(now.getTime() + 30_000),
     } });
     await tx.waAuthKey.deleteMany();
+    await failUnlinkedPendingMedia(tx);
     await tx.waConnection.update({ where: { id }, data: {
       status: "disconnected", disconnectRequestedAt: null, leaseOwner: null, leaseExpiresAt: null, phoneE164: null, displayNameEnc: null,
       connectedAt: null, lastError: state.connectedAt ? "logout_failed" : null,

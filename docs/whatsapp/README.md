@@ -70,14 +70,72 @@ hasta 25 mensajes por identidad en `WaHistoryBatch`. El consumidor trabaja
 aparte del tráfico en vivo y elimina cada bloque sólo al completarlo. Si se
 interrumpe, repite el bloque sin duplicar mensajes. La garantía comienza al
 confirmar la transacción de recepción. Si se pierde el proceso antes de ese
-punto, el historial depende de que WhatsApp vuelva a entregarlo. No se
-descargan adjuntos. Se guardan el tipo y el pie de foto cuando existe.
+punto, el historial depende de que WhatsApp vuelva a entregarlo. De los
+adjuntos se guardan el tipo y el pie de foto; sólo las notas de voz, los
+audios y las imágenes se descargan (ver «Notas de voz e imágenes»).
 
 Una exclusión también borra los bloques pendientes de los alias conocidos.
 Los conflictos de número y LID conservan el vínculo anterior, marcan
 `identityConflictAt` y guardan el mensaje por el JID primario. Revisar la
 identidad antes de responder. Los mensajes propios en vivo sin id de la
 cola pausan el agente y cancelan los envíos pendientes del chat.
+
+## Notas de voz e imágenes
+
+Para audios (`ptt` o no) e imágenes, el transporte añade a `WireMessage` la
+referencia de descarga de WhatsApp (`mediaKey`, `directPath`, `url`, hashes,
+tipo, tamaño, duración). Viaja cifrada en los bloques de historial y, al
+registrar el mensaje, se guarda cifrada en `WaMedia.refEnc` (1:1 con
+`WaMessage`, `ON DELETE CASCADE`). Vídeos, documentos, stickers y ubicaciones
+siguen siendo sólo una etiqueta. El agente tampoco cambia: ve `[audio]` o
+`[imagen]` y no hay transcripción.
+
+El worker descarga en un bucle propio (`src/worker/whatsapp/media.ts`), nunca
+en la cola de eventos: una descarga a la vez, como máximo una cada 1,5 s y
+sólo con la sesión abierta. Orden (`WaMedia.lane`): primero lo recibido en
+vivo (lo más reciente antes), luego lo pedido a mano desde el hilo y por
+último el historial, del más reciente al más antiguo y como mucho uno cada
+6 s. Del historial sólo se descarga solo lo de los últimos 30 días; lo
+anterior queda `on_demand` con su referencia y el dueño lo pide con
+«Descargar audio/imagen» (`POST …/media`, `{ "action": "download" }`).
+Techo de 2 GB para lo guardado: al alcanzarlo el historial pendiente pasa a
+`on_demand` y Ajustes lo avisa; lo vivo y lo pedido siguen.
+
+Cada intento reclama la fila (`attempts`, `claimedAt`) y sólo ese intento
+puede escribir el resultado; tras un corte el siguiente arranque libera lo
+reclamado sin duplicar nada. Errores transitorios: hasta 5 intentos con espera
+exponencial (30 s … 1 h) y después `download_failed`. Topes: audio 16 MB,
+imagen 8 MB (`too_large`, cortando la descarga al superarlo; un tamaño
+declarado mayor nunca llega a la base). Tipos permitidos:
+`audio/ogg|mpeg|mp4|aac|amr` e `image/jpeg|png|webp`; cualquier otro queda
+`unsupported` sin descargarse. Un dato inesperado de un mensaje deja ese medio
+`unsupported` (savepoint) sin abortar el mensaje ni el lote de historial.
+
+Si WhatsApp responde 404/410: el historial nunca pide nada al teléfono y queda
+`on_demand`. Lo vivo y lo pedido piden **una** resubida (`reuploadedAt` se
+guarda antes), con tope global de 20 por hora (si no, `on_demand` /
+`retry_later`) y 30 s de plazo. El adaptador no usa `updateMediaMessage`
+(espera `messages.media-update` sin plazo y deja el listener puesto): envía
+la misma solicitud con `sendNode` y retira su listener al terminar o vencer.
+Si falla o vuelve a faltar, `expired`. Al terminar se borra `refEnc` y el
+archivo queda en `dataEnc` (BYTEA, AES-256-GCM con `MESAPAY_SECRET_KEY`, mismo
+formato iv+tag+datos). Al desvincular, lo no descargado pasa a `unlinked` sin
+referencia; revincular la misma línea la vuelve a adjuntar.
+
+Excluir el chat, fusionar alias (gana el archivo ya descargado) y purgar
+historial borran los archivos con sus mensajes. Un mensaje eliminado por el contacto pierde también su archivo. El
+panel lo sirve en `GET /api/admin/whatsapp/chats/:id/messages/:messageId/media`
+(guardia común, `no-store`, `nosniff`, nombre fijo, Range/206 para Safari) y
+el hilo nunca selecciona `dataEnc`.
+
+Los mensajes importados antes de esta función no tienen referencia y el panel
+los muestra como no disponibles. Al volver a vincular, WhatsApp reenvía el
+historial: `recordMessage` encuentra el mensaje por
+`(chatId, fromMe, waMessageId)` y le añade la referencia, que entonces se
+descarga si WhatsApp aún conserva el archivo (o queda a pedido si tiene más
+de 30 días). Un fallo `expired`, `download_failed`, `retry_later` o
+`unlinked` se reintenta con la referencia nueva; `too_large` y `unsupported`
+no.
 
 ## Acuses y envíos inciertos
 

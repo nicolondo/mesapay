@@ -26,11 +26,13 @@ export type SessionRow = {
  * registrada en otro restaurante MESAPAY, esa es otra cuenta y no se toca.
  */
 export function SecurityPanel({
+  firstPassword,
   slug,
   locale,
   currentSessionId,
   sessions,
 }: {
+  firstPassword: boolean;
   slug: string;
   locale: Locale;
   currentSessionId: string | null;
@@ -183,9 +185,9 @@ export function SecurityPanel({
 
       <form onSubmit={changePassword} className="space-y-3 pt-2">
         <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-muted">
-          {t("passwordTitle")}
+          {firstPassword ? t("setPassword") : t("passwordTitle")}
         </div>
-        <label className="block">
+        {!firstPassword && <label className="block">
           <span className="font-mono text-[10px] tracking-[0.14em] uppercase text-muted">
             {t("fieldCurrentPassword")}
           </span>
@@ -196,7 +198,7 @@ export function SecurityPanel({
             onChange={(e) => setCurrentPassword(e.target.value)}
             className="mt-1 w-full h-10 px-3 rounded-lg border border-hairline bg-ivory focus:outline-none focus:border-terracotta"
           />
-        </label>
+        </label>}
         <label className="block">
           <span className="font-mono text-[10px] tracking-[0.14em] uppercase text-muted">
             {t("fieldNewPassword")}
@@ -214,16 +216,16 @@ export function SecurityPanel({
         <button
           type="submit"
           disabled={
-            busy !== null || currentPassword.length < 1 || newPassword.length < 8
+            busy !== null || (!firstPassword && !currentPassword) || newPassword.length < 8
           }
           className="h-10 px-4 rounded-full bg-ink text-bone text-sm font-medium disabled:opacity-60"
         >
-          {busy === "password" ? t("saving") : t("passwordSubmit")}
+          {busy === "password" ? t("saving") : firstPassword ? t("setPassword") : t("passwordSubmit")}
         </button>
       </form>
 
-      {err && <div className="text-danger text-xs">{err}</div>}
-      {msg && <div className="text-[#1E5339] text-xs">{msg}</div>}
+      {err && <div role="alert" className="text-danger text-xs">{err}</div>}
+      {msg && <div role="status" className="text-[#1E5339] text-xs">{msg}</div>}
     </div>
   );
 }

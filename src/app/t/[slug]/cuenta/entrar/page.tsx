@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { getDiner } from "@/lib/dinerSession";
+import { MAGIC_LINK_TTL_MS } from "@/lib/magicLink";
 import { DinerLogin } from "./DinerLogin";
 
 export const dynamic = "force-dynamic";
@@ -38,5 +39,5 @@ export default async function TenantDinerLoginPage({
   const diner = await getDiner(tenant.id);
   if (diner) redirect(`/t/${slug}/cuenta`);
 
-  return <DinerLogin slug={slug} restaurantName={tenant.name} />;
+  return <DinerLogin ttlMinutes={MAGIC_LINK_TTL_MS / 60000} slug={slug} restaurantName={tenant.name} />;
 }

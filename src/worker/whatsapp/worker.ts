@@ -11,6 +11,8 @@ import { acquire, activeConnection, authFailure, confirmStableAuth, releaseClose
 import type { Transport, TransportEvent, WireMessage } from "@/lib/whatsapp/transport";
 import { drainHistory, inbound, revoke, stageHistory } from "./inbound";
 import { ContactHints, identity, pair, reconcilePage, type IdentitySession } from "./identities";
+import { MEDIA_HISTORY_INTERVAL_MS, MEDIA_LANE } from "@/lib/whatsapp/media";
+import { downloadNextMedia, dropPendingMedia, recoverMedia } from "./media";
 import { acknowledge, recoverSending, rejected, sendNext } from "./outbound";
 
 type Factory = (epoch: number) => Promise<Transport>;
@@ -44,6 +46,7 @@ export class WhatsAppWorker {
   private spill?: { messages: WireMessage[]; saved: Promise<void>; flush: () => void };
   get pendingMessages() { return this.queued + (this.spill?.messages.length ?? 0); }
   private failed = false;
+  private historyAt = 0;
   private readonly shutdown = new AbortController();
 
   constructor(private readonly factory: Factory, private readonly ai?: { agent: ClaudeClient; judge: JudgeClient }) {}
@@ -60,6 +63,7 @@ export class WhatsAppWorker {
     if (!await hasFollowUpTrigger()) console.warn("wa:followup", "missing_trigger");
     this.replaying = await this.hasLiveBacklog();
     await recoverSending(epoch);
+    await recoverMedia(epoch);
     this.recoverAgent = !!this.ai;
     await this.publish({ lastHeartbeatAt: await databaseNow(), qr: null });
     return true;
@@ -103,6 +107,7 @@ export class WhatsAppWorker {
     }
     if (code === 401) {
       await clearAll(this.epoch);
+      await dropPendingMedia(this.epoch);
       await this.publish({ status: "logged_out", desiredState: "disconnected", lastError: "logged_out", agentEnabled: false, connectedAt: null, phoneE164: null, displayName: null });
       return;
     }
@@ -282,6 +287,7 @@ export class WhatsAppWorker {
         failed = true;
       }
       await clearAll(this.epoch);
+      await dropPendingMedia(this.epoch);
       await recoverSending(this.epoch);
       this.retryAt = this.failures = 0;
       await this.publish({
@@ -307,6 +313,19 @@ export class WhatsAppWorker {
   async send() {
     const session = this.current;
     if (session?.open && !this.stopping && !this.replaying) await sendNext(this.epoch, session.socket, session.abort.signal);
+  }
+
+  // Descargas de adjuntos en su propio bucle, nunca en la cola de eventos.
+  async media() {
+    const session = this.current;
+    if (session?.open && !this.stopping) {
+      // El historial toma turno como mucho una vez cada MEDIA_HISTORY_INTERVAL_MS.
+      const history = Date.now() >= this.historyAt;
+      const lane = await downloadNextMedia(this.epoch, session.socket, session.abort.signal, history);
+      if (lane === MEDIA_LANE.history) this.historyAt = Date.now() + MEDIA_HISTORY_INTERVAL_MS;
+    }
+    // Siempre espaciar: como mucho una descarga por intervalo.
+    return false;
   }
 
   async drain() {
@@ -365,6 +384,7 @@ export class WhatsAppWorker {
           if (this.ai && !this.replaying && session?.open) return runNext(this.epoch, this.ai.agent, this.ai.judge, undefined, session.abort.signal);
         }, 1000),
         loop(() => this.drain(), 1000),
+        loop(() => this.media(), 1500),
       ]);
       return this.failed ? 1 : 0;
     } finally {

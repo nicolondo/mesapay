@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { readConnection, writeConnection } from "../store/connection";
 import { HEARTBEAT_STALE_MS } from "./connectionState";
 import { PanelError } from "./errors";
+import { withConflictRetry } from "./retry";
 
 /** El agente existe (tanda 5): el dueño puede encenderlo y apagarlo. */
 export const WHATSAPP_AGENT_AVAILABLE = true;
@@ -133,11 +134,11 @@ export async function updateSettings(input: unknown) {
 export async function setAgentEnabled(enabled: boolean) {
   if (enabled && !WHATSAPP_AGENT_AVAILABLE) throw new PanelError("agent_unavailable");
   if (!enabled) {
-    await writeConnection({ agentEnabled: false });
+    await withConflictRetry(() => writeConnection({ agentEnabled: false }));
     return readSettings();
   }
   await readConnection();
-  await db.$transaction(async tx => {
+  await withConflictRetry(() => db.$transaction(async tx => {
     const [row] = await tx.$queryRaw<{ ok: boolean }[]>`
       SELECT (status = 'open' AND "desiredState" = 'connected' AND "disconnectRequestedAt" IS NULL
               AND "ownerUserId" IS NOT NULL AND "lastHeartbeatAt" IS NOT NULL
@@ -145,6 +146,6 @@ export async function setAgentEnabled(enabled: boolean) {
         FROM "WaConnection" WHERE id = 'platform' FOR UPDATE`;
     if (!row?.ok) throw new PanelError("not_connected");
     await tx.waConnection.update({ where: { id: "platform" }, data: { agentEnabled: true } });
-  });
+  }));
   return readSettings();
 }

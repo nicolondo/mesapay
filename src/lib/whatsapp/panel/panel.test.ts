@@ -7,6 +7,9 @@ import {
 import { connectionActions, connectionPollMs, deriveConnectionState, HEARTBEAT_STALE_MS } from "./connectionState";
 import { businessHoursSchema, settingsSchema } from "./settings";
 import { agentStatus, startOfDayIn } from "./agentStatus";
+import { Prisma } from "@prisma/client";
+import { isRetryableConflict, withConflictRetry } from "./retry";
+import { PanelError } from "./errors";
 
 const now = new Date(Date.UTC(2030, 0, 1, 12));
 const ago = (ms: number) => new Date(now.getTime() - ms);
@@ -192,5 +195,30 @@ describe("estado del agente en un chat", () => {
     expect(startOfDayIn("UTC", now).toISOString()).toBe("2030-01-01T00:00:00.000Z");
     // En Tokio ya son las 21:00 del 1 de enero: ese día empezó el 31 a las 15:00 UTC.
     expect(startOfDayIn("Asia/Tokyo", now).toISOString()).toBe("2029-12-31T15:00:00.000Z");
+  });
+});
+
+describe("reintento ante abrazo mortal o serialización", () => {
+  const known = (code: string, meta?: Record<string, unknown>, message = "x") =>
+    new Prisma.PrismaClientKnownRequestError(message, { code, clientVersion: "6", meta });
+  it("reconoce 40P01 y 40001 en sus tres formas, y nada más", () => {
+    expect(isRetryableConflict(known("P2010", { code: "40P01" }))).toBe(true);
+    expect(isRetryableConflict(known("P2010", { code: "40001" }))).toBe(true);
+    expect(isRetryableConflict(known("P2034"))).toBe(true);
+    expect(isRetryableConflict(new Prisma.PrismaClientUnknownRequestError("... deadlock detected ...", { clientVersion: "6" }))).toBe(true);
+    for (const other of [known("P2002"), known("P2010", { code: "55P03" }), known("P2028"), known("P2024"), new Error("deadlock detected"), new Error("WA_CHAT_NOT_FOUND")]) {
+      expect(isRetryableConflict(other)).toBe(false);
+    }
+  });
+  it("repite la operación entera hasta 3 veces y deja pasar los demás errores", async () => {
+    let calls = 0;
+    await expect(withConflictRetry(async () => { calls++; if (calls < 3) throw known("P2034"); return "ok"; })).resolves.toBe("ok");
+    expect(calls).toBe(3);
+    calls = 0;
+    await expect(withConflictRetry(async () => { calls++; throw known("P2034"); })).rejects.toMatchObject({ code: "P2034" });
+    expect(calls).toBe(3);
+    calls = 0;
+    await expect(withConflictRetry(async () => { calls++; throw new PanelError("version_conflict"); })).rejects.toBeInstanceOf(PanelError);
+    expect(calls).toBe(1);
   });
 });

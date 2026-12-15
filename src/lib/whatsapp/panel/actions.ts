@@ -6,6 +6,7 @@ import { clearIdentityConflict, excludeChat, includeChat, lockChat } from "../st
 import { enqueue } from "../store/outbox";
 import { canResume } from "./chatFilters";
 import { PanelError, rethrowStoreError } from "./errors";
+import { withConflictRetry } from "./retry";
 import { allowContactTransition, enqueueOwnerText, resumeTransition } from "./storeCompat";
 
 export const BULK_LIMIT = 500;
@@ -35,7 +36,7 @@ function cancelAgentOutbox(tx: Tx, chatIds: string[]) {
  * cancela lo suyo en la MISMA transacción.
  */
 export async function setChatMode(chatId: string, version: number, mode: WaAgentMode) {
-  return db.$transaction(async tx => {
+  return withConflictRetry(() => db.$transaction(async tx => {
     const chat = await lockChat(tx, chatId).catch(() => { throw new PanelError("not_found"); });
     if (chat.kind !== "individual") throw new PanelError("not_found");
     if (chat.version !== version) throw new PanelError("version_conflict");
@@ -54,14 +55,14 @@ export async function setChatMode(chatId: string, version: number, mode: WaAgent
     // Como transitionChat del almacén: con el agente encendido, el chat tiene prospecto.
     else await ensureLeadForChat(chatId, tx);
     return { from: chat.agentMode, to: mode };
-  });
+  }));
 }
 
 export async function resumeChat(chatId: string, version: number) {
   const chat = await findChat(chatId);
   // «No contactar» tiene su propia acción explícita: reanudar no lo levanta.
   if (optedOut(chat) || !canResume(chat)) throw new PanelError("invalid");
-  if (!await resumeTransition(chatId, version)) throw new PanelError("version_conflict");
+  if (!await withConflictRetry(() => resumeTransition(chatId, version))) throw new PanelError("version_conflict");
   return { from: chat.agentState };
 }
 
@@ -70,7 +71,7 @@ export async function allowContact(chatId: string, version: number) {
   const chat = await findChat(chatId);
   if (chat.storage === "excluded" || !optedOut(chat)) throw new PanelError("invalid");
   // El almacén apaga el modo y cancela lo del agente en la misma transacción.
-  if (!await allowContactTransition(chatId, version)) throw new PanelError("version_conflict");
+  if (!await withConflictRetry(() => allowContactTransition(chatId, version))) throw new PanelError("version_conflict");
 }
 
 /** «Marcar como revisado» el aviso de que el número cambió de identidad. */
@@ -84,13 +85,13 @@ export async function reviewIdentity(chatId: string, version: number) {
 
 export async function excludeOne(chatId: string) {
   await findChat(chatId);
-  await excludeChat(chatId);
+  await withConflictRetry(() => excludeChat(chatId));
 }
 
 export async function includeOne(chatId: string) {
   const chat = await findChat(chatId);
   if (chat.storage === "full") return;
-  await includeChat(chatId);
+  await withConflictRetry(() => includeChat(chatId));
 }
 
 export type BulkAction = "sales" | "support" | "off" | "exclude";
@@ -110,17 +111,17 @@ export async function bulkChats(ids: string[], action: BulkAction): Promise<Bulk
   if (action === "exclude") {
     // Todo o nada: una transacción común, filas bloqueadas en orden y la
     // elegibilidad comprobada sobre el estado bloqueado.
-    const updated = await db.$transaction(async tx => {
+    const updated = await withConflictRetry(() => db.$transaction(async tx => {
       const rows = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM "WaChat" WHERE id = ANY(${unique}::text[]) AND kind = 'individual' AND storage = 'full'
         ORDER BY id FOR UPDATE`;
       for (const row of rows) await excludeChat(row.id, tx);
       return rows.length;
-    }, { timeout: 60_000 });
+    }, { timeout: 60_000 }));
     return { requested: unique.length, updated, skipped: unique.length - updated };
   }
 
-  const changed = await db.$transaction(async tx => {
+  const changed = await withConflictRetry(() => db.$transaction(async tx => {
     // Bloquear en orden de id evita interbloqueos entre dos acciones masivas.
     await tx.$queryRaw`SELECT id FROM "WaChat" WHERE id = ANY(${unique}::text[]) ORDER BY id FOR UPDATE`;
     const rows = action === "off"
@@ -140,7 +141,7 @@ export async function bulkChats(ids: string[], action: BulkAction): Promise<Bulk
     if (updated.length && action === "off") await cancelAgentOutbox(tx, updated);
     if (action !== "off") for (const id of updated) await ensureLeadForChat(id, tx);
     return updated.length;
-  }, { timeout: 30_000 });
+  }, { timeout: 30_000 }));
   return { requested: unique.length, updated: changed, skipped: unique.length - changed };
 }
 
@@ -148,7 +149,7 @@ export async function bulkChats(ids: string[], action: BulkAction): Promise<Bulk
 export async function sendFromPanel(chatId: string, idempotencyKey: string, text: string) {
   await findChat(chatId);
   try {
-    const { row, conflict } = await enqueueOwnerText(chatId, idempotencyKey, text);
+    const { row, conflict } = await withConflictRetry(() => enqueueOwnerText(chatId, idempotencyKey, text));
     if (conflict) throw new PanelError("key_conflict");
     return { id: row.id, status: row.status, createdAt: row.createdAt.toISOString() };
   } catch (error) {
@@ -170,7 +171,7 @@ const RETRYABLE = ["failed", "uncertain"] as const;
  */
 export async function retrySend(chatId: string, outboxId: string, idempotencyKey: string) {
   try {
-    return await db.$transaction(async tx => {
+    return await withConflictRetry(() => db.$transaction(async tx => {
       const chat = await lockChat(tx, chatId).catch(() => { throw new PanelError("not_found"); });
       if (chat.kind !== "individual") throw new PanelError("not_found");
       if (chat.storage === "excluded") throw new PanelError("chat_unavailable");
@@ -190,7 +191,7 @@ export async function retrySend(chatId: string, outboxId: string, idempotencyKey
       const row = await enqueue({ chatId, idempotencyKey, author: "owner_panel", text }, tx);
       if (row.conflict) throw new PanelError("key_conflict");
       return { id: row.id, status: row.status, createdAt: row.createdAt.toISOString() };
-    });
+    }));
   } catch (error) {
     if (error instanceof PanelError) throw error;
     rethrowStoreError(error);

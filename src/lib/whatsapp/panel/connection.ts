@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { readConnection, requestDisconnect } from "../store/connection";
 import { deriveConnectionState, HEARTBEAT_STALE_MS, type PanelConnectionState } from "./connectionState";
 import { PanelError } from "./errors";
+import { withConflictRetry } from "./retry";
 
 export type ConnectionView = {
   state: PanelConnectionState;
@@ -60,7 +61,7 @@ export async function connectionView(now = new Date()): Promise<ConnectionView> 
  */
 export async function requestLink(userId: string): Promise<"requested" | "unchanged"> {
   await readConnection();
-  return db.$transaction(async tx => {
+  return withConflictRetry(() => db.$transaction(async tx => {
     const [row] = await tx.$queryRaw<{ ownerUserId: string | null; disconnectRequestedAt: Date | null; active: boolean }[]>`
       SELECT "ownerUserId", "disconnectRequestedAt",
              ("desiredState" = 'connected' AND status IN ('open', 'pairing', 'connecting')
@@ -78,7 +79,7 @@ export async function requestLink(userId: string): Promise<"requested" | "unchan
       qrEnc: null, qrExpiresAt: null, authFailureCount: 0, authRetryAt: null,
     } });
     return "requested";
-  });
+  }));
 }
 
 /**
@@ -87,5 +88,7 @@ export async function requestLink(userId: string): Promise<"requested" | "unchan
  * Los chats guardados se conservan.
  */
 export function unlink() {
-  return requestDisconnect();
+  // El almacén apaga el agente actualizando muchos chats sin orden fijo y
+  // puede chocar con otra transacción (40P01): se repite entera.
+  return withConflictRetry(() => requestDisconnect());
 }

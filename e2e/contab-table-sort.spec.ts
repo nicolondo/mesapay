@@ -8,14 +8,14 @@ import fs from "node:fs";
 const database = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
 test.skip(
   !["127.0.0.1", "localhost"].includes(database.hostname) ||
-    database.pathname !== "/mesapay_contab_validation" ||
+    database.pathname !== "/mesapay_contaborden_validation" ||
     !/^http:\/\/localhost:/.test(process.env.PLAYWRIGHT_BASE_URL ?? ""),
-  "Isolated local app and mesapay_contab_validation required",
+  "Isolated local app and mesapay_contaborden_validation required",
 );
 
 const db = new PrismaClient();
 const SHOT_DIR =
-  "/private/tmp/claude-501/-Users-nicolas-Documents-APPS-MESAPAY/cfb00752-6d82-4c78-aa03-d048f1179049/scratchpad/contab-orden";
+  "/private/tmp/claude-501/-Users-nicolas-Documents-APPS-MESAPAY/cfb00752-6d82-4c78-aa03-d048f1179049/scratchpad/contab-orden/v2";
 
 async function loginOperator(page: Page, email: string, password: string) {
   await page.route(/^https?:\/\//, (route) =>
@@ -455,7 +455,10 @@ test.describe("ordenar columnas contabilidad", () => {
       [`/operator/contabilidad/diferidos`, "diferidos-movil-orden"],
     ] as const) {
       await page.goto(pathSuffix);
-      if (pathSuffix.includes("pnl")) await page.getByRole("tab", { name: "PYG" }).click();
+      if (pathSuffix.includes("pnl")) {
+        await page.getByRole("tab", { name: "PYG" }).click();
+        await page.getByText(/Ventas por categoría/i).scrollIntoViewIfNeeded();
+      }
       await expect(page.getByRole("group", { name: "Ordenar por" })).toBeVisible({ timeout: 60_000 });
       await page.screenshot({ path: shot(testInfo, shotName) });
     }

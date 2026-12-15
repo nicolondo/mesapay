@@ -17,9 +17,9 @@ vi.mock("../src/lib/erp/expenseNumber", () => ({
 const database = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
 if (
   !["localhost", "127.0.0.1"].includes(database.hostname) ||
-  database.pathname !== "/mesapay_contab_validation"
+  database.pathname !== "/mesapay_contaborden_validation"
 ) {
-  throw new Error("DATABASE_URL must be mesapay_contab_validation on localhost");
+  throw new Error("DATABASE_URL must be mesapay_contaborden_validation on localhost");
 }
 
 let restaurantId = "";

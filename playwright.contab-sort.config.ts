@@ -1,9 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const database = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
-const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3395";
-if (!["127.0.0.1", "localhost"].includes(database.hostname) || database.pathname !== "/mesapay_contab_validation") {
-  throw new Error("Contab-sort e2e require DATABASE_URL mesapay_contab_validation on localhost");
+const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3330";
+if (!["127.0.0.1", "localhost"].includes(database.hostname) || database.pathname !== "/mesapay_contaborden_validation") {
+  throw new Error("Contab-sort e2e require DATABASE_URL mesapay_contaborden_validation on localhost");
 }
 process.env.PLAYWRIGHT_BASE_URL = baseURL;
 
@@ -21,7 +21,7 @@ export default defineConfig({
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 900 } } },
   ],
   webServer: {
-    command: "npx next dev -H 127.0.0.1 -p 3395",
+    command: "npx next dev -H 127.0.0.1 -p 3330",
     url: `${baseURL}/api/health`,
     reuseExistingServer: false,
     timeout: 180_000,

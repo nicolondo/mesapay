@@ -3,122 +3,129 @@ import { describe, expect, it } from "vitest";
 import {
   buildGuestGroups,
   isPaymentFromPhone,
+  paymentWho,
   serializeRecentPaidOrderDetail,
 } from "./recentPaidOrderDetail";
 
 describe("isPaymentFromPhone", () => {
   it("pasarela sin collectedBy es desde el celular", () => {
-    expect(
-      isPaymentFromPhone({ method: "kushki_card", collectedByUserId: null }),
-    ).toBe(true);
+    expect(isPaymentFromPhone({ method: "kushki_card", collectedByUserId: null })).toBe(true);
   });
   it("efectivo o staff no cuenta como celular", () => {
-    expect(
-      isPaymentFromPhone({ method: "cash", collectedByUserId: null }),
-    ).toBe(false);
-    expect(
-      isPaymentFromPhone({ method: "kushki_card", collectedByUserId: "u1" }),
-    ).toBe(false);
+    expect(isPaymentFromPhone({ method: "cash", collectedByUserId: null })).toBe(false);
+    expect(isPaymentFromPhone({ method: "kushki_card", collectedByUserId: "u1" })).toBe(false);
   });
 });
 
 describe("buildGuestGroups", () => {
-  it("agrupa por comensal cuando hay más de uno", () => {
+  it("agrupa por comensal, el de mayor consumo primero", () => {
     const groups = buildGuestGroups(
       [
-        {
-          id: "1",
-          nameSnapshot: "Pasta",
-          qty: 1,
-          priceCentsSnapshot: 1000,
-          guestName: "Ana",
-        },
-        {
-          id: "2",
-          nameSnapshot: "Carne",
-          qty: 1,
-          priceCentsSnapshot: 2000,
-          guestName: "Luis",
-        },
+        { id: "1", nameSnapshot: "Pasta", qty: 1, priceCentsSnapshot: 1000, guestName: "Ana" },
+        { id: "2", nameSnapshot: "Carne", qty: 1, priceCentsSnapshot: 2000, guestName: "Luis" },
       ],
       "Sin nombre",
     );
-    expect(groups).toHaveLength(2);
-    expect(groups.map((g) => g.name).sort()).toEqual(["Ana", "Luis"]);
+    expect(groups.map((g) => g.name)).toEqual(["Luis", "Ana"]);
+  });
+});
+
+const pay = (over: Partial<Parameters<typeof paymentWho>[0]> = {}) => ({
+  id: "p",
+  method: "kushki_card" as PaymentMethod,
+  status: "approved",
+  amountCents: 10_000,
+  tipCents: 0,
+  refundedCents: 0,
+  settledAt: new Date("2026-12-15T12:00:00Z"),
+  createdAt: new Date("2026-12-15T11:59:00Z"),
+  splitOfCount: null,
+  collectedByUserId: null,
+  collectedBy: null,
+  kushkiTransactions: [] as { cardHolderName: string | null }[],
+  ...over,
+});
+
+describe("paymentWho (I3: quién cobró no «pagó»)", () => {
+  it("un cobro del equipo dice «Cobró» con el nombre del mesero, aunque haya titular", () => {
+    expect(
+      paymentWho(
+        pay({ method: "cash", collectedByUserId: "u1", collectedBy: { name: "Carlos Mesero" } }),
+        "Comensal",
+      ),
+    ).toEqual({ kind: "collector", name: "Carlos Mesero" });
+    expect(
+      paymentWho(
+        pay({ collectedByUserId: "u1", collectedBy: { name: "Carlos" }, kushkiTransactions: [{ cardHolderName: "ANA" }] }),
+        "Comensal",
+      ),
+    ).toEqual({ kind: "collector", name: "Carlos" });
+  });
+  it("el pago del comensal desde el celular dice «Pagó» con el titular, o «Comensal»", () => {
+    expect(paymentWho(pay({ kushkiTransactions: [{ cardHolderName: "  Ana Ruiz " }] }), "Comensal")).toEqual({
+      kind: "payer",
+      name: "Ana Ruiz",
+    });
+    expect(paymentWho(pay(), "Comensal")).toEqual({ kind: "payer", name: "Comensal" });
+  });
+  it("sin equipo ni celular (efectivo sin registro de quién) no inventa nombre", () => {
+    expect(paymentWho(pay({ method: "cash" }), "Comensal")).toBeNull();
   });
 });
 
 describe("serializeRecentPaidOrderDetail", () => {
-  const baseOrder = {
-    id: "o1",
+  const order = {
     shortCode: "ABC123",
     subtotalCents: 30_000,
-    discountCents: 0,
+    discountCents: 3_000,
     taxCents: 0,
-    tipCents: 3000,
-    totalCents: 33_000,
+    tipCents: 3_000,
+    totalCents: 30_000,
+    currency: "MXN",
+    invoiceNumber: "FE12",
     items: [
-      {
-        id: "i1",
-        nameSnapshot: "Plato",
-        qty: 1,
-        priceCentsSnapshot: 30_000,
-        guestName: null,
-      },
+      { id: "i1", nameSnapshot: "Pasta", qty: 1, priceCentsSnapshot: 10_000, guestName: "Ana" },
+      { id: "i2", nameSnapshot: "Carne", qty: 1, priceCentsSnapshot: 20_000, guestName: "Luis" },
     ],
     payments: [
-      {
-        id: "p1",
-        method: "kushki_card" as PaymentMethod,
-        status: "approved",
-        amountCents: 20_000,
-        tipCents: 2000,
-        settledAt: new Date("2026-01-01T12:00:00Z"),
-        createdAt: new Date("2026-01-01T11:59:00Z"),
-        splitOfCount: 2,
-        collectedByUserId: null,
-        collectedBy: null,
-        kushkiTransactions: [{ cardHolderName: "María" }],
-      },
-      {
-        id: "p2",
-        method: "cash" as PaymentMethod,
-        status: "approved",
-        amountCents: 13_000,
-        tipCents: 1000,
-        settledAt: new Date("2026-01-01T12:01:00Z"),
-        createdAt: new Date("2026-01-01T12:01:00Z"),
-        splitOfCount: null,
-        collectedByUserId: "staff1",
-        collectedBy: { name: "Cajero" },
-        kushkiTransactions: [],
-      },
+      pay({ id: "staff", method: "cash", collectedByUserId: "u1", collectedBy: { name: "Carlos" }, amountCents: 15_000 }),
+      pay({ id: "phone", splitOfCount: 2, refundedCents: 2_000, kushkiTransactions: [{ cardHolderName: "Ana" }] }),
+      pay({ id: "declined", status: "declined" }),
     ],
-    simpleInvoice: { invoiceNumber: 42 },
-    restaurant: { currency: "COP", invoicePrefix: "POS-" },
   };
 
-  it("expone pagos divididos y marca los del celular", () => {
-    const d = serializeRecentPaidOrderDetail(baseOrder, {
-      guestPayer: "Comensal",
-      anonGuest: "Sin nombre",
-      includePayer: true,
-    });
-    expect(d.payments).toHaveLength(2);
-    expect(d.payments[0]?.fromPhone).toBe(true);
-    expect(d.payments[0]?.splitOfCount).toBe(2);
-    expect(d.payments[0]?.paidByLabel).toBe("María");
-    expect(d.payments[1]?.fromPhone).toBe(false);
-    expect(d.payments[1]?.paidByLabel).toBe("Cajero");
-    expect(d.invoiceNumber).toBe("POS-42");
+  it("cuenta dividida: cada pago con su quién, devoluciones y moneda del comercio", () => {
+    const d = serializeRecentPaidOrderDetail(order, { guestPayer: "Comensal", anonGuest: "Sin nombre", includePayer: true });
+    expect(d.currency).toBe("MXN");
+    expect(d.invoiceNumber).toBe("FE12");
+    expect(d.payments.map((p) => [p.id, p.who, p.fromPhone, p.refundedCents])).toEqual([
+      ["staff", { kind: "collector", name: "Carlos" }, false, 0],
+      ["phone", { kind: "payer", name: "Ana" }, true, 2_000],
+    ]);
+    // Agrupado por comensal: la lista plana no viaja.
+    expect(d.guestGroups).toHaveLength(2);
+    expect(d.lines).toEqual([]);
   });
 
-  it("sin includePayer no incluye quién pagó", () => {
-    const d = serializeRecentPaidOrderDetail(baseOrder, {
-      guestPayer: "Comensal",
-      anonGuest: "Sin nombre",
-      includePayer: false,
-    });
-    expect(d.payments.every((p) => p.paidByLabel == null)).toBe(true);
+  it("mesero y terminal no reciben nombres; el JSON sólo lleva lo que se pinta", () => {
+    const d = serializeRecentPaidOrderDetail(order, { guestPayer: "Comensal", anonGuest: "Sin nombre", includePayer: false });
+    expect(d.payments.every((p) => p.who === null)).toBe(true);
+    expect(Object.keys(d).sort()).toEqual([
+      "currency", "discountCents", "grossSubtotalCents", "guestGroups", "invoiceNumber",
+      "lines", "payments", "shortCode", "taxCents", "tipCents", "totalCents",
+    ]);
+    expect(Object.keys(d.payments[0]).sort()).toEqual([
+      "amountCents", "at", "fromPhone", "id", "method", "refundedCents", "splitOfCount", "tipCents", "who",
+    ]);
+    expect(Object.keys(d.guestGroups[0].items[0]).sort()).toEqual(["id", "name", "priceCents", "qty"]);
+  });
+
+  it("un solo comensal: lista plana", () => {
+    const d = serializeRecentPaidOrderDetail(
+      { ...order, items: order.items.map((i) => ({ ...i, guestName: null })) },
+      { guestPayer: "Comensal", anonGuest: "Sin nombre", includePayer: true },
+    );
+    expect(d.guestGroups).toEqual([]);
+    expect(d.lines.map((l) => l.name)).toEqual(["Pasta", "Carne"]);
   });
 });

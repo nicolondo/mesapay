@@ -1,6 +1,10 @@
-import { invoiceDisplayNumber } from "@/lib/dian/invoiceList";
 import { isOnlinePaymentMethod } from "@/lib/payments/methods";
 import type { PaymentMethod } from "@prisma/client";
+
+/**
+ * Detalle de la cuenta recién pagada que abre «ver qué pagó» en Mesas y en
+ * la terminal. Sólo lleva lo que la hoja pinta.
+ */
 
 /** Un ítem de la cuenta pagada (platos y líneas libres vivos). */
 export type RecentPaidLine = {
@@ -8,7 +12,6 @@ export type RecentPaidLine = {
   name: string;
   qty: number;
   priceCents: number;
-  guestName: string | null;
 };
 
 export type RecentPaidGuestGroup = {
@@ -17,31 +20,45 @@ export type RecentPaidGuestGroup = {
   items: RecentPaidLine[];
 };
 
+/**
+ * Quién está detrás de un pago. `collector`: lo cobró alguien del equipo
+ * («Cobró: Carlos»). `payer`: lo pagó el comensal desde su celular («Pagó:
+ * titular de la tarjeta», o «Comensal» si la pasarela no lo dio).
+ */
+export type RecentPaidPaymentWho = { kind: "payer" | "collector"; name: string };
+
 export type RecentPaidPaymentRow = {
   id: string;
   method: PaymentMethod;
   amountCents: number;
   tipCents: number;
-  settledAt: string | null;
-  createdAt: string;
+  /** Lo ya devuelto de este pago (devolución parcial de tarjeta). */
+  refundedCents: number;
+  /** Cuándo se aprobó (o se creó, si falta). ISO. */
+  at: string;
   splitOfCount: number | null;
   /** Pago iniciado por el comensal en su celular (sin staff). */
   fromPhone: boolean;
-  paidByLabel: string | null;
+  /** Sólo para administración; null en mesero y terminal. */
+  who: RecentPaidPaymentWho | null;
 };
 
 export type RecentPaidOrderDetail = {
-  orderId: string;
   shortCode: string;
+  /** Moneda del país del comercio (el idioma lo pone quien lo pinta). */
   currency: string;
+  /** Subtotal antes del descuento; se pinta sólo si hay descuento. */
   grossSubtotalCents: number;
   discountCents: number;
   taxCents: number;
   tipCents: number;
   totalCents: number;
+  /** Líneas de la cuenta cuando no se divide por comensal (si no, vacío). */
   lines: RecentPaidLine[];
+  /** Por comensal cuando hay más de uno (si no, vacío). */
   guestGroups: RecentPaidGuestGroup[];
   payments: RecentPaidPaymentRow[];
+  /** Número de factura ya formateado con el prefijo congelado al emitir. */
   invoiceNumber: string | null;
 };
 
@@ -51,11 +68,13 @@ type PaymentInput = {
   status: string;
   amountCents: number;
   tipCents: number;
+  refundedCents: number;
   settledAt: Date | null;
   createdAt: Date;
   splitOfCount: number | null;
   collectedByUserId: string | null;
   collectedBy: { name: string | null } | null;
+  /** Transacciones de CARGO de la pasarela (no las devoluciones). */
   kushkiTransactions: { cardHolderName: string | null }[];
 };
 
@@ -68,7 +87,6 @@ type ItemInput = {
 };
 
 type OrderInput = {
-  id: string;
   shortCode: string;
   subtotalCents: number;
   discountCents: number;
@@ -77,8 +95,8 @@ type OrderInput = {
   totalCents: number;
   items: ItemInput[];
   payments: PaymentInput[];
-  simpleInvoice: { invoiceNumber: number } | null;
-  restaurant: { currency: string; invoicePrefix: string | null };
+  currency: string;
+  invoiceNumber: string | null;
 };
 
 export function isPaymentFromPhone(p: {
@@ -88,18 +106,24 @@ export function isPaymentFromPhone(p: {
   return isOnlinePaymentMethod(p.method) && p.collectedByUserId == null;
 }
 
-function payerLabel(
+/** Ver `RecentPaidPaymentWho`. Un cobro del equipo nunca dice «Pagó». */
+export function paymentWho(
   p: PaymentInput,
   guestPayerFallback: string,
-): string | null {
-  if (p.collectedBy?.name?.trim()) {
-    return p.collectedBy.name.trim();
+): RecentPaidPaymentWho | null {
+  if (p.collectedByUserId != null || p.collectedBy) {
+    const staff = p.collectedBy?.name?.trim();
+    return staff ? { kind: "collector", name: staff } : null;
   }
-  const holder = p.kushkiTransactions.find((k) => k.cardHolderName?.trim())
-    ?.cardHolderName;
-  if (holder?.trim()) return holder.trim();
-  if (isPaymentFromPhone(p)) return guestPayerFallback;
-  return null;
+  if (!isPaymentFromPhone(p)) return null;
+  const holder = p.kushkiTransactions
+    .map((k) => k.cardHolderName?.trim())
+    .find((name): name is string => !!name);
+  return { kind: "payer", name: holder ?? guestPayerFallback };
+}
+
+function mapLine(i: ItemInput): RecentPaidLine {
+  return { id: i.id, name: i.nameSnapshot, qty: i.qty, priceCents: i.priceCentsSnapshot };
 }
 
 export function buildGuestGroups(
@@ -127,16 +151,6 @@ export function buildGuestGroups(
     }));
 }
 
-function mapLine(i: ItemInput): RecentPaidLine {
-  return {
-    id: i.id,
-    name: i.nameSnapshot,
-    qty: i.qty,
-    priceCents: i.priceCentsSnapshot,
-    guestName: i.guestName,
-  };
-}
-
 export type SerializeRecentPaidLabels = {
   guestPayer: string;
   anonGuest: string;
@@ -148,43 +162,33 @@ export function serializeRecentPaidOrderDetail(
   order: OrderInput,
   labels: SerializeRecentPaidLabels,
 ): RecentPaidOrderDetail {
-  const aliveItems = order.items;
-  const lines = aliveItems.map(mapLine);
-  const guestGroups = buildGuestGroups(aliveItems, labels.anonGuest);
-  const approved = order.payments.filter((p) => p.status === "approved");
-  const payments: RecentPaidPaymentRow[] = approved.map((p) => ({
-    id: p.id,
-    method: p.method,
-    amountCents: p.amountCents,
-    tipCents: p.tipCents,
-    settledAt: p.settledAt?.toISOString() ?? null,
-    createdAt: p.createdAt.toISOString(),
-    splitOfCount: p.splitOfCount,
-    fromPhone: isPaymentFromPhone(p),
-    paidByLabel: labels.includePayer
-      ? payerLabel(p, labels.guestPayer)
-      : null,
-  }));
-
-  const invoiceNumber = order.simpleInvoice
-    ? invoiceDisplayNumber(
-        order.restaurant.invoicePrefix,
-        order.simpleInvoice.invoiceNumber,
-      )
-    : null;
+  const groups = buildGuestGroups(order.items, labels.anonGuest);
+  const byGuest = groups.length > 1;
+  const payments: RecentPaidPaymentRow[] = order.payments
+    .filter((p) => p.status === "approved")
+    .map((p) => ({
+      id: p.id,
+      method: p.method,
+      amountCents: p.amountCents,
+      tipCents: p.tipCents,
+      refundedCents: p.refundedCents,
+      at: (p.settledAt ?? p.createdAt).toISOString(),
+      splitOfCount: p.splitOfCount,
+      fromPhone: isPaymentFromPhone(p),
+      who: labels.includePayer ? paymentWho(p, labels.guestPayer) : null,
+    }));
 
   return {
-    orderId: order.id,
     shortCode: order.shortCode,
-    currency: order.restaurant.currency,
+    currency: order.currency,
     grossSubtotalCents: order.subtotalCents,
     discountCents: order.discountCents,
     taxCents: order.taxCents,
     tipCents: order.tipCents,
     totalCents: order.totalCents,
-    lines,
-    guestGroups,
+    lines: byGuest ? [] : order.items.map(mapLine),
+    guestGroups: byGuest ? groups : [],
     payments,
-    invoiceNumber,
+    invoiceNumber: order.invoiceNumber,
   };
 }

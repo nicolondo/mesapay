@@ -137,7 +137,7 @@
 .wa-switch input:checked::after { left: 23px; }
 .wa-switch input:disabled { opacity: .6; }
 .wa-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
-.wa-field { display: grid; gap: 6px; font-size: 14px; }
+.wa-field { display: grid; gap: 6px; font-size: 14px; align-content: start; }
 .wa-field > label { font-weight: 500; }
 .wa-field > p { font-size: 12px; color: var(--op-muted); }
 /* Al llevar el foco a un campo, que no quede tapado por la barra fija de Ajustes. */
@@ -152,13 +152,13 @@
 
 /* Agente: estado en el hilo, interruptor, uso y profundidad */
 .wa-row-action { align-self: center; flex-shrink: 0; margin-right: 12px; }
-.wa-agent { display: grid; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--op-border); background: var(--op-surface); font-size: 13px; }
+.wa-agent { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--op-border); background: var(--op-surface); font-size: 13px; }
 .wa-agent-status { display: flex; align-items: center; gap: 8px; font-weight: 500; }
 .wa-dot-sm { width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; background: var(--op-border-2); }
 .wa-dot-sm--ok { background: #2f8a57; }
 .wa-dot-sm--warn { background: #c27c0e; }
 .wa-agent-facts { display: flex; flex-wrap: wrap; gap: 4px 20px; color: var(--op-muted); font-size: 12px; }
-.wa-agent-facts > div { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.wa-agent-facts > div { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; max-width: 100%; }
 .wa-agent-facts dt::after { content: ":"; }
 .wa-agent-facts dd { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .wa-agent-preview { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; }

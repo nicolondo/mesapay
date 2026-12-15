@@ -9,19 +9,24 @@ import type { AgentSummary } from "./client";
 export function AgentPanel({ agent }: { agent: AgentSummary }) {
   const t = useTranslations("adminWhatsapp");
   const locale = useLocale() as Locale;
-  const time = (iso: string) => formatDate(iso, { locale, dateStyle: "medium", timeStyle: "short" });
+  // Hoy basta la hora; otro día lleva también la fecha.
+  const time = (iso: string) => {
+    const day = (d: string | Date) => formatDate(d, { locale, dateStyle: "short", timeStyle: undefined });
+    const sameDay = day(iso) === day(new Date());
+    return formatDate(iso, { locale, dateStyle: sameDay ? undefined : "medium", timeStyle: "short" });
+  };
   const { status } = agent;
   if (status.kind === "chat_off" || status.kind === "excluded" || status.kind === "opted_out") return null;
 
-  let text: string;
+  // La pausa y el escalado ya tienen su aviso con «Reanudar»; aquí sólo se
+  // añade cuándo vuelve solo el agente, si es que vuelve.
+  let text: string | null;
   switch (status.kind) {
     case "paused":
-      text = status.until
-        ? t("agentStatus.pausedUntil", { reason: t(`pause.${status.reason ?? "unknown"}`), time: time(status.until) })
-        : t("agentStatus.pausedManual", { reason: t(`pause.${status.reason ?? "unknown"}`) });
+      text = status.until ? t("agentStatus.resumesAt", { time: time(status.until) }) : null;
       break;
     case "escalated":
-      text = t("agentStatus.escalated", { reason: t(`escalation.${status.code ?? "other"}`) });
+      text = null;
       break;
     case "waiting":
       text = status.at ? t("agentStatus.waitingAt", { time: time(status.at) }) : t("agentStatus.waiting");
@@ -35,12 +40,15 @@ export function AgentPanel({ agent }: { agent: AgentSummary }) {
   const tone = status.kind === "ready" || status.kind === "waiting" || status.kind === "running" ? "ok"
     : status.kind === "escalated" || status.kind === "identity" || status.kind === "no_budget" ? "warn" : "muted";
 
+  if (!text && !agent.lastReply && !agent.lastRun?.outcome) return null;
   return (
     <section className={`wa-agent wa-agent--${tone}`} aria-label={t("agentStatus.label")}>
-      <p className="wa-agent-status" role="status">
-        <span className={`wa-dot-sm wa-dot-sm--${tone}`} aria-hidden="true" />
-        {text}
-      </p>
+      {text && (
+        <p className="wa-agent-status" role="status">
+          <span className={`wa-dot-sm wa-dot-sm--${tone}`} aria-hidden="true" />
+          {text}
+        </p>
+      )}
       {(agent.lastReply || agent.lastRun) && (
         <dl className="wa-agent-facts">
           {agent.lastReply && (

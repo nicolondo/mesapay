@@ -41,7 +41,7 @@ function toForm(s: AgentSettings): SettingsForm {
   };
 }
 
-export function SettingsPanel({ connectionOpen }: { connectionOpen: boolean }) {
+export function SettingsPanel({ connectionOpen, onOpenConnection }: { connectionOpen: boolean; onOpenConnection: () => void }) {
   const t = useTranslations("adminWhatsapp");
   const [settings, setSettings] = useState<Loaded | null>(null);
   const [form, setForm] = useState<SettingsForm | null>(null);
@@ -228,10 +228,16 @@ export function SettingsPanel({ connectionOpen }: { connectionOpen: boolean }) {
         </div>
       </section>
 
-      <section className="wa-card wa-grid" aria-label={t("settings.timingTitle")}>
-        {NumberInput("debounceSeconds", t("settings.debounce"), t("settings.debounceHelp"))}
-        {NumberInput("maxDebounceSeconds", t("settings.maxDebounce"), t("settings.maxDebounceHelp"))}
-        {NumberInput("pauseHoursAfterHuman", t("settings.pause"), t("settings.pauseHelp"), t("settings.pausePlaceholder"))}
+      <section className="wa-card space-y-3" aria-labelledby="wa-timing-title">
+        <div>
+          <h3 id="wa-timing-title" className="font-medium">{t("settings.timingTitle")}</h3>
+          <p className="mt-1 text-sm text-op-muted">{t("settings.timingHelp")}</p>
+        </div>
+        <div className="wa-grid">
+          {NumberInput("debounceSeconds", t("settings.debounce"), t("settings.debounceHelp"))}
+          {NumberInput("maxDebounceSeconds", t("settings.maxDebounce"), t("settings.maxDebounceHelp"))}
+          {NumberInput("pauseHoursAfterHuman", t("settings.pause"), t("settings.pauseHelp"), t("settings.pausePlaceholder"))}
+        </div>
       </section>
 
       <section className="wa-card space-y-3" aria-labelledby="wa-limits-title">
@@ -276,9 +282,9 @@ export function SettingsPanel({ connectionOpen }: { connectionOpen: boolean }) {
           body={connectionOpen
             ? t("settings.turnOnBody", { start: settings.businessHours.start, end: settings.businessHours.end, zone: settings.businessHours.timeZone })
             : t("errors.not_connected")}
-          confirmLabel={t("settings.turnOnConfirm")}
+          confirmLabel={connectionOpen ? t("settings.turnOnConfirm") : t("settings.openConnection")}
           busy={switching} error={switchError}
-          onConfirm={() => void switchAgent(true)}
+          onConfirm={connectionOpen ? () => void switchAgent(true) : () => { setConfirmOn(false); onOpenConnection(); }}
           onClose={() => setConfirmOn(false)}
         />
       )}

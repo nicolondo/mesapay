@@ -13006,7 +13006,7 @@
       "noLead": "Sem prospecto no CRM",
       "exclude": "Excluir",
       "modeLabel": "Modo do agente nesta conversa",
-      "agentLater": "O agente começa a responder quando for ativado.",
+      "modeHelp": "Em Venda ou Suporte o agente responde a este chat; em Desligado só você responde.",
       "messagesLabel": "Mensagens",
       "loadOlder": "Carregar mensagens anteriores",
       "empty": "Ainda não há mensagens nesta conversa.",
@@ -13118,7 +13118,7 @@
     },
     "settings": {
       "title": "Ajustes do agente",
-      "lead": "Como o agente vai trabalhar quando for ativado. Você já pode deixá-lo pronto.",
+      "lead": "Como o agente responde nos chats de WhatsApp da plataforma.",
       "agentTitle": "Agente do WhatsApp",
       "facts": "Dados aprovados",
       "factsHelp": "A única coisa que o agente poderá citar além da ficha do MESAPAY: preços quando existirem, horários, promoções. Se algo não estiver aqui, o agente passa para você.",
@@ -13157,6 +13157,7 @@
       "turnOff": "Desligar o agente",
       "turnOnTitle": "Ligar o agente?",
       "turnOnConfirm": "Sim, ligar",
+      "openConnection": "Ir para Conexão",
       "turnOnBody": "Vai responder só nas conversas em modo venda ou suporte, entre {start} e {end} ({zone}). Pausa numa conversa quando você escreve e pode ser desligado a qualquer momento; desligar cancela o que estiver pendente.",
       "usageTitle": "Uso do agente",
       "usage": {
@@ -13193,7 +13194,8 @@
           "body": "A mais lenta e cara."
         }
       },
-      "timingTitle": "Quando responde",
+      "timingTitle": "Esperas e pausas",
+      "timingHelp": "Para que o agente não responda pela metade nem fale por cima de você.",
       "limitsTitle": "Limites",
       "limitsHelp": "Protegem seu número e o gasto. Quando um é atingido, o agente para de responder até ele se liberar.",
       "perHour": "Turnos por hora numa conversa",
@@ -13227,13 +13229,11 @@
       "identity": "O agente não responde até você revisar a mudança de identidade.",
       "running": "O agente está respondendo agora.",
       "waiting": "O agente vai responder em breve.",
-      "waitingAt": "O agente vai responder por volta das {time}.",
+      "waitingAt": "O agente vai responder por volta de {time}",
       "no_budget": "O agente não respondeu: o limite de respostas de hoje foi atingido.",
-      "outsideHours": "Fora do horário de resposta: o agente vai responder a partir das {time}.",
+      "outsideHours": "Fora do horário de resposta: o agente vai responder a partir de {time}",
       "ready": "O agente vai responder à próxima mensagem do contato.",
-      "pausedUntil": "Pausado porque {reason}, até as {time}.",
-      "pausedManual": "Pausado porque {reason}, até você retomar.",
-      "escalated": "O agente passou esta conversa para você: {reason}.",
+      "resumesAt": "O agente volta a responder sozinho a partir de {time}",
       "lastReply": "Última resposta do agente",
       "lastTurn": "Último turno",
       "outcome": {

@@ -225,7 +225,7 @@ export function ChatThread({ chatId, onBack, onChanged }: {
               </label>
             ))}
           </fieldset>
-          <p className="text-xs text-op-muted">{t("thread.agentLater")}</p>
+          <p className="text-xs text-op-muted">{t("thread.modeHelp")}</p>
         </div>
       )}
 

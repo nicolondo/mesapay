@@ -13006,7 +13006,7 @@
       "noLead": "No prospect in the CRM",
       "exclude": "Exclude",
       "modeLabel": "Agent mode in this chat",
-      "agentLater": "The agent starts replying once it's activated.",
+      "modeHelp": "In Sales or Support the agent replies to this chat; in Off only you reply.",
       "messagesLabel": "Messages",
       "loadOlder": "Load earlier messages",
       "empty": "No messages in this chat yet.",
@@ -13118,7 +13118,7 @@
     },
     "settings": {
       "title": "Agent settings",
-      "lead": "How the agent will work once it's activated. You can set it up now.",
+      "lead": "How the agent replies in the platform’s WhatsApp chats.",
       "agentTitle": "WhatsApp agent",
       "facts": "Approved facts",
       "factsHelp": "The only thing the agent can quote besides the MESAPAY product sheet: prices when they exist, hours, promotions. If something isn't here, the agent hands it to you.",
@@ -13157,6 +13157,7 @@
       "turnOff": "Turn the agent off",
       "turnOnTitle": "Turn the agent on?",
       "turnOnConfirm": "Yes, turn it on",
+      "openConnection": "Go to Connection",
       "turnOnBody": "It will only reply in chats set to sales or support mode, between {start} and {end} ({zone}). It pauses in a chat when you write, and you can turn it off at any time; turning it off cancels anything it has pending.",
       "usageTitle": "Agent usage",
       "usage": {
@@ -13193,7 +13194,8 @@
           "body": "The slowest and most costly."
         }
       },
-      "timingTitle": "When it replies",
+      "timingTitle": "Waits and pauses",
+      "timingHelp": "So the agent doesn’t reply halfway through or talk over you.",
       "limitsTitle": "Limits",
       "limitsHelp": "They protect your number and your spending. When one is reached, the agent stops replying until it frees up.",
       "perHour": "Turns per hour in a chat",
@@ -13227,13 +13229,11 @@
       "identity": "The agent won't reply until you review the identity change.",
       "running": "The agent is replying now.",
       "waiting": "The agent will reply shortly.",
-      "waitingAt": "The agent will reply around {time}.",
+      "waitingAt": "The agent will reply around {time}",
       "no_budget": "The agent didn't reply: today's reply limit was reached.",
-      "outsideHours": "Outside reply hours: the agent will reply from {time}.",
+      "outsideHours": "Outside reply hours: the agent will reply from {time}",
       "ready": "The agent will reply to the contact's next message.",
-      "pausedUntil": "Paused because {reason}, until {time}.",
-      "pausedManual": "Paused because {reason}, until you resume it.",
-      "escalated": "The agent handed this chat to you: {reason}.",
+      "resumesAt": "The agent starts replying again on its own from {time}",
       "lastReply": "Agent's last reply",
       "lastTurn": "Last turn",
       "outcome": {

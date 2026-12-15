@@ -2,6 +2,9 @@
 // Los límites son los mismos que exige el servidor en panel/settings.ts.
 import type { WaEffort } from "@prisma/client";
 
+/** Igual que SINGLE_LINE en panel/settings.ts (ese módulo usa la base de datos). */
+const SINGLE_LINE = /^[^\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069]*$/u;
+
 export type SettingsForm = {
   agentName: string;
   effort: WaEffort;
@@ -19,7 +22,7 @@ export type SettingsForm = {
   approvedFacts: string;
 };
 export type SettingsField = Exclude<keyof SettingsForm, "effort" | "markReadOnReply">;
-export type FieldErrorCode = "required" | "range" | "tooLong" | "maxBelowMin" | "time";
+export type FieldErrorCode = "required" | "range" | "tooLong" | "maxBelowMin" | "time" | "singleLine";
 
 export type ValidSettings = {
   agentName: string | null;
@@ -38,7 +41,7 @@ export type ValidSettings = {
 
 /** Rangos por campo [mínimo, máximo]; el de pausa admite vacío (= hasta reanudar). */
 export const LIMITS = {
-  maxRunsPerHour: [0, 120], maxRepliesPerWindow: [1, 50], loopWindowMinutes: [1, 1440],
+  maxRunsPerHour: [1, 120], maxRepliesPerWindow: [1, 50], loopWindowMinutes: [1, 1440],
   debounceSeconds: [0, 600], maxDebounceSeconds: [0, 3600], pauseHoursAfterHuman: [0, 720], dailyBudgetRuns: [0, 10_000],
 } as const satisfies Partial<Record<SettingsField, readonly [number, number]>>;
 
@@ -68,6 +71,7 @@ export function validateSettingsForm(form: SettingsForm):
   const dailyBudgetRuns = num("dailyBudgetRuns");
   if (debounceSeconds !== null && maxDebounceSeconds !== null && maxDebounceSeconds < debounceSeconds) errors.maxDebounceSeconds = "maxBelowMin";
   if (form.agentName.trim().length > 40) errors.agentName = "tooLong";
+  else if (!SINGLE_LINE.test(form.agentName)) errors.agentName = "singleLine";
   if (form.approvedFacts.length > 8000) errors.approvedFacts = "tooLong";
   if (!TIME.test(form.start)) errors.start = form.start ? "time" : "required";
   if (!TIME.test(form.end)) errors.end = form.end ? "time" : "required";

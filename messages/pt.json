@@ -13006,7 +13006,7 @@
       "noLead": "Sem prospecto no CRM",
       "exclude": "Excluir",
       "modeLabel": "Modo do agente nesta conversa",
-      "modeHelp": "Em Venda ou Suporte o agente responde a este chat; em Desligado só você responde.",
+      "modeHelp": "Em Venda ou Suporte o agente responde a esta conversa; em Desligado só você responde.",
       "messagesLabel": "Mensagens",
       "loadOlder": "Carregar mensagens anteriores",
       "empty": "Ainda não há mensagens nesta conversa.",
@@ -13118,7 +13118,7 @@
     },
     "settings": {
       "title": "Ajustes do agente",
-      "lead": "Como o agente responde nos chats de WhatsApp da plataforma.",
+      "lead": "Como o agente responde nas conversas de WhatsApp da plataforma.",
       "agentTitle": "Agente do WhatsApp",
       "facts": "Dados aprovados",
       "factsHelp": "A única coisa que o agente poderá citar além da ficha do MESAPAY: preços quando existirem, horários, promoções. Se algo não estiver aqui, o agente passa para você.",
@@ -13147,7 +13147,8 @@
         "tooLong": "O texto é longo demais.",
         "maxBelowMin": "Deve ser maior ou igual à espera antes de responder.",
         "time": "Digite um horário válido.",
-        "rejected": "O servidor recusou este valor."
+        "rejected": "O servidor recusou este valor.",
+        "singleLine": "Escreva em uma única linha, sem quebras nem tabulações."
       },
       "agentOnHelp": "Responde só nas conversas em modo venda ou suporte e dentro do horário.",
       "agentOffHelp": "Enquanto estiver desligado, não responde em nenhuma conversa. Você pode deixar tudo pronto e ligar quando quiser.",
@@ -13158,7 +13159,7 @@
       "turnOnTitle": "Ligar o agente?",
       "turnOnConfirm": "Sim, ligar",
       "openConnection": "Ir para Conexão",
-      "turnOnBody": "Vai responder só nas conversas em modo venda ou suporte, entre {start} e {end} ({zone}). Pausa numa conversa quando você escreve e pode ser desligado a qualquer momento; desligar cancela o que estiver pendente.",
+      "turnOnBody": "Vai responder só nas conversas em modo venda ou suporte, {hours}. Pausa numa conversa quando você escreve e pode ser desligado a qualquer momento; desligar cancela o que estiver pendente.",
       "usageTitle": "Uso do agente",
       "usage": {
         "today": "Hoje",
@@ -13199,15 +13200,30 @@
       "limitsTitle": "Limites",
       "limitsHelp": "Protegem seu número e o gasto. Quando um é atingido, o agente para de responder até ele se liberar.",
       "perHour": "Turnos por hora numa conversa",
-      "perHourHelp": "Máximo de vezes por hora que o agente atende a mesma conversa. Com 0 não responde.",
+      "perHourHelp": "Máximo de vezes por hora que o agente atende a mesma conversa (mínimo 1). Para que não responda, desligue-o acima.",
       "loopReplies": "Respostas seguidas",
-      "loopRepliesHelp": "Se responder essa quantidade de vezes no tempo abaixo, ele para naquela conversa (evita conversas sem fim com outro robô).",
+      "loopRepliesHelp": "Se responder essa quantidade de vezes dentro do tempo indicado em «Tempo para contar respostas seguidas», ele para naquela conversa e a passa para você (evita conversas sem fim com outro robô).",
       "loopWindow": "Tempo para contar respostas seguidas (minutos)",
-      "loopWindowHelp": "Janela de tempo do limite acima.",
+      "loopWindowHelp": "Tempo em que as respostas seguidas são contadas.",
       "markRead": "Marcar como lida ao responder",
       "markReadHelp": "O contato verá o duplo visto azul quando o agente responder, e essa conversa deixará de aparecer como não lida no seu celular.",
       "soon": "Em breve",
-      "followUpSoon": "O agente poderá propor mensagens de acompanhamento no modo suporte. Isso será ativado numa próxima entrega."
+      "followUpSoon": "O agente poderá propor mensagens de acompanhamento no modo suporte. Isso será ativado numa próxima entrega.",
+      "turnOnHours": "entre {start} e {end} ({zone})",
+      "turnOnAnyTime": "a qualquer hora",
+      "zones": {
+        "bogota": "horário da Colômbia",
+        "mexicoCity": "horário da Cidade do México",
+        "lima": "horário do Peru",
+        "guayaquil": "horário do Equador",
+        "panama": "horário do Panamá",
+        "santiago": "horário do Chile",
+        "buenosAires": "horário da Argentina",
+        "saoPaulo": "horário de Brasília (São Paulo)",
+        "newYork": "horário de Nova York",
+        "madrid": "horário da Espanha (Madri)",
+        "utc": "horário universal (UTC)"
+      }
     },
     "help": "Como funciona",
     "modeShort": {
@@ -13230,7 +13246,7 @@
       "running": "O agente está respondendo agora.",
       "waiting": "O agente vai responder em breve.",
       "waitingAt": "O agente vai responder por volta de {time}",
-      "no_budget": "O agente não respondeu: o limite de respostas de hoje foi atingido.",
+      "no_budget": "O agente não vai responder hoje: o limite diário de respostas foi atingido ou está em 0.",
       "outsideHours": "Fora do horário de resposta: o agente vai responder a partir de {time}",
       "ready": "O agente vai responder à próxima mensagem do contato.",
       "resumesAt": "O agente volta a responder sozinho a partir de {time}",
@@ -13244,7 +13260,12 @@
         "aborted_human": "parou porque você escreveu",
         "error": "falhou e será tentado de novo",
         "budget": "um limite de respostas foi atingido"
-      }
+      },
+      "not_connected": "O agente não responde: o WhatsApp não está conectado (veja Conexão).",
+      "no_phone": "O agente não pode atender esta conversa: o WhatsApp não compartilhou o número do contato.",
+      "hourlyLimit": "O agente não responde nesta conversa: o limite de turnos por hora não permite.",
+      "hourlyLimitUntil": "Limite de turnos por hora atingido nesta conversa: volta a responder a partir de {time}",
+      "activity": "Atividade"
     }
   }
 }

@@ -13147,7 +13147,8 @@
         "tooLong": "The text is too long.",
         "maxBelowMin": "Must be greater than or equal to the wait before replying.",
         "time": "Enter a valid time.",
-        "rejected": "The server rejected this value."
+        "rejected": "The server rejected this value.",
+        "singleLine": "Write it on a single line, without line breaks or tabs."
       },
       "agentOnHelp": "It only replies in chats set to sales or support mode, within reply hours.",
       "agentOffHelp": "While it's off, it doesn't reply in any chat. You can set everything up and turn it on whenever you want.",
@@ -13158,7 +13159,7 @@
       "turnOnTitle": "Turn the agent on?",
       "turnOnConfirm": "Yes, turn it on",
       "openConnection": "Go to Connection",
-      "turnOnBody": "It will only reply in chats set to sales or support mode, between {start} and {end} ({zone}). It pauses in a chat when you write, and you can turn it off at any time; turning it off cancels anything it has pending.",
+      "turnOnBody": "It will only reply in chats set to sales or support mode, {hours}. It pauses in a chat when you write, and you can turn it off at any time; turning it off cancels anything it has pending.",
       "usageTitle": "Agent usage",
       "usage": {
         "today": "Today",
@@ -13199,15 +13200,30 @@
       "limitsTitle": "Limits",
       "limitsHelp": "They protect your number and your spending. When one is reached, the agent stops replying until it frees up.",
       "perHour": "Turns per hour in a chat",
-      "perHourHelp": "Maximum times per hour the agent handles the same chat. With 0 it doesn't reply.",
+      "perHourHelp": "Maximum times per hour the agent handles the same chat (at least 1). To stop it replying, turn it off above.",
       "loopReplies": "Replies in a row",
-      "loopRepliesHelp": "If it replies this many times within the time below, it stops in that chat (avoids endless conversations with another bot).",
+      "loopRepliesHelp": "If it replies this many times within the time set in “Time to count replies in a row”, it stops in that chat and hands it to you (avoids endless conversations with another bot).",
       "loopWindow": "Time to count replies in a row (minutes)",
-      "loopWindowHelp": "Time window for the limit above.",
+      "loopWindowHelp": "Time in which replies in a row are counted.",
       "markRead": "Mark as read when replying",
       "markReadHelp": "The contact will see the blue double check when the agent replies, and that chat will stop showing as unread on your phone.",
       "soon": "Coming soon",
-      "followUpSoon": "The agent will be able to propose follow-up messages in support mode. It will be enabled in an upcoming release."
+      "followUpSoon": "The agent will be able to propose follow-up messages in support mode. It will be enabled in an upcoming release.",
+      "turnOnHours": "between {start} and {end} ({zone})",
+      "turnOnAnyTime": "at any time",
+      "zones": {
+        "bogota": "Colombia time",
+        "mexicoCity": "Mexico City time",
+        "lima": "Peru time",
+        "guayaquil": "Ecuador time",
+        "panama": "Panama time",
+        "santiago": "Chile time",
+        "buenosAires": "Argentina time",
+        "saoPaulo": "Brazil time (São Paulo)",
+        "newYork": "New York time",
+        "madrid": "Spain time (Madrid)",
+        "utc": "Coordinated Universal Time (UTC)"
+      }
     },
     "help": "How it works",
     "modeShort": {
@@ -13230,7 +13246,7 @@
       "running": "The agent is replying now.",
       "waiting": "The agent will reply shortly.",
       "waitingAt": "The agent will reply around {time}",
-      "no_budget": "The agent didn't reply: today's reply limit was reached.",
+      "no_budget": "The agent won't reply today: the daily reply limit was reached or is set to 0.",
       "outsideHours": "Outside reply hours: the agent will reply from {time}",
       "ready": "The agent will reply to the contact's next message.",
       "resumesAt": "The agent starts replying again on its own from {time}",
@@ -13244,7 +13260,12 @@
         "aborted_human": "stopped because you wrote",
         "error": "failed and will be retried",
         "budget": "a reply limit was reached"
-      }
+      },
+      "not_connected": "The agent isn't replying: WhatsApp isn't connected (check Connection).",
+      "no_phone": "The agent can't handle this chat: WhatsApp hasn't shared the contact's number.",
+      "hourlyLimit": "The agent isn't replying in this chat: the turns-per-hour limit doesn't allow it.",
+      "hourlyLimitUntil": "Turns-per-hour limit reached in this chat: it replies again from {time}",
+      "activity": "Activity"
     }
   }
 }

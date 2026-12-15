@@ -9,6 +9,7 @@
 .wa-dot--open { background: #2f8a57; }
 .wa-dot--pairing, .wa-dot--connecting { background: #2b6cb0; }
 .wa-dot--error, .wa-dot--service_down { background: #b3261e; }
+.wa-dot--disconnecting { background: #c27c0e; }
 
 /* Pestañas */
 .wa-tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--op-border); scrollbar-width: none; }
@@ -152,8 +153,14 @@
 
 /* Agente: estado en el hilo, interruptor, uso y profundidad */
 .wa-row-action { align-self: center; flex-shrink: 0; margin-right: 12px; }
-.wa-agent { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--op-border); background: var(--op-surface); font-size: 13px; }
-.wa-agent-status { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+/* Una sola línea de estado; la actividad, plegada, ocupa la fila entera al abrirse. */
+.wa-agent { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 8px 14px; border-bottom: 1px solid var(--op-border); background: var(--op-surface); font-size: 13px; }
+.wa-agent-status { display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 0; font-weight: 500; }
+.wa-agent-more { flex-shrink: 0; max-width: 100%; color: var(--op-muted); font-size: 12px; }
+.wa-agent-more[open] { flex-basis: 100%; }
+.wa-agent-more > summary { cursor: pointer; text-align: right; text-decoration: underline; text-underline-offset: 2px; }
+.wa-agent-more > summary:focus-visible { outline: 2px solid var(--op-accent); outline-offset: 2px; border-radius: 4px; }
+.wa-agent-more[open] > summary { margin-bottom: 4px; }
 .wa-dot-sm { width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; background: var(--op-border-2); }
 .wa-dot-sm--ok { background: #2f8a57; }
 .wa-dot-sm--warn { background: #c27c0e; }
@@ -161,7 +168,6 @@
 .wa-agent-facts > div { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; max-width: 100%; }
 .wa-agent-facts dt::after { content: ":"; }
 .wa-agent-facts dd { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-.wa-agent-preview { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; }
 .wa-bubble-revoked { font-style: italic; color: var(--op-muted); }
 .wa-agent-switch-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; }
 .wa-usage { display: grid; gap: 12px; margin-top: 10px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
@@ -187,7 +193,6 @@
   .wa-bulk { position: fixed; left: 0; right: 0; bottom: 0; border-radius: 16px 16px 0 0; box-shadow: 0 -10px 24px rgba(26, 22, 19, .14); }
   .wa-list--bulk .wa-rows-scroll { padding-bottom: 210px; }
   .wa-rows-scroll { overflow: visible; }
-  .wa-bulk { border-radius: 0 0 var(--r-lg, 18px) var(--r-lg, 18px); }
   .wa-chats--thread .wa-list { display: none; }
   .wa-chats--thread { height: calc(100vh - 112px); min-height: 380px; overflow: hidden; }
   .wa-chats--thread .wa-thread { display: flex; }

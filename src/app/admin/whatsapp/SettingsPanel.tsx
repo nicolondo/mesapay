@@ -1,17 +1,20 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import type { WaEffort } from "@prisma/client";
 import { ApiError, api, errorCode, type AgentSettings, type AgentUsage } from "./client";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { validateSettingsForm, type SettingsField, type SettingsForm } from "./settingsForm";
 
-// Zonas horarias ofrecidas (el servidor acepta cualquier zona IANA válida).
-const ZONES = [
-  "America/Bogota", "America/Mexico_City", "America/Lima", "America/Guayaquil", "America/Panama",
-  "America/Santiago", "America/Argentina/Buenos_Aires", "America/Sao_Paulo", "America/New_York", "Europe/Madrid", "UTC",
-];
+// Zonas horarias ofrecidas, con su nombre legible en el catálogo (el
+// servidor acepta cualquier zona IANA válida).
+const ZONE_KEYS: Record<string, string> = {
+  "America/Bogota": "bogota", "America/Mexico_City": "mexicoCity", "America/Lima": "lima", "America/Guayaquil": "guayaquil",
+  "America/Panama": "panama", "America/Santiago": "santiago", "America/Argentina/Buenos_Aires": "buenosAires",
+  "America/Sao_Paulo": "saoPaulo", "America/New_York": "newYork", "Europe/Madrid": "madrid", UTC: "utc",
+};
+const ZONES = Object.keys(ZONE_KEYS);
 const EFFORTS: WaEffort[] = ["low", "medium", "high", "xhigh", "max"];
 
 const FIELD_ORDER: SettingsField[] = [
@@ -43,6 +46,12 @@ function toForm(s: AgentSettings): SettingsForm {
 
 export function SettingsPanel({ connectionOpen, onOpenConnection }: { connectionOpen: boolean; onOpenConnection: () => void }) {
   const t = useTranslations("adminWhatsapp");
+  const locale = useLocale();
+  // Nombre legible de una zona: el del catálogo o, si no está, el de Intl.
+  const zoneName = (zone: string) => ZONE_KEYS[zone]
+    ? t(`settings.zones.${ZONE_KEYS[zone]}`)
+    : new Intl.DateTimeFormat(locale, { timeZone: zone, timeZoneName: "longGeneric" }).formatToParts(new Date())
+      .find(part => part.type === "timeZoneName")?.value ?? zone;
   const [settings, setSettings] = useState<Loaded | null>(null);
   const [form, setForm] = useState<SettingsForm | null>(null);
   const [errors, setErrors] = useState<Partial<Record<SettingsField, string>>>({});
@@ -140,7 +149,8 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
           <p className="mt-1 text-sm text-op-muted" id="wa-agent-help">
             {settings.agentEnabled ? t("settings.agentOnHelp") : t("settings.agentOffHelp")}
           </p>
-          {switchError && <p role="alert" className="mt-2 text-sm text-red-700">{switchError}</p>}
+          {/* Con el diálogo abierto, el error se muestra sólo dentro de él. */}
+          {switchError && !confirmOn && <p role="alert" className="mt-2 text-sm text-red-700">{switchError}</p>}
         </div>
         <div className="wa-agent-switch-actions">
           <span className={`wa-state ${settings.agentEnabled ? "wa-state--ok" : "wa-state--muted"}`} role="status">
@@ -221,7 +231,7 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
             <label htmlFor={inputId("timeZone")}>{t("settings.timeZone")}</label>
             <select id={inputId("timeZone")} className="wa-input" value={form.timeZone} aria-invalid={!!errors.timeZone}
               aria-describedby={described("timeZone")} onChange={e => set("timeZone", e.target.value)}>
-              {(ZONES.includes(form.timeZone) ? ZONES : [form.timeZone, ...ZONES]).map(zone => <option key={zone} value={zone}>{zone}</option>)}
+              {(ZONES.includes(form.timeZone) ? ZONES : [form.timeZone, ...ZONES]).map(zone => <option key={zone} value={zone}>{zoneName(zone)}</option>)}
             </select>
             {errorText("timeZone")}
           </div>
@@ -280,7 +290,9 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
         <ConfirmDialog
           title={t("settings.turnOnTitle")}
           body={connectionOpen
-            ? t("settings.turnOnBody", { start: settings.businessHours.start, end: settings.businessHours.end, zone: settings.businessHours.timeZone })
+            ? t("settings.turnOnBody", { hours: settings.businessHours.start === settings.businessHours.end
+              ? t("settings.turnOnAnyTime")
+              : t("settings.turnOnHours", { start: settings.businessHours.start, end: settings.businessHours.end, zone: zoneName(settings.businessHours.timeZone) }) })
             : t("errors.not_connected")}
           confirmLabel={connectionOpen ? t("settings.turnOnConfirm") : t("settings.openConnection")}
           busy={switching} error={switchError}

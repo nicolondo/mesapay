@@ -15,7 +15,7 @@ describe("validación de Ajustes por campo", () => {
     }) });
   });
   it("acepta ceros con sentido: sin espera, pausa hasta reanudar, presupuesto cero, horario de todo el día", () => {
-    const result = validateSettingsForm({ ...base, debounceSeconds: "0", maxDebounceSeconds: "0", pauseHoursAfterHuman: "0", dailyBudgetRuns: "0", maxRunsPerHour: "0", start: "08:00", end: "08:00" });
+    const result = validateSettingsForm({ ...base, debounceSeconds: "0", maxDebounceSeconds: "0", pauseHoursAfterHuman: "0", dailyBudgetRuns: "0", maxRunsPerHour: "1", start: "08:00", end: "08:00" });
     expect(result.ok).toBe(true);
   });
   it("un número borrado no se guarda como 0: es obligatorio", () => {
@@ -25,5 +25,7 @@ describe("validación de Ajustes por campo", () => {
   it("marca cada campo con su motivo", () => {
     expect(validateSettingsForm({ ...base, maxRepliesPerWindow: "0", loopWindowMinutes: "2000", debounceSeconds: "60", maxDebounceSeconds: "30", start: "", end: "25:00", agentName: "x".repeat(41) }))
       .toEqual({ ok: false, errors: { maxRepliesPerWindow: "range", loopWindowMinutes: "range", maxDebounceSeconds: "maxBelowMin", start: "required", end: "time", agentName: "tooLong" } });
+    expect(validateSettingsForm({ ...base, maxRunsPerHour: "0", agentName: "Laura\tX" }))
+      .toEqual({ ok: false, errors: { maxRunsPerHour: "range", agentName: "singleLine" } });
   });
 });

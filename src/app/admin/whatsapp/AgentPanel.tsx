@@ -34,39 +34,42 @@ export function AgentPanel({ agent }: { agent: AgentSummary }) {
     case "outside_hours":
       text = t("agentStatus.outsideHours", { time: time(status.opensAt) });
       break;
+    case "hourly_limit":
+      text = status.until ? t("agentStatus.hourlyLimitUntil", { time: time(status.until) }) : t("agentStatus.hourlyLimit");
+      break;
     default:
       text = t(`agentStatus.${status.kind}`);
   }
   const tone = status.kind === "ready" || status.kind === "waiting" || status.kind === "running" ? "ok"
-    : status.kind === "escalated" || status.kind === "identity" || status.kind === "no_budget" ? "warn" : "muted";
+    : status.kind === "escalated" || status.kind === "identity" || status.kind === "no_budget" || status.kind === "hourly_limit"
+      || status.kind === "not_connected" || status.kind === "no_phone" ? "warn" : "muted";
 
-  if (!text && !agent.lastReply && !agent.lastRun?.outcome) return null;
+  // Una sola línea; la actividad (sin repetir el texto, que ya está en el hilo) va plegada.
+  const activity = agent.lastReply || agent.lastRun?.outcome;
+  if (!text && !activity) return null;
   return (
     <section className={`wa-agent wa-agent--${tone}`} aria-label={t("agentStatus.label")}>
-      {text && (
-        <p className="wa-agent-status" role="status">
-          <span className={`wa-dot-sm wa-dot-sm--${tone}`} aria-hidden="true" />
-          {text}
-        </p>
-      )}
-      {(agent.lastReply || agent.lastRun) && (
-        <dl className="wa-agent-facts">
-          {agent.lastReply && (
-            <div>
-              <dt>{t("agentStatus.lastReply")}</dt>
-              <dd>
-                <time dateTime={agent.lastReply.at}>{time(agent.lastReply.at)}</time>
-                {agent.lastReply.preview && <span className="wa-agent-preview">{agent.lastReply.preview}</span>}
-              </dd>
-            </div>
-          )}
-          {agent.lastRun?.outcome && (
-            <div>
-              <dt>{t("agentStatus.lastTurn")}</dt>
-              <dd>{t(`agentStatus.outcome.${agent.lastRun.outcome}`)} · <time dateTime={agent.lastRun.at}>{time(agent.lastRun.at)}</time></dd>
-            </div>
-          )}
-        </dl>
+      {text
+        ? <p className="wa-agent-status" role="status"><span className={`wa-dot-sm wa-dot-sm--${tone}`} aria-hidden="true" />{text}</p>
+        : <span />}
+      {activity && (
+        <details className="wa-agent-more">
+          <summary>{t("agentStatus.activity")}</summary>
+          <dl className="wa-agent-facts">
+            {agent.lastReply && (
+              <div>
+                <dt>{t("agentStatus.lastReply")}</dt>
+                <dd><time dateTime={agent.lastReply.at}>{time(agent.lastReply.at)}</time></dd>
+              </div>
+            )}
+            {agent.lastRun?.outcome && (
+              <div>
+                <dt>{t("agentStatus.lastTurn")}</dt>
+                <dd>{t(`agentStatus.outcome.${agent.lastRun.outcome}`)} · <time dateTime={agent.lastRun.at}>{time(agent.lastRun.at)}</time></dd>
+              </div>
+            )}
+          </dl>
+        </details>
       )}
     </section>
   );

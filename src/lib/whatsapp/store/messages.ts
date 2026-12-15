@@ -1,3 +1,5 @@
+import { lockCrmPhones } from "./locks";
+import { storeTransaction } from "./retry";
 import { onInbound } from "../agent/schedule";
 import { databaseNow } from "./clock";
 import { recordCrmActivity } from "../crm";
@@ -14,22 +16,28 @@ type IncomingMessage = Pick<WaMessage, "chatId" | "waMessageId" | "fromMe" | "se
 // null: chat filtrado. inserted=false: repetición, no activar al agente.
 type RecordOptions = { epoch?: number; historyBatchId?: string; pauseOnOwner?: boolean };
 export function recordMessage(input: IncomingMessage, options: RecordOptions = {}) {
-  return db.$transaction(tx => recordInTransaction(tx, input, options));
+  return storeTransaction(tx => recordInTransaction(tx, input, options));
 }
 
-export async function recordInTransaction(tx: Prisma.TransactionClient, input: IncomingMessage, options: RecordOptions = {}) {
+export async function recordInTransaction(tx: Prisma.TransactionClient, input: IncomingMessage,
+  options: RecordOptions & { claim?: { id: string; attempts: number; leaseEpoch: number } } = {}) {
   if (options.epoch !== undefined && !await lockActiveLease(tx, options.epoch)) throw new Error("WA_LEASE_LOST");
   const { chatId: receivedId, waMessageId, fromMe, text: receivedText, sentAt, ...fields } = input;
   // La fila del envío identifica el hilo y el texto originales incluso si el
   // teléfono confirma por otro alias. No inferir por ello un vínculo de JID.
   const echo = fromMe ? await tx.waOutbox.findUnique({ where: { waMessageId } }) : null;
+  if (input.source === "live") await lockCrmPhones(tx, [echo?.chatId ?? receivedId]);
   const chat = await lockChat(tx, echo?.chatId ?? receivedId).catch(async error => {
     // Una fusión pudo mover el envío mientras esperábamos el bloqueo.
     if (!echo || !(error instanceof Error) || error.message !== "WA_CHAT_NOT_FOUND") throw error;
     const moved = await tx.waOutbox.findUniqueOrThrow({ where: { id: echo.id }, select: { chatId: true } });
+    if (input.source === "live") await lockCrmPhones(tx, [moved.chatId]);
     return lockChat(tx, moved.chatId);
   });
   const chatId = chat.id;
+  if (options.claim && !await tx.waOutbox.findFirst({
+    where: { ...options.claim, chatId, status: "sending" }, select: { id: true },
+  })) return null;
   const text = echo?.textEnc ? decrypt(echo.textEnc) : receivedText;
   if (options.historyBatchId && !await tx.waHistoryBatch.findUnique({
     where: { id: options.historyBatchId }, select: { id: true },
@@ -38,6 +46,9 @@ export async function recordInTransaction(tx: Prisma.TransactionClient, input: I
 
   const key = { chatId, waMessageId, fromMe };
   const existing = await tx.waMessage.findUnique({ where: { chatId_fromMe_waMessageId: key } });
+  // La unicidad se comprueba bajo el chat. Registrar CRM antes de tocar
+  // la cola o el mensaje, siempre dentro del mismo commit.
+  if (!existing && input.source === "live") await recordCrmActivity(tx, chat, sentAt, fromMe);
   if (echo) {
     await tx.waOutbox.updateMany({
       where: { id: echo.id, chatId, status: { in: ["sending", "uncertain", "queued", "failed"] } },
@@ -92,10 +103,7 @@ export async function recordInTransaction(tx: Prisma.TransactionClient, input: I
       ...(contact || owner ? { version: { increment: 1 } } : {}),
     },
   });
-  if (input.source === "live") {
-    await recordCrmActivity(tx, chat, sentAt, fromMe);
-    if (contact) await onInbound(tx, chat, sentAt);
-  }
+  if (contact) await onInbound(tx, chat, sentAt);
   return { inserted: true, message };
 }
 

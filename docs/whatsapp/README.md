@@ -193,6 +193,14 @@ por defecto. La cuota se renueva a medianoche de Bogotá. El límite horario
 por chat cuenta las ejecuciones de la última hora. La sexta respuesta en
 diez minutos, con los ajustes por defecto, se sustituye por un escalado.
 
+Para las escrituras en bloque, seguir el orden de `store/locks.ts`. En una
+exclusión masiva reservar `lockHistoryPurge(tx)` antes de los chats. Para
+activar el agente con alta en el CRM, usar `lockCrmPhones(tx, ids)` antes
+de bloquearlos. `storeTransaction(fn, options?)` o `withConflictRetry(fn)`
+en `store/retry.ts` reintentan la transacción completa hasta tres intentos.
+Si el llamador proporciona `tx`, le corresponde el reintento exterior.
+Las llamadas al modelo, el socket y las notificaciones quedan fuera.
+
 El panel consulta `agentAvailability(chatId, tx?)` en
 `src/lib/whatsapp/agent/availability.ts`. Devuelve `dailyBudget` (`ok`,
 `zero` o `exhausted`), `dailyResetAt`, `hourly` y `loop`. Ambas ventanas

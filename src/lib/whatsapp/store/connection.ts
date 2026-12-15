@@ -1,5 +1,7 @@
+import { storeTransaction } from "./retry";
 import { databaseNow } from "./clock";
-import type { Prisma, WaConnection } from "@prisma/client";
+import { lockAuthKeys, lockQueue } from "./locks";
+import { Prisma, type WaConnection } from "@prisma/client";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 
@@ -21,13 +23,16 @@ export function sessionCanResume(state: SessionState & Pick<WaConnection, "lastE
 }
 
 async function stopAutomation(tx: Prisma.TransactionClient) {
-  await tx.waChat.updateMany({ where: { agentState: { in: ["pending", "running"] } }, data: {
-    agentState: "idle", replyDueAt: null, pendingSince: null, nextFollowUpAt: null, version: { increment: 1 },
-  } });
-  await tx.waOutbox.updateMany({ where: { author: "agent", OR: [
-    { status: { in: ["queued", "proposed"] } }, { status: "sending", socketWriteAt: null },
-  ] },
-    data: { status: "cancelled", cancelReason: "manual" } });
+  const { chatIds, outboxIds } = await lockQueue(tx, Prisma.sql`o.author = 'agent' AND (
+    o.status IN ('queued', 'proposed') OR (o.status = 'sending' AND o."socketWriteAt" IS NULL)
+  )`, Prisma.sql`c."agentState" IN ('pending', 'running')`);
+  if (chatIds.length) await tx.waChat.updateMany({
+    where: { id: { in: chatIds }, agentState: { in: ["pending", "running"] } },
+    data: { agentState: "idle", replyDueAt: null, pendingSince: null, nextFollowUpAt: null, version: { increment: 1 } },
+  });
+  if (outboxIds.length) await tx.waOutbox.updateMany({
+    where: { id: { in: outboxIds } }, data: { status: "cancelled", cancelReason: "manual" },
+  });
 }
 
 async function ensureConnection(tx: Prisma.TransactionClient = db) {
@@ -79,7 +84,7 @@ export async function writeConnection({ qr, displayName, ...data }: ConnectionCh
     if (data.agentEnabled === false || state.agentEnabled && !updated.agentEnabled) await stopAutomation(tx);
     return updated;
   };
-  return typeof txOrEpoch === "object" ? write(txOrEpoch) : db.$transaction(write);
+  return typeof txOrEpoch === "object" ? write(txOrEpoch) : storeTransaction(write);
 }
 
 function checkTtl(ttlMs: number) {
@@ -124,7 +129,7 @@ export async function release(owner: string, epoch: number) {
 // Liberar un arriendo por sí solo no acredita el cierre del socket. Al
 // parar el worker sí hay que publicar el cierre sin borrar la sesión.
 export async function releaseClosedSocket(owner: string, epoch: number) {
-  return db.$transaction(async tx => {
+  return storeTransaction(async tx => {
     const [state] = await tx.$queryRaw<WaConnection[]>`SELECT * FROM "WaConnection"
       WHERE id = ${id} AND "leaseOwner" = ${owner} AND "leaseEpoch" = ${epoch} FOR UPDATE`;
     if (!state) return false;
@@ -162,7 +167,7 @@ export async function activeConnection(epoch: number) {
 // exclusivo delimita la orden respecto de acquire/renew y escrituras de claves.
 export async function requestDisconnect(): Promise<"requested" | "disconnected"> {
   await ensureConnection();
-  return db.$transaction(async tx => {
+  return storeTransaction(async tx => {
     const [state] = await tx.$queryRaw<WaConnection[]>`SELECT * FROM "WaConnection" WHERE id = ${id} FOR UPDATE`;
     const now = await databaseNow(tx);
     if (state.status === "disconnected" && state.desiredState === "disconnected" && !state.disconnectRequestedAt &&
@@ -173,9 +178,11 @@ export async function requestDisconnect(): Promise<"requested" | "disconnected">
       }
       return "disconnected";
     }
+    const active = state.leaseOwner && state.leaseExpiresAt && state.leaseExpiresAt > now;
+    if (!active) await lockAuthKeys(tx);
     await stopAutomation(tx);
     const order = { desiredState: "disconnected", agentEnabled: false, qrEnc: null, qrExpiresAt: null } as const;
-    if (state.leaseOwner && state.leaseExpiresAt && state.leaseExpiresAt > now) {
+    if (active) {
       await tx.waConnection.update({ where: { id }, data: { ...order, disconnectRequestedAt: now } });
       return "requested";
     }
@@ -195,7 +202,7 @@ export async function requestDisconnect(): Promise<"requested" | "disconnected">
 // El proceso y su arriendo pueden desaparecer. El límite de intentos no.
 // Sólo el titular puede cargar un fallo o declarar estable la sesión.
 export async function authFailure(epoch: number) {
-  await db.$transaction(async tx => {
+  await storeTransaction(async tx => {
     const [failure] = await tx.$queryRaw<{ authFailureCount: number }[]>`
       UPDATE "WaConnection" SET "authFailureCount" = "authFailureCount" + 1,
         "authRetryAt" = CASE WHEN "authFailureCount" < 4 THEN (clock_timestamp() AT TIME ZONE 'UTC')

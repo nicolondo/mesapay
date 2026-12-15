@@ -1,8 +1,11 @@
+import { storeTransaction } from "@/lib/whatsapp/store/retry";
 import { isConfirmation } from "@/lib/whatsapp/agent/optOut";
 import { nextOpening } from "@/lib/whatsapp/agent/schedule";
 import { databaseNow } from "@/lib/whatsapp/store/clock";
 import { setTimeout as wait } from "node:timers/promises";
 import { db } from "@/lib/db";
+import { Prisma } from "@prisma/client";
+import { lockQueue } from "@/lib/whatsapp/store/locks";
 import { decrypt } from "@/lib/crypto";
 import { activeConnection, lockActiveLease, sessionOpen } from "@/lib/whatsapp/store/connection";
 import { recordMessage } from "@/lib/whatsapp/store/messages";
@@ -10,24 +13,26 @@ import { claimNext, markFailed, markUncertain } from "@/lib/whatsapp/store/outbo
 import type { Transport } from "@/lib/whatsapp/transport";
 
 export async function recoverSending(epoch: number) {
-  await db.$transaction(async tx => {
+  await storeTransaction(async tx => {
     if (!await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
+    const { outboxIds } = await lockQueue(tx, Prisma.sql`o.status = 'sending'`);
+    if (!outboxIds.length) return;
     await tx.$executeRaw`
       UPDATE "WaMessage" m SET "outboxId" = o.id, author = o.author, "agentRunId" = coalesce(o."agentRunId", m."agentRunId")
         FROM "WaOutbox" o
-       WHERE o.status = 'sending' AND m."fromMe" AND m."chatId" = o."chatId"
+       WHERE o.id = ANY(${outboxIds}::text[]) AND o.status = 'sending' AND m."fromMe" AND m."chatId" = o."chatId"
          AND m."waMessageId" = o."waMessageId" AND m."outboxId" IS NULL`;
     await tx.$executeRaw`
       UPDATE "WaOutbox" o SET status = 'sent', "sentAt" = m."sentAt", "lastError" = NULL
         FROM "WaMessage" m
-       WHERE o.status = 'sending' AND m."fromMe" AND m."chatId" = o."chatId"
+       WHERE o.id = ANY(${outboxIds}::text[]) AND o.status = 'sending' AND m."fromMe" AND m."chatId" = o."chatId"
          AND m."waMessageId" = o."waMessageId"`;
     await tx.$executeRaw`
       UPDATE "WaOutbox" SET status = 'queued', "leaseEpoch" = NULL, attempts = greatest(attempts - 1, 0),
         "notBefore" = (clock_timestamp() AT TIME ZONE 'UTC') + interval '2 seconds'
-      WHERE status = 'sending' AND "socketWriteAt" IS NULL`;
+      WHERE id = ANY(${outboxIds}::text[]) AND status = 'sending' AND "socketWriteAt" IS NULL`;
     await tx.waOutbox.updateMany({
-      where: { status: "sending" }, data: { status: "uncertain", lastError: "missing_ack" },
+      where: { id: { in: outboxIds }, status: "sending" }, data: { status: "uncertain", lastError: "missing_ack" },
     });
   });
 }
@@ -44,7 +49,7 @@ export async function acknowledge(waMessageId: string, epoch: number) {
 }
 
 async function requeueUnwritten(row: { id: string; attempts: number; leaseEpoch: number }) {
-  await db.$transaction(async tx => {
+  await storeTransaction(async tx => {
     if (!await lockActiveLease(tx, row.leaseEpoch)) return;
     const now = await databaseNow(tx);
     await tx.waOutbox.updateMany({
@@ -55,7 +60,7 @@ async function requeueUnwritten(row: { id: string; attempts: number; leaseEpoch:
 }
 
 export async function rejected(waMessageId: string, code: 463 | 479, epoch: number) {
-  await db.$transaction(async tx => {
+  await storeTransaction(async tx => {
     if (!await lockActiveLease(tx, epoch)) return;
     await tx.waOutbox.updateMany({
       where: { waMessageId, status: { in: ["sending", "uncertain"] } },
@@ -85,7 +90,8 @@ export async function sendNext(
   }
   const jid = chat.lidJid ?? chat.jid;
   try {
-    const check = (mark: boolean) => db.$transaction(async tx => {
+    const check = (mark: boolean) => storeTransaction(async tx => {
+      readId = undefined;
       if (!await lockActiveLease(tx, epoch) || signal.aborted) return false;
       const current = await tx.waConnection.findUniqueOrThrow({ where: { id: "platform" } });
       const where = { id: row.id, attempts: row.attempts, status: "sending" as const, leaseEpoch: epoch };

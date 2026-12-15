@@ -4,7 +4,7 @@ import { db } from "../src/lib/db";
 import { decrypt, encrypt } from "../src/lib/crypto";
 import * as auth from "../src/lib/whatsapp/store/authKeys";
 import { acquire, readConnection, release, renew, requestDisconnect, writeConnection } from "../src/lib/whatsapp/store/connection";
-import { clearIdentityConflict, excludeChat, includeChat, resolveChat, transitionChat } from "../src/lib/whatsapp/store/chats";
+import { clearIdentityConflict, excludeChat, includeChat, lockChat, resolveChat, transitionChat } from "../src/lib/whatsapp/store/chats";
 import { readThread, recordMessage } from "../src/lib/whatsapp/store/messages";
 import {
   approve, cancelQueuedForChat, claimNext, enqueue, markAbandonedUncertain,
@@ -557,3 +557,69 @@ it("uses the panel transaction for connect, terminal shutdown and all cancellati
   await requestDisconnect();
   await expect(db.$transaction(tx => writeConnection(connect, tx))).rejects.toThrow("WA_DISCONNECT_PENDING");
 });
+
+// Reproduce las transacciones de la otra rama sin importar el panel ni Next.
+// Una fila retenida a mitad del lote hace visible el orden de adquisición
+// incluso si PostgreSQL puede ejecutar un UPDATE de doce filas en un instante.
+it("serializes 200 panel races against disconnect and global shutdown on twelve pending chats", async () => {
+  const prefix = randomUUID();
+  const ids = Array.from({ length: 12 }, (_, i) => prefix + String(i).padStart(2, "0"));
+  const bulk = ids.slice(0, 10);
+  const original = randomUUID();
+  const failures: string[] = [];
+  await db.waChat.createMany({ data: [...ids].reverse().map(id => ({ id, jid: number(), kind: "individual" as const })) });
+  for (const id of ids) chats.add(id);
+  const scope = { chatId: { in: ids } };
+  const rows = ids.map(chatId => ({ chatId, author: "agent" as const, waMessageId: randomUUID(),
+    idempotencyKey: randomUUID(), textEnc: encrypt("pending") }));
+  const retry = { ...rows[5], id: original, author: "owner_panel" as const, status: "failed" as const,
+    idempotencyKey: randomUUID(), waMessageId: randomUUID() };
+  for (let i = 0; i < 200; i++) {
+    await db.waConnection.update({ where: { id: connectionId! }, data: {
+      status: "open", desiredState: "connected", agentEnabled: true, disconnectRequestedAt: null,
+      leaseOwner: prefix, leaseExpiresAt: relative(60_000),
+    } });
+    await db.waChat.updateMany({ where: { id: { in: ids } }, data: {
+      version: i, storage: "full", agentState: "pending", agentMode: "sales", pausedAt: null, pausedReason: null,
+    } });
+    await db.waOutbox.deleteMany({ where: scope });
+    await db.waOutbox.createMany({ data: [...rows, retry] });
+
+    const retrySend = db.$transaction(async tx => {
+      const chat = await lockChat(tx, ids[5]);
+      if (chat.storage !== "full") return;
+      await tx.waOutbox.update({ where: { id: original }, data: { status: "cancelled", cancelReason: "superseded" } });
+      await enqueue({ chatId: chat.id, text: "retry", author: "owner_panel", idempotencyKey: randomUUID() }, tx);
+    });
+    const changeMany = db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "WaChat" WHERE id = ANY(${bulk}::text[]) ORDER BY id FOR UPDATE`;
+      if (i % 10 === 0) {
+        for (const id of bulk) await excludeChat(id, tx);
+      } else {
+        await tx.waChat.updateMany({ where: { id: { in: bulk } }, data: { agentMode: "off", agentState: "idle", version: { increment: 1 } } });
+        await tx.waOutbox.updateMany({ where: { chatId: { in: bulk }, author: "agent", status: "queued" },
+          data: { status: "cancelled", cancelReason: "owner_panel" } });
+      }
+    });
+    const tasks = {
+      retrySend, changeMany,
+      shutdown: i % 2 ? requestDisconnect() : writeConnection({ agentEnabled: false }),
+      setChatMode: transitionChat(ids[10], i, { agentMode: "off" }),
+      enqueue: enqueue({ chatId: ids[11], text: "manual", author: "owner_panel", idempotencyKey: randomUUID() }),
+    };
+    const results = await Promise.allSettled(Object.values(tasks));
+    results.forEach((r, n) => {
+      if (r.status === "rejected") {
+        const code = r.reason.meta?.code ?? (/deadlock detected|40P01/.test(r.reason.message) ? "40P01" : r.reason.code);
+        failures.push(Object.keys(tasks)[n] + "/" + (code ?? "unexpected"));
+      }
+    });
+    if (!failures.length) {
+      expect(await db.waOutbox.count({ where: { ...scope, author: "agent", status: "queued" } })).toBe(0);
+      expect((await readConnection()).agentEnabled).toBe(false);
+    }
+  }
+  console.info("wa:race", JSON.stringify({ iterations: 200, aborted: failures.length,
+    causes: Object.fromEntries([...new Set(failures)].map(k => [k, failures.filter(f => f === k).length])) }));
+  expect(failures).toEqual([]);
+}, 120_000);

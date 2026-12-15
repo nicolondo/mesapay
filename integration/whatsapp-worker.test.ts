@@ -10,6 +10,7 @@ import { db } from "../src/lib/db";
 import { databaseAuth, outboundMessage } from "../src/lib/whatsapp/baileysTransport";
 import { FakeTransport } from "../src/lib/whatsapp/fakeTransport";
 import type { WireMessage } from "../src/lib/whatsapp/transport";
+import * as crm from "../src/lib/whatsapp/crm";
 import * as auth from "../src/lib/whatsapp/store/authKeys";
 import { acquire, readConnection, writeConnection, requestDisconnect } from "../src/lib/whatsapp/store/connection";
 import { excludeChat, resolveChat } from "../src/lib/whatsapp/store/chats";
@@ -737,4 +738,19 @@ it("preserves automation on transport shutdown without logging out or erasing cr
   expect(await readConnection()).toMatchObject({ agentEnabled: true, status: "connecting", leaseOwner: null });
   expect(socket().logouts).toBe(0);
   expect(await auth.get(key.type, key.keyId)).toBe(key.value);
+});
+
+it("keeps the worker open and persists the inbound once after a PostgreSQL deadlock", async () => {
+  const { worker } = await boot();
+  const m = message(jid());
+  const record = vi.spyOn(crm, "recordCrmActivity").mockImplementationOnce(async tx => {
+    await tx.$executeRaw`DO $$ BEGIN RAISE SQLSTATE '40P01'; END $$`;
+  });
+  try {
+    await socket().emit({ type: "message", message: m });
+    expect(record).toHaveBeenCalledTimes(2);
+    expect(await worker.heartbeat()).toBe(true);
+    expect(await readConnection()).toMatchObject({ status: "open", lastError: null });
+    expect(await readThread((await resolveChat({ jid: m.jid })).id)).toHaveLength(1);
+  } finally { record.mockRestore(); }
 });

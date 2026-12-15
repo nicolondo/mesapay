@@ -1,4 +1,6 @@
-import type { Prisma, WaChat, WaRunOutcome } from "@prisma/client";
+import { storeTransaction } from "../store/retry";
+import { lockChatIds, lockCrmPhones } from "../store/locks";
+import { Prisma, type WaChat, type WaRunOutcome } from "@prisma/client";
 import { db } from "@/lib/db";
 import { encrypt } from "@/lib/crypto";
 import { sendPushToUser, type PushPayload } from "@/lib/push";
@@ -60,15 +62,26 @@ async function retryTurn(tx: Tx, target: Target, now: Date, hours: Prisma.JsonVa
 // Una ejecución interrumpida no confirmó efectos. Contabilizar también
 // este intento al abrir el primer socket del nuevo titular.
 export async function recoverRuns(epoch: number, notify: Notify = sendPushToUser, staleOnly = false) {
-  const owner = await db.$transaction(async tx => {
+  const owner = await storeTransaction(async tx => {
     const state = await connection(tx, epoch);
     if (!sessionOpen(state)) return null;
     const now = await databaseNow(tx);
     // Siete peticiones al agente de hasta 90 s y dos al juez de hasta
     // 30 s, con dos reintentos de transporte y sus esperas por petición.
     const cutoff = new Date(+now - 45 * 60000);
-    const interrupted = await tx.waAgentRun.findMany({ where: { outcome: null, trigger: "inbound",
+    // Reservar juntos los chats de ejecuciones interrumpidas y los huérfanos.
+    // Dos barridos ordenados por separado aún pueden invertir dos ids.
+    const ids = await lockChatIds(tx, Prisma.sql`
+      (c."agentState" = 'running' AND NOT EXISTS (
+        SELECT 1 FROM "WaAgentRun" r WHERE r."chatId" = c.id AND r.outcome IS NULL
+      )) OR EXISTS (
+        SELECT 1 FROM "WaAgentRun" r WHERE r."chatId" = c.id AND r.outcome IS NULL
+          AND r.trigger = 'inbound' ${staleOnly ? Prisma.sql`AND r."startedAt" <= ${cutoff}` : Prisma.empty}
+      )`);
+    if (!ids.length) return null;
+    const interrupted = await tx.waAgentRun.findMany({ where: { chatId: { in: ids }, outcome: null, trigger: "inbound",
       startedAt: staleOnly ? { lte: cutoff } : undefined },
+      orderBy: [{ chatId: "asc" }, { id: "asc" }],
       select: { id: true, chatId: true, lastInboundMessageId: true, mode: true } });
     let alert = false;
     for (const run of interrupted) {
@@ -91,7 +104,7 @@ export async function recoverRuns(epoch: number, notify: Notify = sendPushToUser
     }
     // Si quedó un running sin su fila de ejecución, recuperar también el
     // trabajo pendiente. Una ejecución vigente excluye al chat del barrido.
-    await tx.waChat.updateMany({ where: { agentState: "running", runs: { none: { outcome: null } } },
+    await tx.waChat.updateMany({ where: { id: { in: ids }, agentState: "running", runs: { none: { outcome: null } } },
       data: { agentState: "pending", replyDueAt: now, version } });
     return alert ? state.ownerUserId : null;
   });
@@ -99,25 +112,32 @@ export async function recoverRuns(epoch: number, notify: Notify = sendPushToUser
 }
 
 async function claim(epoch: number) {
-  return db.$transaction(async tx => {
+  return storeTransaction(async tx => {
     const state = await connection(tx, epoch);
     if (!state.agentEnabled || !state.ownerUserId || !sessionOpen(state)) return;
     const now = await databaseNow(tx);
     const config = await settings(tx);
     const pause = config.pauseHoursAfterHuman ?? 0;
-    if (pause > 0) {
-      await tx.waChat.updateMany({
-        where: { agentState: "paused_human", pausedReason: { in: ["owner_panel", "owner_phone"] },
-          optedOutAt: null, pausedAt: { lte: new Date(+now - pause * hour) } },
-        data: { ...idle, pausedAt: null, pausedReason: null, version },
-      });
-    }
     const candidate = await tx.waChat.findFirst({
       where: { agentState: "pending", agentMode: { not: "off" }, replyDueAt: { lte: now }, optedOutAt: null,
         identityConflictAt: null, phoneE164: { not: null }, storage: "full", kind: "individual",
         runs: { none: { outcome: null } } },
       orderBy: [{ replyDueAt: "asc" }, { id: "asc" }],
     });
+    if (candidate) await lockCrmPhones(tx, [candidate.id]);
+    if (pause > 0) {
+      // El candidato puede tener un id menor que las pausas que vencen.
+      const cutoff = new Date(+now - pause * hour);
+      const ids = await lockChatIds(tx, Prisma.sql`c.id = ${candidate?.id ?? null} OR (
+        c."agentState" = 'paused_human' AND c."pausedReason" IN ('owner_panel', 'owner_phone')
+        AND c."optedOutAt" IS NULL AND c."pausedAt" <= ${cutoff}
+      )`);
+      if (ids.length) await tx.waChat.updateMany({
+        where: { id: { in: ids }, agentState: "paused_human", pausedReason: { in: ["owner_panel", "owner_phone"] },
+          optedOutAt: null, pausedAt: { lte: cutoff } },
+        data: { ...idle, pausedAt: null, pausedReason: null, version },
+      });
+    }
     if (!candidate) return;
     const where = { id: candidate.id, version: candidate.version, agentState: "pending" as const };
     const next = nextOpening(now, config.businessHours);
@@ -187,18 +207,19 @@ function allowed(c: WaChat, job: Job) {
     c.contactId === job.link.contactId && c.phoneE164 === job.chat.phoneE164;
 }
 
-async function escalate(tx: Tx, job: Target, reason: Escalation, now: Date) {
+async function escalate(tx: Tx, job: Target, reason: Escalation, now: Date, optedOut = false) {
   const { leadId, userId } = job.link;
   await tx.waChat.update({ where: { id: job.chat.id }, data: {
     ...idle, agentState: "escalated", escalationCode: reason.codigo, escalationNoteEnc: encrypt(reason.nota),
     escalatedAt: now, nextFollowUpAt: null, version,
   } });
-  await tx.waOutbox.updateMany({ where: { chatId: job.chat.id, author: "agent", status: { in: ["queued", "proposed"] } },
-    data: { status: "cancelled", cancelReason: "superseded" } });
   // El detalle cifrado sólo está disponible al dueño en el buzón.
   await tx.crmActivity.create({ data: { leadId, userId, type: "note", content: ownerText("escalation"),
     meta: { chatId: job.chat.id, code: reason.codigo }, createdAt: now } });
   await tx.crmLead.update({ where: { id: leadId }, data: { nextActionAt: now, lastActivityAt: now } });
+  if (optedOut) await cancelForOptOut(tx, job.chat.id);
+  else await tx.waOutbox.updateMany({ where: { chatId: job.chat.id, author: "agent", status: { in: ["queued", "proposed"] } },
+    data: { status: "cancelled", cancelReason: "superseded" } });
 }
 
 async function queueReply(tx: Tx, job: Job, messages: string[], now: Date) {
@@ -245,7 +266,7 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
     } catch { failed = true; }
   }
 
-  const outcome = await db.$transaction(async tx => {
+  const outcome = await storeTransaction(async tx => {
     const state = await connection(tx, epoch);
     const now = await databaseNow(tx);
     const [c] = await tx.$queryRaw<WaChat[]>`SELECT * FROM "WaChat" WHERE id = ${chat.id} FOR UPDATE`;
@@ -269,8 +290,8 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
     // Una llamada al agente o al juez también puede cruzar el límite.
     const expired = +now - +job.oldest > maxPendingAgeMs;
     if (session.optedOut) {
-      await cancelForOptOut(tx, c.id);
-      if (session.escalation) await escalate(tx, job, session.escalation, now);
+      if (session.escalation) await escalate(tx, job, session.escalation, now, true);
+      else await cancelForOptOut(tx, c.id);
       await tx.waChat.update({ where: { id: c.id }, data: {
         ...idle, agentState: "opted_out", optedOutAt: now, nextFollowUpAt: null, version,
       } });

@@ -8,6 +8,7 @@ import { databaseNow } from "../src/lib/whatsapp/store/clock";
 import { enqueue } from "../src/lib/whatsapp/store/outbox";
 import { recordMessage } from "../src/lib/whatsapp/store/messages";
 import { FakeTransport } from "../src/lib/whatsapp/fakeTransport";
+import { ToolSession } from "../src/lib/whatsapp/agent/tools";
 import { agentAvailability } from "../src/lib/whatsapp/agent/availability";
 import { recoverRuns, runNext } from "../src/lib/whatsapp/agent/run";
 import type { JudgeClient, Decision } from "../src/lib/whatsapp/agent/judge";
@@ -1289,4 +1290,27 @@ it("preserves the oldest pending timestamp through retries and a new inbound", a
   await run();
   expect(await queue(c.id)).toHaveLength(1);
   expect(String(send.mock.calls[1][0].messages.at(-1)?.content)).not.toContain("hace 9 horas");
+});
+
+it("replays the entire database commit after 40P01 and 40001 without repeating Claude or the judge", async () => {
+  const c = await chat();
+  await incoming(c.id);
+  const commit = vi.spyOn(ToolSession.prototype, "commit");
+  const original = (await current(c.id)).followUpCount;
+  commit.mockImplementationOnce(async tx => {
+    await tx.waChat.update({ where: { id: c.id }, data: { followUpCount: { increment: 1 } } });
+    await tx.$executeRaw`DO $$ BEGIN RAISE SQLSTATE '40P01'; END $$`;
+  }).mockImplementationOnce(async tx => {
+    await tx.waChat.update({ where: { id: c.id }, data: { followUpCount: { increment: 1 } } });
+    await tx.$executeRaw`DO $$ BEGIN RAISE SQLSTATE '40001'; END $$`;
+  });
+  try {
+    expect(await run()).toBe(true);
+    expect(commit).toHaveBeenCalledTimes(3);
+    expect(await current(c.id)).toMatchObject({ agentState: "idle", followUpCount: original });
+    expect(send).toHaveBeenCalledOnce();
+    expect(review).toHaveBeenCalledOnce();
+    expect(await queue(c.id)).toHaveLength(1);
+    expect(await db.waAgentRun.count({ where: { chatId: c.id } })).toBe(1);
+  } finally { commit.mockRestore(); }
 });

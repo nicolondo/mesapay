@@ -1,7 +1,9 @@
+import { storeTransaction } from "./retry";
 import { recordInTransaction } from "./messages";
 import { databaseNow } from "./clock";
 import { createHash, randomBytes } from "node:crypto";
-import type { Prisma, WaOutbox, WaOutboxError, WaCancelReason } from "@prisma/client";
+import { lockQueue } from "./locks";
+import { Prisma, type WaOutbox, type WaOutboxError, type WaCancelReason } from "@prisma/client";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { lockChat } from "./chats";
@@ -25,7 +27,7 @@ export function generateOutgoingId() {
 }
 
 export function enqueue(input: Outgoing, tx?: Prisma.TransactionClient) {
-  return tx ? enqueueInside(tx, input) : db.$transaction(client => enqueueInside(client, input));
+  return tx ? enqueueInside(tx, input) : storeTransaction(client => enqueueInside(client, input));
 }
 
 async function enqueueInside(tx: Prisma.TransactionClient, { text, ...data }: Outgoing) {
@@ -54,7 +56,7 @@ async function enqueueInside(tx: Prisma.TransactionClient, { text, ...data }: Ou
 }
 
 export async function claimNext(leaseEpoch: number) {
-  return db.$transaction(async tx => {
+  return storeTransaction(async tx => {
     if (!await lockActiveLease(tx, leaseEpoch)) return null;
     const ready = {
       status: "queued", notBefore: { lte: await databaseNow(tx) }, textEnc: { not: null },
@@ -80,26 +82,24 @@ export async function claimNext(leaseEpoch: number) {
 type Claim = Pick<WaOutbox, "id" | "attempts"> & { leaseEpoch: number };
 
 async function finish({ id, leaseEpoch, attempts }: Claim, data: Prisma.WaOutboxUpdateManyMutationInput, retryMs?: number) {
-  return db.$transaction(async tx => {
+  return storeTransaction(async tx => {
     if (!await lockActiveLease(tx, leaseEpoch)) return false;
-    if (retryMs) data.notBefore = new Date((await databaseNow(tx)).getTime() + retryMs);
+    const retry = retryMs ? { notBefore: new Date(+await databaseNow(tx) + retryMs) } : {};
     const { count } = await tx.waOutbox.updateMany({
-      where: { id, status: "sending", attempts, leaseEpoch }, data,
+      where: { id, status: "sending", attempts, leaseEpoch }, data: { ...data, ...retry },
     });
     return count === 1;
   });
 }
 
 export function markSent(claim: Claim, sentAt?: Date) {
-  return db.$transaction(async tx => {
+  return storeTransaction(async tx => {
     if (!await lockActiveLease(tx, claim.leaseEpoch)) return false;
     const row = await tx.waOutbox.findUnique({ where: { id: claim.id } });
     if (!row?.textEnc) return false;
-    await lockChat(tx, row.chatId);
-    if (!await tx.waOutbox.findFirst({ where: { id: claim.id, status: "sending",
-      attempts: claim.attempts, leaseEpoch: claim.leaseEpoch }, select: { id: true } })) return false;
+    const { id, attempts, leaseEpoch } = claim;
     return !!await recordInTransaction(tx, { chatId: row.chatId, waMessageId: row.waMessageId,
-      sentAt: sentAt ?? await databaseNow(tx), fromMe: true, source: "live" });
+      sentAt: sentAt ?? await databaseNow(tx), fromMe: true, source: "live" }, { claim: { id, attempts, leaseEpoch } });
   });
 }
 
@@ -120,10 +120,12 @@ export function markUncertain(claim: Claim, errorCode: WaOutboxError) {
 // Tras un relevo las filas en vuelo de la época anterior quedan pendientes
 // de reconciliación con el eco, nunca disponibles para claimNext.
 export async function markAbandonedUncertain(leaseEpoch: number) {
-  return db.$transaction(async tx => {
+  return storeTransaction(async tx => {
     if (!await lockActiveLease(tx, leaseEpoch)) return 0;
+    const { outboxIds } = await lockQueue(tx, Prisma.sql`o.status = 'sending' AND o."leaseEpoch" < ${leaseEpoch}`);
+    if (!outboxIds.length) return 0;
     const { count } = await tx.waOutbox.updateMany({
-      where: { status: "sending", leaseEpoch: { lt: leaseEpoch } },
+      where: { id: { in: outboxIds } },
       data: { status: "uncertain", lastError: "lease_lost" },
     });
     return count;
@@ -131,10 +133,14 @@ export async function markAbandonedUncertain(leaseEpoch: number) {
 }
 
 export async function cancelQueuedForChat(chatId: string, cancelReason: WaCancelReason) {
-  const { count } = await db.waOutbox.updateMany({
-    where: { chatId, status: { in: ["queued", "proposed"] } }, data: { status: "cancelled", cancelReason },
+  return storeTransaction(async tx => {
+    const { outboxIds } = await lockQueue(tx, Prisma.sql`o."chatId" = ${chatId} AND o.status IN ('queued', 'proposed')`);
+    if (!outboxIds.length) return 0;
+    const { count } = await tx.waOutbox.updateMany({
+      where: { id: { in: outboxIds } }, data: { status: "cancelled", cancelReason },
+    });
+    return count;
   });
-  return count;
 }
 
 export async function approve(id: string) {

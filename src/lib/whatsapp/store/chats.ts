@@ -1,3 +1,5 @@
+import { lockCrmPhones, lockHistoryPurge } from "./locks";
+import { storeTransaction } from "./retry";
 import { databaseNow } from "./clock";
 import { ensureLeadForChat } from "../crm";
 import { Prisma, type WaChat } from "@prisma/client";
@@ -17,11 +19,11 @@ export async function lockChat(tx: Tx, chatId: string) {
 
 async function purgeContent(tx: Tx, chat: WaChat, other?: WaChat) {
   const chatId = chat.id;
-  // Coordinar con el alta de bloques que todavía no tienen una FK a WaChat.
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(873, 1)`;
   const aliases = [chat.jid, chat.lidJid, chat.pnJid, other?.jid, other?.lidJid, other?.pnJid]
     .filter((value): value is string => !!value);
-  await tx.waHistoryBatch.deleteMany({ where: { OR: [{ jid: { in: aliases } }, { altJid: { in: aliases } }] } });
+  const batches = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "WaHistoryBatch"
+    WHERE jid = ANY(${aliases}::text[]) OR "altJid" = ANY(${aliases}::text[]) ORDER BY id FOR UPDATE`;
+  if (batches.length) await tx.waHistoryBatch.deleteMany({ where: { id: { in: batches.map(row => row.id) } } });
   await tx.waMessage.deleteMany({ where: { chatId } });
   // Conservar identificadores para que un reintento tardío no vuelva a enviar.
   await tx.waOutbox.updateMany({
@@ -58,7 +60,8 @@ export async function cancelForOptOut(tx: Tx, chatId: string) {
 }
 
 export async function excludeChat(chatId: string, tx?: Tx): Promise<WaChat> {
-  if (!tx) return db.$transaction(client => excludeChat(chatId, client));
+  if (!tx) return storeTransaction(client => excludeChat(chatId, client));
+  await lockHistoryPurge(tx);
   const chat = await lockChat(tx, chatId);
   await purgeContent(tx, chat);
   return tx.waChat.update({
@@ -94,8 +97,10 @@ async function validContact(tx: Tx, leadId: string | null, contactId: string | n
 
 export async function transitionChat(chatId: string, version: number, changes: Transition) {
   const { escalationNote, ...fields } = changes;
-  return db.$transaction(async tx => {
-    const chat = await tx.waChat.findUnique({ where: { id: chatId, version } });
+  return storeTransaction(async tx => {
+    if (changes.agentMode && changes.agentMode !== "off") await lockCrmPhones(tx, [chatId]);
+    const [chat] = await tx.$queryRaw<WaChat[]>`SELECT * FROM "WaChat"
+      WHERE id = ${chatId} AND version = ${version} FOR UPDATE`;
     if (!chat) return false;
     const previousOptOut = chat.agentState === "opted_out" || !!chat.optedOutAt;
     const state = changes.agentState ?? chat.agentState;
@@ -146,10 +151,10 @@ async function mergeMessages(tx: Tx, keep: string, remove: string) {
         > (b."outboxId" IS NOT NULL, b."chatId" = ${keep})`;
   await tx.$executeRaw`
     UPDATE "WaAgentRun" r SET "lastInboundMessageId" = p.survivor
-    FROM (${pairs}) p WHERE r."lastInboundMessageId" = p.duplicate`;
+    FROM (${pairs}) p WHERE r."chatId" IN (${keep}, ${remove}) AND r."lastInboundMessageId" = p.duplicate`;
   await tx.$executeRaw`
     UPDATE "WaChat" c SET "summaryUpToMessageId" = p.survivor
-    FROM (${pairs}) p WHERE c."summaryUpToMessageId" = p.duplicate`;
+    FROM (${pairs}) p WHERE c.id IN (${keep}, ${remove}) AND c."summaryUpToMessageId" = p.duplicate`;
   await tx.$executeRaw`
     UPDATE "WaMessage" a SET "revokedAt" = coalesce(a."revokedAt", b."revokedAt"),
       "textEnc" = CASE WHEN a."revokedAt" IS NULL AND b."revokedAt" IS NULL THEN coalesce(a."textEnc", b."textEnc") END,
@@ -284,9 +289,11 @@ export async function resolveChat(input: Identity, onConflict: "throw" | "mark" 
   const identity = { lidJid, pnJid, phoneE164: pnJid ? phoneFromJid(pnJid) : undefined };
   const pushName = input.pushName?.trim() || undefined;
 
-  return db.$transaction(async tx => {
+  return storeTransaction(async tx => {
     // También bloquea alias aún sin fila. El orden es el mismo con jid/alt invertidos.
     for (const key of ids) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}), 872)`;
+    // Sólo un par de alias puede fusionar o ampliar un chat excluido.
+    if (ids.length === 2) await lockHistoryPurge(tx);
     const rows = await tx.$queryRaw<WaChat[]>`
       SELECT * FROM "WaChat" WHERE jid = ${jid} OR "lidJid" = ${lidJid ?? null}
         OR "pnJid" = ${pnJid ?? null} ORDER BY id FOR UPDATE`;

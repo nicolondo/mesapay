@@ -1,3 +1,5 @@
+import { lockAuthKeys } from "./locks";
+import { storeTransaction } from "./retry";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { lockActiveLease } from "./connection";
@@ -26,7 +28,7 @@ export async function setMany(changes: Change[], epoch?: number) {
   const values = changes.map(({ type, keyId, value }) => ({
     type, keyId, valueEnc: value === null ? null : encrypt(value),
   }));
-  await db.$transaction(async tx => {
+  await storeTransaction(async tx => {
     if (epoch !== undefined && !await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
     // Una actualización en vuelo al pedir logout ya no puede guardar
     // credenciales. No abortar el cierre del socket por una baja voluntaria.
@@ -35,6 +37,7 @@ export async function setMany(changes: Change[], epoch?: number) {
     })) throw new Error("WA_DISCONNECT_PENDING");
     // Un bloque de historial puede aportar miles de secretos. Evitar una
     // ida y vuelta por clave. La última operación gana para cada (type,keyId).
+    await lockAuthKeys(tx);
     const batch = JSON.stringify(values);
     await tx.$executeRaw`
       WITH last AS (
@@ -59,12 +62,16 @@ export async function listIds(type: string) {
 }
 
 export async function deleteMany(keys: Key[]) {
-  return db.waAuthKey.deleteMany({ where: { OR: keys } });
+  return storeTransaction(async tx => {
+    await lockAuthKeys(tx);
+    return tx.waAuthKey.deleteMany({ where: { OR: keys } });
+  });
 }
 
 export async function clearAll(epoch?: number) {
-  return db.$transaction(async tx => {
+  return storeTransaction(async tx => {
     if (epoch !== undefined && !await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
+    await lockAuthKeys(tx);
     return tx.waAuthKey.deleteMany();
   });
 }

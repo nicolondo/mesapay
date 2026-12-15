@@ -1,3 +1,4 @@
+import { storeTransaction } from "@/lib/whatsapp/store/retry";
 import { messageId as validId, safeMessage } from "@/lib/whatsapp/wire";
 import { databaseNow } from "@/lib/whatsapp/store/clock";
 import type { Prisma } from "@prisma/client";
@@ -114,9 +115,11 @@ export async function stageHistory(epoch: number, messages: WireMessage[], ident
     messages.length = 0;
     groups.clear();
   }
-  await db.$transaction(async tx => {
+  await storeTransaction(async tx => {
     if (!await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(873, 1)`;
+    // Sólo el alta de bloques es exclusiva. Las purgas bajo sus chats
+    // y la resolución de alias comparten el aviso y pueden solaparse.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(873, 1)`;
     const excluded = await tx.waChat.findMany({
       where: { storage: "excluded" }, select: { jid: true, pnJid: true, lidJid: true },
     });
@@ -129,6 +132,8 @@ export async function stageHistory(epoch: number, messages: WireMessage[], ident
         data.push({ id: createHash("sha256").update(payload).digest("hex"), jid, altJid, payloadEnc: encrypt(payload) });
       }
     }
+    // Dos bloques solapados deben insertar las claves únicas en el mismo orden.
+    data.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
     if (data.length) await tx.waHistoryBatch.createMany({ data, skipDuplicates: true });
   }, { timeout: 20_000 });
 }
@@ -149,7 +154,7 @@ export async function drainHistory(epoch: number, interrupted: () => boolean) {
   } catch {
     // Sólo aislar datos ilegibles. Un fallo de PostgreSQL debe conservar el
     // cursor para el siguiente intento, sin clasificarlo como corrupción.
-    await db.$transaction(async tx => {
+    await storeTransaction(async tx => {
       await tx.$queryRaw`SELECT id FROM "WaConnection" WHERE id = 'platform' FOR UPDATE`;
       if (!await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
       const changed = await tx.waHistoryBatch.updateMany({
@@ -178,11 +183,11 @@ export async function revoke(jid: string, messageId: string, epoch: number, time
   // Un aviso de borrado puede adelantarse al drenado del historial. Dejar
   // la clave sin contenido para que el bloque al repetirse no lo restaure.
   await resolveChat({ jid: primary });
-  await db.$transaction(async tx => {
+  await storeTransaction(async tx => {
     if (!await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
     const [chat] = await tx.$queryRaw<{id: string; lastMessageAt: Date | null}[]>`
       SELECT id, "lastMessageAt" FROM "WaChat" WHERE jid = ${primary} OR "lidJid" = ${primary}
-        OR "pnJid" = ${primary} FOR UPDATE`;
+        OR "pnJid" = ${primary} ORDER BY id FOR UPDATE`;
     if (!chat) return;
     const revokedAt = timestampMs && Number.isSafeInteger(timestampMs) && timestampMs > 0 && timestampMs <= 253402300799999
       ? new Date(timestampMs) : await databaseNow(tx);

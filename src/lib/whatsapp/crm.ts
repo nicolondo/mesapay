@@ -1,9 +1,10 @@
+import { lockCrmPhones } from "./store/locks";
+import { PhoneLockConflict, storeTransaction } from "./store/retry";
 import { autoNameHash } from "./autoName";
 import { phoneVariants } from "./phones";
 import type { Prisma, WaChat } from "@prisma/client";
 import { CALLING_CODES } from "@/lib/crm/phone";
 import { decrypt } from "@/lib/crypto";
-import { db } from "@/lib/db";
 import { ownerText } from "./ownerText";
 
 type Tx = Prisma.TransactionClient;
@@ -22,7 +23,11 @@ async function link(tx: Tx, chat: WaChat): Promise<Link | null> {
   const userId = state.owner.id;
   const phone = chat.phoneE164;
   const variants = phoneVariants(phone);
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${[...variants].sort()[0]}), 874)`;
+  // La identidad pudo completarse entre la lectura del teléfono y el
+  // bloqueo del chat. Si el aviso nuevo no está libre, no esperar al revés.
+  const [phoneLock] = await tx.$queryRaw<{ held: boolean }[]>`
+    SELECT pg_try_advisory_xact_lock(hashtext(${[...variants].sort()[0]}), 874) AS held`;
+  if (!phoneLock.held) throw new PhoneLockConflict();
   const lookup = (number: string) => tx.crmContact.findFirst({
     where: { phone: number, ...(chat.leadId ? { leadId: chat.leadId } : {}) },
     orderBy: [{ isPrimary: "desc" }, { id: "asc" }],
@@ -51,10 +56,11 @@ async function link(tx: Tx, chat: WaChat): Promise<Link | null> {
 
 export function ensureLeadForChat(chatId: string, tx?: Tx): Promise<Link | null> {
   const ensure = async (client: Tx) => {
+    if (!tx) await lockCrmPhones(client, [chatId]);
     const [chat] = await client.$queryRaw<WaChat[]>`SELECT * FROM "WaChat" WHERE id = ${chatId} FOR UPDATE`;
     return chat ? link(client, chat) : null;
   };
-  return tx ? ensure(tx) : db.$transaction(ensure);
+  return tx ? ensure(tx) : storeTransaction(ensure);
 }
 
 type Session = { chatId: string; from: string; to: string; inbound: number; outbound: number };

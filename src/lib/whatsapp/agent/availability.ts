@@ -1,5 +1,5 @@
+import { storeTransaction } from "../store/retry";
 import type { Prisma, WaAgentSettings } from "@prisma/client";
-import { db } from "@/lib/db";
 import { rateLimit, rateLimitAvailable } from "@/lib/rateLimit";
 import { databaseNow } from "../store/clock";
 import { sessionOpen } from "../store/connection";
@@ -67,5 +67,5 @@ export function agentAvailability(chatId: string, tx?: Tx) {
       ...await chatLimits(client, chatId, now, config),
     };
   };
-  return tx ? read(tx) : db.$transaction(read, { isolationLevel: "RepeatableRead" });
+  return tx ? read(tx) : storeTransaction(read, { isolationLevel: "RepeatableRead" });
 }

@@ -189,7 +189,7 @@ export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
   const filtered = !!(applied.q || applied.mode || applied.status);
 
   return (
-    <div className="wa-list">
+    <div className={`wa-list${selected.size > 0 || bulkResult ? " wa-list--bulk" : ""}`}>
       <div className="wa-list-tools" role="search">
         <label className="sr-only" htmlFor="wa-search">{t("list.search")}</label>
         <input id="wa-search" type="search" className="wa-input wa-search" placeholder={t("list.searchPlaceholder")}

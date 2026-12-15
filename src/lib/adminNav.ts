@@ -34,14 +34,16 @@ export function adminNavGroups(options: { whatsapp: boolean }): readonly AdminNa
 export const ADMIN_ACCOUNT: AdminNavItem = { href: "/admin/cuenta", labelKey: "navAccount", icon: "user" };
 type DetailKey = "newRestaurant" | "deletedRestaurants" | "restaurantDetail" | "restaurantPayments" | "groupDetail";
 
-export function resolveAdminLocation(pathname: string): {
+export function resolveAdminLocation(pathname: string, groups: readonly AdminNavGroup[] = ADMIN_NAV_GROUPS): {
   item: AdminNavItem;
   groupKey: AdminNavGroup["key"];
   detailKey: DetailKey | null;
 } | null {
   const path = pathname.replace(/\/+$/, "");
   if (path === ADMIN_ACCOUNT.href) return { item: ADMIN_ACCOUNT, groupKey: "platform", detailKey: null };
-  for (const group of ADMIN_NAV_GROUPS) {
+  // Sólo entre los destinos que ve el usuario: una página oculta (WhatsApp para
+  // quien no es su dueño) no se delata en la ruta de navegación.
+  for (const group of groups) {
     const item = group.items.find(({ href }) => path === href || path.startsWith(`${href}/`));
     if (!item) continue;
     const suffix = path.slice(item.href.length);

@@ -11,6 +11,15 @@ const ZONES = [
   "America/Santiago", "America/Argentina/Buenos_Aires", "America/Sao_Paulo", "America/New_York", "Europe/Madrid", "UTC",
 ];
 
+const FIELD_ORDER: SettingsField[] = [
+  "approvedFacts", "debounceSeconds", "maxDebounceSeconds", "pauseHoursAfterHuman", "dailyBudgetRuns", "start", "end", "timeZone", "followUpDays",
+];
+const FIELD_INPUT: Record<SettingsField, string> = {
+  approvedFacts: "wa-facts", debounceSeconds: "wa-debounceSeconds", maxDebounceSeconds: "wa-maxDebounceSeconds",
+  pauseHoursAfterHuman: "wa-pauseHoursAfterHuman", dailyBudgetRuns: "wa-dailyBudgetRuns", start: "wa-start", end: "wa-end",
+  timeZone: "wa-zone", followUpDays: "wa-followup-days",
+};
+
 function toForm(settings: AgentSettings): SettingsForm {
   return {
     approvedFacts: settings.approvedFacts,
@@ -60,6 +69,9 @@ export function SettingsPanel() {
     if (!result.ok) {
       setErrors(Object.fromEntries(Object.entries(result.errors).map(([k, code]) => [k, t(`settings.errors.${code}`)])));
       setError(t("settings.fixErrors"));
+      // El foco va al primer campo con error (en el orden de la pantalla).
+      const first = FIELD_ORDER.find(field => field in result.errors);
+      if (first) requestAnimationFrame(() => document.getElementById(FIELD_INPUT[first])?.focus());
       return;
     }
     setSaving(true); setError(null); setSaved(false); setErrors({});
@@ -182,8 +194,8 @@ function NumberField({ id, label, help, value, placeholder, error, onChange }: {
       <input id={`wa-${id}`} className="wa-input" inputMode="numeric" value={value} placeholder={placeholder}
         aria-invalid={!!error} aria-describedby={`wa-${id}-help${error ? ` wa-err-${id}` : ""}`}
         onChange={e => onChange(e.target.value.replace(/[^\d]/g, ""))} />
-      <p id={`wa-${id}-help`}>{help}</p>
       {error && <p id={`wa-err-${id}`} className="wa-field-error" role="alert">{error}</p>}
+      <p id={`wa-${id}-help`}>{help}</p>
     </div>
   );
 }

@@ -18,6 +18,9 @@ describe("platform administration navigation", () => {
     expect(hrefs(false)).not.toContain(WHATSAPP_HREF);
     expect(hrefs(false)).toHaveLength(hrefs(true).length - 1);
     expect(adminNavGroups({ whatsapp: false }).map((group) => group.key)).toEqual(ADMIN_NAV_GROUPS.map((group) => group.key));
+    // Para quien no lo ve, la ruta no se resuelve: la cabecera no delata el buzón.
+    expect(resolveAdminLocation("/admin/whatsapp", adminNavGroups({ whatsapp: false }))).toBeNull();
+    expect(resolveAdminLocation("/admin/whatsapp", adminNavGroups({ whatsapp: true }))?.item.href).toBe(WHATSAPP_HREF);
   });
 
   it.each([

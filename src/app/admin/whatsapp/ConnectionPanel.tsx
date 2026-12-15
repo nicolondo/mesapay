@@ -22,14 +22,18 @@ export function ConnectionPanel({ connection, onChange }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmUnlink, setConfirmUnlink] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
+  // Hora del navegador sólo tras montar: el servidor no puede saberla y la
+  // cuenta regresiva no debe causar un desajuste de hidratación.
+  const [now, setNow] = useState<number | null>(null);
 
   // Cuenta regresiva del QR; el estado lo refresca el contenedor.
   const expiresAt = connection.qrExpiresAt;
   useEffect(() => {
     if (!expiresAt) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
+    const tick = () => setNow(Date.now());
+    const first = setTimeout(tick, 0);
+    const timer = setInterval(tick, 1000);
+    return () => { clearTimeout(first); clearInterval(timer); };
   }, [expiresAt]);
 
   async function act(action: "link" | "unlink") {
@@ -46,7 +50,7 @@ export function ConnectionPanel({ connection, onChange }: {
 
   const { state } = connection;
   const actions = connectionActions(state);
-  const secondsLeft = connection.qrExpiresAt ? Math.max(0, Math.round((Date.parse(connection.qrExpiresAt) - now) / 1000)) : null;
+  const secondsLeft = connection.qrExpiresAt && now !== null ? Math.max(0, Math.round((Date.parse(connection.qrExpiresAt) - now) / 1000)) : null;
   // El diagnóstico importa en los estados que explican por qué no hay conexión.
   const showCode = connection.errorCode && state !== "open" && state !== "pairing" && state !== "disconnecting";
 

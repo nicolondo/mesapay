@@ -23,8 +23,8 @@ export function AdminShell({ userEmail, showWhatsapp, localeSwitcher, signOut, c
   const ux = useTranslations("adminWorkspace");
   const workspace = useTranslations("workspaceUi");
   const pathname = usePathname();
-  const location = resolveAdminLocation(pathname);
   const groups = adminNavGroups({ whatsapp: showWhatsapp });
+  const location = resolveAdminLocation(pathname, groups);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [previousPath, setPreviousPath] = useState(pathname);
   if (previousPath !== pathname) {

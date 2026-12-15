@@ -1,4 +1,4 @@
-// Exportación de la vista actual del análisis de ventas a CSV y a Excel —
+// Exportación de la vista actual del análisis de ventas a Excel y PDF —
 // sin base de datos: recibe el análisis ya cargado (con los mismos filtros de
 // la pantalla) y arma secciones tipadas. El CSV usa el dialecto de los
 // reportes contables (`;`, coma decimal, BOM y guardia contra fórmulas); el
@@ -6,7 +6,7 @@
 import ExcelJS from "exceljs";
 import type { Locale } from "@/i18n/config";
 import { CSV_BOM, centsToCsv, csvText } from "@/lib/erp/reports/csv";
-import { NO_WAITER, type Dimension } from "./filters";
+import { NO_WAITER } from "./filters";
 import { buildHeatmap } from "./heatmap";
 import { buildTrend, pointTicket } from "./trend";
 import { share, variation, type KpiKey } from "./metrics";
@@ -40,11 +40,7 @@ export type ExportContext = {
 export function buildExportSections(a: SalesAnalysis, ctx: ExportContext): ExportSection[] {
   const { t, locale, counterMode } = ctx;
   const hasCompare = a.compare !== null;
-  const labelCtx = { t, locale, options: a.options, counterMode };
-  const filtersText = a.filters.dimOrder
-    .filter((d) => a.filters.dims[d] !== undefined)
-    .map((d: Dimension) => `${dimName(d, t)}: ${dimValueLabel(d, a.filters.dims[d] as never, labelCtx)}`)
-    .join(" · ");
+  const filtersText = buildAppliedFiltersText(a, ctx);
 
   const kpiRows: [KpiKey, string, "money" | "int" | "dec"][] = [
     ["netCents", t("kpi.net"), "money"],
@@ -337,6 +333,53 @@ export async function sectionsToXlsx(sections: ExportSection[], currency: string
 }
 
 /** Nombre de archivo de la exportación. */
-export function exportFilename(a: Pick<SalesAnalysis, "range">, ext: "csv" | "xlsx"): string {
+export function exportFilename(a: Pick<SalesAnalysis, "range">, ext: "xlsx" | "pdf"): string {
   return `ventas-${a.range.from}-a-${a.range.to}.${ext}`;
+}
+
+export const EXPORT_PDF_MAX_ROWS_PER_SECTION = 250;
+export const EXPORT_FILTER_MAX_PRODUCT_NAMES = 5;
+
+/**
+ * Filtros aplicados, uno por dimensión y con nombres (no ids ni «3
+ * productos»): productos y categorías listan hasta
+ * EXPORT_FILTER_MAX_PRODUCT_NAMES nombres y «+ N más». Lo comparten el
+ * resumen del Excel y la cabecera del PDF para que digan lo mismo.
+ */
+export function appliedFilterLines(
+  a: SalesAnalysis,
+  ctx: Pick<ExportContext, "t" | "locale" | "counterMode">,
+): string[] {
+  const { t, locale, counterMode } = ctx;
+  const labelCtx = { t, locale, options: a.options, counterMode };
+  const names = (values: string[]) => {
+    const shown = values.slice(0, EXPORT_FILTER_MAX_PRODUCT_NAMES);
+    const more = values.length - shown.length;
+    return shown.join(", ") + (more > 0 ? ` ${t("export.filtersMore", { count: more })}` : "");
+  };
+  const lines: string[] = [];
+  for (const d of a.filters.dimOrder) {
+    const v = a.filters.dims[d];
+    if (v === undefined) continue;
+    if (d === "producto" && Array.isArray(v)) {
+      lines.push(`${dimName(d, t)}: ${names(v.map((id) => a.options.products.find((p) => p.id === id)?.name ?? t("unknownValue")))}`);
+    } else if (d === "categoria" && Array.isArray(v)) {
+      lines.push(`${dimName(d, t)}: ${names(v.map((id) => {
+        const c = a.options.categories.find((x) => x.id === id);
+        return c ? categoryName(c, t) : t("unknownValue");
+      }))}`);
+    } else {
+      lines.push(`${dimName(d, t)}: ${dimValueLabel(d, v as never, labelCtx)}`);
+    }
+  }
+  return lines;
+}
+
+/** Los mismos filtros en una línea (resumen del Excel). */
+export function buildAppliedFiltersText(
+  a: SalesAnalysis,
+  ctx: Pick<ExportContext, "t" | "locale" | "counterMode">,
+): string {
+  const lines = appliedFilterLines(a, ctx);
+  return lines.length ? lines.join(" · ") : ctx.t("all");
 }

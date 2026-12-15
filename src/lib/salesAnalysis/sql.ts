@@ -180,7 +180,9 @@ function orderConditions(scope: SalesScope, slotAtAccount: boolean): Prisma.Sql 
 /** ¿La línea entra en el filtro de producto/categoría? (true sin filtro) */
 function lineMatch(scope: SalesScope): Prisma.Sql {
   const parts: Prisma.Sql[] = [];
-  if (scope.dims.producto) parts.push(Prisma.sql`it."menuItemId" = ${scope.dims.producto}`);
+  if (scope.dims.producto?.length) {
+    parts.push(Prisma.sql`it."menuItemId" = ANY(${scope.dims.producto}::text[])`);
+  }
   if (scope.dims.categoria?.length) parts.push(Prisma.sql`mi."categoryId" IN (${Prisma.join(scope.dims.categoria)})`);
   return parts.length ? Prisma.sql`(${Prisma.join(parts, " AND ")})` : Prisma.sql`true`;
 }

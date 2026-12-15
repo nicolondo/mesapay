@@ -81,7 +81,7 @@ export function EngineeringPanel({
                   ],
                   hint: t("clickToFilter"),
                 },
-                href: salesHref(withDimension(filters, "producto", d.menuItemId)),
+                href: salesHref(withDimension(filters, "producto", [d.menuItemId])),
               }))}
               xThreshold={e.popularityThreshold}
               yThreshold={e.marginThreshold}
@@ -109,7 +109,7 @@ export function EngineeringPanel({
                       <ul>
                         {dishes.slice(0, 8).map((d) => (
                           <li key={d.menuItemId}>
-                            <ChartLink href={salesHref(withDimension(filters, "producto", d.menuItemId))} className="mp-sales-name-link">{d.name}</ChartLink>
+                            <ChartLink href={salesHref(withDimension(filters, "producto", [d.menuItemId]))} className="mp-sales-name-link">{d.name}</ChartLink>
                           </li>
                         ))}
                         {dishes.length > 8 && <li className="text-op-muted">{t("andMore", { count: dishes.length - 8 })}</li>}

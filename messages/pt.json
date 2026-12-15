@@ -10839,7 +10839,7 @@
     "noAccess": "Esta tela é só para a administração do estabelecimento.",
     "exportLabel": "Exportar a visão atual",
     "exportExcel": "Exportar para Excel",
-    "exportCsv": "Exportar CSV",
+    "exportPdf": "Exportar PDF",
     "breadcrumbs": "Caminho da análise",
     "filtersLabel": "Filtros da análise",
     "periodLabel": "Período",
@@ -10851,8 +10851,17 @@
     "apply": "Aplicar",
     "all": "Todos",
     "allCategories": "Todas",
-    "categoryCount": "{count} categorias",
+    "allProducts": "Todos",
+    "categoryCount": "{count, plural, one {# categoria} other {# categorias}}",
+    "productCount": "{count, plural, one {# produto} other {# produtos}}",
     "clearCategories": "Limpar",
+    "clearProducts": "Limpar",
+    "filterSearchPlaceholder": "Buscar…",
+    "filterSearchLabel": "Buscar em {filter}",
+    "filterNoResults": "Sem resultados",
+    "filterSearchResults": "{count, plural, one {# resultado} other {# resultados}}",
+    "filterSelectedHidden": "{count, plural, one {# selecionado oculto pela busca} other {# selecionados ocultos pela busca}}",
+    "filterSearchAllVisible": "Lista completa",
     "moreFilters": "Mais filtros",
     "moreFiltersCount": "Mais filtros ({count})",
     "activeFilters": "Filtros aplicados",
@@ -11126,7 +11135,23 @@
       "productsCount": "Produtos",
       "payments": "Pagamentos",
       "placedAtCol": "Hora do pedido",
-      "paidAtCol": "Hora do pagamento"
+      "paidAtCol": "Hora do pagamento",
+      "filtersMore": "+ {count} a mais",
+      "pdfPage": "Página {page} de {total}",
+      "pdfBrandFooter": "{name} · MESAPAY",
+      "rowLimitNote": "Mostrando as primeiras {count} linhas; use o Excel para o detalhe completo.",
+      "kpiSection": "Indicadores-chave",
+      "appliedFiltersTitle": "Filtros aplicados",
+      "trendChart": "Tendência de venda líquida",
+      "pdfComparedWith": "Comparado com",
+      "pdfNoFilters": "Nenhum: todas as vendas do período",
+      "pdfGeneratedLabel": "Gerado",
+      "pdfDeltaNote": "Variação em relação a {range}.",
+      "pdfVsValue": "vs. {value}",
+      "pdfContinued": "{title} (continuação)",
+      "pdfActiveOnly": "Só são listados os intervalos com vendas; os demais estão em zero.",
+      "pdfMoreColumns": "{title}: mais colunas",
+      "pdfOrderAmounts": "{title}: valores e pagamento"
     },
     "def": {
       "title": "Como cada valor é calculado?",
@@ -11198,7 +11223,9 @@
         "term": "Dia operacional",
         "body": "Cada dia vai das {hour}:00 às {hour}:00 do dia seguinte (hora da Colômbia), pela hora do pedido ou do pagamento: o que acontece de madrugada conta para a noite anterior."
       }
-    }
+    },
+    "filterLimit": "Você pode escolher até {max} de cada vez. Remova um para adicionar outro.",
+    "filterOutsideCategory": "Fora da categoria escolhida"
   },
   "adminDelete": {
     "zoneTitle": "Zona de perigo · Excluir comércio",

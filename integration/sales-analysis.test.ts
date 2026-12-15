@@ -118,7 +118,7 @@ async function tenant(name: string) {
   const limonada = await mk("Limonada", 800_000, drinks.id, [{ id: "extras", label: "Extras", type: "checkbox", opts: [{ label: "Hierbabuena" }, { label: "Jengibre" }] }]);
   const user = (n: string) => db.user.create({ data: { email: `${n}-${randomUUID()}@example.test`, name: n, role: "mesero", restaurantId: r.id, passwordHash: "x" } });
   const [w1, w2] = [await user("Ana"), await user("Luis")];
-  return { r, t1, t2, pick, manual, drinks, beverages, lomo, pasta, limonada, w1, w2 };
+  return { r, t1, t2, pick, manual, cat, drinks, beverages, lomo, pasta, limonada, w1, w2 };
 }
 
 let A: Awaited<ReturnType<typeof tenant>>;
@@ -238,8 +238,23 @@ describe("análisis de ventas en PostgreSQL", () => {
     for (const [k, v] of sql) expect(Math.abs(v - (ref.get(k) ?? 0))).toBeLessThanOrEqual(1);
   });
 
+  it("filtro de varios productos suma sólo sus líneas", async () => {
+    const duo = await loadTotals(db, scope({ producto: [A.lomo.id, A.pasta.id] }));
+    const lomo = await loadTotals(db, scope({ producto: [A.lomo.id] }));
+    const pasta = await loadTotals(db, scope({ producto: [A.pasta.id] }));
+    expect(duo.netCents).toBe((lomo.netCents ?? 0) + (pasta.netCents ?? 0));
+  });
+
+  it("producto y categoría se combinan (intersección)", async () => {
+    const both = await loadTotals(db, scope({ producto: [A.lomo.id], categoria: [A.cat.id] }));
+    const lomo = await loadTotals(db, scope({ producto: [A.lomo.id] }));
+    expect(both.netCents).toBe(lomo.netCents);
+    const wrongCat = await loadTotals(db, scope({ producto: [A.lomo.id], categoria: [A.drinks.id] }));
+    expect(wrongCat.netCents).toBe(0);
+  });
+
   it("filtro de producto: sólo sus líneas, sin propina", async () => {
-    const lomo = await loadTotals(db, scope({ producto: A.lomo.id }));
+    const lomo = await loadTotals(db, scope({ producto: [A.lomo.id] }));
     expect(lomo.orders).toBe(2);
     expect(lomo.tipCents).toBeNull();
     const ref = day14.reduce((s, o) => {
@@ -321,7 +336,7 @@ describe("análisis de ventas en PostgreSQL", () => {
     expect(b.netCents).toBe(Math.round(7_777_700 * 10000 / 10800));
     expect((await loadProducts(db, scope({}, B.r.id))).every((p) => p.menuItemId === B.lomo.id)).toBe(true);
     // Un id de otro comercio como filtro no trae nada del comercio A.
-    expect((await loadTotals(db, scope({ producto: B.lomo.id }))).orders).toBe(0);
+    expect((await loadTotals(db, scope({ producto: [B.lomo.id] }))).orders).toBe(0);
   });
 
   it("el orquestador compara el día con el anterior", async () => {
@@ -507,7 +522,7 @@ describe("análisis de ventas por hora del pedido", () => {
 
   it("con las candidatas resueltas de antemano el resultado es idéntico", async () => {
     for (const range of [day("2026-10-13"), day("2026-10-14"), day("2026-10-16")]) {
-      for (const dims of [{}, { hora: 22 }, { producto: C.pasta.id }] as SalesScope["dims"][]) {
+      for (const dims of [{}, { hora: 22 }, { producto: [C.pasta.id] }] as SalesScope["dims"][]) {
         const plain = at(range, "pedido", dims);
         const resolved = await withCandidates(db, plain);
         expect(resolved.candidates?.length).toBeGreaterThan(0);
@@ -556,7 +571,7 @@ describe("análisis de ventas por hora del pedido", () => {
   });
 
   it("filtro de producto: sus líneas por la hora de su ronda; la cuenta cuenta en su apertura si lo pidió", async () => {
-    const pasta = (dims: SalesScope["dims"]) => loadTotals(db, at(day("2026-10-14"), "pedido", { producto: C.pasta.id, ...dims }));
+    const pasta = (dims: SalesScope["dims"]) => loadTotals(db, at(day("2026-10-14"), "pedido", { producto: [C.pasta.id], ...dims }));
     const all = await pasta({});
     expect(all.orders).toBe(1); // A (la pasta de D se pidió el 13)
     expect(all.units).toBe(2);

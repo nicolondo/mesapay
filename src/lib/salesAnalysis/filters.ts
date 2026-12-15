@@ -101,7 +101,7 @@ export type DimensionFilters = {
   canal?: Channel;
   mesero?: string;
   categoria?: string[];
-  producto?: string;
+  producto?: string[];
   pago?: ReportingMethod;
   mesa?: string;
   /** Día de la semana ISO del día operativo (del eje elegido): 1 = lunes … 7 = domingo. */
@@ -132,6 +132,23 @@ export type SearchInput =
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
+/** Máximo de ids por dimensión multivalor (categoría, producto). */
+export const MAX_DIMENSION_FILTER_IDS = 64;
+
+const MULTI_VALUE_DIMENSIONS = new Set<Dimension>(["categoria", "producto"]);
+
+export function parseIdList(raw: string): string[] | undefined {
+  const ids = [
+    ...new Set(
+      raw
+        .split(",")
+        .map((id) => id.trim())
+        .filter((id) => ID.test(id)),
+    ),
+  ].slice(0, MAX_DIMENSION_FILTER_IDS);
+  return ids.length ? ids : undefined;
+}
+
 function first(v: string | string[] | undefined | null): string | undefined {
   if (Array.isArray(v)) return v[0];
   return v ?? undefined;
@@ -145,12 +162,15 @@ function entries(input: SearchInput): [string, string][] {
     for (const [k, v] of input) {
       if (seen.has(k)) continue;
       seen.add(k);
-      out.push([k, k === "categoria" ? input.getAll(k).join(",") : v]);
+      out.push([k, MULTI_VALUE_DIMENSIONS.has(k as Dimension) ? input.getAll(k).join(",") : v]);
     }
     return out;
   }
   return Object.entries(input)
-    .map(([k, v]) => [k, k === "categoria" && Array.isArray(v) ? v.join(",") : first(v)] as [string, string | undefined])
+    .map(([k, v]) => [
+      k,
+      MULTI_VALUE_DIMENSIONS.has(k as Dimension) && Array.isArray(v) ? v.join(",") : first(v),
+    ] as [string, string | undefined])
     .filter((e): e is [string, string] => typeof e[1] === "string");
 }
 
@@ -162,10 +182,9 @@ export function parseDimension<D extends Dimension>(
   if (raw === undefined) return undefined;
   const v = raw.trim();
   switch (key) {
-    case "categoria": {
-      const ids = [...new Set(v.split(",").map((id) => id.trim()).filter((id) => ID.test(id)))];
-      return (ids.length ? ids : undefined) as DimensionFilters[D];
-    }
+    case "categoria":
+    case "producto":
+      return parseIdList(v) as DimensionFilters[D];
     case "canal":
       return ((CHANNELS as readonly string[]).includes(v) ? v : undefined) as DimensionFilters[D];
     case "pago":
@@ -331,7 +350,7 @@ export function backToOrigin(f: SalesFilters): SalesFilters | null {
 }
 
 export function hasItemFilter(f: Pick<SalesFilters, "dims">): boolean {
-  return Boolean(f.dims.categoria?.length) || f.dims.producto !== undefined;
+  return Boolean(f.dims.categoria?.length) || Boolean(f.dims.producto?.length);
 }
 
 /** Rango efectivo del período (con el día operativo de hoy). */

@@ -134,8 +134,11 @@ async function claim(epoch: number) {
       await tx.waChat.update({ where: { id: chat.id }, data: { ...idle, version } });
       return;
     }
+    // Sólo cuentan los entrantes del turno activo. Si se retira el último,
+    // no recuperar una consulta anterior a la activación del agente.
     const inbound = { chatId: chat.id, fromMe: false, author: "contact", source: "live", revokedAt: null,
-      kind: { notIn: ["reaction", "sticker"] } } satisfies Prisma.WaMessageWhereInput;
+      sentAt: { gte: chat.pendingSince ?? undefined }, kind: { notIn: ["reaction", "sticker"] },
+    } satisfies Prisma.WaMessageWhereInput;
     const last = await tx.waMessage.findFirst({
       where: inbound, orderBy: [{ sentAt: "desc" }, { id: "desc" }], select: { id: true, sentAt: true },
     });
@@ -148,7 +151,7 @@ async function claim(epoch: number) {
     const answeredAt = Math.max(+(chat.lastHumanOutAt ?? 0), +(chat.lastAgentOutAt ?? 0));
     const first = chat.pendingSince && chat.pendingSince < last.sentAt
       ? await tx.waMessage.findFirst({
-        where: { ...inbound, sentAt: { gte: chat.pendingSince, gt: new Date(answeredAt) } },
+        where: { ...inbound, sentAt: { ...inbound.sentAt, gt: new Date(answeredAt) } },
         orderBy: { sentAt: "asc" }, select: { sentAt: true },
       }) : null;
     const oldest = first?.sentAt ?? last.sentAt;

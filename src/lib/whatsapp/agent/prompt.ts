@@ -54,7 +54,7 @@ function localTime(now: Date, timeZone: string) {
 }
 
 // Una ráfaga y la espera normal de agrupación no requieren disculpas.
-const delayContextMinutes = 5;
+const delayContextMinutes = 30;
 function messageAge(sentAt: Date, now: Date, timeZone: string) {
   const minutes = Math.floor((+now - +sentAt) / 60_000);
   if (minutes < delayContextMinutes) return undefined;

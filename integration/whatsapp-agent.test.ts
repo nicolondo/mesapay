@@ -1201,10 +1201,42 @@ it("answers a 9-hour message with its original age outside the cached prefix", a
   expect(String(next.messages.at(-1)?.content)).not.toMatch(/ultimoMensajeCliente|demora|hace /);
 });
 
+it.each([false, true])("limits replies to the current turn after sales activation on a three-day-old chat (revoked %s)", async revoked => {
+  const c = await resolveChat({ jid: "573" + randomInt(100000000, 999999999) + "@s.whatsapp.net" });
+  chats.push(c.id);
+  await delayedInbound(c.id, 3 * 24, "Consulta anterior");
+  const old = await current(c.id);
+  expect(old).toMatchObject({ agentMode: "off", agentState: "idle", pendingSince: null });
+  expect(await transitionChat(c.id, old.version, { agentMode: "sales" })).toBe(true);
+  const fresh = (await incoming(c.id, "Consulta de hoy"))!.message;
+  expect((await current(c.id)).pendingSince).toEqual(fresh.sentAt);
+  if (revoked) await revoke(c.jid, fresh.waMessageId, epoch);
+  await run();
+  if (revoked) {
+    expect(send).not.toHaveBeenCalled();
+    expect(await queue(c.id)).toHaveLength(0);
+  } else {
+    expect(await db.waAgentRun.findFirst({ where: { chatId: c.id } })).toMatchObject({
+      outcome: "replied", lastInboundMessageId: fresh.id,
+    });
+    const socket = new FakeTransport();
+    await deliver(c.id, socket);
+    expect(socket.sent).toHaveLength(1);
+    expect(send).toHaveBeenCalledOnce();
+  }
+  expect(await run()).toBe(false);
+  expect(await current(c.id)).toMatchObject({ agentState: "idle", escalationCode: null });
+  expect(notify).not.toHaveBeenCalled();
+});
+
 it.each([false, true])("escalates the oldest 13-hour pending message without sending or spending (newer inbound %s)", async newer => {
   const c = await chat();
-  await delayedInbound(c.id, 13);
+  await writeConnection({ status: "connecting", lastError: "network_retry" }, epoch);
+  const first = await delayedInbound(c.id, 13);
   if (newer) await incoming(c.id, "¿Siguen ahí?");
+  expect(await current(c.id)).toMatchObject({ agentState: "pending", pendingSince: first!.message.sentAt });
+  expect(await run()).toBe(false);
+  await writeConnection({ status: "open", lastError: null }, epoch);
   expect(await run()).toBe(true);
   const state = await current(c.id);
   expect(state).toMatchObject({ agentState: "escalated", escalationCode: "other", pendingSince: null, replyDueAt: null });

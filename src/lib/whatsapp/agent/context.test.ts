@@ -79,8 +79,9 @@ it("places the 9-hour delay in local operator context only, across midnight", ()
   const operator = (zone: string, sent: Date) => JSON.parse(String(context("¿Ahora?", zone, now, sent).at(-1)?.content));
   expect(operator("America/Bogota", sentAt).ultimoMensajeCliente).toBe("El cliente escribió hace 9 horas, ayer a las 10:40 p. m.");
   expect(operator("Asia/Tokyo", sentAt).ultimoMensajeCliente).toBe("El cliente escribió hace 9 horas, hoy a las 12:40 p. m.");
-  expect(operator("America/Bogota", new Date(+now - 299_999))).not.toHaveProperty("ultimoMensajeCliente");
-  expect(operator("America/Bogota", new Date(+now - 300_000)).ultimoMensajeCliente).toContain("hace 5 minutos");
+  for (const elapsed of [6 * 60_000, 30 * 60_000 - 1])
+    expect(operator("America/Bogota", new Date(+now - elapsed))).not.toHaveProperty("ultimoMensajeCliente");
+  expect(operator("America/Bogota", new Date(+now - 30 * 60_000)).ultimoMensajeCliente).toContain("hace 30 minutos");
   const core = systemBlocks("")[0].text;
   expect(core).toMatch(/demora.*ahora.*hoy.*ya/);
   expect(core).not.toContain("hace 9 horas");

@@ -215,11 +215,12 @@ arriendo, un 515, un corte de red, `worker_failed` y los reintentos de
 `open` no se ejecutan turnos ni se envían mensajes. Al volver se procesan
 los turnos pendientes con el horario, los límites y el presupuesto vigentes.
 
-A partir de cinco minutos de espera, el contexto del operador incluye
+A partir de treinta minutos de espera, el contexto del operador incluye
 la antigüedad y la hora local del último mensaje del cliente. Si el primer
 mensaje pendiente sin responder supera las doce horas al procesar el turno,
 se escala al dueño con código `other` sin enviar nada al cliente. Se usa
 la hora de envío original, incluso al recuperar mensajes tras un reinicio.
+Los mensajes de antes de activar el agente quedan fuera del turno pendiente.
 
 La desvinculación, la pérdida de la sesión que exige otro QR y los errores
 terminales (401, 403, 411, 440, 405, `auth_error`, `auth_retry_exhausted`

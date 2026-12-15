@@ -8160,6 +8160,8 @@
     "expenseAccountAiNeedsData": "Write a description of the expense (or the category) so the AI can suggest the account.",
     "expenseAccountAiNoMatch": "The AI didn't find a suitable expense account in your chart of accounts. Pick it from the list.",
     "expenseAccountAiUnavailable": "The AI isn't available right now. Pick the account from the list or try again later.",
+    "expenseAccountAiRateLimited": "You've used a lot of AI suggestions in a row. Wait a moment or pick the account from the list.",
+    "expenseAccountAiStale": "You changed the expense details while the AI was searching, so its suggestion wasn't applied. Tap “Suggest with AI” again.",
     "expenseAccountAuto": "Automatic (from the category)",
     "expensePaidNow": "Already paid",
     "fieldPayFromAccount": "Paid from",

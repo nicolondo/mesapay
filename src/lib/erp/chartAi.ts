@@ -249,6 +249,8 @@ export type ExpenseAccountAiResult =
   | { ok: false; error: ExpenseAccountAiError; detail?: string };
 
 const CHOOSE_TOOL_NAME = "elegir_cuenta_gasto";
+/** Tope de la llamada al modelo; el cliente espera un poco más (ver expenseAccountAi.ts). */
+export const EXPENSE_AI_TIMEOUT_MS = 15_000;
 /** Respuesta del modelo cuando ninguna cuenta del plan sirve. */
 export const NO_ACCOUNT = "NINGUNA";
 const EXPENSE_TYPES: readonly PucType[] = ["gasto", "costo"];
@@ -389,6 +391,12 @@ export async function chooseExpenseAccountWithAi(args: {
             locale: args.locale,
           }) },
       ],
+    }, {
+      // Solo las opciones de ESTA llamada (el cliente compartido no se toca):
+      // el operador espera con el formulario abierto, así que mejor fallar
+      // rápido y que elija a mano que reintentar durante minutos.
+      timeout: EXPENSE_AI_TIMEOUT_MS,
+      maxRetries: 0,
     });
     if (response.stop_reason === "refusal") return { ok: false, error: "no_match", detail: "refusal" };
     const toolUse = response.content.find(

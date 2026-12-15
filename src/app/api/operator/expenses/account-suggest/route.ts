@@ -4,6 +4,8 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
 import { chooseExpenseAccountWithAi } from "@/lib/erp/chartAi";
+import { hasEnoughExpenseData } from "@/lib/erp/expenseAccountAi";
+import { allowExpenseAccountAi } from "@/lib/erp/expenseAccountAiLimit";
 import { EXPENSE_DOCUMENT_TYPES } from "@/lib/erp/expenseTax";
 import type { ModuleSlug } from "@/lib/modules";
 import { locales } from "@/i18n/config";
@@ -29,6 +31,7 @@ const bodySchema = z.object({
  *  · 400 `invalid` cuerpo inválido o demasiado grande;
  *  · 422 `insufficient_data` sin descripción ni categoría;
  *  · 422 `no_match` / `empty_chart` sin cuenta adecuada;
+ *  · 429 `rate_limited` el comercio gastó su cupo (por minuto o por día);
  *  · 502 `ai_unavailable` sin API key o el modelo falló.
  * El proveedor se busca por id DENTRO del comercio de la sesión: el de otro
  * comercio no aporta su nombre.
@@ -53,6 +56,15 @@ async function POSTHandler(req: Request) {
     return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
   const b = parsed.data;
+  // Sin datos no se gasta cupo: se rechaza antes de contar.
+  if (!hasEnoughExpenseData({ description: b.description, category: b.category })) {
+    return NextResponse.json({ error: "insufficient_data" }, { status: 422 });
+  }
+  if (!(await allowExpenseAccountAi(ctx.restaurantId))) {
+    const res = NextResponse.json({ error: "rate_limited" }, { status: 429 });
+    res.headers.set("Retry-After", "60");
+    return res;
+  }
   const supplier = b.supplierId
     ? await db.supplier.findFirst({
         where: { id: b.supplierId, restaurantId: ctx.restaurantId },

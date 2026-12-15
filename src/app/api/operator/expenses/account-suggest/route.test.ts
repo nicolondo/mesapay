@@ -6,6 +6,7 @@ const m = vi.hoisted(() => ({
   ctx: { restaurantId: "r1", country: "CO", userId: "u1" } as Record<string, unknown>,
   supplierFindFirst: vi.fn(),
   choose: vi.fn(),
+  allow: vi.fn(),
 }));
 vi.mock("@/lib/secureApi", () => ({ secureApi: (h: unknown) => h }));
 vi.mock("@/lib/erp/access", () => ({
@@ -14,6 +15,7 @@ vi.mock("@/lib/erp/access", () => ({
 }));
 vi.mock("@/lib/db", () => ({ db: { supplier: { findFirst: m.supplierFindFirst } } }));
 vi.mock("@/lib/erp/chartAi", () => ({ chooseExpenseAccountWithAi: m.choose }));
+vi.mock("@/lib/erp/expenseAccountAiLimit", () => ({ allowExpenseAccountAi: m.allow }));
 
 import { POST } from "./route";
 
@@ -29,6 +31,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   m.ctx = { restaurantId: "r1", country: "CO", userId: "u1" };
   m.supplierFindFirst.mockResolvedValue(null);
+  m.allow.mockResolvedValue(true);
   m.choose.mockResolvedValue({
     ok: true,
     choice: { code: "513530", name: "Energía eléctrica", type: "gasto", reason: "Servicio de energía." },
@@ -93,6 +96,24 @@ describe("POST /api/operator/expenses/account-suggest", () => {
     expect(m.choose).toHaveBeenCalledWith(
       expect.objectContaining({ restaurantId: "r1", input: expect.objectContaining({ supplierName: null }) }),
     );
+  });
+
+  it("I2: con el cupo del comercio agotado → 429 rate_limited, sin llamar a la IA", async () => {
+    m.allow.mockResolvedValue(false);
+    const res = await post({ description: "Recibo de luz" });
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("60");
+    expect(await res.json()).toEqual({ error: "rate_limited" });
+    expect(m.allow).toHaveBeenCalledWith("r1");
+    expect(m.choose).not.toHaveBeenCalled();
+  });
+
+  it("sin datos suficientes responde 422 sin gastar cupo", async () => {
+    const res = await post({ description: " .. ", category: "" });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({ error: "insufficient_data" });
+    expect(m.allow).not.toHaveBeenCalled();
+    expect(m.choose).not.toHaveBeenCalled();
   });
 
   it("traduce los errores de la IA a estados", async () => {

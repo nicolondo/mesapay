@@ -8160,6 +8160,8 @@
     "expenseAccountAiNeedsData": "Escribe una descripción del gasto (o la categoría) para que la IA sugiera la cuenta.",
     "expenseAccountAiNoMatch": "La IA no encontró una cuenta de gasto adecuada en tu plan de cuentas. Elígela en la lista.",
     "expenseAccountAiUnavailable": "La IA no está disponible en este momento. Elige la cuenta en la lista o inténtalo más tarde.",
+    "expenseAccountAiRateLimited": "Usaste muchas sugerencias de IA seguidas. Espera un momento o elige la cuenta en la lista.",
+    "expenseAccountAiStale": "Cambiaste los datos del gasto mientras la IA buscaba, así que no se aplicó su sugerencia. Vuelve a tocar «Sugerir con IA».",
     "expenseAccountAuto": "Automática (por la categoría)",
     "expensePaidNow": "Ya está pagado",
     "fieldPayFromAccount": "Se pagó desde",

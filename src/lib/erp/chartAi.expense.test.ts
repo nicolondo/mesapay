@@ -58,6 +58,8 @@ describe("chooseExpenseAccountWithAi", () => {
     });
     const req = m.create.mock.calls[0]![0];
     expect(req.model).toBe("claude-test");
+    // I1: tope corto y sin reintentos en ESTA llamada (el SDK trae 10 min y 2 reintentos).
+    expect(m.create.mock.calls[0]![1]).toEqual({ timeout: 15_000, maxRetries: 0 });
     expect(req.tool_choice).toEqual({ type: "tool", name: "elegir_cuenta_gasto" });
   });
 
@@ -82,6 +84,13 @@ describe("chooseExpenseAccountWithAi", () => {
   it("«NINGUNA» es sin cuenta adecuada", async () => {
     m.create.mockResolvedValue(toolReply({ code: "NINGUNA", reason: "" }));
     await expect(run()).resolves.toEqual({ ok: false, error: "no_match" });
+  });
+
+  it("se agota el tiempo (APIConnectionTimeoutError) → ai_unavailable, sin reintentar", async () => {
+    m.create.mockRejectedValue(Object.assign(new Error("Request timed out."), { name: "APIConnectionTimeoutError" }));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await expect(run()).resolves.toEqual({ ok: false, error: "ai_unavailable" });
+    expect(m.create).toHaveBeenCalledTimes(1);
   });
 
   it("servicio caído → ai_unavailable", async () => {

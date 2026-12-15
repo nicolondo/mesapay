@@ -23,6 +23,8 @@ test.setTimeout(120_000);
 test.use({ actionTimeout: 15_000, navigationTimeout: 60_000 });
 const SHOTS = process.env.GASTOS_SHOTS_DIR;
 const MOCK_PORT = Number(process.env.EXPENSE_AI_MOCK_PORT ?? 0);
+/** Respuesta lenta del imitador: menos que el tope del servidor (15 s). */
+const SLOW_MS = 2_500;
 const db = new PrismaClient();
 const tenants: string[] = [];
 
@@ -47,6 +49,9 @@ test.beforeAll(async () => {
       }
       const m = prompt.match(/(\d{6}) · Servicios públicos/);
       const code = /luz|energ/i.test(prompt) && m ? m[1] : "NINGUNA";
+      // «LENTA»: contesta tarde, para las carreras con el formulario (I3).
+      const delay = prompt.includes("LENTA") ? SLOW_MS : 0;
+      setTimeout(() => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({
         id: "msg_local", type: "message", role: "assistant", model: j.model, stop_reason: "tool_use",
@@ -54,12 +59,13 @@ test.beforeAll(async () => {
         content: [{ type: "tool_use", id: "toolu_local", name: "elegir_cuenta_gasto",
           input: { code, reason: "El recibo de energía es un servicio público del local." } }],
       }));
+      }, delay);
     });
   });
   await new Promise<void>((ok) => mock!.listen(MOCK_PORT, "127.0.0.1", ok));
 });
 
-async function fixture(page: Page, info: { project: { name: string } }) {
+async function fixture(page: Page, info: { project: { name: string } }, opts: { costCenter?: boolean } = {}) {
   if (info.project.name === "desktop") await page.setViewportSize({ width: 1280, height: 800 });
   const token = randomUUID();
   const password = `Expense-local-${token}`;
@@ -68,6 +74,7 @@ async function fixture(page: Page, info: { project: { name: string } }) {
     enabledModules: ["accounting"], kitchenPrintEnabled: false, barPrintEnabled: false, invoiceAutoPrint: false,
   } });
   tenants.push(restaurant.id);
+  if (opts.costCenter) await db.costCenter.create({ data: { restaurantId: restaurant.id, name: "Cocina" } });
   const user = await db.user.create({ data: {
     restaurantId: restaurant.id, role: "operator", name: "Administrador de prueba",
     email: `expense-ai-${token}@example.test`, passwordHash: await bcrypt.hash(password, 4),
@@ -229,4 +236,109 @@ test("«Sugerir con IA» elige una cuenta existente, dice por qué y maneja erro
   const { expense } = await res.json();
   const stored = await db.expense.findUniqueOrThrow({ where: { id: expense.id } });
   expect(stored.accountCode).toMatch(/^5135/);
+});
+
+test("M1 y M2: el NIT exacto se elige al salir; corregir lo escrito apaga el aviso hasta volver a salir", async ({ page }, info) => {
+  const { supplier, dialog } = await fixture(page, info);
+  await basicFields(dialog, "Pedido de bebidas");
+  const supplierField = dialog.getByRole("combobox", { name: /^Proveedor/ });
+  const error = dialog.locator("#expense-supplier-error");
+  const description = dialog.getByRole("textbox", { name: "Descripción", exact: true });
+
+  // M1: pegar el NIT con puntos y DV y salir → queda elegido, sin aviso.
+  await supplierField.fill("901.944.469-1");
+  await description.click();
+  await expect(supplierField).toHaveValue(supplier.name);
+  await expect(error).toHaveCount(0);
+
+  // M2: con el aviso a la vista, seguir escribiendo lo apaga (no se
+  // reanuncia en cada tecla) y vuelve al salir, con el texto nuevo.
+  await dialog.getByRole("button", { name: "Quitar proveedor", exact: true }).click();
+  await supplierField.fill("Ferre");
+  await description.click();
+  await expect(error).toContainText("«Ferre»");
+  await supplierField.click();
+  await supplierField.press("End");
+  await supplierField.pressSequentially("tería");
+  await expect(error).toHaveCount(0);
+  await expect(supplierField).not.toHaveAttribute("aria-invalid", "true");
+  await description.click();
+  await expect(error).toContainText("«Ferretería»");
+});
+
+test("I3: una respuesta tardía no pisa la cuenta elegida a mano ni datos cambiados; Guardar la cancela", async ({ page }, info) => {
+  test.skip(!MOCK_PORT, "Necesita EXPENSE_AI_MOCK_PORT y la app apuntando al imitador");
+  const { dialog } = await fixture(page, info, { costCenter: true });
+  const account = dialog.getByRole("combobox", { name: "Cuenta del gasto", exact: true });
+  const suggest = dialog.getByRole("button", { name: "Sugerir con IA", exact: true });
+  const busy = dialog.getByRole("button", { name: "Buscando cuenta…", exact: true });
+  const line = dialog.locator("#expense-account-ai");
+  const description = dialog.getByRole("textbox", { name: "Descripción", exact: true });
+
+  // M4: con centros de costos, la cuenta y el centro van lado a lado y alineados.
+  if (info.project.name === "desktop") {
+    const a = await account.boundingBox();
+    const c = await dialog.getByRole("combobox", { name: /^Centro de costos/ }).boundingBox();
+    expect(Math.abs(a!.y - c!.y)).toBeLessThanOrEqual(1);
+    await account.scrollIntoViewIfNeeded();
+    await shot(page, info, "5-cuenta-y-centro-alineados");
+  }
+
+  // 1) Elige a mano mientras la IA busca: se cancela y su cuenta se queda.
+  await basicFields(dialog, "Recibo de luz LENTA");
+  await suggest.click();
+  await expect(busy).toBeVisible();
+  await account.click();
+  await account.fill("513595");
+  await dialog.getByRole("option", { name: /^513595/ }).click();
+  await expect(dialog.getByRole("listbox", { name: "Cuentas" })).toBeHidden();
+  await expect(suggest).toBeEnabled();
+  await page.waitForTimeout(SLOW_MS + 1_000);
+  await expect(account).toHaveValue(/^513595/);
+  await expect(line).toHaveText("");
+
+  // 2) Cambia la descripción mientras busca: no se aplica y lo dice.
+  await dialog.getByRole("button", { name: "Volver a «Automática (por la categoría)»", exact: true }).click();
+  await expect(account).toHaveValue(/^Automática/);
+  // La ✕ deja la lista abierta en el flujo: se cierra antes de tocar el botón.
+  await account.press("Escape");
+  await expect(dialog.getByRole("listbox", { name: "Cuentas" })).toBeHidden();
+  await suggest.click();
+  await expect(busy).toBeVisible();
+  await description.fill("Recibo de luz LENTA de diciembre");
+  await expect(line).toHaveText(/Cambiaste los datos del gasto mientras la IA buscaba/, { timeout: SLOW_MS + 5_000 });
+  await expect(account).toHaveValue(/^Automática/);
+  await account.scrollIntoViewIfNeeded();
+  await shot(page, info, "6-sugerencia-descartada");
+
+  // 3) Guardar con la sugerencia en vuelo guarda lo que se ve («Automática»).
+  await suggest.click();
+  await expect(busy).toBeVisible();
+  const saved = page.waitForResponse((r) => r.url().endsWith("/api/operator/expenses") && r.request().method() === "POST");
+  await dialog.getByRole("button", { name: "Guardar", exact: true }).click();
+  const res = await saved;
+  expect(res.status()).toBe(201);
+  const { expense } = await res.json();
+  await page.waitForTimeout(SLOW_MS + 500);
+  expect((await db.expense.findUniqueOrThrow({ where: { id: expense.id } })).accountCode).toBeNull();
+});
+
+test("M3: los avisos se leen en el tema oscuro", async ({ page }, info) => {
+  test.skip(!MOCK_PORT, "Necesita EXPENSE_AI_MOCK_PORT y la app apuntando al imitador");
+  const { dialog } = await fixture(page, info);
+  await page.evaluate(() => document.documentElement.setAttribute("data-op-theme", "dark"));
+  await basicFields(dialog, "FALLA del servicio");
+  const supplierField = dialog.getByRole("combobox", { name: /^Proveedor/ });
+  await supplierField.fill("Ferretería La Nueva");
+  await dialog.getByRole("textbox", { name: "Descripción", exact: true }).click();
+  await dialog.getByRole("button", { name: "Sugerir con IA", exact: true }).click();
+  const line = dialog.locator("#expense-account-ai");
+  await expect(line).toHaveText(/La IA no está disponible/);
+  const colors = await page.evaluate(() => ({
+    warn: getComputedStyle(document.getElementById("expense-account-ai")!).color,
+    danger: getComputedStyle(document.getElementById("expense-supplier-error")!).color,
+  }));
+  // Tokens del tema oscuro (#D9A75A y #EE7B6B), no los del claro.
+  expect(colors).toEqual({ warn: "rgb(217, 167, 90)", danger: "rgb(238, 123, 107)" });
+  await shot(page, info, "7-oscuro-avisos");
 });

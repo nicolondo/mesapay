@@ -3,6 +3,7 @@ import { computeNitDv } from "@/lib/erp/exogena";
 import {
   comboboxKeyAction,
   exactSupplierByName,
+  exactSupplierByTaxId,
   foldSearchText,
   rankSuppliers,
   supplierMatchTier,
@@ -180,5 +181,26 @@ describe("comboboxKeyAction (teclado)", () => {
   });
   it("sin opciones, las flechas no hacen nada", () => {
     expect(run({ key: "ArrowDown", optionCount: 0, active: -1, createIndex: -1 }).action).toEqual({ kind: "none" });
+  });
+});
+
+describe("exactSupplierByTaxId (M1: NIT pegado y salir del campo)", () => {
+  const items = [
+    { id: "s1", name: "Distribuidora Andina", taxId: "901944469-1" },
+    { id: "s2", name: "Ferretería", taxId: "800123456" },
+    { id: "s3", name: "Gemela A", taxId: "222333444" },
+    { id: "s4", name: "Gemela B", taxId: "222.333.444" },
+  ];
+  it("elige el proveedor con ese NIT, con o sin puntos, guion o DV", () => {
+    for (const q of ["901944469-1", "901.944.469-1", "9019444691", "901944469", " 901 944 469 - 1 "]) {
+      expect(exactSupplierByTaxId(items, q)?.id).toBe("s1");
+    }
+    expect(exactSupplierByTaxId(items, "800.123.456")?.id).toBe("s2");
+  });
+  it("no elige con un número corto, con texto, sin coincidencia o con dos iguales", () => {
+    expect(exactSupplierByTaxId(items, "90194")).toBeNull();
+    expect(exactSupplierByTaxId(items, "Distribuidora")).toBeNull();
+    expect(exactSupplierByTaxId(items, "123456789")).toBeNull();
+    expect(exactSupplierByTaxId(items, "222333444")).toBeNull();
   });
 });

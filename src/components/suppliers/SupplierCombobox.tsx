@@ -7,6 +7,7 @@ import { Icon } from "@/components/ui/Icon";
 import {
   comboboxKeyAction,
   exactSupplierByName,
+  exactSupplierByTaxId,
   rankSuppliers,
   type SupplierSearchItem,
 } from "@/lib/suppliers/supplierSearch";
@@ -47,6 +48,12 @@ export type SupplierComboboxProps = {
    * perder lo escrito. Sin esta propiedad el campo se comporta como antes.
    */
   onUnmatchedTextChange?: (text: string | null) => void;
+  /**
+   * Opcional: al salir del campo con el NIT exacto de UN proveedor (con o
+   * sin puntos, guion o DV), lo elige, igual que con el nombre exacto. Por
+   * defecto no, para no cambiar los demás formularios.
+   */
+  matchTaxIdOnBlur?: boolean;
 };
 
 const RECENT_KEY = "mesapay.recentSuppliers";
@@ -132,6 +139,7 @@ export function SupplierCombobox({
   "aria-describedby": ariaDescribedBy,
   "aria-invalid": ariaInvalid,
   onUnmatchedTextChange,
+  matchTaxIdOnBlur = false,
 }: SupplierComboboxProps) {
   const t = useTranslations("supplierCombobox");
   const listId = useId();
@@ -245,8 +253,10 @@ export function SupplierCombobox({
     if (wrapperRef.current?.contains(e.relatedTarget as Node | null)) return;
     closeList();
     if (query === null || value !== null) return;
-    // Escribió el nombre completo sin elegirlo: lo tomamos.
-    const exact = exactSupplierByName(suppliers, query);
+    // Escribió el nombre completo (o, si se pidió, el NIT) sin elegirlo: lo tomamos.
+    const exact =
+      exactSupplierByName(suppliers, query) ??
+      (matchTaxIdOnBlur ? exactSupplierByTaxId(suppliers, query) : null);
     if (exact) {
       setRecentIds(rememberRecent(exact.id));
       setQuery(null);

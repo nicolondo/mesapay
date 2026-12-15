@@ -154,6 +154,13 @@ export const UNRELATED_MODELS: Readonly<Record<string, string>> = {
   CreditNoteFileSeries: "Consecutivo de nombres de archivo DIAN por NIT: ídem.",
   SupportDocumentSeries:
     "Consecutivo del documento soporte y de su nota de ajuste por NIT y ambiente: los números usados quedan quemados.",
+  WaConnection: "Sesión del administrador de plataforma.",
+  WaAuthKey: "Claves de la sesión de WhatsApp de plataforma.",
+  WaChat: "Buzón de plataforma vinculado al CRM, que se conserva.",
+  WaMessage: "Historial del buzón de plataforma.",
+  WaOutbox: "Cola e idempotencia del buzón de plataforma.",
+  WaAgentRun: "Ejecuciones del agente de plataforma.",
+  WaAgentSettings: "Configuración del agente de plataforma.",
   CrmMcpClient: "Cliente OAuth de plataforma.",
   CrmMcpGrant: "Autorización vinculada al usuario de plataforma.",
   CrmMcpCode: "Código de un solo uso vinculado a la autorización.",

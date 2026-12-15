@@ -135,7 +135,7 @@ describe("CRM connector mutations", () => {
     tx.crmLead.findFirst.mockResolvedValue(row);
     expect(await tools.get("buscar_prospectos")!.execute({ origen: "apollo" })).toEqual([{ ...row, origen: "apollo" }]);
     expect(tx.crmLead.findMany.mock.lastCall![0].where.AND).toEqual([
-      { assignedToUserId: { in: ["seller"] } }, expect.objectContaining({ dataSource: "apollo", createdVia: { not: "import" } }),
+      { assignedToUserId: { in: ["seller"] } }, expect.objectContaining({ dataSource: "apollo", createdVia: { in: ["manual", "mcp"] } }),
     ]);
     expect(await tools.get("ver_prospecto")!.execute({ id })).toMatchObject({ ...row, origen: "apollo" });
   });

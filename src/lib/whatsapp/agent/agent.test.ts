@@ -104,9 +104,10 @@ describe("numeric evidence", () => {
     "rejects unapproved time %s", text => expect(validateReply({ mensajes: [text] })).toEqual({ code: "pricing" }));
   it("normalizes durations but never converts a currency or discount", () => {
     const evidence = ["Today we pay 200 mil, 4 % on cards and $5.000 elsewhere. We opened 2 years ago."];
-    const messages = ["Entonces llevan 2 años y hoy pagan 200 mil.", "Con sus 3 sedes y 40 mesas."];
+    const messages = ["Con sus 3 sedes y 40 mesas."];
+    evidence.push("Tenemos 3 sedes y 40 mesas");
     expect(validateReply({ mensajes: messages }, "", evidence)).toEqual({ messages });
-    for (const text of ["$5", "$5 mil", "5 %", "200 millones", "2 horas", "5000 pesos", "4%"]) {
+    for (const text of ["$5", "$5 mil", "5 %", "200 millones", "2 horas", "5000 pesos", "4%", "4 %", "200 mil", "$5.000", "2 años"]) {
       expect(validateReply({ mensajes: [text] }, "", evidence)).toEqual({ code: "pricing" });
     }
   });

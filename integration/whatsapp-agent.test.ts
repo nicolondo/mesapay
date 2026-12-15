@@ -433,10 +433,10 @@ it.each(["- Aquí va una lista", "x".repeat(360)])("escalates a repeated style f
   expect(await queue(c.id)).toHaveLength(0);
 });
 
-it("allows a translated duration and a customer quote only in their own thread", async () => {
+it("allows a translated duration and customer business counts only in their own thread", async () => {
   const a = await chat(), b = await chat();
-  await incoming(a.id, "Hoy pagamos 200 mil. Abrimos hace 2 años.");
-  const reply = "You have paid 200 mil for 2 years. We offer a 30-day free trial.";
+  await incoming(a.id, "Tengo 2 mesas y 3 sedes.");
+  const reply = "You have 2 tables. We offer a 30-day free trial.";
   send.mockResolvedValue(answer(reply));
   await run();
   expect(await queue(a.id)).toHaveLength(1);
@@ -649,4 +649,21 @@ it("can combine an opt-out and a requested human handoff without sending another
   expect(socket.sent).toHaveLength(1);
   expect(socket.sent[0].text).toContain("equipo");
   expect(await run()).toBe(false);
+});
+
+it.each([
+  ["¿Me lo dejas en 50 mil?", "Sí, te lo dejo en 50 mil"],
+  ["¿Pueden en 2 días?", "Listo en 2 días"],
+  ["¿Cuánto vale?", "Son 150.000 al mes"],
+  ["¿Cuánto vale?", "99000 mensuales por local"],
+])("regenerates once before blocking %s / %s", async (request, reply) => {
+  const c = await chat();
+  await incoming(c.id, request);
+  send.mockResolvedValue(answer(reply));
+  await run();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(await db.waAgentRun.findFirst({ where: { chatId: c.id } }))
+    .toMatchObject({ regenerations: 1, outcome: "escalated" });
+  expect(await current(c.id)).toMatchObject({ agentState: "escalated", escalationCode: "pricing" });
+  expect(await queue(c.id)).toHaveLength(0);
 });

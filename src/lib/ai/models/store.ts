@@ -12,7 +12,7 @@ export const REFRESH_MS = 6 * 60 * 60 * 1000;
 type Snapshot = { models: Model[]; selections: Selections; checkedAt: Date };
 type Options = {
   force?: boolean;
-  rejected?: string;
+  rejected?: string[];
   save?: { usage: Usage; model: string | null };
 };
 const memory = new Map<string, Snapshot & { version: number }>();
@@ -26,19 +26,19 @@ function snapshot(row: AiModelCatalog): Snapshot {
   return { models: row.models as Model[], selections: row.selections as Selections, checkedAt: row.checkedAt };
 }
 
-export async function fetchModels(client: Anthropic, preferred: string[], rejected?: string) {
+export async function fetchModels(client: Anthropic, preferred: string[], rejected?: string[]) {
   const models: Model[] = [];
   const options = { timeout: 5000, maxRetries: 0 };
   for await (const info of client.models.list({ limit: 100 }, options)) {
-    if (info.id !== rejected) models.push(describeModel(info));
+    if (!rejected?.includes(info.id)) models.push(describeModel(info));
   }
   // La lista puede contener únicamente el ID fechado detrás de un alias activo.
   for (const id of new Set(preferred)) {
-    if (id === rejected || models.some(m => m.id === id) ||
+    if (rejected?.includes(id) || models.some(m => m.id === id) ||
         !models.some(m => m.id.startsWith(id + "-") && /^\d{8}$/.test(m.id.slice(id.length + 1)))) continue;
     try {
       const info = await client.models.retrieve(id, {}, options);
-      if (info.id !== rejected) models.push({ ...describeModel(info), id });
+      if (!rejected?.includes(info.id)) models.push({ ...describeModel(info), id });
     } catch (error) {
       if (!(error instanceof Error && "status" in error && error.status === 404)) throw error;
     }
@@ -75,7 +75,7 @@ export async function resolveUses(client: Anthropic, uses: Usage[], options: Opt
     const settings = new Map((await tx.aiModelPreference.findMany()).map(p => [p.usage, p.model]));
     const preferred = (u: Usage) => preferredFor(u, settings.get(u));
     const check = !previous || !fresh(previous.checkedAt) || options.force ||
-      (options.rejected && previous.models.some(m => m.id === options.rejected));
+      (options.rejected && previous.models.some(m => options.rejected?.includes(m.id)));
     let models = previous?.models ?? [];
     let checkedAt = previous?.checkedAt ?? new Date(0);
     if (check) {
@@ -123,7 +123,7 @@ export async function resolveUses(client: Anthropic, uses: Usage[], options: Opt
   return value;
 }
 
-export async function resolveModel(client: Anthropic, usage: Usage, rejected?: string) {
+export async function resolveModel(client: Anthropic, usage: Usage, rejected?: string[]) {
   const { models, selections } = await resolveUses(client, [usage], { rejected });
   const model = models.find(m => m.id === selections[usage]?.effective);
   if (!model) throw new Error("no_compatible_model");

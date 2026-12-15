@@ -54,3 +54,18 @@ it("conserva el reemplazo, registra las transiciones una vez y no cruza de famil
   await expect(resolveModel(client, "insights")).rejects.toThrow("no_compatible_model");
   expect(await db.aiModelEvent.count({ where: { scope } })).toBe(2);
 });
+
+it("reemplaza tras 404 aun con una lista atrasada y persiste para el siguiente mensaje", async () => {
+  const { withModel } = await import("../src/lib/ai/models/retry");
+  const { client, list } = fake([old, next]);
+  const send = vi.fn(async (model: { id: string }) => {
+    if (model.id === old) throw { status: 404, error: { error: { type: "not_found_error", message: "model: " + old } } };
+    return model.id;
+  });
+  expect(await withModel(client, "insights", send)).toBe(next);
+  expect(await withModel(client, "insights", send)).toBe(next);
+  expect(send.mock.calls.map(([m]) => m.id)).toEqual([old, next, next]);
+  expect(list).toHaveBeenCalledTimes(2);
+  const row = await db.aiModelCatalog.findUniqueOrThrow({ where: { scope: scopeFor(client) } });
+  expect(row.selections).toMatchObject({ insights: { effective: next } });
+});

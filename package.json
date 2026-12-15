@@ -34,7 +34,7 @@
     "and_ff >= 107"
   ],
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.98.0",
+    "@anthropic-ai/sdk": "^0.98.1",
     "@auth/core": "^0.41.2",
     "@auth/prisma-adapter": "^2.11.2",
     "@fontsource/noto-sans": "^5.3.0",

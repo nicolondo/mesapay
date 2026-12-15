@@ -1,0 +1,120 @@
+import { randomBytes } from "node:crypto";
+import type { Prisma, WaOutbox } from "@prisma/client";
+import { decrypt, encrypt } from "@/lib/crypto";
+import { db } from "@/lib/db";
+import { lockChat } from "./chats";
+import { lockActiveLease } from "./connection";
+
+type Outgoing = Pick<WaOutbox, "chatId" | "idempotencyKey"> & {
+  author: "agent" | "owner_panel";
+  text: string;
+  waMessageId?: string;
+  agentRunId?: string;
+  notBefore?: Date;
+  status?: "proposed" | "queued";
+};
+
+export async function enqueue({ text, waMessageId, ...data }: Outgoing) {
+  return db.$transaction(async tx => {
+    const chat = await lockChat(tx, data.chatId);
+    if (chat.kind !== "individual" || chat.storage === "excluded") throw new Error("WA_CHAT_UNAVAILABLE");
+    // En T2 el transporte puede proporcionar su propio id. Nunca se regenera al reclamar.
+    await tx.waOutbox.createMany({
+      data: [{ ...data, textEnc: encrypt(text), waMessageId: waMessageId ?? randomBytes(16).toString("hex").toUpperCase() }],
+      skipDuplicates: true,
+    });
+    const row = await tx.waOutbox.findUnique({ where: { idempotencyKey: data.idempotencyKey } });
+    if (!row || row.chatId !== chat.id) throw new Error("WA_OUTBOX_KEY_CONFLICT");
+    return row;
+  });
+}
+
+export async function claimNext(leaseEpoch: number) {
+  return db.$transaction(async tx => {
+    if (!await lockActiveLease(tx, leaseEpoch)) return null;
+    const ready = {
+      status: "queued", notBefore: { lte: new Date() }, textEnc: { not: null },
+    } satisfies Prisma.WaOutboxWhereInput;
+    const next = await tx.waOutbox.findFirst({
+      where: { ...ready, chat: { kind: "individual", storage: "full" } },
+      orderBy: [{ notBefore: "asc" }, { id: "asc" }],
+      select: { id: true },
+    });
+    if (!next) return null;
+    const { count } = await tx.waOutbox.updateMany({
+      where: { ...ready, id: next.id },
+      data: { status: "sending", leaseEpoch, attempts: { increment: 1 } },
+    });
+    if (!count) return null;
+    const { textEnc, ...row } = await tx.waOutbox.findUniqueOrThrow({ where: { id: next.id } });
+    return { ...row, leaseEpoch, text: decrypt(textEnc!) };
+  });
+}
+
+// Un resultado tardío no puede cerrar un intento posterior, ni siquiera si
+// ambos pertenecen a la misma época. Un eco confirmado también gana la carrera.
+type Claim = Pick<WaOutbox, "id" | "attempts"> & { leaseEpoch: number };
+
+async function finish({ id, leaseEpoch, attempts }: Claim, data: Prisma.WaOutboxUpdateManyMutationInput) {
+  return db.$transaction(async tx => {
+    if (!await lockActiveLease(tx, leaseEpoch)) return false;
+    const { count } = await tx.waOutbox.updateMany({
+      where: { id, status: "sending", attempts, leaseEpoch }, data,
+    });
+    return count === 1;
+  });
+}
+
+export function markSent(claim: Claim, sentAt = new Date()) {
+  return finish(claim, { status: "sent", sentAt, lastError: null });
+}
+
+// Sólo para fallos inequívocos anteriores al envío. Nunca reintentar una
+// entrega ambigua sin reconciliar el eco del waMessageId original.
+export function markFailed(claim: Claim, errorCode: string, maxAttempts = 3) {
+  const retry = claim.attempts < maxAttempts;
+  const delay = Math.min(300_000, 1000 * 2 ** (claim.attempts - 1));
+  return finish(claim, {
+    status: retry ? "queued" : "failed", lastError: errorCode,
+    ...(retry ? { notBefore: new Date(Date.now() + delay) } : {}),
+  });
+}
+
+export function markUncertain(claim: Claim, errorCode: string) {
+  return finish(claim, { status: "uncertain", lastError: errorCode });
+}
+
+// Tras un relevo las filas en vuelo de la época anterior quedan pendientes
+// de reconciliación con el eco, nunca disponibles para claimNext.
+export async function markAbandonedUncertain(leaseEpoch: number) {
+  return db.$transaction(async tx => {
+    if (!await lockActiveLease(tx, leaseEpoch)) return 0;
+    const { count } = await tx.waOutbox.updateMany({
+      where: { status: "sending", leaseEpoch: { lt: leaseEpoch } },
+      data: { status: "uncertain", lastError: "lease_lost" },
+    });
+    return count;
+  });
+}
+
+export async function cancelQueuedForChat(chatId: string, cancelReason: string) {
+  const { count } = await db.waOutbox.updateMany({
+    where: { chatId, status: { in: ["queued", "proposed"] } }, data: { status: "cancelled", cancelReason },
+  });
+  return count;
+}
+
+export async function approve(id: string) {
+  const { count } = await db.waOutbox.updateMany({
+    where: { id, status: "proposed", chat: { kind: "individual", storage: "full" } },
+    data: { status: "queued" },
+  });
+  return count === 1;
+}
+
+export async function reject(id: string) {
+  const { count } = await db.waOutbox.updateMany({
+    where: { id, status: "proposed" }, data: { status: "cancelled", cancelReason: "rejected" },
+  });
+  return count === 1;
+}

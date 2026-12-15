@@ -1,4 +1,5 @@
-import { compareDateIso, compareText, sortParamsSchema, stableSortRows, type TableSort } from "@/lib/tableSort";
+import type { Prisma } from "@prisma/client";
+import { compareDateIso, sortParamsSchema, stableSortRows, type SortDir, type TableSort } from "@/lib/tableSort";
 
 export const ENTRY_SORT_COLUMNS = ["date", "voucher", "thirdParty", "memo", "source", "total"] as const;
 export type EntrySortColumn = (typeof ENTRY_SORT_COLUMNS)[number];
@@ -55,4 +56,40 @@ function keyOf(row: EntrySortRow, column: string) {
 export function sortEntryRows(rows: readonly EntrySortRow[], sort: TableSort<EntrySortColumn>): EntrySortRow[] {
   const tie = (a: EntrySortRow, b: EntrySortRow) => defaultEntryCompare(a, b);
   return stableSortRows(rows, sort, keyOf, tie, tie);
+}
+
+/** Total = Σ débitos de líneas; no existe como columna en BD → orden en memoria con tope. */
+export const ENTRY_SORT_IN_MEMORY_COLUMN: EntrySortColumn = "total";
+
+/**
+ * Máximo de comprobantes que se cargan para ordenar por total en memoria
+ * (conjunto ya filtrado por fecha/búsqueda). Por encima de esto el API
+ * ignora `sort=total` y vuelve al orden por defecto del libro.
+ */
+export const ENTRIES_IN_MEMORY_SORT_MAX = 5_000;
+
+export function entrySortUsesInMemory(sort: TableSort<EntrySortColumn>): boolean {
+  return sort?.column === ENTRY_SORT_IN_MEMORY_COLUMN;
+}
+
+/** Columnas mapeadas a campos (o relaciones) de `JournalEntry`; desempate estable por id. */
+export function entriesPrismaOrderBy(
+  sort: TableSort<EntrySortColumn>,
+): Prisma.JournalEntryOrderByWithRelationInput[] {
+  const dir = sort!.dir as SortDir;
+  const idTie = { id: dir } as const;
+  switch (sort!.column) {
+    case "date":
+      return [{ date: dir }, idTie];
+    case "voucher":
+      return [{ voucherNumber: { sort: dir, nulls: "last" } }, idTie];
+    case "thirdParty":
+      return [{ thirdPartyName: { sort: dir, nulls: "last" } }, idTie];
+    case "memo":
+      return [{ memo: { sort: dir, nulls: "last" } }, idTie];
+    case "source":
+      return [{ source: dir }, idTie];
+    default:
+      return [{ date: "desc" }, { id: "desc" }];
+  }
 }

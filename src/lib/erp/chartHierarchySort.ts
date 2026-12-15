@@ -1,4 +1,4 @@
-import { compareText, stableSortRows, type TableSort } from "@/lib/tableSort";
+import { stableSortRows, type TableSort } from "@/lib/tableSort";
 
 export const CHART_SORT_COLUMNS = ["code", "name", "type"] as const;
 export type ChartSortColumn = (typeof CHART_SORT_COLUMNS)[number];

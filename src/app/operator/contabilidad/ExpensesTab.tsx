@@ -14,7 +14,9 @@
 // columnas — consecutivo, fecha, proveedor, categoría, total a pagar,
 // estado. Celular: tarjeta de dos líneas.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { MobileTableSort } from "@/components/table/MobileTableSort";
+import { EXPENSE_SORT_COLUMNS, type ExpenseSortColumn } from "@/lib/erp/expenseSort";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import type { Locale } from "@/i18n/config";
@@ -31,7 +33,6 @@ import {
   type ExpensePeriod,
   type ExpenseStatusFilter,
 } from "@/lib/erp/expenseListParams";
-import { type ExpenseSortColumn } from "@/lib/erp/expenseSort";
 import { cycleTableSort } from "@/lib/tableSort";
 import { SortableHeaderCell } from "@/components/table/SortableTh";
 import { SupplierCombobox } from "@/components/suppliers/SupplierCombobox";
@@ -248,6 +249,23 @@ export function ExpensesTab({
     navigate({ sort: cycleTableSort(filters.sort, column), page: 1 });
   }
 
+  const sortColumns = useMemo(
+    () =>
+      ({
+        number: t("expColNumber"),
+        date: t("expColDate"),
+        supplier: t("expColSupplier"),
+        category: t("expColCategory"),
+        total: t("expColTotal"),
+        status: t("expColStatus"),
+      }) satisfies Record<ExpenseSortColumn, string>,
+    [t],
+  );
+  const mobileSortCols = useMemo(
+    () => EXPENSE_SORT_COLUMNS.map((key) => ({ key, label: sortColumns[key] })),
+    [sortColumns],
+  );
+
   const exportHref = `/api/operator/accounting/export?book=expenses&${expenseListParams({ ...filters, page: 1 }).toString()}`;
   const summary = data?.summary;
 
@@ -429,6 +447,12 @@ export function ExpensesTab({
 
       {/* ── Lista ── */}
       <section id={LIST_ID} aria-label={t("tabExpenses")} aria-busy={stale} className="scroll-mt-4">
+        <MobileTableSort
+          sort={filters.sort}
+          columns={mobileSortCols}
+          hideAbove="3xl"
+          onSortChange={(sort) => navigate({ sort, page: 1 })}
+        />
         {loadErr && !data ? (
           <div role="alert" className="text-sm text-danger">
             {t("errLoadFailed")}

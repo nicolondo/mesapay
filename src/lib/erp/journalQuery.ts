@@ -10,7 +10,14 @@ import { db } from "@/lib/db";
 import { getAccountingConfig, isMonthClosed } from "./cierre";
 import { canMutateManual, canReverse, monthOf } from "./journalManual";
 import { centsToNumber, lineCentsToNumbers } from "./ledgerCents";
-import { parseEntrySort, sortEntryRows, type EntrySortColumn } from "./entriesSort";
+import {
+  ENTRIES_IN_MEMORY_SORT_MAX,
+  entriesPrismaOrderBy,
+  entrySortUsesInMemory,
+  parseEntrySort,
+  sortEntryRows,
+  type EntrySortColumn,
+} from "./entriesSort";
 import type { TableSort } from "@/lib/tableSort";
 
 export const ENTRIES_PAGE_SIZE = 50;
@@ -185,16 +192,19 @@ export async function listEntries(
   );
   const sort = params.sort ?? null;
 
-  if (sort) {
+  if (sort && entrySortUsesInMemory(sort)) {
     const offset = Math.max(0, Math.floor(params.offset ?? 0));
-    const [rows, total] = await Promise.all([
-      db.journalEntry.findMany({
-        where: base,
-        orderBy: ENTRIES_ORDER,
-        include: { lines: { select: { debitCents: true } } },
-      }),
-      db.journalEntry.count({ where: base }),
-    ]);
+    const total = await db.journalEntry.count({ where: base });
+    const effective = total > ENTRIES_IN_MEMORY_SORT_MAX ? null : sort;
+    if (!effective) {
+      return listEntries(restaurantId, { ...params, sort: null, offset: null, cursor: null });
+    }
+    const rows = await db.journalEntry.findMany({
+      where: base,
+      orderBy: ENTRIES_ORDER,
+      take: ENTRIES_IN_MEMORY_SORT_MAX,
+      include: { lines: { select: { debitCents: true } } },
+    });
     const sortable = rows.map((e) => ({
       id: e.id,
       date: e.date.toISOString(),
@@ -205,13 +215,34 @@ export async function listEntries(
       totalCents: e.lines.reduce((s, l) => s + centsToNumber(l.debitCents), 0),
       createdAt: e.createdAt.toISOString(),
     }));
-    const sorted = sortEntryRows(sortable, sort);
+    const sorted = sortEntryRows(sortable, effective);
     const slice = sorted.slice(offset, offset + limit + 1);
     const hasMore = slice.length > limit;
     const pageIds = (hasMore ? slice.slice(0, limit) : slice).map((r) => r.id);
     const byId = new Map(rows.map((e) => [e.id, e]));
     return {
       entries: pageIds.map((id) => mapEntryRow(byId.get(id)!)),
+      nextCursor: hasMore ? String(offset + limit) : null,
+      total,
+    };
+  }
+
+  if (sort) {
+    const offset = Math.max(0, Math.floor(params.offset ?? 0));
+    const [rows, total] = await Promise.all([
+      db.journalEntry.findMany({
+        where: base,
+        orderBy: entriesPrismaOrderBy(sort),
+        skip: offset,
+        take: limit + 1,
+        include: { lines: { select: { debitCents: true } } },
+      }),
+      db.journalEntry.count({ where: base }),
+    ]);
+    const hasMore = rows.length > limit;
+    const page = hasMore ? rows.slice(0, limit) : rows;
+    return {
+      entries: page.map(mapEntryRow),
       nextCursor: hasMore ? String(offset + limit) : null,
       total,
     };
@@ -252,6 +283,8 @@ export async function listEntries(
 export function entriesSortFromSearchParams(sp: URLSearchParams): TableSort<EntrySortColumn> {
   return parseEntrySort(sp);
 }
+
+export { ENTRIES_IN_MEMORY_SORT_MAX, ENTRY_SORT_IN_MEMORY_COLUMN } from "./entriesSort";
 
 // ── Detalle ─────────────────────────────────────────────────────────────────
 

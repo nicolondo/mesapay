@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { SortableTh } from "@/components/table/SortableTh";
 import { useClientTableSort } from "@/hooks/useClientTableSort";
-import { sortBankLines, type BankSortColumn } from "@/lib/erp/accountingClientSort";
+import { BANK_SORT_COLUMNS, sortBankLines, type BankSortColumn } from "@/lib/erp/accountingClientSort";
+import { MobileTableSort } from "@/components/table/MobileTableSort";
 import { useLocale, useTranslations } from "next-intl";
 import { formatMoney } from "@/lib/format";
 import type { Locale } from "@/i18n/config";
@@ -99,7 +100,19 @@ export function BancosTab({ currency }: { currency: string }) {
   const bankCode = bankAccount || defaultBank || "";
 
   const money = (c: number) => formatMoney(c, { currency, locale });
-  const { sort, toggle: toggleSort } = useClientTableSort<BankSortColumn>();
+  const { sort, setSort, toggle: toggleSort } = useClientTableSort<BankSortColumn>();
+  const bankSortCols = useMemo(
+    () =>
+      BANK_SORT_COLUMNS.map((key) => ({
+        key,
+        label: {
+          date: t("bankColDate"),
+          description: t("bankColDescription"),
+          amount: t("bankColAmount"),
+        }[key],
+      })),
+    [t],
+  );
   const sortedLines = useMemo(() => (lines ? sortBankLines(lines, sort) : []), [lines, sort]);
   const thCls =
     "px-3 py-1.5 text-left font-mono text-[9px] uppercase tracking-wider font-normal text-op-muted";
@@ -327,6 +340,7 @@ export function BancosTab({ currency }: { currency: string }) {
           <div className="border-b border-op-border bg-op-bg px-4 py-2 font-mono text-[10px] tracking-wider uppercase text-op-muted">
             {t("bankPendingCount", { count: lines.length })}
           </div>
+          <MobileTableSort sort={sort} columns={bankSortCols} onSortChange={setSort} className="mx-4 mt-3" />
           <table className="hidden md:table w-full text-sm">
             <thead>
               <tr>

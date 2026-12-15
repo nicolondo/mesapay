@@ -10,7 +10,8 @@ import { fractionDigitsFor, majorToCents } from "./comprobantes/shared";
 import { CardFact, pillCls } from "./CardFact";
 import { SortableTh } from "@/components/table/SortableTh";
 import { useClientTableSort } from "@/hooks/useClientTableSort";
-import { sortBudgetRows, type BudgetSortColumn } from "@/lib/erp/accountingClientSort";
+import { BUDGET_SORT_COLUMNS, sortBudgetRows, type BudgetSortColumn } from "@/lib/erp/accountingClientSort";
+import { MobileTableSort } from "@/components/table/MobileTableSort";
 
 type Center = { id: string; name: string; active: boolean };
 type AccountOption = { code: string; name: string };
@@ -239,7 +240,22 @@ export function PresupuestoTab({ month, currency }: { month: string; currency: s
       }),
     [locale],
   );
-  const { sort, toggle: toggleSort } = useClientTableSort<BudgetSortColumn>();
+  const { sort, setSort, toggle: toggleSort } = useClientTableSort<BudgetSortColumn>();
+  const budgetSortCols = useMemo(
+    () =>
+      BUDGET_SORT_COLUMNS.map((key) => ({
+        key,
+        label: {
+          account: t("budgetColAccount"),
+          center: t("budgetColCenter"),
+          budget: t("budgetColBudget"),
+          actual: t("budgetColActual"),
+          variance: t("budgetColVariance"),
+          pct: t("budgetColPct"),
+        }[key],
+      })),
+    [t],
+  );
   const execRows = useMemo(
     () => (exec ? sortBudgetRows(exec.rows, sort) : []),
     [exec, sort],
@@ -410,6 +426,7 @@ export function PresupuestoTab({ month, currency }: { month: string; currency: s
           <div className="p-6 text-center text-sm text-op-muted">{t("budgetEmpty")}</div>
         ) : (
           <>
+          <MobileTableSort sort={sort} columns={budgetSortCols} onSortChange={setSort} className="mx-4 mt-3" />
           {/* Tabla (md+): el scroll, si hace falta, queda dentro de la tarjeta. */}
           <div className="report-table">
             <table className="w-full text-sm">

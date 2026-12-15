@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import { SortableHeaderCell } from "@/components/table/SortableTh";
 import { useClientTableSort } from "@/hooks/useClientTableSort";
-import { sortChartHierarchy, type ChartSortColumn } from "@/lib/erp/chartHierarchySort";
+import { CHART_SORT_COLUMNS, sortChartHierarchy, type ChartSortColumn } from "@/lib/erp/chartHierarchySort";
+import { MobileTableSort } from "@/components/table/MobileTableSort";
 
 type ImportIssue = {
   line: number;
@@ -303,7 +304,19 @@ export function PlanCuentasTab() {
   }
 
   // Filtro por código/nombre que conserva las agrupadoras padres del match.
-  const { sort, toggle: toggleSort } = useClientTableSort<ChartSortColumn>();
+  const { sort, setSort, toggle: toggleSort } = useClientTableSort<ChartSortColumn>();
+  const chartSortCols = useMemo(
+    () =>
+      CHART_SORT_COLUMNS.map((key) => ({
+        key,
+        label: {
+          code: t("chartCodeLabel"),
+          name: t("chartNameLabel"),
+          type: t("chartColType"),
+        }[key],
+      })),
+    [t],
+  );
   const filtered = useMemo(() => {
     if (!accounts) return [];
     const term = q.trim().toLowerCase();
@@ -583,6 +596,7 @@ export function PlanCuentasTab() {
         className="w-full min-h-[44px] px-4 rounded-full border border-op-border bg-op-surface text-sm focus:outline-none focus:border-op-text/40"
       />
       <div className="rounded-2xl border border-op-border bg-op-surface overflow-hidden">
+        <MobileTableSort sort={sort} columns={chartSortCols} hideAbove="sm" onSortChange={setSort} className="m-3 mb-0" />
         <div
           role="row"
           className="hidden sm:grid grid-cols-[minmax(5rem,auto)_1fr_auto] gap-x-2.5 px-3 py-2 border-b border-op-border bg-op-bg/80 font-mono text-[9px] uppercase tracking-wider text-op-muted"

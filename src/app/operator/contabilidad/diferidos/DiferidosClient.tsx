@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { SortableTh } from "@/components/table/SortableTh";
 import { useClientTableSort } from "@/hooks/useClientTableSort";
-import { sortDeferredRows, type DeferredSortColumn } from "@/lib/erp/accountingClientSort";
+import { DEFERRED_SORT_COLUMNS, sortDeferredRows, type DeferredSortColumn } from "@/lib/erp/accountingClientSort";
+import { MobileTableSort } from "@/components/table/MobileTableSort";
 import { useLocale, useTranslations } from "next-intl";
 import { MoneyInput } from "@/components/MoneyInput";
 import { formatMoney } from "@/lib/format";
@@ -50,7 +51,23 @@ export function DiferidosClient({ currency }: { currency: string }) {
   const [targetCode, setTargetCode] = useState("");
   const [costCenterId, setCostCenterId] = useState("");
   const [notes, setNotes] = useState("");
-  const { sort, toggle: toggleSort } = useClientTableSort<DeferredSortColumn>();
+  const { sort, setSort, toggle: toggleSort } = useClientTableSort<DeferredSortColumn>();
+  const deferredSortCols = useMemo(
+    () =>
+      DEFERRED_SORT_COLUMNS.map((key) => ({
+        key,
+        label: {
+          name: t("colName"),
+          kind: t("colKind"),
+          total: t("colTotal"),
+          amortized: t("colAmortized"),
+          balance: t("colBalance"),
+          months: t("colMonths"),
+          status: t("colStatus"),
+        }[key],
+      })),
+    [t],
+  );
   const sortedItems = useMemo(() => {
     if (!data) return [];
     return sortDeferredRows(data.items, sort);
@@ -301,6 +318,7 @@ export function DiferidosClient({ currency }: { currency: string }) {
         </div>
       ) : (
         <div className="rounded-2xl border border-op-border bg-op-surface overflow-hidden">
+          <MobileTableSort sort={sort} columns={deferredSortCols} onSortChange={setSort} />
           {/* Tabla (md+): el scroll, si hace falta, queda dentro de la tarjeta. */}
           <div className="report-table">
             <table className="w-full text-sm">

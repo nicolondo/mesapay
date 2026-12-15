@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { formatDate, formatMoney } from "@/lib/format";
 import type { Locale } from "@/i18n/config";
 import { LIST_PATH, voucherLabel, type EntryRow } from "./shared";
-import { type EntrySortColumn } from "@/lib/erp/entriesSort";
+import { ENTRY_SORT_COLUMNS, type EntrySortColumn } from "@/lib/erp/entriesSort";
+import { MobileTableSort } from "@/components/table/MobileTableSort";
 import { cycleTableSort, writeSortParams, type TableSort } from "@/lib/tableSort";
 import { SortableTh } from "@/components/table/SortableTh";
 
@@ -61,12 +62,31 @@ export function ComprobantesClient({
     [q, desde, hasta, sort],
   );
 
-  function toggleSort(column: EntrySortColumn) {
-    const next = cycleTableSort(sort, column);
+  function applySort(next: typeof sort) {
     const p = new URLSearchParams(searchParams.toString());
     writeSortParams(p, next);
     router.push(`${pathname}?${p.toString()}`, { scroll: false });
   }
+
+  function toggleSort(column: EntrySortColumn) {
+    applySort(cycleTableSort(sort, column));
+  }
+
+  const entrySortCols = useMemo(
+    () =>
+      ENTRY_SORT_COLUMNS.map((key) => ({
+        key,
+        label: {
+          date: t("colDate"),
+          voucher: t("colNumber"),
+          thirdParty: t("colThirdParty"),
+          memo: t("colMemo"),
+          source: t("colSource"),
+          total: t("colTotal"),
+        }[key],
+      })),
+    [t],
+  );
 
   useEffect(() => {
     let alive = true;
@@ -159,6 +179,7 @@ export function ComprobantesClient({
         </div>
       ) : (
         <div className="rounded-2xl border border-op-border bg-op-surface overflow-hidden">
+          <MobileTableSort sort={sort} columns={entrySortCols} onSortChange={applySort} />
           {/* Tabla (md+): el scroll, si hace falta, queda dentro de la tarjeta. */}
           <div className="report-table">
             <table className="w-full text-sm">

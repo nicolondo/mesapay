@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { SortableTh } from "@/components/table/SortableTh";
 import { useClientTableSort } from "@/hooks/useClientTableSort";
-import { sortAssetRows, type AssetSortColumn } from "@/lib/erp/accountingClientSort";
+import { ASSET_SORT_COLUMNS, sortAssetRows, type AssetSortColumn } from "@/lib/erp/accountingClientSort";
+import { MobileTableSort } from "@/components/table/MobileTableSort";
 import { useLocale, useTranslations } from "next-intl";
 import { scrollDialogStickyHeaderOpP4Wrap } from "@/components/ui/scrollDialogStickyHeader";
 import { formatDate, formatMoney } from "@/lib/format";
@@ -314,10 +315,26 @@ export function ActivosTab({ currency }: { currency: string }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<AssetDetail | null>(null);
   const [editing, setEditing] = useState(false);
-  const { sort, toggle: toggleSort } = useClientTableSort<AssetSortColumn>();
+  const { sort, setSort, toggle: toggleSort } = useClientTableSort<AssetSortColumn>();
   const sortedAssets = useMemo(
     () => (data ? sortAssetRows(data.assets, sort) : []),
     [data, sort],
+  );
+  const assetSortCols = useMemo(
+    () =>
+      ASSET_SORT_COLUMNS.map((key) => ({
+        key,
+        label: {
+          code: t("assetColCode"),
+          name: t("assetColName"),
+          purchase: t("assetColPurchase"),
+          depreciated: t("assetColDepreciated"),
+          book: t("assetColBook"),
+          life: t("assetColLife"),
+          status: t("assetColStatus"),
+        }[key],
+      })),
+    [t],
   );
 
   async function load(): Promise<void> {
@@ -504,6 +521,7 @@ export function ActivosTab({ currency }: { currency: string }) {
         </div>
       ) : (
         <div className="bg-op-surface border border-op-border rounded-2xl overflow-hidden">
+          <MobileTableSort sort={sort} columns={assetSortCols} onSortChange={setSort} />
           {/* Tabla (md+): el scroll, si hace falta, queda dentro de la tarjeta. */}
           <div className="report-table">
             <table className="w-full text-sm">

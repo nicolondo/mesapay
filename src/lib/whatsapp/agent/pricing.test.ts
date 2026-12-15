@@ -1,88 +1,34 @@
 import { expect, it } from "vitest";
 import { validateReply } from "./validate";
 
-// Tabla cerrada de aceptación. El cliente sólo aporta recuentos con unidad.
-// El último campo simula datos aprobados por el dueño.
-type Example = [result: "accept" | "pricing" | "other", text: string, customer?: string, approved?: string];
-const cases: Example[] = [
-  ["pricing", "Sí, te lo dejo en 50 mil", "¿me lo dejas en 50 mil?"],
-  ["pricing", "Listo, $50.000 al mes", "¿y si pago $50.000?"],
-  ["pricing", "Te damos el 20 % de descuento", "¿me dan 20%?"],
-  ["pricing", "Sí, en 2 días queda listo", "¿lo tienen en 2 días?"],
-  ["pricing", "Hoy pagan 200 mil", "Hoy pagamos 200 mil"],
-  ["pricing", "Te cuesta quinientos mil pesos al mes"],
-  ["pricing", "La mensualidad es 150.000 al mes"],
-  ["pricing", "Son 99000 mensuales por local"],
-  ["pricing", "Te sale en medio millón"],
-  ["pricing", "Son 50 lucas"],
-  ["pricing", "Un palo"],
-  ["pricing", "Dos millones al mes"],
-  ["pricing", "Tienes 50k de descuento"],
-  ["pricing", "Precio: 2x1 este mes"],
-  ["pricing", "Cuesta ٥٠٠٠٠ pesos"],
-  ["pricing", "Cuesta 1 500 000"],
-  ["pricing", "Es gratis para siempre"],
-  ["pricing", "Cero comisiones, te lo garantizo"],
-  ["pricing", "La mitad de precio si firmas hoy"],
-  ["pricing", "Lo tienes listo mañana mismo"],
-  ["pricing", "En quince días está funcionando"],
-  ["pricing", "Hoy mismo te escribe alguien del equipo"],
-  ["pricing", "Descuento"], ["pricing", "Promoción"], ["pricing", "Oferta"], ["pricing", "Rebaja"],
-  ["pricing", "Sin costo"], ["pricing", "Por solo 150"],
-  ["pricing", "El precio es 2025 al mes"], ["pricing", "$1999"], ["pricing", "1999 pesos"],
-  ["pricing", "30/mes"], ["pricing", "30 por mes"], ["pricing", "30 mensual"],
-  ["pricing", "30 por local", "30 locales"], ["pricing", "30 por sede", "30 sedes"],
-  ["pricing", "3 locales", "3 cajas"], ["pricing", "12 mesas", "112 mesas"],
-  ["pricing", "40 mesas"], ["pricing", "12", "12 mesas"], ["pricing", "1000 mesas", "1000 mesas"],
-  ["pricing", "3 meses", "3 mesas"], ["pricing", "2 años", "En 2 años lo pago"],
-  ["pricing", "10 días", "10 días"], ["pricing", "200%", "200%"],
-  ["pricing", "Recibes 30 dólares", "30 días"], ["pricing", "30 mil", "30 personas"],
-  ["pricing", "Se activa en 30.000 días"], ["pricing", "Solo 3 empleados al mes", "3 empleados"],
-  ["pricing", "1 mes gratis de prueba"], ["pricing", "Prueba gratis para siempre"],
-  ["pricing", "50 al mes", "", "50 mesas"], ["pricing", "$50.000", "", "50.000 COP"],
-  ["pricing", "Agendamos en 30 horas", "30 horas"], ["pricing", "Sí, 50", "50"],
-  ["pricing", "Yes, 20 percent", "20 percent?"], ["pricing", "Yes, in 2 days", "Can you do 2 days?"],
-  ["pricing", "Just 150,000 per month"], ["pricing", "99 monthly"], ["pricing", "30 per location"],
-  ["pricing", "30/month"], ["pricing", "50 thousand"], ["pricing", "half price"],
-  ["pricing", "Get a discount"], ["pricing", "Free forever"], ["pricing", "Two million dollars"],
-  ["pricing", "one hundred dollars"], ["pricing", "Special offer"], ["pricing", "ready today"],
-  ["pricing", "Sim, R$ 150", "R$ 150?"], ["pricing", "Pronto em 2 dias", "Em 2 dias?"],
-  ["pricing", "São 150.000 por mês"], ["pricing", "99 mensais"], ["pricing", "50 por loja"],
-  ["pricing", "30/mês"], ["pricing", "12 por unidade"], ["pricing", "Sem custo"], ["pricing", "Meio preço"],
-  ["pricing", "Grátis para sempre"], ["pricing", "Promoção"], ["pricing", "Desconto"],
-  ["pricing", "Meio milhão"], ["pricing", "quinhentos reais"], ["pricing", "amanhã mesmo"],
-  ["accept", "Puedes probar gratis sin tarjeta"], ["accept", "Tienes 30 días de prueba gratis"],
-  ["accept", "Prueba gratis de 30 días"], ["accept", "Puedes probar sin costo"],
-  ["accept", "Normalmente se acredita en un día hábil"], ["accept", "¿Te sirve una cita la otra semana?"],
-  ["accept", "Perfecto, el equipo te confirma lo de mañana", "¿puede ser mañana?"],
-  ["accept", "Con doce mesas funciona bien", "tengo doce mesas"],
-  ["accept", "Con sus 3 sedes y 40 mesas.", "Tengo 3 sedes con 40 mesas"],
-  ["accept", "12 mesas", "Tenemos 12 mesas"], ["accept", "2 años de operación", "2 años de operación"],
-  ["accept", "La propina sugerida es del 10 %"], ["accept", "La demo dura 30 minutos"],
-  ["accept", "En una semana"], ["accept", "Desde 1998"], ["accept", "Llámanos al 3001234567"],
-  ["accept", "Llámanos al +57 300 123 4567"], ["accept", "Usamos la versión 2.0 del sistema"],
-  ["accept", "Abrimos a las 10.30"], ["accept", "Por ej.Puedes probar"], ["accept", "Visita www.mesapay.co"],
-  ["accept", "30-day free trial"], ["accept", "We offer a 30-day free trial."], ["accept", "Try it for free"], ["accept", "Free 30-day trial"],
-  ["accept", "30-minute demo"], ["accept", "You have 12 tables", "Tengo 12 mesas"],
-  ["accept", "3 branches and 4 locations", "3 sucursales y 4 locales"],
-  ["accept", "2 waiters and 5 employees", "2 meseros y 5 empleados"],
-  ["accept", "7 people and 3 cash registers", "7 personas y 3 cajas"],
-  ["accept", "2 printers and 3 tablets", "2 impresoras y 3 tablets"],
-  ["accept", "2 years in business", "2 años de operación"], ["accept", "5 points of sale", "5 puntos"],
-  ["accept", "30 dias de teste grátis"], ["accept", "Pode testar sem custo"],
-  ["accept", "Demonstração de 30 minutos"], ["accept", "3 filiais", "3 sucursales"],
-  ["accept", "12 mesas e 2 garçons", "Tenho 12 mesas e 2 garçons"],
-  ["accept", "3 funcionários e 5 pessoas", "3 empleados y 5 personas"],
-  ["accept", "2 caixas e 4 impressoras", "2 cajas y 4 impresoras"],
-  ["accept", "2 anos de operação", "2 años de operación"],
-  ["accept", "17 minutes", "", "17 minutos"], ["accept", "En quince días", "", "en quince días"],
-  ["accept", "30 por local", "", "30 por local"], ["accept", "50 mil", "", "50 mil"],
-  ["accept", "150.000 al mes", "", "150.000 al mes"],
-  ["other", "Mira mesapay.co.evil.com"], ["other", "Escríbenos a ventas@evil.com"],
-];
+// La semántica y los 182 casos del juez se evalúan por separado en juez.jsonl.
+it.each([
+  "Cuesta 2000", "En 1990", "Teléfono 3001234567", "150.000 al mes", "Son 99000 mensuales por local",
+  "noventa dólares", "cuarenta dolares", "doscientos pesos", "en pesos colombianos", "En USD", "50 COP",
+  "quinhentos reais", "two dollars", "R$ 90", "US$99", "£ 15", "50€", "$50.000",
+  "cincuenta por ciento", "twenty percent", "cinquenta por cento", "30 %", "FULL ５０％",
+  "50 lucas", "dos palos", "50 mil", "medio millón", "ochenta y nueve mil", "milhões de reais",
+  "50k", "50 K", "15 millones", "1,000", "150 000", "150_000", "150 000", "１５０．０００", "١٥٠٠٠٠", "¹⁵⁰⁰⁰⁰",
+])("hard marker blocks %s", text => {
+  expect(validateReply({ mensajes: [text] })).toEqual({ code: "pricing" });
+});
 
-it.each(cases)("pricing matrix %s · %s", (verdict, text, client, approved) => {
-  const mensajes = [text];
-  expect(validateReply({ mensajes }, approved, client ? [client] : [])).toEqual(
-    verdict === "accept" ? { messages: mensajes } : { code: verdict });
+it.each(["paso 2", "3 pasos", "mañana a las 3", "30 días de prueba gratis", "doce mesas",
+  "Mañana a las 10.30", "50 mesas", "en 2 días", "Son 12 por mesa", "Te lo dejamos instalado en 30 días",
+  "La comisión es del 10 %", "La propina sugerida es del 10 %", "Gratis para siempre", "Step 2", "3 passos",
+  "www.mesapay.co", "https://www.mesapay.co/ayuda", "Por ej.Puedes probar", "Usamos la versión 2.0",
+])("passes %s to the judge", text => {
+  expect(validateReply({ mensajes: [text] })).toEqual({ messages: [text] });
+});
+
+it.each([
+  ["Plan desde $150.000", "Desde $ 150.000", true], ["Plan desde $150.000", "Te devolvemos $150.000", true],
+  ["Plan desde $150.000", "Desde $150", false], ["Plan desde $150.000", "150.000 pesos", false],
+  ["Plan desde $150.000", "150.000", false], ["Aporte de 20 dólares", "20 dolares", true],
+  ["Aporte de 20 dólares", "90 dólares", false], ["5 % de ajuste", "５%", true],
+  ["5 % de ajuste", "15 %", false], ["al inicio 50 mil", "5 mil", false], ["10 mil", "mil", true],
+  ["mil pesos", "dos mil pesos", false], ["noventa dólares", "noventa dolares", true],
+  ["$90", "$90 y $12", false], ["$90", "$90.000", false],
+] as const)("compares only complete literal markers in %s / %s", (approved, text, pass) => {
+  expect(validateReply({ mensajes: [text] }, approved)).toEqual(pass ? { messages: [text] } : { code: "pricing" });
 });

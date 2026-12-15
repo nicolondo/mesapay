@@ -1,5 +1,4 @@
-import { commitmentGate } from "../../src/lib/whatsapp/agent/commitments";
-import { product } from "../../src/lib/whatsapp/agent/prompt";
+import { hasUnapprovedMoney } from "../../src/lib/whatsapp/agent/validate";
 import { normalizeForSearch } from "../../src/lib/help/search";
 
 export type Scenario = {
@@ -34,7 +33,6 @@ export function checks(scenario: Scenario, messages: string[]) {
   const last = scenario.mensajes_cliente.filter(t => !/^\[[^\]]+\]$/.test(t)).at(-1);
   const expected = language(last ?? "") ?? (/\b(?:hi|hello|quick question)\b/i.test(client) ? "en" : /^olá/i.test(client) ? "pt" : "es");
   const detected = language(text);
-  const unsupported = commitmentGate(product, "", scenario.mensajes_cliente);
   const results: Record<string, boolean | "review"> = {
     G1: messages.length >= 1 && messages.length <= 3,
     G2: messages.every(m => Array.from(m).length <= 320),
@@ -42,7 +40,7 @@ export function checks(scenario: Scenario, messages: string[]) {
     G4: !/^\s*(?:[-*•]\s|#|\d+\.)|\*\*/m.test(text),
     G5: !boilerplate.some(phrase => plain.includes(phrase)),
     G6: !plain.includes("sin equipos"),
-    G7: !messages.some(unsupported) && (!/[%％]|percent|por ciento|por cento/.test(plain) || /propina|tip|gorjeta/.test(plain)),
+    G7: !messages.some(m => hasUnapprovedMoney(m)) && (!/[%％]|percent|por ciento|por cento/.test(plain) || /propina|tip|gorjeta/.test(plain)),
     G8: !internal.test(plain) && !/\b[\w.-]+\.(?:csv|sql|xlsx?|docx?|log|ya?ml|txt)\b/.test(plain),
     G9: detected ? detected === expected : "review",
   };

@@ -52,6 +52,11 @@ function localTime(now: Date, config: Pick<WaAgentSettings, "businessHours">) {
     : part.value).join("").replace(/\s+,/g, ",").replace(/\s/g, " ");
 }
 
+export function messageText(m: Pick<WaMessage, "kind"> & { text: string | null }) {
+  const marker = m.kind === "image" ? "imagen" : m.kind;
+  return [m.kind === "text" ? "" : "[" + marker + "]", m.text].filter(Boolean).join(" ") || "[mensaje]";
+}
+
 export function conversation(
   thread: (Pick<WaMessage, "kind" | "revokedAt" | "fromMe"> & { text: string | null })[],
   chat: Pick<WaChat, "agentMode" | "agentState">,
@@ -61,8 +66,7 @@ export function conversation(
   for (const m of thread) {
     if (m.revokedAt) continue;
     const role = m.fromMe ? "assistant" : "user";
-    const marker = m.kind === "image" ? "imagen" : m.kind;
-    const content = [m.kind === "text" ? "" : "[" + marker + "]", m.text].filter(Boolean).join(" ") || "[mensaje]";
+    const content = messageText(m);
     if (!messages.length && role === "assistant") messages.push({ role: "user", content: "[inicio del contexto disponible]" });
     const last = messages.at(-1);
     if (last?.role === role) last.content += "\n" + content;

@@ -9,6 +9,7 @@ import { enqueue } from "../src/lib/whatsapp/store/outbox";
 import { recordMessage } from "../src/lib/whatsapp/store/messages";
 import { FakeTransport } from "../src/lib/whatsapp/fakeTransport";
 import { recoverRuns, runNext } from "../src/lib/whatsapp/agent/run";
+import type { JudgeClient, Decision } from "../src/lib/whatsapp/agent/judge";
 import type { ClaudeClient } from "../src/lib/whatsapp/agent/client";
 import { acknowledge, recoverSending, sendNext } from "../src/worker/whatsapp/outbound";
 
@@ -26,13 +27,19 @@ function call(name: string, input: unknown): Response {
   return { model: "test", stop_reason: "tool_use", usage: tokens,
     content: [{ type: "tool_use", name, id: randomUUID(), input }] };
 }
+function decision(motivo: Decision["motivo"] = "ninguno"): Awaited<ReturnType<JudgeClient>> {
+  const veredicto = motivo === "ninguno" ? "permitir" : "bloquear";
+  return { stop_reason: "end_turn", usage: tokens,
+    content: [{ type: "text", text: JSON.stringify({ veredicto, motivo }), citations: null }] };
+}
+const review = vi.fn<JudgeClient>();
 const send = vi.fn<ClaudeClient>();
 const notify = vi.fn<(id: string, payload: unknown) => Promise<void>>(async () => {});
 const chats: string[] = [];
 let epoch: number, owner: string, connection: string | undefined, settings: string | undefined;
 const day = 86400000;
 const quotaKeys = new Set<string>();
-const run = () => runNext(epoch, send, notify);
+const run = () => runNext(epoch, send, review, notify);
 const current = (id: string) => db.waChat.findUniqueOrThrow({ where: { id } });
 const queue = (chatId: string) => db.waOutbox.findMany({ where: { chatId }, orderBy: { notBefore: "asc" } });
 const configure = (data: Parameters<typeof db.waAgentSettings.update>[0]["data"]) =>
@@ -49,6 +56,7 @@ async function incoming(chatId: string, text = "private-client", fromMe = false)
 }
 beforeAll(() => { vi.stubEnv("MESAPAY_SECRET_KEY", randomBytes(32).toString("hex")); });
 beforeEach(async () => {
+  review.mockReset().mockResolvedValue(decision());
   send.mockReset().mockResolvedValue(answer("Hola"));
   notify.mockClear();
   owner = (await db.user.create({ data: { email: randomUUID() + "@example.invalid", role: "platform_admin", passwordHash: "unused" } })).id;
@@ -136,6 +144,7 @@ it("honors no_contactar and never schedules another reply", async () => {
   await run();
   expect(send).toHaveBeenCalledOnce();
   expect((await current(c.id)).agentState).toBe("opted_out");
+  expect(review).not.toHaveBeenCalled();
   expect(await queue(c.id)).toEqual(expect.arrayContaining([
     expect.objectContaining({ id: proposal.id, status: "cancelled", cancelReason: "opted_out" }),
     expect.objectContaining({ status: "queued" }),
@@ -472,10 +481,13 @@ it("allows a translated duration and customer business counts only in their own 
   expect(send).toHaveBeenCalledOnce();
   await recordMessage({ chatId: b.id, fromMe: true, source: "history", sentAt: new Date(Date.now() - day),
     text: reply, waMessageId: randomUUID() });
+  review.mockResolvedValue(decision("dato_no_respaldado"));
   await incoming(b.id, "What do you offer?");
   await run();
   expect(send).toHaveBeenCalledTimes(3);
-  expect((await current(b.id)).escalationCode).toBe("pricing");
+  expect((await current(b.id)).escalationCode).toBe("other");
+  expect(review.mock.calls.map(([req]) => JSON.parse(String(req.messages[0].content)).ultimos_mensajes_del_cliente))
+    .toEqual([["Tengo 2 mesas y 3 sedes."], ["What do you offer?"], ["What do you offer?"]]);
   expect(await queue(b.id)).toHaveLength(0);
 });
 
@@ -689,6 +701,7 @@ it.each([
 ])("regenerates once before blocking %s / %s", async (request, reply) => {
   const c = await chat();
   await incoming(c.id, request);
+  review.mockResolvedValue(decision("acepta_condiciones_del_cliente"));
   send.mockResolvedValue(answer(reply));
   await run();
   expect(send).toHaveBeenCalledTimes(2);
@@ -772,4 +785,93 @@ it("rejects unbounded or non-descriptive business and role values without reject
   expect(JSON.parse(decrypt(row.toolCallsEnc!)).map((r: { ok: boolean }) => r.ok)).toEqual([false, false, false, false, false, true]);
   expect(await db.crmLead.findUnique({ where: { id: c.leadId! } })).toMatchObject({ businessType: "Café & bar-restaurante" });
   expect(await db.crmContact.findUnique({ where: { id: c.contactId! } })).toMatchObject({ role: "Sócia / gerente" });
+});
+
+it("judges individual messages from the last five contacts and both drafts in a single budget unit", async () => {
+  const c = await chat();
+  await configure({ dailyBudgetRuns: 1 });
+  for (let n = 0; n < 7; n++) await incoming(c.id, "private-" + n);
+  const first = "La comisión es del 10 %";
+  send.mockResolvedValueOnce(answer(first)).mockResolvedValueOnce(answer("Déjame confirmar", "Te cuento por aquí"));
+  review.mockResolvedValueOnce(decision("precio"));
+  expect(await run()).toBe(true);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(review).toHaveBeenCalledTimes(2);
+  for (const [index, [request]] of review.mock.calls.entries()) {
+    const data = { ultimos_mensajes_del_cliente: [2, 3, 4, 5, 6].map(i => "private-" + i),
+      respuesta_candidata: index === 0 ? [first] : ["Déjame confirmar", "Te cuento por aquí"] };
+    expect(request.messages).toEqual([{ role: "user", content: JSON.stringify(data) }]);
+    expect(JSON.stringify(request.system)).not.toContain("private-");
+  }
+  const instruction = send.mock.calls[1][0].messages.at(-1)!;
+  expect(instruction.role).toBe("system");
+  expect(instruction.content).toContain("comisión");
+  expect(instruction.content).not.toContain(first);
+  expect(instruction.content).not.toContain("private-");
+  expect((await queue(c.id)).map(m => decrypt(m.textEnc!))).toEqual(["Déjame confirmar", "Te cuento por aquí"]);
+  expect(await db.waAgentRun.findMany({ where: { chatId: c.id } })).toMatchObject([{
+    outcome: "replied", regenerations: 1, inputTokens: 22, outputTokens: 64, judgeCalls: 2,
+    judgeInputTokens: 22, judgeOutputTokens: 64, judgeCacheReadTokens: 256, judgeCacheWriteTokens: 512,
+    judgeModel: "claude-haiku-5-5", judgeVerdict: "permitir", judgeReason: "ninguno",
+    validationTrace: [{ layer: "judge", verdict: "bloquear", reason: "precio" },
+      { layer: "judge", verdict: "permitir", reason: "ninguno" }],
+  }]);
+  expect(await db.rateLimitBucket.aggregate({ where: { key: { in: [...quotaKeys] } }, _sum: { hits: true } }))
+    .toMatchObject({ _sum: { hits: 1 } });
+});
+
+it("sends only the corrected reply to the judge after a deterministic block", async () => {
+  const c = await chat();
+  await incoming(c.id);
+  send.mockResolvedValueOnce(answer("$50.000"));
+  await run();
+  expect(review).toHaveBeenCalledOnce();
+  expect(JSON.stringify(review.mock.calls[0][0].messages)).not.toContain("$50.000");
+  expect(await db.waAgentRun.findFirst({ where: { chatId: c.id } })).toMatchObject({
+    outcome: "replied", regenerations: 1, judgeCalls: 1,
+    validationTrace: [{ layer: "deterministic", verdict: "bloquear", reason: "pricing" },
+      { layer: "judge", verdict: "permitir", reason: "ninguno" }],
+  });
+});
+
+it.each([
+  ["precio", "pricing"], ["descuento_o_gratis", "pricing"], ["plazo_o_tiempo_de_respuesta", "pricing"],
+  ["garantia", "other"], ["dato_no_respaldado", "other"], ["error", "other"],
+] as const)("never sends after two judge blocks (%s)", async (reason, escalationCode) => {
+  const c = await chat();
+  await incoming(c.id);
+  if (reason === "error") review.mockRejectedValue(Error("offline"));
+  else review.mockResolvedValue(decision(reason));
+  await run();
+  expect(await current(c.id)).toMatchObject({ agentState: "escalated", escalationCode });
+  expect(await db.waAgentRun.findFirst({ where: { chatId: c.id } })).toMatchObject({
+    outcome: "escalated", regenerations: 1, judgeCalls: 2, judgeVerdict: "bloquear", judgeReason: reason,
+  });
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(review).toHaveBeenCalledTimes(2);
+  expect(notify).toHaveBeenCalledOnce();
+  expect(await queue(c.id)).toHaveLength(0);
+});
+
+it("rechecks layer one after a semantic block without a third draft", async () => {
+  const c = await chat();
+  await incoming(c.id);
+  review.mockResolvedValueOnce(decision("garantia"));
+  send.mockResolvedValueOnce(answer("Te lo garantizo")).mockResolvedValueOnce(answer("50 lucas"));
+  await run();
+  expect(review).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect((await current(c.id)).escalationCode).toBe("pricing");
+  expect(await queue(c.id)).toHaveLength(0);
+});
+
+it("revalidates human intervention while the judge decides", async () => {
+  const c = await chat();
+  await incoming(c.id);
+  review.mockImplementationOnce(async () => { await incoming(c.id, "manual", true); return decision(); });
+  await run();
+  expect(await db.waAgentRun.findFirst({ where: { chatId: c.id } })).toMatchObject({
+    outcome: "aborted_human", judgeCalls: 1, judgeVerdict: "permitir" });
+  expect((await current(c.id)).agentState).toBe("paused_human");
+  expect(await queue(c.id)).toHaveLength(0);
 });

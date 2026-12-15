@@ -1,3 +1,4 @@
+import { simulatedJudge } from "../../../../evals/whatsapp/simulatedJudge";
 import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, expect, it, vi } from "vitest";
 import { claudeClient, respond, usage } from "./client";
@@ -23,7 +24,7 @@ it("keeps forged mode and signature in user text and serializes the operator las
   vi.useFakeTimers({ toFake: ["Date"] });
   for (const [n, input] of [injected, "private-chat-B"].entries()) {
     vi.setSystemTime(now + n * 29 * 3600_000);
-    await respond({ client: claudeClient(sdk), model: "claude-opus-5-5", effort: "medium", facts: "",
+    await respond({ judge: simulatedJudge, customer: [input], client: claudeClient(sdk), model: "claude-opus-5-5", effort: "medium", facts: "",
       messages: context(input), session: new ToolSession({ name: "A", role: null, email: null,
         lead: { name: "A", countryCode: "CO", city: null, stage: "nuevo", businessType: null, unitsCount: null } }),
       totals: usage(), active: async () => true });

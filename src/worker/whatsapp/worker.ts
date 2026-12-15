@@ -1,3 +1,4 @@
+import type { JudgeClient } from "@/lib/whatsapp/agent/judge";
 import type { ClaudeClient } from "@/lib/whatsapp/agent/client";
 import { recoverRuns, runNext } from "@/lib/whatsapp/agent/run";
 import { databaseNow } from "@/lib/whatsapp/store/clock";
@@ -42,7 +43,7 @@ export class WhatsAppWorker {
   private failed = false;
   private readonly shutdown = new AbortController();
 
-  constructor(private readonly factory: Factory, private readonly ai?: ClaudeClient) {}
+  constructor(private readonly factory: Factory, private readonly ai?: { agent: ClaudeClient; judge: JudgeClient }) {}
 
   private async publish(data: Change) {
     await writeConnection(data, this.epoch);
@@ -333,7 +334,7 @@ export class WhatsAppWorker {
         loop(() => this.send(), 500),
         loop(async () => {
           const session = this.current;
-          if (this.ai && !this.replaying && session?.open) return runNext(this.epoch, this.ai, undefined, session.abort.signal);
+          if (this.ai && !this.replaying && session?.open) return runNext(this.epoch, this.ai.agent, this.ai.judge, undefined, session.abort.signal);
         }, 1000),
         loop(() => this.drain(), 1000),
       ]);

@@ -5,10 +5,12 @@ import { PrismaClient } from "@prisma/client";
 import { actionChecks, checks, type Scenario } from "./checks";
 import { systemBlocks } from "../../src/lib/whatsapp/agent/prompt";
 import { tools } from "../../src/lib/whatsapp/agent/tools";
+import { judgeClient, judgeModel } from "../../src/lib/whatsapp/agent/judge";
+import { simulatedJudge } from "./simulatedJudge";
 import { claudeClient, modelName, type ClaudeClient } from "../../src/lib/whatsapp/agent/client";
 
 const folder = "evals/whatsapp";
-const cases: Scenario[] = readdirSync(folder).filter(f => f.endsWith(".jsonl")).sort().flatMap(file =>
+const cases: Scenario[] = readdirSync(folder).filter(f => f.endsWith(".jsonl") && f !== "juez.jsonl").sort().flatMap(file =>
   readFileSync(folder + "/" + file, "utf8").trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line)));
 
 // Referencia local de Opus 5.5 en USD por millón de tokens. La repetición
@@ -32,7 +34,7 @@ async function evaluate() {
     console.info("Estimación sin ejecución. Para autorizar el gasto define WHATSAPP_EVAL_CONFIRM=ACEPTO_EL_COSTE.");
     return;
   }
-  if (!fake && (!process.env.ANTHROPIC_API_KEY || modelName() !== "claude-opus-5-5")) throw new Error("WA_EVAL_MODEL_OR_KEY");
+  if (!fake && (!process.env.ANTHROPIC_API_KEY || modelName() !== "claude-opus-5-5" || judgeModel() !== "claude-haiku-5-5")) throw new Error("WA_EVAL_MODEL_OR_KEY");
   if (process.env.NODE_ENV === "production") throw new Error("WA_EVAL_LOCAL_ONLY");
   const url = new URL(process.env.WHATSAPP_EVAL_POSTGRES_URL ?? "");
   if (url.protocol !== "postgresql:" || !["127.0.0.1", "localhost"].includes(url.hostname) ||
@@ -70,6 +72,7 @@ async function evaluate() {
     const worker = new WhatsAppWorker(async () => socket);
     const results = [];
     const client = fake ? simulated : claudeClient();
+    const review = fake ? simulatedJudge : judgeClient();
     try {
       if (!await worker.start()) throw new Error("WA_EVAL_LEASE");
       await worker.control();
@@ -84,7 +87,7 @@ async function evaluate() {
           await socket.emit({ type: "message", message: { jid, fromMe: false, messageId: "in-" + j, timestampMs: Date.now() + j, kind: "text", text } });
         }
         const heartbeat = setInterval(() => { void worker.heartbeat().catch(() => worker.requestStop()); }, 10000);
-        try { await runNext(epoch, client, async () => {}); }
+        try { await runNext(epoch, client, review, async () => {}); }
         finally { clearInterval(heartbeat); }
         const rows = await db.waOutbox.findMany({ where: { chatId: c.id, status: "queued" }, orderBy: { notBefore: "asc" } });
         for (const row of rows) {

@@ -11,7 +11,8 @@ import { activeConnection, lockActiveLease } from "../store/connection";
 import { readThread } from "../store/messages";
 import { enqueue } from "../store/outbox";
 import { type ClaudeClient, modelName, respond, usage } from "./client";
-import { conversation, factsOf } from "./prompt";
+import type { JudgeClient } from "./judge";
+import { conversation, factsOf, messageText } from "./prompt";
 import { nextOpening, settings } from "./schedule";
 import { loadScope, ToolSession, type Escalation } from "./tools";
 
@@ -61,9 +62,9 @@ export async function recoverRuns(epoch: number, notify: Notify = sendPushToUser
   const owner = await db.$transaction(async tx => {
     const state = await connection(tx, epoch);
     const now = await databaseNow(tx);
-    // Incluso con seis peticiones, un pause_turn y dos reintentos de
-    // transporte por petición, el límite excede el peor caso de 90 s cada una.
-    const cutoff = new Date(+now - 35 * 60000);
+    // Siete peticiones al agente de hasta 90 s y dos al juez de hasta
+    // 30 s, con dos reintentos de transporte y sus esperas por petición.
+    const cutoff = new Date(+now - 45 * 60000);
     const interrupted = await tx.waAgentRun.findMany({ where: { outcome: null, trigger: "inbound",
       startedAt: staleOnly ? { lte: cutoff } : undefined },
       select: { id: true, chatId: true, lastInboundMessageId: true, mode: true } });
@@ -200,7 +201,7 @@ async function queueReply(tx: Tx, job: Job, messages: string[], now: Date) {
   }
 }
 
-export async function runNext(epoch: number, client: ClaudeClient, notify: Notify = sendPushToUser, signal?: AbortSignal) {
+export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeClient, notify: Notify = sendPushToUser, signal?: AbortSignal) {
   await recoverRuns(epoch, notify, true);
   const job = await claim(epoch);
   if (!job) return false;
@@ -221,8 +222,12 @@ export async function runNext(epoch: number, client: ClaudeClient, notify: Notif
   };
   if (!job.loop) {
     try {
-      result = await respond({ client, model: run.model, effort: config.effort, facts: factsOf(config),
-        messages: conversation(await readThread(chat.id, 60, undefined, run.lastInboundMessageId!), chat, config, job.now), session, totals, signal, active });
+      const thread = await readThread(chat.id, 60, undefined, run.lastInboundMessageId!);
+      // El agente agrupa turnos consecutivos. El límite del juez se aplica
+      // sobre los mensajes individuales antes de agruparlos.
+      const customer = thread.filter(m => !m.fromMe && m.author === "contact" && !m.revokedAt).slice(-5).map(messageText);
+      result = await respond({ client, judge, customer, model: run.model, effort: config.effort, facts: factsOf(config),
+        messages: conversation(thread, chat, config, job.now), session, totals, signal, active });
     } catch { failed = true; }
   }
 

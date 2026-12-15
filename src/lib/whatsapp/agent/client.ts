@@ -1,3 +1,6 @@
+import { escalationFor, judge, judgeCorrection, judgeUsage, type JudgeClient } from "./judge";
+import { retry } from "./retry";
+export { retry } from "./retry";
 import { optOutConfirmation } from "./optOut";
 import Anthropic from "@anthropic-ai/sdk";
 import type { MessageCreateParamsNonStreaming } from "@anthropic-ai/sdk/resources/beta/messages/messages";
@@ -28,36 +31,14 @@ export function claudeClient(injected?: Anthropic): ClaudeClient {
   };
 }
 
-export async function retry<T>(send: () => Promise<T>, signal?: AbortSignal,
-  delay: (ms: number) => Promise<void> = ms => wait(ms, undefined, { signal })) {
-  for (let attempt = 0; ; attempt++) {
-    try { return await send(); }
-    catch (error) {
-      if (signal?.aborted || attempt >= 2) throw error;
-      if (error instanceof Anthropic.APIError && error.headers?.get("x-should-retry") === "false") throw error;
-      let ms = 500 * 2 ** attempt;
-      if (error instanceof Anthropic.RateLimitError) {
-        const detail = error.error as { error?: { details?: { error_code?: string } } };
-        if (detail?.error?.details?.error_code === "enforced_spend_limit_reached") throw error;
-        const seconds = Number(error.headers?.get("retry-after"));
-        if (seconds > 10) throw error;
-        if (seconds > 0) ms = Math.max(ms, seconds * 1000);
-      } else if (error instanceof Anthropic.InternalServerError || error instanceof Anthropic.APIConnectionError) {
-        ms += Math.floor(Math.random() * 300);
-      } else throw error;
-      await delay(ms);
-    }
-  }
-}
-
 export function usage() {
-  return { inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0,
+  return { ...judgeUsage(), inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0,
     regenerations: 0, fallbackUsed: false, servedModel: null as string | null };
 }
 
 export async function respond(args: {
   client: ClaudeClient; model: string; effort: WaAgentSettings["effort"]; facts: string;
-  messages: Turn[]; session: ToolSession;
+  messages: Turn[]; session: ToolSession; judge: JudgeClient; customer: string[];
   totals: ReturnType<typeof usage>; signal?: AbortSignal; active: () => Promise<boolean>;
 }) {
   const { client, model, effort, facts, session, totals, signal } = args;
@@ -65,9 +46,6 @@ export async function respond(args: {
     model, max_tokens: 16_000, system: systemBlocks(facts), tools, tool_choice: { type: "auto" },
     output_config: { effort, format }, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
   } satisfies Omit<Request, "messages">;
-  // Conservar sólo los turnos textuales del cliente, nunca resultados de
-  // herramientas, instrucciones del operador ni mensajes propios.
-  const customer = args.messages.flatMap(m => m.role === "user" && typeof m.content === "string" ? [m.content] : []);
   let messages = args.messages;
   let toolRounds = 0;
   let regenerate = false;
@@ -101,12 +79,25 @@ export async function respond(args: {
       const text = res.content.map(b => b.type === "text" ? b.text : "").join("");
       let value: unknown;
       try { value = JSON.parse(text); } catch { value = null; }
-      const reply = checkReply(value, facts, customer);
-      if (reply.messages) return { messages: reply.messages };
-      if (regenerate) return { code: reply.rule === "pricing" ? "pricing" as const : "other" as const };
-      // Repetir desde el último turno de usuario. Nunca reenviar el borrador
-      // rechazado ni editar el historial de razonamiento y herramientas.
-      const instruction = correction(reply.rule);
+      const reply = checkReply(value, facts);
+      let instruction: string;
+      let code: "pricing" | "other";
+      if (reply.messages) {
+        // El juez ve exactamente lo que podría recibir el cliente. Al
+        // escalar se permite un solo aviso, sin el resto del borrador.
+        const candidate = session.escalation ? reply.messages.slice(0, 1) : reply.messages;
+        const decision = await judge({ client: args.judge, customer: args.customer, candidate,
+          facts, totals, signal, active: args.active });
+        if (decision.veredicto === "permitir") return { messages: candidate };
+        instruction = judgeCorrection(decision.motivo);
+        code = escalationFor(decision.motivo);
+      } else {
+        totals.validationTrace.push({ layer: "deterministic", verdict: "bloquear", reason: reply.rule });
+        instruction = correction(reply.rule);
+        code = reply.rule === "pricing" ? "pricing" : "other";
+      }
+      if (regenerate) return { code };
+      // Nunca reenviar el borrador rechazado ni editar los bloques firmados.
       const last = messages.at(-1);
       messages = last?.role === "system"
         ? [...messages.slice(0, -1), { role: "system", content: last.content + "\n" + instruction }]
@@ -123,8 +114,8 @@ export async function respond(args: {
       results.push({ type: "tool_result", tool_use_id: block.id, ...session.execute(block.name, block.input) });
     }
     if (session.optedOut) {
-      const text = optOutConfirmation(customer.at(-1) ?? "", !!session.escalation);
-      return { messages: checkReply({ mensajes: [text] }, facts, customer).messages };
+      const text = optOutConfirmation(args.customer.at(-1) ?? "", !!session.escalation);
+      return { messages: checkReply({ mensajes: [text] }, facts).messages };
     }
     if (!results.length) break;
     // Incluir el turno íntegro sin editar bloques firmados ni el prefijo.

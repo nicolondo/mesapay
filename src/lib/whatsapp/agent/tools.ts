@@ -79,7 +79,7 @@ export class ToolSession {
   }
 
   private run(name: string, raw: unknown): unknown {
-    if (this.optedOut) return;
+    if (this.optedOut && name !== "escalar_al_dueno") return;
     switch (name) {
       case "ver_ficha": return empty.safeParse(raw).success
         ? { tipo: "datos_del_cliente_sin_verificar", datos: this.scope } : undefined;

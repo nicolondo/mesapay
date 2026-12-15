@@ -175,7 +175,7 @@ o enviar la orden, el aviso local es `logout_failed`.
 
 El agente necesita `ANTHROPIC_API_KEY`, interruptor global, modo de venta
 o soporte, identidad sin conflictos y presupuesto diario positivo. El
-presupuesto por defecto es cero. Al activarlo, revisar que el dueño puede
+presupuesto inicial es de 300 ejecuciones diarias. El valor cero desactiva los turnos nuevos. Al activarlo, revisar que el dueño puede
 compartir con el proveedor los últimos 60 mensajes y la ficha comercial.
 La activación con número disponible vincula o crea un prospecto. El CRM
 recibe recuentos por sesión de seis horas de inactividad, sin copiar la
@@ -210,3 +210,11 @@ quedar presupuesto para el reintento, se avisa al dueño y se escala con
 código `other`, sin enviar al cliente. Un mensaje nuevo tiene su propio
 límite. El evaluador realiza una sola ejecución por caso y registra el fallo
 sin trasladar el reintento a otro caso.
+
+
+El ajuste `markReadOnReply` está activo inicialmente. La confirmación se
+solicita después de la última comprobación del envío, únicamente para la
+primera parte y sin esperar la red. WhatsApp no garantiza que ambas
+operaciones tengan éxito juntas. Una baja cancela las propuestas y la
+cola del agente, permite una sola confirmación fija validada sin marcar
+leído y conserva el bloqueo hasta que el dueño lo levante.

@@ -143,6 +143,10 @@ async function claim(epoch: number) {
       where: { chatId: chat.id, startedAt: { gt: new Date(+now - ms) }, outcome },
     });
     const failures = await previousErrors(tx, chat.id, last.id);
+    if (config.dailyBudgetRuns <= 0 && !failures) {
+      await tx.waChat.update({ where: { id: chat.id }, data: { ...idle, version } });
+      return;
+    }
     const loop = await count(config.loopWindowMinutes * 60000, "replied") >= config.maxRepliesPerWindow;
     // Un día civil de Bogotá empieza a las 05:00 UTC. rateLimit recibe
     // el reloj de la misma transacción y reserva presupuesto antes de la API.
@@ -232,11 +236,16 @@ export async function runNext(epoch: number, client: ClaudeClient, notify: Notif
         !await tx.user.findUnique({ where: { id: link.userId, role: "platform_admin" }, select: { id: true } }) ||
         !allowed(c, job) || !await loadScope(tx, link.leadId, link.contactId, c.phoneE164!)) return stop("no_reply");
     if (session.optedOut) {
+      if (session.escalation) await escalate(tx, job, session.escalation, now);
       await tx.waChat.update({ where: { id: c.id }, data: {
         ...idle, agentState: "opted_out", optedOutAt: now, nextFollowUpAt: null, version,
       } });
       await cancelForOptOut(tx, c.id);
-      return finish("no_reply");
+      if (result.messages && !signal?.aborted && state.status === "open") {
+        await queueReply(tx, job, result.messages.slice(0, 1), now);
+        return finish(session.escalation ? "escalated" : "replied");
+      }
+      return finish(session.escalation ? "escalated" : "no_reply");
     }
     if (failed || signal?.aborted || state.status !== "open" || job.budget && job.failures) {
       if (c.agentState === "pending") return finish("superseded");

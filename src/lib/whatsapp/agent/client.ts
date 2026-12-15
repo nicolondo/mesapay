@@ -1,3 +1,4 @@
+import { optOutConfirmation } from "./optOut";
 import Anthropic from "@anthropic-ai/sdk";
 import type { MessageCreateParamsNonStreaming } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { setTimeout as wait } from "node:timers/promises";
@@ -120,7 +121,10 @@ export async function respond(args: {
       if (block.type !== "tool_use") continue;
       if (session.calls.length >= 12) return { code: "other" as const };
       results.push({ type: "tool_result", tool_use_id: block.id, ...session.execute(block.name, block.input) });
-      if (session.optedOut) return {};
+    }
+    if (session.optedOut) {
+      const text = optOutConfirmation(customer.at(-1) ?? "", !!session.escalation);
+      return { messages: checkReply({ mensajes: [text] }, facts, customer).messages };
     }
     if (!results.length) break;
     // Incluir el turno íntegro sin editar bloques firmados ni el prefijo.

@@ -135,7 +135,18 @@ it("honors no_contactar and never schedules another reply", async () => {
   await run();
   expect(send).toHaveBeenCalledOnce();
   expect((await current(c.id)).agentState).toBe("opted_out");
-  expect(await queue(c.id)).toMatchObject([{ id: proposal.id, status: "cancelled", cancelReason: "opted_out" }]);
+  expect(await queue(c.id)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: proposal.id, status: "cancelled", cancelReason: "opted_out" }),
+    expect.objectContaining({ status: "queued" }),
+  ]));
+  const socket = new FakeTransport();
+  await deliver(c.id, socket);
+  expect(socket.sent.map(m => m.text)).toEqual(["Listo, no te volvemos a escribir."]);
+  expect(socket.reads).toHaveLength(0);
+  await enqueue({ chatId: c.id, author: "agent", text: "no debe salir", idempotencyKey: randomUUID() });
+  await deliver(c.id, socket);
+  expect(socket.sent).toHaveLength(1);
+  expect((await queue(c.id)).filter(row => row.status === "queued")).toHaveLength(0);
 });
 
 it("encrypts escalation notes, alerts only the owner without content, and sends the holding message", async () => {
@@ -174,6 +185,7 @@ it("bounds budget, hourly runs and feedback loops before calling the model", asy
   await incoming(c.id);
   await run();
   expect(send).not.toHaveBeenCalled();
+  expect(await db.waAgentRun.count({ where: { chatId: c.id } })).toBe(0);
   await configure({ dailyBudgetRuns: 1, maxRepliesPerWindow: 1 });
   await incoming(c.id);
   await run();
@@ -262,6 +274,7 @@ it("blocks a conflicting identity and cancels queued and in-flight replies on sh
   const socket = new FakeTransport();
   await sendNext(epoch, socket, new AbortController().signal, async () => { await writeConnection({ agentEnabled: false }); });
   expect(socket.sent).toEqual([]);
+  expect(socket.reads).toEqual([]);
   expect((await queue(d.id)).every(row => row.status === "cancelled")).toBe(true);
 });
 
@@ -565,4 +578,71 @@ it("retries pause_turn without reading partial content or committing tools", asy
     outcome: "replied", inputTokens: 2 * tokens.input_tokens,
   });
   expect(await queue(c.id)).toHaveLength(1);
+});
+
+it("defaults to 300 daily runs and opt-in read receipts", async () => {
+  const [defaults] = await db.$queryRaw<{ dailyBudgetRuns: number; markReadOnReply: boolean }[]>`
+    UPDATE "WaAgentSettings" SET "dailyBudgetRuns" = DEFAULT WHERE id = 'platform'
+    RETURNING "dailyBudgetRuns", "markReadOnReply"`;
+  expect(defaults).toEqual({ dailyBudgetRuns: 300, markReadOnReply: true });
+});
+
+it("checks the receipt preference after typing immediately before sending", async () => {
+  const c = await chat();
+  await incoming(c.id);
+  await run();
+  const [row] = await queue(c.id);
+  await db.waOutbox.update({ where: { id: row.id }, data: { notBefore: await databaseNow() } });
+  const socket = new FakeTransport();
+  await sendNext(epoch, socket, new AbortController().signal, async () => { await configure({ markReadOnReply: false }); });
+  expect(socket.sent).toHaveLength(1);
+  expect(socket.reads).toHaveLength(0);
+});
+
+it("skips read receipts for paused chats, refusals and manual replies", async () => {
+  const socket = new FakeTransport();
+  const c = await chat();
+  await incoming(c.id);
+  await run();
+  const [row] = await queue(c.id);
+  await db.waOutbox.update({ where: { id: row.id }, data: { notBefore: await databaseNow() } });
+  await sendNext(epoch, socket, new AbortController().signal, async () => { await incoming(c.id, "manual", true); });
+  const d = await chat();
+  await incoming(d.id);
+  send.mockResolvedValueOnce({ ...answer(""), stop_reason: "refusal" });
+  await run();
+  await sendNext(epoch, socket, new AbortController().signal, async () => {});
+  expect(socket.sent).toHaveLength(0);
+  await enqueue({ chatId: c.id, author: "owner_panel", text: "manual", idempotencyKey: randomUUID() });
+  await deliver(c.id, socket);
+  expect(socket.sent).toHaveLength(1);
+  expect(socket.reads).toHaveLength(0);
+});
+
+it.each([["Please stop contacting me", "won’t contact"], ["Não me escreva mais", "Não vamos"]])(
+  "confirms opt-out once in the customer language for %s", async (request, fragment) => {
+    const c = await chat();
+    await incoming(c.id, request);
+    send.mockResolvedValueOnce(call("no_contactar", {}));
+    await run();
+    const socket = new FakeTransport();
+    await deliver(c.id, socket);
+    expect(socket.sent).toHaveLength(1);
+    expect(socket.sent[0].text).toContain(fragment);
+  });
+
+it("can combine an opt-out and a requested human handoff without sending another message", async () => {
+  const c = await chat();
+  await incoming(c.id, "no me contacten más y cancelen mi cuenta");
+  const stop = call("no_contactar", {});
+  stop.content.push(...call("escalar_al_dueno", { codigo: "other", nota: "cancelación" }).content);
+  send.mockResolvedValueOnce(stop);
+  await run();
+  expect(await current(c.id)).toMatchObject({ agentState: "opted_out", escalationCode: "other" });
+  expect(notify).toHaveBeenCalledOnce();
+  const socket = new FakeTransport();
+  await deliver(c.id, socket);
+  expect(socket.sent).toHaveLength(1);
+  expect(socket.sent[0].text).toContain("equipo");
+  expect(await run()).toBe(false);
 });

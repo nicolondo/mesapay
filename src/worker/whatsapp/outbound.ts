@@ -1,3 +1,4 @@
+import { isConfirmation } from "@/lib/whatsapp/agent/optOut";
 import { nextOpening } from "@/lib/whatsapp/agent/schedule";
 import { databaseNow } from "@/lib/whatsapp/store/clock";
 import { setTimeout as wait } from "node:timers/promises";
@@ -73,6 +74,8 @@ export async function sendNext(
 ) {
   const row = await claimNext(epoch);
   if (!row) return;
+  let readId: string | undefined;
+  const first = !!row.agentRunId && row.idempotencyKey === "run:" + row.agentRunId + ":0";
   let attempted = false;
   let typing = false;
   const chat = await db.waChat.findUnique({ where: { id: row.chatId } });
@@ -95,7 +98,14 @@ export async function sendNext(
       };
       if (c.storage !== "full" || c.kind !== "individual" || c.id !== row.chatId) return cancel("superseded");
       if (row.author === "agent") {
-        if (c.optedOutAt || c.agentState === "opted_out") return cancel("opted_out");
+        if (c.optedOutAt || c.agentState === "opted_out") {
+          // Sólo el aviso fijo del mismo turno que aplicó esta baja.
+          const run = pending.agentRun;
+          if (!first || !c.optedOutAt || run?.finishedAt?.getTime() !== c.optedOutAt.getTime() ||
+              run.chatId !== c.id || !isConfirmation(row.text) || !run.toolCallsEnc ||
+              !JSON.parse(decrypt(run.toolCallsEnc)).some((t: { name: string; ok: boolean }) => t.ok && t.name === "no_contactar"))
+            return cancel("opted_out");
+        }
         if (c.agentState === "paused_human") return cancel(c.pausedReason ?? "manual");
         const handoff = c.agentState === "escalated" && pending.agentRun?.outcome === "escalated";
         if (!current.agentEnabled || c.agentMode === "off" || c.identityConflictAt ||
@@ -106,6 +116,15 @@ export async function sendNext(
       const now = await databaseNow(tx);
       if (row.author === "agent") {
         const config = await tx.waAgentSettings.findUnique({ where: { id: "platform" } });
+        const run = pending.agentRun;
+        if (mark && first && config?.markReadOnReply !== false && !c.optedOutAt && run?.chatId === c.id &&
+            (run.outcome === "replied" || run.outcome === "escalated") && run.lastInboundMessageId) {
+          const message = await tx.waMessage.findUnique({
+            where: { id: run.lastInboundMessageId, chatId: c.id, fromMe: false, source: "live", revokedAt: null },
+            select: { waMessageId: true },
+          });
+          readId = message?.waMessageId;
+        }
         const next = nextOpening(now, config?.businessHours ?? null);
         if (+next > +now) {
           await tx.waOutbox.updateMany({ where, data: { status: "queued", notBefore: next, leaseEpoch: null, attempts: { decrement: 1 } } });
@@ -124,17 +143,13 @@ export async function sendNext(
       await socket.setTyping(jid, true);
       await delay(typingMs(row.text));
     }
-    if (row.author === "agent" && row.agentRunId && row.idempotencyKey === "run:" + row.agentRunId + ":0") {
-      const run = await db.waAgentRun.findUnique({ where: { id: row.agentRunId, chatId: row.chatId } });
-      const message = run?.lastInboundMessageId && await db.waMessage.findUnique({
-        where: { id: run.lastInboundMessageId, chatId: row.chatId, fromMe: false }, select: { waMessageId: true },
-      });
-      if (message && await check(false)) await socket.markRead(jid, message.waMessageId);
-    }
     if (!await check(true) || signal.aborted) {
       await requeueUnwritten(row);
       return;
     }
+    // Sin esperar otra ida y vuelta entre la comprobación de época y el
+    // envío. Un fallo de la confirmación de lectura no impide responder.
+    if (readId) void socket.markRead(jid, readId).catch(() => console.error("wa:read_failed"));
     attempted = true;
     await socket.sendText(jid, row.text, row.waMessageId);
     // No mantener el bucle de salida esperando el ACK. El CAS de markUncertain

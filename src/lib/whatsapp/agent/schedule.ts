@@ -58,7 +58,7 @@ export async function onInbound(tx: Tx, chat: WaChat) {
   if (!state?.agentEnabled || !state.ownerUserId) return;
   const now = await databaseNow(tx);
   const config = await settings(tx);
-  if (paused(chat, config, now)) return;
+  if (config.dailyBudgetRuns <= 0 || paused(chat, config, now)) return;
   const pendingSince = chat.agentState === "pending" ? chat.pendingSince ?? now : now;
   const due = Math.min(+now + 1000 * Math.max(0, config.debounceSeconds),
     +pendingSince + 1000 * Math.max(0, config.maxDebounceSeconds));

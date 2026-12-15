@@ -33,3 +33,12 @@ it("fails at worker import, naming only the missing knowledge file", async () =>
     vi.resetModules();
   }
 });
+
+it("loads the evaluation prefix and client without initializing the inherited Prisma connection", () => {
+  const child = spawnSync(process.execPath, ["--import", "tsx", "-e", [
+    'Promise.all(["prompt", "tools", "client"].map(name => import("./src/lib/whatsapp/agent/" + name + ".ts")))',
+    '.then(() => { if (globalThis.prisma) process.exitCode = 2; });',
+  ].join("")], { encoding: "utf8", env: { ...process.env, NODE_ENV: "test",
+    DATABASE_URL: "postgresql://localhost:1/mesapay_inherited_test" } });
+  expect(child.status, child.stderr).toBe(0);
+});

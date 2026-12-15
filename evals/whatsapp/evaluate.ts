@@ -53,6 +53,9 @@ async function evaluate() {
     });
     db = new PrismaClient({ log: [] });
     (globalThis as typeof globalThis & { prisma?: PrismaClient }).prisma = db;
+    // Si una futura importación de la estimación capturase DATABASE_URL antes
+    // de crear la base efímera, rechazar la ejecución antes de iniciar el worker.
+    if ((await import("../../src/lib/db")).db !== db) throw new Error("WA_EVAL_DB_MISMATCH");
     const { WhatsAppWorker } = await import("../../src/worker/whatsapp/worker");
     const { FakeTransport } = await import("../../src/lib/whatsapp/fakeTransport");
     const { resolveChat, transitionChat } = await import("../../src/lib/whatsapp/store/chats");

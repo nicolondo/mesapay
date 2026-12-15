@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import type { WaAgentSettings, WaChat, WaMessage } from "@prisma/client";
 import type Anthropic from "@anthropic-ai/sdk";
 import { decrypt } from "@/lib/crypto";
-import { businessZone } from "./schedule";
+import { businessZone } from "./businessZone";
 
 // La carga es deliberadamente síncrona al importar el worker, antes
 // de adquirir el arriendo o abrir el socket. El directorio es el de la release.

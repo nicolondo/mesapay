@@ -240,3 +240,17 @@
 .wa-followup-stopped { border: 1px solid rgba(212, 150, 30, .35); border-radius: 12px; }
 .wa-chip--followup { background: rgba(43, 108, 176, .1); color: #1f4f82; }
 .wa-followup-line { flex-basis: 100%; margin: 0; font-size: 12px; color: var(--op-muted); }
+
+/* Explicación breve de un botón (Hint): con hover o foco, sin tapar el botón. */
+.wa-hint-anchor { position: relative; display: inline-flex; }
+.wa-hint {
+  position: absolute; right: 0; z-index: 30; width: max-content; max-width: min(300px, calc(100vw - 32px));
+  padding: 8px 10px; border-radius: 10px; background: #1a1613; color: #fff;
+  font-size: 12px; font-weight: 400; line-height: 1.45; text-align: left; white-space: normal;
+  box-shadow: 0 8px 24px rgba(26, 22, 19, .18); pointer-events: none;
+  visibility: hidden; opacity: 0; transition: opacity .12s ease, visibility .12s ease;
+}
+.wa-hint--bottom { top: calc(100% + 8px); }
+.wa-hint--top { bottom: calc(100% + 8px); left: 0; right: auto; }
+.wa-hint.is-open { visibility: visible; opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .wa-hint { transition: none; } }

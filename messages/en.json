@@ -12994,11 +12994,12 @@
       "clear": "Clear selection",
       "result": "{updated, plural, one {# chat updated} other {# chats updated}}{skipped, plural, =0 {.} one {; # skipped (excluded, do not contact or no longer exists).} other {; # skipped (excluded, do not contact or no longer exist).}}",
       "excludeTitle": "{count, plural, one {Exclude # chat?} other {Exclude # chats?}}",
-      "excludeConfirm": "{count, plural, one {Exclude # chat} other {Exclude # chats}}"
+      "excludeConfirm": "{count, plural, one {Exclude # chat} other {Exclude # chats}}",
+      "excludeHint": "Stops saving the selected chats in MESAPAY: deletes their saved messages here, cancels anything pending and turns the agent off. Nothing changes in WhatsApp and the contacts aren’t notified; you can include them again from the “Excluded” filter."
     },
     "exclude": {
       "title": "Exclude this chat?",
-      "body": "Everything saved from the conversation (messages, preview and summary) is deleted and MESAPAY stops saving its new messages. The agent stays off. You can include it again, but deleted content can't be recovered.",
+      "body": "Everything saved from the conversation (messages, preview and summary) is deleted and MESAPAY stops saving its new messages. The agent stays off. You can include it again, but deleted content can't be recovered. Nothing changes in WhatsApp and the contact isn’t notified.",
       "confirm": "Yes, exclude and delete"
     },
     "thread": {
@@ -13023,7 +13024,8 @@
       "followUpPending": "Follow-up waiting for your approval in Proposals",
       "followUpOff": "Follow-up turned off in Settings",
       "followUpStopped": "Follow-ups stopped: check them in Settings",
-      "followUpInFlight": "Follow-up on its way"
+      "followUpInFlight": "Follow-up on its way",
+      "excludeHint": "Stops saving this chat in MESAPAY: deletes its saved messages here, cancels anything pending and turns the agent off. Nothing changes in WhatsApp and the contact isn’t notified; you can include it again from the “Excluded” filter."
     },
     "author": {
       "contact": "Contact",

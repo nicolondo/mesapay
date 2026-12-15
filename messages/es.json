@@ -12994,11 +12994,12 @@
       "clear": "Quitar selección",
       "result": "{updated, plural, one {Se actualizó # chat} other {Se actualizaron # chats}}{skipped, plural, =0 {.} one {; # se omitió (excluido, no contactar o ya no existe).} other {; # se omitieron (excluidos, no contactar o ya no existen).}}",
       "excludeTitle": "{count, plural, one {¿Excluir # chat?} other {¿Excluir # chats?}}",
-      "excludeConfirm": "{count, plural, one {Excluir # chat} other {Excluir # chats}}"
+      "excludeConfirm": "{count, plural, one {Excluir # chat} other {Excluir # chats}}",
+      "excludeHint": "Deja de guardar los chats seleccionados en MESAPAY: borra aquí sus mensajes guardados, cancela lo pendiente y apaga el agente. En WhatsApp no cambia nada ni se avisa a los contactos; puedes volver a incluirlos desde el filtro «Excluido»."
     },
     "exclude": {
       "title": "¿Excluir este chat?",
-      "body": "Se borra todo lo guardado de la conversación (mensajes, vista previa y resumen) y MESAPAY deja de guardar sus mensajes nuevos. El agente queda apagado. Puedes volver a incluirlo, pero lo borrado no se recupera.",
+      "body": "Se borra todo lo guardado de la conversación (mensajes, vista previa y resumen) y MESAPAY deja de guardar sus mensajes nuevos. El agente queda apagado. Puedes volver a incluirlo, pero lo borrado no se recupera. En WhatsApp no cambia nada ni se avisa al contacto.",
       "confirm": "Sí, excluir y borrar"
     },
     "thread": {
@@ -13023,7 +13024,8 @@
       "followUpPending": "Seguimiento esperando tu aprobación en Propuestas",
       "followUpOff": "Seguimiento apagado en Ajustes",
       "followUpStopped": "Seguimientos detenidos: revísalos en Ajustes",
-      "followUpInFlight": "Seguimiento en camino"
+      "followUpInFlight": "Seguimiento en camino",
+      "excludeHint": "Deja de guardar este chat en MESAPAY: borra aquí sus mensajes guardados, cancela lo pendiente y apaga el agente. En WhatsApp no cambia nada ni se avisa al contacto; puedes volver a incluirlo desde el filtro «Excluido»."
     },
     "author": {
       "contact": "Contacto",

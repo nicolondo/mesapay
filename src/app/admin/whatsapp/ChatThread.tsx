@@ -10,6 +10,7 @@ import { ApiError, api, displayPhone, errorCode, newKey, usePolling, type AgentS
 import { AgentPanel } from "./AgentPanel";
 import { attemptFor, type Attempt } from "./clientState";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { Hint } from "./Hint";
 
 type Detail = { chat: ChatSummary; thread: ThreadPage; agent: AgentSummary };
 type Confirm = "exclude" | "allow_contact" | "clear_identity" | { retry: PendingSend } | null;
@@ -207,9 +208,14 @@ export function ChatThread({ chatId, onBack, onChanged }: {
           </p>
         </div>
         {!excluded && (
-          <button type="button" className="mp-btn mp-btn--sm mp-btn--ghost" onClick={() => { setActionError(null); setConfirm("exclude"); }} disabled={busy}>
-            {t("thread.exclude")}
-          </button>
+          <Hint text={t("thread.excludeHint")}>
+            {describedBy => (
+              <button type="button" className="mp-btn mp-btn--sm mp-btn--ghost" aria-describedby={describedBy}
+                onClick={() => { setActionError(null); setConfirm("exclude"); }} disabled={busy}>
+                {t("thread.exclude")}
+              </button>
+            )}
+          </Hint>
         )}
       </header>
 

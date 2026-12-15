@@ -12994,11 +12994,12 @@
       "clear": "Limpar seleção",
       "result": "{updated, plural, one {# conversa atualizada} other {# conversas atualizadas}}{skipped, plural, =0 {.} one {; # ignorada (excluída, não contatar ou não existe mais).} other {; # ignoradas (excluídas, não contatar ou não existem mais).}}",
       "excludeTitle": "{count, plural, one {Excluir # conversa?} other {Excluir # conversas?}}",
-      "excludeConfirm": "{count, plural, one {Excluir # conversa} other {Excluir # conversas}}"
+      "excludeConfirm": "{count, plural, one {Excluir # conversa} other {Excluir # conversas}}",
+      "excludeHint": "Deixa de salvar as conversas selecionadas no MESAPAY: apaga aqui as mensagens salvas, cancela o que estiver pendente e desliga o agente. No WhatsApp nada muda e os contatos não são avisados; você pode incluí-las de novo pelo filtro «Excluída»."
     },
     "exclude": {
       "title": "Excluir esta conversa?",
-      "body": "Tudo o que foi salvo da conversa (mensagens, prévia e resumo) é apagado e o MESAPAY deixa de salvar as mensagens novas. O agente fica desligado. Você pode incluí-la de novo, mas o que foi apagado não volta.",
+      "body": "Tudo o que foi salvo da conversa (mensagens, prévia e resumo) é apagado e o MESAPAY deixa de salvar as mensagens novas. O agente fica desligado. Você pode incluí-la de novo, mas o que foi apagado não volta. No WhatsApp nada muda e o contato não é avisado.",
       "confirm": "Sim, excluir e apagar"
     },
     "thread": {
@@ -13023,7 +13024,8 @@
       "followUpPending": "Acompanhamento esperando sua aprovação em Propostas",
       "followUpOff": "Acompanhamento desligado em Ajustes",
       "followUpStopped": "Acompanhamentos parados: veja em Ajustes",
-      "followUpInFlight": "Acompanhamento a caminho"
+      "followUpInFlight": "Acompanhamento a caminho",
+      "excludeHint": "Deixa de salvar esta conversa no MESAPAY: apaga aqui as mensagens salvas, cancela o que estiver pendente e desliga o agente. No WhatsApp nada muda e o contato não é avisado; você pode incluí-la de novo pelo filtro «Excluída»."
     },
     "author": {
       "contact": "Contato",

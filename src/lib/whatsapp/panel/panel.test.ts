@@ -7,6 +7,10 @@ import {
 import { connectionActions, connectionPollMs, deriveConnectionState, HEARTBEAT_STALE_MS } from "./connectionState";
 import { businessHoursSchema, settingsSchema } from "./settings";
 import { agentStatus, startOfDayIn } from "./agentStatus";
+import { WaEscalationCode, WaPauseReason, WaRunOutcome } from "@prisma/client";
+import en from "../../../../messages/en.json";
+import es from "../../../../messages/es.json";
+import pt from "../../../../messages/pt.json";
 
 const now = new Date(Date.UTC(2030, 0, 1, 12));
 const ago = (ms: number) => new Date(now.getTime() - ms);
@@ -194,10 +198,9 @@ describe("estado del agente en un chat", () => {
 });
 
 describe("textos de los códigos del almacén", () => {
-  it("todo motivo de escalado, de pausa y resultado de turno tiene texto en es/en/pt", async () => {
-    const { WaEscalationCode, WaPauseReason, WaRunOutcome } = await import("@prisma/client");
-    for (const locale of ["es", "en", "pt"]) {
-      const m = (await import(`../../../../messages/${locale}.json`)).default.adminWhatsapp;
+  it("todo motivo de escalado, de pausa y resultado de turno tiene texto en es/en/pt", () => {
+    for (const [locale, catalog] of Object.entries({ es, en, pt })) {
+      const m = catalog.adminWhatsapp as unknown as Record<string, Record<string, unknown>> & { agentStatus: { outcome: Record<string, unknown> } };
       for (const code of Object.values(WaEscalationCode)) expect(typeof m.escalation[code], `${locale} escalation.${code}`).toBe("string");
       for (const code of Object.values(WaPauseReason)) expect(typeof m.pause[code], `${locale} pause.${code}`).toBe("string");
       for (const code of Object.values(WaRunOutcome)) expect(typeof m.agentStatus.outcome[code], `${locale} outcome.${code}`).toBe("string");

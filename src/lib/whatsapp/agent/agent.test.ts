@@ -1,0 +1,81 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { describe, expect, it, vi } from "vitest";
+import { claudeClient, respond, retry, usage } from "./client";
+import { nextOpening } from "./schedule";
+import { ToolSession, tools } from "./tools";
+import { validateReply } from "./validate";
+
+describe("response gate", () => {
+  it.each([
+    ["$48.000", "pricing"], ["COP 20000", "pricing"], ["30 mil pesos", "pricing"], ["17 %", "pricing"],
+    ["Listo en 2 días", "pricing"], ["in 24 hours", "pricing"], ["**hola**", "other"], ["- hola", "other"],
+    ["https://mesapay.co.evil.example", "other"], ["evil.net", "other"], ["https://mesapay.co@evil.test", "other"],
+    ["x".repeat(351), "other"], ["Qué? Quién?", "other"],
+  ])("blocks %s", (message, code) => expect(validateReply({ mensajes: [message] })).toEqual({ code }));
+  it("rejects four bubbles and accepts literal facts and first-party links", () => {
+    expect(validateReply({ mensajes: ["a", "b", "c", "d"] })).toEqual({ code: "other" });
+    const mensajes = ["La propina sugerida es del 10 %.", "https://mesapay.co/presentacion", "En 17 minutos"];
+    expect(validateReply({ mensajes }, "En 17 minutos")).toEqual({ messages: mensajes });
+  });
+  it("matches only whole amounts with their literal unit", () => {
+    expect(validateReply({ mensajes: ["$5"] }, "$5000")).toEqual({ code: "pricing" });
+    expect(validateReply({ mensajes: ["0 %"] })).toEqual({ code: "pricing" });
+    expect(validateReply({ mensajes: ["30 segundos"] })).toEqual({ code: "pricing" });
+    expect(validateReply({ mensajes: ["30 días."] })).toEqual({ messages: ["30 días."] });
+  });
+  it("moves an out-of-hours turn to the next local opening", () => {
+    const now = new Date();
+    now.setUTCHours(4, 15, 20, 0);
+    const open = nextOpening(now, null);
+    expect(open.getUTCHours()).toBe(12);
+    expect(open.getUTCMinutes()).toBe(0);
+    expect(nextOpening(open, null)).toEqual(open);
+    expect(nextOpening(now, { start: "20:00", end: "06:00" })).toEqual(now);
+  });
+});
+
+const scope = { name: "Test", role: null, email: null,
+  lead: { name: "Example", businessType: null, city: null, countryCode: "CO", stage: "nuevo" as const, unitsCount: null } };
+
+it("sends beta fallbacks, format and strict tools together through the installed SDK with identical cached prefixes", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const sdk = new Anthropic({ apiKey: "fake", fetch: async (_url, init) => {
+    expect(new Headers(init?.headers).get("anthropic-beta")).toContain("server-side-fallback-2026-07-01");
+    bodies.push(JSON.parse(String(init?.body)));
+    return new Response(JSON.stringify({
+      model: "backup", stop_reason: "end_turn", content: [{ type: "text", text: '{"mensajes":["Hola"]}' }],
+      usage: { input_tokens: 8, output_tokens: 14, cache_read_input_tokens: 1321, cache_creation_input_tokens: 8,
+        iterations: [{ type: "fallback_message" }] },
+    }), { headers: { "content-type": "application/json" } });
+  } });
+  for (const text of ["cliente A", "cliente B"]) {
+    const totals = usage();
+    await respond({ client: claudeClient(sdk), model: "claude-opus-5-5", effort: "medium", facts: "",
+      messages: [{ role: "user", content: text }], session: new ToolSession(scope), totals, active: async () => true });
+    expect(totals).toMatchObject({ servedModel: "backup", fallbackUsed: true, cacheReadTokens: 1321, cacheWriteTokens: 8 });
+  }
+  const prefixes = bodies.map(b => JSON.stringify([b.tools, b.system]));
+  expect(prefixes[0]).toBe(prefixes[1]);
+  expect(prefixes[0]).not.toContain("cliente A");
+  expect(bodies[0]).toMatchObject({ fallbacks: "default", tool_choice: { type: "auto" },
+    output_config: { format: { type: "json_schema" }, effort: "medium" } });
+  for (const k of ["thinking", "temperature", "top_p", "top_k"]) expect(bodies[0]).not.toHaveProperty(k);
+  for (const t of tools) expect(t).toMatchObject({ strict: true, input_schema: { additionalProperties: false, required: expect.any(Array) } });
+});
+
+it("uses typed errors, limits retries and avoids retrying an invalid request", async () => {
+  const send = vi.fn().mockRejectedValueOnce(new Anthropic.RateLimitError(429, {}, "", new Headers()))
+    .mockRejectedValueOnce(new Anthropic.InternalServerError(529, {}, "", new Headers())).mockResolvedValueOnce("ok");
+  const delay = vi.fn(async () => {});
+  expect(await retry(send, undefined, delay)).toBe("ok");
+  expect(delay).toHaveBeenCalledTimes(2);
+  const bad = vi.fn().mockRejectedValue(new Anthropic.BadRequestError(400, {}, "", new Headers()));
+  await expect(retry(bad, undefined, delay)).rejects.toThrow();
+  expect(bad).toHaveBeenCalledOnce();
+});
+
+it("finds a public help article without embedding the whole help centre", () => {
+  const result = new ToolSession(scope).execute("buscar_en_ayuda", { consulta: "cerrar caja" });
+  expect(result.is_error).toBe(false);
+  expect(JSON.parse(result.content).length).toBeGreaterThan(0);
+});

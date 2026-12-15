@@ -1,0 +1,101 @@
+import Anthropic from "@anthropic-ai/sdk";
+import type { MessageCreateParamsNonStreaming } from "@anthropic-ai/sdk/resources/beta/messages/messages";
+import { setTimeout as wait } from "node:timers/promises";
+import { requireAnthropicKey } from "@/lib/env";
+import type { WaAgentSettings } from "@prisma/client";
+import { systemBlocks } from "./prompt";
+import { tools, ToolSession } from "./tools";
+import { format, validateReply } from "./validate";
+
+export const modelName = () => process.env.WHATSAPP_AGENT_MODEL?.trim() || "claude-opus-5-5";
+// 0.98.1 transmite el campo adicional, pero aún no declara el respaldo
+// 2026-07-01. La prueba con fetch simulado comprueba la serialización real.
+export type Request = MessageCreateParamsNonStreaming & { fallbacks: "default" };
+type Response = Pick<Anthropic.Beta.BetaMessage, "stop_reason" | "model" | "content"> & {
+  usage: Pick<Anthropic.Beta.BetaUsage, "input_tokens" | "output_tokens" | "cache_read_input_tokens" | "cache_creation_input_tokens">
+    & { iterations?: { type: string }[] | null };
+};
+export type ClaudeClient = (request: Request, signal?: AbortSignal) => Promise<Response>;
+
+export function claudeClient(injected?: Anthropic): ClaudeClient {
+  let client = injected;
+  return async (request, signal) => {
+    client ??= new Anthropic({ apiKey: requireAnthropicKey(), logLevel: "off" });
+    return client.beta.messages.create(request, { signal, maxRetries: 0, timeout: 45_000 });
+  };
+}
+
+export async function retry<T>(send: () => Promise<T>, signal?: AbortSignal,
+  delay: (ms: number) => Promise<void> = ms => wait(ms, undefined, { signal })) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await send(); }
+    catch (error) {
+      if (signal?.aborted || attempt >= 2) throw error;
+      let ms = 500 * 2 ** attempt;
+      if (error instanceof Anthropic.RateLimitError) {
+        const detail = error.error as { error?: { details?: { error_code?: string } } };
+        if (detail?.error?.details?.error_code === "enforced_spend_limit_reached") throw error;
+        const seconds = Number(error.headers?.get("retry-after"));
+        if (seconds > 10) throw error;
+        if (seconds > 0) ms = Math.max(ms, seconds * 1000);
+      } else if (error instanceof Anthropic.InternalServerError) {
+        ms += Math.floor(Math.random() * 300);
+      } else if (error instanceof Anthropic.APIConnectionError) throw error;
+      else if (error instanceof Anthropic.APIError) throw error;
+      else throw error;
+      await delay(ms);
+    }
+  }
+}
+
+export function usage() {
+  return { inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0,
+    fallbackUsed: false, servedModel: null as string | null };
+}
+
+export async function respond(args: {
+  client: ClaudeClient; model: string; effort: WaAgentSettings["effort"]; facts: string;
+  messages: Anthropic.Beta.BetaMessageParam[]; session: ToolSession;
+  totals: ReturnType<typeof usage>; signal?: AbortSignal; active: () => Promise<boolean>;
+}) {
+  const { client, model, effort, facts, session, totals, signal } = args;
+  const base = {
+    model, max_tokens: 4096, system: systemBlocks(facts), tools, tool_choice: { type: "auto" },
+    output_config: { effort, format }, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+  } satisfies Omit<Request, "messages">;
+  let messages = args.messages;
+  // Cuatro rondas de herramientas y una última oportunidad de contestar.
+  for (let i = 0; i <= 4; i++) {
+    const res = await retry(async () => {
+      if (signal?.aborted || !await args.active()) throw new Error("WA_CANCELLED");
+      return client({ ...base, messages }, signal);
+    }, signal);
+    const { stop_reason: reason, usage: u } = res;
+    totals.inputTokens += u.input_tokens;
+    totals.outputTokens += u.output_tokens;
+    totals.cacheWriteTokens += u.cache_creation_input_tokens ?? 0;
+    totals.cacheReadTokens += u.cache_read_input_tokens ?? 0;
+    totals.servedModel = res.model;
+    totals.fallbackUsed ||= !!u.iterations?.some(it => it.type === "fallback_message");
+    if (reason === "refusal" || reason === "max_tokens") return { code: "other" as const };
+    if (reason !== "end_turn" && reason !== "tool_use") throw new Error("WA_UNEXPECTED_STOP");
+    totals.fallbackUsed ||= res.content.some(b => String(b.type) === "fallback");
+    if (reason === "end_turn") {
+      const text = res.content.map(b => b.type === "text" ? b.text : "").join("");
+      try { return validateReply(JSON.parse(text), facts); }
+      catch { return { code: "other" as const }; }
+    }
+    if (i === 4) break;
+    const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
+    for (const block of res.content) {
+      if (block.type !== "tool_use") continue;
+      if (results.length >= 12) return { code: "other" as const };
+      results.push({ type: "tool_result", tool_use_id: block.id, ...session.execute(block.name, block.input) });
+      if (session.optedOut) return {};
+    }
+    if (!results.length) break;
+    // Incluir el turno íntegro sin editar bloques firmados ni el prefijo.
+    messages = [...messages, { role: "assistant", content: res.content }, { role: "user", content: results }];
+  }
+  return { code: "other" as const };
+}

@@ -541,7 +541,7 @@ it("R1 preserves credentials but allows restart on transient auth storage errors
   const { worker } = await boot();
   await writeConnection({ agentEnabled: true });
   await socket().emit({ type: "auth_error", transient: true });
-  expect((await readConnection()).lastError).toBe("auth_failed");
+  expect(await readConnection()).toMatchObject({ lastError: "auth_failed", agentEnabled: true });
   await worker.stop();
   const next = makeWorker();
   await next.start();
@@ -642,14 +642,14 @@ it("C3 bounds pending live objects during a burst and spills before shutdown", a
 it("C4 persists increasing auth backoff, stops after five and permits explicit intervention", async () => {
   let { worker } = await boot();
   let previous = 0;
+  await writeConnection({ agentEnabled: true });
   for (let n = 1; n <= 5; n++) {
-    await writeConnection({ agentEnabled: true });
     const before = Date.now();
     await socket().emit({ type: "auth_error", transient: true });
     await worker.stop();
     const state = await readConnection();
     expect(state.authFailureCount).toBe(n);
-    expect(state.agentEnabled).toBe(false);
+    expect(state.agentEnabled).toBe(n < 5);
     worker = makeWorker();
     await worker.start();
     await worker.control();
@@ -727,14 +727,14 @@ it("C7 can open the logout-only session despite a refused pre-key write", async 
   expect(await db.waAuthKey.count()).toBe(0);
 });
 
-it("stops automation on transport shutdown without logging out or erasing credentials", async () => {
+it("preserves automation on transport shutdown without logging out or erasing credentials", async () => {
   const { worker, epoch } = await boot();
   const key = { type: "creds", keyId: "me", value: "session" };
   keyIds.push({ type: key.type, keyId: key.keyId });
   await auth.setMany([key], epoch);
   await writeConnection({ agentEnabled: true });
   await worker.stop();
-  expect(await readConnection()).toMatchObject({ agentEnabled: false, status: "connecting", leaseOwner: null });
+  expect(await readConnection()).toMatchObject({ agentEnabled: true, status: "connecting", leaseOwner: null });
   expect(socket().logouts).toBe(0);
   expect(await auth.get(key.type, key.keyId)).toBe(key.value);
 });

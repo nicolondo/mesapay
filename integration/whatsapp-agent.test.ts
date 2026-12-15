@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 import { db } from "../src/lib/db";
 import { decrypt } from "../src/lib/crypto";
 import { resolveChat, transitionChat } from "../src/lib/whatsapp/store/chats";
-import { acquire, release, writeConnection } from "../src/lib/whatsapp/store/connection";
+import { acquire, readConnection, release, writeConnection } from "../src/lib/whatsapp/store/connection";
 import { databaseNow } from "../src/lib/whatsapp/store/clock";
 import { enqueue } from "../src/lib/whatsapp/store/outbox";
 import { recordMessage } from "../src/lib/whatsapp/store/messages";
@@ -11,6 +11,7 @@ import { FakeTransport } from "../src/lib/whatsapp/fakeTransport";
 import { recoverRuns, runNext } from "../src/lib/whatsapp/agent/run";
 import type { JudgeClient, Decision } from "../src/lib/whatsapp/agent/judge";
 import type { ClaudeClient } from "../src/lib/whatsapp/agent/client";
+import { WhatsAppWorker } from "../src/worker/whatsapp/worker";
 import { acknowledge, recoverSending, sendNext } from "../src/worker/whatsapp/outbound";
 
 const url = new URL(process.env.DATABASE_URL ?? "postgres://localhost/invalid");
@@ -404,6 +405,11 @@ it("recovers a third interrupted run by escalating once under the new lease", as
       startedAt: new Date(+now - (3 - n) * 1000), outcome: n < 2 ? "error" : null } });
   }
   await db.waChat.update({ where: { id: c.id }, data: { agentState: "running" } });
+  await writeConnection({ status: "connecting" }, epoch);
+  await recoverRuns(epoch, notify);
+  expect(notify).not.toHaveBeenCalled();
+  expect((await current(c.id)).agentState).toBe("running");
+  await writeConnection({ status: "open" }, epoch);
   await recoverRuns(epoch, notify);
   await recoverRuns(epoch, notify);
   expect(notify).toHaveBeenCalledOnce();
@@ -887,4 +893,138 @@ it.each(["closed", "pending logout"] as const)("blocks scheduling and claiming w
   expect((await current(next.id)).agentState).toBe("idle");
   expect(send).not.toHaveBeenCalled();
   expect(review).not.toHaveBeenCalled();
+});
+
+it.each(["deploy", "lease", "worker_failed", 408, 515] as const)(
+  "resumes a pending turn and an existing reply exactly once after %s", async reason => {
+    await release(owner, epoch);
+    await writeConnection({ agentEnabled: false });
+    const sockets: FakeTransport[] = [];
+    const socket = () => sockets.at(-1)!;
+    const start = async () => {
+      const worker = new WhatsAppWorker(async () => {
+        const transport = new FakeTransport();
+        sockets.push(transport);
+        return transport;
+      }, { agent: send, judge: review });
+      expect(await worker.start()).toBe(true);
+      await worker.control();
+      epoch = (await readConnection()).leaseEpoch;
+      return worker;
+    };
+    let worker = await start();
+    try {
+      await socket().emit({ type: "open" });
+      await writeConnection({ agentEnabled: true });
+      const c = await chat();
+      const queued = await enqueue({ chatId: c.id, text: "Anterior", author: "agent", idempotencyKey: randomUUID() });
+      await incoming(c.id);
+      const pending = await current(c.id);
+      const first = socket();
+      if (typeof reason === "number") {
+        await first.emit({ type: "close", code: reason });
+        if (reason === 408) {
+          const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+          try { await worker.control(); } finally { clock.mockRestore(); }
+        }
+      } else {
+        if (reason === "worker_failed") await worker.fatal();
+        if (reason === "lease") {
+          await db.waConnection.update({ where: { id: "platform" },
+            data: { leaseExpiresAt: new Date(+await databaseNow() - 1000) } });
+          expect(await worker.heartbeat()).toBe(false);
+          const stale = worker;
+          worker = await start();
+          await stale.stop();
+        } else {
+          await worker.stop();
+          worker = await start();
+        }
+      }
+      expect(socket()).not.toBe(first);
+      expect(await readConnection()).toMatchObject({ status: "connecting", agentEnabled: true });
+      expect(await run()).toBe(false);
+      await worker.send();
+      expect(send).not.toHaveBeenCalled();
+      expect(review).not.toHaveBeenCalled();
+      expect(socket().typing).toEqual([]);
+      expect(socket().sent).toEqual([]);
+      expect(await current(c.id)).toMatchObject({ agentState: "pending", replyDueAt: pending.replyDueAt });
+      expect(await queue(c.id)).toMatchObject([{ id: queued.id, status: "queued", attempts: 0 }]);
+      await socket().emit({ type: "open" });
+      expect((await readConnection()).agentEnabled).toBe(true);
+      await deliver(c.id, socket());
+      expect(await run()).toBe(true);
+      await deliver(c.id, socket());
+      expect(await run()).toBe(false);
+      expect(send).toHaveBeenCalledOnce();
+      expect(review).toHaveBeenCalledOnce();
+      expect(socket().sent.map(m => m.text)).toEqual(["Anterior", "Hola"]);
+    } finally { await worker.stop(); }
+  });
+
+it.each(["connecting", "shutdown"] as const)("restores a turn interrupted during judgment by %s", async reason => {
+  const c = await chat();
+  await incoming(c.id);
+  const abort = new AbortController();
+  review.mockImplementationOnce(async () => {
+    if (reason === "connecting") await writeConnection({ status: "connecting", lastError: "network_retry" }, epoch);
+    else abort.abort();
+    return decision();
+  });
+  await runNext(epoch, send, review, notify, abort.signal);
+  expect(await queue(c.id)).toHaveLength(0);
+  expect(await current(c.id)).toMatchObject({ agentState: "pending", replyDueAt: expect.any(Date) });
+  await writeConnection({ status: "open", lastError: null }, epoch);
+  expect(await run()).toBe(true);
+  expect(await queue(c.id)).toHaveLength(1);
+});
+
+it("checks the current hours and budget again before resuming after a network cut", async () => {
+  const c = await chat();
+  await incoming(c.id);
+  await writeConnection({ status: "connecting", lastError: "network_retry" }, epoch);
+  const hour = ((await databaseNow()).getUTCHours() + 2) % 24;
+  await configure({ businessHours: { start: hour, end: (hour + 1) % 24, timeZone: "UTC" } });
+  await writeConnection({ status: "open", lastError: null }, epoch);
+  expect(await run()).toBe(false);
+  expect(+(await current(c.id)).replyDueAt!).toBeGreaterThan(+await databaseNow());
+  await configure({ businessHours: { start: 0, end: 24 }, dailyBudgetRuns: 0 });
+  await makeDue(c.id);
+  expect(await run()).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+  expect(await queue(c.id)).toHaveLength(0);
+});
+
+it("waits for the new lease holder to open before recovering orphaned runs and buffered live messages", async () => {
+  const c = await chat();
+  const m = await incoming(c.id);
+  const job = await db.waAgentRun.create({ data: { chatId: c.id, trigger: "inbound", mode: "sales", model: "test",
+    lastInboundMessageId: m!.message.id, chatVersionAtStart: (await current(c.id)).version, startedAt: await databaseNow() } });
+  await db.waChat.update({ where: { id: c.id }, data: { agentState: "running" } });
+  await db.waConnection.update({ where: { id: "platform" }, data: { leaseExpiresAt: new Date(+await databaseNow() - 1000) } });
+  const socket = new FakeTransport();
+  const worker = new WhatsAppWorker(async () => socket, { agent: send, judge: review });
+  try {
+    expect(await worker.start()).toBe(true);
+    const state = await readConnection();
+    epoch = state.leaseEpoch;
+    expect(state).toMatchObject({ status: "connecting", agentEnabled: true });
+    await expect(writeConnection({ agentEnabled: true })).rejects.toThrow("WA_CONNECTION_NOT_OPEN");
+    await worker.control();
+    const buffered = await chat();
+    await incoming(buffered.id, "persistido al parar");
+    expect((await current(buffered.id)).agentState).toBe("pending");
+    expect(await run()).toBe(false);
+    expect((await current(c.id)).agentState).toBe("running");
+    expect(send).not.toHaveBeenCalled();
+    await socket.emit({ type: "open" });
+    expect((await current(c.id)).agentState).toBe("pending");
+    expect((await db.waAgentRun.findUniqueOrThrow({ where: { id: job.id } })).outcome).toBe("error");
+    expect(await run()).toBe(true);
+    expect(await queue(buffered.id)).toHaveLength(1);
+    await makeDue(c.id);
+    expect(await run()).toBe(true);
+    expect(await queue(c.id)).toHaveLength(1);
+  } finally { await worker.stop(); }
 });

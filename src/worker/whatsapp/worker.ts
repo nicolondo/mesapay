@@ -36,6 +36,7 @@ export class WhatsAppWorker {
   private stopping = false;
   private queued = 0;
   private replaying = false;
+  private recoverAgent = false;
   private throttled?: Session;
   private readonly persisting = new Set<Promise<void>>();
   private spill?: { messages: WireMessage[]; saved: Promise<void>; flush: () => void };
@@ -56,7 +57,7 @@ export class WhatsAppWorker {
     this.epoch = epoch;
     this.replaying = await this.hasLiveBacklog();
     await recoverSending(epoch);
-    if (this.ai) await recoverRuns(epoch);
+    this.recoverAgent = !!this.ai;
     await this.publish({ lastHeartbeatAt: await databaseNow(), qr: null });
     return true;
   }
@@ -125,6 +126,12 @@ export class WhatsAppWorker {
           status: "open", phoneE164: event.phone ?? null, displayName: event.displayName ?? null,
           connectedAt: await databaseNow(), lastError: null,
         });
+        // Esperar a que haya sesión antes de recuperar turnos huérfanos.
+        // En un 515 bajo el mismo arriendo aún puede terminar el turno anterior.
+        if (this.recoverAgent) {
+          await recoverRuns(this.epoch);
+          this.recoverAgent = false;
+        }
         session.open = true;
         break;
       case "close": return this.disconnected(event.code, event.pairingExpired);

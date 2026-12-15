@@ -481,14 +481,14 @@ it("commits an outbox acknowledgment and its thread message together", async () 
   expect(await readThread(c.id)).toMatchObject([{ outboxId: row.id, author: "agent", text: outgoing(c.id).text }]);
 });
 
-it.each(["pairing", "connecting", "disconnected", "logged_out", "error"] as const)(
+it.each(["pairing", "disconnected", "logged_out", "error"] as const)(
   "disarms the agent atomically on %s and cannot re-enable it until open", async status => {
     const epoch = await lease();
     await writeConnection({ status: "open", desiredState: "connected" }, epoch);
     await writeConnection({ agentEnabled: true });
     const c = await chat();
     const reply = await enqueue(outgoing(c.id));
-    const closed = await writeConnection({ status }, epoch);
+    const closed = await writeConnection({ status, lastError: status === "error" ? "auth_error" : null }, epoch);
     expect(closed.agentEnabled).toBe(false);
     await expect(writeConnection({ agentEnabled: true })).rejects.toThrow("WA_CONNECTION_NOT_OPEN");
     await expect(writeConnection({ agentEnabled: true }, epoch)).rejects.toThrow("WA_CONNECTION_NOT_OPEN");
@@ -516,3 +516,17 @@ it("repairs a stale enabled flag even on an already completed disconnect", async
   expect(await requestDisconnect()).toBe("disconnected");
   expect(await readConnection()).toMatchObject({ agentEnabled: false, lastError: "logout_failed" });
 });
+
+it.each(["network_retry", "worker_failed", "auth_failed", null] as const)(
+  "retains permission through %s but refuses activation until the socket is open", async lastError => {
+    const epoch = await lease();
+    const status = lastError && lastError !== "network_retry" ? "error" : "connecting";
+    await writeConnection({ status: "open", desiredState: "connected" }, epoch);
+    await writeConnection({ agentEnabled: true });
+    await writeConnection({ status, lastError }, epoch);
+    expect((await writeConnection({ lastHeartbeatAt: new Date() }, epoch)).agentEnabled).toBe(true);
+    await expect(writeConnection({ agentEnabled: true })).rejects.toThrow("WA_CONNECTION_NOT_OPEN");
+    await expect(writeConnection({ status: "open", agentEnabled: true }, epoch)).rejects.toThrow("WA_CONNECTION_NOT_OPEN");
+    await writeConnection({ agentEnabled: false });
+    expect((await writeConnection({ status: "open", lastError: null }, epoch)).agentEnabled).toBe(false);
+  });

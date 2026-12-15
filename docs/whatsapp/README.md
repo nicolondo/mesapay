@@ -196,10 +196,16 @@ diez minutos, con los ajustes por defecto, se sustituye por un escalado.
 El interruptor global sólo admite activación sobre una sesión abierta
 sin orden de baja. `writeConnection({ agentEnabled: true })` devuelve un
 error `WA_DISCONNECT_PENDING` durante la desvinculación o
-`WA_CONNECTION_NOT_OPEN` sin conexión. Al salir de `open`, incluso por
-reintento de red o parada ordenada, el interruptor se apaga y se cancelan
-los envíos pendientes del agente. El dueño debe reactivarlo al reconectar.
-Los mensajes manuales en cola se conservan.
+`WA_CONNECTION_NOT_OPEN` sin conexión. Un despliegue, la pérdida del
+arriendo, un 515, un corte de red, `worker_failed` y los reintentos de
+`auth_failed` conservan la decisión del dueño y la cola. Hasta recuperar
+`open` no se ejecutan turnos ni se envían mensajes. Al volver se procesan
+los turnos pendientes con el horario, los límites y el presupuesto vigentes.
+
+La desvinculación, la pérdida de la sesión que exige otro QR y los errores
+terminales (401, 403, 411, 440, 405, `auth_error`, `auth_retry_exhausted`
+o `pairing_expired`) apagan el agente y cancelan sus envíos pendientes.
+Se conservan los mensajes manuales en cola.
 
 Tanto el teléfono como `enqueue` con autor `owner_panel` pausan la
 automatización del chat. `pauseHoursAfterHuman` en cero o nulo requiere

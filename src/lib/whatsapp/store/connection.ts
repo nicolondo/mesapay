@@ -5,8 +5,19 @@ import { db } from "@/lib/db";
 
 const id = "platform";
 
-export function sessionOpen(state: Pick<WaConnection, "status" | "desiredState" | "disconnectRequestedAt">) {
+type SessionState = Pick<WaConnection, "status" | "desiredState" | "disconnectRequestedAt">;
+
+export function sessionOpen(state: SessionState) {
   return state.status === "open" && state.desiredState === "connected" && !state.disconnectRequestedAt;
+}
+
+// El permiso del dueño sobrevive al transporte, nunca a una nueva
+// vinculación. Un QR ya requiere su intervención y puede ser de otra cuenta.
+export function sessionCanResume(state: SessionState & Pick<WaConnection, "lastError">) {
+  if (state.desiredState !== "connected" || state.disconnectRequestedAt) return false;
+  return state.status === "open" || state.status === "connecting" ||
+    state.status === "error" && (state.lastError === "auth_failed" || state.lastError === "worker_failed" ||
+      state.lastError === "network_retry");
 }
 
 async function stopAutomation(tx: Prisma.TransactionClient) {
@@ -57,10 +68,10 @@ export async function writeConnection({ qr, displayName, ...data }: ConnectionCh
     if (!state || epoch !== undefined && !await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
     if (state.disconnectRequestedAt && (data.desiredState === "connected" || data.agentEnabled))
       throw new Error("WA_DISCONNECT_PENDING");
-    const open = sessionOpen({ ...state, ...change });
-    if (data.agentEnabled && (!sessionOpen(state) || !open)) throw new Error("WA_CONNECTION_NOT_OPEN");
+    const next = { ...state, ...change };
+    if (data.agentEnabled && (!sessionOpen(state) || !sessionOpen(next))) throw new Error("WA_CONNECTION_NOT_OPEN");
     const updated = await tx.waConnection.update({ where: { id },
-      data: open ? change : { ...change, agentEnabled: false } });
+      data: sessionCanResume(next) ? change : { ...change, agentEnabled: false } });
     if (data.agentEnabled === false || state.agentEnabled && !updated.agentEnabled) await stopAutomation(tx);
     return updated;
   });
@@ -78,6 +89,8 @@ export async function acquire(owner: string, ttlMs = 30_000): Promise<number | n
   const [lease] = await db.$queryRaw<{ leaseEpoch: number }[]>`
     UPDATE "WaConnection"
        SET "leaseOwner" = ${owner}, "leaseEpoch" = "leaseEpoch" + 1,
+           -- El socket del titular vencido no pertenece a la nueva época.
+           status = CASE WHEN "leaseOwner" IS NOT NULL AND status = 'open' THEN 'connecting' ELSE status END,
            "leaseExpiresAt" = (clock_timestamp() AT TIME ZONE 'UTC') + ${ttlMs} * interval '1 millisecond',
            "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
      WHERE id = ${id} AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= clock_timestamp() AT TIME ZONE 'UTC')
@@ -112,11 +125,10 @@ export async function releaseClosedSocket(owner: string, epoch: number) {
     if (!state) return false;
     const closing = state.status === "open" || state.status === "pairing";
     await tx.waConnection.update({ where: { id }, data: {
-      leaseOwner: null, leaseExpiresAt: null, agentEnabled: false,
+      leaseOwner: null, leaseExpiresAt: null,
       ...(closing ? { status: state.desiredState === "connected" ? "connecting" : "disconnected",
         qrEnc: null, qrExpiresAt: null } : {}),
     } });
-    if (state.agentEnabled) await stopAutomation(tx);
     return true;
   });
 }
@@ -183,14 +195,15 @@ export async function authFailure(epoch: number) {
       UPDATE "WaConnection" SET "authFailureCount" = "authFailureCount" + 1,
         "authRetryAt" = CASE WHEN "authFailureCount" < 4 THEN (clock_timestamp() AT TIME ZONE 'UTC')
           + interval '10 seconds' * power(3, "authFailureCount") END,
-        status = 'error', "agentEnabled" = FALSE, "lastError" = CASE WHEN "authFailureCount" >= 4 THEN 'auth_retry_exhausted'
+        status = 'error', "agentEnabled" = "agentEnabled" AND "authFailureCount" < 4,
+        "lastError" = CASE WHEN "authFailureCount" >= 4 THEN 'auth_retry_exhausted'
           ELSE 'auth_failed' END::"WaConnectionError", "qrEnc" = NULL, "qrExpiresAt" = NULL,
         "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
       WHERE id = ${id} AND "leaseEpoch" = ${epoch} AND "leaseOwner" IS NOT NULL
         AND "leaseExpiresAt" > clock_timestamp() AT TIME ZONE 'UTC'
       RETURNING "authFailureCount"`;
     if (!failure) throw new Error("WA_LEASE_LOST");
-    await stopAutomation(tx);
+    if (failure.authFailureCount >= 5) await stopAutomation(tx);
   });
 }
 

@@ -1,0 +1,105 @@
+# Conexión de WhatsApp del propietario
+
+Un servicio Node separado de Next mantiene una sola sesión de la plataforma.
+Funciona con el agente apagado. Sólo importa conversaciones individuales y
+envía texto. No marca mensajes como leídos ni anuncia presencia en línea al
+conectar. El QR sólo se entrega al propietario por el flujo de vinculación.
+
+## Instalación manual
+
+Antes de activar la unidad, comprobar que la release incluye el árbol
+`src/worker`, `src/lib`, `tsconfig.json`, Prisma Client generado y `tsx`
+(es una dependencia de desarrollo, debe conservarse en la release). Usar Node
+22 con soporte para `--import tsx` y aplicar las migraciones de la release.
+El usuario `deploy` debe poder leer la release. systemd carga
+`/opt/mesapay/shared/.env.production` con la misma `DATABASE_URL` y
+`MESAPAY_SECRET_KEY` que la aplicación. No imprimir ni ejecutar ese archivo.
+Cambiar la clave sin migrar los datos impide recuperar la sesión y los chats.
+
+Desde la raíz de la release, como operador autorizado, ejecutar
+
+```bash
+sudo install -m 0644 docs/whatsapp/mesapay-whatsapp.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now mesapay-whatsapp.service
+systemctl status mesapay-whatsapp.service
+journalctl -u mesapay-whatsapp.service -n 50 --no-pager
+```
+
+El arriendo dura 30 s. Se renueva cada 10 s junto con el latido. Sin arriendo
+el proceso termina sin abrir el socket. Al cambiar el destino real de
+`/opt/mesapay/current` sale con código 0 y systemd arranca la nueva release.
+`WHATSAPP_CURRENT_PATH` permite vigilar otro enlace. Si la ruta no existe al
+arrancar, la vigilancia queda desactivada. SIGTERM y SIGINT cierran con
+`end` y conservan la sesión. Para mantenimiento usar `systemctl stop`.
+
+## Vinculación y diagnóstico
+
+El panel del propietario controla `WaConnection.desiredState`. Es una entrega
+separada. Para vincular, solicitar `connected`, esperar `pairing` y escanear
+el QR vigente desde Dispositivos vinculados del teléfono. El QR se cifra y
+caduca en 20 s. Se borra al abrir la sesión. Para volver a vincular, pedir
+`disconnected`, esperar la desconexión y después solicitar `connected`.
+La desconexión explícita intenta revocar el dispositivo con `logout()`, borra
+todas las claves locales y apaga el agente. Si figura `logout_failed`,
+comprobar y retirar el dispositivo también desde el teléfono.
+
+Seguir `wa:state` en el journal y consultar `lastHeartbeatAt` y `lastError`.
+`wa:ignored` cuenta direcciones no admitidas por categoría. No habilitar
+trazas de protocolo, SQL ni volcados de credenciales para diagnosticar.
+
+| Cierre | Efecto y actuación |
+| --- | --- |
+| 401 | `logged_out`. Se purgan las claves y se detienen los reintentos. Volver a vincular desde el teléfono. |
+| 440 | `connection_replaced`. Detener la otra instancia, revisar Dispositivos vinculados y solicitar desconexión antes de volver a vincular. |
+| 405 | `wa_web_version_rejected` (versión de WhatsApp Web rechazada). Revisar la compatibilidad y el acceso a la versión web antes de volver a vincular. |
+| 515 | El proceso recrea de inmediato el socket con las claves persistidas. Es habitual al vincular. |
+| 408 o red | `network_retry`. Reintento exponencial con variación aleatoria. Revisar conectividad si persiste. |
+
+440 y 405 permanecen en error incluso si se reinicia el proceso. La versión
+web se consulta con límite de 5 s, se conserva 6 h y se invalida con 405.
+Ante fallo se usa la última versión disponible o la incluida en Baileys
+y se vuelve a consultar tras 5 min en una nueva conexión.
+
+## Historial e identidad
+
+El navegador de escritorio pide historial ampliado. Cada evento
+`messaging-history.set` se prepara en una transacción, en bloques cifrados de
+hasta 25 mensajes por identidad en `WaHistoryBatch`. El consumidor trabaja
+aparte del tráfico en vivo y elimina cada bloque sólo al completarlo. Si se
+interrumpe, repite el bloque sin duplicar mensajes. La garantía comienza al
+confirmar la transacción de recepción. Si se pierde el proceso antes de ese
+punto, el historial depende de que WhatsApp vuelva a entregarlo. No se
+descargan adjuntos. Se guardan el tipo y el pie de foto cuando existe.
+
+Una exclusión también borra los bloques pendientes de los alias conocidos.
+Los conflictos de número y LID conservan el vínculo anterior, marcan
+`identityConflictAt` y guardan el mensaje por el JID primario. Revisar la
+identidad antes de responder. Los mensajes propios en vivo sin id de la
+cola pausan el agente y cancelan los envíos pendientes del chat.
+
+## Acuses y envíos inciertos
+
+Referencias en `node_modules/baileys/lib`, versión fijada 7.2.2.
+
+* `Utils/generics.js:135-149` genera el formato V2. La cola guarda el
+  equivalente de `generateMessageIDV2(undefined)` antes del primer intento.
+* `Types/Message.d.ts:311-313` admite `messageId`. En
+  `Socket/messages-send.js:2003-2016,2085-2099` las opciones sustituyen el
+  id por defecto y el envío usa el id resultante.
+* `Socket/messages-send.js:1436-1446,1577-1592` permite reutilizar un id,
+  resuelve el envío de texto tras escribir al socket y puede generar un
+  evento propio sintético. Ese evento se desactiva. El código no garantiza
+  deduplicación en el servidor.
+* `Socket/messages-recv.js:2090-2105,2183` procesa el acuse del servidor.
+  Para texto individual se observa directamente `CB:ack,class:message`
+  sin error, además de ecos y estados confirmados.
+
+Tras indicar escritura se vuelve a comprobar el arriendo y el estado del
+chat. Sólo se reintentan fallos inequívocos previos al envío. Una vez que
+se intenta escribir, un fallo o 20 s sin acuse dejan la fila en
+`uncertain`. Al reiniciar se comprueba si ya hay un mensaje propio con el
+mismo id en el chat. Con eco se marca `sent`, sin él queda `uncertain`.
+Un acuse tardío todavía puede confirmarla. Nunca reencolar automáticamente
+una entrega dudosa. El dueño debe revisar el teléfono antes de decidir si
+envía un mensaje nuevo.

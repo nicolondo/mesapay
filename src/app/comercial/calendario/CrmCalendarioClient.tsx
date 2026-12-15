@@ -1,5 +1,7 @@
 "use client";
 
+import { scrollDialogStickyHeaderCrm } from "@/components/ui/scrollDialogStickyHeader";
+
 import Link from "next/link";
 import { useRef, useState, useTransition } from "react";
 import { useTranslations } from "next-intl";
@@ -218,7 +220,7 @@ function NewAppointmentSheet({
         <div className="flex justify-center pt-3 pb-1 lg:hidden">
           <div className="w-10 h-1 rounded-full bg-op-border" />
         </div>
-        <div className="flex items-center justify-between px-4 py-3 border-b border-op-border">
+        <div className={scrollDialogStickyHeaderCrm + " shrink-0"}>
           <div className="font-display text-xl">{t("calendarNewAppointment")}</div>
           <button onClick={onClose} className="p-2 rounded-lg text-op-muted hover:text-op-text min-h-[44px] min-w-[44px] flex items-center justify-center">
             <svg viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5">

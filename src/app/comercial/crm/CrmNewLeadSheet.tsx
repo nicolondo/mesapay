@@ -6,6 +6,7 @@ import type { LeadProvenance } from "@/lib/crm/leadOrigin";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
 import { useTranslations } from "next-intl";
 import { CALLING_CODES } from "@/lib/crm/phone";
+import { scrollDialogStickyHeaderCrm } from "@/components/ui/scrollDialogStickyHeader";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -246,7 +247,7 @@ export function CrmNewLeadSheet({
     <Overlay>
       <SheetContent innerRef={sheetRef}>
         <SheetHandle />
-        <div className="flex items-center justify-between px-4 py-3 border-b border-op-border">
+        <div className={scrollDialogStickyHeaderCrm + " shrink-0"}>
           <div className="font-display text-xl">{t("newLeadTitle")}</div>
           <button
             onClick={onClose}

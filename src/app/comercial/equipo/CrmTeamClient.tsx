@@ -1,5 +1,7 @@
 "use client";
 
+import { scrollDialogStickyHeaderCrm } from "@/components/ui/scrollDialogStickyHeader";
+
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
@@ -71,7 +73,7 @@ function SheetHandle() {
 
 function SheetHeader({ title, onClose }: { title: string; onClose: () => void }) {
   return (
-    <div className="flex items-center justify-between px-4 py-3 border-b border-op-border shrink-0">
+    <div className={scrollDialogStickyHeaderCrm}>
       <div className="font-display text-xl">{title}</div>
       <button
         onClick={onClose}

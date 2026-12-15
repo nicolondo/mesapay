@@ -21,6 +21,7 @@ import { useLocale, useNow, useTranslations } from "next-intl";
 import type { Locale } from "@/i18n/config";
 import Link from "next/link";
 import { fmtCOP, formatMoney, formatNumber } from "@/lib/format";
+import { scrollDialogStickyHeaderPaperSpaceY } from "@/components/ui/scrollDialogStickyHeader";
 import { isCashMethod } from "@/lib/payments/methods";
 import { ApplePayButton } from "./ApplePayButton";
 import { BreBSheet, type BreBCloseReason } from "@/components/payments/BreBSheet";
@@ -2366,8 +2367,8 @@ function RepresentacionSheet({
         className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3">
-          <div>
+        <div className={scrollDialogStickyHeaderPaperSpaceY}>
+          <div className="min-w-0">
             <div className="font-mono text-[10px] tracking-[0.16em] uppercase text-muted">
               {t("representacionKicker", { amount: fmtCOP(amountCents) })}
             </div>

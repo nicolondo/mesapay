@@ -16,6 +16,7 @@ import Link from "next/link";
 import { fmtCOP } from "@/lib/format";
 import { searchMenuItems, searchTokens } from "@/lib/menuSearch";
 import { AppDialog } from "@/components/ui/AppDialog";
+import { scrollDialogStickyHeaderNestedBoneCenter } from "@/components/ui/scrollDialogStickyHeader";
 import { OrderReviewConfirm, type OrderReviewChoice } from "@/components/orderReview/OrderReviewConfirm";
 import { ackOrderReviewRequest, removeOrderDiscountRequest } from "@/components/orderReview/OrderReviewBanner";
 import type { OrderReviewView } from "@/lib/orderReview";
@@ -3311,8 +3312,8 @@ function PickupCheckoutSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center"
       style={{ paddingBottom: "var(--menu-modal-bottom-reserve, 0px)" }}
     >
-      <div className="w-full md:max-w-md bg-bone rounded-t-3xl md:rounded-3xl border border-hairline shadow-xl max-h-[92dvh] overflow-y-auto">
-        <div className="p-5 border-b border-hairline flex items-center justify-between">
+      <div className="w-full md:max-w-md bg-bone rounded-t-3xl md:rounded-3xl border border-hairline shadow-xl max-h-[92dvh] overflow-y-auto overscroll-contain">
+        <div className={scrollDialogStickyHeaderNestedBoneCenter}>
           <div className="font-display text-xl">{t("pickupTitle")}</div>
           <button
             onClick={onClose}

@@ -1,13 +1,16 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { usages } from "./catalog";
-import { withModel } from "./retry";
+import { incompatibleChecks, withModel } from "./retry";
 
 const resolve = vi.hoisted(() => vi.fn());
+const record = vi.hoisted(() => vi.fn());
 vi.mock("./store", () => ({ resolveModel: resolve }));
+vi.mock("./incompatible", () => ({ recordIncompatible: record }));
 const client = {} as Anthropic;
 const retired = { status: 404, error: { error: { type: "not_found_error", message: "model: old was not found" } } };
 beforeEach(() => {
+  record.mockReset().mockResolvedValue(false);
   resolve.mockReset().mockResolvedValueOnce({ id: "old" }).mockResolvedValue({ id: "new" });
 });
 
@@ -31,4 +34,40 @@ it("R6 conserva el error 404 original si falla la consulta del reemplazo", async
   const send = vi.fn().mockRejectedValueOnce(retired);
   await expect(withModel(client, "insights", send)).rejects.toBe(retired);
   expect(send).toHaveBeenCalledOnce();
+});
+
+describe("400 tras un reemplazo", () => {
+  const invalid = { status: 400, error: { type: "error", error: { type: "invalid_request_error", message: "tool_choice: type \"tool\" is not supported for this model." } } };
+
+  it("propaga el 400 sin reintentar y lo comprueba con el modelo que lo recibió", async () => {
+    const send = vi.fn().mockRejectedValue(invalid);
+    await expect(withModel(client, "chart", send)).rejects.toBe(invalid);
+    expect(send).toHaveBeenCalledOnce();
+    await Promise.all(incompatibleChecks);
+    expect(record).toHaveBeenCalledWith(client, "chart", "old", invalid);
+  });
+
+  it("tras un 404, un 400 del reemplazo se comprueba con el reemplazo", async () => {
+    const send = vi.fn().mockRejectedValueOnce(retired).mockRejectedValueOnce(invalid);
+    await expect(withModel(client, "judge", send)).rejects.toBe(invalid);
+    await Promise.all(incompatibleChecks);
+    expect(record).toHaveBeenCalledOnce();
+    expect(record).toHaveBeenCalledWith(client, "judge", "new", invalid);
+  });
+
+  it.each([401, 429, 500, 529])("un %i no se comprueba", async status => {
+    const err = { status, error: { error: { type: "invalid_request_error", message: "x" } } };
+    await expect(withModel(client, "chart", vi.fn().mockRejectedValue(err))).rejects.toBe(err);
+    await Promise.all(incompatibleChecks);
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it("si el registro falla, el error original llega intacto", async () => {
+    record.mockRejectedValueOnce(new Error("db down"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await expect(withModel(client, "chart", vi.fn().mockRejectedValue(invalid))).rejects.toBe(invalid);
+    await Promise.all(incompatibleChecks);
+    expect(warn).toHaveBeenCalledWith("ai_model_incompatible_unrecorded");
+    warn.mockRestore();
+  });
 });

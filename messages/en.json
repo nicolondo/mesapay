@@ -1,7 +1,7 @@
 {
   "aiModels": {
     "catalogSubject": "MESAPAY · AI model check failed",
-    "catalogOutage": "We have been unable to check the AI models for at least 24 hours. Check the connection and provider credentials.",
+    "catalogOutage": "We have been unable to check the AI models for about a day. Check the connection and provider credentials.",
     "title": "AI models",
     "intro": "MESAPAY keeps your preferred model while it’s available. If it’s retired, MESAPAY looks for a compatible model in the same family.",
     "manage": "Manage models",
@@ -23,6 +23,8 @@
     "unchecked": "Not checked",
     "replaced": "Automatically replaced",
     "missing": "No alternative",
+    "incompatible": "Incompatible replacement",
+    "incompatibleHint": "The replacement model rejected a request for this use. The feature fails until it is adapted or another model is chosen.",
     "newer": "Newer version available",
     "check": "Check now",
     "loading": "Checking…",
@@ -43,6 +45,8 @@
     "judge": "WhatsApp judge",
     "subject": "MESAPAY · Review the model for {usage}",
     "replacedEmail": "{usage} now uses {effective} because {preferred} is no longer available.",
+    "incompatibleEmail": "{usage} uses {effective} instead of {preferred}, and {effective} rejected a request because of invalid parameters. It may not accept something this feature sends: until the feature is adapted or another model is chosen, it fails.",
+    "incompatibleDetail": "Provider response: {detail}",
     "missingEmail": "{usage} cannot use {preferred}. No compatible alternative is available in the same family.",
     "waWarning": "Run the WhatsApp evaluation again before trusting the new model.",
     "reviewEmail": "Review AI models in Admin under platform settings."

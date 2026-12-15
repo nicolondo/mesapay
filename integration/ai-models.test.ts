@@ -50,7 +50,11 @@ it("conserva el reemplazo, registra las transiciones una vez y no cruza de famil
   expect((await resolveModel(client, "insights")).id).toBe(next);
   expect(await db.aiModelEvent.count({ where: { scope } })).toBe(1);
   ids.splice(0, ids.length, "claude-opus-6");
-  await expect(resolveUses(client, ["insights"], { force: true })).rejects.toThrow("catalog_incomplete");
+  // Una lista sin la familia ya no es una caída (falsa alarma a las 24 h con
+  // una llave sin acceso a esa familia): se publica, el uso queda sin
+  // confirmar y conserva el reemplazo vigente, sin subir a Opus.
+  await resolveUses(client, ["insights"], { force: true });
+  expect(await db.aiModelCatalog.findUnique({ where: { scope } })).toMatchObject({ failedSince: null });
   expect((await resolveModel(client, "insights")).id).toBe(next);
   expect(await db.aiModelEvent.count({ where: { scope } })).toBe(1);
   ids.splice(0, ids.length, old);
@@ -74,7 +78,10 @@ it("reemplaza tras 404 aun con una lista atrasada y persiste para el siguiente m
   expect(row.selections).toMatchObject({ insights: { effective: next } });
 });
 
-const mail = vi.hoisted(() => vi.fn(async () => true));
+const mail = vi.hoisted(() => vi.fn<(message: { idempotencyKey?: string; text?: string }) => Promise<boolean>>(async () => true));
+// Otras pruebas dejan avisos en segundo plano (`void notify`) que pueden
+// llegar cuando ya existe el administrador de esta: contar sólo los propios.
+const sentFor = (...ids: string[]) => mail.mock.calls.filter(([m]) => ids.some(id => m.idempotencyKey === "ai-model-" + id));
 vi.mock("../src/lib/mailer", async importOriginal => ({
   ...await importOriginal<typeof import("../src/lib/mailer")>(), sendEmail: mail,
 }));
@@ -89,8 +96,7 @@ it("un aviso por transición incluso con dos revisiones y un reenvío diario", a
     const event = await db.aiModelEvent.findFirstOrThrow({ where: { scope: scopeFor(client) } });
     expect(event.sentAt).not.toBeNull();
     await deliverAlerts([event.id]);
-    expect(mail).toHaveBeenCalledOnce();
-    expect(mail).toHaveBeenCalledWith(expect.objectContaining({ idempotencyKey: "ai-model-" + event.id }));
+    expect(sentFor(event.id)).toHaveLength(1);
     mail.mockResolvedValueOnce(false);
     list.mockImplementationOnce(async function* () {
       yield { id: "claude-haiku-4-5", created_at: "2026-11-01", max_tokens: 64000, capabilities };
@@ -100,8 +106,8 @@ it("un aviso por transición incluso con dos revisiones y un reenvío diario", a
     expect(pending.sentAt).toBeNull();
     await db.aiModelEvent.update({ where: { id: pending.id }, data: { claimedAt: new Date(0) } });
     await Promise.all([deliverAlerts([pending.id]), deliverAlerts([pending.id])]);
-    expect(mail).toHaveBeenCalledTimes(3);
-    expect(mail).toHaveBeenLastCalledWith(expect.objectContaining({ text: expect.stringContaining("evaluación de WhatsApp") }));
+    expect(sentFor(event.id, pending.id)).toHaveLength(3);
+    expect(sentFor(pending.id).at(-1)?.[0].text).toContain("evaluación de WhatsApp");
   } finally {
     await db.user.delete({ where: { id: admin.id } });
   }
@@ -199,12 +205,12 @@ it("avisa en el idioma del administrador una vez por caída de más de un día y
     await fail();
     expect(mail).not.toHaveBeenCalled();
     for (const count of [1, 2]) {
-      await db.aiModelCatalog.update({ where: { scope }, data: { failedSince: new Date(Date.now() - 86_401_000) } });
+      await db.aiModelCatalog.update({ where: { scope }, data: { failedSince: new Date(Date.now() - 23.5 * 3_600_000) } });
       await fail();
       await fail();
       expect(mail).toHaveBeenCalledTimes(count);
       expect(mail).toHaveBeenLastCalledWith(expect.objectContaining({
-        to: admin.email, text: expect.stringContaining("há pelo menos 24 horas"),
+        to: admin.email, text: expect.stringContaining("há cerca de um dia"),
       }));
       expect(await db.aiModelEvent.count({ where: { scope, usage: "catalog" } })).toBe(count);
       await check();

@@ -28,8 +28,21 @@ it.each(["es", "en", "pt"])("incluye la reevaluación de WhatsApp en %s", async 
   expect(message.html).not.toContain("<new>");
 });
 
-it.each([["es", "24 horas"], ["en", "24 hours"], ["pt", "há pelo menos 24 horas"]])("aviso de catálogo en %s", async (locale, text) => {
+it.each([["es", "alrededor de un día"], ["en", "about a day"], ["pt", "há cerca de um dia"]])("aviso de catálogo en %s", async (locale, text) => {
   const message = await alertMessage({ usage: "catalog", preferred: "", effective: null }, locale);
   expect(message.text).toContain(text);
   expect(message.html).toContain(text);
 });
+
+it.each([["es", "rechazó una petición"], ["en", "rejected a request"], ["pt", "rejeitou uma solicitação"]])(
+  "aviso de reemplazo incompatible en %s, con la respuesta del proveedor escapada", async (locale, text) => {
+    const message = await alertMessage({
+      usage: "whatsapp", preferred: "claude-opus-5-5", effective: "claude-opus-6",
+      kind: "incompatible", detail: "fallbacks: <not supported>",
+    }, locale);
+    expect(message.text).toContain(text);
+    expect(message.text).toContain("claude-opus-6");
+    expect(message.text).toContain("fallbacks: <not supported>");
+    expect(message.html).not.toContain("<not supported>");
+    expect(message.text).toMatch(/evaluación|evaluation|avaliação/);
+  });

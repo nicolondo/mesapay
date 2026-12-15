@@ -12,6 +12,21 @@ function isModel404(error: unknown, id: string) {
     (message.includes(id) || /\bmodel\b/i.test(message));
 }
 
+/** Pendientes de registrar, para que las pruebas puedan esperarlos. */
+export const incompatibleChecks = new Set<Promise<unknown>>();
+
+/** Avisa en segundo plano si un 400 vino de un modelo de reemplazo. No retrasa
+ * ni cambia el error que recibe quien llama. */
+function flagIncompatible(client: Anthropic, usage: Usage, model: Model, error: unknown) {
+  const status = (error as { status?: number } | null)?.status;
+  if (status !== 400) return;
+  const check = import("./incompatible")
+    .then(m => m.recordIncompatible(client, usage, model.id, error))
+    .catch(() => console.warn("ai_model_incompatible_unrecorded"))
+    .finally(() => incompatibleChecks.delete(check));
+  incompatibleChecks.add(check);
+}
+
 /** Repite exclusivamente el mensaje afectado, incluida la espera del stream.
  * Nunca vuelve a ejecutar el turno previo, sus herramientas o sus escrituras. */
 export async function withModel<T>(
@@ -21,7 +36,10 @@ export async function withModel<T>(
   try {
     return await send(first);
   } catch (error) {
-    if (!isModel404(error, first.id)) throw error;
+    if (!isModel404(error, first.id)) {
+      flagIncompatible(client, usage, first, error);
+      throw error;
+    }
     const replacement = await resolveModel(client, usage, [first.id]).catch(() => null);
     if (!replacement || replacement.id === first.id) throw error;
     try {
@@ -30,6 +48,8 @@ export async function withModel<T>(
       if (isModel404(second, replacement.id)) {
         // Actualizar para la próxima petición, sin un tercer envío.
         await resolveModel(client, usage, [first.id, replacement.id]).catch(() => undefined);
+      } else {
+        flagIncompatible(client, usage, replacement, second);
       }
       throw second;
     }

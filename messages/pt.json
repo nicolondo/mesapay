@@ -1,7 +1,7 @@
 {
   "aiModels": {
     "catalogSubject": "MESAPAY · Falha ao verificar os modelos de IA",
-    "catalogOutage": "Não conseguimos verificar os modelos de IA há pelo menos 24 horas. Confira a conexão e as credenciais do provedor.",
+    "catalogOutage": "Não conseguimos verificar os modelos de IA há cerca de um dia. Confira a conexão e as credenciais do provedor.",
     "title": "Modelos de IA",
     "intro": "O MESAPAY mantém o modelo preferido enquanto estiver disponível. Se ele for descontinuado, procura outro compatível da mesma família.",
     "manage": "Gerenciar modelos",
@@ -23,6 +23,8 @@
     "unchecked": "Não verificado",
     "replaced": "Substituído automaticamente",
     "missing": "Sem alternativa",
+    "incompatible": "Substituto incompatível",
+    "incompatibleHint": "O modelo substituto rejeitou uma solicitação deste uso. A função falha até ser adaptada ou até escolher outro modelo.",
     "newer": "Versão mais recente disponível",
     "check": "Verificar agora",
     "loading": "Consultando…",
@@ -43,6 +45,8 @@
     "judge": "Avaliador do WhatsApp",
     "subject": "MESAPAY · Confira o modelo de {usage}",
     "replacedEmail": "{usage} agora usa {effective} porque {preferred} deixou de estar disponível.",
+    "incompatibleEmail": "{usage} usa {effective} em vez de {preferred}, e {effective} rejeitou uma solicitação por parâmetros inválidos. Talvez não aceite algo que esta função envia: até adaptá-la ou escolher outro modelo, a função falha.",
+    "incompatibleDetail": "Resposta do provedor: {detail}",
     "missingEmail": "{usage} não pode usar {preferred}. Não há alternativa compatível na mesma família.",
     "waWarning": "Repita a avaliação do WhatsApp antes de confiar no novo modelo.",
     "reviewEmail": "Confira os modelos de IA nas configurações da plataforma em Admin."

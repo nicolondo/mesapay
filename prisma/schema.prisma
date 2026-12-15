@@ -6159,6 +6159,13 @@ model AiModelEvent {
   usage      String
   preferred  String
   effective  String?
+  /// "transition" (reemplazo o falta de modelo) o "incompatible" (el
+  /// reemplazo rechazó con 400 una petición de este uso).
+  kind       String   @default("transition")
+  /// Mensaje del proveedor, recortado, para los avisos "incompatible".
+  detail     String?
+  /// Un aviso por incidencia aunque varios procesos la detecten a la vez.
+  dedupeKey  String?  @unique
   createdAt  DateTime @default(now())
   claimedAt  DateTime?
   sentAt     DateTime?

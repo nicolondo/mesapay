@@ -11,6 +11,17 @@ export const REFRESH_MS = 6 * 60 * 60 * 1000;
 const BACKOFF_MS = 5 * 60_000;
 // Menos del 1 % del plazo más corto de WhatsApp (30 s), incluida la lectura de PostgreSQL.
 export const REQUEST_WAIT_MS = 250;
+// Tras un 404 de modelo la petición ya falló: esperar al catálogo cuesta
+// menos que devolver el error. 5 s cubren una consulta normal de la Models
+// API (bajo 1 s) con holgura y siguen siendo 1/6 del plazo del juez de
+// WhatsApp (30 s) y 1/5 del cliente de la carta (25 s), los más cortos.
+// La consulta misma corta a los 10 s (fetchModels): esto acota la espera.
+export const RETRY_WAIT_MS = 5000;
+const BUSY_POLL_MS = 200;
+// El aviso de caída exige 24 h, pero la revisión diaria del cron no empieza
+// siempre a la misma hora (depende de cuánto tardan las copias). Con 1 h de
+// margen, dos fallos seguidos del cron avisan al segundo día y no al tercero.
+const ALERT_AFTER_MS = 23 * 60 * 60 * 1000;
 type Snapshot = { models: Model[]; selections: Selections; checkedAt: Date | null };
 type Options = {
   force?: boolean;
@@ -85,7 +96,9 @@ function remember(row: AiModelCatalog) {
 function known(value: Snapshot | undefined, usage: Usage, preferred: string) {
   const last = value?.selections[usage];
   const id = last?.preferred === preferred ? last.effective ?? preferred : preferred;
-  return value?.models.find(m => m.id === id) ?? unverified(preferred);
+  // Si el catálogo ya no lista la familia, se conserva el último modelo
+  // elegido (el reemplazo vigente), no el preferido que ya se retiró.
+  return value?.models.find(m => m.id === id) ?? unverified(id);
 }
 
 // Sólo el dueño de este intento puede cerrar la incidencia. La reserva caduca
@@ -93,7 +106,7 @@ function known(value: Snapshot | undefined, usage: Usage, preferred: string) {
 async function failed(row: AiModelCatalog, until: Date) {
   const { db } = await import("@/lib/db");
   const failedSince = row.failedSince ?? new Date();
-  const alert = !row.alertedAt && Date.now() - failedSince.getTime() >= 86_400_000;
+  const alert = !row.alertedAt && Date.now() - failedSince.getTime() >= ALERT_AFTER_MS;
   const id = await db.$transaction(async tx => {
     const result = await tx.aiModelCatalog.updateMany({
       where: { scope: row.scope, refreshingUntil: until },
@@ -120,8 +133,12 @@ export async function resolveUses(client: Anthropic, uses: Usage[], options: Opt
   const now = Date.now();
   const fresh = row.checkedAt && now - row.checkedAt.getTime() < REFRESH_MS;
   const rejected = options.rejected;
+  // Una familia que el catálogo no lista (llave sin acceso, preferencia de
+  // otra familia) se vuelve a consultar como mucho cada BACKOFF_MS: repetir
+  // la consulta en cada petición no la haría aparecer.
+  const recent = row.checkedAt && now - row.checkedAt.getTime() < BACKOFF_MS;
   const check = !fresh || options.force || rejected?.some(id => previous.models.some(m => m.id === id)) ||
-    uses.some(u => !covers(u, previous.selections[u]?.preferred ?? preferredFor(u), previous.models));
+    (!recent && uses.some(u => !covers(u, previous.selections[u]?.preferred ?? preferredFor(u), previous.models)));
   if (!check && !options.save && uses.every(u => {
     const last = previous.selections[u];
     return last && (!override(u) || override(u) === last.preferred) &&
@@ -154,9 +171,11 @@ export async function resolveUses(client: Anthropic, uses: Usage[], options: Opt
     }
     try {
       const list = await fetchModels(client, usages.map(preferred), rejected);
-      if (!list.length || uses.some(u => !covers(u, preferred(u), list))) {
-        throw new Error("catalog_incomplete");
-      }
+      // Una lista vacía no es un catálogo. Una lista completa sin alguna
+      // familia sí lo es: esos usos quedan sin confirmar y conservan su
+      // modelo preferido (selectModel no reemplaza sin confirmación), sin
+      // contar como caída ni disparar el aviso de 24 h.
+      if (!list.length) throw new Error("catalog_incomplete");
       fetched = list;
     } catch (error) {
       console.error("ai_model_catalog_check_failed");
@@ -216,11 +235,25 @@ export async function resolveUses(client: Anthropic, uses: Usage[], options: Opt
 export async function resolveModel(client: Anthropic, usage: Usage, rejected?: string[]) {
   const cached = client.apiKey ? memory.get(scopeFor(client)) : undefined;
   let fallback = known(cached, usage, preferredFor(usage, cached?.selections[usage]?.preferred));
+  const deadline = Date.now() + (rejected ? RETRY_WAIT_MS : REQUEST_WAIT_MS);
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const resolve = async () => {
+    for (;;) {
+      try {
+        return await resolveUses(client, [usage], { rejected, onKnown: model => { fallback = model; } });
+      } catch (error) {
+        // Tras un 404, otro proceso puede estar ya refrescando: esperar su
+        // resultado (sin pasar del plazo) en vez de rendirse al instante.
+        const busy = error instanceof Error && error.message === "catalog_busy";
+        if (!rejected || !busy || Date.now() + BUSY_POLL_MS >= deadline) throw error;
+        await new Promise(r => setTimeout(r, BUSY_POLL_MS));
+      }
+    }
+  };
   try {
     const value = await Promise.race([
-      resolveUses(client, [usage], { rejected, onKnown: model => { fallback = model; } }),
-      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), REQUEST_WAIT_MS); }),
+      resolve(),
+      new Promise<null>(done => { timer = setTimeout(() => done(null), Math.max(0, deadline - Date.now())); }),
     ]);
     if (value) {
       const model = value.models.find(m => m.id === value.selections[usage]?.effective);

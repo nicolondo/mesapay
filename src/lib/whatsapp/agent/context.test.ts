@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { claudeClient, respond, usage } from "./client";
 import { conversation, systemBlocks } from "./prompt";
 import { ToolSession } from "./tools";

@@ -23,7 +23,7 @@ export function claudeClient(injected?: Anthropic): ClaudeClient {
   let client = injected;
   return async (request, signal) => {
     client ??= new Anthropic({ apiKey: requireAnthropicKey(), logLevel: "off" });
-    return client.beta.messages.create(request as MessageCreateParamsNonStreaming, { signal, maxRetries: 0, timeout: 45_000 });
+    return client.beta.messages.create(request as MessageCreateParamsNonStreaming, { signal, maxRetries: 0, timeout: 90_000 });
   };
 }
 
@@ -33,6 +33,7 @@ export async function retry<T>(send: () => Promise<T>, signal?: AbortSignal,
     try { return await send(); }
     catch (error) {
       if (signal?.aborted || attempt >= 2) throw error;
+      if (error instanceof Anthropic.APIError && error.headers?.get("x-should-retry") === "false") throw error;
       let ms = 500 * 2 ** attempt;
       if (error instanceof Anthropic.RateLimitError) {
         const detail = error.error as { error?: { details?: { error_code?: string } } };
@@ -40,11 +41,9 @@ export async function retry<T>(send: () => Promise<T>, signal?: AbortSignal,
         const seconds = Number(error.headers?.get("retry-after"));
         if (seconds > 10) throw error;
         if (seconds > 0) ms = Math.max(ms, seconds * 1000);
-      } else if (error instanceof Anthropic.InternalServerError) {
+      } else if (error instanceof Anthropic.InternalServerError || error instanceof Anthropic.APIConnectionError) {
         ms += Math.floor(Math.random() * 300);
-      } else if (error instanceof Anthropic.APIConnectionError) throw error;
-      else if (error instanceof Anthropic.APIError) throw error;
-      else throw error;
+      } else throw error;
       await delay(ms);
     }
   }
@@ -62,7 +61,7 @@ export async function respond(args: {
 }) {
   const { client, model, effort, facts, session, totals, signal } = args;
   const base = {
-    model, max_tokens: 4096, system: systemBlocks(facts), tools, tool_choice: { type: "auto" },
+    model, max_tokens: 16_000, system: systemBlocks(facts), tools, tool_choice: { type: "auto" },
     output_config: { effort, format }, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
   } satisfies Omit<Request, "messages">;
   let messages = args.messages;

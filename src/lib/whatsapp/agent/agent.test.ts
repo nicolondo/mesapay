@@ -48,12 +48,15 @@ it("sends beta fallbacks, format and strict tools together through the installed
         iterations: [{ type: "fallback_message" }] },
     }), { headers: { "content-type": "application/json" } });
   } });
+  const create = vi.spyOn(sdk.beta.messages, "create");
   for (const text of ["cliente A", "cliente B"]) {
     const totals = usage();
     await respond({ client: claudeClient(sdk), model: "claude-opus-5-5", effort: "medium", facts: "",
       messages: [{ role: "user", content: text }], session: new ToolSession(scope), totals, active: async () => true });
     expect(totals).toMatchObject({ servedModel: "backup", fallbackUsed: true, cacheReadTokens: 1321, cacheWriteTokens: 8 });
   }
+  expect(create.mock.calls[0]?.[1]).toMatchObject({ timeout: 90_000, maxRetries: 0 });
+  expect(bodies[0].max_tokens).toBe(16_000);
   const prefixes = bodies.map(b => JSON.stringify([b.tools, b.system]));
   expect(prefixes[0]).toBe(prefixes[1]);
   expect(prefixes[0]).not.toContain("cliente A");
@@ -78,4 +81,16 @@ it("finds a public help article without embedding the whole help centre", () => 
   const result = new ToolSession(scope).execute("buscar_en_ayuda", { consulta: "cerrar caja" });
   expect(result.is_error).toBe(false);
   expect(JSON.parse(result.content).length).toBeGreaterThan(0);
+});
+
+it("retries connection failures including timeouts and respects server vetoes", async () => {
+  const delay = vi.fn(async () => {});
+  const send = vi.fn().mockRejectedValueOnce(new Anthropic.APIConnectionError({}))
+    .mockRejectedValueOnce(new Anthropic.APIConnectionTimeoutError({})).mockResolvedValueOnce("ok");
+  expect(await retry(send, undefined, delay)).toBe("ok");
+  expect(delay).toHaveBeenCalledTimes(2);
+  const refused = vi.fn().mockRejectedValue(new Anthropic.InternalServerError(503, {}, "",
+    new Headers({ "x-should-retry": "false" })));
+  await expect(retry(refused, undefined, delay)).rejects.toThrow();
+  expect(refused).toHaveBeenCalledOnce();
 });

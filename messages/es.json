@@ -12850,7 +12850,10 @@
       "identity_conflict": "Este número cambió de identidad en WhatsApp: revísalo antes de encender el agente.",
       "disconnect_pending": "Espera a que termine la desvinculación para volver a vincular.",
       "not_connected": "Para encender el agente, WhatsApp tiene que estar conectado. Revisa la pestaña Conexión.",
-      "settings_conflict": "Estos ajustes cambiaron en otra pestaña o dispositivo. Recarga la página para ver los actuales; no se guardó nada."
+      "settings_conflict": "Estos ajustes cambiaron en otra pestaña o dispositivo. Recarga la página para ver los actuales; no se guardó nada.",
+      "unsupported_media": "Este archivo es de un tipo que no se puede mostrar aquí.",
+      "media_unavailable": "Este archivo ya no se puede descargar.",
+      "no_phone": "Este chat aún no tiene número: el agente no puede responderlo hasta que WhatsApp lo entregue."
     },
     "connection": {
       "eyebrow": "Dispositivo vinculado",
@@ -12995,7 +12998,8 @@
       "result": "{updated, plural, one {Se actualizó # chat} other {Se actualizaron # chats}}{skipped, plural, =0 {.} one {; # se omitió (excluido, no contactar o ya no existe).} other {; # se omitieron (excluidos, no contactar o ya no existen).}}",
       "excludeTitle": "{count, plural, one {¿Excluir # chat?} other {¿Excluir # chats?}}",
       "excludeConfirm": "{count, plural, one {Excluir # chat} other {Excluir # chats}}",
-      "excludeHint": "Deja de guardar los chats seleccionados en MESAPAY: borra aquí sus mensajes guardados, cancela lo pendiente y apaga el agente. En WhatsApp no cambia nada ni se avisa a los contactos; puedes volver a incluirlos desde el filtro «Excluido»."
+      "excludeHint": "Deja de guardar los chats seleccionados en MESAPAY: borra aquí sus mensajes guardados, cancela lo pendiente y apaga el agente. En WhatsApp no cambia nada ni se avisa a los contactos; puedes volver a incluirlos desde el filtro «Excluido».",
+      "noPhone": "{count, plural, one {# chat aún no tiene número: el agente no puede responderlo hasta que WhatsApp lo entregue.} other {# chats aún no tienen número: el agente no puede responderlos hasta que WhatsApp los entregue.}}"
     },
     "exclude": {
       "title": "¿Excluir este chat?",
@@ -13025,7 +13029,8 @@
       "followUpOff": "Seguimiento apagado en Ajustes",
       "followUpStopped": "Seguimientos detenidos: revísalos en Ajustes",
       "followUpInFlight": "Seguimiento en camino",
-      "excludeHint": "Deja de guardar este chat en MESAPAY: borra aquí sus mensajes guardados, cancela lo pendiente y apaga el agente. En WhatsApp no cambia nada ni se avisa al contacto; puedes volver a incluirlo desde el filtro «Excluido»."
+      "excludeHint": "Deja de guardar este chat en MESAPAY: borra aquí sus mensajes guardados, cancela lo pendiente y apaga el agente. En WhatsApp no cambia nada ni se avisa al contacto; puedes volver a incluirlo desde el filtro «Excluido».",
+      "noPhone": "Este chat aún no tiene número: el agente no puede responderlo hasta que WhatsApp lo entregue."
     },
     "author": {
       "contact": "Contacto",
@@ -13265,7 +13270,8 @@
         "newYork": "hora de Nueva York",
         "madrid": "hora de España (Madrid)",
         "utc": "hora universal (UTC)"
-      }
+      },
+      "mediaFull": "Los audios e imágenes guardados llegaron al límite de {limit} GB: el historial ya no se descarga solo. Lo que llega en vivo y lo que pidas desde un chat sí se descarga."
     },
     "help": "Cómo funciona",
     "modeShort": {
@@ -13310,6 +13316,34 @@
       "activity": "Actividad",
       "loopLimit": "Límite de respuestas seguidas alcanzado: si el contacto vuelve a escribir, el agente te pasará el chat.",
       "loopLimitUntil": "Límite de respuestas seguidas alcanzado: si el contacto escribe antes de las {time}, el agente te pasará el chat"
+    },
+    "media": {
+      "voiceNote": "Nota de voz",
+      "audio": "Audio",
+      "playLabelDuration": "{label}, {duration}",
+      "downloadingAudio": "Descargando el audio…",
+      "downloadingImage": "Descargando la imagen…",
+      "cannotPlay": "Tu navegador no reproduce este formato.",
+      "download": "Descargar",
+      "openImage": "Ver la imagen en grande",
+      "imageAlt": "Imagen del chat",
+      "imageDialog": "Imagen del chat",
+      "unavailable": {
+        "expired": "No disponible: WhatsApp ya no lo conserva.",
+        "too_large": "No disponible: el archivo es demasiado grande para guardarlo.",
+        "unsupported": "No disponible: este formato no se puede mostrar aquí.",
+        "download_failed": "No disponible: no se pudo descargar de WhatsApp.",
+        "legacy": "No disponible: se importó antes de que MESAPAY guardara audios e imágenes. Vuelve a vincular WhatsApp para recuperarlo si WhatsApp aún lo conserva.",
+        "unlinked": "No disponible: se desvinculó WhatsApp antes de descargarlo. Vuelve a vincular para recuperarlo si WhatsApp aún lo conserva."
+      },
+      "downloadAudio": "Descargar audio",
+      "downloadImage": "Descargar imagen",
+      "loadFailed": "No se pudo cargar el archivo. Recarga la página para intentarlo de nuevo.",
+      "onDemand": {
+        "old": "Es del historial antiguo: no se descarga solo.",
+        "expired": "WhatsApp ya no lo tiene en sus servidores: se lo pediremos a tu teléfono.",
+        "retry_later": "Se pidieron muchos archivos al teléfono en la última hora. Inténtalo más tarde."
+      }
     }
   }
 }

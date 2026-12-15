@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { formatDate } from "@/lib/format";
@@ -11,6 +11,7 @@ import { AgentPanel } from "./AgentPanel";
 import { attemptFor, type Attempt } from "./clientState";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Hint } from "./Hint";
+import { MessageMedia } from "./MessageMedia";
 
 type Detail = { chat: ChatSummary; thread: ThreadPage; agent: AgentSummary };
 type Confirm = "exclude" | "allow_contact" | "clear_identity" | { retry: PendingSend } | null;
@@ -72,6 +73,10 @@ export function ChatThread({ chatId, onBack, onChanged }: {
     return () => { active = false; };
   }, [load]);
   usePolling(load, gone ? null : 5_000);
+  // Referencia estable para las burbujas memorizadas aunque cambie el padre.
+  const reload = useRef(load);
+  useEffect(() => { reload.current = load; }, [load]);
+  const mediaChanged = useCallback(() => { void reload.current(); }, []);
 
   // Sin páginas viejas cargadas, lo dice la página más reciente.
   const canLoadOlder = older.length ? hasOlder : latest?.hasMore ?? false;
@@ -224,8 +229,9 @@ export function ChatThread({ chatId, onBack, onChanged }: {
           <fieldset className="wa-segmented" disabled={busy || optedOut}>
             <legend className="sr-only">{t("thread.modeLabel")}</legend>
             {MODES.map(mode => (
-              <label key={mode} className={chat.mode === mode ? "is-active" : undefined}>
+              <label key={mode} className={[chat.mode === mode && "is-active", mode !== "off" && !chat.phoneE164 && "is-disabled"].filter(Boolean).join(" ") || undefined}>
                 <input type="radio" name={`wa-mode-${chat.id}`} value={mode} checked={chat.mode === mode}
+                  disabled={mode !== "off" && !chat.phoneE164}
                   onChange={() => void patch({ action: "mode", version: chat.version, mode })} />
                 <span>{t(`modeShort.${mode}`)}</span>
               </label>
@@ -236,6 +242,7 @@ export function ChatThread({ chatId, onBack, onChanged }: {
             ? <AgentPanel agent={agent} fallback={<p className="text-xs text-op-muted">{t("thread.modeHelp")}</p>} />
             : <p className="text-xs text-op-muted">{t("thread.modeHelp")}</p>}
           {agent?.followUp && <FollowUpLine followUp={agent.followUp} />}
+          {!chat.phoneE164 && <p className="wa-no-phone" role="note">{t("thread.noPhone")}</p>}
         </div>
       )}
 
@@ -273,7 +280,7 @@ export function ChatThread({ chatId, onBack, onChanged }: {
                 {(!previous || dayKey(previous.sentAt, locale) !== day) && <li className="wa-divider"><span>{day}</span></li>}
                 {message.source === "history" && previous?.source !== "history" && <li className="wa-divider wa-divider--history"><span>{t("thread.history")}</span></li>}
                 {message.source === "live" && previous?.source === "history" && <li className="wa-divider wa-divider--history"><span>{t("thread.liveFromHere")}</span></li>}
-                <Bubble message={message} />
+                <Bubble chatId={chatId} message={message} onMediaChanged={mediaChanged} />
               </Fragment>
             );
           })}
@@ -332,24 +339,45 @@ export function ChatThread({ chatId, onBack, onChanged }: {
     </div>
   );
 
-  function Bubble({ message }: { message: ThreadMessage }) {
-    const inbound = message.author === "contact";
-    const system = message.author === "system";
-    const label = messageLabelKind(message.kind, message.text);
-    return (
-      <li className={`wa-bubble ${system ? "wa-bubble--system" : inbound ? "wa-bubble--in" : `wa-bubble--out wa-bubble--${message.author}`}`}>
-        {!inbound && !system && <span className="wa-bubble-author">{t(`author.${message.author}`)}</span>}
-        {label && !message.revoked && <span className="wa-bubble-kind">{t(`kind.${label}`)}</span>}
-        {message.revoked
-          ? <p className="wa-bubble-text wa-bubble-revoked">{t("thread.revoked")}</p>
-          : message.text && <p className="wa-bubble-text">{message.text}</p>}
-        <span className="wa-bubble-meta">
-          <time dateTime={message.sentAt}>{formatDate(message.sentAt, { locale, dateStyle: undefined, timeStyle: "short" })}</time>
-          {!inbound && !system && message.status !== "sent" && <span>{t(`delivery.${message.status}`)}</span>}
-        </span>
-      </li>
-    );
-  }
+}
+
+/**
+ * Burbuja de un mensaje. A nivel de módulo y memorizada: el sondeo cada 5 s
+ * y cada tecla del compositor vuelven a pintar el hilo, pero un mensaje sin
+ * cambios conserva su nodo (el audio sigue sonando, el visor de imagen sigue
+ * abierto y nada se vuelve a pedir ni a descifrar).
+ */
+export const Bubble = memo(function Bubble({ chatId, message, onMediaChanged }: {
+  chatId: string;
+  message: ThreadMessage;
+  onMediaChanged: () => void;
+}) {
+  const t = useTranslations("adminWhatsapp");
+  const locale = useLocale() as Locale;
+  const inbound = message.author === "contact";
+  const system = message.author === "system";
+  const label = messageLabelKind(message.kind, message.text);
+  return (
+    <li className={`wa-bubble ${system ? "wa-bubble--system" : inbound ? "wa-bubble--in" : `wa-bubble--out wa-bubble--${message.author}`}`}>
+      {!inbound && !system && <span className="wa-bubble-author">{t(`author.${message.author}`)}</span>}
+      {label && !message.revoked && !message.media && <span className="wa-bubble-kind">{t(`kind.${label}`)}</span>}
+      {message.media && (message.kind === "audio" || message.kind === "image") &&
+        <MessageMedia chatId={chatId} messageId={message.id} kind={message.kind} media={message.media} onChanged={onMediaChanged} />}
+      {message.revoked
+        ? <p className="wa-bubble-text wa-bubble-revoked">{t("thread.revoked")}</p>
+        : message.text && <p className="wa-bubble-text">{message.text}</p>}
+      <span className="wa-bubble-meta">
+        <time dateTime={message.sentAt}>{formatDate(message.sentAt, { locale, dateStyle: undefined, timeStyle: "short" })}</time>
+        {!inbound && !system && message.status !== "sent" && <span>{t(`delivery.${message.status}`)}</span>}
+      </span>
+    </li>
+  );
+}, (before, after) => before.chatId === after.chatId && before.onMediaChanged === after.onMediaChanged &&
+  sameMessage(before.message, after.message));
+
+/** Cada sondeo trae objetos nuevos: comparar el contenido, no la referencia. */
+export function sameMessage(a: ThreadMessage, b: ThreadMessage) {
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
 
 function ThreadBack({ onBack }: { onBack: () => void }) {

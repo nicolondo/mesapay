@@ -1,6 +1,7 @@
 // Orden común del store y el panel dentro de cada transacción:
-// WaConnection (si corresponde), avisos de identidad, historial, teléfono, claves o seguimientos,
-// WaChat, CRM y por último WaOutbox/WaMessage. Omitir los pasos innecesarios.
+// WaConnection (si corresponde), avisos de identidad, historial, teléfono, claves, seguimientos
+// o resubidas de adjuntos (877), WaChat, CRM y por último WaOutbox/WaMessage/WaMedia.
+// Omitir los pasos innecesarios.
 // Un chat se toma con lockChat. Para varios, bloquear el conjunto completo
 // por id ANTES de escribir y limitar la escritura a los ids bloqueados.
 // Una sentencia sobre un único hijo que no toma más bloqueos puede operar

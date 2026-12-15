@@ -23,7 +23,7 @@ it("counts unsupported JIDs by category and never logs the JID", () => {
   } finally { log.mockRestore(); }
 });
 
-it("projects captions and type without passing media, quoted content or secret keys", () => {
+it("projects captions and type without quoted content, nor keys of a message it cannot download", () => {
   const base = { key: { remoteJid: "123:1@lid", remoteJidAlt: "573001234567@s.whatsapp.net", id: "id" },
     messageTimestamp: Math.floor(Date.now() / 1000) };
   const result = projectMessage({ ...base, message: { imageMessage: {
@@ -36,4 +36,32 @@ it("projects captions and type without passing media, quoted content or secret k
   expect(projectMessage({ ...base, message: { audioMessage: {} } })).toMatchObject({ kind: "audio" });
   expect(projectMessage({ ...base, message: { reactionMessage: { text: "x" } } })).toMatchObject({ kind: "reaction" });
   expect(projectMessage({ ...base, message: { editedMessage: { message: { conversation: "old" } } } })).toMatchObject({ kind: "other" });
+});
+
+it("keeps the download reference of voice notes and images only, validated", () => {
+  const base = { key: { remoteJid: "573001234567@s.whatsapp.net", id: "id" }, messageTimestamp: Math.floor(Date.now() / 1000) };
+  const media = {
+    mediaKey: Buffer.alloc(32, 1), fileSha256: Buffer.alloc(32, 2), fileEncSha256: Buffer.alloc(32, 3),
+    directPath: "/v/t62.7117-24/abc.enc?oh=1&oe=2", url: "https://mmg.whatsapp.net/v/t62.7117-24/abc.enc",
+  };
+  const voice = projectMessage({ ...base, message: { audioMessage: {
+    ...media, mimetype: "audio/ogg; codecs=opus", seconds: 42, ptt: true, fileLength: 12_345,
+  } } });
+  expect(voice?.media).toEqual({
+    kind: "audio", remoteJid: base.key.remoteJid, mediaKey: Buffer.alloc(32, 1).toString("base64"),
+    directPath: media.directPath, url: media.url, mimetype: "audio/ogg; codecs=opus",
+    fileSha256: Buffer.alloc(32, 2).toString("base64"), fileEncSha256: Buffer.alloc(32, 3).toString("base64"),
+    fileLength: 12_345, seconds: 42, ptt: true,
+  });
+  const image = projectMessage({ ...base, message: { imageMessage: { ...media, mimetype: "image/jpeg", caption: "foto" } } });
+  expect(image).toMatchObject({ kind: "image", text: "foto", media: { kind: "image", mimetype: "image/jpeg" } });
+  expect(image?.media?.ptt).toBeUndefined();
+  // Vídeo, documento y sticker siguen siendo sólo una etiqueta.
+  for (const message of [{ videoMessage: { ...media, mimetype: "video/mp4" } },
+    { documentMessage: { ...media, mimetype: "application/pdf" } }, { stickerMessage: { ...media, mimetype: "image/webp" } }]) {
+    expect(projectMessage({ ...base, message })?.media).toBeUndefined();
+  }
+  // Sin ruta o con una ruta no válida no hay nada que descargar.
+  expect(projectMessage({ ...base, message: { audioMessage: { mediaKey: media.mediaKey, mimetype: "audio/ogg" } } })?.media).toBeUndefined();
+  expect(projectMessage({ ...base, message: { audioMessage: { ...media, directPath: "v/x", url: "http://evil.test/x" } } })?.media).toBeUndefined();
 });

@@ -16,7 +16,7 @@ import { ContactHints, identity, linkWhenReady, pair, type IdentitySession } fro
 export async function inbound(message: WireMessage, epoch: number, historyBatchId?: string, live = false) {
   const safe = safeMessage(message);
   if (!safe) return;
-  const { messageId, fromMe, timestampMs, kind, text, mediaMime, quotedWaId } = safe;
+  const { messageId, fromMe, timestampMs, kind, text, mediaMime, quotedWaId, media } = safe;
   const ids = pair(safe)!;
   for (let attempt = 0; ; attempt++) {
     const chat = await resolveChat(ids, "mark", epoch);
@@ -24,7 +24,7 @@ export async function inbound(message: WireMessage, epoch: number, historyBatchI
     try {
       if (historyBatchId && !live) await linkWhenReady(chat);
       return await recordMessage({
-        chatId: chat.id, waMessageId: messageId, fromMe, kind, text, mediaMime, quotedWaId,
+        chatId: chat.id, waMessageId: messageId, fromMe, kind, text, mediaMime, quotedWaId, media,
         sentAt: new Date(timestampMs), source: historyBatchId && !live ? "history" : "live",
       }, { epoch, historyBatchId, pauseOnOwner: true });
     } catch (error) {
@@ -211,6 +211,7 @@ export async function revoke(jid: string, messageId: string, epoch: number, time
       return;
     }
     await tx.waMessage.update({ where: { id: row.id }, data: { revokedAt, textEnc: null, mediaMime: null, quotedWaId: null, kind: "other" } });
+    await tx.waMedia.deleteMany({ where: { messageId: row.id } });
     await tx.waChat.update({ where: { id: chat.id }, data: {
       summaryEnc: null, summaryUpToMessageId: null, version: { increment: 1 },
       ...(+row.sentAt === chat.lastMessageAt?.getTime() ? { lastMessagePreviewEnc: null } : {}),

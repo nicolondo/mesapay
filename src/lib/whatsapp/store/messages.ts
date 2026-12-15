@@ -9,10 +9,12 @@ import { decrypt, encrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { lockChat } from "./chats";
 import { lockActiveLease } from "./connection";
+import { attachMedia } from "./media";
+import type { MediaRef } from "../transport";
 
 type IncomingMessage = Pick<WaMessage, "chatId" | "waMessageId" | "fromMe" | "sentAt" | "source">
   & Partial<Pick<WaMessage, "author" | "kind" | "mediaMime" | "quotedWaId" | "status" | "agentRunId">>
-  & { text?: string | null };
+  & { text?: string | null; media?: MediaRef };
 
 // null: chat filtrado. inserted=false: repetición, no activar al agente.
 type RecordOptions = { epoch?: number; historyBatchId?: string; pauseOnOwner?: boolean };
@@ -23,7 +25,7 @@ export function recordMessage(input: IncomingMessage, options: RecordOptions = {
 export async function recordInTransaction(tx: Prisma.TransactionClient, input: IncomingMessage,
   options: RecordOptions & { claim?: { id: string; attempts: number; leaseEpoch: number } } = {}) {
   if (options.epoch !== undefined && !await lockActiveLease(tx, options.epoch)) throw new Error("WA_LEASE_LOST");
-  const { chatId: receivedId, waMessageId, fromMe, text: receivedText, sentAt, ...fields } = input;
+  const { chatId: receivedId, waMessageId, fromMe, text: receivedText, sentAt, media, ...fields } = input;
   // La fila del envío identifica el hilo y el texto originales incluso si el
   // teléfono confirma por otro alias. No inferir por ello un vínculo de JID.
   const echo = fromMe ? await tx.waOutbox.findUnique({ where: { waMessageId } }) : null;
@@ -57,6 +59,7 @@ export async function recordInTransaction(tx: Prisma.TransactionClient, input: I
     });
   }
   if (existing) {
+    if (media) await attachMedia(tx, existing, media);
     if (!echo) return { inserted: false, message: existing };
     const rank = ["failed", "sent", "delivered", "read"];
     const status = fields.status ?? "sent";
@@ -72,6 +75,7 @@ export async function recordInTransaction(tx: Prisma.TransactionClient, input: I
     textEnc: text == null ? null : encrypt(text),
     outboxId: echo?.id, agentRunId: echo?.agentRunId ?? fields.agentRunId,
   } });
+  if (media) await attachMedia(tx, message, media);
   const contact = input.source === "live" && !fromMe && author === "contact" &&
     message.kind !== "sticker" && message.kind !== "reaction";
   // El panel ya registró la intervención al encolar. Ni el ACK ni una

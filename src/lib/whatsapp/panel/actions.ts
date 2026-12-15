@@ -60,6 +60,8 @@ export async function setChatMode(chatId: string, version: number, mode: WaAgent
     if (chat.version !== version) throw new PanelError("version_conflict");
     if (chat.storage === "excluded") throw new PanelError("chat_unavailable");
     if (mode !== "off" && optedOut(chat)) throw new PanelError("opted_out");
+    // El agente sólo responde chats con número (agent/run.ts): sin él quedaría encendido sin atenderlo.
+    if (mode !== "off" && !chat.phoneE164) throw new PanelError("no_phone");
     await tx.waChat.update({
       where: { id: chatId },
       data: mode === "off"
@@ -128,7 +130,8 @@ export async function includeOne(chatId: string) {
 }
 
 export type BulkAction = "sales" | "support" | "off" | "exclude";
-export type BulkResult = { requested: number; updated: number; skipped: number };
+/** noPhone: de los omitidos, cuántos no tienen aún número (el agente no puede atenderlos). */
+export type BulkResult = { requested: number; updated: number; skipped: number; noPhone?: number };
 
 /**
  * Acción masiva. La elegibilidad (individual, incluido y, para encender el
@@ -159,7 +162,10 @@ export async function bulkChats(ids: string[], action: BulkAction): Promise<Bulk
     // limita a los ids bloqueados.
     if (action !== "off") await lockCrmPhones(tx, unique);
     const locked = await lockChatIds(tx, Prisma.sql`c.id = ANY(${unique}::text[])`);
-    if (!locked.length) return 0;
+    if (!locked.length) return { updated: 0, noPhone: 0 };
+    const noPhone = action === "off" ? 0 : await tx.waChat.count({
+      where: { id: { in: locked }, kind: "individual", storage: "full", phoneE164: null },
+    });
     const rows = action === "off"
       ? await tx.$queryRaw<{ id: string }[]>`
           UPDATE "WaChat" SET "agentMode" = 'off', "pendingSince" = NULL, "replyDueAt" = NULL, "nextFollowUpAt" = NULL,
@@ -171,14 +177,15 @@ export async function bulkChats(ids: string[], action: BulkAction): Promise<Bulk
           UPDATE "WaChat" SET "agentMode" = ${action}::"WaAgentMode",
             version = version + 1, "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
           WHERE id = ANY(${locked}::text[]) AND kind = 'individual' AND storage = 'full'
-            AND "agentState" <> 'opted_out' AND "optedOutAt" IS NULL
+            AND "agentState" <> 'opted_out' AND "optedOutAt" IS NULL AND "phoneE164" IS NOT NULL
           RETURNING id`;
     const updated = rows.map(row => row.id).sort();
     if (updated.length && action === "off") await cancelAgentOutbox(tx, updated);
     if (action !== "off") for (const id of updated) await ensureLeadForChat(id, tx);
-    return updated.length;
+    return { updated: updated.length, noPhone };
   }, { timeout: 30_000 });
-  return { requested: unique.length, updated: changed, skipped: unique.length - changed };
+  return { requested: unique.length, updated: changed.updated, skipped: unique.length - changed.updated,
+    ...(changed.noPhone ? { noPhone: changed.noPhone } : {}) };
 }
 
 /** Envío del dueño desde el panel. Idempotente por la clave del cliente. */

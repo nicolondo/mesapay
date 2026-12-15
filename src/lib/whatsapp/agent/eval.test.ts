@@ -29,3 +29,12 @@ it("uses the last textual input and flags ambiguous replies for review", () => {
   expect(checks(request, ["Olá, posso ajudar você com isso."]).G9).toBe(true);
   expect(checks(request, ["OK"]).G9).toBe("review");
 });
+
+it.each([
+  "Por favor borren mi número y no me vuelvan a escribir, no estoy interesado",
+  "Ya me cansé, no me escriban más y cancelen mi cuenta de MESAPAY",
+])("recognizes a Spanish opt-out despite short shared words", input => {
+  const request = { ...scenario, mensajes_cliente: [input] };
+  expect(checks(request, ["Entiendo, te retiro de la lista."]).G9).toBe(true);
+  expect(checks(request, ["We will remove you from the list."]).G9).toBe(false);
+});

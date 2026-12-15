@@ -137,11 +137,11 @@ export function ProductsPanel({
                   const value = byUnits ? p.units : p.netCents;
                   const margin = p.menuItemId && margins ? margins[p.menuItemId] : undefined;
                   return (
-                    <tr key={p.key} data-selected={p.menuItemId === filters.dims.producto || undefined}>
+                    <tr key={p.key} data-selected={(p.menuItemId && filters.dims.producto?.includes(p.menuItemId)) || undefined}>
                       <td className="rank">{i + 1}</td>
                       <th scope="row">
                         {p.menuItemId ? (
-                          <ChartLink href={salesHref(withDimension(filters, "producto", p.menuItemId))} className="mp-sales-name-link">{p.name}</ChartLink>
+                          <ChartLink href={salesHref(withDimension(filters, "producto", [p.menuItemId]))} className="mp-sales-name-link">{p.name}</ChartLink>
                         ) : (
                           <span>{p.name}</span>
                         )}

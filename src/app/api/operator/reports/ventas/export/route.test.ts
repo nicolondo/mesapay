@@ -63,6 +63,7 @@ describe("exportación del análisis de ventas — permisos", () => {
     const res = await GET(req("formato=xlsx&periodo=mes&canal=llevar"));
     expect(res.status).toBe(200);
     expect(res.headers.get("content-disposition")).toContain("ventas-2026-10-01-a-2026-10-31.xlsx");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     const input = m.load.mock.calls[0]![1];
     expect(input.restaurantId).toBe("restaurant-1");
     expect(input.filters).toMatchObject({ period: "mes", dims: { canal: "llevar" } });
@@ -95,6 +96,7 @@ describe("exportación del análisis de ventas — permisos", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("application/pdf");
     expect(res.headers.get("content-disposition")).toContain(".pdf");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     const buf = new Uint8Array(await res.arrayBuffer());
     expect(Buffer.from(buf.subarray(0, 4)).toString()).toBe("%PDF");
   });

@@ -138,6 +138,20 @@ export function niceTicks(max: number): number[] {
 
 // ── Documento ─────────────────────────────────────────────────────────────
 
+// Los .woff se leen una vez por proceso, no en cada exportación. Si la
+// lectura falla, el siguiente intento vuelve a probar.
+let fontCache: Promise<[Buffer, Buffer]> | null = null;
+function fontBytes() {
+  fontCache ??= Promise.all([
+    readFile(path.join(process.cwd(), "public/fonts/noto-sans-latin-400-normal.woff")),
+    readFile(path.join(process.cwd(), "public/fonts/noto-sans-latin-600-normal.woff")),
+  ]).catch((error) => {
+    fontCache = null;
+    throw error;
+  });
+  return fontCache;
+}
+
 export class PdfReport {
   readonly pdf: PDFDocument;
   readonly fonts: Fonts;
@@ -150,10 +164,7 @@ export class PdfReport {
   static async create(labels: ReportLabels, meta: { title: string }) {
     const pdf = await PDFDocument.create();
     pdf.registerFontkit(fontkit);
-    const [regularBytes, boldBytes] = await Promise.all([
-      readFile(path.join(process.cwd(), "public/fonts/noto-sans-latin-400-normal.woff")),
-      readFile(path.join(process.cwd(), "public/fonts/noto-sans-latin-600-normal.woff")),
-    ]);
+    const [regularBytes, boldBytes] = await fontBytes();
     const fonts: Fonts = {
       regular: await pdf.embedFont(regularBytes, { subset: true }),
       bold: await pdf.embedFont(boldBytes, { subset: true }),
@@ -170,17 +181,22 @@ export class PdfReport {
     this.pdf = pdf;
     this.fonts = fonts;
     this.labels = labels;
-    this.supported = new Set([...fonts.regular.getCharacterSet(), ...fonts.bold.getCharacterSet()]);
+    // Sólo lo que tienen LAS DOS fuentes: cualquier texto puede ir en negrita.
+    const bold = new Set(fonts.bold.getCharacterSet());
+    this.supported = new Set(fonts.regular.getCharacterSet().filter((cp) => bold.has(cp)));
   }
 
   /** Quita lo que la fuente no puede dibujar (emoji, controles): nunca un cuadro vacío. */
   clean(value: string): string {
     let out = "";
-    // Espacios duros (NBSP de «$ 96,000») se conservan: el importe no se parte.
-    for (const ch of value.replace(/[^\S  ]+/g, " ")) {
+    // Espacios duros (NBSP de «$ 96,000») se conservan: el importe no se
+    // parte. El espacio fino duro (U+202F, que Intl usa en algunos formatos)
+    // no está en la fuente: se convierte en NBSP en vez de desaparecer.
+    for (const ch of value.replace(/\u202f/g, "\u00a0").replace(/[^\S\u00a0]+/g, " ")) {
       if (this.supported.has(ch.codePointAt(0)!)) out += ch;
     }
-    return out.trim();
+    // Lo descartado no deja dos espacios seguidos.
+    return out.replace(/ {2,}/g, " ").trim();
   }
 
   text(value: string, x: number, at: number, size: number, font: PDFFont = this.fonts.regular, color: RGB = colors.ink) {
@@ -221,20 +237,28 @@ export class PdfReport {
   /** Cabecera de la primera página: antetítulo, título y pares etiqueta/valores. */
   header({ eyebrow, title, meta }: { eyebrow: string; title: string; meta: [string, string[]][] }) {
     const { fonts } = this;
-    this.text(this.clean(eyebrow).toUpperCase(), MX, this.y - 10, 9, fonts.bold, colors.accent);
+    // Un nombre de comercio larguísimo se corta con «…» al ancho de la página.
+    this.text(fitText(this.clean(eyebrow).toUpperCase(), fonts.bold, 9, CW), MX, this.y - 10, 9, fonts.bold, colors.accent);
     this.y -= 16;
-    for (const line of wrapText(this.clean(title), fonts.bold, 22, CW)) {
+    for (const line of wrapText(this.clean(title), fonts.bold, 22, CW, 3)) {
       this.text(line, MX, this.y - 22, 22, fonts.bold);
       this.y -= 28;
     }
     this.y -= 6;
+    // Cada línea comprueba el espacio: con muchos filtros la cabecera sigue
+    // en la página siguiente (con el encabezado corrido) sin pisar el pie.
     const labelW = 96;
     for (const [label, values] of meta) {
       const lines = values.flatMap((v) => wrapText(this.clean(v), fonts.regular, 9.5, CW - labelW));
-      this.text(label, MX, this.y - 10, 8.5, fonts.bold, colors.muted);
-      lines.forEach((line, i) => this.text(line, MX + labelW, this.y - 10 - i * 13, 9.5, fonts.regular));
-      this.y -= Math.max(1, lines.length) * 13 + 3;
+      const labelText = fitText(this.clean(label), fonts.bold, 8.5, labelW - 6);
+      lines.forEach((line, i) => {
+        if (this.need(13) || i === 0) this.text(labelText, MX, this.y - 10, 8.5, fonts.bold, colors.muted);
+        this.text(line, MX + labelW, this.y - 10, 9.5, fonts.regular);
+        this.y -= 13;
+      });
+      this.y -= 3;
     }
+    this.need(22);
     this.y -= 4;
     this.rule(this.y, colors.rule, 0.8);
     this.y -= 18;

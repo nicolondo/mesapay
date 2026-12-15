@@ -11205,7 +11205,9 @@
         "term": "Business day",
         "body": "Each day runs from {hour}:00 to {hour}:00 the next day (Colombia time), by order time or by payment time: what happens after midnight counts for the previous night."
       }
-    }
+    },
+    "filterLimit": "You can pick up to {max} at a time. Remove one to add another.",
+    "filterOutsideCategory": "Outside the chosen category"
   },
   "adminDelete": {
     "zoneTitle": "Danger zone · Delete merchant",

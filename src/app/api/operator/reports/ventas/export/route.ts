@@ -71,6 +71,7 @@ async function GETHandler(req: Request) {
         "Content-Type": "application/pdf",
         "Content-Disposition": `attachment; filename="${exportFilename(analysis, "pdf")}"`,
         "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
       },
     });
   }
@@ -81,6 +82,7 @@ async function GETHandler(req: Request) {
       "Content-Type": XLSX_TYPE,
       "Content-Disposition": `attachment; filename="${exportFilename(analysis, "xlsx")}"`,
       "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
     },
   });
 }

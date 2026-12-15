@@ -5,11 +5,95 @@ import { useTranslations } from "next-intl";
 import {
   buildDimensionFilterRows,
   countFilterResults,
+  focusedRowIndex,
+  selectionSummary,
+  toggleDraft,
   type DimensionChoice,
+  type FilterRow,
 } from "@/lib/salesAnalysis/dimensionFilterRows";
+import { MAX_DIMENSION_FILTER_IDS } from "@/lib/salesAnalysis/filters";
 
 function isHierarchical(choices: DimensionChoice[]): boolean {
   return choices.some((c) => c.parentId !== null);
+}
+
+/** ¿Se puede marcar o desmarcar esta fila? (las heredadas y de contexto, no). */
+function selectable(row: FilterRow) {
+  return row.kind !== "option" || (!row.inherited && !row.contextOnly);
+}
+
+/**
+ * Lista de opciones: un `listbox` multiselección con `role="option"` por
+ * fila. La casilla es sólo visual (`aria-hidden`, sin eventos de puntero):
+ * el clic y el foco son de la fila, así que el teclado sigue funcionando
+ * después de usar el ratón. Un único punto de tabulación (foco itinerante);
+ * las filas heredadas o de contexto no reciben foco.
+ */
+export function FilterOptionList({
+  rows,
+  draft,
+  allLabel,
+  outsideLabel,
+  labelledBy,
+  activeIndex,
+  listRef,
+  onToggle,
+  onFocusRow,
+  onKeyDown,
+}: {
+  rows: FilterRow[];
+  draft: string[];
+  allLabel: string;
+  outsideLabel: string;
+  labelledBy: string;
+  /** Fila con el punto de tabulación; null = la primera seleccionable. */
+  activeIndex: number | null;
+  listRef?: React.Ref<HTMLDivElement>;
+  onToggle: (index: number) => void;
+  onFocusRow: (index: number) => void;
+  onKeyDown?: (e: React.KeyboardEvent) => void;
+}) {
+  const firstSelectable = rows.findIndex(selectable);
+  const tabStop = activeIndex !== null && rows[activeIndex] && selectable(rows[activeIndex]) ? activeIndex : firstSelectable;
+  return (
+    <div
+      ref={listRef}
+      role="listbox"
+      aria-multiselectable="true"
+      aria-labelledby={labelledBy}
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+      onKeyDown={onKeyDown}
+    >
+      {rows.map((row, i) => {
+        const enabled = selectable(row);
+        const checked = row.kind === "all" ? !draft.length
+          : row.kind === "selected-hidden" ? true
+          : row.inherited || draft.includes(row.choice.value);
+        const muted = row.kind === "selected-hidden" || (row.kind === "option" && (row.inherited || row.contextOnly));
+        const outside = row.kind !== "all" && row.choice.outside;
+        return (
+          <div
+            key={`${row.kind}-${row.choice.value}-${i}`}
+            role="option"
+            aria-selected={checked}
+            aria-disabled={enabled ? undefined : true}
+            data-filter-row
+            data-row-index={i}
+            tabIndex={enabled ? (i === tabStop ? 0 : -1) : undefined}
+            className={`flex min-h-10 items-center gap-2 rounded-md px-2 focus:bg-op-bg focus:outline-none focus-visible:ring-2 focus-visible:ring-op-accent ${muted ? "text-op-muted" : ""} ${enabled ? "cursor-pointer" : ""}`}
+            onClick={enabled ? () => onToggle(i) : undefined}
+            onFocus={() => onFocusRow(i)}
+          >
+            <input type="checkbox" readOnly checked={checked} tabIndex={-1} aria-hidden="true" className="pointer-events-none" />
+            <span className="min-w-0">
+              {row.kind === "all" ? allLabel : row.choice.label}
+              {outside && <span className="block text-xs text-op-muted">{outsideLabel}</span>}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 export function SearchableDimensionFilter({
@@ -35,6 +119,8 @@ export function SearchableDimensionFilter({
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(selected);
   const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [limited, setLimited] = useState(false);
   const field = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -61,34 +147,20 @@ export function SearchableDimensionFilter({
     trigger.current?.focus();
   }
 
-  function toggle(choice: DimensionChoice) {
-    setDraft((ids) => {
-      if (ids.includes(choice.value)) return ids.filter((id) => id !== choice.value);
-      if (hierarchical) {
-        const children = new Set(choices.filter((c) => c.parentId === choice.value).map((c) => c.value));
-        return [...ids.filter((id) => !children.has(id)), choice.value];
-      }
-      return [...ids, choice.value];
-    });
+  function apply() {
+    close();
+    onApply(draft);
   }
 
-  const summary =
-    selected.length > 1
-      ? t(countLabelKey, { count: selected.length })
-      : (choices.find((c) => c.value === selected[0])?.label ?? t(allLabelKey));
+  const summary = selectionSummary(choices, selected, {
+    all: t(allLabelKey),
+    count: (count) => t(countLabelKey, { count }),
+  });
 
   const rows = useMemo(
-    () =>
-      buildDimensionFilterRows({
-        choices,
-        draft,
-        query,
-        hierarchical,
-        allLabel: t(allLabelKey),
-      }),
+    () => buildDimensionFilterRows({ choices, draft, query, hierarchical, allLabel: t(allLabelKey) }),
     [choices, draft, hierarchical, query, t, allLabelKey],
   );
-
   const hiddenCount = rows.filter((r) => r.kind === "selected-hidden").length;
   const resultsCount = countFilterResults(rows);
 
@@ -98,28 +170,28 @@ export function SearchableDimensionFilter({
     return Array.from(listRef.current?.querySelectorAll<HTMLElement>("[data-filter-row]:not([aria-disabled='true'])") ?? []);
   }
 
-  function apply() {
-    close();
-    onApply(draft);
-  }
-
-
   function toggleRow(index: number) {
     const row = rows[index];
-    if (!row) return;
-    if (row.kind === "all") setDraft([]);
-    else if (row.kind === "selected-hidden") {
+    if (!row || !selectable(row)) return;
+    if (row.kind === "all") {
+      setDraft([]);
+      setLimited(false);
+      return;
+    }
+    const next = toggleDraft(draft, row.choice, choices, { hierarchical, max: MAX_DIMENSION_FILTER_IDS });
+    setLimited(next.limited);
+    if (next.draft === draft) return;
+    if (row.kind === "selected-hidden") {
       // Al quitarlo, la fila desaparece: el foco pasa a la vecina (o al
       // buscador) para que el teclado y Escape sigan funcionando.
       const items = focusables();
       const at = items.findIndex((el) => Number(el.dataset.rowIndex) === index);
-      setDraft((ids) => ids.filter((id) => id !== row.choice.value));
       requestAnimationFrame(() => {
         const after = focusables();
         (after[Math.min(Math.max(at, 0), after.length - 1)] ?? searchRef.current)?.focus();
       });
     }
-    else if (!row.contextOnly && !row.inherited) toggle(row.choice);
+    setDraft(next.draft);
   }
 
   function onSearchKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -140,7 +212,7 @@ export function SearchableDimensionFilter({
       return;
     }
     const items = focusables();
-    const idx = items.findIndex((el) => el === document.activeElement);
+    const idx = focusedRowIndex(items, document.activeElement);
     if (e.key === " " || e.key === "Enter") {
       if (idx < 0) return;
       e.preventDefault();
@@ -188,6 +260,8 @@ export function SearchableDimensionFilter({
           if (!open) {
             setDraft(selected);
             setQuery("");
+            setActiveIndex(null);
+            setLimited(false);
             setOpen(true);
             queueMicrotask(() => searchRef.current?.focus());
             // En el celular el panel puede quedar por debajo del borde:
@@ -223,7 +297,10 @@ export function SearchableDimensionFilter({
             placeholder={t("filterSearchPlaceholder")}
             className="mb-2 h-10 min-h-[2.5rem] w-full rounded-lg border border-op-border bg-op-bg px-3 text-sm text-op-text focus:outline-none focus:ring-2 focus:ring-op-accent"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActiveIndex(null);
+            }}
             onKeyDown={onSearchKeyDown}
           />
           <p className="sr-only" role="status" aria-live="polite">
@@ -236,89 +313,38 @@ export function SearchableDimensionFilter({
           {hiddenCount > 0 && query.trim() ? (
             <p className="mb-1 px-2 text-xs text-op-muted">{t("filterSelectedHidden", { count: hiddenCount })}</p>
           ) : null}
-          <div
-            ref={listRef}
-            role="listbox"
-            aria-multiselectable="true"
-            aria-labelledby={labelId}
-            tabIndex={-1}
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+          {limited ? (
+            <p className="mb-1 px-2 text-xs text-op-muted" role="alert">{t("filterLimit", { max: MAX_DIMENSION_FILTER_IDS })}</p>
+          ) : null}
+          <FilterOptionList
+            rows={rows}
+            draft={draft}
+            allLabel={t(allLabelKey)}
+            outsideLabel={t("filterOutsideCategory")}
+            labelledBy={labelId}
+            activeIndex={activeIndex}
+            listRef={listRef}
+            onToggle={toggleRow}
+            onFocusRow={setActiveIndex}
             onKeyDown={onListKeyDown}
-          >
-            {rows.map((row, i) => {
-              if (row.kind === "selected-hidden") {
-                return (
-                  <div
-                    key={`sel-${row.choice.value}`}
-                    role="option"
-                    aria-selected
-                    data-filter-row
-                    data-row-index={i}
-                    tabIndex={0}
-                    className="flex min-h-10 cursor-pointer items-center gap-2 px-2 text-op-muted"
-                    onClick={() => toggleRow(i)}
-                  >
-                    <input type="checkbox" readOnly checked tabIndex={-1} aria-hidden />
-                    {row.choice.label}
-                  </div>
-                );
-              }
-              if (row.kind === "all") {
-                return (
-                  <label
-                    key="all"
-                    role="option"
-                    aria-selected={!draft.length}
-                    data-filter-row
-                    data-row-index={i}
-                    tabIndex={0}
-                    className="flex min-h-10 cursor-pointer items-center gap-2 px-2"
-                  >
-                    <input type="checkbox" checked={!draft.length} onChange={() => setDraft([])} tabIndex={-1} />
-                    {t(allLabelKey)}
-                  </label>
-                );
-              }
-              const inherited = row.inherited;
-              const contextOnly = row.contextOnly;
-              const checked = inherited || draft.includes(row.choice.value);
-              return (
-                <label
-                  key={`${row.choice.value}-${i}`}
-                  role="option"
-                  aria-selected={checked}
-                  aria-disabled={inherited || contextOnly || undefined}
-                  data-filter-row
-                  data-row-index={i}
-                  tabIndex={contextOnly ? -1 : 0}
-                  className={`flex min-h-10 items-center gap-2 px-2 ${inherited || contextOnly ? "text-op-muted" : "cursor-pointer"}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={inherited || contextOnly}
-                    onChange={() => toggle(row.choice)}
-                    tabIndex={-1}
-                  />
-                  {row.choice.label}
-                </label>
-              );
-            })}
-            {query.trim() && resultsCount === 0 && hiddenCount === 0 ? (
-              <p className="px-2 py-3 text-op-muted" role="status">
-                {t("filterNoResults")}
-              </p>
-            ) : null}
-          </div>
+          />
+          {query.trim() && resultsCount === 0 && hiddenCount === 0 ? (
+            <p className="px-2 py-3 text-op-muted" role="status">
+              {t("filterNoResults")}
+            </p>
+          ) : null}
           <div className="flex justify-between gap-2 border-t border-op-border pt-2">
-            <button type="button" className="mp-btn mp-btn--secondary min-h-10" onClick={() => setDraft([])}>
-              {t(clearLabelKey)}
-            </button>
             <button
               type="button"
-              className="mp-btn mp-btn--primary min-h-10"
-              onClick={apply}
+              className="mp-btn mp-btn--secondary min-h-10"
+              onClick={() => {
+                setDraft([]);
+                setLimited(false);
+              }}
             >
+              {t(clearLabelKey)}
+            </button>
+            <button type="button" className="mp-btn mp-btn--primary min-h-10" onClick={apply}>
               {t("apply")}
             </button>
           </div>

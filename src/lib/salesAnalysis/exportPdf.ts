@@ -7,17 +7,19 @@ import { formatDate, formatMoney, formatNumber, formatPercent, numberFormatter }
 import { PdfReport, type KpiTile } from "@/lib/pdf/report";
 import { deltaTone, KPI_POLARITY, variation } from "./compare";
 import {
-  EXPORT_FILTER_MAX_PRODUCT_NAMES,
+  appliedFilterLines,
   EXPORT_PDF_MAX_ROWS_PER_SECTION,
   type ExportCell,
   type ExportContext,
   type ExportSection,
 } from "./export";
-import { categoryName, dimName, dimValueLabel, periodLabel } from "./dimLabels";
+import { periodLabel } from "./dimLabels";
 import { buildTrend } from "./trend";
 import { bucketLabel, fmtMinutes, fmtPercent, fmtRange } from "./labels";
 import type { KpiKey } from "./metrics";
 import type { SalesAnalysis } from "./types";
+
+export { appliedFilterLines };
 
 type Ctx = ExportContext & { currency: string; generatedAt?: Date };
 
@@ -35,33 +37,6 @@ function formatCell(c: ExportCell, ctx: Ctx): string {
     case "text":
       return c.value === null ? t("emptyDash") : c.value;
   }
-}
-
-/** Filtros aplicados, uno por línea y con los nombres (no «2 productos»). */
-export function appliedFilterLines(a: SalesAnalysis, ctx: Pick<ExportContext, "t" | "locale" | "counterMode">): string[] {
-  const { t, locale, counterMode } = ctx;
-  const labelCtx = { t, locale, options: a.options, counterMode };
-  const names = (values: string[]) => {
-    const shown = values.slice(0, EXPORT_FILTER_MAX_PRODUCT_NAMES * 2);
-    const more = values.length - shown.length;
-    return shown.join(", ") + (more > 0 ? ` ${t("export.filtersMore", { count: more })}` : "");
-  };
-  const lines: string[] = [];
-  for (const d of a.filters.dimOrder) {
-    const v = a.filters.dims[d];
-    if (v === undefined) continue;
-    if (d === "producto" && Array.isArray(v)) {
-      lines.push(`${dimName(d, t)}: ${names(v.map((id) => a.options.products.find((p) => p.id === id)?.name ?? t("unknownValue")))}`);
-    } else if (d === "categoria" && Array.isArray(v)) {
-      lines.push(`${dimName(d, t)}: ${names(v.map((id) => {
-        const c = a.options.categories.find((x) => x.id === id);
-        return c ? categoryName(c, t) : t("unknownValue");
-      }))}`);
-    } else {
-      lines.push(`${dimName(d, t)}: ${dimValueLabel(d, v as never, labelCtx)}`);
-    }
-  }
-  return lines;
 }
 
 type KpiSpec = { key: KpiKey; label: string; kind: "money" | "int" | "dec" | "minutes" };

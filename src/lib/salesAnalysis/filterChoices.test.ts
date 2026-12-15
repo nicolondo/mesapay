@@ -106,3 +106,16 @@ describe("el canal «Caja» sólo se ofrece a quien lo usa", () => {
     expect(con).toEqual(sin);
   });
 });
+
+describe("producto seleccionado fuera de la categoría elegida (revisión: «fantasma»)", () => {
+  it("sigue entre las opciones, marcado, para verlo en el botón y poder quitarlo", () => {
+    // «2» (ají) es de «Otros»; se elige la categoría «Ácidas».
+    const result = buildFilterChoices(options, t, "es", false, ["Ácidas"], ["2"]);
+    const ids = result.producto.map((c) => c.value);
+    expect(ids).toContain("2");
+    expect(result.producto.find((c) => c.value === "2")).toMatchObject({ label: "ají", outside: true });
+    // Los de la categoría no van marcados y los demás de otra categoría no salen.
+    expect(result.producto.find((c) => c.value === "1")).not.toHaveProperty("outside");
+    expect(buildFilterChoices(options, t, "es", false, ["Ácidas"]).producto.map((c) => c.value)).not.toContain("2");
+  });
+});

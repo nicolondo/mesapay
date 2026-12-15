@@ -11205,7 +11205,9 @@
         "term": "Dia operacional",
         "body": "Cada dia vai das {hour}:00 às {hour}:00 do dia seguinte (hora da Colômbia), pela hora do pedido ou do pagamento: o que acontece de madrugada conta para a noite anterior."
       }
-    }
+    },
+    "filterLimit": "Você pode escolher até {max} de cada vez. Remova um para adicionar outro.",
+    "filterOutsideCategory": "Fora da categoria escolhida"
   },
   "adminDelete": {
     "zoneTitle": "Zona de perigo · Excluir comércio",

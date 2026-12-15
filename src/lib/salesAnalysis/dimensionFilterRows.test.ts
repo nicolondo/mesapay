@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildDimensionFilterRows, countFilterResults } from "./dimensionFilterRows";
+import { buildDimensionFilterRows, countFilterResults, focusedRowIndex, selectionSummary, toggleDraft } from "./dimensionFilterRows";
 
 describe("filas del selector con búsqueda", () => {
   const products = [
@@ -55,5 +55,46 @@ describe("filas del selector con búsqueda", () => {
       allLabel: "Todos",
     });
     expect(countFilterResults(rows)).toBe(0);
+  });
+});
+describe("revisión del selector", () => {
+  const categories = [
+    { value: "parent", label: "Bebidas", parentId: null },
+    { value: "child", label: "Jugos", parentId: "parent" },
+  ];
+
+  it("el botón nunca dice «Todos» con algo seleccionado", () => {
+    const labels = { all: "Todos", count: (n: number) => `${n} productos` };
+    expect(selectionSummary([], [], labels)).toBe("Todos");
+    expect(selectionSummary([{ value: "p1", label: "Café", parentId: null }], ["p1"], labels)).toBe("Café");
+    // Un id que no está entre las opciones se cuenta, no se oculta.
+    expect(selectionSummary([], ["p1"], labels)).toBe("1 productos");
+    expect(selectionSummary([], ["p1", "p2"], labels)).toBe("2 productos");
+  });
+
+  it("padre seleccionado y búsqueda de su hija: el padre sale una vez y no cuenta como resultado", () => {
+    const rows = buildDimensionFilterRows({ choices: categories, draft: ["parent"], query: "jug", hierarchical: true, allLabel: "Todas" });
+    expect(rows.filter((r) => r.choice.value === "parent")).toHaveLength(1);
+    expect(rows.some((r) => r.kind === "selected-hidden")).toBe(false);
+    expect(countFilterResults(rows)).toBe(1);
+  });
+
+  it("tope de ids: no se añade el 65.º y se avisa; quitar siempre se puede", () => {
+    const choices = Array.from({ length: 70 }, (_, i) => ({ value: `p${i}`, label: `P${i}`, parentId: null }));
+    const full = choices.slice(0, 64).map((c) => c.value);
+    expect(toggleDraft(full, choices[65]!, choices, { hierarchical: false, max: 64 })).toEqual({ draft: full, limited: true });
+    expect(toggleDraft(full, choices[0]!, choices, { hierarchical: false, max: 64 }).draft).toHaveLength(63);
+    // Marcar el padre quita la hija (ya incluida) y no cuenta doble.
+    expect(toggleDraft(["child"], categories[0]!, categories, { hierarchical: true, max: 64 }).draft).toEqual(["parent"]);
+  });
+
+  it("la fila enfocada se encuentra aunque el foco esté en un elemento interior (clic con el ratón)", () => {
+    const inner = { tag: "input" };
+    const row = (children: unknown[]) => ({ contains: (o: unknown) => children.includes(o) });
+    const rows = [row([]), row([inner]), row([])];
+    expect(focusedRowIndex(rows, rows[2])).toBe(2);
+    expect(focusedRowIndex(rows, inner)).toBe(1);
+    expect(focusedRowIndex(rows, { tag: "body" })).toBe(-1);
+    expect(focusedRowIndex(rows, null)).toBe(-1);
   });
 });

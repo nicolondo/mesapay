@@ -3,7 +3,7 @@ import { createTranslator } from "next-intl";
 import es from "../../../messages/es.json";
 import type { Tr } from "./dimLabels";
 import ExcelJS from "exceljs";
-import { buildExportSections, exportFilename, sectionsToXlsx } from "./export";
+import { appliedFilterLines, buildAppliedFiltersText, buildExportSections, exportFilename, sectionsToXlsx } from "./export";
 import { parseSalesFilters } from "./filters";
 import { deriveKpis, EMPTY_TOTALS } from "./metrics";
 import type { SalesAnalysis } from "./types";
@@ -90,13 +90,13 @@ describe("secciones de la vista actual", () => {
     ]);
   });
 
-  it("muestra la cantidad de categorías en la cabecera de filtros del export", () => {
+  it("nombra las categorías en la cabecera de filtros del export (como el PDF)", () => {
     const filters = parseSalesFilters(new URLSearchParams("categoria=c1&categoria=c2"));
     const translate = createTranslator({ locale: "es", messages: es.salesAnalysis }) as Tr;
     const [summary] = buildExportSections(analysis({ filters }), { ...ctx, t: translate });
     expect(summary!.rows).toContainEqual([
       { kind: "text", value: translate("activeFilters") },
-      { kind: "text", value: "Categoría: 2 categorías" },
+      { kind: "text", value: `Categoría: Fuertes, ${translate("unknownValue")}` },
     ]);
   });
 
@@ -158,5 +158,31 @@ describe("Excel", () => {
 
   it("nombre de archivo con el rango", () => {
     expect(exportFilename(analysis(), "xlsx")).toBe("ventas-2026-10-14-a-2026-10-14.xlsx");
+  });
+});
+
+describe("filtros aplicados en Excel y PDF (revisión)", () => {
+  const products = Array.from({ length: 8 }, (_, i) => ({ id: `p${i}`, name: `Plato ${i}`, categoryId: "c1" }));
+  const withProducts = (n: number) => analysis({
+    filters: parseSalesFilters(new URLSearchParams(products.slice(0, n).map((p) => `producto=${p.id}`).join("&") + "&categoria=c1")),
+    options: { ...analysis().options, products },
+  });
+
+  it("con 2 a 5 productos nombra cada uno (antes decía «3 productos»)", () => {
+    const text = buildAppliedFiltersText(withProducts(3), ctx);
+    expect(text).toContain("Plato 0, Plato 1, Plato 2");
+    expect(text).toContain("Fuertes");
+  });
+
+  it("con más del tope nombra los primeros y añade «+ N más», con la categoría igual", () => {
+    const text = buildAppliedFiltersText(withProducts(8), ctx);
+    expect(text).toContain("Plato 0, Plato 1, Plato 2, Plato 3, Plato 4 " + t("export.filtersMore", { count: 3 }));
+    expect(text).not.toContain("Plato 5");
+  });
+
+  it("Excel y PDF usan la misma función: el mismo texto", () => {
+    const a = withProducts(7);
+    expect(buildAppliedFiltersText(a, ctx)).toBe(appliedFilterLines(a, ctx).join(" · "));
+    expect(buildAppliedFiltersText(analysis({ filters: parseSalesFilters(new URLSearchParams("")) }), ctx)).toBe(t("all"));
   });
 });

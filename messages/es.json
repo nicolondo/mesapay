@@ -11205,7 +11205,9 @@
         "term": "Día operativo",
         "body": "Cada día va de las {hour}:00 a las {hour}:00 del día siguiente (hora de Colombia), según la hora del pedido o la del pago: lo de madrugada cuenta para la noche anterior."
       }
-    }
+    },
+    "filterLimit": "Puedes elegir hasta {max} a la vez. Quita alguno para añadir otro.",
+    "filterOutsideCategory": "Fuera de la categoría elegida"
   },
   "adminDelete": {
     "zoneTitle": "Zona de peligro · Eliminar comercio",

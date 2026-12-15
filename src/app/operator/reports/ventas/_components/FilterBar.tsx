@@ -66,11 +66,13 @@ export function FilterBar({
   };
 
   const choices = useMemo(
-    () => buildFilterChoices(options, t, locale, counterMode, filters.dims.categoria),
-    [options, t, locale, counterMode, filters.dims.categoria],
+    () => buildFilterChoices(options, t, locale, counterMode, filters.dims.categoria, filters.dims.producto),
+    [options, t, locale, counterMode, filters.dims.categoria, filters.dims.producto],
   );
   const productChoices = useMemo(
-    () => choices.producto.filter((c) => c.value !== "").map((c) => ({ value: c.value, label: c.label, parentId: null })),
+    () => choices.producto.filter((c) => c.value !== "").map((c) => ({
+      value: c.value, label: c.label, parentId: null, outside: "outside" in c && c.outside === true,
+    })),
     [choices.producto],
   );
   const labelCtx = { t, locale, options, counterMode };

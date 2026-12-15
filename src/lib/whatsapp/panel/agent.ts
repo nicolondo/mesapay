@@ -1,6 +1,7 @@
-import { Prisma, type WaRunOutcome } from "@prisma/client";
+import { Prisma, type WaChat, type WaRunOutcome } from "@prisma/client";
 import { db } from "@/lib/db";
 import { agentAvailability } from "../agent/availability";
+import { followUpDue, silenceSince } from "../agent/followUpPolicy";
 import { readConnection } from "../store/connection";
 import { agentStatus, startOfDayIn, type AgentStatus } from "./agentStatus";
 import { deriveConnectionState } from "./connectionState";
@@ -17,7 +18,7 @@ export type AgentSummary = {
    * primera fecha posible según el agente (WaChat.nextFollowUpAt, de solo
    * lectura); `pending`, un seguimiento esperando tu aprobación.
    */
-  followUp: { enabled: boolean; next: string | null; pending: boolean } | null;
+  followUp: { enabled: boolean; next: string | null; pending: boolean; stopped: boolean } | null;
 };
 
 /** Estado y resumen del agente en un chat. Sin tokens ni costes. */
@@ -51,19 +52,40 @@ export async function chatAgent(chatId: string, now = new Date()): Promise<Agent
     pauseHoursAfterHuman: settings.pauseHoursAfterHuman,
   });
   const support = chat.agentMode === "support" && chat.storage === "full" && !chat.optedOutAt && chat.agentState !== "opted_out";
-  const pending = support && settings.followUpDays.length > 0 && !!await db.waOutbox.findFirst({
+  const days = settings.followUpDays;
+  const pending = support && days.length > 0 && !!await db.waOutbox.findFirst({
     where: { chatId, status: "proposed", agentRun: { trigger: "followup" } }, select: { id: true },
   });
+  const next = support && days.length && !pending ? await nextFollowUp(chat, days) : null;
   return {
     status,
     lastReply: lastReply ? { at: lastReply.sentAt.toISOString() } : null,
     lastRun: lastRun ? { at: lastRun.startedAt.toISOString(), outcome: lastRun.outcome } : null,
     followUp: support ? {
-      enabled: settings.followUpDays.length > 0,
-      next: settings.followUpDays.length ? chat.nextFollowUpAt?.toISOString() ?? null : null,
+      enabled: days.length > 0,
+      next: next?.toISOString() ?? null,
       pending,
+      stopped: days.length > 0 && settings.followUpApi !== "ok",
     } : null,
   };
+}
+
+/**
+ * Próximo seguimiento posible, con la regla del agente: la fecha que guardó
+ * el barrido (WaChat.nextFollowUpAt) o, si aún no pasó (p. ej. justo al
+ * asignar soporte), followUpDue desde silenceSince, que cuenta el silencio
+ * desde lo más reciente entre el último mensaje y la entrada en soporte.
+ * Sin fecha si el agente no lo haría: chat no disponible, sin mensajes del
+ * cliente, intervalos agotados o ciclo cerrado por un descarte.
+ */
+async function nextFollowUp(chat: WaChat, days: number[]): Promise<Date | null> {
+  if (chat.agentState !== "idle" || chat.identityConflictAt || !chat.lastMessageAt || !chat.lastInboundAt) return null;
+  if (chat.nextFollowUpAt) return chat.nextFollowUpAt;
+  const rejected = await db.waOutbox.findFirst({
+    where: { chatId: chat.id, cancelReason: "rejected", agentRun: { trigger: "followup", startedAt: { gte: chat.lastInboundAt } } },
+    select: { id: true },
+  });
+  return rejected ? null : followUpDue(silenceSince(chat, chat.lastMessageAt), chat.followUpCount, days);
 }
 
 export type AgentUsage = { today: { replies: number; escalations: number }; week: { replies: number; escalations: number } };

@@ -2,7 +2,9 @@ import { Prisma, type WaEffort } from "@prisma/client";
 import { z } from "zod";
 import { encrypt, tryDecrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
+import { followUpApiStatus, resetFollowUpApiFailures } from "../agent/followUpPolicy";
 import { readConnection, writeConnection } from "../store/connection";
+import { lockChatIds, lockFollowUps } from "../store/locks";
 import { HEARTBEAT_STALE_MS } from "./connectionState";
 import { PanelError, rethrowStoreError } from "./errors";
 import { storeTransaction } from "../store/retry";
@@ -75,6 +77,9 @@ export type SettingsInput = Omit<ParsedSettings, "followUpDays" | "followUpNeeds
   followUpNeedsApproval: boolean;
 };
 export type AgentSettings = SettingsInput & {
+  /** «api_4xx»: el agente dejó de generar seguimientos tras errores permanentes del servicio de IA. */
+  followUpApi: "ok" | "api_4xx";
+  followUpBlockedAt: string | null;
   approvedFactsVersion: number;
   agentEnabled: boolean;
   agentAvailable: boolean;
@@ -108,10 +113,35 @@ export async function readSettings(): Promise<AgentSettings> {
     // Una lista guardada fuera de rango la trata el agente como apagada.
     followUpDays: followUpDaysSchema.safeParse(row.followUpDays).success ? row.followUpDays : [],
     followUpNeedsApproval: row.followUpNeedsApproval,
+    followUpApi: followUpApiStatus(row),
+    followUpBlockedAt: row.followUpBlockedAt?.toISOString() ?? null,
     approvedFactsVersion: row.approvedFactsVersion,
     agentEnabled: connection.agentEnabled,
     agentAvailable: WHATSAPP_AGENT_AVAILABLE,
   };
+}
+
+/** Cancela las propuestas de seguimiento pendientes (no las respuestas del agente). */
+async function cancelFollowUpProposals(tx: Prisma.TransactionClient) {
+  await lockFollowUps(tx);
+  const pending = Prisma.sql`o.status = 'proposed' AND EXISTS (
+    SELECT 1 FROM "WaAgentRun" r WHERE r.id = o."agentRunId" AND r.trigger = 'followup')`;
+  const chatIds = await lockChatIds(tx, Prisma.sql`EXISTS (SELECT 1 FROM "WaOutbox" o WHERE o."chatId" = c.id AND ${pending})`);
+  if (!chatIds.length) return 0;
+  const { count } = await tx.waOutbox.updateMany({
+    where: { chatId: { in: chatIds }, status: "proposed", agentRun: { trigger: "followup" } },
+    data: { status: "cancelled", cancelReason: "manual" },
+  });
+  return count;
+}
+
+/**
+ * Reanuda los seguimientos detenidos por errores permanentes del servicio de
+ * IA (acción explícita del dueño). Devuelve si había algo que reanudar.
+ */
+export async function resumeFollowUps() {
+  const { count } = await storeTransaction(tx => resetFollowUpApiFailures(tx));
+  return { resumed: count > 0, settings: await readSettings() };
 }
 
 /** Nombres de los campos inválidos (para marcar cada uno en la pantalla). */
@@ -139,14 +169,20 @@ export async function updateSettings(input: unknown) {
     .filter(key => JSON.stringify(next[key]) !== JSON.stringify(current[key]));
   if (!changed.length) return { changed, settings: current };
   const { businessHours: hours, approvedFacts, ...rest } = next;
-  await db.waAgentSettings.update({
-    where: { id: "platform" },
-    data: {
-      ...rest,
-      approvedFactsEnc: approvedFacts ? encrypt(approvedFacts) : null,
-      businessHours: hours as Prisma.InputJsonValue,
-      ...(changed.includes("approvedFacts") ? { approvedFactsVersion: { increment: 1 } } : {}),
-    },
+  await storeTransaction(async tx => {
+    // Apagado (o sin intervalos): las propuestas de seguimiento pendientes
+    // no deben quedarse en la bandeja. Orden canónico: aviso de seguimientos,
+    // chats por id, sus envíos y por último la fila de ajustes (como el agente).
+    if (!next.followUpDays.length) await cancelFollowUpProposals(tx);
+    await tx.waAgentSettings.update({
+      where: { id: "platform" },
+      data: {
+        ...rest,
+        approvedFactsEnc: approvedFacts ? encrypt(approvedFacts) : null,
+        businessHours: hours as Prisma.InputJsonValue,
+        ...(changed.includes("approvedFacts") ? { approvedFactsVersion: { increment: 1 } } : {}),
+      },
+    });
   });
   return { changed, settings: await readSettings() };
 }

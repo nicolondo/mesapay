@@ -15,7 +15,8 @@ vi.mock("@/lib/secureApi", async importOriginal =>
   (await import("./whatsapp-panel-harness")).withCapture(await importOriginal()));
 installPanelErrorReport();
 
-import { GET as chatGet } from "../src/app/api/admin/whatsapp/chats/[id]/route";
+import { GET as chatGet, PATCH as chatPatch } from "../src/app/api/admin/whatsapp/chats/[id]/route";
+import { POST as followUpPost } from "../src/app/api/admin/whatsapp/settings/follow-up/route";
 import { GET as proposalsGet } from "../src/app/api/admin/whatsapp/proposals/route";
 import { POST as proposalPost } from "../src/app/api/admin/whatsapp/proposals/[id]/route";
 import { GET as settingsGet, PUT as settingsPut } from "../src/app/api/admin/whatsapp/settings/route";
@@ -158,23 +159,95 @@ describe("propuestas de seguimiento", () => {
 });
 
 describe("próximo seguimiento en el hilo", () => {
-  it("sólo en modo soporte: fecha, pendiente de aprobación, sin programar o apagado", async () => {
+  it("sólo en modo soporte: guardada, calculada, ciclo cerrado, pendiente o apagado", async () => {
     await put({ ...base, followUpDays: [3, 7] });
     const c = await chat();
-    const next = new Date(Date.now() + 2 * DAY);
-    await db.waChat.update({ where: { id: c.id }, data: { agentMode: "support", nextFollowUpAt: next } });
+    // Entrar en soporte fija el ancla (disparador del almacén) y vacía nextFollowUpAt.
+    await db.waChat.update({ where: { id: c.id }, data: { agentMode: "support" } });
+    const last = new Date(Date.now() - 10 * DAY);
+    await db.waChat.update({ where: { id: c.id }, data: { lastMessageAt: last, lastInboundAt: last } });
     const followUp = async () => (await (await chatGet(req(`/chats/${c.id}`), params({ id: c.id }))).json()).agent.followUp;
-    expect(await followUp()).toEqual({ enabled: true, next: next.toISOString(), pending: false });
+    const { followUpAnchorAt } = await db.waChat.findUniqueOrThrow({ where: { id: c.id } });
 
+    // Antes del barrido: la regla del agente (3 días desde el ancla, más reciente que el último mensaje).
+    expect(await followUp()).toEqual({ enabled: true, next: new Date(+followUpAnchorAt + 3 * DAY).toISOString(), pending: false, stopped: false });
+    // Con la fecha que guardó el barrido (p. ej. desplazada por límites), esa manda.
+    const stored = new Date(Date.now() + 4 * DAY);
+    await db.waChat.update({ where: { id: c.id }, data: { nextFollowUpAt: stored } });
+    expect((await followUp()).next).toBe(stored.toISOString());
+
+    // Pendiente de aprobación: sin fecha.
     await db.waChat.update({ where: { id: c.id }, data: { nextFollowUpAt: null } });
-    expect(await followUp()).toEqual({ enabled: true, next: null, pending: false });
-    await proposal(c.id, "followup");
-    expect(await followUp()).toEqual({ enabled: true, next: null, pending: true });
+    const pendingProposal = await proposal(c.id, "followup");
+    expect(await followUp()).toEqual({ enabled: true, next: null, pending: true, stopped: false });
+    // Descartado tras el último mensaje del cliente: ciclo cerrado hasta que escriba.
+    await proposalPost(req(`/proposals/${pendingProposal.id}`, "POST", { action: "reject" }), params({ id: pendingProposal.id }));
+    expect(await followUp()).toEqual({ enabled: true, next: null, pending: false, stopped: false });
 
     await put({ ...base, followUpDays: [] });
-    expect(await followUp()).toEqual({ enabled: false, next: null, pending: false });
-
+    expect(await followUp()).toEqual({ enabled: false, next: null, pending: false, stopped: false });
     await db.waChat.update({ where: { id: c.id }, data: { agentMode: "sales" } });
     expect(await followUp()).toBeNull();
+  });
+});
+
+describe("seguimientos detenidos por el servicio de IA", () => {
+  it("api_4xx se ve en Ajustes y en el hilo; «Reanudar» lo levanta, auditado y con cuerpo estricto", async () => {
+    await put({ ...base, followUpDays: [3] });
+    const blockedAt = new Date(Date.now() - 3_600_000);
+    await db.waAgentSettings.update({ where: { id: "platform" }, data: { followUpApiFailures: 3, followUpBlockedAt: blockedAt } });
+    expect(await (await settingsGet(req("/settings"))).json()).toMatchObject({ followUpApi: "api_4xx", followUpBlockedAt: blockedAt.toISOString() });
+    const c = await chat();
+    await db.waChat.update({ where: { id: c.id }, data: { agentMode: "support" } });
+    expect((await (await chatGet(req(`/chats/${c.id}`), params({ id: c.id }))).json()).agent.followUp.stopped).toBe(true);
+
+    for (const bad of [{}, { action: "resume", extra: 1 }, { action: "reset" }]) {
+      expect((await followUpPost(req("/settings/follow-up", "POST", bad))).status, JSON.stringify(bad)).toBe(400);
+    }
+    const res = await followUpPost(req("/settings/follow-up", "POST", { action: "resume" }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    expect(await res.json()).toMatchObject({ followUpApi: "ok", followUpBlockedAt: null });
+    expect(await db.waAgentSettings.findUniqueOrThrow({ where: { id: "platform" } })).toMatchObject({ followUpApiFailures: 0, followUpBlockedAt: null });
+    expect(await db.auditEvent.count({ where: { actorUserId: owner, kind: "whatsapp.followup.resume" } })).toBe(1);
+    // Sin nada que reanudar: responde igual y no audita.
+    expect((await followUpPost(req("/settings/follow-up", "POST", { action: "resume" }))).status).toBe(200);
+    expect(await db.auditEvent.count({ where: { actorUserId: owner, kind: "whatsapp.followup.resume" } })).toBe(1);
+  });
+});
+
+describe("apagar el seguimiento", () => {
+  it("cancela las propuestas de seguimiento pendientes y deja las demás", async () => {
+    await put({ ...base, followUpDays: [3, 7] });
+    const [a, b] = [await chat("A"), await chat("B")];
+    for (const c of [a, b]) await db.waChat.update({ where: { id: c.id }, data: { agentMode: "support", lastMessageAt: new Date(Date.now() - 4 * DAY) } });
+    const followA = await proposal(a.id, "followup");
+    const followB = await proposal(b.id, "followup");
+    const reply = await proposal(b.id, "inbound", "Respuesta normal pendiente");
+    expect((await put({ ...base, followUpDays: [] })).status).toBe(200);
+    for (const id of [followA.id, followB.id]) {
+      expect(await db.waOutbox.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "cancelled", cancelReason: "manual" });
+    }
+    expect((await db.waOutbox.findUniqueOrThrow({ where: { id: reply.id } })).status).toBe("proposed");
+    const { proposals } = await (await proposalsGet(req("/proposals"))).json();
+    expect(proposals.map((p: { id: string }) => p.id)).toEqual([reply.id]);
+    expect(panelErrors()).toEqual([]);
+  });
+});
+
+describe("chat viejo recién pasado a soporte", () => {
+  it("no le escribe de inmediato: el próximo seguimiento queda a la primera espera desde hoy", async () => {
+    await put({ ...base, followUpDays: [5, 10] });
+    const c = await chat("Antiguo");
+    const old = new Date(Date.now() - 40 * DAY);
+    await db.waChat.update({ where: { id: c.id }, data: { agentMode: "sales", lastMessageAt: old, lastInboundAt: old } });
+    const before = Date.now();
+    const { version } = await db.waChat.findUniqueOrThrow({ where: { id: c.id } });
+    expect((await chatPatch(req(`/chats/${c.id}`, "PATCH", { action: "mode", version, mode: "support" }), params({ id: c.id }))).status).toBe(200);
+    const next = (await (await chatGet(req(`/chats/${c.id}`), params({ id: c.id }))).json()).agent.followUp.next;
+    expect(next).not.toBeNull();
+    // Desde la entrada en soporte (ahora), no desde el último mensaje de hace 40 días.
+    expect(+new Date(next) - before).toBeGreaterThanOrEqual(5 * DAY - 60_000);
+    expect(+new Date(next) - Date.now()).toBeLessThanOrEqual(5 * DAY + 60_000);
   });
 });

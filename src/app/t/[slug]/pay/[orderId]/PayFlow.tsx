@@ -1,3 +1,4 @@
+import { customerDiscountNotice } from "../../customerDiscountNotice";
 import { orderDiscountPct } from "@/lib/discountMath";
 import { db } from "@/lib/db";
 import { notFound } from "next/navigation";
@@ -378,6 +379,7 @@ export async function PayFlow({
       grossSubtotalCents={order.subtotalCents}
       discountCents={order.discountCents}
       discountPct={orderDiscountPct(order)}
+      customerNoticeText={operatorMode ? null : await customerDiscountNotice(order, tenant.name)}
       discountOrigin={operatorMode ? discountOriginOf(order) : null}
       review={review}
       revertedCustomerName={revertedCustomerName}

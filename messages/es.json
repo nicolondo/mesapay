@@ -1568,6 +1568,8 @@
     "passwordChangedNotice": "Tu contraseña se cambió. Inicia sesión con la nueva."
   },
   "me": {
+    "customerDiscount": "Tienes {pct, number} % de descuento como cliente de {restaurant} al pedir en mesa o mostrador.",
+    "customerDiscountOrder": "Tienes {pct, number} % de descuento como cliente de {restaurant}.",
     "eyebrow": "MESAPAY · Mi cuenta",
     "greeting": "Hola",
     "signOut": "Salir",
@@ -10029,6 +10031,8 @@
     "batchLimit": "Selecciona hasta 25 platos a la vez para generar descripciones con IA."
   },
   "billingCustomers": {
+    "dinerLinked": "Cuenta de comensal vinculada",
+    "dinerUnlinked": "Sin cuenta de comensal vinculada",
     "title": "Clientes para facturación",
     "subtitle": "Guarda los datos de personas y empresas para seleccionarlos al facturar.",
     "create": "Crear cliente",

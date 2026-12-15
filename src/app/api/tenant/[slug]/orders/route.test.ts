@@ -94,7 +94,7 @@ vi.mock("@/lib/db", () => ({
 }));
 vi.mock("@/lib/dinerSession", () => ({ getDiner: vi.fn(async () => null) }));
 vi.mock("@/lib/activeRestaurant", () => ({ getActiveContext: h.activeContext }));
-vi.mock("@/lib/dinerDiscount", () => ({ getActiveDiscountPct: vi.fn(async () => null) }));
+vi.mock("@/lib/dinerDiscount", () => ({ dinerBenefit: vi.fn(async () => null) }));
 vi.mock("@/lib/events", () => ({ publishOrderEvent: vi.fn() }));
 vi.mock("@/lib/orderLock", () => ({ lockOrder: vi.fn(async () => {}) }));
 vi.mock("@/lib/orders", () => ({ recomputeOrderLinesInTx: h.recompute }));

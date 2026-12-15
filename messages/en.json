@@ -1568,6 +1568,8 @@
     "passwordChangedNotice": "Your password was changed. Sign in with the new one."
   },
   "me": {
+    "customerDiscount": "As a customer of {restaurant}, you get {pct, number}% off when ordering at a table or the counter.",
+    "customerDiscountOrder": "As a customer of {restaurant}, you get {pct, number}% off.",
     "eyebrow": "MESAPAY · My account",
     "greeting": "Hi",
     "signOut": "Sign out",
@@ -10029,6 +10031,8 @@
     "batchLimit": "Select up to 25 dishes at a time to generate AI descriptions."
   },
   "billingCustomers": {
+    "dinerLinked": "Diner account linked",
+    "dinerUnlinked": "No diner account linked",
     "title": "Billing customers",
     "subtitle": "Save billing details for people and businesses to select when invoicing.",
     "create": "Create customer",

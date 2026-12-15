@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { getTranslations } from "next-intl/server";
 import { db } from "@/lib/db";
 import { hashMagicLinkToken, isMagicLinkUsable } from "@/lib/magicLink";
+import { consumeDinerLink } from "@/lib/verifiedDinerCustomer";
 import { createDinerSession } from "@/lib/dinerSession";
 
 export const dynamic = "force-dynamic";
@@ -82,37 +83,11 @@ export default async function MagicLinkPage({
 
   async function consume() {
     "use server";
-    // Se vuelve a leer y se reclama con updateMany({ usedAt: null }): esa
-    // condición es la que hace el "un solo uso" a prueba de dobles clics /
-    // dos pestañas. Si otro request ya lo canjeó, count = 0 y no seguimos.
-    const claimed = await db.dinerMagicLink.updateMany({
-      where: {
-        tokenHash: hashMagicLinkToken(token),
-        usedAt: null,
-        expiresAt: { gt: new Date() },
-      },
-      data: { usedAt: new Date() },
-    });
-    if (claimed.count === 0) redirect(`/t/${slug}/cuenta/entrar`);
-
-    const fresh = await db.dinerMagicLink.findUnique({
-      where: { tokenHash: hashMagicLinkToken(token) },
-      select: {
-        diner: { select: { id: true, restaurantId: true, disabledAt: true } },
-      },
-    });
-    // Se revalida el comercio también acá: entre el GET y el POST el enlace
-    // sigue siendo del restaurante que lo emitió, y de ningún otro.
-    if (
-      !fresh ||
-      fresh.diner.disabledAt ||
-      fresh.diner.restaurantId !== tenantId
-    ) {
-      redirect(`/t/${slug}/cuenta/entrar`);
-    }
+    const diner = await consumeDinerLink(tenantId, token);
+    if (!diner) redirect(`/t/${slug}/cuenta/entrar`);
 
     const h = await headers();
-    await createDinerSession(fresh.diner, h.get("user-agent"));
+    await createDinerSession(diner, h.get("user-agent"));
     redirect(`/t/${slug}/cuenta`);
   }
 

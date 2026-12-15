@@ -1,3 +1,4 @@
+import { dinerBenefit } from "@/lib/dinerDiscount";
 import { needsFirstPassword } from "@/lib/dinerPassword";
 import { displayOrderCode } from "@/lib/orderCode";
 import Link from "next/link";
@@ -59,7 +60,7 @@ export default async function TenantDinerAccountPage({
   const locale = (await getLocale()) as Locale;
   const currency = await getCurrencyForCountry(tenant.country ?? "CO");
 
-  const [profile, orders, sessions] = await Promise.all([
+  const [profile, orders, sessions, benefit] = await Promise.all([
     db.diner.findUnique({
       where: { id: diner.id },
       select: {
@@ -91,6 +92,7 @@ export default async function TenantDinerAccountPage({
       },
     }),
     listActiveDinerSessions(diner.id),
+    dinerBenefit(db, tenant.id, diner.id, true),
   ]);
 
   if (!profile) {
@@ -117,6 +119,11 @@ export default async function TenantDinerAccountPage({
           <div className="font-mono text-[11px] text-muted mt-0.5">
             {t("fieldCedula")}: {profile.cedula ?? t("cedulaEmpty")}
           </div>
+          {benefit.customer && (
+            <p className="mt-3 text-sm font-medium text-[#1E5339]">
+              {t("customerDiscount", { pct: benefit.customer.discountBps / 100, restaurant: tenant.name })}
+            </p>
+          )}
           <p className="text-xs text-muted-2 mt-3 leading-snug max-w-md">
             {t("scopeNote", { restaurant: tenant.name })}
           </p>

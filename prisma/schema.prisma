@@ -1118,6 +1118,15 @@ model Diner {
   magicLinks DinerMagicLink[]
   discount   DinerDiscount?
 
+  /// Solo un canje del enlace verifica el buzón. La huella permite
+  /// revalidar correo y documento al abrir una cuenta, incluso sin cédula.
+  emailVerifiedAt      DateTime?
+  billingCustomerId    String?
+  billingCustomer      BillingCustomer? @relation(fields: [billingCustomerId], references: [id], onDelete: SetNull)
+  verifiedCustomerHash String?
+
+  @@index([billingCustomerId])
+
   @@unique([restaurantId, email])
   @@unique([restaurantId, cedula])
   @@index([restaurantId])
@@ -1197,6 +1206,8 @@ model DinerDiscount {
 /// pantalla de canje vive bajo `/t/[slug]/cuenta/enlace/[token]`: un enlace
 /// emitido por un restaurante abierto en la URL de otro no sirve.
 model DinerMagicLink {
+  /// Huella del destinatario al emitir. Los enlaces previos no vinculan.
+  recipientHash String?
   id        String    @id @default(cuid())
   tokenHash String    @unique
   dinerId   String
@@ -3752,6 +3763,7 @@ model BillingCustomer {
   creditCharges     Payment[]
   creditPayments    CustomerCreditPayment[]
   invoiceLookups    InvoiceCustomerLookup[]
+  linkedDiners      Diner[]
   discountedOrders  Order[]        @relation("OrderDiscountCustomer")
 
   @@unique([restaurantId, docType, docNumber])

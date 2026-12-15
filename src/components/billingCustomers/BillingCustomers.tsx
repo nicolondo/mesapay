@@ -364,9 +364,14 @@ function showsCredit(c: BillingCustomerListRow): boolean {
 function Badges({ customer }: { customer: BillingCustomerListRow }) {
   const t = useTranslations("billingCustomers");
   const discount = customer.discountEnabled && customer.discountBps > 0;
-  if (!customer.creditEnabled && !discount) return null;
+  if (!customer.creditEnabled && !discount && !customer.dinerLinked) return null;
   return (
     <span className="mt-1.5 flex flex-wrap gap-1.5">
+      {customer.dinerLinked && (
+        <span className="inline-flex items-center rounded-full border border-op-border bg-op-bg px-2 py-0.5 text-[11px] text-op-muted">
+          {t("dinerLinked")}
+        </span>
+      )}
       {customer.creditEnabled && (
         <span className="inline-flex items-center rounded-full border border-op-border bg-op-bg px-2 py-0.5 text-[11px] text-op-muted">
           {t("creditBadge")}

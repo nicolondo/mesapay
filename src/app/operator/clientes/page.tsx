@@ -99,7 +99,7 @@ async function BillingView({
 }) {
   const params = parseCustomerListParams(sp);
   const [list, dinerCount] = await Promise.all([
-    loadBillingCustomerPage(restaurantId, params),
+    loadBillingCustomerPage(restaurantId, params, { includeDinerLink: true }),
     db.diner.count({ where: { restaurantId } }),
   ]);
   return <BillingCustomers list={list} params={{ ...params, page: list.page }} currency={currency} tabs={tabs(list.allCount, dinerCount)} />;

@@ -135,6 +135,7 @@ export function PayClient({
   grossSubtotalCents,
   discountCents = 0,
   discountPct = null,
+  customerNoticeText,
   discountOrigin = null,
   review = null,
   revertedCustomerName = null,
@@ -215,6 +216,7 @@ export function PayClient({
   discountCents?: number;
   discountPct?: number | null;
   /** Sólo staff: de dónde viene el descuento («Descuento del cliente X»). */
+  customerNoticeText?: string | null;
   discountOrigin?: DiscountOriginView;
   /** Sólo staff: aviso «Revisar» de la cuenta (src/lib/orderReviewFlags.ts). */
   review?: OrderReviewView | null;
@@ -1765,6 +1767,7 @@ export function PayClient({
       )}
 
       <div className="mt-6 bg-paper rounded-2xl border border-hairline p-5">
+        {customerNoticeText && <p className="mb-3 text-sm font-medium text-[#1E5339]">{customerNoticeText}</p>}
         {discountCents > 0 && (
           <Row
             label={discountLabel}

@@ -1494,6 +1494,7 @@
     "ignore": "Se você não pediu, pode ignorar este e-mail."
   },
   "customerAuth": {
+    "backToMenu": "Voltar ao cardápio",
     "signupTitle": "Crie sua conta",
     "signupSubtitle": "Sua conta no {restaurant}: guarde suas contas, receba suas notas e use o desconto que ativarem para você aqui.",
     "fieldName": "Nome completo",

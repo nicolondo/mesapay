@@ -1494,6 +1494,7 @@
     "ignore": "If you didn't ask for it, you can ignore this email."
   },
   "customerAuth": {
+    "backToMenu": "Back to the menu",
     "signupTitle": "Create your account",
     "signupSubtitle": "Your account at {restaurant}: keep your bills, get your invoices and use the discount they set up for you here.",
     "fieldName": "Full name",

@@ -3,6 +3,8 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { BackToMenu } from "../BackToMenu";
+import { dinerAuthHref, dinerLoginReturn, dinerMenuReturn } from "@/lib/dinerMenuReturn";
 import { useTranslations } from "next-intl";
 
 /**
@@ -28,7 +30,8 @@ function Inner({ slug, restaurantName, ttlMinutes }: LoginProps) {
   const t = useTranslations("customerAuth");
   const router = useRouter();
   const search = useSearchParams();
-  const callbackUrl = search.get("callbackUrl") ?? `/t/${slug}/cuenta`;
+  const menu = dinerMenuReturn(slug, search.get("from"));
+  const callbackUrl = dinerLoginReturn(slug, search.get("callbackUrl"));
 
   const [mode, setMode] = useState<Mode>("password");
   const [identifier, setIdentifier] = useState("");
@@ -145,8 +148,9 @@ function Inner({ slug, restaurantName, ttlMinutes }: LoginProps) {
   );
 
   return (
-    <main className="flex flex-1 items-center justify-center px-6 py-16 bg-bone">
+    <main className="flex flex-1 items-center justify-center px-6 py-8 bg-bone">
       <div className="w-full max-w-sm bg-paper rounded-2xl p-7 border border-hairline">
+        <BackToMenu href={menu} />
         <div className="font-mono text-[10px] tracking-[0.18em] uppercase text-muted mb-2">
           {restaurantName}
         </div>
@@ -176,7 +180,7 @@ function Inner({ slug, restaurantName, ttlMinutes }: LoginProps) {
               {t("magicMissing", { restaurant: restaurantName })}
             </div>
             <Link
-              href={`/t/${slug}/cuenta/registro`}
+              href={dinerAuthHref(slug, "registro", menu)}
               onClick={() => {
                 // Evita poner correo o documento en la URL y en los logs.
                 try { sessionStorage.setItem(`signup:${slug}`, identifier); } catch { /* opcional */ }
@@ -274,7 +278,7 @@ function Inner({ slug, restaurantName, ttlMinutes }: LoginProps) {
           {mode !== "not_found" && mode !== "magic_sent" && <div>
             {t("noAccount")}{" "}
             <Link
-              href={`/t/${slug}/cuenta/registro`}
+              href={dinerAuthHref(slug, "registro", menu)}
               className="text-terracotta underline"
             >
               {t("goSignup")}

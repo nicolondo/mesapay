@@ -9,7 +9,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 // scrollea en la ventana, así que al abrir la lista de categorías se bloquea
 // el body. Compartido con los menús móviles del operador y del admin.
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import { dinerAuthHref } from "@/lib/dinerMenuReturn";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { fmtCOP } from "@/lib/format";
@@ -257,6 +258,7 @@ export function MenuClient({
   modalBottomReserveRem?: number;
 }) {
   const router = useRouter();
+  const search = useSearchParams();
   const tMenu = useTranslations("menu");
   // Active top-level menu tab. Hidden entirely when there's only one
   // menu (default case). Falls back to first menu id if anything is off.
@@ -1694,7 +1696,7 @@ export function MenuClient({
           initial={guestName}
           canCancel={true}
           browseInstead={!guestName}
-          loginHref={`/t/${tenant.slug}/cuenta/entrar`}
+          loginHref={dinerAuthHref(tenant.slug, "entrar", `/t/${tenant.slug}/menu?${search}`)}
           diner={diner}
           identified={identifiedName}
           onIdentify={identifyDiner}

@@ -2,8 +2,10 @@
 
 import { resolveLoginIdentifier } from "@/lib/customerIdentity";
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { BackToMenu } from "../BackToMenu";
+import { dinerAuthHref, dinerMenuReturn } from "@/lib/dinerMenuReturn";
 import { useTranslations } from "next-intl";
 
 /**
@@ -29,6 +31,8 @@ export function DinerSignup({
   const t = useTranslations("customerAuth");
   const tLegal = useTranslations("legal");
   const router = useRouter();
+  const search = useSearchParams();
+  const menu = dinerMenuReturn(slug, search.get("from"));
   const [name, setName] = useState("");
   const [cedula, setCedula] = useState("");
   const [email, setEmail] = useState("");
@@ -99,11 +103,12 @@ export function DinerSignup({
   }
 
   return (
-    <main className="flex flex-1 items-center justify-center px-6 py-16 bg-bone">
+    <main className="flex flex-1 items-center justify-center px-6 py-8 bg-bone">
       <form
         onSubmit={onSubmit}
         className="w-full max-w-sm bg-paper rounded-2xl p-7 border border-hairline"
       >
+        <BackToMenu href={menu} />
         <div className="font-mono text-[10px] tracking-[0.18em] uppercase text-muted mb-2">
           {restaurantName}
         </div>
@@ -243,7 +248,7 @@ export function DinerSignup({
         <div className="mt-5 text-sm text-muted text-center">
           {t("haveAccount")}{" "}
           <Link
-            href={`/t/${slug}/cuenta/entrar`}
+            href={dinerAuthHref(slug, "entrar", menu)}
             className="text-terracotta underline"
           >
             {t("goLogin")}

@@ -1,0 +1,6 @@
+{
+  "general": "claude-haiku-4-5",
+  "insights": "claude-sonnet-5-5",
+  "whatsapp": "claude-opus-5-5",
+  "judge": "claude-haiku-5-5"
+}

@@ -1,6 +1,6 @@
 import { lockCrmPhones } from "./locks";
 import { storeTransaction } from "./retry";
-import { followUpDue } from "../agent/followUpPolicy";
+import { followUpDue, silenceSince } from "../agent/followUpPolicy";
 import { onInbound } from "../agent/schedule";
 import { databaseNow } from "./clock";
 import { recordCrmActivity } from "../crm";
@@ -106,7 +106,7 @@ export async function recordInTransaction(tx: Prisma.TransactionClient, input: I
     data: {
       ...(reset ? { followUpCount: 0 } : {}),
       ...(reschedule ? { nextFollowUpAt: config && (chat.lastInboundAt || reset)
-        ? followUpDue(last, reset ? 0 : chat.followUpCount, config.followUpDays) : null } : {}),
+        ? followUpDue(silenceSince(chat, last), reset ? 0 : chat.followUpCount, config.followUpDays) : null } : {}),
       ...(human && !chat.optedOutAt && chat.agentState !== "opted_out" ? {
         agentState: "paused_human", pausedAt: new Date(Math.min(+sentAt, +await databaseNow(tx))), pausedReason: "owner_phone",
         pendingSince: null, replyDueAt: null, nextFollowUpAt: null,

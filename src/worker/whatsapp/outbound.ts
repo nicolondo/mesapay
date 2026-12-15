@@ -145,7 +145,7 @@ export async function sendNext(
               (config.followUpNeedsApproval && row.idempotencyKey.endsWith(":auto")) ||
               !await tx.waMessage.findUnique({ where: { id: run.lastInboundMessageId, chatId: c.id, revokedAt: null,
                 fromMe: false, author: "contact" }, select: { id: true } })) return cancel("superseded");
-          earliest = await followUpBlockedUntil(tx, now, "send") ?? now;
+          earliest = await followUpBlockedUntil(tx, now, "send", config.businessHours) ?? now;
         }
         const next = nextOpening(earliest, config?.businessHours ?? null);
         if (+next > +now) {

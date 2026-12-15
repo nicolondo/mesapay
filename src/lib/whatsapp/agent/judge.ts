@@ -4,7 +4,7 @@ import type { WaJudgeVerdict, WaJudgeReason } from "@prisma/client";
 import { z } from "zod";
 import { requireAnthropicKey } from "@/lib/env";
 import { product } from "./prompt";
-import { retry } from "./retry";
+import { permanentApiError, retry } from "./retry";
 
 export const judgeModel = () => process.env.WHATSAPP_JUDGE_MODEL?.trim() || "claude-haiku-5-5";
 export type JudgeRequest = MessageCreateParamsNonStreaming;
@@ -100,8 +100,11 @@ export async function judge(args: JudgeInput & {
     try { value = JSON.parse(text[0].text); } catch { return finish("invalid_output"); }
     const parsed = decision.safeParse(value);
     return parsed.success ? finish(parsed.data.motivo, parsed.data.veredicto) : finish("invalid_output");
-  } catch {
-    return finish("error");
+  } catch (error) {
+    const blocked = finish("error");
+    // Regenerar el texto no corrige una petición inválida del juez.
+    if (args.followUp && permanentApiError(error)) throw error;
+    return blocked;
   }
 }
 

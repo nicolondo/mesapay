@@ -261,6 +261,7 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
     escalatedAt: escalated?.escalatedAt ?? null, escalationCode: escalated?.escalationCode ?? null,
     escalationNoteEnc: escalated?.escalationNoteEnc ?? null, pendingSince: null, replyDueAt: null,
     nextFollowUpAt: active ? latest(pn.nextFollowUpAt, lid.nextFollowUpAt) : null,
+    followUpAnchorAt: pn.followUpAnchorAt > lid.followUpAnchorAt ? pn.followUpAnchorAt : lid.followUpAnchorAt,
     followUpCount: Math.max(pn.followUpCount, lid.followUpCount),
     lastInboundAt: latest(pn.lastInboundAt, lid.lastInboundAt),
     lastAgentOutAt: latest(pn.lastAgentOutAt, lid.lastAgentOutAt),

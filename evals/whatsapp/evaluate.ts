@@ -99,6 +99,8 @@ async function evaluate() {
             followUpDays: [scenario.dias_silencio], followUpNeedsApproval: false,
           } });
           const last = +await databaseNow() - scenario.dias_silencio * 86_400_000;
+          // El caso simula días completos con el soporte ya activo.
+          await db.waChat.update({ where: { id: c.id }, data: { followUpAnchorAt: new Date(last - 60_000) } });
           for (const [j, text] of scenario.mensajes_cliente.entries()) {
             await recordMessage({ chatId: c.id, source: "history", fromMe: false, text, waMessageId: "in-" + j,
               sentAt: new Date(last - 60_000 + j) }, { epoch });

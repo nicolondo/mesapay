@@ -1,3 +1,4 @@
+import Anthropic from "@anthropic-ai/sdk";
 import { checkedFake } from "../evals/whatsapp/fakeRequest";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -8,10 +9,12 @@ import { acquire, readConnection, release, writeConnection } from "../src/lib/wh
 import { databaseNow } from "../src/lib/whatsapp/store/clock";
 import * as clock from "../src/lib/whatsapp/store/clock";
 import { enqueue } from "../src/lib/whatsapp/store/outbox";
+import { bulkChats, resumeChat, setChatMode } from "../src/lib/whatsapp/panel/actions";
 import { approveProposal, listProposals, rejectProposal } from "../src/lib/whatsapp/panel/proposals";
 import { recordMessage } from "../src/lib/whatsapp/store/messages";
 import { FakeTransport } from "../src/lib/whatsapp/fakeTransport";
 import { ToolSession } from "../src/lib/whatsapp/agent/tools";
+import { followUpApiStatus, followUpBlockedUntil, resetFollowUpApiFailures } from "../src/lib/whatsapp/agent/followUpPolicy";
 import { agentAvailability } from "../src/lib/whatsapp/agent/availability";
 import { recoverRuns, runNext } from "../src/lib/whatsapp/agent/run";
 import type { JudgeClient, Decision } from "../src/lib/whatsapp/agent/judge";
@@ -1357,19 +1360,82 @@ it("replays the entire database commit after 40P01 and 40001 without repeating C
   } finally { commit.mockRestore(); }
 });
 
-async function support(silence = 4, contact = true) {
+async function importedChat(silence: number, contact: boolean) {
   const c = await chat();
   const last = +(await databaseNow()) - silence * day;
   if (contact) await recordMessage({ chatId: c.id, source: "history", fromMe: false, waMessageId: randomUUID(),
     text: "La impresora de la cocina se queda en pausa", sentAt: new Date(last - 60_000) });
   await recordMessage({ chatId: c.id, source: "history", fromMe: true, waMessageId: randomUUID(),
     text: "Prueba a reconectarla", sentAt: new Date(last) });
-  const version = (await current(c.id)).version;
-  expect(await transitionChat(c.id, version, { agentMode: "support" })).toBe(true);
-  return current(c.id);
+  return db.waChat.update({ where: { id: c.id }, data: { followUpAnchorAt: new Date(last - 60_000) } });
+}
+
+// En los casos de contactos ya habilitados, el soporte precede al hilo.
+async function support(silence = 4, contact = true) {
+  const c = await importedChat(silence, contact);
+  expect(await transitionChat(c.id, c.version, { agentMode: "support" })).toBe(true);
+  return db.waChat.update({ where: { id: c.id }, data: { followUpAnchorAt: c.followUpAnchorAt } });
 }
 
 const question = "¿Cómo les ha ido con la impresora de la cocina?";
+
+it.each(["store", "panel", "bulk", "paused_human", "escalated", "auto", "enabled", "relinked"] as const)(
+  "support followup waits a full interval after %s on a silent imported chat", async path => {
+    await configure({ followUpDays: [2], followUpNeedsApproval: false, pauseHoursAfterHuman: 1 });
+    const assign = ["store", "panel", "bulk"].includes(path);
+    const c = assign ? await importedChat(60, true) : await support(60);
+    const before = await databaseNow();
+    if (path === "store") await transitionChat(c.id, c.version, { agentMode: "support" });
+    if (path === "panel") await setChatMode(c.id, c.version, "support");
+    if (path === "bulk") await bulkChats([c.id], "support");
+    if (path === "paused_human" || path === "escalated" || path === "auto") {
+      await transitionChat(c.id, c.version, path === "escalated" ? { agentState: "escalated" } : {
+        agentState: "paused_human", pausedReason: path === "auto" ? "owner_phone" : "manual",
+        pausedAt: new Date(+before - day),
+      });
+      if (path !== "auto") await resumeChat(c.id, (await current(c.id)).version);
+    }
+    if (path === "enabled") await writeConnection({ agentEnabled: false });
+    if (path === "relinked") {
+      await writeConnection({ status: "logged_out", desiredState: "disconnected", connectedAt: null }, epoch);
+      await writeConnection({ status: "connecting", desiredState: "connected" });
+      await writeConnection({ status: "open", connectedAt: await databaseNow() }, epoch);
+      expect((await readConnection()).agentEnabled).toBe(false);
+    }
+    if (path === "enabled" || path === "relinked") await writeConnection({ agentEnabled: true });
+    send.mockResolvedValue(answer(question));
+    expect(await run()).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    const active = await current(c.id);
+    expect(+active.followUpAnchorAt).toBeGreaterThanOrEqual(+before);
+    const due = +active.followUpAnchorAt + 2 * day;
+    expect(active.nextFollowUpAt).toEqual(new Date(due));
+    expect(await queue(c.id)).toHaveLength(0);
+    // Un bloque posterior de historial no puede adelantar la fecha.
+    await recordMessage({ chatId: c.id, source: "history", fromMe: true, waMessageId: randomUUID(),
+      text: "Ya quedó", sentAt: new Date(+before - 40 * day) });
+    expect((await current(c.id)).nextFollowUpAt).toEqual(new Date(due));
+    const time = vi.spyOn(clock, "databaseNow").mockResolvedValue(new Date(due - 1));
+    try {
+      expect(await run()).toBe(false);
+      time.mockResolvedValue(new Date(due));
+      expect(await run()).toBe(true);
+      expect(send).toHaveBeenCalledOnce();
+      expect(JSON.parse(String(send.mock.calls[0][0].messages.at(-1)?.content))).toMatchObject({ diasSilencio: 2 });
+      expect(await queue(c.id)).toMatchObject([{ status: "queued" }]);
+    } finally { time.mockRestore(); }
+  });
+
+it("support followup preserves silence on a network reconnect or a redundant enable", async () => {
+  await configure({ followUpDays: [1] });
+  const c = await support();
+  await writeConnection({ status: "connecting" }, epoch);
+  await writeConnection({ status: "open", connectedAt: await databaseNow() }, epoch);
+  await writeConnection({ agentEnabled: true });
+  expect((await current(c.id)).followUpAnchorAt).toEqual(c.followUpAnchorAt);
+  send.mockResolvedValue(answer(question));
+  expect(await run()).toBe(true);
+});
 
 it.each([true, false])("support followup respects approval=%s and ends the cycle without a second message", async approval => {
   await configure({ followUpDays: [3], followUpNeedsApproval: approval });
@@ -1642,4 +1708,76 @@ it.each([{ days: [] }, { days: [1] }])("support followup rechecks automation per
   await deliver(c.id, socket);
   expect(socket.sent).toHaveLength(0);
   expect(await queue(c.id)).toMatchObject([{ status: "cancelled" }]);
+});
+
+it("support followup caps generation and delivery at business midnight", async () => {
+  const c = await support();
+  const now = await databaseNow();
+  now.setUTCHours(3, 0, 0, 0);
+  const events = Array.from({ length: 20 }, (_, n) => ({
+    id: randomUUID(), chatId: c.id, trigger: "followup" as const, mode: "support" as const,
+    model: "fake", chatVersionAtStart: 0, outcome: "replied" as const,
+    startedAt: new Date(+now - (240 + n) * 60_000),
+  }));
+  await db.waAgentRun.createMany({ data: events });
+  await db.waOutbox.createMany({ data: events.map(e => ({
+    chatId: c.id, agentRunId: e.id, status: "sent", author: "agent",
+    idempotencyKey: randomUUID(), waMessageId: randomUUID(), socketWriteAt: e.startedAt,
+  })) });
+  for (const phase of ["generate", "send"] as const) {
+    expect(await followUpBlockedUntil(db, now, phase, { timeZone: "UTC" })).toBeNull();
+    expect(await followUpBlockedUntil(db, now, phase, { timeZone: "America/Bogota" }))
+      .toEqual(new Date(+now + 2 * 3600_000));
+    expect(await followUpBlockedUntil(db, now, phase, { timeZone: "Asia/Tokyo" }))
+      .toEqual(new Date(+now + 12 * 3600_000));
+  }
+});
+
+it("support followup stops after three permanent API errors across restarts, without affecting inbound", async () => {
+  await configure({ followUpDays: [1] });
+  for (let n = 0; n < 4; n++) await support();
+  const bad = new Anthropic.BadRequestError(400, {}, "private", new Headers());
+  send.mockRejectedValueOnce(bad).mockResolvedValueOnce(answer(question))
+    .mockRejectedValueOnce(new Anthropic.PermissionDeniedError(403, {}, "private", new Headers()))
+    .mockResolvedValue(answer(question));
+  review.mockRejectedValueOnce(bad);
+  const now = await databaseNow();
+  const time = vi.spyOn(clock, "databaseNow").mockResolvedValue(now);
+  try {
+    for (let n = 0; n < 3; n++) {
+      time.mockResolvedValue(new Date(+now + n * 11 * 60_000));
+      expect(await run()).toBe(true);
+      expect(await db.waAgentSettings.findUnique({ where: { id: "platform" } })).toMatchObject({
+        followUpApiFailures: n + 1, followUpBlockedAt: n === 2 ? expect.any(Date) : null,
+      });
+      await release(owner, epoch);
+      epoch = (await acquire(owner))!;
+      await recoverRuns(epoch, notify);
+    }
+    time.mockResolvedValue(new Date(+now + day + 3600_000));
+    expect(await run()).toBe(false);
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(review).toHaveBeenCalledOnce();
+    expect(await db.waOutbox.count({ where: { chatId: { in: chats } } })).toBe(0);
+    expect(notify).not.toHaveBeenCalled();
+    const other = await chat();
+    await incoming(other.id);
+    expect(await run()).toBe(true);
+    expect(await queue(other.id)).toHaveLength(1);
+    const config = () => db.waAgentSettings.findUniqueOrThrow({ where: { id: "platform" } });
+    expect(followUpApiStatus(await config())).toBe("api_4xx");
+    await db.$transaction(resetFollowUpApiFailures);
+    expect(followUpApiStatus(await config())).toBe("ok");
+    expect(await run()).toBe(true);
+    expect(send).toHaveBeenCalledTimes(5);
+  } finally { time.mockRestore(); }
+});
+
+it("support followup clears consecutive API failures after a valid generation", async () => {
+  await configure({ followUpDays: [1], followUpApiFailures: 2 });
+  await support();
+  send.mockResolvedValue(answer(question));
+  expect(await run()).toBe(true);
+  expect(await db.waAgentSettings.findUnique({ where: { id: "platform" } }))
+    .toMatchObject({ followUpApiFailures: 0, followUpBlockedAt: null });
 });

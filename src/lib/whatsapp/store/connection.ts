@@ -1,6 +1,6 @@
 import { storeTransaction } from "./retry";
 import { databaseNow } from "./clock";
-import { lockAuthKeys, lockQueue } from "./locks";
+import { lockAuthKeys, lockChatIds, lockQueue } from "./locks";
 import { Prisma, type WaConnection } from "@prisma/client";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
@@ -82,6 +82,14 @@ export async function writeConnection({ qr, displayName, ...data }: ConnectionCh
     const updated = await tx.waConnection.update({ where: { id },
       data: sessionCanResume(next) ? change : { ...change, agentEnabled: false } });
     if (data.agentEnabled === false || state.agentEnabled && !updated.agentEnabled) await stopAutomation(tx);
+    // Una desvinculación apaga el agente. Al encenderlo, incluso después
+    // de vincular de nuevo, esperar un intervalo completo. Una reconexión
+    // transitoria conserva el permiso y no mueve el inicio del silencio.
+    if (!state.agentEnabled && updated.agentEnabled) {
+      const ids = await lockChatIds(tx, Prisma.sql`c."agentMode" = 'support'`);
+      if (ids.length) await tx.waChat.updateMany({ where: { id: { in: ids } },
+        data: { followUpAnchorAt: await databaseNow(tx), nextFollowUpAt: null } });
+    }
     return updated;
   };
   return typeof txOrEpoch === "object" ? write(txOrEpoch) : storeTransaction(write);

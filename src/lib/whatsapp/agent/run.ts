@@ -143,7 +143,7 @@ async function claim(epoch: number) {
         data: { ...idle, pausedAt: null, pausedReason: null, version },
       });
     }
-    if (!candidate) return config.followUpDays.length ? "followup" as const : undefined;
+    if (!candidate) return config.followUpDays.length && !config.followUpBlockedAt ? "followup" as const : undefined;
     const where = { id: candidate.id, version: candidate.version, agentState: "pending" as const };
     const next = nextOpening(now, config.businessHours);
     if (+next > +now) {

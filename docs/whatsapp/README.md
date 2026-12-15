@@ -283,10 +283,20 @@ Por defecto están apagados. El panel puede editar dos campos de
 `WaAgentSettings`. `followUpDays` acepta de cero a tres enteros de 1 a 365.
 Se conserva el orden y se permiten repeticiones. `[]` o una lista inválida
 desactivan los seguimientos. `followUpNeedsApproval` es booleano y empieza
-en `true`. Los ajustes no requieren migración.
+en `true`. Aplicar la migración `20261215220000_whatsapp_followup_safety`
+antes de desplegar el worker. Los chats existentes empiezan a contar desde
+esa migración como mínimo.
 
-Cada intervalo se cuenta en días de 24 horas desde el último mensaje de
-cualquiera de las dos partes. Con `[3, 7]`, tras tres días de silencio se
+Cada intervalo se cuenta en días de 24 horas a partir de la fecha más
+reciente entre el último mensaje de cualquiera de las partes y
+`WaChat.followUpAnchorAt`. PostgreSQL fija esa fecha al asignar soporte
+(incluso en bloque), salir de pausa o escalado y resolver un conflicto de
+identidad. El almacén la actualiza al encender el agente, también después de
+revincular. Los reinicios y las reconexiones transitorias la conservan.
+Importar mensajes antiguos no acorta la espera. El panel no escribe esa
+fecha ni reinicia el contador al reanudar.
+
+Con `[3, 7]`, tras tres días de silencio se
 prepara una pregunta. Si se aprueba y sale dos días después, la segunda debe
 esperar siete días desde el envío. Al agotar la lista se espera al cliente.
 Una respuesta suya reinicia el ciclo y cancela cualquier seguimiento pendiente,
@@ -309,8 +319,20 @@ El panel identifica estos mensajes por `WaOutbox.agentRun.trigger = followup`.
 El resultado `replied` indica que se preparó el texto. El estado de la cola
 distingue `proposed`, `queued` y `sent`. No se marca la conversación como leída.
 
-Cada ejecución consume el presupuesto diario compartido. Además hay dos
-límites fijos de 20 por día de Bogotá, uno para generar y otro para enviar.
+Tres ejecuciones consecutivas con errores HTTP 4xx no reintentables del
+agente o del juez detienen las nuevas generaciones de seguimiento para todo
+el buzón. No afectan a los turnos entrantes ni emiten avisos por chat.
+En Ajustes leer `WaAgentSettings.followUpApiFailures` (contador desde cero)
+y `followUpBlockedAt` (fecha UTC o `null`). Mostrar el código de
+`followUpApiStatus(settings)`, `ok` o `api_4xx`. Tras corregir la causa,
+la acción explícita de reanudar debe llamar a `resetFollowUpApiFailures(tx)`
+dentro de la transacción del panel. Ambas funciones se exportan desde
+`src/lib/whatsapp/agent/followUpPolicy.ts`. Los dos campos son internos
+y no se aceptan como parte del formulario de ajustes.
+
+Cada ejecución consume el presupuesto diario compartido, que conserva
+su corte de Bogotá. Los límites propios de 20 generaciones y 20 envíos
+se reinician a medianoche en `businessHours.timeZone` (Bogotá por defecto).
 Las generaciones y las salidas se espacian por separado entre 5 y 10 minutos
 como mínimo, con variación derivada del identificador aleatorio anterior.
 Así se distribuyen tanto los vencidos tras una caída como las aprobaciones

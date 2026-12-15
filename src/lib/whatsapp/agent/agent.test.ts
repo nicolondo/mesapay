@@ -2,6 +2,7 @@ import { checkedFake } from "../../../../evals/whatsapp/fakeRequest";
 import { simulatedJudge } from "../../../../evals/whatsapp/simulatedJudge";
 import Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it, vi } from "vitest";
+import { permanentApiError } from "./retry";
 import { claudeClient, respond, retry, usage } from "./client";
 import { nextOpening } from "./schedule";
 import { ToolSession, tools } from "./tools";
@@ -124,4 +125,15 @@ it("requires a single brief support question without links or even approved mone
     expect(checkReply({ mensajes }, "$500", true).messages).toBeUndefined();
   }
   expect(checkReply({ mensajes: ["How is your printer working?"] }, "", true).messages).toHaveLength(1);
+});
+
+it("distinguishes permanent request errors from temporary limits, network and server failures", () => {
+  expect(permanentApiError(new Anthropic.BadRequestError(400, {}, "", new Headers()))).toBe(true);
+  expect(permanentApiError(new Anthropic.RateLimitError(429, {}, "", new Headers()))).toBe(false);
+  expect(permanentApiError(new Anthropic.RateLimitError(429, {}, "", new Headers({ "x-should-retry": "false" })))).toBe(true);
+  expect(permanentApiError(new Anthropic.RateLimitError(429, {
+    error: { details: { error_code: "enforced_spend_limit_reached" } },
+  }, "", new Headers()))).toBe(true);
+  expect(permanentApiError(new Anthropic.InternalServerError(500, {}, "", new Headers()))).toBe(false);
+  expect(permanentApiError(new Anthropic.APIConnectionError({}))).toBe(false);
 });

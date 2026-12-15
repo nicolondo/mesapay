@@ -112,3 +112,16 @@ it("enforces the Messages role contract on every fake request, including subsequ
   await expect(send("user")).resolves.toBe("ok");
   await expect(send("user", "system", "assistant", "user", "system")).resolves.toBe("ok");
 });
+
+it("only inserts the neutral marker when a followup needs a missing user turn", () => {
+  const now = new Date();
+  const contact = { kind: "text" as const, text: "Gracias", revokedAt: null, sentAt: now, fromMe: false };
+  const business = { ...contact, text: "Con gusto", fromMe: true };
+  const chat = { agentMode: "support", agentState: "idle" } as const;
+  const settings = { businessHours: null, agentName: null };
+  expect(conversation([contact], chat, settings, now, 1)).toMatchObject([
+    { role: "user", content: contact.text }, { role: "system" },
+  ]);
+  expect(() => conversation([contact, business], chat, settings, now)).toThrow("WA_NO_INBOUND");
+  expect(() => conversation([business], chat, settings, now, 1)).toThrow("WA_NO_INBOUND");
+});

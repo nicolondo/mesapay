@@ -175,15 +175,41 @@ export function NavigationSearch({
                 {t("noSections")}
               </p>
             )}
-            {recentLinks.length > 0 && (
-              <div role="group" aria-label={t("searchRecentSections")}>
-                <p className="px-3 pb-1 pt-2 font-mono text-[10px] uppercase tracking-[0.12em] text-op-muted">
-                  {t("searchRecentSections")}
-                </p>
-                {recentLinks.map((link) => renderResult(link))}
-              </div>
+            {trimmed ? (
+              matches.map((link) => renderResult(link))
+            ) : (
+              <>
+                {recentLinks.length > 0 && (
+                  <div role="group" aria-labelledby="nav-search-recent-heading">
+                    <p
+                      id="nav-search-recent-heading"
+                      className="px-3 pb-1 pt-2 font-mono text-[10px] uppercase tracking-[0.12em] text-op-muted"
+                    >
+                      {t("searchRecentSections")}
+                    </p>
+                    {recentLinks.map((link) => renderResult(link))}
+                  </div>
+                )}
+                {restMatches.length > 0
+                  && (recentLinks.length > 0 ? (
+                    <div
+                      role="group"
+                      aria-labelledby="nav-search-all-heading"
+                      className="mt-2 border-t border-op-border pt-2"
+                    >
+                      <p
+                        id="nav-search-all-heading"
+                        className="px-3 pb-1 pt-1 font-mono text-[10px] uppercase tracking-[0.12em] text-op-muted"
+                      >
+                        {t("searchAllSections")}
+                      </p>
+                      {restMatches.map((link) => renderResult(link))}
+                    </div>
+                  ) : (
+                    restMatches.map((link) => renderResult(link))
+                  ))}
+              </>
             )}
-            {restMatches.map((link) => renderResult(link))}
           </div>
         </AppDialog>
       )}

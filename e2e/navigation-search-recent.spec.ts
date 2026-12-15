@@ -66,8 +66,12 @@ test("buscador: foco redondeado y grupo de recientes", async ({ page }, testInfo
     const wrapBox = await searchWrap.boundingBox();
     expect(wrapBox).not.toBeNull();
     await page.screenshot({ path: `${SCRATCH}/buscador-foco-${suffix}.png`, fullPage: false });
-    await expect(dialog.getByText("Abiertos recientemente", { exact: true })).toBeVisible();
-    await expect(dialog.getByRole("link", { name: /Conteos/ })).toBeVisible();
+    const recentGroup = dialog.getByRole("group", { name: "Abiertos recientemente" });
+    const allGroup = dialog.getByRole("group", { name: "Todas las secciones" });
+    await expect(recentGroup.getByRole("link", { name: /Conteos/ })).toBeVisible();
+    await expect(recentGroup.getByRole("link", { name: /PYG/ })).toBeVisible();
+    await expect(allGroup.getByRole("link", { name: /^Resumen/ })).toBeVisible();
+    await expect(recentGroup.getByRole("link", { name: /Resumen/ })).toHaveCount(0);
     await page.screenshot({ path: `${SCRATCH}/buscador-recientes-${suffix}.png`, fullPage: false });
   } finally {
     await db.restaurant.delete({ where: { id: restaurant.id } });

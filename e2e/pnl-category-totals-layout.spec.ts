@@ -15,9 +15,11 @@ const db = new PrismaClient();
 const SCRATCH = process.env.UI_E2E_SCRATCH
   ?? "/private/tmp/claude-501/-Users-nicolas-Documents-APPS-MESAPAY/cfb00752-6d82-4c78-aa03-d048f1179049/scratchpad/ui-totales-buscador";
 
-/** Importes de ~13 dígitos en pesos (centavos) que antes se solapaban en la fila Total. */
-const HUGE_SALES = 1_122_028_060_000;
-const HUGE_CMV = 190_801_650_000;
+/** Totales de la fila «Total»: ~13 dígitos en el importe formateado; filas con ~9. */
+const HUGE_SALES = 999_999_999_999_900;
+const HUGE_CMV = 99_999_999_999_900;
+const MID_SALES = 123_456_789_00;
+const MID_CMV = 12_345_678_00;
 
 async function loginOperator(page: Page, email: string, password: string) {
   await page.route(/^https?:\/\//, (route) => ["localhost", "127.0.0.1"].includes(new URL(route.request().url()).hostname) ? route.continue() : route.abort());
@@ -82,8 +84,8 @@ test("fila Total del P&L por categoría no solapa cifras grandes", async ({ page
       labor: null,
       primeCostPct: null,
       categoryBreakdown: [
-        { category: "Bebidas", salesCents: HUGE_SALES - 50_000_000, cmvCents: HUGE_CMV - 10_000_000 },
-        { category: "Platos", salesCents: 50_000_000, cmvCents: 10_000_000 },
+        { category: "Bebidas", salesCents: HUGE_SALES - MID_SALES, cmvCents: HUGE_CMV - MID_CMV },
+        { category: "Platos", salesCents: MID_SALES, cmvCents: MID_CMV },
       ],
     },
     taxSummary: {
@@ -116,7 +118,18 @@ test("fila Total del P&L por categoría no solapa cifras grandes", async ({ page
     const totalRow = page.locator("table tfoot tr").first();
     await expect(totalRow.getByRole("rowheader", { name: "Total", exact: true })).toBeVisible();
     await expectNumericCellsNoOverlap(totalRow);
+    const categoryTable = page.locator("section").filter({ hasText: "Ventas por categoría" });
+    const hScroll = categoryTable.locator(".overflow-x-auto");
+    await totalRow.scrollIntoViewIfNeeded();
+    await expect(totalRow).toBeInViewport();
     await page.screenshot({ path: `${SCRATCH}/pnl-totales-${suffix}.png`, fullPage: false });
+    if (suffix === "390") {
+      const wide = await hScroll.evaluate((el) => el.scrollWidth > el.clientWidth + 4);
+      if (wide) {
+        await hScroll.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+        await page.screenshot({ path: `${SCRATCH}/pnl-totales-390-scroll.png`, fullPage: false });
+      }
+    }
   } finally {
     await db.restaurant.delete({ where: { id: restaurant.id } });
     await db.user.deleteMany({ where: { id: user.id } });

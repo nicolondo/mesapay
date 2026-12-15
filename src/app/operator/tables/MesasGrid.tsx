@@ -21,10 +21,11 @@ import {
   type SalonSortOptions,
 } from "@/lib/tables/sortTables";
 import {
+  isPhonePaidDetailAvailable,
   isRecentlyPaidVisible,
   minutesSincePaid,
 } from "@/lib/tables/phonePaid";
-import { PhonePaidDetailTrigger } from "./PhonePaidDetailSheet";
+import { PhonePaidDetailButton, usePhonePaidDetail, type PhonePaidDetailTarget } from "./PhonePaidDetailSheet";
 import { TableDetailSheet, type AllTable } from "./TableDetailSheet";
 import { resolveOpenDetail, type OpenTileRef } from "./openDetail";
 import { useActiveSectionCollapsed } from "./activeSectionMemory";
@@ -287,6 +288,10 @@ export function MesasGrid({
   // libre a los 15 min sin esperar al servidor. Arranca con la hora del
   // servidor para que hidratación y primer render coincidan.
   const now = useClock(initialTime);
+  // «Ver qué pagó»: la hoja vive aquí, una sola, fuera de las listas. Si la
+  // tarjeta que la abrió deja «Activas» al vencer el resalte, se reordena o
+  // desaparece, la hoja sigue abierta.
+  const phonePaid = usePhonePaidDetail();
   const sortOpts = useMemo<SalonSortOptions>(
     () => ({ now, phonePaidHighlightMinutes }),
     [now, phonePaidHighlightMinutes],
@@ -549,6 +554,11 @@ export function MesasGrid({
                 now={now}
                 tile={tile}
                 highlight={isPhonePaidHighlighted(tile, sortOpts)}
+                showDetail={isPhonePaidDetailAvailable(tile.paidAt, now, {
+                  paidFromPhone: tile.paidFromPhone,
+                  phonePaidHighlightMinutes,
+                })}
+                onOpenDetail={phonePaid.open}
                 counterMode={counterMode}
                 isMeseroView={isMeseroView}
                 tenantSlug={tenantSlug}
@@ -718,6 +728,7 @@ export function MesasGrid({
           Da igual desde qué tarjeta (o desde el mapa) se tocó, y no se
           esconde si la mesa cambia de aparición en un refresco. */}
       {openDetail && renderTile(openDetail, { sheetOnly: true })}
+      {phonePaid.sheet}
 
       {manageTile && (
         <ManageTableSheet
@@ -976,6 +987,8 @@ function RecentlyPaidTile({
   now,
   tile,
   highlight,
+  showDetail,
+  onOpenDetail,
   counterMode,
   isMeseroView,
   tenantSlug,
@@ -984,6 +997,9 @@ function RecentlyPaidTile({
   now: number;
   tile: Extract<TileData, { state: "recently_paid" }>;
   highlight: boolean;
+  /** Icono «ver qué pagó»: misma regla en Mesas, terminal y servidor. */
+  showDetail: boolean;
+  onOpenDetail: (target: PhonePaidDetailTarget, opener: HTMLElement) => void;
   counterMode: boolean;
   isMeseroView: boolean;
   tenantSlug: string;
@@ -999,13 +1015,19 @@ function RecentlyPaidTile({
   const targetProps = isMeseroView
     ? {}
     : { target: "_blank" as const, rel: "noreferrer" };
+  // Con el icono, la tarjeta reserva abajo una franja de 48 px para él: el
+  // texto se centra encima y nunca queda debajo del botón. `aspect` +
+  // `min-height:auto` deja crecer la tarjeta si el texto no cabe.
   const base =
-    "rounded-xl border p-2 flex flex-col items-center justify-center text-center relative transition-colors h-full w-full ";
+    "aspect-[4/3] w-full rounded-xl border p-2 flex flex-col items-center justify-center text-center relative transition-colors " +
+    (showDetail ? "pb-12 " : "");
   const tableLabel = counterMode
     ? tr("tileCounterShort")
     : tr("tableFull", { number: tile.number });
   return (
-    <div className="relative aspect-[4/3] w-full">
+    // `self-start`: el envoltorio mide lo mismo que la tarjeta (la fila de
+    // la grilla no lo estira) y el icono queda dentro de ella.
+    <div className="relative w-full self-start">
     <Link
       href={href}
       prefetch={false}
@@ -1067,13 +1089,14 @@ function RecentlyPaidTile({
         }
       />
     </Link>
-    {tile.paidFromPhone && (
-      <PhonePaidDetailTrigger
+    {showDetail && (
+      <PhonePaidDetailButton
         tableId={tile.id}
-        orderId={tile.orderId}
-        tableLabel={tableLabel}
-        className="absolute bottom-2 left-2"
+        className="absolute bottom-0.5 left-0.5"
         variant="op"
+        onOpen={(opener) =>
+          onOpenDetail({ tableId: tile.id, orderId: tile.orderId, tableLabel }, opener)
+        }
       />
     )}
     </div>

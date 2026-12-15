@@ -25,7 +25,12 @@ import type { TerminalChargeState } from "@/lib/tables/terminalCharge";
 import type { TerminalAmountView } from "@/lib/payments/terminalAmount";
 import { TerminalAmountNote, terminalChargeOutcomeText } from "@/components/payments/TerminalAmountNote";
 import { TerminalPrintActions } from "./TerminalPrintActions";
-import { PhonePaidDetailTrigger } from "@/app/operator/tables/PhonePaidDetailSheet";
+import {
+  PhonePaidDetailButton,
+  usePhonePaidDetail,
+  type PhonePaidDetailTarget,
+} from "@/app/operator/tables/PhonePaidDetailSheet";
+import { isPhonePaidDetailAvailable } from "@/lib/tables/phonePaid";
 
 export type TableState = TerminalTableState;
 
@@ -176,6 +181,9 @@ export function TerminalGrid({
   // la mesa que pagó desde el celular, así que "ahora" se reevalúa acá y la
   // mesa baja sola a su lugar sin esperar un refresh del servidor.
   const now = useClock(initialTime);
+  // «Ver qué pagó»: una sola hoja, fuera de la grilla (no se cierra si la
+  // tarjeta cambia de sitio al vencer el resalte).
+  const phonePaid = usePhonePaidDetail();
   const sortOpts = useMemo<SalonSortOptions>(
     () => ({ now, phonePaidHighlightMinutes }),
     [now, phonePaidHighlightMinutes],
@@ -251,10 +259,23 @@ export function TerminalGrid({
             t={t}
             now={now}
             highlight={isTerminalPhonePaidHighlighted(t, sortOpts)}
+            // Misma regla que Mesas y que el servidor: mientras la tarjeta
+            // siga «recién pagada» y la cuenta la haya cerrado el celular.
+            showDetail={
+              t.state === "paid" &&
+              t.orderId != null &&
+              isPhonePaidDetailAvailable(t.paidAt, now, {
+                paidFromPhone: t.paidFromPhone,
+                phonePaidHighlightMinutes,
+              })
+            }
+            onOpenDetail={phonePaid.open}
             onOpen={() => setOpenTable(t)}
           />
         ))}
       </div>
+
+      {phonePaid.sheet}
 
       {openTable && (
         <DetailSheet
@@ -371,6 +392,8 @@ function TableTile({
   t,
   now,
   highlight,
+  showDetail,
+  onOpenDetail,
   onOpen,
 }: {
   t: TableCard;
@@ -378,6 +401,9 @@ function TableTile({
   now: number;
   // Acaba de pagar desde el celular y sigue en su ventana de resalte.
   highlight: boolean;
+  /** Icono «ver qué pagó» (ver `isPhonePaidDetailAvailable`). */
+  showDetail: boolean;
+  onOpenDetail: (target: PhonePaidDetailTarget, opener: HTMLElement) => void;
   onOpen: () => void;
 }) {
   const tr = useTranslations("opTerminal");
@@ -422,7 +448,10 @@ function TableTile({
       onClick={onOpen}
       disabled={disabled}
       className={
-        "w-full flex flex-col text-left rounded-2xl border-2 p-4 min-h-[140px] transition-[color,background-color,border-color,transform] enabled:cursor-pointer enabled:active:scale-[0.98] disabled:cursor-default disabled:opacity-60 " +
+        "w-full h-full flex flex-col text-left rounded-2xl border-2 p-4 min-h-[140px] transition-[color,background-color,border-color,transform] enabled:cursor-pointer enabled:active:scale-[0.98] disabled:cursor-default disabled:opacity-60 " +
+        // Con el icono, franja de 64 px abajo reservada para él: el total y
+        // el rótulo «Pagó desde el celular» quedan siempre encima.
+        (showDetail ? "pb-16 " : "") +
         (highlight ? PHONE_PAID_TINT : STATE_TINT[t.state]) +
         ringClass
       }
@@ -507,13 +536,14 @@ function TableTile({
         </div>
       )}
     </button>
-    {t.state === "paid" && t.paidFromPhone && t.orderId && (
-      <PhonePaidDetailTrigger
+    {showDetail && t.orderId && (
+      <PhonePaidDetailButton
         tableId={t.tableId}
-        orderId={t.orderId}
-        tableLabel={tableLabel}
-        className="absolute bottom-2 left-2"
+        className="absolute bottom-3 left-3"
         variant="terminal"
+        onOpen={(opener) =>
+          onOpenDetail({ tableId: t.tableId, orderId: t.orderId!, tableLabel }, opener)
+        }
       />
     )}
     </div>

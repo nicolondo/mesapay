@@ -70,6 +70,8 @@ async function evaluate() {
     const { FakeTransport } = await import("../../src/lib/whatsapp/fakeTransport");
     const { resolveChat, transitionChat } = await import("../../src/lib/whatsapp/store/chats");
     const { recordMessage } = await import("../../src/lib/whatsapp/store/messages");
+    const { storeTransaction } = await import("../../src/lib/whatsapp/store/retry");
+    const { updateFollowUpSettings } = await import("../../src/lib/whatsapp/agent/followUpPolicy");
     const { runNext } = await import("../../src/lib/whatsapp/agent/run");
     const { sendNext } = await import("../../src/worker/whatsapp/outbound");
     const { writeConnection } = await import("../../src/lib/whatsapp/store/connection");
@@ -95,9 +97,8 @@ async function evaluate() {
         const c = await resolveChat({ jid });
         await transitionChat(c.id, c.version, { agentMode: scenario.modo === "venta" ? "sales" : "support" });
         if (scenario.dias_silencio) {
-          await db.waAgentSettings.update({ where: { id: "platform" }, data: {
-            followUpDays: [scenario.dias_silencio], followUpNeedsApproval: false,
-          } });
+          const days = scenario.dias_silencio;
+          await storeTransaction(tx => updateFollowUpSettings(tx, { followUpDays: [days], followUpNeedsApproval: false }));
           const last = +await databaseNow() - scenario.dias_silencio * 86_400_000;
           // El caso simula días completos con el soporte ya activo.
           await db.waChat.update({ where: { id: c.id }, data: { followUpAnchorAt: new Date(last - 60_000) } });
@@ -148,7 +149,7 @@ async function evaluate() {
           // Cada caso simula un buzón independiente. Quitar sólo este chat
           // sintético y sus reservas para no esperar la separación real.
           await db.waChat.delete({ where: { id: c.id } });
-          await db.waAgentSettings.update({ where: { id: "platform" }, data: { followUpDays: [], followUpNeedsApproval: true } });
+          await storeTransaction(tx => updateFollowUpSettings(tx, { followUpDays: [], followUpNeedsApproval: true }));
         } else if (crm.agentState === "pending") {
           const chat = await db.waChat.findUniqueOrThrow({ where: { id: c.id } });
           if (!await transitionChat(chat.id, chat.version, { agentMode: "off" })) throw new Error("WA_EVAL_STALE");

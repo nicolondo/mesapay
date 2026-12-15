@@ -5,7 +5,7 @@ import { databaseNow } from "@/lib/whatsapp/store/clock";
 import { setTimeout as wait } from "node:timers/promises";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
-import { followUpBlockedUntil, followUpDue, readyForFollowUp } from "@/lib/whatsapp/agent/followUpPolicy";
+import { followUpBlockedUntil, followUpDue, hasFollowUpTrigger, readyForFollowUp } from "@/lib/whatsapp/agent/followUpPolicy";
 import { lockFollowUps, lockQueue } from "@/lib/whatsapp/store/locks";
 import { decrypt } from "@/lib/crypto";
 import { activeConnection, lockActiveLease, sessionOpen } from "@/lib/whatsapp/store/connection";
@@ -141,7 +141,7 @@ export async function sendNext(
         if (followUp) {
           if (!config || !run || run.trigger !== "followup" || run.chatId !== c.id || run.chatVersionAtStart !== c.version ||
               !current.ownerUserId || !await tx.user.findUnique({ where: { id: current.ownerUserId, role: "platform_admin" }, select: { id: true } }) ||
-              !readyForFollowUp(c, config.followUpDays, now) || !run.lastInboundMessageId ||
+              !readyForFollowUp(c, config.followUpDays, now) || !run.lastInboundMessageId || !await hasFollowUpTrigger(tx) ||
               (config.followUpNeedsApproval && row.idempotencyKey.endsWith(":auto")) ||
               !await tx.waMessage.findUnique({ where: { id: run.lastInboundMessageId, chatId: c.id, revokedAt: null,
                 fromMe: false, author: "contact" }, select: { id: true } })) return cancel("superseded");

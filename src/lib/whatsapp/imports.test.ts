@@ -61,3 +61,42 @@ function verifyGraph(app: boolean) {
 
 it("keeps the WhatsApp and worker graph importable by standalone Node", () => verifyGraph(false));
 it("keeps Baileys out of the entire Next application graph", () => verifyGraph(true), 30_000);
+
+function directFollowUpWrites(file: string, code: string) {
+  const fields = /\bfollowUp(?:Days|NeedsApproval)\b/;
+  const errors: string[] = [];
+  if (!fields.test(code) || !code.includes("waAgentSettings")) return errors;
+  const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest);
+  const initializers = new Map<string, ts.Expression>();
+  function walk(node: ts.Node) {
+    if (file === "src/lib/whatsapp/agent/followUpPolicy.ts" && ts.isFunctionDeclaration(node) &&
+        node.name?.text === "updateFollowUpSettings") return;
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer)
+      initializers.set(node.name.text, node.initializer);
+    if (ts.isCallExpression(node) && /\bwaAgentSettings\.(?:update|updateMany|upsert|create|createMany)$/
+      .test(node.expression.getText(source).replace(/\s/g, ""))) {
+      // Incluye objetos literales y data/update/create en una variable local.
+      let found = fields.test(node.getText(source));
+      function check(part: ts.Node) {
+        if (ts.isIdentifier(part) && fields.test(initializers.get(part.text)?.getText(source) ?? "")) found = true;
+        ts.forEachChild(part, check);
+      }
+      node.arguments.forEach(check);
+      if (found) errors.push(file + ":" + (source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1));
+    }
+    ts.forEachChild(node, walk);
+  }
+  walk(source);
+  return errors;
+}
+
+it("routes all writes of the followup settings through updateFollowUpSettings", () => {
+  const panel = "src/lib/whatsapp/panel/settings.ts";
+  expect(directFollowUpWrites(panel, "tx.waAgentSettings.update({data: {followUpDays: []}})")).toHaveLength(1);
+  expect(directFollowUpWrites(panel, "const data = {followUpNeedsApproval}; db.waAgentSettings.upsert({update: data})"))
+    .toHaveLength(1);
+  const files = ["src", "evals", "integration", "scripts", "prisma"].flatMap(dir =>
+    ts.sys.readDirectory(dir, [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"]));
+  expect(files).toContain(panel);
+  expect(files.flatMap(file => directFollowUpWrites(file, ts.sys.readFile(file)!))).toEqual([]);
+}, 30_000);

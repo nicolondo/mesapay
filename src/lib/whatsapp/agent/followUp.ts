@@ -9,7 +9,8 @@ import { storeTransaction } from "../store/retry";
 import { agentAvailability, dailyQuota } from "./availability";
 import { modelName, respond, usage, type ClaudeClient } from "./client";
 import {
-  followUpApiStatus, followUpBlockedUntil, followUpDue, readyForFollowUp, recordFollowUpResult, silenceSince, validFollowUpDays,
+  followUpApiStatus, followUpBlockedUntil, followUpDue, lockFollowUpSettings, readyForFollowUp,
+  recordFollowUpResult, silenceSince, validFollowUpDays,
 } from "./followUpPolicy";
 import { permanentApiError } from "./retry";
 import type { JudgeClient } from "./judge";
@@ -25,8 +26,9 @@ async function claimFollowUp(epoch: number) {
     const now = await databaseNow(tx);
     const config = await settings(tx);
     const days = config.followUpDays;
-    if (followUpApiStatus(config) !== "ok" || !days.length || !validFollowUpDays(days) || config.dailyBudgetRuns <= 0 ||
-        nextOpening(now, config.businessHours) > now || await followUpBlockedUntil(tx, now, "generate", config.businessHours)) return;
+    if (!days.length || !validFollowUpDays(days) || config.dailyBudgetRuns <= 0 ||
+        nextOpening(now, config.businessHours) > now || await followUpApiStatus(config, tx) !== "ok" ||
+        await followUpBlockedUntil(tx, now, "generate", config.businessHours)) return;
 
     // También inicializa hilos anteriores a la activación. Los rechazados
     // por el dueño quedan cerrados hasta otro entrante del cliente.
@@ -112,7 +114,7 @@ export async function runFollowUp(epoch: number, client: ClaudeClient, judge: Ju
   await storeTransaction(async tx => {
     if (!await lockActiveLease(tx, epoch)) return;
     const state = await tx.waConnection.findUniqueOrThrow({ where: { id: "platform" } });
-    await lockFollowUps(tx);
+    await lockFollowUpSettings(tx);
     const [current] = await tx.$queryRaw<WaChat[]>`SELECT * FROM "WaChat" WHERE id = ${chat.id} FOR UPDATE`;
     const finishedAt = await databaseNow(tx);
     const latest = await settings(tx);
@@ -125,7 +127,10 @@ export async function runFollowUp(epoch: number, client: ClaudeClient, judge: Ju
     const won = await tx.waAgentRun.updateMany({ where: { id: run.id, chatId: chat.id, outcome: null },
       data: { ...totals, outcome, finishedAt } });
     if (!won.count || outcome === "superseded") return;
-    await recordFollowUpResult(tx, latest, permanentFailure, finishedAt);
+    // Una denegación del juez es una respuesta válida. Un fallo de
+    // transporte del agente o del juez conserva los 4xx anteriores.
+    if (permanentFailure || outcome === "replied" || (outcome === "no_reply" && totals.judgeReason !== "error"))
+      await recordFollowUpResult(tx, latest, permanentFailure, finishedAt);
     if (outcome !== "replied" || !text) return;
     const proposed = config.followUpNeedsApproval;
     await enqueue({ chatId: chat.id, author: "agent", agentRunId: run.id, text,

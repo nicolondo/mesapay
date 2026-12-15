@@ -1,13 +1,38 @@
-import type { Prisma, WaAgentSettings, WaChat } from "@prisma/client";
+// Escribir followUpDays y followUpNeedsApproval exclusivamente con
+// updateFollowUpSettings dentro de storeTransaction, antes de tomar chats.
+// Un cambio de intervalos invalida también los textos ya preparados.
+import { Prisma, type WaAgentSettings, type WaChat } from "@prisma/client";
 import { createHash } from "node:crypto";
+import { db } from "@/lib/db";
+import { databaseNow } from "../store/clock";
+import { lockFollowUps, lockQueue } from "../store/locks";
+import { settings } from "./schedule";
 import { businessZone } from "./businessZone";
 
 const day = 86_400_000;
 const dailyLimit = 20;
 const failureLimit = 3;
 
-export function followUpApiStatus(config: Pick<WaAgentSettings, "followUpBlockedAt">) {
+// db push no instala los triggers de las migraciones. Consultar la misma
+// tabla que resuelve Prisma, también si hay varios esquemas en la base.
+export async function hasFollowUpTrigger(tx: Prisma.TransactionClient = db) {
+  const [row] = await tx.$queryRaw<{ installed: boolean }[]>`
+    SELECT EXISTS (SELECT 1 FROM pg_trigger
+      WHERE tgrelid = '"WaChat"'::regclass AND tgname = 'wa_anchor_follow_up'
+        AND tgenabled IN ('O', 'A') AND NOT tgisinternal) AS installed`;
+  return row.installed;
+}
+
+export async function followUpApiStatus(config: Pick<WaAgentSettings, "followUpBlockedAt">, tx: Prisma.TransactionClient = db) {
+  if (!await hasFollowUpTrigger(tx)) return "missing_trigger" as const;
   return config.followUpBlockedAt ? "api_4xx" as const : "ok" as const;
+}
+
+// El panel puede tener la fila de ajustes bloqueada en su transacción.
+// Tomarla antes del aviso también al registrar un fallo, nunca bajo el chat.
+export async function lockFollowUpSettings(tx: Prisma.TransactionClient) {
+  await tx.$queryRaw`SELECT id FROM "WaAgentSettings" WHERE id = 'platform' FOR UPDATE`;
+  await lockFollowUps(tx);
 }
 
 // Una sola racha por buzón. Ningún texto de la API se persiste.
@@ -21,17 +46,53 @@ export async function recordFollowUpResult(tx: Prisma.TransactionClient, config:
   });
 }
 
-// Acción explícita de Ajustes después de corregir la causa. Guardar otros
-// campos o reiniciar el worker no levanta el bloqueo.
-export async function resetFollowUpApiFailures(tx: Prisma.TransactionClient) {
-  return tx.waAgentSettings.updateMany({
-    where: { id: "platform", followUpBlockedAt: { not: null } },
-    data: { followUpApiFailures: 0, followUpBlockedAt: null },
+// lockQueue usa lockChatIds en orden de id antes de bloquear los hijos.
+// Cancelar también propuestas de chats que desde entonces dejaron soporte.
+async function restartSilence(tx: Prisma.TransactionClient) {
+  const { chatIds, outboxIds } = await lockQueue(tx, Prisma.sql`
+    o.status IN ('proposed', 'queued') AND o."socketWriteAt" IS NULL
+    AND EXISTS (SELECT 1 FROM "WaAgentRun" r WHERE r.id = o."agentRunId" AND r.trigger = 'followup')
+  `, Prisma.sql`c."agentMode" = 'support'`);
+  if (chatIds.length) await tx.waChat.updateMany({
+    where: { id: { in: chatIds }, agentMode: "support" },
+    data: { followUpAnchorAt: await databaseNow(tx), nextFollowUpAt: null },
+  });
+  if (outboxIds.length) await tx.waOutbox.updateMany({
+    where: { id: { in: outboxIds } }, data: { status: "cancelled", cancelReason: "superseded" },
   });
 }
 
+export async function updateFollowUpSettings(tx: Prisma.TransactionClient, input: {
+  followUpDays?: number[]; followUpNeedsApproval?: boolean;
+}): Promise<void> {
+  const { followUpDays, followUpNeedsApproval } = input;
+  if (followUpDays !== undefined && !validFollowUpDays(followUpDays)) throw new RangeError("WA_INVALID_FOLLOW_UP_DAYS");
+  if (followUpNeedsApproval !== undefined && typeof followUpNeedsApproval !== "boolean")
+    throw new TypeError("WA_INVALID_FOLLOW_UP_APPROVAL");
+
+  await lockFollowUpSettings(tx);
+  const current = await settings(tx);
+  const changed = followUpDays !== undefined && (followUpDays.length !== current.followUpDays.length ||
+    followUpDays.some((value, i) => value !== current.followUpDays[i]));
+  if (!changed && (followUpNeedsApproval === undefined || followUpNeedsApproval === current.followUpNeedsApproval)) return;
+  await tx.waAgentSettings.update({ where: { id: current.id }, data: { followUpDays, followUpNeedsApproval } });
+  if (changed) await restartSilence(tx);
+}
+
+// Acción explícita de Ajustes después de corregir la causa. Guardar otros
+// campos o reiniciar el worker no levanta el bloqueo.
+export async function resetFollowUpApiFailures(tx: Prisma.TransactionClient) {
+  await lockFollowUpSettings(tx);
+  const reset = await tx.waAgentSettings.updateMany({
+    where: { id: "platform", followUpBlockedAt: { not: null } },
+    data: { followUpApiFailures: 0, followUpBlockedAt: null },
+  });
+  if (reset.count) await restartSilence(tx);
+  return reset;
+}
+
 export function validFollowUpDays(days: number[]) {
-  return days.length <= 3 && days.every(n => Number.isInteger(n) && n >= 1 && n <= 365);
+  return Array.isArray(days) && days.length <= 3 && Array.from(days).every(n => Number.isInteger(n) && n >= 1 && n <= 365);
 }
 
 // El historial puede llegar después de asignar soporte o reanudarlo.

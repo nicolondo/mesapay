@@ -283,7 +283,14 @@ Por defecto están apagados. El panel puede editar dos campos de
 `WaAgentSettings`. `followUpDays` acepta de cero a tres enteros de 1 a 365.
 Se conserva el orden y se permiten repeticiones. `[]` o una lista inválida
 desactivan los seguimientos. `followUpNeedsApproval` es booleano y empieza
-en `true`. Aplicar la migración `20261215220000_whatsapp_followup_safety`
+en `true`. Guardar ambos exclusivamente con
+`await updateFollowUpSettings(tx, { followUpDays, followUpNeedsApproval })`
+dentro de `storeTransaction`, antes de bloquear chats. Ambos campos son
+opcionales. Cualquier cambio en la lista inicia otra espera completa en
+soporte y cancela propuestas y envíos de seguimiento pendientes sin escribir.
+Repetir la lista o cambiar sólo la aprobación conserva las fechas.
+
+Aplicar la migración `20261215220000_whatsapp_followup_safety`
 antes de desplegar el worker. Los chats existentes empiezan a contar desde
 esa migración como mínimo.
 
@@ -319,14 +326,21 @@ El panel identifica estos mensajes por `WaOutbox.agentRun.trigger = followup`.
 El resultado `replied` indica que se preparó el texto. El estado de la cola
 distingue `proposed`, `queued` y `sent`. No se marca la conversación como leída.
 
-Tres ejecuciones consecutivas con errores HTTP 4xx no reintentables del
-agente o del juez detienen las nuevas generaciones de seguimiento para todo
-el buzón. No afectan a los turnos entrantes ni emiten avisos por chat.
+Tres errores HTTP 4xx no reintentables del agente o del juez detienen las
+nuevas generaciones de seguimiento para todo el buzón. Un fallo temporal
+conserva el contador. Una respuesta válida lo reinicia, aunque el juez
+rechace el contenido. Los turnos entrantes siguen activos sin avisos por chat.
 En Ajustes leer `WaAgentSettings.followUpApiFailures` (contador desde cero)
 y `followUpBlockedAt` (fecha UTC o `null`). Mostrar el código de
-`followUpApiStatus(settings)`, `ok` o `api_4xx`. Tras corregir la causa,
-la acción explícita de reanudar debe llamar a `resetFollowUpApiFailures(tx)`
-dentro de la transacción del panel. Ambas funciones se exportan desde
+`await followUpApiStatus(settings)`. El estado normal es `ok`. Ante
+`api_4xx`, corregir la causa y levantar el bloqueo con una acción explícita
+que llame a `resetFollowUpApiFailures(tx)` dentro de la transacción del panel.
+Esto reinicia la espera y cancela los seguimientos pendientes igual que
+cambiar la lista. Si falta o está deshabilitado `wa_anchor_follow_up`,
+el worker registra `missing_trigger` al arrancar y bloquea generación y envío.
+El panel obtiene ese mismo código consultando PostgreSQL. Restaurar el
+disparador de la migración antes de usar los seguimientos.
+Estas funciones se exportan desde
 `src/lib/whatsapp/agent/followUpPolicy.ts`. Los dos campos son internos
 y no se aceptan como parte del formulario de ajustes.
 

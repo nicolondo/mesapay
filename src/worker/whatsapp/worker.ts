@@ -1,5 +1,6 @@
 import type { JudgeClient } from "@/lib/whatsapp/agent/judge";
 import type { ClaudeClient } from "@/lib/whatsapp/agent/client";
+import { hasFollowUpTrigger } from "@/lib/whatsapp/agent/followUpPolicy";
 import { recoverRuns, runNext } from "@/lib/whatsapp/agent/run";
 import { databaseNow } from "@/lib/whatsapp/store/clock";
 import { randomUUID } from "node:crypto";
@@ -55,6 +56,7 @@ export class WhatsAppWorker {
     const epoch = await acquire(this.owner);
     if (!epoch) return false;
     this.epoch = epoch;
+    if (!await hasFollowUpTrigger()) console.warn("wa:followup", "missing_trigger");
     this.replaying = await this.hasLiveBacklog();
     await recoverSending(epoch);
     this.recoverAgent = !!this.ai;

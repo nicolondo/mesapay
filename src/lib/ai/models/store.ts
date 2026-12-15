@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AiModelCatalog } from "@prisma/client";
 import {
-  candidates, describeModel, override, preferredFor, selectModel,
+  candidates, describeModel, override, preferredFor, selectModel, usages,
   type Model, type Selections, type Usage,
 } from "./catalog";
 
@@ -68,6 +68,7 @@ export async function resolveUses(client: Anthropic, uses: Usage[], options: Opt
     const row = await db.aiModelCatalog.findUnique({ where: { scope }, select: { updatedAt: true } });
     if (row?.updatedAt.getTime() === cached.version) return cached;
   }
+  const events: string[] = [];
   const result = await db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"ai-models:" + scope}, 0))`;
     const row = await tx.aiModelCatalog.findUnique({ where: { scope } });
@@ -80,7 +81,7 @@ export async function resolveUses(client: Anthropic, uses: Usage[], options: Opt
     let checkedAt = previous?.checkedAt ?? new Date(0);
     if (check) {
       try {
-        models = await fetchModels(client, uses.map(preferred), options.rejected);
+        models = await fetchModels(client, usages.map(preferred), options.rejected);
         checkedAt = new Date();
       } catch (error) {
         // Una interrupción de la API de catálogo no equivale a una retirada.
@@ -110,7 +111,8 @@ export async function resolveUses(client: Anthropic, uses: Usage[], options: Opt
       changed = true;
       selections[usage] = { preferred: id, effective, changedAt: new Date().toISOString() };
       if (effective !== id) {
-        await tx.aiModelEvent.create({ data: { scope, usage, preferred: id, effective } });
+        const event = await tx.aiModelEvent.create({ data: { scope, usage, preferred: id, effective } });
+        events.push(event.id);
       }
     }
     if (row && !changed && !check && !options.save) return row;
@@ -120,6 +122,10 @@ export async function resolveUses(client: Anthropic, uses: Usage[], options: Opt
   const value = snapshot(result);
   if (memory.size >= 100) memory.clear();
   memory.set(scope, { ...value, version: result.updatedAt.getTime() });
+  if (events.length) {
+    // No mantener el candado durante el envío ni perder el mensaje si falla el correo.
+    await import("./notify").then(m => m.deliverAlerts(events)).catch(() => console.warn("ai_model_alert_pending"));
+  }
   return value;
 }
 

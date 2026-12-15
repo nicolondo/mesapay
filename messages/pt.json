@@ -1,4 +1,18 @@
 {
+  "aiModels": {
+    "insights": "Pulso",
+    "documents": "Leitura de documentos",
+    "translation": "Tradução de conteúdo",
+    "chart": "Plano de contas",
+    "menu": "Descrições do cardápio",
+    "whatsapp": "Agente do WhatsApp",
+    "judge": "Avaliador do WhatsApp",
+    "subject": "MESAPAY · Confira o modelo de {usage}",
+    "replacedEmail": "{usage} agora usa {effective} porque {preferred} deixou de estar disponível.",
+    "missingEmail": "{usage} não pode usar {preferred}. Não há alternativa compatível na mesma família.",
+    "waWarning": "Repita a avaliação do WhatsApp antes de confiar no novo modelo.",
+    "reviewEmail": "Confira os modelos de IA nas configurações da plataforma em Admin."
+  },
   "restaurantWelcome": {
     "createdTitle": "Seu restaurante foi criado",
     "emailSent": "Enviamos um e-mail de boas-vindas para {email}. Abra o link para criar sua senha e começar. Confira também a pasta de spam.",

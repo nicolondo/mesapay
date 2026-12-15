@@ -1,4 +1,18 @@
 {
+  "aiModels": {
+    "insights": "Pulso",
+    "documents": "Document reading",
+    "translation": "Content translation",
+    "chart": "Chart of accounts",
+    "menu": "Menu descriptions",
+    "whatsapp": "WhatsApp agent",
+    "judge": "WhatsApp judge",
+    "subject": "MESAPAY · Review the model for {usage}",
+    "replacedEmail": "{usage} now uses {effective} because {preferred} is no longer available.",
+    "missingEmail": "{usage} cannot use {preferred}. No compatible alternative is available in the same family.",
+    "waWarning": "Run the WhatsApp evaluation again before trusting the new model.",
+    "reviewEmail": "Review AI models in Admin under platform settings."
+  },
   "restaurantWelcome": {
     "createdTitle": "Your restaurant has been created",
     "emailSent": "We sent a welcome email to {email}. Open the link to create your password and get started. Please also check your spam folder.",

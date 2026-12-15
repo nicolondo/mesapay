@@ -69,3 +69,33 @@ it("reemplaza tras 404 aun con una lista atrasada y persiste para el siguiente m
   const row = await db.aiModelCatalog.findUniqueOrThrow({ where: { scope: scopeFor(client) } });
   expect(row.selections).toMatchObject({ insights: { effective: next } });
 });
+
+const mail = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("../src/lib/mailer", async importOriginal => ({
+  ...await importOriginal<typeof import("../src/lib/mailer")>(), sendEmail: mail,
+}));
+it("un aviso por transición incluso con dos revisiones y un reenvío diario", async () => {
+  const { deliverAlerts } = await import("../src/lib/ai/models/notify");
+  const email = randomUUID() + "@example.invalid";
+  const admin = await db.user.create({ data: { email, passwordHash: "!", role: "platform_admin" } });
+  try {
+    mail.mockClear();
+    const { client } = fake([next]);
+    await Promise.all([resolveUses(client, ["insights"]), resolveUses(client, ["insights"])]);
+    const event = await db.aiModelEvent.findFirstOrThrow({ where: { scope: scopeFor(client) } });
+    expect(event.sentAt).not.toBeNull();
+    await deliverAlerts([event.id]);
+    expect(mail).toHaveBeenCalledOnce();
+    expect(mail).toHaveBeenCalledWith(expect.objectContaining({ idempotencyKey: "ai-model-" + event.id }));
+    mail.mockResolvedValueOnce(false);
+    await resolveUses(client, ["judge"]);
+    const pending = await db.aiModelEvent.findFirstOrThrow({ where: { scope: scopeFor(client), usage: "judge" } });
+    expect(pending.sentAt).toBeNull();
+    await db.aiModelEvent.update({ where: { id: pending.id }, data: { claimedAt: new Date(0) } });
+    await Promise.all([deliverAlerts([pending.id]), deliverAlerts([pending.id])]);
+    expect(mail).toHaveBeenCalledTimes(3);
+    expect(mail).toHaveBeenLastCalledWith(expect.objectContaining({ text: expect.stringContaining("evaluación de WhatsApp") }));
+  } finally {
+    await db.user.delete({ where: { id: admin.id } });
+  }
+});

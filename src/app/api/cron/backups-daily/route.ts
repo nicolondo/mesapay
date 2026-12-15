@@ -1,3 +1,4 @@
+import { reviewModels } from "@/lib/ai/models/review";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { runDailyBackups } from "@/lib/backups";
@@ -19,7 +20,10 @@ async function POSTHandler(req: Request) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   const result = await runDailyBackups();
-  return NextResponse.json({ ok: true, ...result });
+  // Mantenimiento diario de plataforma. Una avería del proveedor de IA
+  // no debe hacer fallar la copia ya realizada.
+  const aiModels = await reviewModels().catch(() => ({ checked: 0, failed: 1 }));
+  return NextResponse.json({ ok: true, ...result, aiModels });
 }
 
 export const POST = secureApi(POSTHandler);

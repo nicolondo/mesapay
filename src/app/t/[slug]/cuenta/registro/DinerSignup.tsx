@@ -26,9 +26,11 @@ export function DinerSignup({
   restaurantName,
   menu,
   returnTo,
+  callbackUrl,
 }: {
   menu: string;
   returnTo: string;
+  callbackUrl: string | null;
   slug: string;
   restaurantName: string;
 }) {
@@ -248,7 +250,7 @@ export function DinerSignup({
         <div className="mt-5 text-sm text-muted text-center">
           {t("haveAccount")}{" "}
           <Link
-            href={dinerAuthHref(slug, "entrar", menu)}
+            href={dinerAuthHref(slug, "entrar", menu, callbackUrl)}
             className="text-terracotta underline"
           >
             {t("goLogin")}

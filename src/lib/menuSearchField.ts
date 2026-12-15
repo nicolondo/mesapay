@@ -78,10 +78,42 @@ export function selectAllSearchInput(el: SearchInput): () => void {
   return cancel;
 }
 
-/** Tras un toque en un campo con texto, el motor suele poner el caret al final; esto lo anula. */
+// Reselección pendiente y si el campo tenía el foco al empezar el toque.
+const pending = new WeakMap<object, () => void>();
+const focusedAtPointerDown = new WeakMap<object, boolean>();
+
+function startSelectAll(el: SearchInput) {
+  pending.get(el)?.();
+  pending.set(el, selectAllSearchInput(el));
+}
+
+/** Al entrar al campo (toque, clic o Tab): selecciona todo. */
+export function onSearchInputFocus(el: SearchInput) {
+  startSelectAll(el);
+}
+
+/**
+ * Inicio de un toque o clic. Si el campo YA tenía el foco, el comensal está
+ * colocando el cursor o seleccionando una parte: no se le roba, y se
+ * cancela cualquier reselección que quedara pendiente.
+ */
+export function onSearchInputPointerDown(el: SearchInput) {
+  const hadFocus = el.ownerDocument.activeElement === el;
+  focusedAtPointerDown.set(el, hadFocus);
+  if (hadFocus) pending.get(el)?.();
+}
+
+/**
+ * Fin del toque: sólo si el campo NO tenía el foco al empezar (volver a
+ * tocarlo después de salir), selecciona todo, porque Safari/iOS coloca el
+ * cursor al final después del foco. Un segundo toque o un arrastre dentro
+ * del campo enfocado se respetan.
+ */
 export function onSearchInputPointerUp(el: SearchInput) {
-  if (el.value.length === 0) return;
-  selectAllSearchInput(el);
+  const hadFocus = focusedAtPointerDown.get(el);
+  focusedAtPointerDown.delete(el);
+  if (hadFocus !== false || el.value.length === 0) return;
+  startSelectAll(el);
 }
 
 /** En táctil, al limpiar conviene cerrar el teclado con blur. */

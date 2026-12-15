@@ -200,7 +200,7 @@ function Inner({ slug, restaurantName, ttlMinutes }: LoginProps) {
               {t("magicMissing", { restaurant: restaurantName })}
             </div>
             <Link
-              href={dinerAuthHref(slug, "registro", menu)}
+              href={dinerAuthHref(slug, "registro", menu, rawCallback)}
               onClick={() => {
                 // Evita poner correo o documento en la URL y en los logs.
                 try { sessionStorage.setItem(`signup:${slug}`, identifier); } catch { /* opcional */ }
@@ -298,7 +298,7 @@ function Inner({ slug, restaurantName, ttlMinutes }: LoginProps) {
           {mode !== "not_found" && mode !== "magic_sent" && <div>
             {t("noAccount")}{" "}
             <Link
-              href={dinerAuthHref(slug, "registro", menu)}
+              href={dinerAuthHref(slug, "registro", menu, rawCallback)}
               className="text-terracotta underline"
             >
               {t("goSignup")}

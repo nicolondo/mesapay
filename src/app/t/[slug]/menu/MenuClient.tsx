@@ -19,8 +19,9 @@ import {
 } from "@/lib/dinerAuthFlow";
 import { shouldRunAutoIdentify } from "@/lib/dinerAutoIdentify";
 import {
+  onSearchInputFocus,
+  onSearchInputPointerDown,
   onSearchInputPointerUp,
-  selectAllSearchInput,
   shouldBlurSearchOnClear,
 } from "@/lib/menuSearchField";
 import { useTranslations } from "next-intl";
@@ -1349,7 +1350,8 @@ export function MenuClient({
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                onFocus={(e) => selectAllSearchInput(e.currentTarget)}
+                onFocus={(e) => onSearchInputFocus(e.currentTarget)}
+                onPointerDown={(e) => onSearchInputPointerDown(e.currentTarget)}
                 onPointerUp={(e) => onSearchInputPointerUp(e.currentTarget)}
                 placeholder={tMenu("searchPlaceholder")}
                 aria-label={tMenu("searchPlaceholder")}

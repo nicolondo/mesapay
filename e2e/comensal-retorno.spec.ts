@@ -144,8 +144,11 @@ async function requestMagicLink(page: Page) {
   return sent;
 }
 
+const SIGNUP_PREFIX = "retorno-e2e-";
+
 async function reset() {
   await db.rateLimitBucket.deleteMany({});
+  await db.diner.deleteMany({ where: { restaurantId, email: { startsWith: SIGNUP_PREFIX } } });
   await db.dinerSession.updateMany({
     where: { diner: { restaurantId, email: DINER_EMAIL } },
     data: { revokedAt: new Date() },
@@ -280,11 +283,31 @@ test("«Mi cuenta»: sin sesión pide entrar y después vuelve a «Mi cuenta», 
   await expect(page.getByText(DINER_EMAIL).first()).toBeVisible();
 });
 
+test("«Mi cuenta» → «Créala aquí»: tras registrarse vuelve a «Mi cuenta», no a la carta", async ({ page }) => {
+  await page.goto(`/t/${SLUG}/cuenta`);
+  await page.waitForURL(/\/cuenta\/entrar\?callbackUrl=/);
+  await page.getByRole("link", { name: tAuth.goSignup }).click();
+  await page.waitForURL(/\/cuenta\/registro\?callbackUrl=/);
+  expect(new URL(page.url()).searchParams.get("callbackUrl")).toBe(`/t/${SLUG}/cuenta`);
+
+  const n = randomBytes(4).readUInt32BE() % 1_000_000_000;
+  const email = `${SIGNUP_PREFIX}${n}@example.test`;
+  await page.locator("#name").fill("Registro E2E");
+  await page.locator("#cedula").fill(String(1_000_000_000 + n));
+  await page.locator("#email").fill(email);
+  await page.locator("#password").fill("registro-e2e-123");
+  await page.getByRole("button", { name: tAuth.signupSubmit, exact: true }).click();
+  await page.waitForURL(new RegExp(`/t/${SLUG}/cuenta(\\?|$)`));
+  await expect(page.getByText(email).first()).toBeVisible();
+});
+
 test("destinos maliciosos en from y callbackUrl no salen del comercio", async ({ page }) => {
   const evil = [
     "//evil.com", "\\\\evil.com", "/\\evil.com", "https://evil.com/t/casa-teresita/menu", "javascript:alert(1)",
     "/t/casa-teresita/../../admin", "/t/casa-teresita.evil.com/menu", "/t/otra/menu",
     "/api/tenant/casa-teresita/diner/logout", "/t/casa-teresita/menu?x=%0d%0aSet-Cookie:%20a=b",
+    // N1: CR/LF reales (URLSearchParams los envía como %0D%0A y el servidor los decodifica).
+    "/t/casa-teresita/cuenta?x=\r\nSet-Cookie: a=b", "/t/casa-teresita/menu?table=a\r\nb", "/t/casa-teresita/cuenta\n",
   ];
   // Por la pantalla: login con ambos parámetros maliciosos.
   await page.goto(`/t/${SLUG}/cuenta/entrar?${new URLSearchParams({ from: "//evil.com", callbackUrl: "https://evil.com" })}`);
@@ -294,13 +317,15 @@ test("destinos maliciosos en from y callbackUrl no salen del comercio", async ({
 
   // Con sesión, el servidor redirige de inmediato: Location siempre del comercio.
   for (const value of evil) {
-    for (const key of ["from", "callbackUrl"]) {
-      const res = await page.request.get(`/t/${SLUG}/cuenta/entrar?${new URLSearchParams({ [key]: value })}`, {
+    for (const [screen, key] of [["entrar", "from"], ["entrar", "callbackUrl"], ["registro", "from"], ["registro", "callbackUrl"]]) {
+      const res = await page.request.get(`/t/${SLUG}/cuenta/${screen}?${new URLSearchParams({ [key]: value })}`, {
         maxRedirects: 0,
       });
       const location = res.headers()["location"] ?? "";
-      expect(res.status(), `${key}=${value}`).toBeGreaterThanOrEqual(300);
-      expect(location, `${key}=${value}`).toMatch(new RegExp(`^/t/${SLUG}/(menu|cuenta)(\\?|$)`));
+      const what = `${screen} ${key}=${JSON.stringify(value)}`;
+      expect(res.status(), what).toBeGreaterThanOrEqual(300);
+      expect(res.status(), what).toBeLessThan(400);
+      expect(location, what).toMatch(new RegExp(`^/t/${SLUG}/(menu|cuenta)(\\?|$)`));
       expect(location).not.toMatch(/evil|\.\.|\/api\/|[\r\n]/i);
     }
   }
@@ -407,6 +432,34 @@ test("buscador: tocar de nuevo selecciona todo, hay un solo botón de borrar y l
     .poll(() => search.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd].join(",")))
     .toBe("0,5");
   await expect(search).toBeFocused();
+  await shot(page, "buscador-seleccionado");
+
+  // N2: con el foco ya dentro, un segundo toque coloca el cursor (no vuelve a seleccionar todo)…
+  const selection = () => search.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd]);
+  const box = (await search.boundingBox())!;
+  const inside = { x: 60, y: box.height / 2 };
+  if (test.info().project.use.hasTouch) await search.tap({ position: inside });
+  else await search.click({ position: inside });
+  await page.waitForTimeout(200);
+  const [caretStart, caretEnd] = await selection();
+  expect(caretStart).toBe(caretEnd);
+  expect(caretEnd).toBeLessThan(5);
+  // …y en escritorio, arrastrar dentro del campo selecciona sólo una parte.
+  if (!test.info().project.use.hasTouch) {
+    // Dentro de «pollo» (el texto empieza tras la lupa, ~36 px): de la 2.ª a la 4.ª letra.
+    await page.mouse.move(box.x + 46, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 60, box.y + box.height / 2, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    const [dragStart, dragEnd] = await selection();
+    expect(dragEnd).toBeGreaterThan(dragStart!);
+    expect([dragStart, dragEnd]).not.toEqual([0, 5]);
+  }
+  // Salir y volver a tocar: otra vez todo.
+  await search.blur();
+  await tapOrClick(page, search);
+  await expect.poll(() => selection().then((r) => r.join(","))).toBe("0,5");
 
   // El ⓧ nativo de type=search está oculto: sólo queda la ✕ propia. El
   // pseudo-elemento no se puede leer con getComputedStyle; se comprueba que
@@ -430,7 +483,6 @@ test("buscador: tocar de nuevo selecciona todo, hay un solo botón de borrar y l
   expect(hidesNative).toBe(true);
   const clear = page.getByRole("button", { name: tMenu.clearSearch, exact: true });
   await expect(clear).toHaveCount(1);
-  await shot(page, "buscador-seleccionado");
 
   await tapOrClick(page, clear);
   await expect(search).toHaveValue("");

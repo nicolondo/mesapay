@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { selectAllSearchInput, shouldBlurSearchOnClear } from "./menuSearchField";
+import {
+  onSearchInputFocus,
+  onSearchInputPointerDown,
+  onSearchInputPointerUp,
+  selectAllSearchInput,
+  shouldBlurSearchOnClear,
+} from "./menuSearchField";
 
 /**
  * Campo de texto mínimo que se comporta como un <input> al teclear: cada
@@ -128,6 +134,72 @@ describe("selectAllSearchInput", () => {
     selectAllSearchInput(el as unknown as HTMLInputElement);
     vi.advanceTimersByTime(100);
     expect(el.listenerCount()).toBe(0);
+  });
+});
+
+// N2: seleccionar todo sólo al VOLVER a tocar el campo (no tenía el foco);
+// dentro del campo ya enfocado el toque coloca el cursor y el arrastre
+// selecciona una parte. El orden de eventos es el de un toque real.
+describe("toques en el buscador", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("requestAnimationFrame", (fn: () => void) => setTimeout(fn, 16) as unknown as number);
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /** Toque táctil: pointerdown → pointerup → foco (si no lo tenía) → el motor coloca el cursor. */
+  function tap(el: ReturnType<typeof fakeInput>, caret: [number, number]) {
+    const input = el as unknown as HTMLInputElement;
+    onSearchInputPointerDown(input);
+    onSearchInputPointerUp(input);
+    if (el.ownerDocument.activeElement !== el) {
+      el.focus();
+      onSearchInputFocus(input);
+    }
+    el.selectionStart = caret[0];
+    el.selectionEnd = caret[1];
+    vi.advanceTimersByTime(100);
+    return [el.selectionStart, el.selectionEnd];
+  }
+
+  it("primer toque (sin foco) selecciona todo; el segundo, ya dentro, coloca el cursor", () => {
+    const el = fakeInput("pollo asado");
+    expect(tap(el, [11, 11])).toEqual([0, 11]);
+    expect(tap(el, [3, 3])).toEqual([3, 3]);
+    // Salir y volver a tocar: otra vez todo.
+    el.blur();
+    expect(tap(el, [11, 11])).toEqual([0, 11]);
+  });
+
+  it("un segundo toque a los pocos ms cancela la reselección pendiente del primero", () => {
+    const el = fakeInput("pollo asado");
+    const input = el as unknown as HTMLInputElement;
+    onSearchInputPointerDown(input);
+    onSearchInputPointerUp(input);
+    el.focus();
+    onSearchInputFocus(input);
+    vi.advanceTimersByTime(5); // aún no corrió el frame
+    onSearchInputPointerDown(input);
+    el.selectionStart = el.selectionEnd = 4;
+    onSearchInputPointerUp(input);
+    vi.advanceTimersByTime(100);
+    expect([el.selectionStart, el.selectionEnd]).toEqual([4, 4]);
+  });
+
+  it("arrastre con el campo enfocado: se respeta la selección parcial", () => {
+    const el = fakeInput("pollo asado");
+    tap(el, [11, 11]);
+    const input = el as unknown as HTMLInputElement;
+    onSearchInputPointerDown(input);
+    el.selectionStart = 2;
+    el.selectionEnd = 6;
+    onSearchInputPointerUp(input);
+    vi.advanceTimersByTime(100);
+    expect([el.selectionStart, el.selectionEnd]).toEqual([2, 6]);
   });
 });
 

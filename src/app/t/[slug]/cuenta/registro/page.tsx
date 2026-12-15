@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { getDiner } from "@/lib/dinerSession";
-import { dinerMenuReturn, dinerPostAuthReturn } from "@/lib/dinerMenuReturn";
+import { dinerAuthDestination, dinerMenuReturn } from "@/lib/dinerMenuReturn";
 import { DinerSignup } from "./DinerSignup";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +18,7 @@ export default async function TenantDinerSignupPage({
   params,
   searchParams,
 }: {
-  searchParams: Promise<{ from?: string | string[] }>;
+  searchParams: Promise<{ from?: string | string[]; callbackUrl?: string | string[] }>;
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
@@ -29,13 +29,21 @@ export default async function TenantDinerSignupPage({
   if (!tenant) return notFound();
 
   const diner = await getDiner(tenant.id);
-  const { from } = await searchParams;
+  const { from, callbackUrl } = await searchParams;
   const rawFrom = typeof from === "string" ? from : null;
-  if (diner) redirect(dinerPostAuthReturn(slug, rawFrom));
+  const rawCallback = typeof callbackUrl === "string" ? callbackUrl : null;
+  // Desde la carta vuelve a la carta (con su mesa); desde «Mi cuenta», a «Mi cuenta».
+  const returnTo = dinerAuthDestination(slug, { from: rawFrom, callbackUrl: rawCallback });
+  if (diner) redirect(returnTo);
 
   const menu = dinerMenuReturn(slug, rawFrom);
-  const returnTo = dinerPostAuthReturn(slug, rawFrom);
   return (
-    <DinerSignup slug={slug} restaurantName={tenant.name} menu={menu} returnTo={returnTo} />
+    <DinerSignup
+      slug={slug}
+      restaurantName={tenant.name}
+      menu={menu}
+      returnTo={returnTo}
+      callbackUrl={rawCallback}
+    />
   );
 }

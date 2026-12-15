@@ -80,4 +80,40 @@ describe("volver a la carta", () => {
     expect(dinerAuthDestination("casa", {})).toBe("/t/casa/menu");
     expect(dinerAuthReturnQuery("casa", {})).toBe("");
   });
+
+  // N1: un CR/LF (o cualquier carácter de control) en el destino daba un 500
+  // al redirigir con sesión (Node rechaza la cabecera Location).
+  it.each([
+    "/t/casa/cuenta?x=\r\nSet-Cookie: a=b",
+    "/t/casa/cuenta\nx",
+    "/t/casa/order/1?\u0000",
+    "/t/casa/menu?table=a\tb",
+    "/t/casa/menu?table=a\u007f",
+  ])("destino con caracteres de control %j: inválido", (dest) => {
+    expect(dinerLoginReturn("casa", dest)).toBe("/t/casa/cuenta");
+    expect(dinerMenuReturn("casa", dest)).toBe("/t/casa");
+    expect(dinerAuthDestination("casa", { callbackUrl: dest })).toBe("/t/casa/cuenta");
+    expect(dinerAuthDestination("casa", { from: dest })).toBe("/t/casa/menu");
+  });
+
+  it("el destino validado es siempre una cabecera Location segura", () => {
+    const dest = dinerAuthDestination("casa", { from: "/t/casa/menu?table=Mesa ñ 1#x" });
+    expect(dest).toBe("/t/casa/menu?table=Mesa%20%C3%B1%201#x");
+    expect(dest).toMatch(/^[\x21-\x7e]+$/);
+  });
+
+  // N3: «Crear cuenta» desde la pantalla de entrar abierta en «Mi cuenta».
+  it("el enlace a registro conserva callbackUrl cuando no viene de la carta", () => {
+    const href = dinerAuthHref("casa", "registro", "/t/casa", "/t/casa/cuenta");
+    expect(href).toBe("/t/casa/cuenta/registro?callbackUrl=%2Ft%2Fcasa%2Fcuenta");
+    const q = new URL(href, "https://x.test").searchParams;
+    expect(dinerAuthDestination("casa", { from: q.get("from"), callbackUrl: q.get("callbackUrl") }))
+      .toBe("/t/casa/cuenta");
+    // La carta manda; un callbackUrl externo se valida.
+    expect(dinerAuthHref("casa", "registro", "/t/casa/menu?table=1", "/t/casa/cuenta"))
+      .toBe("/t/casa/cuenta/registro?from=%2Ft%2Fcasa%2Fmenu%3Ftable%3D1");
+    expect(dinerAuthHref("casa", "entrar", "/t/casa", "//evil.com"))
+      .toBe("/t/casa/cuenta/entrar?callbackUrl=%2Ft%2Fcasa%2Fcuenta");
+    expect(dinerAuthHref("casa", "entrar", "/t/casa")).toBe("/t/casa/cuenta/entrar");
+  });
 });

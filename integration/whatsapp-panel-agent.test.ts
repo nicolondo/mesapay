@@ -2,6 +2,7 @@
 // identidad, exclusión masiva atómica, acuses, mensajes eliminados, estado y uso.
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { installPanelErrorReport } from "./whatsapp-panel-harness";
 import type { Role } from "@prisma/client";
 import { db } from "../src/lib/db";
 import { resolveChat } from "../src/lib/whatsapp/store/chats";
@@ -10,6 +11,9 @@ import { enqueue } from "../src/lib/whatsapp/store/outbox";
 
 const h = vi.hoisted(() => ({ session: null as null | { user: { id: string; role: Role; email: string } } }));
 vi.mock("@/auth", () => ({ auth: async () => h.session }));
+vi.mock("@/lib/secureApi", async importOriginal =>
+  (await import("./whatsapp-panel-harness")).withCapture(await importOriginal()));
+installPanelErrorReport();
 
 import { POST as agentPost } from "../src/app/api/admin/whatsapp/agent/route";
 import { POST as chatsPost } from "../src/app/api/admin/whatsapp/chats/route";
@@ -163,14 +167,15 @@ describe("hilo", () => {
     const c = await chat();
     const due = new Date(Date.now() + 30_000);
     await db.waChat.update({ where: { id: c.id }, data: { agentMode: "support", agentState: "pending", replyDueAt: due, pendingSince: new Date() } });
-    const run = await db.waAgentRun.create({ data: { chatId: c.id, trigger: "inbound", mode: "support", chatVersionAtStart: 1, model: "m", inputTokens: 999, outcome: "replied", finishedAt: new Date() } });
+    const run = await db.waAgentRun.create({ data: { chatId: c.id, trigger: "inbound", mode: "support", chatVersionAtStart: 1, model: "m", inputTokens: 7_654_321, outcome: "replied", finishedAt: new Date() } });
     await recordMessage({ chatId: c.id, waMessageId: randomUUID(), fromMe: true, author: "agent", agentRunId: run.id, source: "live", sentAt: new Date(), text: "Te cuento cómo funciona el QR" });
     const detail = await (await chatGet(req(`/chats/${c.id}`), params({ id: c.id }))).json();
     expect(detail.agent.status.kind).toMatch(/^(waiting|paused|ready)$/);
     expect(detail.agent.lastRun).toMatchObject({ outcome: "replied" });
     expect(detail.agent.lastReply).toEqual({ at: expect.any(String) });
     expect(JSON.stringify(detail.agent)).not.toContain("Te cuento");
-    expect(JSON.stringify(detail.agent)).not.toMatch(/token|999/i);
+    // Sin tokens: ni el nombre del campo ni su valor (un número que no puede salir en una fecha).
+    expect(JSON.stringify(detail.agent)).not.toMatch(/token|7654321/i);
 
     await db.waChat.update({ where: { id: c.id }, data: { agentState: "escalated", escalationCode: "pricing" } });
     expect((await (await chatGet(req(`/chats/${c.id}`), params({ id: c.id }))).json()).agent.status).toEqual({ kind: "escalated", code: "pricing" });

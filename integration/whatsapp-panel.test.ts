@@ -1,5 +1,6 @@
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { installPanelErrorReport } from "./whatsapp-panel-harness";
 import type { Role } from "@prisma/client";
 import { db } from "../src/lib/db";
 import { encrypt } from "../src/lib/crypto";
@@ -13,6 +14,9 @@ import { PanelError } from "../src/lib/whatsapp/panel/errors";
 
 const h = vi.hoisted(() => ({ session: null as null | { user: { id: string; role: Role; email: string } } }));
 vi.mock("@/auth", () => ({ auth: async () => h.session }));
+vi.mock("@/lib/secureApi", async importOriginal =>
+  (await import("./whatsapp-panel-harness")).withCapture(await importOriginal()));
+installPanelErrorReport();
 
 import { GET as connectionGet, POST as connectionPost } from "../src/app/api/admin/whatsapp/connection/route";
 import { GET as chatsGet, POST as chatsPost } from "../src/app/api/admin/whatsapp/chats/route";

@@ -1,20 +1,27 @@
 // Segunda revisión del panel de WhatsApp: carreras del interruptor y del
 // reintento, vincular sobre una conexión viva, ajustes que dejarían mudo al
 // agente sin decirlo y validaciones de entrada.
-import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
+import { createCipheriv, createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { installPanelErrorReport, panelErrors } from "./whatsapp-panel-harness";
 import type { Role } from "@prisma/client";
 import { encrypt } from "../src/lib/crypto";
 import { db } from "../src/lib/db";
 import { resolveChat } from "../src/lib/whatsapp/store/chats";
-import { readConnection, requestDisconnect } from "../src/lib/whatsapp/store/connection";
+import { acquire, readConnection, requestDisconnect } from "../src/lib/whatsapp/store/connection";
+import { recordMessage } from "../src/lib/whatsapp/store/messages";
+import { revoke } from "../src/worker/whatsapp/inbound";
 import { enqueue } from "../src/lib/whatsapp/store/outbox";
 import { setAgentEnabled } from "../src/lib/whatsapp/panel/settings";
 
 const h = vi.hoisted(() => ({ session: null as null | { user: { id: string; role: Role; email: string } } }));
 vi.mock("@/auth", () => ({ auth: async () => h.session }));
+vi.mock("@/lib/secureApi", async importOriginal =>
+  (await import("./whatsapp-panel-harness")).withCapture(await importOriginal()));
+installPanelErrorReport();
 
 import { POST as connectionPost } from "../src/app/api/admin/whatsapp/connection/route";
+import { POST as chatsPost } from "../src/app/api/admin/whatsapp/chats/route";
 import { GET as chatGet, PATCH as chatPatch } from "../src/app/api/admin/whatsapp/chats/[id]/route";
 import { POST as messagesPost } from "../src/app/api/admin/whatsapp/chats/[id]/messages/route";
 import { PUT as settingsPut } from "../src/app/api/admin/whatsapp/settings/route";
@@ -24,10 +31,11 @@ if (!["localhost", "127.0.0.1"].includes(database.hostname) || !/^\/mesapay_[a-z
   throw new Error("Isolated local test database required");
 
 let owner = "";
+const key = randomBytes(32).toString("hex");
 const chats = new Set<string>();
 
 beforeAll(async () => {
-  vi.stubEnv("MESAPAY_SECRET_KEY", randomBytes(32).toString("hex"));
+  vi.stubEnv("MESAPAY_SECRET_KEY", key);
   owner = (await db.user.create({ data: { email: `wa-r2-${randomUUID()}@example.test`, passwordHash: "x", role: "platform_admin" } })).id;
 });
 beforeEach(async () => {
@@ -253,4 +261,63 @@ describe("Conviene", () => {
     expect((await patch({ action: "include", extra: 1 })).status).toBe(400);
     expect((await patch({ action: "resume", version, foo: "x" })).status).toBe(400);
   });
+});
+
+describe("Diagnóstico y vista previa", () => {
+  it("el arnés captura la causa real de un 500 (sólo códigos, nunca contenido)", async () => {
+    const c = await chat();
+    // Un envío fallido cifrado con OTRA clave: al reintentarlo, descifrar falla y secureApi responde 500.
+    const original = await enqueue({ chatId: c.id, idempotencyKey: randomUUID(), author: "owner_panel", text: "x" });
+    // (La clave del proceso queda en caché en env.ts: se cifra a mano con otra.)
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", randomBytes(32), iv);
+    const body = Buffer.concat([cipher.update("Texto secreto 4471", "utf8"), cipher.final()]);
+    const foreign = Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64");
+    await db.waOutbox.update({ where: { id: original.id }, data: { status: "failed", textEnc: foreign } });
+    const res = await messagesPost(req(`/chats/${c.id}/messages`, "POST", { idempotencyKey: randomUUID(), retryOf: original.id }), params({ id: c.id }));
+    expect(res.status).toBe(500);
+    expect(panelErrors()).toEqual([expect.objectContaining({ path: "/api/admin/whatsapp/chats/:id/messages", nodeCode: "ERR_OSSL_BAD_DECRYPT", prismaCode: null, sqlState: null })]);
+    expect(panelErrors()[0].frames.length).toBeGreaterThan(0);
+    expect(JSON.stringify(panelErrors())).not.toContain("4471");
+  });
+
+  it("borrar el último mensaje por la vía real del worker quita texto y vista previa", async () => {
+    const c = await chat();
+    const epoch = await acquire("test-worker", 60_000);
+    expect(epoch).not.toBeNull();
+    const waMessageId = "3EB0" + randomBytes(9).toString("hex").toUpperCase();
+    await recordMessage({ chatId: c.id, waMessageId, fromMe: false, source: "live", sentAt: new Date(), text: "Texto borrado 9183" });
+    expect((await db.waChat.findUniqueOrThrow({ where: { id: c.id } })).lastMessagePreviewEnc).not.toBeNull();
+    await revoke(c.jid, waMessageId, epoch!);
+    const row = await db.waChat.findUniqueOrThrow({ where: { id: c.id } });
+    expect(row.lastMessagePreviewEnc).toBeNull();
+    expect(await db.waMessage.findFirstOrThrow({ where: { chatId: c.id, waMessageId } })).toMatchObject({ textEnc: null, kind: "other" });
+    const detail = await (await chatGet(req(`/chats/${c.id}`), params({ id: c.id }))).text();
+    expect(detail).not.toContain("9183");
+    expect(JSON.parse(detail).thread.messages).toEqual([expect.objectContaining({ revoked: true, text: null })]);
+  });
+});
+
+describe("Abrazo mortal con otra transacción", () => {
+  // Una transacción ajena toma B y luego pide A mientras la acción masiva
+  // tiene A y espera B: PostgreSQL aborta a la que lleva más tiempo esperando
+  // (la acción masiva). Ese 40P01 no debe llegar al dueño.
+  it("la acción masiva se repite y el dueño recibe 200, no un 409/500", async () => {
+    const [a, b] = [await chat(), await chat()].sort((x, y) => (x.id < y.id ? -1 : 1));
+    let bulkStarted!: () => void;
+    const started = new Promise<void>(resolve => (bulkStarted = resolve));
+    const other = db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "WaChat" WHERE id = ${b.id} FOR UPDATE`;
+      await started;
+      await new Promise(resolve => setTimeout(resolve, 250));
+      await tx.$queryRaw`SELECT id FROM "WaChat" WHERE id = ${a.id} FOR UPDATE`;
+    }, { timeout: 15_000 });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const bulk = chatsPost(req("/chats", "POST", { ids: [a.id, b.id], action: "off" }));
+    bulkStarted();
+    const [res] = await Promise.all([bulk, other.catch(error => error)]);
+    expect(panelErrors()).toEqual([]);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ requested: 2, updated: 2, skipped: 0 });
+  }, 15_000);
 });

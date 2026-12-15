@@ -1,5 +1,7 @@
 {
   "aiModels": {
+    "catalogSubject": "MESAPAY · AI model check failed",
+    "catalogOutage": "We have been unable to check the AI models for at least 24 hours. Check the connection and provider credentials.",
     "title": "AI models",
     "intro": "MESAPAY keeps your preferred model while it’s available. If it’s retired, MESAPAY looks for a compatible model in the same family.",
     "manage": "Manage models",

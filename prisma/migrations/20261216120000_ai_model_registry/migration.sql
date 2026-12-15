@@ -1,11 +1,17 @@
 BEGIN;
 SET LOCAL lock_timeout='5s';
 
+ALTER TABLE "User" ADD COLUMN "emailLocale" TEXT;
+
 CREATE TABLE "AiModelCatalog" (
   "scope" TEXT PRIMARY KEY,
   "models" JSONB NOT NULL,
   "selections" JSONB NOT NULL,
-  "checkedAt" TIMESTAMP(3) NOT NULL,
+  "checkedAt" TIMESTAMP(3),
+  "lastAttemptAt" TIMESTAMP(3),
+  "refreshingUntil" TIMESTAMP(3),
+  "failedSince" TIMESTAMP(3),
+  "alertedAt" TIMESTAMP(3),
   "updatedAt" TIMESTAMP(3) NOT NULL
 );
 CREATE TABLE "AiModelPreference" (

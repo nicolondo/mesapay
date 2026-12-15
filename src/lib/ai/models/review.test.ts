@@ -14,3 +14,15 @@ it("agrupa sólo las credenciales coincidentes y revisa los siete usos", async (
   expect(m.resolve.mock.calls[1][1]).not.toContain("menu");
   expect(m.resolve.mock.calls[2][1]).toEqual(["menu"]);
 });
+
+it("informa del fallo con un código fijo sin publicar datos del proveedor", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    m.menu.mockResolvedValueOnce({ id: "a" });
+    m.resolve.mockRejectedValueOnce(new Error("private"));
+    expect(await reviewModels()).toEqual({ checked: 0, failed: 1 });
+    expect(log.mock.calls).toEqual([["ai_model_review_failed"]]);
+  } finally {
+    log.mockRestore();
+  }
+});

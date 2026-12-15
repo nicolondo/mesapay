@@ -1,5 +1,7 @@
 {
   "aiModels": {
+    "catalogSubject": "MESAPAY · Falha ao verificar os modelos de IA",
+    "catalogOutage": "Não conseguimos verificar os modelos de IA há pelo menos 24 horas. Confira a conexão e as credenciais do provedor.",
     "title": "Modelos de IA",
     "intro": "O MESAPAY mantém o modelo preferido enquanto estiver disponível. Se ele for descontinuado, procura outro compatível da mesma família.",
     "manage": "Gerenciar modelos",

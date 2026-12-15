@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
-import { getTranslations } from "next-intl/server";
+import { after } from "next/server";
+import { db } from "@/lib/db";
+import { getLocale, getTranslations } from "next-intl/server";
 import { auth, signOut } from "@/auth";
 import { AdminShell } from "./AdminShell";
 import { LocaleSwitcher } from "@/components/LocaleSwitcher";
@@ -27,6 +29,15 @@ async function AdminLayoutContent({
   const session = await auth();
   if (!session?.user) redirect("/signin?callbackUrl=/admin");
   if (session.user.role !== "platform_admin") redirect("/");
+  // El cron no dispone de la cookie del destinatario. Guardar sólo cambios
+  // del idioma resuelto en la sesión del propio administrador.
+  const emailLocale = await getLocale();
+  after(async () => {
+    await db.user.updateMany({
+      where: { id: session.user.id, role: "platform_admin", OR: [{ emailLocale: null }, { emailLocale: { not: emailLocale } }] },
+      data: { emailLocale },
+    }).catch(() => console.error("admin_email_locale_failed"));
+  });
   const t = await getTranslations("opAdmin");
   const showWhatsapp = await hasPanelAccess(session.user.role, session.user.id);
 

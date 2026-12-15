@@ -935,6 +935,8 @@ enum CommissionStatus {
 /// siendo correcto — y es exactamente lo que NO se puede pedirle al
 /// comensal ahora que se registra por comercio.
 model User {
+  /// Último idioma de Admin para avisos asíncronos de plataforma.
+  emailLocale String?
   waConnections WaConnection[]
   crmMcpGrants CrmMcpGrant[]
   createdCreditNotes CreditNote[]
@@ -6117,11 +6119,15 @@ model WaHistoryBatch {
 
 /// Una instantánea por credencial. scope es SHA-256, nunca la llave.
 model AiModelCatalog {
-  scope      String   @id
-  models     Json
-  selections Json
-  checkedAt  DateTime
-  updatedAt  DateTime @updatedAt
+  scope           String   @id
+  models          Json
+  selections      Json
+  checkedAt       DateTime?
+  lastAttemptAt   DateTime?
+  refreshingUntil DateTime?
+  failedSince     DateTime?
+  alertedAt       DateTime?
+  updatedAt       DateTime @updatedAt
 }
 
 model AiModelPreference {

@@ -11,7 +11,7 @@ if (!["127.0.0.1", "localhost"].includes(url.hostname) || !/^\/mesapay_.*(?:vali
 const scopes: string[] = [];
 const old = "claude-sonnet-5-5", next = "claude-sonnet-6-0";
 function fake(ids: string[]) {
-  const list = vi.fn(async function* () {
+  const list = vi.fn(async function* (): AsyncGenerator<{ id: string; created_at: string; max_tokens: number | null; capabilities?: typeof capabilities | null }> {
     for (const id of ids) yield { id, created_at: "2026-12-10", max_tokens: 64000 };
   });
   const client = { apiKey: randomUUID(), models: { list } } as unknown as Anthropic;
@@ -50,9 +50,13 @@ it("conserva el reemplazo, registra las transiciones una vez y no cruza de famil
   expect((await resolveModel(client, "insights")).id).toBe(next);
   expect(await db.aiModelEvent.count({ where: { scope } })).toBe(1);
   ids.splice(0, ids.length, "claude-opus-6");
+  await expect(resolveUses(client, ["insights"], { force: true })).rejects.toThrow("catalog_incomplete");
+  expect((await resolveModel(client, "insights")).id).toBe(next);
+  expect(await db.aiModelEvent.count({ where: { scope } })).toBe(1);
+  ids.splice(0, ids.length, old);
   await resolveUses(client, ["insights"], { force: true });
-  await expect(resolveModel(client, "insights")).rejects.toThrow("no_compatible_model");
-  expect(await db.aiModelEvent.count({ where: { scope } })).toBe(2);
+  expect((await resolveModel(client, "insights")).id).toBe(old);
+  expect(await db.aiModelEvent.count({ where: { scope } })).toBe(1);
 });
 
 it("reemplaza tras 404 aun con una lista atrasada y persiste para el siguiente mensaje", async () => {
@@ -80,7 +84,7 @@ it("un aviso por transición incluso con dos revisiones y un reenvío diario", a
   const admin = await db.user.create({ data: { email, passwordHash: "!", role: "platform_admin" } });
   try {
     mail.mockClear();
-    const { client } = fake([next]);
+    const { client, list } = fake([next]);
     await Promise.all([resolveUses(client, ["insights"]), resolveUses(client, ["insights"])]);
     const event = await db.aiModelEvent.findFirstOrThrow({ where: { scope: scopeFor(client) } });
     expect(event.sentAt).not.toBeNull();
@@ -88,7 +92,10 @@ it("un aviso por transición incluso con dos revisiones y un reenvío diario", a
     expect(mail).toHaveBeenCalledOnce();
     expect(mail).toHaveBeenCalledWith(expect.objectContaining({ idempotencyKey: "ai-model-" + event.id }));
     mail.mockResolvedValueOnce(false);
-    await resolveUses(client, ["judge"]);
+    list.mockImplementationOnce(async function* () {
+      yield { id: "claude-haiku-4-5", created_at: "2026-11-01", max_tokens: 64000, capabilities };
+    });
+    await resolveUses(client, ["judge"], { force: true });
     const pending = await db.aiModelEvent.findFirstOrThrow({ where: { scope: scopeFor(client), usage: "judge" } });
     expect(pending.sentAt).toBeNull();
     await db.aiModelEvent.update({ where: { id: pending.id }, data: { claimedAt: new Date(0) } });
@@ -96,6 +103,118 @@ it("un aviso por transición incluso con dos revisiones y un reenvío diario", a
     expect(mail).toHaveBeenCalledTimes(3);
     expect(mail).toHaveBeenLastCalledWith(expect.objectContaining({ text: expect.stringContaining("evaluación de WhatsApp") }));
   } finally {
+    await db.user.delete({ where: { id: admin.id } });
+  }
+});
+
+const capabilities = {
+  image_input: { supported: true }, pdf_input: { supported: true }, structured_outputs: { supported: true },
+  effort: { supported: true, low: { supported: true }, medium: { supported: true }, high: { supported: true } },
+};
+const preferred = { documents: "claude-haiku-4-5", insights: old, whatsapp: "claude-opus-5-5", judge: "claude-haiku-5-5" } as const;
+
+it.each([true, false])("R1 preserva los modelos de las cuatro familias de uso con metadatos disponibles=%s", async known => {
+  const { client, list } = fake([]);
+  list.mockImplementation(async function* () {
+    for (const id of Object.values(preferred)) yield {
+      id, created_at: "2026-10-10", max_tokens: known ? 64000 : null, capabilities: known ? capabilities : null,
+    };
+  });
+  for (const use of Object.keys(preferred) as (keyof typeof preferred)[]) {
+    expect((await resolveModel(client, use)).id).toBe(preferred[use]);
+  }
+  expect(await db.aiModelEvent.count({ where: { scope: scopeFor(client) } })).toBe(0);
+});
+
+it.each(["offline", "empty", "partial"])("R3/R4 el catálogo %s no impide enviar ni inventa una retirada", async mode => {
+  const { withModel } = await import("../src/lib/ai/models/retry");
+  const { client, list } = fake(mode === "partial" ? ["claude-opus-5-5"] : []);
+  if (mode === "offline") list.mockImplementation(async function* () { yield* []; throw new Error("offline"); });
+  const send = vi.fn(async (model: { id: string }) => model.id);
+  for (let n = 0; n < 2; n++) expect(await withModel(client, "insights", send)).toBe(old);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(list).toHaveBeenCalledOnce();
+  expect(await db.aiModelEvent.count({ where: { scope: scopeFor(client) } })).toBe(0);
+});
+
+it("R5 seis peticiones y una lectura independiente avanzan con el catálogo bloqueado", async () => {
+  const { client, list } = fake([old]);
+  await resolveUses(client, ["insights"]);
+  const scope = scopeFor(client);
+  await db.aiModelCatalog.update({ where: { scope }, data: { checkedAt: new Date(Date.now() - REFRESH_MS - 100) } });
+  let release!: () => void;
+  const blocked = new Promise<void>(done => { release = done; });
+  list.mockClear().mockImplementation(async function* () {
+    await blocked;
+    yield* [];
+    throw new Error("timeout");
+  });
+  const requests = Promise.all(Array.from({ length: 6 }, () => resolveModel(client, "insights")));
+  try {
+    await vi.waitFor(() => expect(list).toHaveBeenCalledOnce());
+    const completed = Promise.all([requests, db.user.count()]);
+    // El proveedor sigue sin contestar. El margen de 1 s incluye el arranque de Prisma en CI.
+    await expect(Promise.race([completed, new Promise(resolve => setTimeout(resolve, 1000, null))]))
+      .resolves.toEqual([Array(6).fill(expect.objectContaining({ id: old })), expect.any(Number)]);
+  } finally {
+    release();
+    await requests;
+  }
+  await vi.waitFor(async () => {
+    const row = await db.aiModelCatalog.findUniqueOrThrow({ where: { scope } });
+    expect(row.failedSince).toBeInstanceOf(Date);
+  });
+  vi.resetModules();
+  const other = await import("../src/lib/ai/models/store");
+  expect((await other.resolveModel(client, "insights")).id).toBe(old);
+  expect(list).toHaveBeenCalledOnce();
+});
+
+it("R6 el fallo de refresco conserva el 404 del mensaje", async () => {
+  const { withModel } = await import("../src/lib/ai/models/retry");
+  const { client, list } = fake([old, next]);
+  await resolveUses(client, ["insights"]);
+  list.mockImplementation(async function* () { yield* []; throw new Error("catalog down"); });
+  const err = { status: 404, error: { type: "not_found_error", message: "model: " + old } };
+  const send = vi.fn().mockRejectedValue(err);
+  await expect(withModel(client, "insights", send)).rejects.toBe(err);
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it("avisa en el idioma del administrador una vez por caída de más de un día y rearma al recuperarse", async () => {
+  const admin = await db.user.create({ data: {
+    email: randomUUID() + "@example.invalid", emailLocale: "pt", passwordHash: "!", role: "platform_admin",
+    createdAt: new Date(0),
+  } });
+  const { client, list } = fake([old]);
+  const scope = scopeFor(client);
+  const check = () => resolveUses(client, ["insights"], { force: true });
+  const fail = async () => {
+    list.mockImplementationOnce(async function* () { yield* []; throw new Error("private"); });
+    await expect(check()).rejects.toThrow("private");
+  };
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    mail.mockClear();
+    await fail();
+    expect(mail).not.toHaveBeenCalled();
+    for (const count of [1, 2]) {
+      await db.aiModelCatalog.update({ where: { scope }, data: { failedSince: new Date(Date.now() - 86_401_000) } });
+      await fail();
+      await fail();
+      expect(mail).toHaveBeenCalledTimes(count);
+      expect(mail).toHaveBeenLastCalledWith(expect.objectContaining({
+        to: admin.email, text: expect.stringContaining("há pelo menos 24 horas"),
+      }));
+      expect(await db.aiModelEvent.count({ where: { scope, usage: "catalog" } })).toBe(count);
+      await check();
+      expect(await db.aiModelCatalog.findUnique({ where: { scope } })).toMatchObject({ failedSince: null, alertedAt: null });
+      await fail();
+    }
+    expect(log).toHaveBeenCalledWith("ai_model_catalog_check_failed");
+    expect(JSON.stringify(log.mock.calls)).not.toContain("private");
+  } finally {
+    log.mockRestore();
     await db.user.delete({ where: { id: admin.id } });
   }
 });

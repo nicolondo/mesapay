@@ -29,9 +29,11 @@ export async function reviewModels(force = false) {
   const { groups, menuFailed } = await credentials();
   const results = await Promise.allSettled(Array.from(groups.values(), ({ client, uses }) =>
     resolveUses(client, uses, { force })));
+  const failed = results.filter(r => r.status === "rejected").length + Number(menuFailed);
+  if (failed) console.error("ai_model_review_failed");
   await deliverAlerts().catch(() => console.warn("ai_model_alert_pending"));
   return {
     checked: results.filter(r => r.status === "fulfilled").length,
-    failed: results.filter(r => r.status === "rejected").length + Number(menuFailed),
+    failed,
   };
 }

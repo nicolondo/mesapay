@@ -1,15 +1,24 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { expect, it, vi } from "vitest";
-import { fetchModels, REFRESH_MS, resolveModel, resolveUses } from "./store";
+import { fetchModels, REFRESH_MS, REQUEST_WAIT_MS, resolveModel, resolveUses } from "./store";
 import type { AiModelCatalog } from "@prisma/client";
 
-const state = vi.hoisted(() => ({ row: null as AiModelCatalog | null }));
+const state = vi.hoisted(() => ({ row: null as AiModelCatalog | null, read: vi.fn() }));
 vi.mock("@/lib/db", () => {
   const catalog = {
-    findUnique: async () => state.row,
-    upsert: async ({ create }: { create: AiModelCatalog }) => state.row = { ...create, updatedAt: new Date() },
+    findUnique: async () => { await state.read(); return state.row; },
+    findUniqueOrThrow: async () => state.row,
+    createMany: async ({ data }: { data: AiModelCatalog[] }) => {
+      state.row = { ...data[0], updatedAt: new Date(), failedSince: null, checkedAt: null };
+    },
+    update: async ({ data }: { data: Partial<AiModelCatalog> }) =>
+      state.row = { ...state.row!, ...data, updatedAt: new Date() },
+    updateMany: async ({ data }: { data: Partial<AiModelCatalog> }) => {
+      state.row = { ...state.row!, ...data, updatedAt: new Date() };
+      return { count: 1 };
+    },
   };
-  const tx = { aiModelCatalog: catalog, $executeRaw: vi.fn(), aiModelPreference: { findMany: async () => [] } };
+  const tx = { aiModelCatalog: catalog, $queryRaw: vi.fn(), aiModelPreference: { findMany: async () => [] } };
   return { db: { ...tx, $transaction: (fn: (client: typeof tx) => unknown) => fn(tx) } };
 });
 
@@ -57,8 +66,32 @@ it("ante una caída el cron informa el fallo y sólo un mensaje normal puede usa
     await expect(resolveUses(client, ["insights"])).rejects.toMatchObject({ status: 529 });
     expect((await resolveModel(client, "insights")).id).toBe("claude-sonnet-5-5");
     expect((state.row as AiModelCatalog | null)?.checkedAt).toEqual(initial.checkedAt);
-    await expect(resolveModel(client, "insights", ["claude-sonnet-5-5"])).rejects.toMatchObject({ status: 529 });
+    await expect(resolveModel(client, "insights", ["claude-sonnet-5-5"])).rejects.toThrow("no_confirmed_replacement");
+    expect(transport).toHaveBeenCalledTimes(2);
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("envía el preferido incluso si PostgreSQL falla o no responde dentro del plazo", async () => {
+  const { withModel } = await import("./retry");
+  const client = new Anthropic({ apiKey: "db-failure", fetch: vi.fn() });
+  const send = vi.fn(async ({ id }: { id: string }) => id);
+  state.read.mockRejectedValueOnce(new Error("db down")).mockImplementationOnce(() => new Promise(() => {}));
+  expect(await withModel(client, "documents", send)).toBe("claude-haiku-4-5");
+  vi.useFakeTimers();
+  try {
+    const pending = withModel(client, "insights", send);
+    await vi.advanceTimersByTimeAsync(REQUEST_WAIT_MS);
+    expect(await pending).toBe("claude-sonnet-5-5");
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("no decide una retirada con una página incompleta que no trae el cursor siguiente", async () => {
+  const transport = vi.fn(async () => json({ data: [release("claude-sonnet-6-0")], has_more: true, last_id: null }));
+  const client = new Anthropic({ apiKey: "bad-page", fetch: transport });
+  await expect(fetchModels(client, ["claude-sonnet-5-5"])).rejects.toThrow("catalog_incomplete");
 });

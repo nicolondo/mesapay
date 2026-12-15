@@ -143,7 +143,7 @@ export function Models() {
         <ul className="divide-y divide-op-border text-sm">
           {data.events.map(e => (
             <li key={e.id} className="py-3 [overflow-wrap:anywhere]">
-              <p>{e.effective ? t("replacedEmail", { usage: t(e.usage), preferred: e.preferred, effective: e.effective })
+              <p>{e.usage === "catalog" ? t("catalogOutage") : e.effective ? t("replacedEmail", { usage: t(e.usage), preferred: e.preferred, effective: e.effective })
                 : t("missingEmail", { usage: t(e.usage), preferred: e.preferred })}</p>
               <p className="mt-1 text-xs text-op-muted">{date(e.createdAt)} · {t(e.sentAt ? "sent" : "pending")}</p>
             </li>

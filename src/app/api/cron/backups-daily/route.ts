@@ -22,7 +22,10 @@ async function POSTHandler(req: Request) {
   const result = await runDailyBackups();
   // Mantenimiento diario de plataforma. Una avería del proveedor de IA
   // no debe hacer fallar la copia ya realizada.
-  const aiModels = await reviewModels().catch(() => ({ checked: 0, failed: 1 }));
+  const aiModels = await reviewModels().catch(() => {
+    console.error("ai_model_review_failed");
+    return { checked: 0, failed: 1 };
+  });
   return NextResponse.json({ ok: true, ...result, aiModels });
 }
 

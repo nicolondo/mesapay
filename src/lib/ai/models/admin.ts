@@ -28,19 +28,19 @@ export async function dashboard() {
     const saved = settings.find(s => s.usage === usage)?.model ?? null;
     const preferred = preferredFor(usage, saved);
     const last = (catalog?.selections as Selections | undefined)?.[usage];
-    const { available, effective, newer } = selectModel(usage, preferred, (catalog?.models ?? []) as Model[], last);
+    const { available, effective, newer, confirmed } = selectModel(usage, preferred, (catalog?.models ?? []) as Model[], last);
     const selected = effective?.id ?? null;
     const changedAt = last?.preferred === preferred && last.effective === selected ? last.changedAt : null;
     return {
       usage, saved, preferred, effective: selected, newer, fixed: !!override(usage),
-      available: available.map(m => m.id), changedAt, checkedAt: catalog?.checkedAt.toISOString() ?? null,
-      status: !scope ? "unconfigured" : !catalog ? "unchecked" : !selected ? "missing" :
+      available: available.map(m => m.id), changedAt, checkedAt: catalog?.checkedAt?.toISOString() ?? null,
+      status: !scope ? "unconfigured" : !catalog?.checkedAt || !confirmed ? "unchecked" : !selected ? "missing" :
         selected === preferred ? "active" : "replaced",
     } as const;
   });
   return {
     rows, menuFailed,
-    events: events.map(e => ({ ...e, usage: e.usage as Usage, createdAt: e.createdAt.toISOString(), sentAt: e.sentAt?.toISOString() ?? null })),
+    events: events.map(e => ({ ...e, usage: e.usage as Usage | "catalog", createdAt: e.createdAt.toISOString(), sentAt: e.sentAt?.toISOString() ?? null })),
   };
 }
 

@@ -1146,108 +1146,93 @@ function PnlCategoryBreakdown({
         </div>
       </div>
 
-      {/* Encabezado de columnas (solo con CMV y sólo en pantallas anchas;
-          en el celular cada fila lleva sus propios rótulos. Sin CMV la fila
-          es simple label/valor como los demás desgloses del P&L). */}
-      {showCmv && (
-        <div className="px-4 py-2 border-b border-op-border hidden sm:flex items-center gap-3 text-[10px] font-mono tracking-[0.1em] uppercase text-op-muted">
-          <span className="flex-1 min-w-0">{t("catColCategory")}</span>
-          <span className="w-20 text-right shrink-0 tabular-nums">
-            {t("catColSales")}
-          </span>
-          <span className="w-20 text-right shrink-0 tabular-nums">
-            {t("catColCmv")}
-          </span>
-          <span className="w-24 text-right shrink-0 tabular-nums">
-            {t("catColMargin")}
-          </span>
-        </div>
-      )}
-
-      {rows.map((r) => {
-        const marginCents = r.salesCents - r.cmvCents;
-        const marginPct =
-          r.salesCents > 0 ? (marginCents / r.salesCents) * 100 : null;
-        return (
-          <div
-            key={r.category}
-            className="px-4 py-2.5 border-b border-op-border last:border-b-0 flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3"
-          >
-            <span className="min-w-0 text-sm truncate sm:flex-1">
-              {r.category}
-            </span>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-full border-collapse text-sm">
+          <colgroup>
+            <col className="min-w-[7rem]" />
             {showCmv ? (
-              // En el celular, tres celdas rotuladas bajo el nombre; en sm+
-              // `contents` las suelta en la fila y toman las columnas fijas.
-              <div className="grid grid-cols-3 gap-x-3 sm:contents">
-                <CatCell label={t("catColSales")}>
-                  <span className="text-sm tabular-nums">{money(r.salesCents)}</span>
-                </CatCell>
-                <CatCell label={t("catColCmv")}>
-                  <span className="text-sm tabular-nums text-op-muted">{money(r.cmvCents)}</span>
-                </CatCell>
-                <CatCell label={t("catColMargin")} wide>
-                  <span className="block text-sm tabular-nums">{money(marginCents)}</span>
-                  <span className="block text-[10px] text-op-muted tabular-nums">
-                    {fmtPct(marginPct, locale)}
-                  </span>
-                </CatCell>
-              </div>
+              <>
+                <col />
+                <col />
+                <col />
+              </>
             ) : (
-              <span className="text-sm tabular-nums shrink-0">
-                {money(r.salesCents)}
-              </span>
+              <col />
             )}
-          </div>
-        );
-      })}
-
-      {/* Total al pie: Σ ventas (y Σ CMV / Σ margen) para cuadrar con el P&L. */}
-      <div className="px-4 py-2.5 bg-op-bg/50 flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3 font-medium">
-        <span className="min-w-0 text-sm sm:flex-1">{t("catTotal")}</span>
-        {showCmv ? (
-          <div className="grid grid-cols-3 gap-x-3 sm:contents">
-            <CatCell label={t("catColSales")}>
-              <span className="text-sm tabular-nums">{money(totals.salesCents)}</span>
-            </CatCell>
-            <CatCell label={t("catColCmv")}>
-              <span className="text-sm tabular-nums text-op-muted">{money(totals.cmvCents)}</span>
-            </CatCell>
-            <CatCell label={t("catColMargin")} wide>
-              <span className="text-sm tabular-nums">{money(totalMarginCents)}</span>
-            </CatCell>
-          </div>
-        ) : (
-          <span className="text-sm tabular-nums shrink-0">
-            {money(totals.salesCents)}
-          </span>
-        )}
+          </colgroup>
+          <thead>
+            <tr className="border-b border-op-border text-[10px] font-mono tracking-[0.1em] uppercase text-op-muted">
+              <th scope="col" className="px-4 py-2 text-left font-normal">
+                {t("catColCategory")}
+              </th>
+              <th scope="col" className="px-3 py-2 text-right font-normal whitespace-nowrap tabular-nums">
+                {t("catColSales")}
+              </th>
+              {showCmv && (
+                <>
+                  <th scope="col" className="px-3 py-2 text-right font-normal whitespace-nowrap tabular-nums">
+                    {t("catColCmv")}
+                  </th>
+                  <th scope="col" className="px-3 py-2 text-right font-normal whitespace-nowrap tabular-nums">
+                    {t("catColMargin")}
+                  </th>
+                </>
+              )}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-op-border">
+            {rows.map((r) => {
+              const marginCents = r.salesCents - r.cmvCents;
+              const marginPct =
+                r.salesCents > 0 ? (marginCents / r.salesCents) * 100 : null;
+              return (
+                <tr key={r.category}>
+                  <th scope="row" className="px-4 py-2.5 text-left font-normal min-w-0 max-w-[14rem] truncate">
+                    {r.category}
+                  </th>
+                  <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                    {money(r.salesCents)}
+                  </td>
+                  {showCmv && (
+                    <>
+                      <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap text-op-muted">
+                        {money(r.cmvCents)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                        <span className="block">{money(marginCents)}</span>
+                        <span className="block text-[10px] text-op-muted">
+                          {fmtPct(marginPct, locale)}
+                        </span>
+                      </td>
+                    </>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot>
+            <tr className="border-t border-op-border bg-op-bg/50 font-medium">
+              <th scope="row" className="px-4 py-2.5 text-left font-medium">
+                {t("catTotal")}
+              </th>
+              <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                {money(totals.salesCents)}
+              </td>
+              {showCmv && (
+                <>
+                  <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap text-op-muted">
+                    {money(totals.cmvCents)}
+                  </td>
+                  <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                    {money(totalMarginCents)}
+                  </td>
+                </>
+              )}
+            </tr>
+          </tfoot>
+        </table>
       </div>
     </section>
-  );
-}
-
-/**
- * Celda del desglose por categoría: en el celular lleva su rótulo encima
- * (la cabecera de columnas está oculta); en sm+ es la columna fija de
- * siempre (w-20 / w-24, alineada a la derecha) y el rótulo desaparece.
- */
-function CatCell({
-  label,
-  wide,
-  children,
-}: {
-  label: string;
-  wide?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className={"min-w-0 sm:shrink-0 sm:text-right " + (wide ? "sm:w-24" : "sm:w-20")}>
-      <span className="block sm:hidden font-mono text-[9px] uppercase tracking-wider text-op-muted">
-        {label}
-      </span>
-      {children}
-    </div>
   );
 }
 

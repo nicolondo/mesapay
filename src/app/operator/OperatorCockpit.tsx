@@ -36,6 +36,7 @@ export function OperatorCockpit({
   localeSwitcher,
   signOut,
   banners,
+  searchRecentScope,
   children,
 }: {
   navItems: NavEntry[];
@@ -43,6 +44,7 @@ export function OperatorCockpit({
   roleLabel: string;
   tenantName: string;
   userEmail: string;
+  searchRecentScope?: string;
   isAdmin: boolean;
   localeSwitcher: React.ReactNode;
   signOut: React.ReactNode;
@@ -141,7 +143,7 @@ export function OperatorCockpit({
 
         {/* Barra de acciones: buscar orden + accesos rápidos. Persistente
             arriba del contenido en todas las pantallas del operador. */}
-        <CockpitTopbar navItems={navItems} />
+        <CockpitTopbar navItems={navItems} searchRecentScope={searchRecentScope} />
 
         {/* Único scroller del contenido. Como vive en el layout, sobrevive a
             la navegación y conservaría el scroll de la pantalla anterior:
@@ -517,7 +519,7 @@ function RailGroup({
    "Nueva orden" ofrece dos cosas: ir a Mesas (tomar el pedido de una
    mesa) o abrir una FACTURA MANUAL directo — una cuenta sin mesa que se
    crea acá mismo y aterriza en Mesas con su ficha desplegada. */
-function CockpitTopbar({ navItems }: { navItems: NavEntry[] }) {
+function CockpitTopbar({ navItems, searchRecentScope }: { navItems: NavEntry[]; searchRecentScope?: string }) {
   const t = useTranslations("operator");
   const ux = useTranslations("workspaceUi");
   const router = useRouter();
@@ -562,7 +564,7 @@ function CockpitTopbar({ navItems }: { navItems: NavEntry[] }) {
 
   return (
     <div className="shrink-0 print:hidden flex min-h-16 items-center gap-2 lg:gap-3 border-b border-op-border bg-op-surface px-3 md:px-5">
-      <NavigationSearch items={navItems} />
+      <NavigationSearch items={navItems} recentScope={searchRecentScope} />
       <form
         role="search"
         onSubmit={submit}

@@ -321,6 +321,9 @@ async function OperatorLayoutContent({
         roleLabel={t("roleLabel", { name: tenant?.name ?? t("noRestaurant") })}
         tenantName={tenant?.name ?? t("noRestaurant")}
         userEmail={session.user.email}
+        searchRecentScope={
+          restaurantId ? `${restaurantId}:${session.user.id}` : `user:${session.user.id}`
+        }
         isAdmin={session.user.role === "platform_admin"}
         localeSwitcher={<LocaleSwitcher />}
         signOut={signOutRail}

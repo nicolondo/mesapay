@@ -53,6 +53,9 @@ afterEach(async () => {
   await db.auditEvent.deleteMany({ where: { actorUserId: { in: Object.values(users) } } });
 });
 afterAll(async () => {
+  // Encender el agente crea el prospecto del chat a nombre del dueño de la prueba.
+  const mine = Object.values(users);
+  await db.crmLead.deleteMany({ where: { OR: [{ assignedToUserId: { in: mine } }, { createdByUserId: { in: mine } }] } });
   await db.user.deleteMany({ where: { id: { in: Object.values(users) } } });
   vi.unstubAllEnvs();
   await db.$disconnect();

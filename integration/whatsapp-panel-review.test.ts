@@ -30,7 +30,6 @@ if (!["localhost", "127.0.0.1"].includes(database.hostname) || !/^\/mesapay_[a-z
 const SECRET = { msg: "SECRETO_MENSAJE_9911", name: "SECRETO_CONTACTO_8822", qr: "2@SECRETO_QR_7733", facts: "SECRETO_DATOS_6644", prop: "SECRETO_PROPUESTA_5555" };
 const users: Record<string, string> = {};
 const chats = new Set<string>();
-const leadsBefore = new Set<string>();
 
 beforeAll(async () => {
   vi.stubEnv("MESAPAY_SECRET_KEY", randomBytes(32).toString("hex"));
@@ -39,7 +38,6 @@ beforeAll(async () => {
     const key = role === "platform_admin" ? "admin2" : role;
     users[key] = (await db.user.create({ data: { email: `wa-rev-${key}-${randomUUID()}@example.test`, passwordHash: "x", role } })).id;
   }
-  for (const lead of await db.crmLead.findMany({ select: { id: true } })) leadsBefore.add(lead.id);
 });
 beforeEach(async () => {
   // Datos de plataforma únicos: no tocar nada ajeno.
@@ -60,9 +58,9 @@ afterEach(async () => {
   const keys = ["bulk", "send"].flatMap(b => [minute - 1, minute, minute + 1].map(m =>
     createHash("sha256").update(`wa-panel:${b}:${users.owner}:${m}`).digest("hex")));
   await db.rateLimitBucket.deleteMany({ where: { key: { in: keys } } });
-  // Prospectos creados al encender el agente (ensureLeadForChat).
-  const created = await db.crmLead.findMany({ select: { id: true } });
-  await db.crmLead.deleteMany({ where: { id: { in: created.map(l => l.id).filter(id => !leadsBefore.has(id)) } } });
+  // Prospectos creados al encender el agente (ensureLeadForChat) o por la prueba: sólo los de mis usuarios.
+  const mine = Object.values(users);
+  await db.crmLead.deleteMany({ where: { OR: [{ assignedToUserId: { in: mine } }, { createdByUserId: { in: mine } }] } });
 });
 afterAll(async () => {
   await db.user.deleteMany({ where: { id: { in: Object.values(users) } } });

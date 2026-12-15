@@ -205,12 +205,13 @@ Dentro de una ejecución se reintentan hasta dos veces los fallos de red,
 429 y 5xx transitorios. Si la ejecución falla, el turno sigue pendiente.
 El planificador de PostgreSQL espera 10 y 30 segundos, respetando el
 horario, antes del segundo y tercer intento del mismo turno. Los reinicios
-conservan este límite por mensaje entrante. Al agotar los intentos o no
-quedar presupuesto para el reintento, se avisa al dueño y se escala con
-código `other`, sin enviar al cliente. Un mensaje nuevo tiene su propio
-límite. El evaluador realiza una sola ejecución por caso y registra el fallo
-sin trasladar el reintento a otro caso.
-
+conservan este límite por mensaje entrante. Tres fallos de ejecución
+escalan al dueño con código `other`, sin enviar al cliente. Si el presupuesto
+o el límite por hora impiden reintentar, el resultado es `budget` y el
+chat queda inactivo sin escalado. Al agotar el presupuesto diario global,
+el dueño recibe como máximo un aviso por día de Bogotá. Cada mensaje nuevo
+tiene su propio límite de intentos. El evaluador realiza una sola ejecución
+por caso y registra el fallo sin trasladar el reintento a otro caso.
 
 El ajuste `markReadOnReply` está activo inicialmente. La confirmación se
 solicita después de la última comprobación del envío, únicamente para la
@@ -218,3 +219,10 @@ primera parte y sin esperar la red. WhatsApp no garantiza que ambas
 operaciones tengan éxito juntas. Una baja cancela las propuestas y la
 cola del agente, permite una sola confirmación fija validada sin marcar
 leído y conserva el bloqueo hasta que el dueño lo levante.
+
+El nombre provisional del prospecto creado desde WhatsApp se puede
+completar una sola vez mientras siga siendo el original. Las diferencias
+entre datos nuevos y existentes generan una nota con los nombres de los
+campos, sin copiar los valores aportados. El agente puede registrar hasta
+tres notas comerciales por ejecución y seis por chat y día de Bogotá,
+incluida la de discrepancias. Los avisos de escalado son independientes.

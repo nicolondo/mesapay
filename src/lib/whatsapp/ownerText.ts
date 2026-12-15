@@ -9,6 +9,7 @@ const messages = {
     session: "Conversación por WhatsApp: {count, plural, one {# mensaje} other {# mensajes}}",
     fields: { negocio: "negocio", ciudad: "ciudad", tipo: "tipo de negocio", sedes: "sedes", nombre: "nombre del contacto", cargo: "cargo", correo: "correo" },
     unverified: "Datos sin confirmar. Revisa las diferencias en {values}.",
+    budget: "Se agotó el presupuesto diario del agente de WhatsApp.",
     failedReply: "No pude responder. Revisa la conversación de WhatsApp.",
     escalation: "Hay una conversación de WhatsApp que requiere atención.",
   },
@@ -16,6 +17,7 @@ const messages = {
     session: "WhatsApp conversation: {count, plural, one {# message} other {# messages}}",
     fields: { negocio: "business", ciudad: "city", tipo: "business type", sedes: "locations", nombre: "contact name", cargo: "role", correo: "email" },
     unverified: "Unconfirmed information. Check the differences in {values}.",
+    budget: "The WhatsApp agent has reached its daily budget.",
     failedReply: "I couldn’t reply. Please check the WhatsApp conversation.",
     escalation: "A WhatsApp conversation needs your attention.",
   },
@@ -23,10 +25,11 @@ const messages = {
     session: "Conversa pelo WhatsApp: {count, plural, one {# mensagem} other {# mensagens}}",
     fields: { negocio: "empresa", ciudad: "cidade", tipo: "tipo de negócio", sedes: "unidades", nombre: "nome do contato", cargo: "cargo", correo: "e-mail" },
     unverified: "Dados sem confirmação. Confira as diferenças em {values}.",
+    budget: "O agente do WhatsApp atingiu o orçamento diário.",
     failedReply: "Não consegui responder. Confira a conversa no WhatsApp.",
     escalation: "Uma conversa do WhatsApp precisa da sua atenção.",
   },
-} satisfies Record<Locale, Record<"session" | "escalation" | "failedReply" | "unverified", string> & { fields: Record<Field, string> }>;
+} satisfies Record<Locale, Record<"session" | "escalation" | "failedReply" | "unverified" | "budget", string> & { fields: Record<Field, string> }>;
 
 const locale = isLocale(process.env.WHATSAPP_OWNER_LOCALE) ? process.env.WHATSAPP_OWNER_LOCALE : defaultLocale;
 export const ownerText = createTranslator({ locale, messages: messages[locale] });

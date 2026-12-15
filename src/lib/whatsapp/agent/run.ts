@@ -29,8 +29,8 @@ async function connection(tx: Tx, epoch: number) {
 type Target = { chat: { id: string }; link: { leadId: string; userId: string } };
 const backoff = [10_000, 30_000];
 
-async function alertOwner(notify: Notify, userId: string) {
-  await notify(userId, { title: "MESAPAY", body: ownerText("escalation"), url: "/admin/whatsapp", tag: "whatsapp" })
+async function alertOwner(notify: Notify, userId: string, kind: "escalation" | "budget" = "escalation") {
+  await notify(userId, { title: "MESAPAY", body: ownerText(kind), url: "/admin/whatsapp", tag: kind === "budget" ? "whatsapp-budget" : "whatsapp" })
     .catch(() => console.error("wa:push_failed"));
 }
 
@@ -43,9 +43,9 @@ function previousErrors(tx: Tx, chatId: string, lastInboundMessageId: string) {
 // Los reintentos breves de transporte ocurren dentro de la petición. El
 // límite de ejecuciones por turno, en cambio, sobrevive a cambios de época.
 async function retryTurn(tx: Tx, target: Target, now: Date, hours: Prisma.JsonValue,
-  failures: number, blocked = false): Promise<"error" | "escalated"> {
+  failures: number): Promise<"error" | "escalated"> {
   const wait = backoff[failures];
-  if (blocked || wait === undefined) {
+  if (wait === undefined) {
     await escalate(tx, target, { codigo: "other", nota: ownerText("failedReply") }, now);
     return "escalated";
   }
@@ -150,13 +150,21 @@ async function claim(epoch: number) {
     const loop = await count(config.loopWindowMinutes * 60000, "replied") >= config.maxRepliesPerWindow;
     // Un día civil de Bogotá empieza a las 05:00 UTC. rateLimit recibe
     // el reloj de la misma transacción y reserva presupuesto antes de la API.
-    const budget = !loop && (failures > backoff.length || config.dailyBudgetRuns <= 0 || await count(hour) >= config.maxRunsPerHour ||
-      !await rateLimit("wa:daily:" + link.userId, config.dailyBudgetRuns, 86400, { tx, now: new Date(+now - 5 * hour) }));
+    const bucket = { tx, now: new Date(+now - 5 * hour) };
+    const blocked = !loop && (failures > backoff.length || config.dailyBudgetRuns <= 0 ||
+      await count(hour) >= config.maxRunsPerHour);
+    const exhausted = !blocked && !loop && !await rateLimit("wa:daily:" + link.userId, config.dailyBudgetRuns, 86400, bucket);
+    const budget = blocked || exhausted;
+    const warn = exhausted && await rateLimit("wa:budget-notice:" + link.userId, 1, 86400, bucket);
     const run = await tx.waAgentRun.create({ data: {
       chatId: chat.id, chatVersionAtStart: chat.version, mode: chat.agentMode, trigger: "inbound",
       lastInboundMessageId: last.id, startedAt: now, model: modelName(),
+      ...(budget ? { outcome: "budget", finishedAt: now } : {}),
     } });
-    return { link, config, scope, loop, budget, chat, run, now, failures };
+    // Completar aquí el turno sin API. Ni una caída antes de notificar al
+    // dueño puede convertir un límite de gasto en un error reintentable.
+    if (budget) await tx.waChat.update({ where: { id: chat.id }, data: { ...idle, version } });
+    return { link, config, scope, loop, budget, warn, chat, run, now, failures };
   });
 }
 
@@ -197,6 +205,10 @@ export async function runNext(epoch: number, client: ClaudeClient, notify: Notif
   const job = await claim(epoch);
   if (!job) return false;
   const { chat, run, link, config } = job;
+  if (job.budget) {
+    if (job.warn) await alertOwner(notify, link.userId, "budget");
+    return true;
+  }
   const totals = usage();
   const session = new ToolSession(job.scope);
   let result: { messages?: string[]; code?: "pricing" | "other" } = {};
@@ -207,7 +219,7 @@ export async function runNext(epoch: number, client: ClaudeClient, notify: Notif
     return !!(current && allowed(current, job) && state?.agentEnabled && state.ownerUserId === link.userId &&
       state.desiredState === "connected" && state.status === "open" && state.leaseEpoch === epoch);
   };
-  if (!job.loop && !job.budget) {
+  if (!job.loop) {
     try {
       result = await respond({ client, model: run.model, effort: config.effort, facts: factsOf(config),
         messages: conversation(await readThread(chat.id, 60, undefined, run.lastInboundMessageId!), chat, config, job.now), session, totals, signal, active });
@@ -247,11 +259,10 @@ export async function runNext(epoch: number, client: ClaudeClient, notify: Notif
       }
       return finish(session.escalation ? "escalated" : "no_reply");
     }
-    if (failed || signal?.aborted || state.status !== "open" || job.budget && job.failures) {
+    if (failed || signal?.aborted || state.status !== "open") {
       if (c.agentState === "pending") return finish("superseded");
-      return finish(await retryTurn(tx, job, now, config.businessHours, job.failures, job.budget));
+      return finish(await retryTurn(tx, job, now, config.businessHours, job.failures));
     }
-    if (job.budget) return stop("budget");
     // Cambios administrativos y acuses no son mensajes pendientes. Las
     // intervenciones y cambios de permisos se comprueban antes por separado.
     const newerInbound = c.version !== run.chatVersionAtStart && c.agentState === "pending";

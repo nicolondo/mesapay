@@ -57,7 +57,8 @@ beforeEach(async () => {
     businessHours: { start: "00:00", end: "24:00" } } })).id;
   epoch = (await acquire(owner))!;
   const bucket = Math.floor((+(await databaseNow()) - 5 * 3600000) / day);
-  for (const b of [bucket, bucket + 1]) quotaKeys.add(createHash("sha256").update("wa:daily:" + owner + ":" + b).digest("hex"));
+  for (const b of [bucket, bucket + 1]) for (const kind of ["daily", "budget-notice"])
+    quotaKeys.add(createHash("sha256").update("wa:" + kind + ":" + owner + ":" + b).digest("hex"));
 });
 afterEach(async () => {
   await db.waChat.deleteMany({ where: { id: { in: chats.splice(0) } } });
@@ -387,18 +388,31 @@ it("recovers a third interrupted run by escalating once under the new lease", as
   expect(send).not.toHaveBeenCalled();
 });
 
-it("alerts the owner if the budget prevents completing a retry", async () => {
+it.each(["daily", "hourly", "disabled"])("ends a blocked retry as budget without escalation (%s)", async limit => {
   const c = await chat();
   await incoming(c.id);
-  await configure({ dailyBudgetRuns: 1 });
   send.mockRejectedValueOnce(new Error("unavailable"));
   await run();
+  await configure(limit === "hourly" ? { maxRunsPerHour: 1 } : { dailyBudgetRuns: limit === "disabled" ? 0 : 1 });
   await makeDue(c.id);
   await run();
   expect(send).toHaveBeenCalledOnce();
-  expect((await current(c.id)).agentState).toBe("escalated");
+  expect(await current(c.id)).toMatchObject({ agentState: "idle", escalationCode: null, replyDueAt: null });
+  expect(await db.waAgentRun.count({ where: { chatId: c.id, outcome: "budget" } })).toBe(1);
+  expect(await db.crmActivity.count({ where: { leadId: c.leadId!, type: "note" } })).toBe(0);
   expect(await queue(c.id)).toHaveLength(0);
-  expect(notify).toHaveBeenCalledOnce();
+  if (limit === "daily") {
+    const other = await chat();
+    await incoming(other.id);
+    await run();
+    await incoming(c.id);
+    await run();
+    expect((await current(other.id)).agentState).toBe("idle");
+    expect(notify).toHaveBeenCalledOnce();
+    expect(notify.mock.calls[0][0]).toBe(owner);
+    expect(JSON.stringify(notify.mock.calls[0][1])).not.toContain("private-client");
+    expect(JSON.stringify(notify.mock.calls[0][1])).toContain("presupuesto");
+  } else expect(notify).not.toHaveBeenCalled();
 });
 
 it("corrects two questions once over system without repeating customer text or tool effects", async () => {

@@ -7,7 +7,7 @@ import type { Locale } from "@/i18n/config";
 import type { WaEffort } from "@prisma/client";
 import { ApiError, api, errorCode, type AgentSettings, type AgentUsage } from "./client";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { FOLLOW_UP_MAX, validateSettingsForm, validFollowUpDay, type SettingsField, type SettingsForm } from "./settingsForm";
+import { FOLLOW_UP_MAX, followUpSave, validateSettingsForm, validFollowUpDay, type FollowUpBase, type SettingsField, type SettingsForm } from "./settingsForm";
 
 // Zonas horarias ofrecidas, con su nombre legible en el catálogo (el
 // servidor acepta cualquier zona IANA válida).
@@ -28,6 +28,8 @@ const DEFAULT_FOLLOW_UP_DAY = "3";
 const inputId = (field: SettingsField) => `wa-${field}`;
 
 type Loaded = AgentSettings & { usage: AgentUsage };
+type ErrorKey = SettingsField | "followUpNeedsApproval" | "followUpBase";
+type SaveFlags = { auto: boolean; cancel: boolean };
 
 /**
  * Aviso de la sección de seguimiento según el estado que da el agente.
@@ -78,14 +80,18 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
       .find(part => part.type === "timeZoneName")?.value ?? zone;
   const [settings, setSettings] = useState<Loaded | null>(null);
   const [form, setForm] = useState<SettingsForm | null>(null);
-  const [errors, setErrors] = useState<Partial<Record<SettingsField, string>>>({});
+  const [errors, setErrors] = useState<Partial<Record<ErrorKey, string>>>({});
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [confirmOn, setConfirmOn] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [switchError, setSwitchError] = useState<string | null>(null);
-  const [confirmAutoSend, setConfirmAutoSend] = useState(false);
+  // Diálogos de confirmación: envío automático (desde la casilla o al guardar) y
+  // cancelación de seguimientos pendientes (al guardar otras esperas o al reanudar).
+  const [confirm, setConfirm] = useState<null | { kind: "auto-checkbox" } | { kind: "auto-save" | "cancel-save"; flags: SaveFlags } | { kind: "cancel-resume" }>(null);
+  // El dueño ya confirmó el envío automático en este formulario (casilla o guardado).
+  const [autoConfirmed, setAutoConfirmed] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [resumeNotice, setResumeNotice] = useState<string | null>(null);
 
@@ -105,38 +111,61 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
     setErrors(current => ({ ...current, [key]: undefined }));
     setSaved(false);
   };
-  const described = (field: SettingsField, help?: string) =>
+  const described = (field: ErrorKey, help?: string) =>
     [help, errors[field] ? `wa-err-${field}` : undefined].filter(Boolean).join(" ") || undefined;
-  const errorText = (field: SettingsField) =>
+  const errorText = (field: ErrorKey) =>
     errors[field] ? <p id={`wa-err-${field}`} className="wa-field-error" role="alert">{errors[field]}</p> : null;
+  const base: FollowUpBase = { days: settings.followUpDays, needsApproval: settings.followUpNeedsApproval };
+  // El campo exacto que enfocar: el intervalo inválido, la casilla de aprobación o, plegada, el interruptor.
+  const focusTarget = (field: ErrorKey, current: SettingsForm) => {
+    if (field === "followUpDays") {
+      if (!current.followUpOn) return "wa-followUpOn";
+      const index = Math.max(0, current.followUpDays.findIndex(day => !validFollowUpDay(day)));
+      return index === 0 ? inputId("followUpDays") : `${inputId("followUpDays")}-${index}`;
+    }
+    if (field === "followUpNeedsApproval") return current.followUpOn ? "wa-followUpNeedsApproval" : "wa-followUpOn";
+    if (field === "followUpBase") return "wa-followup-title";
+    return inputId(field);
+  };
 
-  async function save(event: React.FormEvent) {
+  function save(event: React.FormEvent) {
     event.preventDefault();
-    if (!form) return;
+    void attemptSave({ auto: autoConfirmed, cancel: false });
+  }
+
+  async function attemptSave(flags: SaveFlags) {
+    if (!form || !settings) return;
     const result = validateSettingsForm(form);
     if (!result.ok) {
       setErrors(Object.fromEntries(Object.entries(result.errors).map(([k, code]) => [k, t(`settings.errors.${code}`)])));
       setError(t("settings.fixErrors"));
-      // El foco va al primer campo con error (en el orden de la pantalla).
+      // El foco va al primer campo con error (en el orden de la pantalla), al intervalo exacto.
       const first = FIELD_ORDER.find(field => field in result.errors);
-      if (first) requestAnimationFrame(() => document.getElementById(inputId(first))?.focus());
+      if (first) requestAnimationFrame(() => document.getElementById(focusTarget(first, form))?.focus());
       return;
     }
+    const { followUpDays, followUpNeedsApproval, ...core } = result.value;
+    const plan = followUpSave({ followUpDays, followUpNeedsApproval }, base);
+    // Antes de guardar: confirmar el envío automático y, si hay, la cancelación de lo pendiente.
+    if (plan.needsAutoConfirm && !flags.auto) { setConfirm({ kind: "auto-save", flags }); return; }
+    if (plan.daysChanged && settings.pendingFollowUps > 0 && !flags.cancel) { setConfirm({ kind: "cancel-save", flags }); return; }
     setSaving(true); setError(null); setSaved(false); setErrors({});
     try {
-      // Pasar a enviar sin aprobación ya se confirmó en su diálogo; el servidor lo exige explícito.
-      const autoSend = settings?.followUpNeedsApproval && !result.value.followUpNeedsApproval;
-      const value = await api<AgentSettings>("settings", { method: "PUT", body: autoSend ? { ...result.value, confirmAutoSend: true } : result.value });
+      const body = { ...core, ...plan.body, ...(plan.needsAutoConfirm ? { confirmAutoSend: true } : {}) };
+      const value = await api<AgentSettings>("settings", { method: "PUT", body });
       setSettings(current => current && { ...current, ...value });
       setForm(toForm(value));
+      setAutoConfirmed(false);
       setSaved(true);
     } catch (e) {
-      setError(t(`errors.${errorCode(e)}`));
-      // El servidor también marca qué campos rechazó.
-      if (e instanceof ApiError && e.fields?.length) {
-        setErrors(Object.fromEntries(e.fields.map(f => [
-          f === "businessHours" ? "start" : f === "followUpNeedsApproval" ? "followUpDays" : f, t("settings.errors.rejected"),
-        ])));
+      const code = errorCode(e);
+      setError(t(`errors.${code}`));
+      // Cada error en su campo, visible aunque la sección esté plegada.
+      const fields: ErrorKey[] = code === "settings_conflict" ? ["followUpBase"]
+        : e instanceof ApiError && e.fields?.length ? e.fields.map(f => (f === "businessHours" ? "start" : f) as ErrorKey) : [];
+      if (fields.length) {
+        setErrors(Object.fromEntries(fields.map(f => [f, f === "followUpBase" ? t("errors.settings_conflict") : t("settings.errors.rejected")])));
+        requestAnimationFrame(() => document.getElementById(focusTarget(fields[0], form))?.focus());
       }
     } finally {
       setSaving(false);
@@ -148,7 +177,7 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
     setResuming(true); setResumeNotice(null);
     try {
       const value = await api<AgentSettings>("settings/follow-up", { method: "POST", body: { action: "resume" } });
-      setSettings(current => current && { ...current, followUpApi: value.followUpApi, followUpBlockedAt: value.followUpBlockedAt });
+      setSettings(current => current && { ...current, followUpApi: value.followUpApi, followUpBlockedAt: value.followUpBlockedAt, pendingFollowUps: value.pendingFollowUps });
       setResumeNotice(t("settings.followUp.resumed"));
     } catch (e) {
       setResumeNotice(t(`errors.${errorCode(e)}`));
@@ -319,7 +348,7 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
 
       <section className="wa-card space-y-3" aria-labelledby="wa-followup-title">
         <div>
-          <h3 id="wa-followup-title" className="font-medium">{t("settings.followUp.title")}</h3>
+          <h3 id="wa-followup-title" className="font-medium" tabIndex={-1}>{t("settings.followUp.title")}</h3>
           <p className="mt-1 text-sm text-op-muted" id="wa-followup-help">{t("settings.followUp.help")}</p>
         </div>
         {followUpNotice(settings.followUpApi) === "stopped" && (
@@ -328,7 +357,9 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
               date: settings.followUpBlockedAt ? formatDate(settings.followUpBlockedAt, { locale: locale as Locale, dateStyle: "medium", timeStyle: "short" }) : "—",
             })}</p>
             <button type="button" className="mp-btn mp-btn--sm mp-btn--secondary" disabled={resuming} aria-busy={resuming}
-              onClick={() => void resumeFollowUps()}>{resuming ? t("working") : t("settings.followUp.resume")}</button>
+              onClick={() => settings.pendingFollowUps > 0 ? setConfirm({ kind: "cancel-resume" }) : void resumeFollowUps()}>
+              {resuming ? t("working") : t("settings.followUp.resume")}
+            </button>
           </div>
         )}
         {followUpNotice(settings.followUpApi) === "install" && (
@@ -337,11 +368,15 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
           </div>
         )}
         {resumeNotice && <p role="status" className="text-sm text-op-muted">{resumeNotice}</p>}
+        {/* Otra pestaña cambió esta sección: siempre visible, aunque esté plegada. */}
+        {errorText("followUpBase")}
         <label className="wa-check-label">
-          <input type="checkbox" className="wa-check" checked={form.followUpOn} aria-describedby="wa-followup-help"
+          <input id="wa-followUpOn" type="checkbox" className="wa-check" checked={form.followUpOn}
+            aria-describedby={described("followUpNeedsApproval", "wa-followup-help")}
             onChange={e => set("followUpOn", e.target.checked)} />
           <span>{t("settings.followUp.toggle")}</span>
         </label>
+        {!form.followUpOn && <>{errorText("followUpDays")}{errorText("followUpNeedsApproval")}</>}
         {form.followUpOn && (
           <>
             <fieldset className="wa-followup-days" aria-describedby={described("followUpDays", "wa-followup-days-help")}>
@@ -379,10 +414,12 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
               {errorText("followUpDays")}
             </fieldset>
             <label className="wa-check-label">
-              <input type="checkbox" className="wa-check" checked={form.followUpNeedsApproval} aria-describedby="wa-followup-approval-help"
-                onChange={e => e.target.checked ? set("followUpNeedsApproval", true) : setConfirmAutoSend(true)} />
+              <input id="wa-followUpNeedsApproval" type="checkbox" className="wa-check" checked={form.followUpNeedsApproval}
+                aria-describedby={described("followUpNeedsApproval", "wa-followup-approval-help")}
+                onChange={e => e.target.checked ? set("followUpNeedsApproval", true) : setConfirm({ kind: "auto-checkbox" })} />
               <span>{t("settings.followUp.approval")}</span>
             </label>
+            {errorText("followUpNeedsApproval")}
             <p id="wa-followup-approval-help" className="text-sm text-op-muted">
               {form.followUpNeedsApproval ? t("settings.followUp.approvalOnHelp") : t("settings.followUp.approvalOffHelp")}
             </p>
@@ -396,14 +433,34 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
         <button type="submit" className="mp-btn mp-btn--primary" disabled={saving} aria-busy={saving}>{saving ? t("working") : t("settings.save")}</button>
       </div>
 
-      {confirmAutoSend && (
+      {(confirm?.kind === "auto-checkbox" || confirm?.kind === "auto-save") && (
         <ConfirmDialog
           title={t("settings.followUp.autoSendTitle")}
           body={t("settings.followUp.autoSendBody")}
           confirmLabel={t("settings.followUp.autoSendConfirm")}
           danger
-          onConfirm={() => { set("followUpNeedsApproval", false); setConfirmAutoSend(false); }}
-          onClose={() => setConfirmAutoSend(false)}
+          onConfirm={() => {
+            const current = confirm;
+            setConfirm(null); setAutoConfirmed(true);
+            if (current.kind === "auto-checkbox") set("followUpNeedsApproval", false);
+            else void attemptSave({ ...current.flags, auto: true });
+          }}
+          onClose={() => setConfirm(null)}
+        />
+      )}
+      {(confirm?.kind === "cancel-save" || confirm?.kind === "cancel-resume") && (
+        <ConfirmDialog
+          title={t("settings.followUp.cancelTitle")}
+          body={t(confirm.kind === "cancel-save" ? "settings.followUp.cancelSaveBody" : "settings.followUp.cancelResumeBody", { count: settings.pendingFollowUps })}
+          confirmLabel={t("settings.followUp.cancelConfirm")}
+          danger
+          onConfirm={() => {
+            const current = confirm;
+            setConfirm(null);
+            if (current.kind === "cancel-save") void attemptSave({ ...current.flags, cancel: true });
+            else void resumeFollowUps();
+          }}
+          onClose={() => setConfirm(null)}
         />
       )}
 

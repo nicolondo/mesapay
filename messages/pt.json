@@ -12849,7 +12849,8 @@
       "unknown": "Algo deu errado. Tente de novo.",
       "identity_conflict": "Este número mudou de identidade no WhatsApp: revise-o antes de ligar o agente.",
       "disconnect_pending": "Aguarde o fim da desvinculação para vincular de novo.",
-      "not_connected": "Para ligar o agente, o WhatsApp precisa estar conectado. Veja a aba Conexão."
+      "not_connected": "Para ligar o agente, o WhatsApp precisa estar conectado. Veja a aba Conexão.",
+      "settings_conflict": "Estes ajustes mudaram em outra aba ou dispositivo. Recarregue a página para ver os atuais; nada foi salvo."
     },
     "connection": {
       "eyebrow": "Dispositivo conectado",
@@ -13021,7 +13022,8 @@
       "followUpNone": "Nenhum acompanhamento programado",
       "followUpPending": "Acompanhamento esperando sua aprovação em Propostas",
       "followUpOff": "Acompanhamento desligado em Ajustes",
-      "followUpStopped": "Acompanhamentos parados: veja em Ajustes"
+      "followUpStopped": "Acompanhamentos parados: veja em Ajustes",
+      "followUpInFlight": "Acompanhamento a caminho"
     },
     "author": {
       "contact": "Contato",
@@ -13113,7 +13115,7 @@
     },
     "proposals": {
       "title": "Mensagens propostas",
-      "lead": "Acompanhamentos que o agente propõe enviar. Nada sai até você aprovar.",
+      "lead": "Mensagens do agente que esperam sua aprovação antes de serem enviadas.",
       "emptyTitle": "Não há propostas pendentes",
       "emptyBody": "Quando o agente propuser um acompanhamento, você o verá aqui para aprovar, editar ou descartar.",
       "noText": "Sem texto",
@@ -13154,7 +13156,7 @@
         "help": "O agente pode perguntar de vez em quando se está tudo bem nas conversas em modo suporte que estão há alguns dias em silêncio. Nunca escreve para quem não escreveu para você antes, só faz isso dentro do horário de resposta e envia no máximo 20 acompanhamentos por dia. Passar uma conversa para suporte não envia nada na hora: o primeiro acompanhamento chega depois da primeira espera.",
         "toggle": "Fazer acompanhamento nas conversas em modo suporte",
         "daysLabel": "Quando perguntar",
-        "daysHelp": "Dias sem mensagens antes de cada acompanhamento (até 3, de 1 a 365). Contam desde a última mensagem ou desde que a conversa passou para suporte (ou foi retomada), o que for mais recente. Se o cliente responder, começa de novo. Mudar as esperas reinicia a contagem em todas as conversas em suporte: o primeiro acompanhamento chega depois da nova espera.",
+        "daysHelp": "Dias sem mensagens antes de cada acompanhamento (até 3, de 1 a 365). Contam desde a última mensagem ou desde que a conversa passou para suporte (ou foi retomada), o que for mais recente. Se o cliente responder, começa de novo. Mudar as esperas reinicia a contagem em todas as conversas em suporte e cancela os acompanhamentos pendentes (em Propostas ou por enviar): o primeiro acompanhamento chega depois da nova espera.",
         "remove": "Remover",
         "removeLabel": "Remover o acompanhamento {n}",
         "add": "Adicionar outro acompanhamento",
@@ -13167,10 +13169,14 @@
         "after": "Após",
         "daysShort": "dias",
         "dayLabel": "Acompanhamento {n}: dias sem mensagens antes de perguntar",
-        "stopped": "Em {date}, os acompanhamentos pararam por um erro do serviço de IA. Quando o serviço voltar a funcionar, retome-os.",
+        "stopped": "Em {date}, os acompanhamentos pararam por um erro do serviço de IA. Quando o serviço voltar a funcionar, retome-os: ao retomar, os acompanhamentos pendentes são cancelados e a contagem recomeça em todas as conversas em suporte.",
         "resume": "Retomar acompanhamentos",
         "resumed": "Acompanhamentos retomados.",
-        "installIssue": "Os acompanhamentos estão desativados por um problema de instalação. Fale com o suporte técnico."
+        "installIssue": "Os acompanhamentos estão desativados por um problema de instalação. Fale com o suporte técnico.",
+        "cancelTitle": "Cancelar os acompanhamentos pendentes?",
+        "cancelSaveBody": "Mudar as esperas cancela {count, plural, one {o acompanhamento pendente} other {os # acompanhamentos pendentes}} (em Propostas ou por enviar) e reinicia a contagem em todas as conversas em suporte.",
+        "cancelResumeBody": "Retomar cancela {count, plural, one {o acompanhamento pendente} other {os # acompanhamentos pendentes}} (em Propostas ou por enviar) e reinicia a contagem em todas as conversas em suporte.",
+        "cancelConfirm": "Sim, continuar"
       },
       "save": "Salvar ajustes",
       "saved": "Ajustes salvos.",

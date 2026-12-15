@@ -12849,7 +12849,8 @@
       "unknown": "Something went wrong. Please try again.",
       "identity_conflict": "This number changed identity on WhatsApp: review it before turning the agent on.",
       "disconnect_pending": "Wait for the unlinking to finish before linking again.",
-      "not_connected": "To turn the agent on, WhatsApp has to be connected. Check the Connection tab."
+      "not_connected": "To turn the agent on, WhatsApp has to be connected. Check the Connection tab.",
+      "settings_conflict": "These settings changed in another tab or device. Reload the page to see the current ones; nothing was saved."
     },
     "connection": {
       "eyebrow": "Linked device",
@@ -13021,7 +13022,8 @@
       "followUpNone": "No follow-up scheduled",
       "followUpPending": "Follow-up waiting for your approval in Proposals",
       "followUpOff": "Follow-up turned off in Settings",
-      "followUpStopped": "Follow-ups stopped: check them in Settings"
+      "followUpStopped": "Follow-ups stopped: check them in Settings",
+      "followUpInFlight": "Follow-up on its way"
     },
     "author": {
       "contact": "Contact",
@@ -13113,7 +13115,7 @@
     },
     "proposals": {
       "title": "Proposed messages",
-      "lead": "Follow-ups the agent proposes to send. Nothing goes out until you approve it.",
+      "lead": "Agent messages waiting for your approval before they’re sent.",
       "emptyTitle": "No pending proposals",
       "emptyBody": "When the agent proposes a follow-up, you'll see it here to approve, edit or discard.",
       "noText": "No text",
@@ -13154,7 +13156,7 @@
         "help": "The agent can check in now and then on support-mode chats that have been quiet for a few days. It never writes to anyone who hasn’t written to you first, only does so during reply hours and sends at most 20 follow-ups a day. Moving a chat to support doesn’t message it right away: the first follow-up comes after the first wait.",
         "toggle": "Follow up on support-mode chats",
         "daysLabel": "When to check in",
-        "daysHelp": "Days without messages before each follow-up (up to 3, from 1 to 365). They’re counted from the last message or from when the chat moved to support (or was resumed), whichever is later. If the customer replies, it starts over. Changing the waits restarts the count in every support chat: the first follow-up comes after the new wait.",
+        "daysHelp": "Days without messages before each follow-up (up to 3, from 1 to 365). They’re counted from the last message or from when the chat moved to support (or was resumed), whichever is later. If the customer replies, it starts over. Changing the waits restarts the count in every support chat and cancels pending follow-ups (in Proposals or waiting to be sent): the first follow-up comes after the new wait.",
         "remove": "Remove",
         "removeLabel": "Remove follow-up {n}",
         "add": "Add another follow-up",
@@ -13167,10 +13169,14 @@
         "after": "After",
         "daysShort": "days",
         "dayLabel": "Follow-up {n}: days without messages before checking in",
-        "stopped": "On {date}, follow-ups stopped because of an error in the AI service. Once the service works again, resume them.",
+        "stopped": "On {date}, follow-ups stopped because of an error in the AI service. Once the service works again, resume them: resuming cancels pending follow-ups and restarts the count in every support chat.",
         "resume": "Resume follow-ups",
         "resumed": "Follow-ups resumed.",
-        "installIssue": "Follow-ups are turned off because of an installation problem. Contact technical support."
+        "installIssue": "Follow-ups are turned off because of an installation problem. Contact technical support.",
+        "cancelTitle": "Cancel pending follow-ups?",
+        "cancelSaveBody": "Changing the waits cancels {count, plural, one {the pending follow-up} other {the # pending follow-ups}} (in Proposals or waiting to be sent) and restarts the count in every support chat.",
+        "cancelResumeBody": "Resuming cancels {count, plural, one {the pending follow-up} other {the # pending follow-ups}} (in Proposals or waiting to be sent) and restarts the count in every support chat.",
+        "cancelConfirm": "Yes, continue"
       },
       "save": "Save settings",
       "saved": "Settings saved.",

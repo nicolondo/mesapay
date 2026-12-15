@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateSettingsForm, validFollowUpDay, type SettingsForm } from "./settingsForm";
+import { followUpSave, validateSettingsForm, validFollowUpDay, type SettingsForm } from "./settingsForm";
 
 const base: SettingsForm = {
   agentName: "", effort: "medium", maxRunsPerHour: "12", maxRepliesPerWindow: "5", loopWindowMinutes: "10",
@@ -52,5 +52,32 @@ describe("seguimiento en soporte", () => {
   it("valida cada intervalo por separado para marcar el campo exacto", () => {
     expect(["1", "365", " 7 "].every(validFollowUpDay)).toBe(true);
     expect(["0", "366", "1.5", "", "x", "-1"].some(validFollowUpDay)).toBe(false);
+  });
+});
+
+describe("qué manda y qué confirma la sección de seguimiento", () => {
+  const on = (days: number[], needsApproval = true) => ({ followUpDays: days, followUpNeedsApproval: needsApproval });
+  it("sin cambios no manda nada (otro ajuste no toca el seguimiento)", () => {
+    expect(followUpSave(on([3, 7]), { days: [3, 7], needsApproval: true })).toEqual({ body: {}, needsAutoConfirm: false, daysChanged: false });
+    // Apagado con la aprobación desmarcada en el formulario: sigue siendo «apagado con aprobación».
+    expect(followUpSave(on([], false), { days: [], needsApproval: true }).body).toEqual({});
+  });
+  it("manda sólo lo cambiado, con la base vista", () => {
+    const base = { days: [3], needsApproval: true };
+    expect(followUpSave(on([3, 10]), base)).toEqual({ body: { followUpDays: [3, 10], followUpBase: base }, needsAutoConfirm: false, daysChanged: true });
+  });
+  it("apagar restablece la aprobación", () => {
+    const base = { days: [3], needsApproval: false };
+    expect(followUpSave(on([], false), base).body).toEqual({ followUpDays: [], followUpNeedsApproval: true, followUpBase: base });
+  });
+  it("confirma toda transición hacia el envío automático, y sólo esas", () => {
+    expect(followUpSave(on([3], false), { days: [3], needsApproval: true }).needsAutoConfirm).toBe(true);
+    // Secuencia de la revisión: guardado sin aprobación, apagado (con aprobación) y reencendido sin aprobación.
+    expect(followUpSave(on([5], false), { days: [], needsApproval: true }).needsAutoConfirm).toBe(true);
+    // Estado antiguo «apagado sin aprobación»: reencender también confirma.
+    expect(followUpSave(on([5], false), { days: [], needsApproval: false }).needsAutoConfirm).toBe(true);
+    // Ya era envío automático: cambiar las esperas no vuelve a preguntar.
+    expect(followUpSave(on([4], false), { days: [3], needsApproval: false }).needsAutoConfirm).toBe(false);
+    expect(followUpSave(on([3], true), { days: [3], needsApproval: false }).needsAutoConfirm).toBe(false);
   });
 });

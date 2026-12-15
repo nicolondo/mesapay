@@ -75,7 +75,18 @@ const base = {
   businessHours: { start: "07:00", end: "22:00", timeZone: "America/Bogota" },
   dailyBudgetRuns: 300, markReadOnReply: true, approvedFacts: "",
 };
-const put = (body: unknown) => settingsPut(req("/settings", "PUT", body));
+const putRaw = (body: unknown) => settingsPut(req("/settings", "PUT", body));
+/** Lo que una pestaña recién cargada ve de la sección de seguimiento. */
+async function seen() {
+  const row = await db.waAgentSettings.findUnique({ where: { id: "platform" } });
+  return { days: row?.followUpDays ?? [], needsApproval: row?.followUpNeedsApproval ?? true };
+}
+/** PUT como el panel: si toca el seguimiento, manda la base que acaba de ver. */
+async function put(body: Record<string, unknown>) {
+  const touches = "followUpDays" in body || "followUpNeedsApproval" in body;
+  return putRaw(touches && !("followUpBase" in body) ? { ...body, followUpBase: await seen() } : body);
+}
+const stored = () => db.waAgentSettings.findUniqueOrThrow({ where: { id: "platform" } });
 /** Una propuesta como las del agente: con su ejecución (trigger «followup» o «inbound»). */
 async function proposal(chatId: string, trigger: "followup" | "inbound", text = "¿Cómo te ha ido con MESAPAY?") {
   const run = await db.waAgentRun.create({ data: { chatId, trigger, mode: "support", chatVersionAtStart: 0, model: "m", outcome: "replied", finishedAt: new Date() } });
@@ -166,11 +177,12 @@ describe("próximo seguimiento en el hilo", () => {
     await db.waChat.update({ where: { id: c.id }, data: { agentMode: "support" } });
     const last = new Date(Date.now() - 10 * DAY);
     await db.waChat.update({ where: { id: c.id }, data: { lastMessageAt: last, lastInboundAt: last } });
+    await db.waMessage.create({ data: { chatId: c.id, waMessageId: randomUUID(), fromMe: false, author: "contact", kind: "text", sentAt: last, source: "live" } });
     const followUp = async () => (await (await chatGet(req(`/chats/${c.id}`), params({ id: c.id }))).json()).agent.followUp;
     const { followUpAnchorAt } = await db.waChat.findUniqueOrThrow({ where: { id: c.id } });
 
     // Antes del barrido: la regla del agente (3 días desde el ancla, más reciente que el último mensaje).
-    expect(await followUp()).toEqual({ enabled: true, next: new Date(+followUpAnchorAt + 3 * DAY).toISOString(), pending: false, stopped: false });
+    expect(await followUp()).toEqual({ enabled: true, next: new Date(+followUpAnchorAt + 3 * DAY).toISOString(), pending: false, inFlight: false, stopped: false });
     // Con la fecha que guardó el barrido (p. ej. desplazada por límites), esa manda.
     const stored = new Date(Date.now() + 4 * DAY);
     await db.waChat.update({ where: { id: c.id }, data: { nextFollowUpAt: stored } });
@@ -179,13 +191,13 @@ describe("próximo seguimiento en el hilo", () => {
     // Pendiente de aprobación: sin fecha.
     await db.waChat.update({ where: { id: c.id }, data: { nextFollowUpAt: null } });
     const pendingProposal = await proposal(c.id, "followup");
-    expect(await followUp()).toEqual({ enabled: true, next: null, pending: true, stopped: false });
+    expect(await followUp()).toEqual({ enabled: true, next: null, pending: true, inFlight: false, stopped: false });
     // Descartado tras el último mensaje del cliente: ciclo cerrado hasta que escriba.
     await proposalPost(req(`/proposals/${pendingProposal.id}`, "POST", { action: "reject" }), params({ id: pendingProposal.id }));
-    expect(await followUp()).toEqual({ enabled: true, next: null, pending: false, stopped: false });
+    expect(await followUp()).toEqual({ enabled: true, next: null, pending: false, inFlight: false, stopped: false });
 
     await put({ ...base, followUpDays: [] });
-    expect(await followUp()).toEqual({ enabled: false, next: null, pending: false, stopped: false });
+    expect(await followUp()).toEqual({ enabled: false, next: null, pending: false, inFlight: false, stopped: false });
     await db.waChat.update({ where: { id: c.id }, data: { agentMode: "sales" } });
     expect(await followUp()).toBeNull();
   });
@@ -261,6 +273,7 @@ describe("chat viejo recién pasado a soporte", () => {
     const c = await chat("Antiguo");
     const old = new Date(Date.now() - 40 * DAY);
     await db.waChat.update({ where: { id: c.id }, data: { agentMode: "sales", lastMessageAt: old, lastInboundAt: old } });
+    await db.waMessage.create({ data: { chatId: c.id, waMessageId: randomUUID(), fromMe: false, author: "contact", kind: "text", sentAt: old, source: "live" } });
     const before = Date.now();
     const { version } = await db.waChat.findUniqueOrThrow({ where: { id: c.id } });
     expect((await chatPatch(req(`/chats/${c.id}`, "PATCH", { action: "mode", version, mode: "support" }), params({ id: c.id }))).status).toBe(200);
@@ -269,5 +282,134 @@ describe("chat viejo recién pasado a soporte", () => {
     // Desde la entrada en soporte (ahora), no desde el último mensaje de hace 40 días.
     expect(+new Date(next) - before).toBeGreaterThanOrEqual(5 * DAY - 60_000);
     expect(+new Date(next) - Date.now()).toBeLessThanOrEqual(5 * DAY + 60_000);
+  });
+});
+
+describe("revisión T6 · 1: reencender nunca reactiva el envío automático sin confirmar", () => {
+  it("secuencia de la revisión: sin aprobación → apagar → reencender", async () => {
+    expect((await put({ ...base, followUpDays: [3], followUpNeedsApproval: false, confirmAutoSend: true })).status).toBe(200);
+    expect(await stored()).toMatchObject({ followUpDays: [3], followUpNeedsApproval: false });
+    // Apagar restablece la aprobación aunque el cuerpo no la mande.
+    expect((await put({ ...base, followUpDays: [] })).status).toBe(200);
+    expect(await stored()).toMatchObject({ followUpDays: [], followUpNeedsApproval: true });
+    // Reencender: con aprobación (sin diálogo) ...
+    expect((await put({ ...base, followUpDays: [5] })).status).toBe(200);
+    expect(await stored()).toMatchObject({ followUpDays: [5], followUpNeedsApproval: true });
+  });
+
+  it("toda transición hacia «encendido y sin aprobación» exige confirmAutoSend", async () => {
+    // Estado antiguo «apagado sin aprobación» (anterior a la regla): reencender exige confirmar.
+    await db.waAgentSettings.upsert({ where: { id: "platform" }, create: { id: "platform", followUpNeedsApproval: false }, update: { followUpDays: [], followUpNeedsApproval: false } });
+    const res = await put({ ...base, followUpDays: [5] });
+    expect(res.status).toBe(400);
+    expect((await res.json()).fields).toEqual(["followUpNeedsApproval"]);
+    expect(await stored()).toMatchObject({ followUpDays: [], followUpNeedsApproval: false });
+    expect((await put({ ...base, followUpDays: [5], confirmAutoSend: true })).status).toBe(200);
+    expect(await stored()).toMatchObject({ followUpDays: [5], followUpNeedsApproval: false });
+    // Ya en envío automático: cambiar las esperas no vuelve a pedir confirmación.
+    expect((await put({ ...base, followUpDays: [6] })).status).toBe(200);
+    // Apagado + aprobación desmarcada en el mismo cuerpo: queda apagado y con aprobación.
+    expect((await put({ ...base, followUpDays: [], followUpNeedsApproval: false })).status).toBe(200);
+    expect(await stored()).toMatchObject({ followUpDays: [], followUpNeedsApproval: true });
+  });
+});
+
+describe("revisión T6 · 2: dos pestañas y formularios viejos", () => {
+  it("guardar otro ajuste no toca el seguimiento ni cancela nada", async () => {
+    await put({ ...base, followUpDays: [3, 7] });
+    const c = await chat();
+    await db.waChat.update({ where: { id: c.id }, data: { agentMode: "support", lastMessageAt: new Date(Date.now() - 4 * DAY) } });
+    const pending = await proposal(c.id, "followup");
+    const { followUpAnchorAt } = await db.waChat.findUniqueOrThrow({ where: { id: c.id } });
+    // Pestaña vieja que no cambió la sección: no manda los campos de seguimiento.
+    expect((await putRaw({ ...base, agentName: "Laura" })).status).toBe(200);
+    expect(await stored()).toMatchObject({ agentName: "Laura", followUpDays: [3, 7] });
+    expect((await db.waOutbox.findUniqueOrThrow({ where: { id: pending.id } })).status).toBe("proposed");
+    expect((await db.waChat.findUniqueOrThrow({ where: { id: c.id } })).followUpAnchorAt).toEqual(followUpAnchorAt);
+  });
+
+  it("con una base obsoleta responde 409 y no escribe nada (tampoco los demás campos)", async () => {
+    await put({ ...base, followUpDays: [3] });
+    const stale = { days: [], needsApproval: true };
+    const res = await putRaw({ ...base, agentName: "Otra", followUpDays: [9], followUpBase: stale });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "settings_conflict" });
+    expect(await stored()).toMatchObject({ followUpDays: [3], agentName: null });
+    // Cambiar la sección sin decir qué se vio: 400 marcando followUpBase.
+    const missing = await putRaw({ ...base, followUpDays: [9] });
+    expect(missing.status).toBe(400);
+    expect((await missing.json()).fields).toEqual(["followUpBase"]);
+  });
+
+  it("carrera de dos PUT desde la misma base: uno gana, el otro 409 (20 rondas)", async () => {
+    for (let round = 0; round < 20; round++) {
+      await put({ ...base, followUpDays: [3] });
+      const view = await seen();
+      const [a, b] = await Promise.all([
+        putRaw({ ...base, followUpDays: [4], followUpBase: view }),
+        putRaw({ ...base, followUpDays: [6], followUpBase: view }),
+      ]);
+      expect([a.status, b.status].sort(), `ronda ${round}`).toEqual([200, 409]);
+      const winner = a.status === 200 ? [4] : [6];
+      expect((await stored()).followUpDays).toEqual(winner);
+    }
+    expect(panelErrors()).toEqual([]);
+  });
+});
+
+describe("revisión T6 · 3: lo que cancelan cambiar las esperas y reanudar", () => {
+  it("Ajustes dice cuántos seguimientos pendientes se cancelarían", async () => {
+    await put({ ...base, followUpDays: [3] });
+    const [a, b] = [await chat("A"), await chat("B")];
+    await proposal(a.id, "followup");
+    const queued = await proposal(b.id, "followup");
+    await db.waOutbox.update({ where: { id: queued.id }, data: { status: "queued" } });
+    await proposal(b.id, "inbound", "Respuesta normal");
+    expect((await (await settingsGet(req("/settings"))).json()).pendingFollowUps).toBe(2);
+    // Al cambiar las esperas el agente los cancela; el recuento vuelve a 0.
+    const res = await put({ ...base, followUpDays: [4] });
+    expect((await res.json()).pendingFollowUps).toBe(0);
+  });
+});
+
+describe("revisión T6 · 4: próximo seguimiento con el criterio del barrido", () => {
+  async function supportChat() {
+    const c = await chat();
+    await db.waChat.update({ where: { id: c.id }, data: { agentMode: "support" } });
+    const last = new Date(Date.now() - DAY);
+    await db.waChat.update({ where: { id: c.id }, data: { lastMessageAt: last, lastInboundAt: last } });
+    return c;
+  }
+  const followUp = async (id: string) => (await (await chatGet(req(`/chats/${id}`), params({ id }))).json()).agent.followUp;
+
+  it("en camino si hay uno en cola, enviándose, con su ejecución abierta o ya vencido; nunca una fecha pasada", async () => {
+    await put({ ...base, followUpDays: [3] });
+    const c = await supportChat();
+    await db.waMessage.create({ data: { chatId: c.id, waMessageId: randomUUID(), fromMe: false, author: "contact", kind: "text", sentAt: new Date(Date.now() - DAY), source: "live" } });
+    const out = await proposal(c.id, "followup");
+    for (const status of ["queued", "sending"] as const) {
+      await db.waOutbox.update({ where: { id: out.id }, data: { status } });
+      expect(await followUp(c.id)).toMatchObject({ inFlight: true, pending: false, next: null });
+    }
+    await db.waOutbox.update({ where: { id: out.id }, data: { status: "sent" } });
+    const run = await db.waAgentRun.create({ data: { chatId: c.id, trigger: "followup", mode: "support", chatVersionAtStart: 0, model: "m" } });
+    expect(await followUp(c.id)).toMatchObject({ inFlight: true, next: null });
+    await db.waAgentRun.update({ where: { id: run.id }, data: { outcome: "replied", finishedAt: new Date() } });
+    // Vencido a la espera del barrido (fecha guardada en el pasado).
+    await db.waChat.update({ where: { id: c.id }, data: { nextFollowUpAt: new Date(Date.now() - 3_600_000) } });
+    expect(await followUp(c.id)).toMatchObject({ inFlight: true, next: null });
+    await db.waChat.update({ where: { id: c.id }, data: { nextFollowUpAt: new Date(Date.now() + DAY) } });
+    expect((await followUp(c.id)).next).not.toBeNull();
+  });
+
+  it("sin fecha si el único mensaje del cliente está revocado o hay otro envío pendiente", async () => {
+    await put({ ...base, followUpDays: [3] });
+    const c = await supportChat();
+    const msg = await db.waMessage.create({ data: { chatId: c.id, waMessageId: randomUUID(), fromMe: false, author: "contact", kind: "text", sentAt: new Date(Date.now() - DAY), source: "live", revokedAt: new Date() } });
+    expect(await followUp(c.id)).toMatchObject({ next: null, inFlight: false, pending: false });
+    await db.waMessage.update({ where: { id: msg.id }, data: { revokedAt: null } });
+    expect((await followUp(c.id)).next).not.toBeNull();
+    await enqueue({ chatId: c.id, idempotencyKey: randomUUID(), author: "owner_panel", text: "hola" });
+    expect(await followUp(c.id)).toMatchObject({ next: null, inFlight: false });
   });
 });

@@ -12849,7 +12849,8 @@
       "unknown": "Algo salió mal. Inténtalo de nuevo.",
       "identity_conflict": "Este número cambió de identidad en WhatsApp: revísalo antes de encender el agente.",
       "disconnect_pending": "Espera a que termine la desvinculación para volver a vincular.",
-      "not_connected": "Para encender el agente, WhatsApp tiene que estar conectado. Revisa la pestaña Conexión."
+      "not_connected": "Para encender el agente, WhatsApp tiene que estar conectado. Revisa la pestaña Conexión.",
+      "settings_conflict": "Estos ajustes cambiaron en otra pestaña o dispositivo. Recarga la página para ver los actuales; no se guardó nada."
     },
     "connection": {
       "eyebrow": "Dispositivo vinculado",
@@ -13021,7 +13022,8 @@
       "followUpNone": "Sin seguimiento programado",
       "followUpPending": "Seguimiento esperando tu aprobación en Propuestas",
       "followUpOff": "Seguimiento apagado en Ajustes",
-      "followUpStopped": "Seguimientos detenidos: revísalos en Ajustes"
+      "followUpStopped": "Seguimientos detenidos: revísalos en Ajustes",
+      "followUpInFlight": "Seguimiento en camino"
     },
     "author": {
       "contact": "Contacto",
@@ -13113,7 +13115,7 @@
     },
     "proposals": {
       "title": "Mensajes propuestos",
-      "lead": "Seguimientos que el agente propone enviar. Nada sale hasta que lo apruebes.",
+      "lead": "Mensajes del agente que esperan tu aprobación antes de enviarse.",
       "emptyTitle": "No hay propuestas pendientes",
       "emptyBody": "Cuando el agente proponga un seguimiento, lo verás aquí para aprobarlo, editarlo o descartarlo.",
       "noText": "Sin texto",
@@ -13154,7 +13156,7 @@
         "help": "El agente puede preguntar de vez en cuando si todo anda bien en los chats en modo soporte que llevan unos días en silencio. Nunca escribe a quien no te ha escrito antes, solo lo hace dentro del horario de respuesta y envía como mucho 20 seguimientos al día. Pasar un chat a soporte no le escribe de inmediato: el primer seguimiento llega tras la primera espera.",
         "toggle": "Hacer seguimiento en los chats en modo soporte",
         "daysLabel": "Cuándo preguntar",
-        "daysHelp": "Días sin mensajes antes de cada seguimiento (hasta 3, de 1 a 365). Se cuentan desde el último mensaje o desde que el chat pasó a soporte (o se reanudó), lo más reciente. Si el cliente responde, se empieza de nuevo. Cambiar las esperas reinicia la cuenta en todos los chats en soporte: el primer seguimiento llega tras la nueva espera.",
+        "daysHelp": "Días sin mensajes antes de cada seguimiento (hasta 3, de 1 a 365). Se cuentan desde el último mensaje o desde que el chat pasó a soporte (o se reanudó), lo más reciente. Si el cliente responde, se empieza de nuevo. Cambiar las esperas reinicia la cuenta en todos los chats en soporte y cancela los seguimientos pendientes (en Propuestas o por enviar): el primer seguimiento llega tras la nueva espera.",
         "remove": "Quitar",
         "removeLabel": "Quitar el seguimiento {n}",
         "add": "Añadir otro seguimiento",
@@ -13167,10 +13169,14 @@
         "after": "Tras",
         "daysShort": "días",
         "dayLabel": "Seguimiento {n}: días sin mensajes antes de preguntar",
-        "stopped": "El {date} los seguimientos se detuvieron por un error del servicio de IA. Cuando el servicio funcione de nuevo, reanúdalos.",
+        "stopped": "El {date} los seguimientos se detuvieron por un error del servicio de IA. Cuando el servicio funcione de nuevo, reanúdalos: al reanudar se cancelan los seguimientos pendientes y la cuenta empieza de nuevo en todos los chats en soporte.",
         "resume": "Reanudar seguimientos",
         "resumed": "Seguimientos reanudados.",
-        "installIssue": "Los seguimientos están desactivados por un problema de instalación. Contacta a soporte técnico."
+        "installIssue": "Los seguimientos están desactivados por un problema de instalación. Contacta a soporte técnico.",
+        "cancelTitle": "¿Cancelar los seguimientos pendientes?",
+        "cancelSaveBody": "Cambiar las esperas cancela {count, plural, one {el seguimiento pendiente} other {los # seguimientos pendientes}} (en Propuestas o por enviar) y reinicia la cuenta en todos los chats en soporte.",
+        "cancelResumeBody": "Reanudar cancela {count, plural, one {el seguimiento pendiente} other {los # seguimientos pendientes}} (en Propuestas o por enviar) y reinicia la cuenta en todos los chats en soporte.",
+        "cancelConfirm": "Sí, continuar"
       },
       "save": "Guardar ajustes",
       "saved": "Ajustes guardados.",

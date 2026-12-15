@@ -111,3 +111,34 @@ export function validateSettingsForm(form: SettingsForm):
     followUpNeedsApproval: form.followUpNeedsApproval,
   } };
 }
+
+/** Lo que el panel cargó de la sección de seguimiento. */
+export type FollowUpBase = { days: number[]; needsApproval: boolean };
+
+const sameDays = (a: number[], b: number[]) => a.length === b.length && a.every((day, i) => day === b[i]);
+
+/**
+ * Qué mandar de la sección de seguimiento y qué confirmar antes:
+ * - sólo los campos que el dueño cambió respecto a lo cargado, con `followUpBase`
+ *   (el servidor responde 409 si lo guardado ya es otro: otra pestaña);
+ * - apagado siempre queda «con aprobación»;
+ * - pasar a «encendido y sin aprobación» desde otro estado pide confirmación;
+ * - cambiar las esperas cancela los seguimientos pendientes (lo hace el agente).
+ */
+export function followUpSave(value: Pick<ValidSettings, "followUpDays" | "followUpNeedsApproval">, base: FollowUpBase) {
+  const days = value.followUpDays;
+  const needsApproval = days.length ? value.followUpNeedsApproval : true;
+  const daysChanged = !sameDays(days, base.days);
+  const approvalChanged = needsApproval !== base.needsApproval;
+  const autoBefore = base.days.length > 0 && !base.needsApproval;
+  const autoAfter = days.length > 0 && !needsApproval;
+  return {
+    body: daysChanged || approvalChanged ? {
+      ...(daysChanged ? { followUpDays: days } : {}),
+      ...(approvalChanged ? { followUpNeedsApproval: needsApproval } : {}),
+      followUpBase: base,
+    } : {},
+    needsAutoConfirm: autoAfter && !autoBefore,
+    daysChanged,
+  };
+}

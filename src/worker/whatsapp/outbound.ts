@@ -63,7 +63,7 @@ export function typingMs(text: string) {
 
 export async function sendNext(
   epoch: number, socket: Transport, signal: AbortSignal,
-  delay = (ms: number) => wait(ms, undefined, { signal }),
+  delay: (ms: number) => Promise<void> = ms => wait(ms, undefined, { signal }),
 ) {
   const row = await claimNext(epoch);
   if (!row) return;

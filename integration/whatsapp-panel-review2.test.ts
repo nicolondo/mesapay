@@ -277,8 +277,12 @@ describe("Diagnóstico y vista previa", () => {
     await db.waOutbox.update({ where: { id: original.id }, data: { status: "failed", textEnc: foreign } });
     const res = await messagesPost(req(`/chats/${c.id}/messages`, "POST", { idempotencyKey: randomUUID(), retryOf: original.id }), params({ id: c.id }));
     expect(res.status).toBe(500);
-    expect(panelErrors()).toEqual([expect.objectContaining({ path: "/api/admin/whatsapp/chats/:id/messages", nodeCode: "ERR_OSSL_BAD_DECRYPT", prismaCode: null, sqlState: null })]);
-    expect(panelErrors()[0].frames.length).toBeGreaterThan(0);
+    // El código de OpenSSL depende de la versión de Node (Node 22 del CI no lo
+    // trae): sólo se exige lo que el arnés garantiza en cualquier entorno.
+    expect(panelErrors()).toEqual([expect.objectContaining({ path: "/api/admin/whatsapp/chats/:id/messages", prismaCode: null, sqlState: null })]);
+    const [cause] = panelErrors();
+    expect(cause.nodeCode === null || typeof cause.nodeCode === "string").toBe(true);
+    expect(cause.frames.some(frame => frame.startsWith("src/lib/crypto.ts:"))).toBe(true);
     expect(JSON.stringify(panelErrors())).not.toContain("4471");
   });
 

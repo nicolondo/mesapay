@@ -289,12 +289,84 @@ it("defers a turn to opening according to PostgreSQL time", async () => {
   expect(send).not.toHaveBeenCalled();
 });
 
-it("fails closed on provider errors, with no output or CRM edits", async () => {
+async function makeDue(chatId: string) {
+  await db.waChat.update({ where: { id: chatId }, data: { replyDueAt: new Date(+(await databaseNow()) - 1000) } });
+}
+
+it("backs off failed turns across restarts and escalates without sending on the third failure", async () => {
   const c = await chat();
   await incoming(c.id);
-  send.mockRejectedValueOnce(new Error("service unavailable"));
-  await run();
-  expect(await db.waAgentRun.findFirst({ where: { chatId: c.id } })).toMatchObject({ outcome: "error" });
+  send.mockRejectedValue(new Error("service unavailable"));
+  for (const delay of [10_000, 30_000]) {
+    const before = await databaseNow();
+    expect(await run()).toBe(true);
+    const state = await current(c.id);
+    expect(state.agentState).toBe("pending");
+    expect(+state.replyDueAt! - +before).toBeGreaterThanOrEqual(delay);
+    expect(await run()).toBe(false);
+    expect(notify).not.toHaveBeenCalled();
+    await release(owner, epoch);
+    epoch = (await acquire(owner))!;
+    await recoverRuns(epoch);
+    await makeDue(c.id);
+  }
+  expect(await run()).toBe(true);
+  const state = await current(c.id);
+  expect(state).toMatchObject({ agentState: "escalated", escalationCode: "other", replyDueAt: null });
+  expect(decrypt(state.escalationNoteEnc!)).toMatch(/no pude responder/i);
+  expect(notify).toHaveBeenCalledOnce();
+  expect(JSON.stringify(notify.mock.calls)).not.toContain("private-client");
+  expect(await run()).toBe(false);
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(await db.waAgentRun.count({ where: { chatId: c.id, outcome: "error" } })).toBe(2);
   expect(await queue(c.id)).toHaveLength(0);
-  expect((await current(c.id)).agentState).toBe("idle");
+});
+
+it("starts a fresh error allowance for a new inbound and keeps the new deadline on a stale failure", async () => {
+  const c = await chat();
+  await incoming(c.id);
+  send.mockRejectedValueOnce(new Error("service unavailable"))
+    .mockImplementationOnce(async () => { await incoming(c.id, "new question"); throw new Error("stale"); })
+    .mockRejectedValueOnce(new Error("another error"));
+  await run();
+  await makeDue(c.id);
+  await run();
+  expect(await run()).toBe(true);
+  expect((await current(c.id)).agentState).toBe("pending");
+  await makeDue(c.id);
+  await run();
+  expect(await queue(c.id)).toHaveLength(1);
+  expect(notify).not.toHaveBeenCalled();
+});
+
+it("recovers a third interrupted run by escalating once under the new lease", async () => {
+  const c = await chat();
+  const m = await incoming(c.id);
+  const now = await databaseNow();
+  for (let n = 0; n < 3; n++) {
+    await db.waAgentRun.create({ data: { chatId: c.id, trigger: "inbound", mode: "sales", model: "test",
+      lastInboundMessageId: m!.message.id, chatVersionAtStart: (await current(c.id)).version,
+      startedAt: new Date(+now - (3 - n) * 1000), outcome: n < 2 ? "error" : null } });
+  }
+  await db.waChat.update({ where: { id: c.id }, data: { agentState: "running" } });
+  await recoverRuns(epoch, notify);
+  await recoverRuns(epoch, notify);
+  expect(notify).toHaveBeenCalledOnce();
+  expect((await current(c.id)).agentState).toBe("escalated");
+  expect(await run()).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("alerts the owner if the budget prevents completing a retry", async () => {
+  const c = await chat();
+  await incoming(c.id);
+  await configure({ dailyBudgetRuns: 1 });
+  send.mockRejectedValueOnce(new Error("unavailable"));
+  await run();
+  await makeDue(c.id);
+  await run();
+  expect(send).toHaveBeenCalledOnce();
+  expect((await current(c.id)).agentState).toBe("escalated");
+  expect(await queue(c.id)).toHaveLength(0);
+  expect(notify).toHaveBeenCalledOnce();
 });

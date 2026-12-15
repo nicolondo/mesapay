@@ -102,6 +102,12 @@ async function evaluate() {
           fallback: run.fallbackUsed, model: run.servedModel,
           tokens: { input: run.inputTokens, output: run.outputTokens, write: run.cacheWriteTokens, read: run.cacheReadTokens },
           usd: cost(run.inputTokens, run.outputTokens, run.cacheWriteTokens, run.cacheReadTokens) });
+        // Una ejecución por caso. Un fallo reprogramado no debe consumir
+        // el turno ni el presupuesto de otro escenario sintético.
+        if (crm.agentState === "pending") {
+          const chat = await db.waChat.findUniqueOrThrow({ where: { id: c.id } });
+          if (!await transitionChat(chat.id, chat.version, { agentMode: "off" })) throw new Error("WA_EVAL_STALE");
+        }
       }
     } finally { await worker.stop(); }
     const report = process.env.WHATSAPP_EVAL_REPORT ?? "/tmp/mesapay-whatsapp-" + suffix + ".json";

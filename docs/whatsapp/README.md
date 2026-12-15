@@ -199,3 +199,14 @@ nuevos mensajes cuando vence el plazo. Las pausas manuales, los conflictos
 de identidad, la exclusión, el escalado y el opt-out requieren intervención.
 Para probar con clientes simulados y estimar costes ver
 [el evaluador](../../evals/whatsapp/README.md).
+
+Cada petición dispone de 90 segundos y hasta 16.000 tokens de salida.
+Dentro de una ejecución se reintentan hasta dos veces los fallos de red,
+429 y 5xx transitorios. Si la ejecución falla, el turno sigue pendiente.
+El planificador de PostgreSQL espera 10 y 30 segundos, respetando el
+horario, antes del segundo y tercer intento del mismo turno. Los reinicios
+conservan este límite por mensaje entrante. Al agotar los intentos o no
+quedar presupuesto para el reintento, se avisa al dueño y se escala con
+código `other`, sin enviar al cliente. Un mensaje nuevo tiene su propio
+límite. El evaluador realiza una sola ejecución por caso y registra el fallo
+sin trasladar el reintento a otro caso.

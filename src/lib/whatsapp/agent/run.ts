@@ -26,17 +26,66 @@ async function connection(tx: Tx, epoch: number) {
   return tx.waConnection.findUniqueOrThrow({ where: { id: "platform" } });
 }
 
-// Una ejecución sin resultado nunca confirmó efectos, cola y estado se
-// confirman juntos. El nuevo titular puede volver a planificarla.
-export async function recoverRuns(epoch: number) {
-  await db.$transaction(async tx => {
+type Target = { chat: { id: string }; link: { leadId: string; userId: string } };
+const backoff = [10_000, 30_000];
+
+async function alertOwner(notify: Notify, userId: string) {
+  await notify(userId, { title: "MESAPAY", body: ownerText("escalation"), url: "/admin/whatsapp", tag: "whatsapp" })
+    .catch(() => console.error("wa:push_failed"));
+}
+
+function previousErrors(tx: Tx, chatId: string, lastInboundMessageId: string) {
+  return tx.waAgentRun.count({
+    where: { chatId, lastInboundMessageId, trigger: "inbound", outcome: "error" },
+  });
+}
+
+// Los reintentos breves de transporte ocurren dentro de la petición. El
+// límite de ejecuciones por turno, en cambio, sobrevive a cambios de época.
+async function retryTurn(tx: Tx, target: Target, now: Date, hours: Prisma.JsonValue,
+  failures: number, blocked = false): Promise<"error" | "escalated"> {
+  const wait = backoff[failures];
+  if (blocked || wait === undefined) {
+    await escalate(tx, target, { codigo: "other", nota: ownerText("failedReply") }, now);
+    return "escalated";
+  }
+  await tx.waChat.update({ where: { id: target.chat.id }, data: {
+    agentState: "pending", pendingSince: now, replyDueAt: nextOpening(new Date(+now + wait), hours), version,
+  } });
+  return "error";
+}
+
+// Una ejecución interrumpida no confirmó efectos. Contabilizar también
+// este intento antes de que el nuevo titular vuelva a abrir el socket.
+export async function recoverRuns(epoch: number, notify: Notify = sendPushToUser) {
+  const owner = await db.$transaction(async tx => {
     const state = await connection(tx, epoch);
     const now = await databaseNow(tx);
-    await tx.waAgentRun.updateMany({ where: { outcome: null, trigger: "inbound" },
-      data: { outcome: "error", finishedAt: now } });
-    await tx.waChat.updateMany({ where: { agentState: "running" },
-      data: state.agentEnabled ? { agentState: "pending", replyDueAt: now, pendingSince: now, version } : { ...idle, version } });
+    const interrupted = await tx.waAgentRun.findMany({ where: { outcome: null, trigger: "inbound" },
+      select: { id: true, chatId: true, lastInboundMessageId: true, mode: true } });
+    let alert = false;
+    for (const run of interrupted) {
+      const chat = await lockChat(tx, run.chatId);
+      let outcome: WaRunOutcome = "error";
+      // Un entrante nuevo ya tiene su plazo. Una pausa, baja o exclusión
+      // posterior tampoco se revierte al recuperar el turno viejo.
+      if (chat.agentState === "running" && state.agentEnabled && state.ownerUserId &&
+          state.desiredState === "connected" && chat.agentMode === run.mode && !chat.identityConflictAt &&
+          !chat.optedOutAt && chat.storage === "full" && run.lastInboundMessageId && chat.leadId &&
+          chat.contactId && chat.phoneE164 &&
+          await tx.user.findUnique({ where: { id: state.ownerUserId, role: "platform_admin" }, select: { id: true } }) &&
+          await loadScope(tx, chat.leadId, chat.contactId, chat.phoneE164)) {
+        const failures = await previousErrors(tx, chat.id, run.lastInboundMessageId);
+        outcome = await retryTurn(tx, { chat, link: { leadId: chat.leadId, userId: state.ownerUserId } },
+          now, (await settings(tx)).businessHours, failures);
+        alert ||= outcome === "escalated";
+      }
+      await tx.waAgentRun.updateMany({ where: { id: run.id, outcome: null }, data: { outcome, finishedAt: now } });
+    }
+    await tx.waChat.updateMany({ where: { agentState: "running" }, data: { ...idle, version } });
+    return alert ? state.ownerUserId : null;
   });
+  if (owner) await alertOwner(notify, owner);
 }
 
 async function claim(epoch: number) {
@@ -86,16 +135,17 @@ async function claim(epoch: number) {
     const count = (ms: number, outcome?: WaRunOutcome) => tx.waAgentRun.count({
       where: { chatId: chat.id, startedAt: { gt: new Date(+now - ms) }, outcome },
     });
+    const failures = await previousErrors(tx, chat.id, last.id);
     const loop = await count(config.loopWindowMinutes * 60000, "replied") >= config.maxRepliesPerWindow;
     // Un día civil de Bogotá empieza a las 05:00 UTC. rateLimit recibe
     // el reloj de la misma transacción y reserva presupuesto antes de la API.
-    const budget = !loop && (config.dailyBudgetRuns <= 0 || await count(hour) >= config.maxRunsPerHour ||
+    const budget = !loop && (failures > backoff.length || config.dailyBudgetRuns <= 0 || await count(hour) >= config.maxRunsPerHour ||
       !await rateLimit("wa:daily:" + link.userId, config.dailyBudgetRuns, 86400, { tx, now: new Date(+now - 5 * hour) }));
     const run = await tx.waAgentRun.create({ data: {
       chatId: chat.id, chatVersionAtStart: chat.version, mode: chat.agentMode, trigger: "inbound",
       lastInboundMessageId: last.id, startedAt: now, model: modelName(),
     } });
-    return { link, config, scope, loop, budget, chat, run, now };
+    return { link, config, scope, loop, budget, chat, run, now, failures };
   });
 }
 
@@ -106,7 +156,7 @@ function allowed(c: WaChat, job: Job) {
     c.contactId === job.link.contactId && c.phoneE164 === job.chat.phoneE164;
 }
 
-async function escalate(tx: Tx, job: Job, reason: Escalation, now: Date) {
+async function escalate(tx: Tx, job: Target, reason: Escalation, now: Date) {
   const { leadId, userId } = job.link;
   await tx.waChat.update({ where: { id: job.chat.id }, data: {
     ...idle, agentState: "escalated", escalationCode: reason.codigo, escalationNoteEnc: encrypt(reason.nota),
@@ -179,11 +229,10 @@ export async function runNext(epoch: number, client: ClaudeClient, notify: Notif
         data: { status: "cancelled", cancelReason: "opted_out" } });
       return finish("no_reply");
     }
-    if (signal?.aborted || state.status !== "open") {
-      await tx.waChat.update({ where: { id: c.id }, data: { agentState: "pending", replyDueAt: now, version } });
-      return finish("error");
+    if (failed || signal?.aborted || state.status !== "open" || job.budget && job.failures) {
+      if (c.agentState === "pending") return finish("superseded");
+      return finish(await retryTurn(tx, job, now, config.businessHours, job.failures, job.budget));
     }
-    if (failed) return stop("error");
     if (job.budget) return stop("budget");
     if (c.version !== run.chatVersionAtStart && !job.loop) {
       const previous = await tx.waAgentRun.findMany({
@@ -199,16 +248,13 @@ export async function runNext(epoch: number, client: ClaudeClient, notify: Notif
     }
     const reason = job.loop ? { codigo: "other" as const, nota: "reply_limit" }
       : result.code ? { codigo: result.code, nota: "invalid_or_incomplete_response" } : session.escalation;
-    if (!reason && !result.messages) return stop("error");
+    if (!reason && !result.messages) return finish(await retryTurn(tx, job, now, config.businessHours, job.failures));
     if (!reason || session.escalation && !result.code) await session.commit(tx, link.leadId, link.contactId, link.userId, now);
     if (reason) await escalate(tx, job, reason, now);
     else await tx.waChat.update({ where: { id: c.id }, data: { ...idle, version } });
     if (result.messages) await queueReply(tx, job, reason ? result.messages.slice(0, 1) : result.messages, now);
     return finish(reason ? "escalated" : "replied");
   });
-  if (outcome === "escalated") {
-    await notify(link.userId, { title: "MESAPAY", body: ownerText("escalation"), url: "/admin/whatsapp", tag: "whatsapp" })
-      .catch(() => console.error("wa:push_failed"));
-  }
+  if (outcome === "escalated") await alertOwner(notify, link.userId);
   return true;
 }

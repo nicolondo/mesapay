@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { advancePastUncountedIfNeeded } from "./countSheetHelpers";
 import { PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
@@ -47,6 +48,7 @@ test("the definitive count asks to recount only differences, uncounted and moved
     // Primer conteo: Arroz, Azúcar y Leche cuadran; Café tiene faltante; Harina queda sin contar; Sal cuadra.
     for (const [name, value] of [["Arroz", "10"], ["Azúcar", "4"], ["Café", "2"], ["Leche", "8"], ["Sal", "2"]]) await quantity(page, name).fill(value);
     await page.getByRole("button", { name: "Ver preliminar", exact: true }).click();
+    await advancePastUncountedIfNeeded(page, "Ver preliminar de todos modos");
     await expect(page.getByRole("button", { name: "Iniciar conteo definitivo", exact: true })).toBeVisible();
     await expect(page.getByText(/solo tendrás que recontar lo que tuvo diferencia/)).toBeVisible();
 
@@ -58,6 +60,7 @@ test("the definitive count asks to recount only differences, uncounted and moved
     await db.stockMovement.create({ data: { restaurantId: restaurant.id, ingredientId: ingredients.Sal.id, kind: "adjust_out", qtyBase: -500, valueCents: -5000, createdAt: new Date(now + 1) } });
 
     await page.getByRole("button", { name: "Iniciar conteo definitivo", exact: true }).click();
+    await advancePastUncountedIfNeeded(page, "Iniciar conteo definitivo");
     await expect(scanner).toBeFocused();
     // Por recontar: Café (diferencia), Harina (sin contar), Leche y Sal (movimientos). Confirmados: Arroz y Azúcar.
     await expect(page.getByRole("heading", { name: "Por recontar 4", exact: true })).toBeVisible();

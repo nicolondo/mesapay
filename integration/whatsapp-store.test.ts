@@ -1,7 +1,7 @@
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { db } from "../src/lib/db";
-import { decrypt } from "../src/lib/crypto";
+import { decrypt, encrypt } from "../src/lib/crypto";
 import * as auth from "../src/lib/whatsapp/store/authKeys";
 import { acquire, readConnection, release, renew, writeConnection } from "../src/lib/whatsapp/store/connection";
 import { excludeChat, includeChat, resolveChat, transitionChat } from "../src/lib/whatsapp/store/chats";
@@ -153,7 +153,7 @@ it.each([true, false])("merges both histories, duplicates, CRM and outbox (LID f
   const merged = await chat(a.jid, b.jid);
   expect(merged).toMatchObject({
     id: pn.id, pnJid: pn.jid, lidJid: opaque.jid, phoneE164: pn.phoneE164,
-    agentMode: "support", leadId: lead.id, contactId: lead.contacts[0].id,
+    agentMode: "off", leadId: lead.id, contactId: lead.contacts[0].id,
   });
   expect(decrypt(merged.lastMessagePreviewEnc!)).toBe("último");
   expect((await chat(b.jid, a.jid)).id).toBe(merged.id);
@@ -161,7 +161,7 @@ it.each([true, false])("merges both histories, duplicates, CRM and outbox (LID f
   expect((await chat(pn.jid)).id).toBe(merged.id);
   expect(await db.waChat.findUnique({ where: { id: opaque.id } })).toBeNull();
   expect((await readThread(merged.id)).map(m => m.waMessageId).sort()).toEqual(["first", "last", "same", "same"]);
-  expect((await db.waOutbox.findUniqueOrThrow({ where: { id: queued.id } })).chatId).toBe(merged.id);
+  expect(await db.waOutbox.findUnique({ where: { id: queued.id } })).toMatchObject({ chatId: merged.id, status: "cancelled" });
 });
 
 it("resolves racing aliases once and refuses a contradictory mapping", async () => {
@@ -216,7 +216,8 @@ it("enqueues once, denies a stale epoch and grants only one concurrent claim", a
   const old = await acquire("old");
   const data = outgoing(c.id);
   const [row, again] = await Promise.all([enqueue(data), enqueue(data)]);
-  expect(again.id).toBe(row.id);
+  expect(again).toMatchObject({ id: row.id, conflict: false });
+  expect(await enqueue({ ...data, text: "changed" })).toMatchObject({ id: row.id, conflict: true });
   expect(row.textEnc).not.toContain(data.text);
   expect(row.waMessageId).toBeTruthy();
   await release("old", old!);
@@ -244,11 +245,11 @@ it("gates proposals, cancellation, backoff, retry with the same id and final fai
   expect(await reject(proposal.id)).toBe(false);
   const first = (await claimNext(epoch))!;
   expect(first.id).toBe(proposal.id);
-  const start = Date.now();
+  const [{ start }] = await db.$queryRaw<{ start: Date }[]>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS start`;
   expect(await markFailed(first, "offline", 2)).toBe(true);
   const row = await db.waOutbox.findUniqueOrThrow({ where: { id: proposal.id } });
   expect(row.status).toBe("queued");
-  expect(row.notBefore.getTime()).toBeGreaterThanOrEqual(start + 1000);
+  expect(row.notBefore.getTime()).toBeGreaterThanOrEqual(start.getTime() + 1000);
   await db.waOutbox.update({ where: { id: row.id }, data: { notBefore: relative(-1000) } });
   const last = (await claimNext(epoch))!;
   expect(last).toMatchObject({ waMessageId: first.waMessageId, attempts: 2 });
@@ -306,4 +307,100 @@ it("reconciles an echo recorded under the other alias before the pair became kno
   await chat(opaque.jid, pn.jid);
   expect(await readThread(pn.id)).toMatchObject([{ outboxId: row.id, author: "agent" }]);
   expect(await db.waOutbox.findUnique({ where: { id: row.id } })).toMatchObject({ status: "sent" });
+});
+
+it.each([true, false])("A3 never reactivates automation over human activity (PN manual: %s)", async pnManual => {
+  const pn = await chat(), opaque = await chat(lid());
+  const manual = pnManual ? pn : opaque;
+  const automated = pnManual ? opaque : pn;
+  await recordMessage({ ...incoming(manual.id), fromMe: true });
+  await transitionChat(automated.id, automated.version, {
+    agentMode: "sales", agentState: "pending", pendingSince: new Date(), replyDueAt: relative(30_000),
+  });
+  expect(await chat(automated.jid, manual.jid)).toMatchObject({
+    agentState: "idle", agentMode: "off", pendingSince: null, replyDueAt: null,
+  });
+});
+
+it.each(["pending", "running"] as const)("inherits the mode only for an empty PN and clears %s", async agentState => {
+  const pn = await chat(), opaque = await chat(lid());
+  await transitionChat(opaque.id, opaque.version, { agentMode: "sales", agentState, replyDueAt: new Date() });
+  await recordMessage(incoming(opaque.id));
+  expect(await chat(pn.jid, opaque.jid)).toMatchObject({ agentMode: "sales", agentState: "idle", replyDueAt: null });
+});
+
+it("A4 rewires run and summary pointers, retaining the outbox, agent run and strongest delivery status", async () => {
+  const pn = await chat(), opaque = await chat(lid());
+  const first = (await recordMessage(incoming(opaque.id, "dup")))!.message;
+  const winner = (await recordMessage(incoming(pn.id, "dup")))!.message;
+  const run = await db.waAgentRun.create({ data: {
+    chatId: opaque.id, trigger: "inbound", mode: "sales", chatVersionAtStart: 0, model: "test", lastInboundMessageId: first.id,
+  } });
+  await db.waChat.update({ where: { id: opaque.id }, data: { summaryEnc: encrypt("resumen"), summaryUpToMessageId: first.id } });
+  const outgoingRow = await enqueue(outgoing(opaque.id));
+  await recordMessage({ ...incoming(opaque.id, outgoingRow.waMessageId), fromMe: true });
+  await recordMessage({ ...incoming(pn.id, outgoingRow.waMessageId), fromMe: true, status: "read", agentRunId: run.id });
+  const merged = await chat(pn.jid, opaque.jid);
+  expect(merged.summaryUpToMessageId).toBe(winner.id);
+  expect(decrypt(merged.summaryEnc!)).toBe("resumen");
+  expect(await db.waAgentRun.findUnique({ where: { id: run.id } })).toMatchObject({ chatId: pn.id, lastInboundMessageId: winner.id });
+  const thread = await readThread(pn.id);
+  expect(thread).toHaveLength(2);
+  expect(thread.find(m => m.fromMe)).toMatchObject({ outboxId: outgoingRow.id, status: "read", agentRunId: run.id });
+});
+
+it("requires explicit opt-in and encrypts names and escalation notes", async () => {
+  const c = await chat();
+  const name = "nombre privado";
+  await resolveChat({ jid: c.jid, pushName: name });
+  await writeConnection({ displayName: name });
+  const row = await db.waConnection.findUniqueOrThrow({ where: { id: "platform" } });
+  expect(decrypt(row.displayNameEnc!)).toBe(name);
+  expect(await transitionChat(c.id, c.version, { agentState: "opted_out" })).toBe(true);
+  const out = await chat(c.jid);
+  expect(decrypt(out.pushNameEnc!)).toBe(name);
+  expect(out.optedOutAt).toBeInstanceOf(Date);
+  expect(await transitionChat(c.id, out.version, { agentState: "idle" })).toBe(false);
+  expect(await transitionChat(c.id, out.version, {
+    agentState: "escalated", optedOutAt: null, escalationCode: "billing", escalationNote: "nota privada",
+  })).toBe(true);
+  const updated = await chat(c.jid);
+  expect(decrypt(updated.escalationNoteEnc!)).toBe("nota privada");
+  expect((await excludeChat(c.id)).escalationNoteEnc).toBeNull();
+});
+
+it("rejects a contact of another lead in transitions and during a merge", async () => {
+  const user = await db.user.create({ data: { email: randomUUID() + "@example.invalid", role: "platform_admin", passwordHash: "unused" } });
+  users.push(user.id);
+  const fixture = async () => {
+    const lead = await db.crmLead.create({ data: {
+      name: "Fixture", countryCode: "CO", createdVia: "whatsapp", createdByUserId: user.id, assignedToUserId: user.id,
+      contacts: { create: { name: "Fixture" } },
+    }, include: { contacts: true } });
+    leads.push(lead.id);
+    return lead;
+  };
+  const a = await fixture(), b = await fixture();
+  const pn = await chat(), opaque = await chat(lid());
+  const bad = { leadId: a.id, contactId: b.contacts[0].id };
+  expect(await transitionChat(pn.id, pn.version, bad)).toBe(false);
+  await db.waChat.update({ where: { id: opaque.id }, data: bad });
+  expect(await chat(pn.jid, opaque.jid)).toMatchObject({ leadId: a.id, contactId: null });
+});
+
+it("uses the database clock when the process clock is wrong", async () => {
+  const c = await chat();
+  const epoch = await lease();
+  const row = await enqueue({ ...outgoing(c.id), notBefore: relative(-60_000) });
+  const now = Date.now();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(now - 86400_000);
+    const claim = (await claimNext(epoch))!;
+    expect(claim.id).toBe(row.id);
+    vi.setSystemTime(now + 86400_000);
+    await markFailed(claim, "offline");
+    const after = await db.waOutbox.findUniqueOrThrow({ where: { id: row.id } });
+    expect(Math.abs(after.notBefore.getTime() - now)).toBeLessThan(60_000);
+  } finally { vi.useRealTimers(); }
 });

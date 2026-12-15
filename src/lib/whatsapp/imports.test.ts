@@ -33,6 +33,8 @@ it("keeps the entire WhatsApp module graph importable by a standalone Node proce
           node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
         follow(node.moduleSpecifier.text);
       }
+      if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference) &&
+          ts.isStringLiteralLike(node.moduleReference.expression)) follow(node.moduleReference.expression.text);
       if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
         (ts.isIdentifier(node.expression) && node.expression.text === "require"))) {
         const [arg] = node.arguments;
@@ -44,7 +46,8 @@ it("keeps the entire WhatsApp module graph importable by a standalone Node proce
     walk(source);
   }
 
-  const files = ts.sys.readDirectory(path.join(root, "src/lib/whatsapp"), [".ts", ".tsx", ".mts", ".js", ".mjs", ".cjs"]);
+  const files = ["src/lib/whatsapp", "src/worker"].flatMap(dir =>
+    ts.sys.readDirectory(path.join(root, dir), [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"]));
   for (const file of files) visit(file, [path.relative(root, file)]);
   expect(seen.size).toBeGreaterThan(0);
   expect(failures).toEqual([]);

@@ -163,6 +163,14 @@ export class BaileysTransport implements Transport {
   private mappings = new Set<Promise<void>>();
   constructor(private readonly epoch: number) {}
 
+  pauseInput(paused: boolean) {
+    // Baileys 7.2.2 envuelve ws en WebSocketClient.socket y no expone
+    // pause en AbstractSocketClient. Limitar la dependencia a este adaptador.
+    const client = this.socket?.ws as unknown as { socket?: { pause(): void; resume(): void } } | undefined;
+    if (paused) client?.socket?.pause();
+    else client?.socket?.resume();
+  }
+
   async connect(receive: Receive) {
     const version = await webVersion();
     if (this.closed) return;
@@ -217,6 +225,15 @@ export class BaileysTransport implements Transport {
     });
     socket.ev.on("messages.upsert", ({ messages }) => {
       for (const raw of messages) {
+        const protocol = normalizeMessageContent(raw.message)?.protocolMessage;
+        if (!raw.key.fromMe && raw.key.remoteJid && protocol?.type === proto.Message.ProtocolMessage.Type.REVOKE &&
+            messageId(protocol.key?.id)) {
+          // messages.update no lleva la fecha del aviso (process-message.js:438).
+          const timestampMs = protocol.timestampMs ? toNumber(protocol.timestampMs)
+            : raw.messageTimestamp ? toNumber(raw.messageTimestamp) * 1000 : undefined;
+          emit({ type: "revoke", jid: raw.key.remoteJid, messageId: protocol.key.id, timestampMs });
+          continue;
+        }
         const message = projectMessage(raw);
         if (!message) continue;
         if (message.altJid) emit({ type: "message", message });

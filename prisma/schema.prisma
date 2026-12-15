@@ -5679,6 +5679,7 @@ enum WaConnectionError {
   wa_web_version_rejected
   network_retry
   auth_failed
+  auth_retry_exhausted
   logout_failed
   auth_error
   worker_failed
@@ -5740,6 +5741,9 @@ model WaConnection {
   owner              User?              @relation(fields: [ownerUserId], references: [id], onDelete: SetNull)
   agentEnabled       Boolean            @default(false)
   disconnectRequestedAt DateTime?
+  failedBatchCount   Int                @default(0)
+  authFailureCount   Int                @default(0)
+  authRetryAt        DateTime?
   leaseOwner         String?
   leaseEpoch         Int                @default(0)
   leaseExpiresAt     DateTime?
@@ -5877,6 +5881,7 @@ model WaMessage {
   textEnc     String?
   mediaMime   String?
   quotedWaId  String?
+  revokedAt   DateTime?
   sentAt      DateTime
   source      WaMessageSource
   status      WaDeliveryStatus @default(sent)
@@ -5984,6 +5989,8 @@ model WaAgentSettings {
 // Bandeja durable hasta confirmar recordMessage de TODO el bloque.
 // Un solo par de identidades por fila para poder purgarlo al excluir el chat.
 model WaHistoryBatch {
+  failedAt    DateTime?
+  firstSentAt DateTime?
   live       Boolean  @default(false)
   id         String   @id
   jid        String
@@ -5994,4 +6001,5 @@ model WaHistoryBatch {
   @@index([createdAt, id])
   @@index([jid])
   @@index([altJid])
+  @@index([live, failedAt, firstSentAt])
 }

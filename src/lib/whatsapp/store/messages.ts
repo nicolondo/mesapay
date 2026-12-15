@@ -43,7 +43,8 @@ export async function recordMessage(input: IncomingMessage, options: { epoch?: n
       });
     }
 
-    const human = options.pauseOnOwner && input.source === "live" && author === "owner_phone";
+    const human = options.pauseOnOwner && input.source === "live" && author === "owner_phone" &&
+      (!chat.lastAgentOutAt || sentAt > chat.lastAgentOutAt);
     if (human) {
       await tx.waOutbox.updateMany({
         where: { chatId, status: { in: ["queued", "proposed"] } },
@@ -55,7 +56,7 @@ export async function recordMessage(input: IncomingMessage, options: { epoch?: n
       where: { id: chatId },
       data: {
         ...(human && !chat.optedOutAt && chat.agentState !== "opted_out" ? {
-          agentState: "paused_human", pausedAt: await databaseNow(tx), pausedReason: "owner_phone",
+          agentState: "paused_human", pausedAt: new Date(Math.min(+sentAt, +await databaseNow(tx))), pausedReason: "owner_phone",
           pendingSince: null, replyDueAt: null, nextFollowUpAt: null,
         } : {}),
         ...(newer(chat.lastMessageAt) ? {

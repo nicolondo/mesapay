@@ -20,12 +20,13 @@ export type TransportEvent =
   | { type: "identity"; identity: Identity }
   | { type: "ack"; messageId: string }
   | { type: "rejected"; messageId: string; code: 463 | 479 }
-  | { type: "revoke"; jid: string; messageId: string }
+  | { type: "revoke"; jid: string; messageId: string; timestampMs?: number }
   | { type: "auth_error"; transient?: boolean };
 
 export type Receive = (event: TransportEvent) => Promise<void>;
 
 export interface Transport {
+  pauseInput(paused: boolean): void;
   connect(receive: Receive): Promise<void>;
   // La promesa confirma la escritura en el socket. El acuse llega por separado.
   sendText(jid: string, text: string, messageId: string): Promise<void>;

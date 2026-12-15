@@ -143,3 +143,28 @@ Se fuerza su vaciado en ese evento y antes del cierre local. Durante la
 parada se agrupan los entrantes pendientes en bloques cifrados marcados
 como tráfico en vivo. Se procesan con prioridad al arrancar. Los 90 s de
 systemd dejan margen para completar estas escrituras.
+
+### Recuperación de incidentes
+
+El proceso pausa la lectura de red al acumular 128 mensajes, cifra el
+excedente de la trama en curso en bloques de hasta 128 y lo guarda de
+inmediato. El adaptador de Baileys 7.2.2 usa la instancia de ws expuesta en
+`WebSocketClient.socket` para la contrapresión. Revisar este acceso al
+actualizar la biblioteca. Los pendientes en vivo se ordenan por hora de
+envío antes de permitir nuevas respuestas. El panel puede ocultar mensajes
+con `WaMessage.revokedAt` y mostrar un aviso si aumenta el contador acumulado
+`WaConnection.failedBatchCount`. Los bloques ilegibles quedan cifrados con
+`failedAt`, fuera de la cola. Revisar la clave de cifrado y las copias antes
+de rehabilitarlos.
+
+Los fallos de almacenamiento de claves aplazan la apertura del siguiente
+socket 10, 30, 90 y 270 segundos. El quinto deja `auth_retry_exhausted`.
+Revisar disco y PostgreSQL antes del reintento explícito del panel descrito
+arriba. Un latido con 30 segundos de sesión abierta reinicia el contador.
+Si PostgreSQL no acepta ninguna escritura tampoco puede guardar el contador.
+
+La baja pendiente conserva el bloqueo de escritura de claves. En 7.2.2
+`Socket/socket.js:600-629,1255-1298` captura el error al subir preclaves y
+emite `open`. El envío de `remove-companion-device` en las líneas 1033–1056
+usa el identificador de las credenciales existentes. Si no se logra abrir
+o enviar la orden, el aviso local es `logout_failed`.

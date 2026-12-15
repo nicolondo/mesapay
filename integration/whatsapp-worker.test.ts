@@ -532,7 +532,14 @@ it("R1 preserves credentials but allows restart on transient auth storage errors
   const next = makeWorker();
   await next.start();
   await next.control();
+  expect(sockets).toHaveLength(1);
+  await db.waConnection.update({ where: { id: "platform" }, data: { authRetryAt: new Date(Date.now() - 60_000) } });
+  await next.control();
   expect(sockets).toHaveLength(2);
+  await socket().emit({ type: "open" });
+  await db.waConnection.update({ where: { id: "platform" }, data: { connectedAt: new Date(Date.now() - 60_000) } });
+  await next.heartbeat();
+  expect((await readConnection()).authFailureCount).toBe(0);
 });
 
 it("N2 refuses reconnect while logout is pending and reports discarded writes", async () => {
@@ -584,4 +591,122 @@ it("revocation before history import creates a content-free tombstone", async ()
   await socket().emit({ type: "revoke", jid: m.jid, messageId: m.messageId });
   await worker.drain();
   expect(await readThread((await resolveChat({ jid: m.jid })).id)).toMatchObject([{ kind: "other", text: null }]);
+});
+
+it("C2 quarantines damaged live data once and continues draining healthy batches", async () => {
+  const { worker } = await boot();
+  const id = jid();
+  const bad = await db.waHistoryBatch.create({ data: { id: randomUUID(), jid: id, live: true, payloadEnc: "unreadable" } });
+  await socket().emit({ type: "history", messages: [message(id)] });
+  expect(await worker.drain()).toBe(true);
+  expect(await worker.drain()).toBe(true);
+  expect(await worker.drain()).toBe(false);
+  expect(await db.waHistoryBatch.findUnique({ where: { id: bad.id } })).toMatchObject({ failedAt: expect.any(Date) });
+  expect(await readConnection()).toMatchObject({ status: "open", failedBatchCount: 1 });
+  expect(await db.waMessage.count({ where: { chat: { jid: id } } })).toBe(1);
+  await worker.stop();
+  const next = await boot();
+  expect(await next.worker.drain()).toBe(false);
+  expect((await readConnection()).failedBatchCount).toBe(1);
+});
+
+it("C3 bounds pending live objects during a burst and spills before shutdown", async () => {
+  const { worker } = await boot();
+  const id = jid();
+  const batch = Array.from({ length: 2000 }, () => socket().emit({ type: "message", message: message(id) }));
+  const queued = worker.pendingMessages;
+  await Promise.all(batch);
+  expect(queued).toBeLessThanOrEqual(256);
+  expect(socket().pressure).toContain(true);
+  expect(socket().pressure.at(-1)).toBe(false);
+  const spilled = await db.waHistoryBatch.findMany({ where: { jid: id, live: true } });
+  expect(spilled.length).toBeGreaterThan(0);
+  const count = spilled.reduce((n, b) => n + JSON.parse(decrypt(b.payloadEnc)).messages.length, 0);
+  expect(count + await db.waMessage.count({ where: { chat: { jid: id } } })).toBe(batch.length);
+}, 45_000);
+
+it("C4 persists increasing auth backoff, stops after five and permits explicit intervention", async () => {
+  let { worker } = await boot();
+  let previous = 0;
+  for (let n = 1; n <= 5; n++) {
+    const before = Date.now();
+    await socket().emit({ type: "auth_error", transient: true });
+    await worker.stop();
+    const state = await readConnection();
+    expect(state.authFailureCount).toBe(n);
+    worker = makeWorker();
+    await worker.start();
+    await worker.control();
+    expect(sockets).toHaveLength(n);
+    if (n < 5) {
+      const ms = +state.authRetryAt! - before;
+      expect(ms).toBeGreaterThan(previous);
+      previous = ms;
+      await db.waConnection.update({ where: { id: "platform" }, data: { authRetryAt: new Date(before - 60_000) } });
+      await worker.control();
+      await socket().emit({ type: "open" });
+    } else {
+      expect(state.lastError).toBe("auth_retry_exhausted");
+      await writeConnection({ desiredState: "connected", status: "connecting", lastError: null });
+      await worker.control();
+      expect(sockets).toHaveLength(6);
+      expect((await readConnection()).authFailureCount).toBe(0);
+    }
+  }
+});
+
+it("C5 drains interrupted live batches oldest first without pausing for a stale human turn", async () => {
+  const { worker } = await boot();
+  const id = jid();
+  const c = await resolveChat({ jid: id });
+  await db.waChat.update({ where: { id: c.id }, data: { lastAgentOutAt: new Date() } });
+  worker.requestStop();
+  const turns = [10, 40, 20].map(t => ({ ...message(id, true), timestampMs: Date.now() - t * 1000 }));
+  await Promise.all(turns.map(m => socket().emit({ type: "message", message: m })));
+  await worker.stop();
+  const next = await boot();
+  await next.worker.drain();
+  const first = await db.waMessage.findFirstOrThrow({ where: { chatId: c.id } });
+  expect(first.waMessageId).toBe(turns[1].messageId);
+  while (await next.worker.drain()) { /* restore */ }
+  expect((await resolveChat({ jid: id })).agentState).toBe("idle");
+});
+
+it("C6 records a revocation timestamp and identifies the placeholder to the panel", async () => {
+  await boot();
+  const m = message(jid());
+  const timestampMs = Date.now() - 60_000;
+  await socket().emit({ type: "revoke", jid: m.jid, messageId: m.messageId, timestampMs });
+  expect(await readThread((await resolveChat({ jid: m.jid })).id)).toMatchObject([{
+    revokedAt: new Date(timestampMs), sentAt: new Date(timestampMs), text: null,
+  }]);
+});
+
+it("C7 can open the logout-only session despite a refused pre-key write", async () => {
+  const { worker, epoch } = await boot();
+  keyIds.push({ type: "creds", keyId: "me" });
+  const initial = await databaseAuth(epoch);
+  initial.state.creds.me = { id: jid(), name: "fixture" };
+  await initial.save();
+  await initial.finish();
+  expect(await requestDisconnect()).toBe("requested");
+  await worker.stop();
+  const transport = new FakeTransport();
+  const next = new WhatsAppWorker(async newEpoch => {
+    const failure = vi.fn();
+    const state = await databaseAuth(newEpoch, failure);
+    expect(state.state.creds.me?.id).toBe(initial.state.creds.me?.id);
+    // socket.js catches initialization failure before it emits open.
+    await expect(state.state.keys.set({ "pre-key": { "1": null } })).rejects.toThrow("WA_DISCONNECT_PENDING");
+    await expect(state.save()).rejects.toThrow("WA_DISCONNECT_PENDING");
+    await state.finish();
+    expect(failure).not.toHaveBeenCalled();
+    return transport;
+  });
+  workers.push(next);
+  await next.start();
+  await next.control();
+  expect(transport.logouts).toBe(1);
+  expect((await readConnection()).lastError).toBeNull();
+  expect(await db.waAuthKey.count()).toBe(0);
 });

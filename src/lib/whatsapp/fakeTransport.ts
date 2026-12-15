@@ -2,6 +2,8 @@ import type { Transport, Receive, TransportEvent } from "./transport";
 
 export class FakeTransport implements Transport {
   private receive?: Receive;
+  pressure: boolean[] = [];
+  pauseInput(paused: boolean) { this.pressure.push(paused); }
   connections = 0;
   closed = 0;
   logouts = 0;

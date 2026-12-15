@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { db } from "@/lib/db";
 import { clearAll } from "@/lib/whatsapp/store/authKeys";
-import { acquire, activeConnection, release, renew, writeConnection } from "@/lib/whatsapp/store/connection";
+import { acquire, activeConnection, authFailure, confirmStableAuth, release, renew, writeConnection } from "@/lib/whatsapp/store/connection";
 import type { Transport, TransportEvent, WireMessage } from "@/lib/whatsapp/transport";
 import { drainHistory, identity, inbound, revoke, stageHistory } from "./inbound";
 import { acknowledge, recoverSending, rejected, sendNext } from "./outbound";
@@ -12,6 +12,7 @@ type Factory = (epoch: number) => Promise<Transport>;
 type Session = { socket: Transport; abort: AbortController; open: boolean };
 type Change = Parameters<typeof writeConnection>[0];
 
+const highWater = 128;
 const fatalClose = new Map<number, NonNullable<Change["lastError"]>>([
   [440, "connection_replaced"], [405, "wa_web_version_rejected"], [403, "forbidden"], [411, "multidevice_mismatch"],
 ]);
@@ -30,7 +31,12 @@ export class WhatsAppWorker {
   private events = Promise.resolve();
   private staging = Promise.resolve();
   private stopping = false;
-  private readonly backlog: WireMessage[] = [];
+  private queued = 0;
+  private replaying = false;
+  private throttled?: Session;
+  private readonly persisting = new Set<Promise<void>>();
+  private spill?: { messages: WireMessage[]; saved: Promise<void>; flush: () => void };
+  get pendingMessages() { return this.queued + (this.spill?.messages.length ?? 0); }
   private failed = false;
   private readonly shutdown = new AbortController();
 
@@ -45,6 +51,7 @@ export class WhatsAppWorker {
     const epoch = await acquire(this.owner);
     if (!epoch) return false;
     this.epoch = epoch;
+    this.replaying = await this.hasLiveBacklog();
     await recoverSending(epoch);
     await this.publish({ lastHeartbeatAt: await databaseNow(), qr: null });
     return true;
@@ -58,6 +65,7 @@ export class WhatsAppWorker {
       return false;
     }
     await this.publish({ lastHeartbeatAt: await databaseNow() });
+    if (this.current?.open) await confirmStableAuth(this.epoch);
     return true;
   }
 
@@ -65,6 +73,10 @@ export class WhatsAppWorker {
     const session = this.current;
     if (!session) return;
     session.abort.abort();
+    if (this.throttled === session) {
+      session.socket.pauseInput(false);
+      this.throttled = undefined;
+    }
     try {
       if (logout) await session.socket.logout();
     } finally {
@@ -116,7 +128,7 @@ export class WhatsAppWorker {
       case "message": await inbound(event.message, this.epoch); break;
       case "ack": await acknowledge(event.messageId, this.epoch); break;
       case "rejected": return rejected(event.messageId, event.code, this.epoch);
-      case "revoke": return revoke(event.jid, event.messageId, this.epoch);
+      case "revoke": return revoke(event.jid, event.messageId, this.epoch, event.timestampMs);
       case "auth_error": return this.fatal(event.transient ? "auth_failed" : "auth_error");
     }
   }
@@ -128,8 +140,50 @@ export class WhatsAppWorker {
     this.failed = true;
     this.requestStop();
     console.error("wa:fatal", code);
-    this.failure ??= this.publish({ status: "error", lastError: code }).catch(() => {});
+    this.failure ??= (code === "auth_failed" ? authFailure(this.epoch)
+      : this.publish({ status: "error", lastError: code })).catch(() => {});
     return this.failure;
+  }
+
+  private async hasLiveBacklog() {
+    return !!await db.waHistoryBatch.findFirst({ where: { live: true, failedAt: null }, select: { id: true } });
+  }
+
+  private resumeInput() {
+    if (!this.throttled || this.persisting.size || this.queued > highWater / 2) return;
+    this.throttled.socket.pauseInput(false);
+    this.throttled = undefined;
+  }
+
+  // Pausar la lectura TCP no detiene la entrega síncrona de un upsert ya
+  // emitido. Sellar ese resto en bloques acotados sin encadenar sus eventos.
+  private persistLive(session: Session, message: WireMessage) {
+    this.replaying = true;
+    if (!this.throttled && !this.stopping && (this.queued >= highWater || this.persisting.size)) {
+      session.socket.pauseInput(true);
+      this.throttled = session;
+    }
+    if (!this.spill) {
+      const messages: WireMessage[] = [];
+      let flush!: () => void;
+      const saved = new Promise<void>(resolve => {
+        flush = () => {
+          if (this.spill?.messages !== messages) return;
+          this.spill = undefined;
+          resolve(stageHistory(this.epoch, messages, [], true));
+        };
+      }).catch(this.fail).finally(() => {
+        this.persisting.delete(saved);
+        this.resumeInput();
+      });
+      this.persisting.add(saved);
+      this.spill = { messages, saved, flush };
+      queueMicrotask(flush);
+    }
+    const batch = this.spill;
+    batch.messages.push(message);
+    if (batch.messages.length >= highWater) batch.flush();
+    return batch.saved;
   }
 
   private receive(session: Session, event: TransportEvent) {
@@ -140,15 +194,22 @@ export class WhatsAppWorker {
       this.staging = this.staging.catch(this.fail);
       return this.staging;
     }
+    if (event.type === "message") {
+      if (this.stopping || this.replaying || this.queued >= highWater) return this.persistLive(session, event.message);
+      this.queued++;
+    }
     const result = this.events.then(async () => {
       if (this.stopping && event.type === "message") {
-        this.backlog.push(event.message);
+        void this.persistLive(session, event.message);
         return;
       }
       // Un evento de datos ya aceptado fue acusado por Baileys. Persistirlo
       // aunque el socket haya cerrado mientras esperaba en la cola.
       const data = ["message", "identity", "ack", "rejected", "revoke", "auth_error"].includes(event.type);
       if (data || (this.current === session && !this.stopping)) await this.handle(event, session);
+    }).finally(() => {
+      if (event.type === "message") this.queued--;
+      this.resumeInput();
     });
     this.events = result.catch(this.fail);
     return result;
@@ -200,6 +261,8 @@ export class WhatsAppWorker {
       });
       return;
     }
+    if (state.authRetryAt && state.authRetryAt > await databaseNow()) return;
+    if (state.authFailureCount >= 5) return;
     if (this.current || Date.now() < this.retryAt || state.status === "error" &&
         (state.lastError === "auth_error" || [...fatalClose.values()].some(code => code === state.lastError))) return;
     await this.publish({ status: "connecting", lastError: null });
@@ -214,10 +277,16 @@ export class WhatsAppWorker {
 
   async send() {
     const session = this.current;
-    if (session?.open && !this.stopping) await sendNext(this.epoch, session.socket, session.abort.signal);
+    if (session?.open && !this.stopping && !this.replaying) await sendNext(this.epoch, session.socket, session.abort.signal);
   }
 
   async drain() {
+    if (this.replaying) {
+      if (this.persisting.size || this.queued) return false;
+      const pending = await this.hasLiveBacklog();
+      if (this.persisting.size || this.queued) return false;
+      this.replaying = pending;
+    }
     return drainHistory(this.epoch, () => this.stopping);
   }
 
@@ -232,10 +301,7 @@ export class WhatsAppWorker {
     try {
       await this.closeSocket().catch(this.fail);
       await this.events;
-      if (this.backlog.length) {
-        await stageHistory(this.epoch, this.backlog, [], true);
-        this.backlog.length = 0;
-      }
+      await Promise.all(this.persisting);
       await this.staging;
       await this.failure;
     } finally {

@@ -27,6 +27,8 @@ export async function writeConnection({ qr, displayName, ...data }: ConnectionCh
   const clear = qr === null || (data.status !== undefined && data.status !== "pairing");
   const change = {
     ...data,
+    ...(epoch === undefined && data.desiredState === "connected" && data.status === "connecting"
+      ? { authFailureCount: 0, authRetryAt: null } : {}),
     ...(epoch !== undefined && (data.status === "disconnected" || data.status === "logged_out")
       ? { disconnectRequestedAt: null } : {}),
     ...(displayName !== undefined ? { displayNameEnc: displayName === null ? null : encrypt(displayName) } : {}),
@@ -132,4 +134,29 @@ export async function requestDisconnect(): Promise<"requested" | "disconnected">
     } });
     return "disconnected";
   });
+}
+
+// El proceso y su arriendo pueden desaparecer. El límite de intentos no.
+// Sólo el titular puede cargar un fallo o declarar estable la sesión.
+export async function authFailure(epoch: number) {
+  const [failure] = await db.$queryRaw<{ authFailureCount: number }[]>`
+    UPDATE "WaConnection" SET "authFailureCount" = "authFailureCount" + 1,
+      "authRetryAt" = CASE WHEN "authFailureCount" < 4 THEN (clock_timestamp() AT TIME ZONE 'UTC')
+        + interval '10 seconds' * power(3, "authFailureCount") END,
+      status = 'error', "lastError" = CASE WHEN "authFailureCount" >= 4 THEN 'auth_retry_exhausted'
+        ELSE 'auth_failed' END::"WaConnectionError", "qrEnc" = NULL, "qrExpiresAt" = NULL,
+      "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
+    WHERE id = ${id} AND "leaseEpoch" = ${epoch} AND "leaseOwner" IS NOT NULL
+      AND "leaseExpiresAt" > clock_timestamp() AT TIME ZONE 'UTC'
+    RETURNING "authFailureCount"`;
+  if (!failure) throw new Error("WA_LEASE_LOST");
+}
+
+export async function confirmStableAuth(epoch: number) {
+  await db.$executeRaw`
+    UPDATE "WaConnection" SET "authFailureCount" = 0, "authRetryAt" = NULL,
+      "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
+    WHERE id = ${id} AND "leaseEpoch" = ${epoch} AND "leaseOwner" IS NOT NULL
+      AND "leaseExpiresAt" > clock_timestamp() AT TIME ZONE 'UTC' AND status = 'open'
+      AND "authFailureCount" > 0 AND "connectedAt" <= (clock_timestamp() AT TIME ZONE 'UTC') - interval '30 seconds'`;
 }

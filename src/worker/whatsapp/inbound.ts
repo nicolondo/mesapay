@@ -1,4 +1,5 @@
 import { messageId as validId, safeMessage } from "@/lib/whatsapp/wire";
+import { databaseNow } from "@/lib/whatsapp/store/clock";
 import type { Prisma } from "@prisma/client";
 import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
@@ -80,7 +81,7 @@ export async function stageHistory(epoch: number, messages: WireMessage[], ident
     groups.set(key, group);
   }
   // Descartar la agenda ajena al buzón antes de persistir datos personales.
-  if (aliases.size) {
+  if (!live && aliases.size) {
     const keys = [...aliases.keys()];
     const known = await db.waChat.findMany({ where: { OR: [
       { jid: { in: keys } }, { lidJid: { in: keys } }, { pnJid: { in: keys } },
@@ -91,17 +92,28 @@ export async function stageHistory(epoch: number, messages: WireMessage[], ident
     }
   }
   const batches: Prisma.WaHistoryBatchCreateManyInput[] = [];
+  // Los bloques en vivo pueden solaparse entre reinicios. Un evento por
+  // fila permite intercalarlos por sentAt sin descifrar toda la cola.
+  const size = live ? 1 : 25;
   for (const { ids, messages } of groups.values()) {
-    for (let i = 0; i < Math.max(1, messages.length); i += 25) {
-      const payload = JSON.stringify({ live, ids, messages: messages.slice(i, i + 25) });
+    messages.sort((a, b) => a.timestampMs - b.timestampMs);
+    for (let i = 0; i < Math.max(1, messages.length); i += size) {
+      const payload = JSON.stringify({ live, ids, messages: messages.slice(i, i + size) });
       batches.push({
         id: createHash("sha256").update(payload).digest("hex"), jid: ids.jid,
         live, altJid: ids.altJid, payloadEnc: encrypt(payload),
+        firstSentAt: messages[i] && new Date(messages[i].timestampMs),
       });
-      if (batches.length % 100 === 0) await setImmediate();
+      if (!live && batches.length % 100 === 0) await setImmediate();
     }
   }
 
+  if (live) {
+    // El llamante cede este bloque. Soltar los objetos originales antes
+    // del primer await incluso si el pool de PostgreSQL está ocupado.
+    messages.length = 0;
+    groups.clear();
+  }
   await db.$transaction(async tx => {
     if (!await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
     await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(873, 1)`;
@@ -124,9 +136,32 @@ export async function stageHistory(epoch: number, messages: WireMessage[], ident
 // El cursor es la fila pendiente: tras un corte el siguiente proceso repite
 // como máximo este bloque, y recordMessage deduplica las filas ya confirmadas.
 export async function drainHistory(epoch: number, interrupted: () => boolean) {
-  const batch = await db.waHistoryBatch.findFirst({ orderBy: [{ live: "desc" }, { createdAt: "asc" }, { id: "asc" }] });
+  const batch = await db.waHistoryBatch.findFirst({
+    where: { failedAt: null },
+    orderBy: [{ live: "desc" }, { firstSentAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+  });
   if (!batch) return false;
-  const payload: { ids: Identity; messages: WireMessage[] } = JSON.parse(decrypt(batch.payloadEnc));
+  let payload: { ids: Identity; messages: WireMessage[] };
+  try {
+    payload = JSON.parse(decrypt(batch.payloadEnc));
+    if (payload.ids?.jid !== batch.jid || !Array.isArray(payload.messages) ||
+        payload.messages.some(m => m?.jid !== batch.jid || !safeMessage(m))) throw new Error("WA_INVALID_BATCH");
+  } catch {
+    // Sólo aislar datos ilegibles. Un fallo de PostgreSQL debe conservar el
+    // cursor para el siguiente intento, sin clasificarlo como corrupción.
+    await db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "WaConnection" WHERE id = 'platform' FOR UPDATE`;
+      if (!await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
+      const changed = await tx.waHistoryBatch.updateMany({
+        where: { id: batch.id, failedAt: null }, data: { failedAt: await databaseNow(tx) },
+      });
+      if (changed.count) await tx.waConnection.update({
+        where: { id: "platform" }, data: { failedBatchCount: { increment: 1 } },
+      });
+    });
+    console.warn("wa:batch_unreadable");
+    return true;
+  }
   if (!payload.messages.length) await identity(payload.ids);
   for (const message of payload.messages) {
     if (interrupted()) return false;
@@ -137,7 +172,7 @@ export async function drainHistory(epoch: number, interrupted: () => boolean) {
 }
 
 
-export async function revoke(jid: string, messageId: string, epoch: number) {
+export async function revoke(jid: string, messageId: string, epoch: number, timestampMs?: number) {
   const primary = individual(jid);
   if (!primary || !validId(messageId)) return;
   // Un aviso de borrado puede adelantarse al drenado del historial. Dejar
@@ -149,16 +184,24 @@ export async function revoke(jid: string, messageId: string, epoch: number) {
       SELECT id, "lastMessageAt" FROM "WaChat" WHERE jid = ${primary} OR "lidJid" = ${primary}
         OR "pnJid" = ${primary} FOR UPDATE`;
     if (!chat) return;
+    const revokedAt = timestampMs && Number.isSafeInteger(timestampMs) && timestampMs > 0 && timestampMs <= 253402300799999
+      ? new Date(timestampMs) : await databaseNow(tx);
     const key = { chatId: chat.id, fromMe: false, waMessageId: messageId };
     const row = await tx.waMessage.findUnique({ where: { chatId_fromMe_waMessageId: key } });
     if (!row) {
       const state = await tx.waChat.findUnique({ where: { id: chat.id } });
       if (state?.storage === "full") await tx.waMessage.create({
-        data: { ...key, author: "contact", source: "history", kind: "other", sentAt: new Date() },
+        data: { ...key, author: "contact", source: "history", kind: "other", sentAt: revokedAt, revokedAt },
       });
       return;
     }
-    await tx.waMessage.update({ where: { id: row.id }, data: { textEnc: null, mediaMime: null, quotedWaId: null, kind: "other" } });
+    if (row.revokedAt) {
+      if (timestampMs) await tx.waMessage.update({ where: { id: row.id }, data: {
+        revokedAt, ...(row.source === "history" && +row.sentAt === +row.revokedAt ? { sentAt: revokedAt } : {}),
+      } });
+      return;
+    }
+    await tx.waMessage.update({ where: { id: row.id }, data: { revokedAt, textEnc: null, mediaMime: null, quotedWaId: null, kind: "other" } });
     await tx.waChat.update({ where: { id: chat.id }, data: {
       summaryEnc: null, summaryUpToMessageId: null, version: { increment: 1 },
       ...(+row.sentAt === chat.lastMessageAt?.getTime() ? { lastMessagePreviewEnc: null } : {}),

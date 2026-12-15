@@ -125,7 +125,11 @@ async function mergeMessages(tx: Tx, keep: string, remove: string) {
     UPDATE "WaChat" c SET "summaryUpToMessageId" = p.survivor
     FROM (${pairs}) p WHERE c."summaryUpToMessageId" = p.duplicate`;
   await tx.$executeRaw`
-    UPDATE "WaMessage" a SET "textEnc" = coalesce(a."textEnc", b."textEnc"),
+    UPDATE "WaMessage" a SET "revokedAt" = coalesce(a."revokedAt", b."revokedAt"),
+      "textEnc" = CASE WHEN a."revokedAt" IS NULL AND b."revokedAt" IS NULL THEN coalesce(a."textEnc", b."textEnc") END,
+      "mediaMime" = CASE WHEN a."revokedAt" IS NULL AND b."revokedAt" IS NULL THEN a."mediaMime" END,
+      "quotedWaId" = CASE WHEN a."revokedAt" IS NULL AND b."revokedAt" IS NULL THEN a."quotedWaId" END,
+      kind = CASE WHEN a."revokedAt" IS NULL AND b."revokedAt" IS NULL THEN a.kind ELSE 'other' END,
       "agentRunId" = coalesce(a."agentRunId", b."agentRunId"),
       status = CASE WHEN a.status = 'failed' THEN b.status WHEN b.status = 'failed' THEN a.status
                     ELSE greatest(a.status, b.status) END
@@ -203,7 +207,10 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
       });
     }
   }
-  const summary = hidden ? null : await tx.waChat.findFirst({
+  const revoked = !hidden && await tx.waMessage.findFirst({
+    where: { chatId: pn.id, revokedAt: { not: null } }, select: { id: true },
+  });
+  const summary = hidden || revoked ? null : await tx.waChat.findFirst({
     where: { id: { in: [pn.id, lid.id] }, summaryUpToMessageId: { not: null } },
     orderBy: [{ lastMessageAt: { sort: "desc", nulls: "last" } }, { id: "asc" }],
     select: { summaryEnc: true, summaryUpToMessageId: true },
@@ -226,7 +233,9 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
     lastInboundAt: latest(pn.lastInboundAt, lid.lastInboundAt),
     lastAgentOutAt: latest(pn.lastAgentOutAt, lid.lastAgentOutAt),
     lastHumanOutAt: latest(pn.lastHumanOutAt, lid.lastHumanOutAt),
-    lastMessageAt: recent.lastMessageAt, lastMessagePreviewEnc: recent.lastMessagePreviewEnc,
+    lastMessageAt: recent.lastMessageAt, lastMessagePreviewEnc: revoked && recent.lastMessageAt &&
+      await tx.waMessage.findFirst({ where: { chatId: pn.id, sentAt: recent.lastMessageAt, revokedAt: { not: null } } })
+      ? null : recent.lastMessagePreviewEnc,
     summaryEnc: summary?.summaryEnc ?? null, summaryUpToMessageId: summary?.summaryUpToMessageId ?? null,
     version: { increment: 1 },
     ...(hidden ? excluded : {}),

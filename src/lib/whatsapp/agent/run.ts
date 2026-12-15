@@ -21,6 +21,7 @@ type Notify = (userId: string, payload: PushPayload) => Promise<unknown>;
 const idle = { agentState: "idle", pendingSince: null, replyDueAt: null } as const;
 const version = { increment: 1 };
 const hour = 3600000;
+const maxPendingAgeMs = 12 * hour;
 
 async function connection(tx: Tx, epoch: number) {
   if (!await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
@@ -51,7 +52,7 @@ async function retryTurn(tx: Tx, target: Target, now: Date, hours: Prisma.JsonVa
     return "escalated";
   }
   await tx.waChat.update({ where: { id: target.chat.id }, data: {
-    agentState: "pending", pendingSince: now, replyDueAt: nextOpening(new Date(+now + wait), hours), version,
+    agentState: "pending", replyDueAt: nextOpening(new Date(+now + wait), hours), version,
   } });
   return "error";
 }
@@ -91,7 +92,7 @@ export async function recoverRuns(epoch: number, notify: Notify = sendPushToUser
     // Si quedó un running sin su fila de ejecución, recuperar también el
     // trabajo pendiente. Una ejecución vigente excluye al chat del barrido.
     await tx.waChat.updateMany({ where: { agentState: "running", runs: { none: { outcome: null } } },
-      data: { agentState: "pending", pendingSince: now, replyDueAt: now, version } });
+      data: { agentState: "pending", replyDueAt: now, version } });
     return alert ? state.ownerUserId : null;
   });
   if (owner) await alertOwner(notify, owner);
@@ -133,24 +134,35 @@ async function claim(epoch: number) {
       await tx.waChat.update({ where: { id: chat.id }, data: { ...idle, version } });
       return;
     }
+    const inbound = { chatId: chat.id, fromMe: false, author: "contact", source: "live", revokedAt: null,
+      kind: { notIn: ["reaction", "sticker"] } } satisfies Prisma.WaMessageWhereInput;
     const last = await tx.waMessage.findFirst({
-      where: { chatId: chat.id, fromMe: false, author: "contact", source: "live", revokedAt: null, kind: { notIn: ["reaction", "sticker"] } },
-      orderBy: [{ sentAt: "desc" }, { id: "desc" }], select: { id: true },
+      where: inbound, orderBy: [{ sentAt: "desc" }, { id: "desc" }], select: { id: true, sentAt: true },
     });
     if (!last) {
       await tx.waChat.update({ where: { id: chat.id }, data: { ...idle, version } });
       return;
     }
+    // El primer pendiente pudo ser revocado o quedar respondido mientras
+    // llegaban más mensajes. No limitar la búsqueda a la ventana del modelo.
+    const answeredAt = Math.max(+(chat.lastHumanOutAt ?? 0), +(chat.lastAgentOutAt ?? 0));
+    const first = chat.pendingSince && chat.pendingSince < last.sentAt
+      ? await tx.waMessage.findFirst({
+        where: { ...inbound, sentAt: { gte: chat.pendingSince, gt: new Date(answeredAt) } },
+        orderBy: { sentAt: "asc" }, select: { sentAt: true },
+      }) : null;
+    const oldest = first?.sentAt ?? last.sentAt;
+    const stale = +now - +oldest > maxPendingAgeMs;
     const failures = await previousErrors(tx, chat.id, last.id);
-    if (config.dailyBudgetRuns <= 0 && !failures) {
+    if (!stale && config.dailyBudgetRuns <= 0 && !failures) {
       await tx.waChat.update({ where: { id: chat.id }, data: { ...idle, version } });
       return;
     }
     const limits = await chatLimits(tx, chat.id, now, config);
-    const loop = limits.loop.blocked;
+    const handoff = stale || limits.loop.blocked;
     const daily = dailyQuota(tx, now, link.userId, config.dailyBudgetRuns);
-    const blocked = !loop && (failures > backoff.length || config.dailyBudgetRuns <= 0 || limits.hourly.blocked);
-    const exhausted = !blocked && !loop && !await daily.reserve();
+    const blocked = !handoff && (failures > backoff.length || config.dailyBudgetRuns <= 0 || limits.hourly.blocked);
+    const exhausted = !blocked && !handoff && !await daily.reserve();
     const budget = blocked || exhausted;
     const warn = exhausted && await daily.notice();
     const run = await tx.waAgentRun.create({ data: {
@@ -161,7 +173,7 @@ async function claim(epoch: number) {
     // Completar aquí el turno sin API. Ni una caída antes de notificar al
     // dueño puede convertir un límite de gasto en un error reintentable.
     if (budget) await tx.waChat.update({ where: { id: chat.id }, data: { ...idle, version } });
-    return { link, config, scope, loop, budget, warn, chat, run, now, failures };
+    return { link, config, scope, handoff, oldest, budget, warn, chat, run, now, failures };
   });
 }
 
@@ -216,7 +228,7 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
     return !!(current && allowed(current, job) && state?.agentEnabled && state.ownerUserId === link.userId &&
       sessionOpen(state) && state.leaseEpoch === epoch);
   };
-  if (!job.loop) {
+  if (!job.handoff) {
     try {
       const [thread, previous] = await Promise.all([
         readThread(chat.id, 60, undefined, run.lastInboundMessageId!), readPreviousReplies(chat.id),
@@ -251,13 +263,15 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
     if (!state.agentEnabled || state.ownerUserId !== link.userId || !sessionCanResume(state) ||
         !await tx.user.findUnique({ where: { id: link.userId, role: "platform_admin" }, select: { id: true } }) ||
         !allowed(c, job) || !await loadScope(tx, link.leadId, link.contactId, c.phoneE164!)) return stop("no_reply");
+    // Una llamada al agente o al juez también puede cruzar el límite.
+    const expired = +now - +job.oldest > maxPendingAgeMs;
     if (session.optedOut) {
       await cancelForOptOut(tx, c.id);
       if (session.escalation) await escalate(tx, job, session.escalation, now);
       await tx.waChat.update({ where: { id: c.id }, data: {
         ...idle, agentState: "opted_out", optedOutAt: now, nextFollowUpAt: null, version,
       } });
-      if (result.messages && !signal?.aborted && sessionOpen(state)) {
+      if (!expired && result.messages && !signal?.aborted && sessionOpen(state)) {
         await queueReply(tx, job, result.messages.slice(0, 1), now);
         return finish(session.escalation ? "escalated" : "replied");
       }
@@ -272,6 +286,10 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
       } });
       return finish("no_reply");
     }
+    if (expired) {
+      await escalate(tx, job, { codigo: "other", nota: ownerText("staleInbound") }, now);
+      return finish("escalated");
+    }
     if (failed) {
       if (c.agentState === "pending") return finish("superseded");
       return finish(await retryTurn(tx, job, now, config.businessHours, job.failures));
@@ -279,7 +297,7 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
     // Cambios administrativos y acuses no son mensajes pendientes. Las
     // intervenciones y cambios de permisos se comprueban antes por separado.
     const newerInbound = c.version !== run.chatVersionAtStart && c.agentState === "pending";
-    if (newerInbound && !job.loop) {
+    if (newerInbound && !job.handoff) {
       const previous = await tx.waAgentRun.findMany({
         where: { chatId: c.id, id: { not: run.id } }, orderBy: [{ startedAt: "desc" }, { id: "desc" }],
         select: { outcome: true }, take: 2,
@@ -291,7 +309,7 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
         return finish("superseded");
       }
     }
-    const reason = job.loop ? { codigo: "other" as const, nota: "reply_limit" }
+    const reason = job.handoff ? { codigo: "other" as const, nota: "reply_limit" }
       : result.code ? { codigo: result.code, nota: "invalid_or_incomplete_response" } : session.escalation;
     if (!reason && !result.messages) return finish(await retryTurn(tx, job, now, config.businessHours, job.failures));
     if (!reason || session.escalation && !result.code) await session.commit(tx, c.id, link.leadId, link.contactId, link.userId, now);

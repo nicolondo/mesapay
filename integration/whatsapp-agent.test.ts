@@ -13,6 +13,7 @@ import { recoverRuns, runNext } from "../src/lib/whatsapp/agent/run";
 import type { JudgeClient, Decision } from "../src/lib/whatsapp/agent/judge";
 import type { ClaudeClient } from "../src/lib/whatsapp/agent/client";
 import { WhatsAppWorker } from "../src/worker/whatsapp/worker";
+import { revoke } from "../src/worker/whatsapp/inbound";
 import { acknowledge, recoverSending, sendNext } from "../src/worker/whatsapp/outbound";
 
 const url = new URL(process.env.DATABASE_URL ?? "postgres://localhost/invalid");
@@ -86,9 +87,12 @@ afterAll(async () => { vi.unstubAllEnvs(); await db.$disconnect(); });
 it("groups bursts up to the hard deadline and awards a single concurrent run", async () => {
   const c = await chat();
   await configure({ debounceSeconds: 20, maxDebounceSeconds: 24 });
-  await incoming(c.id);
+  const first = await incoming(c.id);
   const pending = await current(c.id);
-  expect(+pending.replyDueAt! - +pending.pendingSince!).toBe(20000);
+  expect(pending.pendingSince).toEqual(first!.message.sentAt);
+  // El plazo se mide al recibir. La antigüedad se mide desde el envío.
+  expect(+pending.replyDueAt!).toBeGreaterThanOrEqual(+first!.message.sentAt + 20000);
+  expect(+pending.replyDueAt!).toBeLessThanOrEqual(+await databaseNow() + 20000);
   await db.waChat.update({ where: { id: c.id }, data: { pendingSince: new Date(+pending.pendingSince! - 24000) } });
   await incoming(c.id, "segundo");
   await Promise.all([run(), run()]);
@@ -1172,4 +1176,85 @@ it("reports availability in the caller transaction with current hours, pause and
       sessionOpen: false, agentEnabled: true, paused: true, dailyBudget: "zero",
     });
   });
+});
+
+async function delayedInbound(chatId: string, hours: number, text = "¿Me pueden llamar ahora?") {
+  const sentAt = new Date(+await databaseNow() - hours * 3600_000);
+  return recordMessage({ chatId, fromMe: false, source: "live", waMessageId: randomUUID(), text, sentAt }, { epoch });
+}
+
+it("answers a 9-hour message with its original age outside the cached prefix", async () => {
+  const c = await chat();
+  await delayedInbound(c.id, 10, "¿Me pueden ayudar?");
+  await delayedInbound(c.id, 9);
+  expect(await run()).toBe(true);
+  const req = send.mock.calls[0][0];
+  expect(req.messages.at(-1)).toMatchObject({ role: "system", content: expect.stringContaining("hace 9 horas") });
+  const socket = new FakeTransport();
+  await deliver(c.id, socket);
+  expect(socket.sent).toHaveLength(1);
+  const fresh = await chat();
+  await incoming(fresh.id);
+  await run();
+  const next = send.mock.calls[1][0];
+  expect(JSON.stringify([req.tools, req.system])).toBe(JSON.stringify([next.tools, next.system]));
+  expect(String(next.messages.at(-1)?.content)).not.toMatch(/ultimoMensajeCliente|demora|hace /);
+});
+
+it.each([false, true])("escalates the oldest 13-hour pending message without sending or spending (newer inbound %s)", async newer => {
+  const c = await chat();
+  await delayedInbound(c.id, 13);
+  if (newer) await incoming(c.id, "¿Siguen ahí?");
+  expect(await run()).toBe(true);
+  const state = await current(c.id);
+  expect(state).toMatchObject({ agentState: "escalated", escalationCode: "other", pendingSince: null, replyDueAt: null });
+  expect(decrypt(state.escalationNoteEnc!)).toBe("mensaje sin responder desde hace más de 12 horas");
+  expect(await queue(c.id)).toHaveLength(0);
+  expect(send).not.toHaveBeenCalled();
+  expect(review).not.toHaveBeenCalled();
+  expect(await db.rateLimitBucket.count({ where: { key: { in: [...quotaKeys] } } })).toBe(0);
+  expect(await db.waAgentRun.findFirst({ where: { chatId: c.id } })).toMatchObject({ outcome: "escalated", judgeCalls: 0 });
+  expect(await db.crmActivity.count({ where: { leadId: c.leadId!, type: "note" } })).toBe(1);
+  expect(await run()).toBe(false);
+  expect(notify).toHaveBeenCalledOnce();
+  expect(notify.mock.calls[0][0]).toBe(owner);
+  expect(JSON.stringify(notify.mock.calls)).not.toContain("llamar");
+});
+
+it("answers a recent message without delay language despite old history and a prior answered turn", async () => {
+  const c = await chat();
+  await delayedInbound(c.id, 14);
+  await recordMessage({ chatId: c.id, source: "live", fromMe: true, author: "agent", text: "Ya lo revisamos",
+    waMessageId: randomUUID(), sentAt: new Date(+await databaseNow() - 13 * 3600_000) });
+  await recordMessage({ chatId: c.id, source: "history", fromMe: false, text: "historial",
+    waMessageId: randomUUID(), sentAt: new Date(+await databaseNow() - 12.5 * 3600_000) });
+  await incoming(c.id);
+  await run();
+  expect(send).toHaveBeenCalledOnce();
+  expect(String(send.mock.calls[0][0].messages.at(-1)?.content)).not.toMatch(/ultimoMensajeCliente|demora|hace /);
+  expect(await queue(c.id)).toHaveLength(1);
+  expect(notify).not.toHaveBeenCalled();
+});
+
+it("ignores a revoked 13-hour message when deciding whether the current turn needs a handoff", async () => {
+  const c = await chat();
+  const old = await delayedInbound(c.id, 13);
+  await incoming(c.id);
+  await revoke(c.jid, old!.message.waMessageId, epoch);
+  expect(await run()).toBe(true);
+  expect(await queue(c.id)).toHaveLength(1);
+  expect(notify).not.toHaveBeenCalled();
+});
+
+it("preserves the oldest pending timestamp through retries and a new inbound", async () => {
+  const c = await chat();
+  const first = await delayedInbound(c.id, 9);
+  await incoming(c.id);
+  send.mockRejectedValueOnce(new Error("offline"));
+  await run();
+  expect(await current(c.id)).toMatchObject({ agentState: "pending", pendingSince: first!.message.sentAt });
+  await makeDue(c.id);
+  await run();
+  expect(await queue(c.id)).toHaveLength(1);
+  expect(String(send.mock.calls[1][0].messages.at(-1)?.content)).not.toContain("hace 9 horas");
 });

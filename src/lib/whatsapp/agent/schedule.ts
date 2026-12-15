@@ -44,7 +44,7 @@ export function paused(chat: Pick<WaChat, "agentState" | "pausedReason" | "pause
 
 // Se ejecuta en la misma transacción que el entrante. Una caída entre el
 // registro y el siguiente tick no pierde la intención de responder.
-export async function onInbound(tx: Tx, chat: WaChat) {
+export async function onInbound(tx: Tx, chat: WaChat, sentAt: Date) {
   if (chat.agentMode === "off" || chat.optedOutAt || chat.identityConflictAt ||
       chat.agentState === "opted_out" || chat.agentState === "escalated") return;
   const state = await tx.waConnection.findUnique({ where: { id: "platform" }, select: { agentEnabled: true } });
@@ -54,11 +54,14 @@ export async function onInbound(tx: Tx, chat: WaChat) {
   const now = await databaseNow(tx);
   const config = await settings(tx);
   if (config.dailyBudgetRuns <= 0 || paused(chat, config, now)) return;
-  const pendingSince = chat.agentState === "pending" ? chat.pendingSince ?? now : now;
+  // Un lote de la parada puede llegar horas después de sentAt. Ni la
+  // reimportación ni otro entrante durante una ejecución rejuvenecen el turno.
+  const first = chat.agentState === "pending" || chat.agentState === "running" ? chat.pendingSince : null;
+  const pendingSince = new Date(Math.min(+now, +sentAt, +(first ?? now)));
   const due = Math.min(+now + 1000 * Math.max(0, config.debounceSeconds),
     +pendingSince + 1000 * Math.max(0, config.maxDebounceSeconds));
   await tx.waChat.update({ where: { id: chat.id }, data: {
-    agentState: "pending", pendingSince, replyDueAt: nextOpening(new Date(due), config.businessHours),
+    agentState: "pending", pendingSince, replyDueAt: nextOpening(new Date(Math.max(+now, due)), config.businessHours),
     pausedAt: null, pausedReason: null, nextFollowUpAt: null,
   } });
 }

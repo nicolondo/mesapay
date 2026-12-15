@@ -94,7 +94,7 @@ export async function recordInTransaction(tx: Prisma.TransactionClient, input: I
   });
   if (input.source === "live") {
     await recordCrmActivity(tx, chat, sentAt, fromMe);
-    if (contact) await onInbound(tx, chat);
+    if (contact) await onInbound(tx, chat, sentAt);
   }
   return { inserted: true, message };
 }

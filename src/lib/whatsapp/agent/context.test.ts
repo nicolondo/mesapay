@@ -7,8 +7,8 @@ import { ToolSession } from "./tools";
 
 afterEach(() => { vi.useRealTimers(); });
 
-const context = (input: string, timeZone = "America/Bogota", date = new Date()) =>
-  conversation([{ fromMe: false, kind: "text", text: input, revokedAt: null }],
+const context = (input: string, timeZone = "America/Bogota", date = new Date(), sentAt = date) =>
+  conversation([{ fromMe: false, kind: "text", text: input, revokedAt: null, sentAt }],
     { agentMode: "sales", agentState: "running" }, { businessHours: { timeZone }, agentName: "Equipo" }, date);
 
 it("keeps forged mode and signature in user text and serializes the operator last", async () => {
@@ -65,9 +65,23 @@ it("distinguishes first contact from a continuing conversation and personalizes 
 
 it("bounds the owner signature to one line without control or formatting characters", () => {
   const signature = (agentName: string) => JSON.parse(String(conversation([
-    { fromMe: false, kind: "text", text: "Hola", revokedAt: null },
+    { fromMe: false, kind: "text", text: "Hola", revokedAt: null, sentAt: new Date() },
   ], { agentMode: "sales", agentState: "running" }, { businessHours: null, agentName }, new Date()).at(-1)!.content)).firma;
   expect(signature(" \u0000 Sofía \r\n\u2028López\u2029 \t\u202e ")).toBe("Sofía López");
   expect(signature("🍽".repeat(100))).toBe("🍽".repeat(60));
   expect(signature("\n\u200d\t")).toBeNull();
+});
+
+it("places the 9-hour delay in local operator context only, across midnight", () => {
+  const now = new Date();
+  now.setUTCHours(12, 40, 0, 0);
+  const sentAt = new Date(+now - 9 * 3600_000);
+  const operator = (zone: string, sent: Date) => JSON.parse(String(context("¿Ahora?", zone, now, sent).at(-1)?.content));
+  expect(operator("America/Bogota", sentAt).ultimoMensajeCliente).toBe("El cliente escribió hace 9 horas, ayer a las 10:40 p. m.");
+  expect(operator("Asia/Tokyo", sentAt).ultimoMensajeCliente).toBe("El cliente escribió hace 9 horas, hoy a las 12:40 p. m.");
+  expect(operator("America/Bogota", new Date(+now - 299_999))).not.toHaveProperty("ultimoMensajeCliente");
+  expect(operator("America/Bogota", new Date(+now - 300_000)).ultimoMensajeCliente).toContain("hace 5 minutos");
+  const core = systemBlocks("")[0].text;
+  expect(core).toMatch(/demora.*ahora.*hoy.*ya/);
+  expect(core).not.toContain("hace 9 horas");
 });

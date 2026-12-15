@@ -1,0 +1,333 @@
+import { spawn } from "node:child_process";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
+import { mkdtemp, mkdir, rm, symlink, unlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { db } from "../src/lib/db";
+import { databaseAuth } from "../src/lib/whatsapp/baileysTransport";
+import { FakeTransport } from "../src/lib/whatsapp/fakeTransport";
+import type { WireMessage } from "../src/lib/whatsapp/transport";
+import * as auth from "../src/lib/whatsapp/store/authKeys";
+import { acquire, readConnection, writeConnection } from "../src/lib/whatsapp/store/connection";
+import { excludeChat, resolveChat } from "../src/lib/whatsapp/store/chats";
+import { readThread, recordMessage } from "../src/lib/whatsapp/store/messages";
+import { claimNext, enqueue } from "../src/lib/whatsapp/store/outbox";
+import { drainHistory } from "../src/worker/whatsapp/inbound";
+import { sendNext } from "../src/worker/whatsapp/outbound";
+import { retryDelay, WhatsAppWorker } from "../src/worker/whatsapp/worker";
+
+const database = new URL(process.env.DATABASE_URL ?? "postgres://localhost/invalid");
+if (!["localhost", "127.0.0.1"].includes(database.hostname) || !/^\/mesapay_[a-z_]*(test|validation)$/.test(database.pathname))
+  throw new Error("Isolated local test database required");
+
+const sockets: FakeTransport[] = [];
+const workers: WhatsAppWorker[] = [];
+const jids: string[] = [];
+const keyIds: { type: string; keyId: string }[] = [];
+let connection: string | undefined;
+const socket = () => sockets[sockets.length - 1];
+function makeWorker() {
+  const worker = new WhatsAppWorker(async () => {
+    const transport = new FakeTransport();
+    sockets.push(transport);
+    return transport;
+  });
+  workers.push(worker);
+  return worker;
+}
+function jid(domain = "s.whatsapp.net") {
+  const id = "573" + randomInt(100_000_000, 1_000_000_000) + "@" + domain;
+  jids.push(id);
+  return id;
+}
+function message(jid: string, fromMe = false, messageId: string = randomUUID()): WireMessage {
+  return { jid, fromMe, messageId, kind: "text", timestampMs: Date.now() - 1000, text: "contenido privado" };
+}
+const queue = (chatId: string) => enqueue({ chatId, text: "respuesta privada", author: "owner_panel", idempotencyKey: randomUUID() });
+async function boot() {
+  const worker = makeWorker();
+  expect(await worker.start()).toBe(true);
+  await worker.control();
+  await socket().emit({ type: "open" });
+  return { worker, epoch: (await readConnection()).leaseEpoch };
+}
+
+beforeAll(() => { vi.stubEnv("MESAPAY_SECRET_KEY", randomBytes(32).toString("hex")); });
+beforeEach(async () => {
+  // clearAll es parte del comportamiento probado. No usar una sesión preexistente.
+  expect(await db.waAuthKey.count()).toBe(0);
+  expect(await db.waChat.count()).toBe(0);
+  expect(await db.waHistoryBatch.count()).toBe(0);
+  connection = (await db.waConnection.create({ data: { desiredState: "connected" } })).id;
+});
+afterEach(async () => {
+  for (const worker of workers.splice(0)) await worker.stop();
+  sockets.length = 0;
+  await db.waHistoryBatch.deleteMany({ where: { jid: { in: jids } } });
+  await db.waChat.deleteMany({ where: { jid: { in: jids.splice(0) } } });
+  if (keyIds.length) await auth.deleteMany(keyIds.splice(0));
+  if (connection) await db.waConnection.delete({ where: { id: connection } });
+  connection = undefined;
+});
+afterAll(async () => { await db.$disconnect(); vi.unstubAllEnvs(); });
+
+it("serializes credentials and Signal types across cache instances, including enumeration and tombstones", async () => {
+  const { epoch } = await boot();
+  const id = randomUUID();
+  const types = ["lid-mapping", "device-list", "message-secret", "tctoken", "app-state-sync-key"] as const;
+  keyIds.push({ type: "creds", keyId: "me" }, ...types.map(type => ({ type, keyId: id })));
+  const session = await databaseAuth(epoch);
+  const secret = randomBytes(32);
+  await Promise.all([
+    session.state.keys.set({
+      "lid-mapping": { [id]: "one" }, "device-list": { [id]: ["a"] },
+      "message-secret": { [id]: { secret } }, tctoken: { [id]: { token: secret } },
+      "app-state-sync-key": { [id]: { keyData: secret } },
+    }),
+    session.save(),
+    session.state.keys.set({ "lid-mapping": { [id]: "two" } }),
+  ]);
+  await session.finish();
+  const reopened = await databaseAuth(epoch);
+  expect(reopened.state.creds.noiseKey.private).toEqual(session.state.creds.noiseKey.private);
+  const store = reopened.state.keys;
+  for (const type of types) {
+    const ids = [];
+    for await (const key of store.listIds!(type)) ids.push(key);
+    expect(ids).toEqual([id]);
+  }
+  expect((await store.get("lid-mapping", [id]))[id]).toBe("two");
+  expect((await store.get("message-secret", [id]))[id].secret).toEqual(secret);
+  expect((await store.get("app-state-sync-key", [id]))[id].keyData).toEqual(secret);
+  await store.set({ tctoken: { [id]: null } });
+  expect(await store.get("tctoken", [id])).toEqual({});
+  await reopened.finish();
+});
+
+it("recovers an inherited sending row only on a real outbound echo, never resending either row", async () => {
+  const c = await resolveChat({ jid: jid() });
+  const { worker, epoch } = await boot();
+  const confirmed = await queue(c.id);
+  await claimNext(epoch);
+  await recordMessage({ chatId: c.id, fromMe: true, waMessageId: confirmed.waMessageId, source: "live", sentAt: new Date() });
+  await db.waOutbox.update({ where: { id: confirmed.id }, data: { status: "sending", sentAt: null } });
+  const missing = await queue(c.id);
+  await claimNext(epoch);
+  await worker.stop();
+  const next = await boot();
+  expect(await db.waOutbox.findUnique({ where: { id: confirmed.id } })).toMatchObject({ status: "sent" });
+  expect(await db.waOutbox.findUnique({ where: { id: missing.id } })).toMatchObject({ status: "uncertain" });
+  await next.worker.send();
+  expect(socket().sent).toEqual([]);
+  await socket().emit({ type: "ack", messageId: missing.waMessageId });
+  expect(await db.waOutbox.findUnique({ where: { id: missing.id } })).toMatchObject({ status: "sent" });
+});
+
+it("sends the persisted id after typing, waits for an ACK and treats phone messages differently from echoes", async () => {
+  const { worker } = await boot();
+  const c = await resolveChat({ jid: jid() });
+  const row = await queue(c.id);
+  await worker.send();
+  expect(socket().typing).toEqual([true, false]);
+  expect(socket().sent).toMatchObject([{ messageId: row.waMessageId, jid: c.jid }]);
+  expect(await db.waOutbox.findUnique({ where: { id: row.id } })).toMatchObject({ status: "sending" });
+  await socket().emit({ type: "message", message: message(c.jid, true, row.waMessageId) });
+  expect(await db.waOutbox.findUnique({ where: { id: row.id } })).toMatchObject({ status: "sent" });
+  expect(await resolveChat({ jid: c.jid })).toMatchObject({ agentState: "idle" });
+  const pending = await queue(c.id);
+  const owner = message(c.jid, true);
+  await socket().emit({ type: "message", message: owner });
+  await socket().emit({ type: "message", message: owner });
+  expect(await resolveChat({ jid: c.jid })).toMatchObject({ agentState: "paused_human", pausedReason: "owner_phone" });
+  expect(await db.waOutbox.findUnique({ where: { id: pending.id } })).toMatchObject({ status: "cancelled" });
+  expect((await readThread(c.id)).map(m => m.author)).toEqual(["owner_panel", "owner_phone"]);
+});
+
+it("recognizes an echo under another JID before mapping and attaches it only after the merge", async () => {
+  const { epoch } = await boot();
+  const pn = await resolveChat({ jid: jid() });
+  const lid = jid("lid");
+  const row = await queue(pn.id);
+  await claimNext(epoch);
+  await socket().emit({ type: "message", message: message(lid, true, row.waMessageId) });
+  expect(await db.waOutbox.findUnique({ where: { id: row.id } })).toMatchObject({ status: "sent" });
+  expect(await resolveChat({ jid: lid })).toMatchObject({ agentState: "idle", pnJid: null });
+  await socket().emit({ type: "identity", identity: { jid: lid, altJid: pn.jid } });
+  expect(await readThread(pn.id)).toMatchObject([{ author: "owner_panel", outboxId: row.id }]);
+});
+
+it("ignores non-individual destinations and merges a late mapping without duplicating live events", async () => {
+  await boot();
+  const pn = jid(), opaque = jid("lid");
+  const ignored = ["status@broadcast", ...["newsletter", "broadcast", "g.us", "hosted", "hosted.lid", "bot", "other"].map(jid)];
+  for (const id of ignored) await socket().emit({ type: "message", message: message(id) });
+  expect(await db.waChat.count()).toBe(0);
+  const msg = message(pn);
+  for (const m of [msg, msg, message(opaque)]) await socket().emit({ type: "message", message: m });
+  await socket().emit({ type: "identity", identity: { jid: opaque, altJid: pn } });
+  expect(await db.waChat.count()).toBe(1);
+  const c = await resolveChat({ jid: opaque });
+  expect(c.pnJid).toBe(pn);
+  expect(await readThread(c.id)).toHaveLength(2);
+});
+
+it("marks conflicting aliases and keeps each message on its primary JID", async () => {
+  await boot();
+  const pn = jid(), old = jid("lid"), replacement = jid("lid");
+  const original = await resolveChat({ jid: pn, altJid: old });
+  for (const [primary, altJid] of [[pn, replacement], [replacement, pn]]) {
+    await socket().emit({ type: "message", message: { ...message(primary), altJid } });
+    const c = await resolveChat({ jid: primary });
+    expect(c.identityConflictAt).toBeInstanceOf(Date);
+    expect(await readThread(c.id)).toHaveLength(1);
+  }
+  expect(await resolveChat({ jid: pn })).toMatchObject({ id: original.id, lidJid: old });
+  expect((await resolveChat({ jid: replacement })).pnJid).toBeNull();
+});
+
+it("durably stages encrypted history, replays a partial batch after restart and never pauses on history", async () => {
+  const { worker, epoch } = await boot();
+  const id = jid();
+  const messages = Array.from({ length: 55 }, () => message(id, true));
+  await socket().emit({ type: "history", messages });
+  await socket().emit({ type: "history", messages });
+  const rows = await db.waHistoryBatch.findMany({ where: { jid: id } });
+  expect(rows).toHaveLength(3);
+  expect(rows[0].payloadEnc).not.toContain(messages[0].text!);
+  let count = 0;
+  await drainHistory(epoch, () => ++count > 3);
+  const c = await resolveChat({ jid: id });
+  expect(await readThread(c.id)).toHaveLength(3);
+  await socket().emit({ type: "message", message: message(id) });
+  expect(await readThread(c.id)).toHaveLength(4);
+  await worker.stop();
+  const next = await boot();
+  while (await next.worker.drain()) { /* agotar los bloques pendientes */ }
+  await socket().emit({ type: "history", messages });
+  while (await next.worker.drain()) { /* incluso otra importación completa */ }
+  expect(await readThread(c.id)).toHaveLength(56);
+  expect((await resolveChat({ jid: id })).agentState).toBe("idle");
+  expect(await db.waHistoryBatch.count()).toBe(0);
+  await socket().emit({ type: "history", messages });
+  await excludeChat(c.id);
+  await socket().emit({ type: "history", messages });
+  expect(await db.waHistoryBatch.count()).toBe(0);
+  expect(await readThread(c.id)).toEqual([]);
+});
+
+it("denies a second process, rechecks the lease after typing and closes on lease loss", async () => {
+  const { worker, epoch } = await boot();
+  const contender = makeWorker();
+  expect(await contender.start()).toBe(false);
+  expect(sockets).toHaveLength(1);
+  const c = await resolveChat({ jid: jid() });
+  await queue(c.id);
+  await sendNext(epoch, socket(), new AbortController().signal, async () => {
+    await db.waConnection.update({ where: { id: "platform" }, data: { leaseExpiresAt: new Date(Date.now() - 60_000) } });
+    expect(await acquire("successor")).toBe(epoch + 1);
+  });
+  expect(socket().sent).toEqual([]);
+  expect(socket().typing).toEqual([true]);
+  expect(await worker.heartbeat()).toBe(false);
+  expect(socket().closed).toBe(1);
+  expect(socket().logouts).toBe(0);
+  await expect(writeConnection({ status: "error" }, epoch)).rejects.toThrow("WA_LEASE_LOST");
+  await expect(auth.clearAll(epoch)).rejects.toThrow("WA_LEASE_LOST");
+});
+
+it("pairs only when desired, clears QR on open and logs out and clears all credentials when disconnected", async () => {
+  await writeConnection({ desiredState: "disconnected" });
+  const worker = makeWorker();
+  await worker.start();
+  await worker.control();
+  expect(sockets).toHaveLength(0);
+  await writeConnection({ desiredState: "connected" });
+  await worker.control();
+  const log = vi.spyOn(console, "info").mockImplementation(() => {});
+  try {
+    await socket().emit({ type: "qr", value: "qr-private", expiresAt: new Date(Date.now() + 30_000) });
+    expect(await readConnection()).toMatchObject({ status: "pairing", qr: "qr-private" });
+    await socket().emit({ type: "open", phone: "+573001234567", displayName: "private-owner" });
+    await socket().emit({ type: "message", message: { ...message(jid()), pushName: "private-name" } });
+    expect(log.mock.calls).toEqual([["wa:state", "pairing", ""], ["wa:state", "open", ""]]);
+  } finally { log.mockRestore(); }
+  expect(await readConnection()).toMatchObject({ status: "open", qr: null, qrExpiresAt: null });
+  keyIds.push({ type: "creds", keyId: "me" }, { type: "session", keyId: randomUUID() });
+  await auth.setMany(keyIds.map(key => ({ ...key, value: "sensitive" })));
+  await writeConnection({ desiredState: "disconnected" });
+  await worker.control();
+  expect(socket().logouts).toBe(1);
+  expect(socket().closed).toBe(1);
+  expect(await db.waAuthKey.count()).toBe(0);
+  expect((await readConnection()).status).toBe("disconnected");
+});
+
+it("revokes an established session when the owner disconnected during a restart", async () => {
+  const { worker } = await boot();
+  keyIds.push({ type: "creds", keyId: "me" });
+  await auth.setMany([{ ...keyIds[0], value: "session" }]);
+  await worker.stop();
+  expect(socket().logouts).toBe(0);
+  await writeConnection({ desiredState: "disconnected" });
+  const next = makeWorker();
+  await next.start();
+  await next.control();
+  expect(socket().logouts).toBe(1);
+  expect(await db.waAuthKey.count()).toBe(0);
+  expect(await readConnection()).toMatchObject({ status: "disconnected", lastError: null });
+});
+
+it.each([
+  [401, "logged_out", "logged_out"], [440, "error", "connection_replaced"], [405, "error", "wa_web_version_rejected"],
+] as const)("stops reconnecting after %s and clears credentials only on 401", async (code, status, lastError) => {
+  const { worker } = await boot();
+  keyIds.push({ type: "creds", keyId: "me" });
+  await auth.setMany([{ ...keyIds[0], value: "session" }]);
+  await socket().emit({ type: "close", code });
+  await worker.control();
+  expect(sockets).toHaveLength(1);
+  expect(await readConnection()).toMatchObject({ status, lastError });
+  expect(await db.waAuthKey.count()).toBe(code === 401 ? 0 : 1);
+});
+
+it("recreates the socket immediately after 515 and backs off on 408", async () => {
+  const { worker } = await boot();
+  const first = socket();
+  await first.emit({ type: "close", code: 515 });
+  expect(first.closed).toBe(1);
+  expect(sockets).toHaveLength(2);
+  await first.emit({ type: "close", code: 401 });
+  await socket().emit({ type: "open" });
+  await socket().emit({ type: "close", code: 408 });
+  await worker.control();
+  expect(sockets).toHaveLength(2);
+  expect(await readConnection()).toMatchObject({ status: "connecting", lastError: "network_retry" });
+  expect(retryDelay(4)).toBeGreaterThan(retryDelay(1));
+});
+
+it("runs the actual tsx entry in fake mode and exits cleanly when current moves", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "mesapay-wa-"));
+  const current = path.join(dir, "current");
+  await mkdir(path.join(dir, "a"));
+  await mkdir(path.join(dir, "b"));
+  await symlink("a", current);
+  const child = spawn(process.execPath, ["--import", "tsx", "src/worker/whatsapp/main.ts", "--fake"], {
+    stdio: "ignore", env: { ...process.env, NODE_ENV: "test", WHATSAPP_CURRENT_PATH: current },
+  });
+  const exit = new Promise<number | null>(resolve => child.once("exit", resolve));
+  try {
+    const limit = Date.now() + 8000;
+    while ((await readConnection()).status !== "open" && Date.now() < limit && child.exitCode === null) await wait(75);
+    expect(await readConnection()).toMatchObject({ status: "open", lastHeartbeatAt: expect.any(Date) });
+    await unlink(current);
+    await symlink("b", current);
+    expect(await exit).toBe(0);
+    expect((await readConnection()).leaseOwner).toBeNull();
+  } finally {
+    if (child.exitCode === null && !child.signalCode) child.kill("SIGTERM");
+    await exit;
+    await rm(dir, { recursive: true, force: true });
+  }
+});

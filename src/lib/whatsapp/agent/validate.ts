@@ -1,3 +1,4 @@
+import { commitmentGate, digits } from "./commitments";
 import { z } from "zod";
 import { product } from "./prompt";
 
@@ -14,7 +15,7 @@ const response = z.strictObject({ mensajes: z.array(z.string().trim().min(1)).mi
 export const markdown = /(?:^|\n)\s*(?:[-+*•▪‣>]\s*|#{1,6}|\d+[.)]\s)|[*`]|_{2}|(?:^|\s)_[^_]+_|~[^~]+~|\[[^\]]+\]\(|<\/?[a-z][^>]*>/iu;
 // Divisas y porcentajes exigen coincidencia literal, incluidos el símbolo,
 // la escala y la cifra entera. Un plazo puede expresarse en los tres idiomas.
-const number = "\\d+(?:[.,]\\d+)*";
+const number = "(?<!\\d)(?<!\\d[.,])\\d+(?:[.,]\\d+)*";
 const currency = "(?:[$€£¥]|\\b(?:us[d$]|cop|eur|brl|mxn|r\\$))";
 const scale = "(?:mil(?:lones|l[oó]n|h[ãa]o|h[oõ]es|lion[s]?)?|thousand|k)\\b";
 const money = "(?:cop|usd|eur|mxn|brl|pesos?|d[oó]lares?|dollars?|reais|real)\\b";
@@ -34,7 +35,8 @@ const durations = new Map(Object.entries(units).flatMap(([kind, values]) =>
   values.split(" ").map(value => [value, kind] as const)));
 const duration = new RegExp("(" + number + ")\\s*[-‐‑–]?\\s*(" + [...durations.keys()].join("|") + ")\\b", "gu");
 
-function quantities(text: string) {
+function quantities(source: string) {
+  const text = digits(source);
   const values = Array.from(text.matchAll(amounts), m => m[0]);
   const plain = text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
   for (const [, n, unit] of plain.matchAll(duration)) {
@@ -48,18 +50,19 @@ function quantities(text: string) {
 
 function badLink(s: string) {
   if (/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\\]|\b(?:mailto|tel|javascript|data):/iu.test(s)) return true;
-  const links = s.match(/(?:[a-z][\w+.-]*:\/\/|\/\/|(?:[\p{L}\d-]+\.)+(?:\p{L}{2,}|\d{1,3})\b)[^\s]*/giu) ?? [];
+  const links = s.match(/(?:[a-z][\w+.-]*:\/\/|\/\/|(?:[\p{L}\d-]+\.)+\p{L}{2,}\b|(?:\d{1,3}\.){3}\d{1,3}\b)[^\s]*/giu) ?? [];
   return links.some(link => {
+    if (/^ej\.\p{Lu}\p{Ll}{4,}[.,;!?]?$/u.test(link)) return false;
     try {
       const url = new URL((link.includes("://") ? "" : "https://") + link.replace(/[.,;!?)]*$/, ""));
-      return url.protocol !== "https:" || url.hostname !== "mesapay.co" || !!(url.username || url.password || url.port);
+      return url.protocol !== "https:" || !["mesapay.co", "www.mesapay.co"].includes(url.hostname) || !!(url.username || url.password || url.port);
     } catch { return true; }
   });
 }
 
 const rules = {
   format: "Devuelve sólo el objeto JSON con mensajes, entre uno y tres textos no vacíos.",
-  pricing: "Hay un importe, porcentaje o plazo sin respaldo. Omítelo y no hagas promesas.",
+  pricing: "Hay una oferta, importe, porcentaje o plazo sin respaldo. Omítelo y no hagas promesas.",
   length: "Acorta cada mensaje a 320 caracteres o menos.",
   markdown: "Usa texto corrido sin listas, guiones iniciales ni formato.",
   link: "Quita los enlaces ajenos a https://mesapay.co y los caracteres ocultos.",
@@ -70,9 +73,10 @@ export function checkReply(value: unknown, approved: string, customer: string[])
   const parsed = response.safeParse(value);
   if (!parsed.success) return { rule: "format" as const };
   const messages = parsed.data.mensajes;
-  const evidence = new Set([product, approved, ...customer].flatMap(quantities));
-  if (messages.some(m => quantities(m.normalize("NFKC")).some(v => !evidence.has(v)))) return { rule: "pricing" as const };
   if (messages.some(m => Array.from(m).length > 350)) return { rule: "length" as const };
+  const unsupported = commitmentGate(product, approved);
+  const evidence = new Set([product, approved, ...customer].flatMap(quantities));
+  if (messages.some(m => unsupported(m) || quantities(m).some(v => !evidence.has(v)))) return { rule: "pricing" as const };
   if (messages.some(m => markdown.test(m))) return { rule: "markdown" as const };
   if (messages.some(badLink)) return { rule: "link" as const };
   if ((messages.join("\n").match(/[?？]/g)?.length ?? 0) > 1) return { rule: "question" as const };

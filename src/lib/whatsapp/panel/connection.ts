@@ -1,6 +1,5 @@
 import QRCode from "qrcode";
 import type { WaConnectionError } from "@prisma/client";
-import { db } from "@/lib/db";
 import { readConnection, requestDisconnect, writeConnection } from "../store/connection";
 import { storeTransaction } from "../store/retry";
 import { deriveConnectionState, HEARTBEAT_STALE_MS, type PanelConnectionState } from "./connectionState";

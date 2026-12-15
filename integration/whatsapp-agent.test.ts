@@ -281,15 +281,30 @@ it("blocks a conflicting identity and cancels queued and in-flight replies on sh
 
 it("disables queued replies per chat without affecting another agent", async () => {
   const first = await chat(), other = await chat();
-  for (const c of [first, other]) {
-    await incoming(c.id);
-    await run();
-  }
-  await transitionChat(first.id, (await current(first.id)).version, { agentMode: "off" });
-  expect((await queue(first.id))[0].status).toBe("cancelled");
-  expect((await queue(other.id))[0].status).toBe("queued");
+  // La cancelación sólo se puede probar con ambas filas ya confirmadas.
+  // Un tick del planificador puede no reclamar trabajo todavía.
+  const add = (chatId: string) => enqueue({ chatId, author: "agent", text: "Hola", idempotencyKey: randomUUID() });
+  const [a, b] = await Promise.all([add(first.id), add(other.id)]);
+  expect([a.status, b.status]).toEqual(["queued", "queued"]);
+  expect(await transitionChat(first.id, (await current(first.id)).version, { agentMode: "off" })).toBe(true);
+  expect(await queue(first.id)).toMatchObject([{ id: a.id, status: "cancelled", cancelReason: "manual" }]);
+  expect(await queue(other.id)).toMatchObject([{ id: b.id, status: "queued", cancelReason: null }]);
   await incoming(first.id);
   expect(await run()).toBe(false);
+});
+
+it("preserves a different pending chat when an early tick claims nothing", async () => {
+  const first = await chat(), other = await chat();
+  await configure({ debounceSeconds: 30, maxDebounceSeconds: 30 });
+  await incoming(other.id);
+  const pending = await current(other.id);
+  expect(await run()).toBe(false);
+  expect(await queue(other.id)).toHaveLength(0);
+  expect(await transitionChat(first.id, first.version, { agentMode: "off" })).toBe(true);
+  expect(await current(other.id)).toMatchObject({ agentState: "pending", replyDueAt: pending.replyDueAt });
+  await db.waChat.update({ where: { id: other.id }, data: { replyDueAt: new Date(+await databaseNow() - 1000) } });
+  expect(await run()).toBe(true);
+  expect(await queue(other.id)).toMatchObject([{ status: "queued" }]);
 });
 
 it("blocks invalid final answers and rolls back staged tool writes", async () => {

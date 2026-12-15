@@ -1052,13 +1052,13 @@ export function TableDetailSheet({
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="text-muted text-sm shrink-0"
+                className="text-muted text-sm shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center"
                 aria-label={tr("close")}
               >
                 {"✕"}
               </button>
             </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
 
             {!selectMode && <>
             {/* Lo que el comensal ya pidió para pagar va primero: es lo
@@ -2008,7 +2008,7 @@ export function TableDetailSheet({
             <p className="text-[10px] text-op-muted">
               {tr("autoRefreshNote")}
             </p>
-</div>
+            </div>
           </div>
         </div>
       )}
@@ -2146,13 +2146,13 @@ function MoveTableSheet({
             type="button"
             onClick={onClose}
             disabled={busy}
-            className="text-muted text-sm shrink-0"
+            className="text-muted text-sm shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center"
             aria-label={tr("close")}
           >
             {"✕"}
           </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
 
         <p className="text-xs text-muted">{tr("moveHint")}</p>
 
@@ -2179,7 +2179,7 @@ function MoveTableSheet({
         </div>
 
         {err && <div className="text-xs text-danger">{err}</div>}
-</div>
+        </div>
       </div>
     </div>
   );
@@ -2250,13 +2250,13 @@ function MoveItemSheet({
             type="button"
             onClick={onClose}
             disabled={busy}
-            className="text-muted text-sm shrink-0"
+            className="text-muted text-sm shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center"
             aria-label={tr("close")}
           >
             {"✕"}
           </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
 
         <p className="text-xs text-muted">{tr(eyebrow ? "moveItemsHint" : "moveItemHint")}</p>
         {allTables.some(hasDifferentDiscount) && (
@@ -2305,7 +2305,7 @@ function MoveItemSheet({
         )}
 
         {err && <div role="alert" className="text-xs text-danger">{err}</div>}
-</div>
+        </div>
       </div>
     </div>
   );
@@ -2454,13 +2454,13 @@ function FreeLineSheet({
             type="button"
             onClick={onClose}
             disabled={busy}
-            className="text-muted text-sm shrink-0"
+            className="text-muted text-sm shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center"
             aria-label={tr("close")}
           >
             {"✕"}
           </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
 
         <p className="text-xs text-muted">{tr("freeLineHint")}</p>
 
@@ -2610,7 +2610,7 @@ function FreeLineSheet({
         >
           {busy ? tr("freeLineSubmitBusy") : tr("freeLineSubmit")}
         </button>
-</div>
+        </div>
       </div>
     </div>
   );
@@ -2703,13 +2703,13 @@ function CancelItemSheet({
             type="button"
             onClick={onClose}
             disabled={busy}
-            className="text-muted text-sm shrink-0"
+            className="text-muted text-sm shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center"
             aria-label={tr("close")}
           >
             {"✕"}
           </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
 
         <p className="text-xs text-muted">{subtitle}</p>
 
@@ -2751,7 +2751,7 @@ function CancelItemSheet({
         >
           {busy ? ctaBusy : ctaIdle}
         </button>
-</div>
+        </div>
       </div>
     </div>
   );

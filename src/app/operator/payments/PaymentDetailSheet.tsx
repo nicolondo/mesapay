@@ -92,7 +92,7 @@ export function PaymentDetailSheet({ detail }: { detail: PaymentDetail }) {
                 {"✕"}
               </button>
             </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
 
             <div className="mt-4 flex items-baseline justify-between border-b border-op-border pb-3">
               <span className="font-mono text-[10px] uppercase tracking-wider text-op-muted">
@@ -155,7 +155,7 @@ export function PaymentDetailSheet({ detail }: { detail: PaymentDetail }) {
             >
               {t("close")}
             </button>
-</div>
+            </div>
           </div>
         </div>
       )}

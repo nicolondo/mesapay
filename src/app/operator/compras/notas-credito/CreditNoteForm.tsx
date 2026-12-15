@@ -388,7 +388,7 @@ export function CreditNoteForm({
             {"✕"}
           </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
         <p className="text-[12px] text-op-muted mb-4">{t("formHint")}</p>
 
         {/* Soporte + lectura con IA */}
@@ -754,7 +754,7 @@ export function CreditNoteForm({
             {busy === "save" ? t("saving") : t("save")}
           </button>
         </div>
-</div>
+        </div>
       </div>
     </div>
   );

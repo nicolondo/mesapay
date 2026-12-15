@@ -2,16 +2,19 @@
  * Guardarraíl: en ningún popup la ✕ de cerrar se va con el scroll.
  *
  * Se analiza el JSX (no texto suelto) de cada `.tsx`: un botón de cierre
- * (glifo ✕/× o icono X con `onClose`/«close»/«cerrar» en sus atributos) que
- * esté DENTRO de un contenedor con `overflow-y-auto` (o el cuerpo compartido
- * `scrollDialogBodyScroll`) tiene que colgar de un ancestro `sticky` dentro de
- * ese contenedor. Lo correcto es el patrón de columna de
+ * (glifo ✕/×, icono X o sólo un `<svg>`, con `onClose`/«close»/«cerrar»/
+ * `set…Open(false)` en sus atributos) que esté DENTRO de un contenedor con
+ * `overflow-auto`/`overflow-y-auto`/`-scroll` (o el cuerpo compartido
+ * `scrollDialogBodyScroll`, o un `<dialog>`/`AppDialog` nativo, que desplaza
+ * solo salvo `overflow-hidden` o las clases de hoja de workspace.css) tiene que colgar de un ancestro
+ * `sticky` dentro de ese contenedor. Lo correcto es el patrón de columna de
  * `scrollDialogStickyHeader.ts`: cabecera `shrink-0` FUERA del área que
  * desplaza y cuerpo `flex-1 min-h-0 overflow-y-auto`.
  *
  * La versión anterior aprobaba un archivo entero con sólo nombrar la
- * utilidad: 38 popups con la ✕ dentro del scroll pasaban (detalle de mesa,
- * pagos del comensal, horarios, inventario, compras…).
+ * utilidad y sólo miraba `overflow-y-auto`: 46 popups con la ✕ dentro del
+ * scroll pasaban (detalle de mesa, pagos y carta del comensal, horarios,
+ * inventario, compras, editar plato…).
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { extname, join } from "node:path";
@@ -41,15 +44,25 @@ const textoClase = (el: ts.JsxOpeningLikeElement) => {
   );
   return attr?.initializer ? attr.initializer.getText() : "";
 };
-const haceScroll = (clase: string) => /\boverflow-y-auto\b|scrollDialogBodyScroll/.test(clase);
+const SCROLL = /\boverflow-(?:y-)?(?:auto|scroll)\b|scrollDialogBodyScroll/;
+const haceScroll = (clase: string) => SCROLL.test(clase);
+/**
+ * `dialog:modal` trae `overflow: auto` del navegador; `.mp-sheet`,
+ * `.mp-fullscreen` y `.mp-navigation-drawer` (workspace.css) lo anulan.
+ */
+const dialogoNativoDesplaza = (el: ts.JsxOpeningLikeElement, clase: string) =>
+  /^(?:AppDialog|dialog)$/.test(el.tagName.getText()) && !/\boverflow-hidden\b|\bmp-(?:sheet|fullscreen|navigation-drawer)\b/.test(clase);
 const esSticky = (clase: string) => /\bsticky\b|scrollDialogStickyHeader(?:Nested|Crm)/.test(clase);
 
 function esCierre(el: ts.JsxOpeningElement, nodo: ts.JsxElement) {
   if (el.tagName.getText() !== "button") return false;
   const contenido = nodo.children.map((c) => c.getText()).join("");
-  const glifo = /[✕×]/.test(contenido) || /\b(?:XIcon|CloseIcon)\b|<X\b|name="close"/.test(contenido);
+  const glifo =
+    /[✕×]/.test(contenido) ||
+    /\b(?:XIcon|CloseIcon)\b|<X\b|name="close"/.test(contenido) ||
+    /^\s*<svg[\s\S]*<\/svg>\s*$/.test(contenido);
   const atributos = el.attributes.getText();
-  return glifo && /close|cerrar|onClose|setOpen\(false\)|dismiss/i.test(atributos);
+  return glifo && /close|cerrar|onClose|dismiss|set\w*(?:Open|Show)\w*\(false\)/i.test(atributos);
 }
 
 /** Botones de cierre que quedan dentro de un área con scroll sin ancestro sticky. */
@@ -65,7 +78,7 @@ export function cierresQueSeDesplazan(archivo: string, fuente: string): string[]
       if (ts.isJsxElement(nodo) && scroll && !sticky && esCierre(nodo.openingElement, nodo)) {
         culpables.push(`${archivo}:${sf.getLineAndCharacterOfPosition(nodo.getStart()).line + 1}`);
       }
-      if (haceScroll(clase)) {
+      if (haceScroll(clase) || dialogoNativoDesplaza(el, clase)) {
         scroll = true;
         sticky = false;
       } else if (scroll && esSticky(clase)) {
@@ -106,6 +119,19 @@ describe("la ✕ de los popups no se desplaza con el contenido", () => {
     expect(cierresQueSeDesplazan("b.tsx", columna)).toEqual([]);
     expect(cierresQueSeDesplazan("c.tsx", sticky)).toEqual([]);
     expect(cierresQueSeDesplazan("d.tsx", chip)).toEqual([]);
+    // `overflow-auto` (sin -y-) también desplaza; un icono SVG también cierra.
+    const auto = `const E = () => (
+      <div className="max-h-[92dvh] overflow-auto">
+        <div className="flex justify-between"><h2>T</h2>
+          <button onClick={() => setShowForm(false)}><svg viewBox="0 0 20 20"><path d="M0 0" /></svg></button></div>
+      </div>);`;
+    expect(cierresQueSeDesplazan("e.tsx", auto)).toEqual(["e.tsx:4"]);
+    const nativo = `const F = () => (
+      <AppDialog label="T" onClose={onClose} className="rounded-2xl">
+        <div className="p-5"><button aria-label={t("close")} onClick={onClose}>{"✕"}</button></div>
+      </AppDialog>);`;
+    expect(cierresQueSeDesplazan("f.tsx", nativo)).toEqual(["f.tsx:3"]);
+    expect(cierresQueSeDesplazan("g.tsx", nativo.replace("rounded-2xl", "rounded-2xl overflow-hidden"))).toEqual([]);
   });
 
   const archivos = fuentes();
@@ -118,7 +144,7 @@ describe("la ✕ de los popups no se desplaza con el contenido", () => {
     const culpables = archivos
       .flatMap((archivo) => {
         const fuente = readFileSync(join(ROOT, archivo), "utf8");
-        return /overflow-y-auto|scrollDialogBodyScroll/.test(fuente) ? cierresQueSeDesplazan(archivo, fuente) : [];
+        return SCROLL.test(fuente) || /<(?:AppDialog|dialog)\b/.test(fuente) ? cierresQueSeDesplazan(archivo, fuente) : [];
       })
       .filter((ubicacion) => !EXCEPCIONES[ubicacion]);
     expect(culpables).toEqual([]);

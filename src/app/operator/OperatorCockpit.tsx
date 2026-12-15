@@ -649,20 +649,21 @@ function CockpitTopbar({ navItems }: { navItems: NavEntry[] }) {
         <AppDialog
           label={t("newOrder")}
           onClose={() => setChooserOpen(false)}
-          className="w-[min(92vw,24rem)] rounded-3xl"
+          className="m-auto w-[min(92vw,24rem)] rounded-3xl overflow-hidden"
         >
-          <div className="p-5">
-            <div className="flex items-start justify-between gap-3">
+          <div className="flex max-h-[inherit] flex-col">
+            <div className="shrink-0 flex items-start justify-between gap-3 px-5 pt-5 pb-3">
               <h2 className="font-display text-2xl">{t("newOrderChoose")}</h2>
               <button
                 type="button"
                 onClick={() => setChooserOpen(false)}
-                className="text-op-muted text-sm shrink-0"
+                className="text-op-muted text-sm shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center"
                 aria-label={t("newOrderCancel")}
               >
                 {"✕"}
               </button>
             </div>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5">
             <div className="mt-4 space-y-2">
               <Link
                 href="/operator/tables"
@@ -692,6 +693,7 @@ function CockpitTopbar({ navItems }: { navItems: NavEntry[] }) {
               </button>
               {manualErr && <div className="text-xs text-danger">{manualErr}</div>}
             </div>
+          </div>
           </div>
         </AppDialog>
       )}

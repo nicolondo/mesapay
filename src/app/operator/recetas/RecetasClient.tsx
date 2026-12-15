@@ -1692,7 +1692,7 @@ function SubRecipeSheet({
             {"✕"}
           </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
 
         <div className="space-y-3">
           {/* Insumo output (solo al crear; al editar es el título) */}
@@ -1909,7 +1909,7 @@ function SubRecipeSheet({
             </button>
           </div>
         </div>
-</div>
+        </div>
       </div>
     </div>
   );

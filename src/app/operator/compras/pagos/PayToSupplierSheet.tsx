@@ -230,7 +230,7 @@ export function PayToSupplierSheet({
             {"✕"}
           </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
         <p className="text-[12px] text-op-muted mb-4">{t("sheetHint")}</p>
 
         <span className={label}>{t("fieldSupplier")}</span>
@@ -443,7 +443,7 @@ export function PayToSupplierSheet({
             {busy === "save" ? t("saving") : t("save", { amount: money(amountCents) })}
           </button>
         </div>
-</div>
+        </div>
       </div>
     </div>
   );

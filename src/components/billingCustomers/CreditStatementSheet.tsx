@@ -99,9 +99,9 @@ export function CreditStatementSheet({ customer, currency, onClose, onChanged }:
           <h2 className="font-display text-2xl mt-1">{st ? money(st.debtCents) : "…"}</h2>
           <p className="text-sm text-muted mt-1">{customer.customerName}</p>
         </div>
-        <button type="button" onClick={onClose} className="text-muted text-sm shrink-0" aria-label={t("close")}>{"✕"}</button>
+        <button type="button" onClick={onClose} className="text-muted text-sm shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center" aria-label={t("close")}>{"✕"}</button>
       </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
       {notice && <p role="status" className="text-sm">{notice}</p>}
       {failed ? <p role="alert" className="text-sm text-danger">{t("stLoadError")}</p> : !st ? <p role="status" className="text-sm text-muted">{t("loading")}</p> : rows.length === 0 ? <p className="rounded-xl border border-dashed border-hairline p-5 text-sm text-muted">{t("stEmpty")}</p> : <div className="overflow-x-auto rounded-xl border border-hairline">
         <table className="w-full text-sm min-w-[520px]">
@@ -136,7 +136,7 @@ export function CreditStatementSheet({ customer, currency, onClose, onChanged }:
           </tbody>
         </table>
       </div>}
-</div>
+      </div>
     </div>
   </div>;
 }

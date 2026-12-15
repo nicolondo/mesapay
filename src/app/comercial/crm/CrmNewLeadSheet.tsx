@@ -251,6 +251,7 @@ export function CrmNewLeadSheet({
           <div className="font-display text-xl">{t("newLeadTitle")}</div>
           <button
             onClick={onClose}
+            aria-label={t("close")}
             className="p-2 rounded-lg text-op-muted hover:text-op-text min-h-[44px] min-w-[44px] flex items-center justify-center"
           >
             <svg viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5">

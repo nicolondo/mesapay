@@ -1375,7 +1375,7 @@ function ShiftSheet({
             {"✕"}
           </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
 
         <div className="space-y-3">
           {/* Empleado y fecha se fijan al crear — el PATCH de edición
@@ -1518,7 +1518,7 @@ function ShiftSheet({
             </button>
           </div>
         </div>
-</div>
+        </div>
       </div>
     </div>
   );
@@ -1768,7 +1768,7 @@ function EmployeeSheet({
             {"✕"}
           </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
 
         <div className="space-y-3">
           <Field label={t("fieldName")} required>
@@ -2048,7 +2048,7 @@ function EmployeeSheet({
             </button>
           </div>
         </div>
-</div>
+        </div>
       </div>
 
       {enrollOpen && employee && (
@@ -2251,7 +2251,7 @@ function FaceEnrollSheet({
             {"✕"}
           </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
 
         <div className="space-y-3">
           <p className="text-[11px] text-op-muted">{t("faceEnrollHint")}</p>
@@ -2347,7 +2347,7 @@ function FaceEnrollSheet({
             </button>
           </div>
         </div>
-</div>
+        </div>
       </div>
     </div>
   );
@@ -2437,7 +2437,7 @@ function ReviewsSheet({
             {"✕"}
           </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
 
         {loadErr ? (
           <div className="text-xs text-danger">{t("errLoadFailed")}</div>
@@ -2553,7 +2553,7 @@ function ReviewsSheet({
             ))}
           </div>
         )}
-</div>
+        </div>
       </div>
     </div>
   );
@@ -2671,7 +2671,7 @@ function SettingsSheet({
             {"✕"}
           </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
 
         {loadErr ? (
           <div className="text-xs text-danger">{t("errLoadFailed")}</div>
@@ -2769,7 +2769,7 @@ function SettingsSheet({
             </div>
           </div>
         )}
-</div>
+        </div>
       </div>
     </div>
   );
@@ -2819,7 +2819,7 @@ function AttendanceReportSheet({ onClose }: { onClose: () => void }) {
             {"✕"}
           </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
         <p className="text-xs text-op-muted mb-4">{t("attReportHint")}</p>
         <div className="grid grid-cols-2 gap-3">
           <Field label={t("attReportFrom")}>
@@ -2854,7 +2854,7 @@ function AttendanceReportSheet({ onClose }: { onClose: () => void }) {
             {t("attReportDownload")}
           </button>
         </div>
-</div>
+        </div>
       </div>
     </div>
   );

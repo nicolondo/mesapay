@@ -507,7 +507,7 @@ function ConceptSheet({
             {"✕"}
           </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5" style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))" }}>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5" style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))" }}>
 
         {!editing && (
           <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl border border-op-border bg-op-bg p-1" role="group">
@@ -772,7 +772,7 @@ function ConceptSheet({
             </div>
           </div>
         )}
-</div>
+        </div>
       </div>
     </div>
   );

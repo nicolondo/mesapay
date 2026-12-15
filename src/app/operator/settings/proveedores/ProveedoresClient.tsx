@@ -462,7 +462,7 @@ function SupplierSheet({
             {"✕"}
           </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
 
         <form onSubmit={submit} className="space-y-3">
           <Field label={t("fieldName")} required>
@@ -572,7 +572,7 @@ function SupplierSheet({
             </button>
           </div>
         </form>
-</div>
+        </div>
       </div>
     </div>
   );
@@ -733,7 +733,7 @@ function SupplierDetailSheet({
             </button>
           </div>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
         <div className="text-[11px] text-op-muted mb-4">{headerLine}</div>
 
         {/* Notas crédito y saldo a favor del proveedor. */}
@@ -855,7 +855,7 @@ function SupplierDetailSheet({
             )}
           </>
         )}
-</div>
+        </div>
       </div>
     </div>
   );

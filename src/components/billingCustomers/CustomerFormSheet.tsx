@@ -63,7 +63,7 @@ export function CustomerFormSheet({
           </svg>
         </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
         <CustomerForm
           key={initial?.id ?? "new"}
           initial={initial}
@@ -71,7 +71,7 @@ export function CustomerFormSheet({
           onSaved={onSaved}
           className="p-5 sm:p-6"
         />
-</div>
+        </div>
       </div>
     </div>
   );

@@ -505,7 +505,7 @@ function ProduceSheet({
             {"✕"}
           </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
 
         <div className="space-y-3">
           {/* Picker de sub-receta (las de A3, con rendimiento) */}
@@ -728,7 +728,7 @@ function ProduceSheet({
             </button>
           </div>
         </div>
-</div>
+        </div>
       </div>
     </div>
   );

@@ -1853,25 +1853,26 @@ export function CartBar({
             className="bg-paper text-ink w-full max-w-xl max-h-[88dvh] rounded-t-3xl md:rounded-3xl overflow-hidden slide-up flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-6 pt-6 pb-4 flex-1 overflow-auto">
-              <div className="flex items-start justify-between">
-                <div>
-                  <h3 className="font-display text-3xl tracking-[-0.015em]">
-                    {t("yourOrder")}
-                  </h3>
-                  {appendingTo && (
-                    <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-muted mt-1">
-                      {t("willAddToOrder", { code: appendingTo })}
-                    </div>
-                  )}
-                </div>
-                <button
-                  onClick={() => setOpen(false)}
-                  className="w-9 h-9 rounded-full border border-hairline"
-                >
-                  ×
-                </button>
+            <div className="shrink-0 flex items-start justify-between gap-3 px-6 pt-6 pb-3">
+              <div>
+                <h3 className="font-display text-3xl tracking-[-0.015em]">
+                  {t("yourOrder")}
+                </h3>
+                {appendingTo && (
+                  <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-muted mt-1">
+                    {t("willAddToOrder", { code: appendingTo })}
+                  </div>
+                )}
               </div>
+              <button
+                onClick={() => setOpen(false)}
+                aria-label={t("close")}
+                className="w-9 h-9 rounded-full border border-hairline"
+              >
+                ×
+              </button>
+            </div>
+            <div className="px-6 pb-4 flex-1 min-h-0 overflow-y-auto overscroll-contain">
               <ul className="mt-5 divide-y divide-hairline border-t border-hairline">
                 {lines.map((l) => {
                   const item = itemById.get(l.menuItemId);
@@ -2041,26 +2042,27 @@ function ActiveOrderSheet({
       onClick={onClose}
     >
       <div
-        className="bg-paper text-ink w-full max-w-xl max-h-[88dvh] rounded-t-3xl md:rounded-3xl overflow-auto slide-up"
+        className="bg-paper text-ink w-full max-w-xl max-h-[88dvh] rounded-t-3xl md:rounded-3xl overflow-hidden slide-up flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="p-6">
-          <div className="flex items-start justify-between">
-            <div>
-              <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-muted">
-                {t("tableOrder")}
-              </div>
-              <h3 className="font-display text-3xl tracking-[-0.015em]" title={order.shortCode}>
-                {displayOrderCode(order.shortCode)}
-              </h3>
+        <div className="shrink-0 flex items-start justify-between gap-3 px-6 pt-6 pb-3">
+          <div>
+            <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-muted">
+              {t("tableOrder")}
             </div>
-            <button
-              onClick={onClose}
-              className="w-9 h-9 rounded-full border border-hairline"
-            >
-              ×
-            </button>
+            <h3 className="font-display text-3xl tracking-[-0.015em]" title={order.shortCode}>
+              {displayOrderCode(order.shortCode)}
+            </h3>
           </div>
+          <button
+            onClick={onClose}
+            aria-label={t("close")}
+            className="w-9 h-9 rounded-full border border-hairline"
+          >
+            ×
+          </button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 pb-6">
           <ul className="mt-5 divide-y divide-hairline border-t border-hairline">
             {order.items.map((i) => (
               <li key={i.id} className="py-3 flex justify-between gap-3">
@@ -2764,7 +2766,8 @@ function ItemSheet({
           />
         )}
         <div className="p-6">
-          <div className="flex items-start justify-between gap-3">
+          {/* Fila fija: al desplazar la ficha, ‹ › y ✕ siguen a la vista. */}
+          <div className="sticky top-0 z-10 -mx-6 -mt-2 px-6 py-2 bg-paper flex items-start justify-between gap-3">
             <div className="flex items-center gap-1 -ml-2">
               {/* Prev / next chevrons. On mobile the diner mainly uses
                   swipe; the buttons are kept for desktop and as a hint

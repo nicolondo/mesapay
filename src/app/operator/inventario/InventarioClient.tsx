@@ -580,9 +580,9 @@ function InventorySettingsSheet({
             {busy ? t("saving") : t("save")}
           </button>
         </div>
+        </div>
       </div>
-            </div>
-</div>
+    </div>
   );
 }
 
@@ -710,7 +710,7 @@ function MovementSheet({
             {"✕"}
           </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
 
         <form onSubmit={submit} className="space-y-3">
           <Field label={t("fieldIngredient")} required>
@@ -900,7 +900,7 @@ function MovementSheet({
             </button>
           </div>
         </form>
-</div>
+        </div>
       </div>
     </div>
   );
@@ -998,7 +998,7 @@ function NewCountSheet({
             {"✕"}
           </button>
         </div>
-<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
         <p className="text-xs text-op-muted mb-4">{t("newCountHint")}</p>
 
         <form onSubmit={submit} className="space-y-3">
@@ -1060,7 +1060,7 @@ function NewCountSheet({
             </button>
           </div>
         </form>
-</div>
+        </div>
       </div>
     </div>
   );

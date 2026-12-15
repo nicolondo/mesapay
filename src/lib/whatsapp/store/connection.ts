@@ -30,9 +30,9 @@ async function stopAutomation(tx: Prisma.TransactionClient) {
     data: { status: "cancelled", cancelReason: "manual" } });
 }
 
-async function ensureConnection() {
+async function ensureConnection(tx: Prisma.TransactionClient = db) {
   // Dos procesos pueden arrancar a la vez, incluso antes de la primera vinculación.
-  await db.waConnection.createMany({ data: [{ id }], skipDuplicates: true });
+  await tx.waConnection.createMany({ data: [{ id }], skipDuplicates: true });
 }
 
 export async function readConnection() {
@@ -42,13 +42,17 @@ export async function readConnection() {
   return { ...state, displayName: displayNameEnc ? decrypt(displayNameEnc) : null, qr: valid && qrEnc ? decrypt(qrEnc) : null };
 }
 
-type ConnectionChange = Partial<Pick<WaConnection,
+export type ConnectionChange = Partial<Pick<WaConnection,
   "status" | "desiredState" | "phoneE164" | "ownerUserId" | "agentEnabled"
   | "lastHeartbeatAt" | "lastError" | "connectedAt" | "historyRequestedAt"
 >> & { displayName?: string | null; qr?: { value: string; expiresAt: Date } | null };
 
 // Los errores son códigos de diagnóstico, nunca el contenido del evento.
-export async function writeConnection({ qr, displayName, ...data }: ConnectionChange, epoch?: number) {
+// El panel puede incluir toda la acción en su transacción. El worker
+// sigue pasando la época y debe acreditar el arriendo en cada escritura.
+export async function writeConnection({ qr, displayName, ...data }: ConnectionChange,
+  txOrEpoch?: Prisma.TransactionClient | number): Promise<WaConnection> {
+  const epoch = typeof txOrEpoch === "number" ? txOrEpoch : undefined;
   const clear = qr === null || (data.status !== undefined && data.status !== "pairing");
   const change = {
     ...data,
@@ -60,8 +64,8 @@ export async function writeConnection({ qr, displayName, ...data }: ConnectionCh
     ...(clear ? { qrEnc: null, qrExpiresAt: null }
       : qr ? { status: "pairing" as const, qrEnc: encrypt(qr.value), qrExpiresAt: qr.expiresAt } : {}),
   };
-  if (epoch === undefined) await ensureConnection();
-  return db.$transaction(async tx => {
+  const write = async (tx: Prisma.TransactionClient) => {
+    if (epoch === undefined) await ensureConnection(tx);
     // El panel y el worker comprueban y modifican la misma fila bajo el
     // mismo bloqueo. Una apertura tardía no anula una orden de baja.
     const [state] = await tx.$queryRaw<WaConnection[]>`SELECT * FROM "WaConnection" WHERE id = ${id} FOR UPDATE`;
@@ -74,7 +78,8 @@ export async function writeConnection({ qr, displayName, ...data }: ConnectionCh
       data: sessionCanResume(next) ? change : { ...change, agentEnabled: false } });
     if (data.agentEnabled === false || state.agentEnabled && !updated.agentEnabled) await stopAutomation(tx);
     return updated;
-  });
+  };
+  return typeof txOrEpoch === "object" ? write(txOrEpoch) : db.$transaction(write);
 }
 
 function checkTtl(ttlMs: number) {

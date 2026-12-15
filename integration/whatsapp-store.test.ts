@@ -530,3 +530,30 @@ it.each(["network_retry", "worker_failed", "auth_failed", null] as const)(
     await writeConnection({ agentEnabled: false });
     expect((await writeConnection({ status: "open", lastError: null }, epoch)).agentEnabled).toBe(false);
   });
+
+it("uses the panel transaction for connect, terminal shutdown and all cancellation effects", async () => {
+  await db.waConnection.update({ where: { id: connectionId! }, data: {
+    status: "error", lastError: "auth_retry_exhausted", authFailureCount: 5, authRetryAt: relative(30_000),
+  } });
+  const connect = { desiredState: "connected", status: "connecting", lastError: null } as const;
+  await expect(db.$transaction(async tx => {
+    expect(await writeConnection(connect, tx)).toMatchObject({ authFailureCount: 0, authRetryAt: null });
+    expect((await tx.waConnection.findUniqueOrThrow({ where: { id: connectionId! } })).status).toBe("connecting");
+    throw Error("panel_rollback");
+  })).rejects.toThrow("panel_rollback");
+  expect(await readConnection()).toMatchObject({ status: "error", authFailureCount: 5, lastError: "auth_retry_exhausted" });
+  await db.$transaction(tx => writeConnection(connect, tx));
+  const epoch = await lease();
+  await writeConnection({ status: "open" }, epoch);
+  await db.$transaction(tx => writeConnection({ agentEnabled: true }, tx));
+  const row = await enqueue(outgoing((await chat()).id));
+  await expect(db.$transaction(async tx => {
+    expect((await writeConnection({ status: "logged_out" }, tx)).agentEnabled).toBe(false);
+    expect((await tx.waOutbox.findUniqueOrThrow({ where: { id: row.id } })).status).toBe("cancelled");
+    throw Error("panel_rollback");
+  })).rejects.toThrow("panel_rollback");
+  expect(await readConnection()).toMatchObject({ status: "open", agentEnabled: true });
+  expect((await db.waOutbox.findUniqueOrThrow({ where: { id: row.id } })).status).toBe("queued");
+  await requestDisconnect();
+  await expect(db.$transaction(tx => writeConnection(connect, tx))).rejects.toThrow("WA_DISCONNECT_PENDING");
+});

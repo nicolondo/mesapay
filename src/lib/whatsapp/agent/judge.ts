@@ -1,3 +1,6 @@
+import { preferredFor } from "@/lib/ai/models/catalog";
+import { withModel } from "@/lib/ai/models/retry";
+import { limits } from "@/lib/ai/models/messages";
 import Anthropic from "@anthropic-ai/sdk";
 import type { MessageCreateParamsNonStreaming } from "@anthropic-ai/sdk/resources/messages/messages";
 import type { WaJudgeVerdict, WaJudgeReason } from "@prisma/client";
@@ -6,9 +9,10 @@ import { requireAnthropicKey } from "@/lib/env";
 import { product } from "./prompt";
 import { permanentApiError, retry } from "./retry";
 
-export const judgeModel = () => process.env.WHATSAPP_JUDGE_MODEL?.trim() || "claude-haiku-5-5";
+export const judgeModel = () => preferredFor("judge");
 export type JudgeRequest = MessageCreateParamsNonStreaming;
 type Response = Pick<Anthropic.Message, "content" | "stop_reason"> & {
+  model?: string;
   usage: Pick<Anthropic.Usage, "input_tokens" | "output_tokens" | "cache_creation_input_tokens" | "cache_read_input_tokens">;
 };
 export type JudgeClient = (request: JudgeRequest, signal?: AbortSignal) => Promise<Response>;
@@ -38,7 +42,17 @@ export function judgeClient(injected?: Anthropic): JudgeClient {
   let client = injected;
   return async (request, signal) => {
     client ??= new Anthropic({ apiKey: requireAnthropicKey(), logLevel: "off" });
-    return client.messages.create(request, { signal, maxRetries: 0, timeout: 30_000 });
+    const sdk = client;
+    return withModel(sdk, "judge", model => {
+      const params = limits(model, request.max_tokens, request.output_config?.effort);
+      const body = {
+        ...request, ...params,
+        output_config: { format: request.output_config?.format, ...params.output_config },
+      };
+      return sdk.messages.create(body, {
+        signal, maxRetries: 0, timeout: 30_000,
+      });
+    });
   };
 }
 
@@ -88,6 +102,7 @@ export async function judge(args: JudgeInput & {
       return client(request, signal);
     }, signal);
     const { stop_reason: reason, usage: u } = response;
+    totals.judgeModel = response.model ?? request.model;
     totals.judgeInputTokens += u.input_tokens;
     totals.judgeOutputTokens += u.output_tokens;
     totals.judgeCacheReadTokens += u.cache_read_input_tokens ?? 0;

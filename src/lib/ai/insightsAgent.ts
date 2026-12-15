@@ -1,3 +1,4 @@
+import { sendMessage } from "./models/messages";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ToolContext } from "./tools/types";
 
@@ -9,30 +10,6 @@ export type AgentResult = {
 
 const EXHAUSTED_ANALYSIS_MSG =
   "No pude completar el análisis. Probá una pregunta más específica.";
-
-function modelSupportsOutputConfig(model: string): boolean {
-  return (
-    !model.startsWith("claude-haiku-4-5") && !model.startsWith("claude-sonnet-4-5")
-  );
-}
-
-function insightsMessageCreateParams(
-  model: string,
-  params: Omit<
-    Anthropic.Messages.MessageCreateParamsNonStreaming,
-    "model" | "max_tokens" | "output_config"
-  >,
-): Anthropic.Messages.MessageCreateParamsNonStreaming {
-  const createParams: Anthropic.Messages.MessageCreateParamsNonStreaming = {
-    ...params,
-    model,
-    max_tokens: 8000,
-  };
-  if (modelSupportsOutputConfig(model)) {
-    createParams.output_config = { effort: "medium" };
-  }
-  return createParams;
-}
 
 function extractResponseText(res: Anthropic.Messages.Message): string {
   return (res.content ?? [])
@@ -56,7 +33,6 @@ function textFromAssistantTurn(
 
 export async function runInsightsAgent(args: {
   client: Anthropic;
-  model: string;
   system: string;
   messages: AgentMessage[];
   ctx: ToolContext;
@@ -64,19 +40,15 @@ export async function runInsightsAgent(args: {
   tools?: Anthropic.Tool[];
   maxIterations?: number;
 }): Promise<AgentResult> {
-  const { client, model, system, ctx, executeTool } = args;
+  const { client, system, ctx, executeTool } = args;
   const messages: AgentMessage[] = [...args.messages];
   const toolCalls: { name: string; input: unknown }[] = [];
   const maxIterations = args.maxIterations ?? 8;
 
   for (let i = 0; i < maxIterations; i++) {
-    const res = await client.messages.create(
-      insightsMessageCreateParams(model, {
-        system,
-        tools: args.tools,
-        messages,
-      }),
-    );
+    const res = await sendMessage(client, "insights", {
+      system, tools: args.tools, messages, max_tokens: 8000,
+    });
     const toolUses = (res.content ?? []).filter(
       (b): b is Anthropic.Messages.ToolUseBlock => b.type === "tool_use",
     );
@@ -99,12 +71,7 @@ export async function runInsightsAgent(args: {
   }
   // Agotó el presupuesto de tool-calls: pedimos una respuesta final SIN tools
   // para que el modelo redacte con lo que ya obtuvo, en vez de un dead-end.
-  const finalRes = await client.messages.create(
-    insightsMessageCreateParams(model, {
-      system,
-      messages,
-    }),
-  );
+  const finalRes = await sendMessage(client, "insights", { system, messages, max_tokens: 8000 });
   const finalText = textFromAssistantTurn(finalRes, {
     noTextFallback: EXHAUSTED_ANALYSIS_MSG,
     exhaustedFallback: EXHAUSTED_ANALYSIS_MSG,

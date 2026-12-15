@@ -22,7 +22,8 @@ const MESSAGES_DIR = path.join(process.cwd(), "messages");
 const SOURCE = "es";
 const TARGETS = ["en", "pt"];
 const LANG_NAME = { en: "English", pt: "Brazilian Portuguese" };
-const MODEL = process.env.ANTHROPIC_MODEL ?? "claude-3-5-haiku-latest";
+const defaults = JSON.parse(fs.readFileSync(new URL("../src/lib/ai/models/defaults.json", import.meta.url), "utf8"));
+const MODEL = process.env.ANTHROPIC_MODEL?.trim() || defaults.general;
 
 const readJson = (p) =>
   fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf8")) : {};

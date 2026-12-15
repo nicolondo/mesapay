@@ -1,3 +1,4 @@
+vi.mock("@/lib/ai/models/store", () => import("@/test/stubs/modelStore"));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({

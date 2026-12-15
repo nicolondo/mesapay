@@ -27,6 +27,7 @@ const DATASETS: Record<string, { name: string; datasetSize: number }> = {
  */
 export default async function AdminConfiguracionPage() {
   const t = await getTranslations("opAdmin");
+  const models = await getTranslations("aiModels");
   const menuAi = await getMenuAiStatus();
   const [kushkiMode, billing, webhookSecret] = await Promise.all([
     getKushkiMode(),
@@ -76,6 +77,12 @@ export default async function AdminConfiguracionPage() {
       </section>
 
       <CrmConnectors />
+
+      <section className="mb-6 rounded-2xl border border-op-border bg-op-surface p-5">
+        <h2 className="font-display text-xl">{models("title")}</h2>
+        <p className="mt-2 text-sm text-op-muted">{models("intro")}</p>
+        <Link href="/admin/configuracion/modelos" className="mt-4 inline-flex min-h-11 items-center rounded-full bg-ink px-5 py-2 text-sm text-bone">{models("manage")}</Link>
+      </section>
 
       <section className="mb-6"><MenuAiCard initial={menuAi} /></section>
 

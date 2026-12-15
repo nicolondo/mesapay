@@ -935,6 +935,8 @@ enum CommissionStatus {
 /// siendo correcto — y es exactamente lo que NO se puede pedirle al
 /// comensal ahora que se registra por comercio.
 model User {
+  /// Último idioma de Admin para avisos asíncronos de plataforma.
+  emailLocale String?
   waConnections WaConnection[]
   crmMcpGrants CrmMcpGrant[]
   createdCreditNotes CreditNote[]
@@ -6130,4 +6132,36 @@ model WaHistoryBatch {
   @@index([jid])
   @@index([altJid])
   @@index([live, failedAt, firstSentAt])
+}
+
+/// Una instantánea por credencial. scope es SHA-256, nunca la llave.
+model AiModelCatalog {
+  scope           String   @id
+  models          Json
+  selections      Json
+  checkedAt       DateTime?
+  lastAttemptAt   DateTime?
+  refreshingUntil DateTime?
+  failedSince     DateTime?
+  alertedAt       DateTime?
+  updatedAt       DateTime @updatedAt
+}
+
+model AiModelPreference {
+  usage String @id
+  model String
+}
+
+/// Una fila por transición automática. La entrega se reclama en PostgreSQL.
+model AiModelEvent {
+  id         String   @id @default(cuid())
+  scope      String
+  usage      String
+  preferred  String
+  effective  String?
+  createdAt  DateTime @default(now())
+  claimedAt  DateTime?
+  sentAt     DateTime?
+
+  @@index([createdAt])
 }

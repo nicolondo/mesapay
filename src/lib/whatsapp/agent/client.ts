@@ -1,3 +1,6 @@
+import { preferredFor } from "@/lib/ai/models/catalog";
+import { withModel } from "@/lib/ai/models/retry";
+import { limits } from "@/lib/ai/models/messages";
 import { escalationFor, judge, judgeCorrection, judgeUsage, type JudgeClient } from "./judge";
 import { retry } from "./retry";
 export { retry } from "./retry";
@@ -11,7 +14,7 @@ import { systemBlocks, type Turn } from "./prompt";
 import { tools, ToolSession } from "./tools";
 import { checkReply, correction, format } from "./validate";
 
-export const modelName = () => process.env.WHATSAPP_AGENT_MODEL?.trim() || "claude-opus-5-5";
+export const modelName = () => preferredFor("whatsapp");
 // El SDK 0.98.1 transmite los dos campos aunque sus tipos aún no
 // contemplan el respaldo y los mensajes de operador de Opus 5.5.
 export type Request = Omit<MessageCreateParamsNonStreaming, "messages"> & {
@@ -27,7 +30,17 @@ export function claudeClient(injected?: Anthropic): ClaudeClient {
   let client = injected;
   return async (request, signal) => {
     client ??= new Anthropic({ apiKey: requireAnthropicKey(), logLevel: "off" });
-    return client.beta.messages.create(request as MessageCreateParamsNonStreaming, { signal, maxRetries: 0, timeout: 90_000 });
+    const sdk = client;
+    return withModel(sdk, "whatsapp", model => {
+      const params = limits(model, request.max_tokens, request.output_config?.effort);
+      const body = {
+        ...request, ...params,
+        output_config: { format: request.output_config?.format, ...params.output_config },
+      };
+      return sdk.beta.messages.create(body as MessageCreateParamsNonStreaming, {
+        signal, maxRetries: 0, timeout: 90_000,
+      });
+    });
   };
 }
 

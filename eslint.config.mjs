@@ -236,6 +236,8 @@ const MIGRATED = [
   "src/app/admin/KushkiModeSwitcher.tsx",
   "src/app/admin/KushkiBillingKeysCard.tsx",
   "src/app/admin/configuracion/**/*.{ts,tsx}",
+  "src/app/admin/configuracion/modelos/**/*.{ts,tsx}",
+  "src/app/api/admin/ai-models/**/*.ts",
   "src/app/admin/CrmCountriesCard.tsx",
   "src/app/admin/audit/**/*.{ts,tsx}",
   "src/app/admin/restaurants/page.tsx",

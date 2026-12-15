@@ -1,7 +1,9 @@
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
 import { MAX_MENU_PRICE_CENTS } from "@/lib/menus";
 import { z } from "zod";
-import { env, requireAnthropicKey } from "./env";
+import { getClient } from "./ai/models/client";
+import { readDocument, sendMessage } from "./ai/models/messages";
+export { getClient } from "./ai/models/client";
 import { inferPurchaseInvoiceTaxBases } from "./erp/invoiceTaxBasis";
 import { InvoiceExtractionError } from "./erp/invoiceExtractionError";
 import {
@@ -22,14 +24,6 @@ import {
  * to Claude with a strict JSON schema and a cacheable system prompt so each
  * call is cheap (cost: ~$0.01-0.02 with Haiku).
  */
-
-let client: Anthropic | null = null;
-export function getClient(): Anthropic {
-  if (!client) {
-    client = new Anthropic({ apiKey: requireAnthropicKey() });
-  }
-  return client;
-}
 
 const BankCertSchema = z.object({
   bankName: z.string().min(1).nullable(),
@@ -263,14 +257,7 @@ export async function extractMenuFromDocument(
   // We don't surface progress to the diner; we just consume the
   // stream to completion and treat the final message identically to
   // the old non-streaming response.
-  const stream = c.messages.stream({
-    // Big output budget. A dense carta (e.g. 14 tall pages with 200+
-    // platos) can blow past 32k tokens of JSON. 64k is the Haiku 4.5
-    // and Sonnet 4.5 cap; combined with the "skip photoUrl/confidence"
-    // hint above it leaves plenty of headroom while keeping the bill
-    // bounded (we never use more than we emit).
-    model: env.ANTHROPIC_MODEL,
-    max_tokens: 64_000,
+  const resp = await readDocument(c, {
     system: [
       {
         type: "text",
@@ -280,7 +267,6 @@ export async function extractMenuFromDocument(
     ],
     messages: [{ role: "user", content }],
   });
-  const resp = await stream.finalMessage();
 
   // If the model genuinely ran out of room (stop_reason="max_tokens"),
   // the JSON is mid-emit and JSON.parse will fail. We log that case so
@@ -420,8 +406,7 @@ export async function extractBankCertificate(
           },
         ];
 
-  const resp = await c.messages.create({
-    model: env.ANTHROPIC_MODEL,
+  const resp = await sendMessage(c, "documents", {
     max_tokens: 512,
     // Cache the system prompt — it's identical every call, so we only pay
     // full price on first request of the rolling 5-min cache window.
@@ -506,11 +491,6 @@ Reglas:
 - legalRepName / legalRepDocNumber: sólo si el RUT trae la hoja de representación (representante legal principal); si no aparece, null.
 - Si el documento no parece un RUT, devuelve todos los campos en null con confidence 0.`;
 
-// Default model for the Pulso insights assistant. Override with the
-// ANTHROPIC_INSIGHTS_MODEL env var (e.g. claude-sonnet-5-5).
-export const INSIGHTS_MODEL =
-  process.env.ANTHROPIC_INSIGHTS_MODEL ?? "claude-sonnet-5-5";
-
 export async function extractRutData(source: DocumentSource): Promise<RutExtraction> {
   const c = getClient();
   const base64 = source.data.toString("base64");
@@ -544,8 +524,7 @@ export async function extractRutData(source: DocumentSource): Promise<RutExtract
           { type: "text", text: "Extrae los campos del RUT." },
         ];
 
-  const resp = await c.messages.create({
-    model: env.ANTHROPIC_MODEL,
+  const resp = await sendMessage(c, "documents", {
     max_tokens: 512,
     system: [
       {
@@ -1046,18 +1025,12 @@ async function readPurchaseInvoice(
   c: Anthropic,
   content: Anthropic.Messages.ContentBlockParam[],
 ): Promise<z.infer<typeof RawInvoiceSchema>> {
-  // These 4.5 models support 64k output tokens. Keep the previous budget for
-  // custom/older models rather than requesting an unsupported output limit.
-  const largeOutput = /^claude-(?:haiku|sonnet)-4-5(?:-|$)/.test(env.ANTHROPIC_MODEL);
-  const budgets = largeOutput ? [32_000, 64_000] : [8192, 8192];
   const deadline = new AbortController();
   // One deadline shared by both attempts, below nginx's 600-second timeout.
   const timer = setTimeout(() => deadline.abort(), 480_000);
   try {
-    for (let attempt = 0; attempt < budgets.length; attempt++) {
-      const stream = c.messages.stream({
-        model: env.ANTHROPIC_MODEL,
-        max_tokens: budgets[attempt],
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const resp = await readDocument(c, {
         system: [{ type: "text", text: PURCHASE_INVOICE_SYSTEM, cache_control: { type: "ephemeral" } }],
         messages: [{ role: "user", content: [
           ...content,
@@ -1065,8 +1038,7 @@ async function readPurchaseInvoice(
             ? "Devuelve JSON compacto, sin sangría ni bloques Markdown. Incluye todas las líneas y los totales del documento."
             : "La lectura anterior no pudo completarse o validarse. Vuelve a leer TODO el documento original y devuelve un único JSON compacto válido, con todas las líneas y los totales. No continúes una respuesta anterior ni inventes datos." },
         ] }],
-      }, { signal: deadline.signal, timeout: 480_000, maxRetries: 0 });
-      const resp = await stream.finalMessage();
+      }, { attempt, signal: deadline.signal });
       // Even a parseable fragment is unsafe when the provider says it stopped
       // early. Refusal/other termination modes are not retried or accepted.
       if (resp.stop_reason !== "end_turn" && resp.stop_reason !== "max_tokens") {
@@ -1087,7 +1059,7 @@ async function readPurchaseInvoice(
       console.warn("purchase_invoice_read_failed", {
         code, attempt: attempt + 1, outputTokens: resp.usage.output_tokens,
       });
-      if (attempt === budgets.length - 1) throw new InvoiceExtractionError(code);
+      if (attempt === 1) throw new InvoiceExtractionError(code);
     }
     throw new InvoiceExtractionError("ai_invalid_response");
   } catch (error) {
@@ -1309,8 +1281,7 @@ export async function extractInventoryImport(
 
   const empty: InventoryImportExtraction = { currency: "unknown", rows: [], notes: "" };
 
-  const resp = await c.messages.create({
-    model: env.ANTHROPIC_MODEL,
+  const resp = await sendMessage(c, "documents", {
     max_tokens: 16_000, // catálogos largos
     system: [
       { type: "text", text: INVENTORY_IMPORT_SYSTEM, cache_control: { type: "ephemeral" } },

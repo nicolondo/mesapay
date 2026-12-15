@@ -1,3 +1,6 @@
+vi.mock("@/lib/ai/models/store", () => ({
+  resolveModel: async (_client: unknown, _usage: string, rejected?: string[]) => ({ id: rejected ? "next" : m.env.ANTHROPIC_MODEL, maxTokens: 8192 }),
+}));
 // "Sugerir con IA": la propuesta del modelo se valida SIEMPRE en código —
 // una sugerencia válida pasa con la madre y el tipo heredados; una con
 // código que no empieza por la madre propuesta se rechaza.
@@ -158,4 +161,10 @@ describe("validateSuggestion (puro)", () => {
       validateSuggestion({ parentCode: "513505", code: "51350501", name: "Vigilancia", type: "gasto" }, inactivo),
     ).toEqual({ ok: false, error: "ai_invalid", detail: "bad_parent" });
   });
+});
+
+it.each([404, 400, 401, 429, 529])("plan de cuentas, reintento sólo por modelo retirado (%i)", async status => {
+  m.create.mockRejectedValue({ status, error: { type: "not_found_error", message: "model: claude-test" } });
+  await suggestAccountWithAi({ restaurantId: "r1", description: "Bancos" });
+  expect(m.create.mock.calls.map(([body]) => body.model)).toEqual(status === 404 ? ["claude-test", "next"] : ["claude-test"]);
 });

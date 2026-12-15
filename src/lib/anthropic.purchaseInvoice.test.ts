@@ -1,6 +1,9 @@
+vi.mock("@/lib/ai/models/store", () => ({
+  resolveModel: async () => ({ id: mock.env.ANTHROPIC_MODEL, maxTokens: mock.maxTokens }),
+}));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mock = vi.hoisted(() => ({ create: vi.fn(), stream: vi.fn(), env: { ANTHROPIC_MODEL: "claude-haiku-4-5" } }));
+const mock = vi.hoisted(() => ({ maxTokens: 64000 as number | null, create: vi.fn(), stream: vi.fn(), env: { ANTHROPIC_MODEL: "claude-haiku-4-5" } }));
 vi.mock("@anthropic-ai/sdk", () => ({
   default: class { messages = {
     create: mock.create,
@@ -37,7 +40,7 @@ async function extract(fields: Record<string, unknown> = {}) {
 function reply(text: string, stop_reason = "end_turn") {
   return { content: [{ type: "text", text }], stop_reason, usage: { output_tokens: 500 } };
 }
-beforeEach(() => { mock.create.mockReset(); mock.stream.mockReset(); mock.env.ANTHROPIC_MODEL = "claude-haiku-4-5"; });
+beforeEach(() => { mock.maxTokens = 64000; mock.create.mockReset(); mock.stream.mockReset(); mock.env.ANTHROPIC_MODEL = "claude-haiku-4-5"; });
 
 describe("purchase invoice response recovery", () => {
   it("accepts complete fenced JSON without changing amounts or retrying", async () => {
@@ -141,12 +144,17 @@ describe("purchase invoice response recovery", () => {
     expect((await extract({ lines: [], invoiceTotal: "50.000" })).invoiceTotalCents).toBe(5_000_000);
   });
 
-  it("does not increase the requested output limit for an unrecognized custom model", async () => {
+  it.each([
+    [8192, [8192, 8192]],
+    [null, [32000, 64000]],
+    [48000, [32000, 48000]],
+  ] as const)("caps both requests only at the published output limit (%s)", async (limit, budgets) => {
+    mock.maxTokens = limit;
     mock.env.ANTHROPIC_MODEL = "custom-invoice-model";
     mock.create.mockResolvedValueOnce(reply("{", "max_tokens"))
       .mockResolvedValueOnce(reply(JSON.stringify(invoice())));
     expect((await extractPurchaseInvoice(source)).lines).toHaveLength(1);
-    expect(mock.create.mock.calls.map(([params]) => params.max_tokens)).toEqual([8192, 8192]);
+    expect(mock.create.mock.calls.map(([params]) => params.max_tokens)).toEqual(budgets);
     expect(mock.create.mock.calls.map(([params]) => params.model)).toEqual(["custom-invoice-model", "custom-invoice-model"]);
   });
 });

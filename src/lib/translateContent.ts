@@ -1,6 +1,8 @@
 import "server-only";
+import { optionalClient } from "./ai/models/client";
+import { sendMessage } from "./ai/models/messages";
 import { createHash } from "node:crypto";
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
 import { db } from "@/lib/db";
 import { defaultLocale, type Locale } from "@/i18n/config";
 
@@ -44,13 +46,6 @@ function hash(text: string): string {
  * sourceHash correcto (así no se re-traducen mientras el original no cambie). */
 export function contentSourceHash(text: string): string {
   return hash(text);
-}
-
-let _client: Anthropic | null = null;
-function client(): Anthropic | null {
-  if (!process.env.ANTHROPIC_API_KEY) return null;
-  if (!_client) _client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-  return _client;
 }
 
 /**
@@ -109,7 +104,7 @@ export async function getContentTranslations(
 
   // 2) Traducir lo faltante con IA (sólo cuando generateMissing=true, ej.
   //    el botón "Traducir carta con IA" — y en chunks, no 347 de una).
-  const anthropic = client();
+  const anthropic = optionalClient();
   if (!anthropic) return out; // sin API key: quedan los originales
 
   try {
@@ -132,9 +127,7 @@ export async function getContentTranslations(
       batch: TranslatableItem[],
     ): Promise<{ i: number; t: string }[]> {
       const payload = batch.map((m, i) => ({ i, text: m.text }));
-      const msg = await anthropic!.messages.create({
-        // Mismo modelo que el resto de la app (env default Haiku 4.5).
-        model: process.env.ANTHROPIC_MODEL ?? "claude-haiku-4-5",
+      const msg = await sendMessage(anthropic!, "translation", {
         // 8192 para que un lote de descripciones largas no se trunque (antes
         // 4096 cortaba el array y la cola quedaba sin traducir).
         max_tokens: 8192,

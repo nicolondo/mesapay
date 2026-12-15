@@ -1,3 +1,4 @@
+import { sendMessage } from "@/lib/ai/models/messages";
 // Sugerencia de UNA cuenta nueva con IA ("Sugerir con IA" en el formulario
 // de Nueva cuenta). Portado de zenith (apps/web/src/lib/puc-ai.ts,
 // suggestAccountFromDescription): tool-use forzado para salida estructurada
@@ -186,8 +187,7 @@ export async function suggestAccountWithAi(args: {
 
   let input: ToolInput;
   try {
-    const response = await getClient().messages.create({
-      model: env.ANTHROPIC_MODEL,
+    const response = await sendMessage(getClient(), "chart", {
       max_tokens: 1024,
       tools: [
         {

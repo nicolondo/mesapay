@@ -1,3 +1,4 @@
+import { checkedFake } from "./fakeRequest";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -29,10 +30,10 @@ const estimate = { model: modelName(), cases: cases.length, prefix, callsPerCase
   totalUSD: cold + (cases.length - 1) * warm + judgeEstimate.totalUSD,
   allColdUSD: cold * cases.length + judgeEstimate.allColdUSD };
 const fake = process.argv.includes("--fake");
-const simulated: ClaudeClient = async () => ({
+const simulated: ClaudeClient = checkedFake(async () => ({
   model: "fake", stop_reason: "end_turn", usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
   content: [{ type: "text", text: JSON.stringify({ mensajes: ["Hola, ¿cómo te puedo ayudar?"] }), citations: null }],
-});
+}));
 
 async function evaluate() {
   if (process.argv.includes("--juez")) return evaluateJudge(fake);

@@ -1,3 +1,4 @@
+import { checkedFake } from "../evals/whatsapp/fakeRequest";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { db } from "../src/lib/db";
@@ -45,7 +46,9 @@ const chats: string[] = [];
 let epoch: number, owner: string, connection: string | undefined, settings: string | undefined;
 const day = 86400000;
 const quotaKeys = new Set<string>();
-const run = () => runNext(epoch, send, review, notify);
+const agent = checkedFake(send);
+const judge = checkedFake(review);
+const run = () => runNext(epoch, agent, judge, notify);
 const current = (id: string) => db.waChat.findUniqueOrThrow({ where: { id } });
 const queue = (chatId: string) => db.waOutbox.findMany({ where: { chatId }, orderBy: { notBefore: "asc" } });
 const configure = (data: Parameters<typeof db.waAgentSettings.update>[0]["data"]) =>
@@ -914,7 +917,7 @@ it.each(["deploy", "lease", "worker_failed", 408, 515] as const)(
         const transport = new FakeTransport();
         sockets.push(transport);
         return transport;
-      }, { agent: send, judge: review });
+      }, { agent, judge });
       expect(await worker.start()).toBe(true);
       await worker.control();
       epoch = (await readConnection()).leaseEpoch;
@@ -980,7 +983,7 @@ it.each(["connecting", "shutdown"] as const)("restores a turn interrupted during
     else abort.abort();
     return decision();
   });
-  await runNext(epoch, send, review, notify, abort.signal);
+  await runNext(epoch, agent, judge, notify, abort.signal);
   expect(await queue(c.id)).toHaveLength(0);
   expect(await current(c.id)).toMatchObject({ agentState: "pending", replyDueAt: expect.any(Date) });
   await writeConnection({ status: "open", lastError: null }, epoch);
@@ -1012,7 +1015,7 @@ it("waits for the new lease holder to open before recovering orphaned runs and b
   await db.waChat.update({ where: { id: c.id }, data: { agentState: "running" } });
   await db.waConnection.update({ where: { id: "platform" }, data: { leaseExpiresAt: new Date(+await databaseNow() - 1000) } });
   const socket = new FakeTransport();
-  const worker = new WhatsAppWorker(async () => socket, { agent: send, judge: review });
+  const worker = new WhatsAppWorker(async () => socket, { agent, judge });
   try {
     expect(await worker.start()).toBe(true);
     const state = await readConnection();
@@ -1041,8 +1044,8 @@ it("drains encrypted live traffic before reconnecting and answers it once when o
   const c = await chat();
   await release(owner, epoch);
   const first = new FakeTransport(), next = new FakeTransport();
-  const prior = new WhatsAppWorker(async () => first, { agent: send, judge: review });
-  const restarted = new WhatsAppWorker(async () => next, { agent: send, judge: review });
+  const prior = new WhatsAppWorker(async () => first, { agent, judge });
+  const restarted = new WhatsAppWorker(async () => next, { agent, judge });
   const text = "mensaje durante el despliegue";
   try {
     expect(await prior.start()).toBe(true);
@@ -1375,12 +1378,14 @@ it.each([true, false])("support followup respects approval=%s and ends the cycle
   await Promise.all([run(), run()]);
   expect(send).toHaveBeenCalledOnce();
   const req = send.mock.calls[0][0];
-  expect(req.messages.at(-1)?.role).toBe("system");
+  expect(req.messages.map(m => m.role)).toEqual(["user", "assistant", "user", "system"]);
+  expect(req.messages.at(-2)?.content).toBe("[sin mensajes nuevos del cliente]");
   expect(JSON.parse(String(req.messages.at(-1)?.content))).toMatchObject({ motivo: "seguimiento", diasSilencio: 4 });
   expect(JSON.stringify(req.system)).not.toContain("diasSilencio");
   expect(req.tools).toBeUndefined();
   expect(JSON.stringify(review.mock.calls[0][0].system)).toContain("seguimiento de soporte");
   expect(JSON.stringify(req.messages)).toContain("Prueba a reconectarla");
+  expect(JSON.stringify(review.mock.calls[0][0].messages)).not.toContain("[sin mensajes nuevos del cliente]");
   expect(review).toHaveBeenCalledOnce();
   const rows = await queue(c.id);
   expect(rows).toHaveLength(1);

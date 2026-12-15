@@ -110,6 +110,9 @@ export function conversation(
   // Sólo el operador puede fijar el modo, el reloj y la firma. El bloque
   // sigue al turno del cliente, fuera del prefijo cacheado.
   if (!latest || (followUpDays === undefined && messages.at(-1)?.role !== "user")) throw new Error("WA_NO_INBOUND");
+  if (followUpDays !== undefined && messages.at(-1)?.role !== "user") {
+    messages.push({ role: "user", content: "[sin mensajes nuevos del cliente]" });
+  }
   const timeZone = businessZone(config.businessHours);
   const content = JSON.stringify({
     modo: chat.agentMode === "sales" ? "venta" : "soporte", horaLocal: localTime(now, timeZone),

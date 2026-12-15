@@ -22,7 +22,7 @@ type ConnectionChange = Partial<Pick<WaConnection,
 >> & { displayName?: string | null; qr?: { value: string; expiresAt: Date } | null };
 
 // Los errores son códigos de diagnóstico, nunca el contenido del evento.
-export async function writeConnection({ qr, displayName, ...data }: ConnectionChange) {
+export async function writeConnection({ qr, displayName, ...data }: ConnectionChange, epoch?: number) {
   const clear = qr === null || (data.status !== undefined && data.status !== "pairing");
   const change = {
     ...data,
@@ -30,6 +30,15 @@ export async function writeConnection({ qr, displayName, ...data }: ConnectionCh
     ...(clear ? { qrEnc: null, qrExpiresAt: null }
       : qr ? { status: "pairing" as const, qrEnc: encrypt(qr.value), qrExpiresAt: qr.expiresAt } : {}),
   };
+  if (epoch !== undefined) {
+    return db.$transaction(async tx => {
+      // Bloqueo exclusivo desde el inicio: evitar promover dos FOR SHARE
+      // simultáneos (estado del socket y latido) a escritores.
+      await tx.$queryRaw`SELECT id FROM "WaConnection" WHERE id = ${id} FOR UPDATE`;
+      if (!await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
+      return tx.waConnection.update({ where: { id }, data: change });
+    });
+  }
   return db.waConnection.upsert({ where: { id }, create: { id, ...change }, update: change });
 }
 
@@ -78,4 +87,14 @@ export async function lockActiveLease(tx: Prisma.TransactionClient, epoch: numbe
      WHERE id = ${id} AND "leaseEpoch" = ${epoch} AND "leaseOwner" IS NOT NULL
        AND "leaseExpiresAt" > clock_timestamp() AT TIME ZONE 'UTC' FOR SHARE`;
   return rows.length === 1;
+}
+
+// Para acciones sin transacción (abrir el socket, consultar el estado).
+// El reloj de la instancia de Node puede diferir del de PostgreSQL.
+export async function activeConnection(epoch: number) {
+  const [state] = await db.$queryRaw<WaConnection[]>`
+    SELECT * FROM "WaConnection"
+     WHERE id = ${id} AND "leaseEpoch" = ${epoch} AND "leaseOwner" IS NOT NULL
+       AND "leaseExpiresAt" > clock_timestamp() AT TIME ZONE 'UTC'`;
+  return state;
 }

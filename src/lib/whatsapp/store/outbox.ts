@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { Prisma, WaOutbox, WaOutboxError, WaCancelReason } from "@prisma/client";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
@@ -8,19 +8,27 @@ import { lockActiveLease } from "./connection";
 type Outgoing = Pick<WaOutbox, "chatId" | "idempotencyKey"> & {
   author: "agent" | "owner_panel";
   text: string;
-  waMessageId?: string;
   agentRunId?: string;
   notBefore?: Date;
   status?: "proposed" | "queued";
 };
 
-export async function enqueue({ text, waMessageId, ...data }: Outgoing) {
+// Equivalente a generateMessageIDV2(undefined), Baileys 7.2.2
+// lib/Utils/generics.js:135-149. El panel no necesita importar el socket ESM.
+export function generateOutgoingId() {
+  const data = Buffer.alloc(44);
+  data.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 1000)));
+  randomBytes(16).copy(data, 28);
+  return "3EB0" + createHash("sha256").update(data).digest("hex").slice(0, 18).toUpperCase();
+}
+
+export async function enqueue({ text, ...data }: Outgoing) {
   return db.$transaction(async tx => {
     const chat = await lockChat(tx, data.chatId);
     if (chat.kind !== "individual" || chat.storage === "excluded") throw new Error("WA_CHAT_UNAVAILABLE");
-    // En T2 el transporte puede proporcionar su propio id. Nunca se regenera al reclamar.
+    // Nunca regenerar el id al reclamar o reintentar.
     await tx.waOutbox.createMany({
-      data: [{ ...data, textEnc: encrypt(text), waMessageId: waMessageId ?? randomBytes(16).toString("hex").toUpperCase() }],
+      data: [{ ...data, textEnc: encrypt(text), waMessageId: generateOutgoingId() }],
       skipDuplicates: true,
     });
     const row = await tx.waOutbox.findUnique({ where: { idempotencyKey: data.idempotencyKey } });

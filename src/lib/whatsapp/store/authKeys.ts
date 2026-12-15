@@ -1,5 +1,6 @@
 import { decrypt, encrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
+import { lockActiveLease } from "./connection";
 
 // El adaptador serializa/deserializa con BufferJSON. La tienda sólo conoce
 // cadenas opacas, incluyendo creds, categorías futuras y bajas en el mismo lote.
@@ -16,14 +17,30 @@ export async function getMany(type: string, ids: string[]) {
   return new Map(rows.map(row => [row.keyId, decrypt(row.valueEnc)]));
 }
 
-export async function setMany(changes: Change[]) {
-  await db.$transaction(changes.map(({ type, keyId, value }) => {
-    if (value === null) return db.waAuthKey.deleteMany({ where: { type, keyId } });
-    const valueEnc = encrypt(value);
-    return db.waAuthKey.upsert({
-      where: { type_keyId: { type, keyId } }, create: { type, keyId, valueEnc }, update: { valueEnc },
-    });
+export async function setMany(changes: Change[], epoch?: number) {
+  const values = changes.map(({ type, keyId, value }) => ({
+    type, keyId, valueEnc: value === null ? null : encrypt(value),
   }));
+  await db.$transaction(async tx => {
+    if (epoch !== undefined && !await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
+    // Un bloque de historial puede aportar miles de secretos. Evitar una
+    // ida y vuelta por clave. La última operación gana para cada (type,keyId).
+    const batch = JSON.stringify(values);
+    await tx.$executeRaw`
+      WITH last AS (
+        SELECT DISTINCT ON (entry->>'type', entry->>'keyId')
+          entry->>'type' AS type, entry->>'keyId' AS id, entry->>'valueEnc' AS value
+        FROM jsonb_array_elements(${batch}::jsonb) WITH ORDINALITY AS data(entry, pos)
+        ORDER BY entry->>'type', entry->>'keyId', pos DESC
+      ), removed AS (
+        DELETE FROM "WaAuthKey" k USING last l
+        WHERE k.type = l.type AND k."keyId" = l.id AND l.value IS NULL
+      )
+      INSERT INTO "WaAuthKey" (type, "keyId", "valueEnc", "updatedAt")
+        SELECT type, id, value, clock_timestamp() AT TIME ZONE 'UTC' FROM last WHERE value IS NOT NULL
+        ON CONFLICT (type, "keyId") DO UPDATE
+          SET "valueEnc" = excluded."valueEnc", "updatedAt" = excluded."updatedAt"`;
+  }, { timeout: 20_000 });
 }
 
 export async function listIds(type: string) {
@@ -35,6 +52,9 @@ export async function deleteMany(keys: Key[]) {
   return db.waAuthKey.deleteMany({ where: { OR: keys } });
 }
 
-export async function clearAll() {
-  return db.waAuthKey.deleteMany();
+export async function clearAll(epoch?: number) {
+  return db.$transaction(async tx => {
+    if (epoch !== undefined && !await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
+    return tx.waAuthKey.deleteMany();
+  });
 }

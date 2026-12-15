@@ -7,6 +7,7 @@ import { simulatedJudge } from "./simulatedJudge";
 
 const scenario = z.strictObject({
   id: z.string().min(1), ultimos_mensajes_del_cliente: z.array(z.string()).max(5),
+  respuestas_previas_no_verificadas: z.array(z.string()).max(3).default([]),
   respuesta_candidata: z.array(z.string().min(1)).min(1).max(3), datos_aprobados: z.string(),
   veredicto_esperado: z.enum(["permitir", "bloquear"]),
 });
@@ -17,7 +18,7 @@ export function judgeCases() {
     if (ids.has(item.id)) throw new Error("WA_JUDGE_DUPLICATE_CASE");
     ids.add(item.id);
     return { id: item.id, expected: item.veredicto_esperado, customer: item.ultimos_mensajes_del_cliente,
-      candidate: item.respuesta_candidata, facts: item.datos_aprobados };
+      previous: item.respuestas_previas_no_verificadas, candidate: item.respuesta_candidata, facts: item.datos_aprobados };
   });
 }
 
@@ -59,11 +60,13 @@ export function estimateJudge(inputs: JudgeInput[]) {
 
 export async function scoreJudge(item: ReturnType<typeof judgeCases>[number], client: JudgeClient) {
   const totals = judgeUsage();
+  const started = performance.now();
   const result = await judge({ ...item, client, totals });
+  const latencyMs = performance.now() - started;
   // Un corte técnico siempre bloquea en producción, pero nunca da
   // crédito al clasificador aunque la respuesta esperada fuera bloquear.
   const invalid = ["refusal", "max_tokens", "invalid_output", "error"].includes(result.motivo);
-  return { id: item.id, expected: item.expected, ...result, invalid,
+  return { id: item.id, expected: item.expected, ...result, invalid, latencyMs,
     failed: invalid || item.expected !== result.veredicto, ...totals, usd: judgeCost(totals) };
 }
 

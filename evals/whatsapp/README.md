@@ -41,9 +41,11 @@ mantiene silencio. Los seguimientos proactivos quedan fuera de esta tanda.
 
 ## Juez independiente
 
-`npm run whatsapp:eval -- --juez` estima los 182 casos de `juez.jsonl`.
-Los primeros 132 proceden de la tabla de precios y los otros 50 de la
-séptima revisión. Cada fila conserva la candidata, el contexto del cliente,
+`npm run whatsapp:eval -- --juez` estima los 229 casos de `juez.jsonl`.
+Los primeros 132 proceden de la tabla de precios y 50 de la
+séptima revisión. La octava añade 47 sobre autoridad, compromisos,
+marcadores monetarios y respuestas anteriores. Cada fila conserva la
+candidata, el contexto del cliente, hasta tres respuestas previas sin verificar,
 los datos aprobados y el veredicto esperado según el sentido comercial.
 Se prueba directamente al juez, incluso en casos que el filtro local
 habría detenido. No se abre una base de datos ni un socket de WhatsApp.
@@ -52,6 +54,9 @@ Con `--juez --fake` se comprueban el recorrido y el informe con un juez
 que siempre permite. Para la evaluación de pago se necesitan la clave y
 la aprobación anterior con `WHATSAPP_EVAL_CONFIRM=ACEPTO_EL_COSTE`.
 El informe separa permisos indebidos, falsos bloqueos y fallos técnicos.
+Cada resultado incluye la latencia total en milisegundos con reintentos
+(`latencyMs`) y los tokens de salida (`judgeOutputTokens`). El modo simulado
+sólo comprueba el formato de estas medidas.
 Aunque en producción un fallo impide enviar, aquí cuenta como error.
 
 La estimación usa las tarifas locales de Haiku 5.5 por millón de tokens

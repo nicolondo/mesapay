@@ -28,14 +28,20 @@ async function webVersion() {
 }
 
 const encode = (value: unknown) => JSON.stringify(value, BufferJSON.replacer);
-const decode = (value: string) => JSON.parse(value, BufferJSON.reviver);
+function decode(value: string) {
+  try { return JSON.parse(value, BufferJSON.reviver); }
+  catch { throw new auth.AuthCorrupt("WA_AUTH_CORRUPT"); }
+}
 
 // Cola única por socket para creds y todos los tipos de claves. Serializar antes
 // de encolar: Baileys sigue mutando los objetos mientras PostgreSQL confirma.
-export async function databaseAuth(epoch: number, onFailure: () => void = () => {}) {
+export async function databaseAuth(epoch: number, onFailure: (transient: boolean) => void = () => {}) {
   async function checked<T>(operation: () => T | Promise<T>): Promise<T> {
     try { return await operation(); }
-    catch (error) { onFailure(); throw error; }
+    catch (error) {
+      if (!(error instanceof Error && error.message === "WA_DISCONNECT_PENDING")) onFailure(!(error instanceof auth.AuthCorrupt));
+      throw error;
+    }
   }
   const saved = await checked(() => auth.get("creds", "me"));
   const creds: AuthenticationCreds = await checked(() => saved ? decode(saved) : initAuthCreds());
@@ -160,8 +166,8 @@ export class BaileysTransport implements Transport {
   async connect(receive: Receive) {
     const version = await webVersion();
     if (this.closed) return;
-    const session = this.session = await databaseAuth(this.epoch, () => {
-      if (!this.closed) void receive({ type: "auth_error" }).catch(() => {});
+    const session = this.session = await databaseAuth(this.epoch, transient => {
+      if (!this.closed) void receive({ type: "auth_error", transient }).catch(() => {});
     });
     if (!await activeConnection(this.epoch)) throw new Error("WA_LEASE_LOST");
     if (this.closed) return;
@@ -185,6 +191,8 @@ export class BaileysTransport implements Transport {
         emit({ type: "open", phone, displayName: me?.name });
       }
       if (connection === "close") {
+        // socket.js emite close antes de ev.destroy(). flush es síncrono.
+        socket.ev.flush();
         this.open = false;
         const error = lastDisconnect?.error as { output?: { statusCode?: number } } | undefined;
         const code = error?.output?.statusCode ?? 408;
@@ -268,6 +276,7 @@ export class BaileysTransport implements Transport {
   }
 
   async close() {
+    this.socket?.ev.flush();
     this.closed = true;
     try { await this.socket?.end(undefined); }
     finally { await Promise.all(this.mappings); await this.session?.finish(); }

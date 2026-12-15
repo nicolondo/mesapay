@@ -21,7 +21,7 @@ export type TransportEvent =
   | { type: "ack"; messageId: string }
   | { type: "rejected"; messageId: string; code: 463 | 479 }
   | { type: "revoke"; jid: string; messageId: string }
-  | { type: "auth_error" };
+  | { type: "auth_error"; transient?: boolean };
 
 export type Receive = (event: TransportEvent) => Promise<void>;
 

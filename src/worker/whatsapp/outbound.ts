@@ -15,9 +15,10 @@ export async function recoverSending(epoch: number) {
         FROM "WaMessage" m
        WHERE o.status = 'sending' AND m."fromMe" AND m."chatId" = o."chatId"
          AND m."waMessageId" = o."waMessageId"`;
-    await tx.waOutbox.updateMany({
-      where: { status: "sending", socketWriteAt: null }, data: { status: "queued", leaseEpoch: null },
-    });
+    await tx.$executeRaw`
+      UPDATE "WaOutbox" SET status = 'queued', "leaseEpoch" = NULL, attempts = greatest(attempts - 1, 0),
+        "notBefore" = (clock_timestamp() AT TIME ZONE 'UTC') + interval '2 seconds'
+      WHERE status = 'sending' AND "socketWriteAt" IS NULL`;
     await tx.waOutbox.updateMany({
       where: { status: "sending" }, data: { status: "uncertain", lastError: "missing_ack" },
     });
@@ -36,9 +37,13 @@ export async function acknowledge(waMessageId: string, epoch: number) {
 }
 
 async function requeueUnwritten(row: { id: string; attempts: number; leaseEpoch: number }) {
-  await db.waOutbox.updateMany({
-    where: { id: row.id, attempts: row.attempts, leaseEpoch: row.leaseEpoch, status: "sending", socketWriteAt: null },
-    data: { status: "queued", leaseEpoch: null },
+  await db.$transaction(async tx => {
+    if (!await lockActiveLease(tx, row.leaseEpoch)) return;
+    const now = await databaseNow(tx);
+    await tx.waOutbox.updateMany({
+      where: { id: row.id, attempts: row.attempts, leaseEpoch: row.leaseEpoch, status: "sending", socketWriteAt: null },
+      data: { status: "queued", leaseEpoch: null, attempts: { decrement: 1 }, notBefore: new Date(+now + 2000) },
+    });
   });
 }
 
@@ -63,6 +68,7 @@ export async function sendNext(
   const row = await claimNext(epoch);
   if (!row) return;
   let attempted = false;
+  let typing = false;
   const chat = await db.waChat.findUnique({ where: { id: row.chatId } });
   if (!chat || signal.aborted) {
     await requeueUnwritten(row);
@@ -70,28 +76,41 @@ export async function sendNext(
   }
   const jid = chat.lidJid ?? chat.jid;
   try {
-    if (!await activeConnection(epoch) || signal.aborted) return;
-    await socket.setTyping(jid, true);
-    await delay(typingMs(row.text));
-    // Revalidar después de escribir: durante la espera el dueño puede excluir,
-    // intervenir o desconectar, y otro proceso puede obtener el arriendo.
-    const ready = await db.$transaction(async tx => {
-      if (!await lockActiveLease(tx, epoch)) return false;
+    const check = (mark: boolean) => db.$transaction(async tx => {
+      if (!await lockActiveLease(tx, epoch) || signal.aborted) return false;
       const current = await tx.waConnection.findUniqueOrThrow({ where: { id: "platform" } });
+      const where = { id: row.id, attempts: row.attempts, status: "sending" as const, leaseEpoch: epoch };
+      const pending = await tx.waOutbox.findFirst({ where, include: { chat: true, agentRun: true } });
+      if (!pending) return false;
+      const c = pending.chat;
+      const cancel = async (cancelReason: "owner_phone" | "owner_panel" | "opted_out" | "manual" | "superseded") => {
+        await tx.waOutbox.updateMany({ where, data: { status: "cancelled", cancelReason } });
+        return false;
+      };
+      if (c.storage !== "full" || c.kind !== "individual" || c.id !== row.chatId) return cancel("superseded");
+      if (row.author === "agent") {
+        if (c.optedOutAt || c.agentState === "opted_out") return cancel("opted_out");
+        if (c.agentState === "paused_human") return cancel(c.pausedReason ?? "manual");
+        const handoff = c.agentState === "escalated" && pending.agentRun?.outcome === "escalated";
+        if (!current.agentEnabled || c.agentMode === "off" || c.identityConflictAt ||
+            c.agentState === "escalated" && !handoff || c.lastHumanOutAt?.getTime() !== chat.lastHumanOutAt?.getTime() ||
+            (pending.agentRun && pending.agentRun.mode !== c.agentMode)) return cancel("superseded");
+      }
       if (current.desiredState !== "connected" || current.status !== "open") return false;
-      const marked = await tx.waOutbox.updateMany({
-        where: {
-          id: row.id, chatId: row.chatId, attempts: row.attempts, status: "sending", leaseEpoch: epoch,
-          chat: { storage: "full", kind: "individual", ...(row.author === "agent" ? {
-            lastHumanOutAt: chat.lastHumanOutAt, optedOutAt: null,
-            agentState: { notIn: ["paused_human", "opted_out", "escalated"] },
-          } : {}) },
-        },
-        data: { socketWriteAt: await databaseNow(tx) },
-      });
-      return marked.count === 1;
+      const now = await databaseNow(tx);
+      if (!mark && pending.typingAt) return true;
+      return (await tx.waOutbox.updateMany({ where, data: mark ? { socketWriteAt: now } : { typingAt: now } })).count === 1;
     });
-    if (!ready || signal.aborted) {
+    if (!await check(false)) {
+      await requeueUnwritten(row);
+      return;
+    }
+    if (!row.typingAt) {
+      typing = true;
+      await socket.setTyping(jid, true);
+      await delay(typingMs(row.text));
+    }
+    if (!await check(true) || signal.aborted) {
       await requeueUnwritten(row);
       return;
     }
@@ -108,6 +127,6 @@ export async function sendNext(
     else if (signal.aborted) await requeueUnwritten(row);
     else await markFailed(row, "presence_failed");
   } finally {
-    if (!signal.aborted && await activeConnection(epoch)) await socket.setTyping(jid, false).catch(() => {});
+    if (typing && !signal.aborted && await activeConnection(epoch)) await socket.setTyping(jid, false).catch(() => {});
   }
 }

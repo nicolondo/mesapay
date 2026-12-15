@@ -23,7 +23,7 @@ export async function identity(input: Identity) {
   if (ids) return resolveChat(ids, "existing");
 }
 
-export async function inbound(message: WireMessage, epoch: number, historyBatchId?: string) {
+export async function inbound(message: WireMessage, epoch: number, historyBatchId?: string, live = false) {
   const safe = safeMessage(message);
   if (!safe) return;
   const { messageId, fromMe, timestampMs, kind, text, mediaMime, quotedWaId } = safe;
@@ -34,7 +34,7 @@ export async function inbound(message: WireMessage, epoch: number, historyBatchI
     try {
       return await recordMessage({
         chatId: chat.id, waMessageId: messageId, fromMe, kind, text, mediaMime, quotedWaId,
-        sentAt: new Date(timestampMs), source: historyBatchId ? "history" : "live",
+        sentAt: new Date(timestampMs), source: historyBatchId && !live ? "history" : "live",
       }, { epoch, historyBatchId, pauseOnOwner: true });
     } catch (error) {
       // Una fusión paralela entre resolveChat y lockChat puede retirar el id.
@@ -45,7 +45,7 @@ export async function inbound(message: WireMessage, epoch: number, historyBatchI
 
 // Una transacción por evento de la biblioteca, antes de empezar a importarlo.
 // Cada bloque contiene un único par de alias: excluir borra también lo pendiente.
-export async function stageHistory(epoch: number, messages: WireMessage[], identities: Identity[] = []) {
+export async function stageHistory(epoch: number, messages: WireMessage[], identities: Identity[] = [], live = false) {
   const aliases = new Map<string, string>();
   const groups = new Map<string, { ids: Identity; messages: WireMessage[] }>();
   for (const info of identities) {
@@ -81,7 +81,10 @@ export async function stageHistory(epoch: number, messages: WireMessage[], ident
   }
   // Descartar la agenda ajena al buzón antes de persistir datos personales.
   if (aliases.size) {
-    const known = await db.waChat.findMany({ select: { jid: true, lidJid: true, pnJid: true } });
+    const keys = [...aliases.keys()];
+    const known = await db.waChat.findMany({ where: { OR: [
+      { jid: { in: keys } }, { lidJid: { in: keys } }, { pnJid: { in: keys } },
+    ] }, select: { jid: true, lidJid: true, pnJid: true } });
     for (const c of known) {
       const jid = [c.jid, c.lidJid, c.pnJid].find(j => j && aliases.has(j));
       if (jid) groups.set(jid, { ids: { jid, altJid: aliases.get(jid) }, messages: [] });
@@ -90,10 +93,10 @@ export async function stageHistory(epoch: number, messages: WireMessage[], ident
   const batches: Prisma.WaHistoryBatchCreateManyInput[] = [];
   for (const { ids, messages } of groups.values()) {
     for (let i = 0; i < Math.max(1, messages.length); i += 25) {
-      const payload = JSON.stringify({ ids, messages: messages.slice(i, i + 25) });
+      const payload = JSON.stringify({ live, ids, messages: messages.slice(i, i + 25) });
       batches.push({
         id: createHash("sha256").update(payload).digest("hex"), jid: ids.jid,
-        altJid: ids.altJid, payloadEnc: encrypt(payload),
+        live, altJid: ids.altJid, payloadEnc: encrypt(payload),
       });
       if (batches.length % 100 === 0) await setImmediate();
     }
@@ -121,13 +124,13 @@ export async function stageHistory(epoch: number, messages: WireMessage[], ident
 // El cursor es la fila pendiente: tras un corte el siguiente proceso repite
 // como máximo este bloque, y recordMessage deduplica las filas ya confirmadas.
 export async function drainHistory(epoch: number, interrupted: () => boolean) {
-  const batch = await db.waHistoryBatch.findFirst({ orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+  const batch = await db.waHistoryBatch.findFirst({ orderBy: [{ live: "desc" }, { createdAt: "asc" }, { id: "asc" }] });
   if (!batch) return false;
   const payload: { ids: Identity; messages: WireMessage[] } = JSON.parse(decrypt(batch.payloadEnc));
   if (!payload.messages.length) await identity(payload.ids);
   for (const message of payload.messages) {
     if (interrupted()) return false;
-    await inbound(message, epoch, batch.id);
+    await inbound(message, epoch, batch.id, batch.live);
   }
   await db.waHistoryBatch.deleteMany({ where: { id: batch.id } });
   return true;
@@ -137,6 +140,9 @@ export async function drainHistory(epoch: number, interrupted: () => boolean) {
 export async function revoke(jid: string, messageId: string, epoch: number) {
   const primary = individual(jid);
   if (!primary || !validId(messageId)) return;
+  // Un aviso de borrado puede adelantarse al drenado del historial. Dejar
+  // la clave sin contenido para que el bloque al repetirse no lo restaure.
+  await resolveChat({ jid: primary });
   await db.$transaction(async tx => {
     if (!await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
     const [chat] = await tx.$queryRaw<{id: string; lastMessageAt: Date | null}[]>`
@@ -145,7 +151,13 @@ export async function revoke(jid: string, messageId: string, epoch: number) {
     if (!chat) return;
     const key = { chatId: chat.id, fromMe: false, waMessageId: messageId };
     const row = await tx.waMessage.findUnique({ where: { chatId_fromMe_waMessageId: key } });
-    if (!row) return;
+    if (!row) {
+      const state = await tx.waChat.findUnique({ where: { id: chat.id } });
+      if (state?.storage === "full") await tx.waMessage.create({
+        data: { ...key, author: "contact", source: "history", kind: "other", sentAt: new Date() },
+      });
+      return;
+    }
     await tx.waMessage.update({ where: { id: row.id }, data: { textEnc: null, mediaMime: null, quotedWaId: null, kind: "other" } });
     await tx.waChat.update({ where: { id: chat.id }, data: {
       summaryEnc: null, summaryUpToMessageId: null, version: { increment: 1 },

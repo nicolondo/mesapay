@@ -22,7 +22,13 @@ async function main() {
       const { BaileysTransport } = await import("@/lib/whatsapp/baileysTransport");
       return new BaileysTransport(epoch);
     });
-    const fatal = () => { void worker.fatal(); };
+    const fatal = () => {
+      process.exitCode = 1;
+      void worker.fatal();
+      // Un recurso retenido por la dependencia que falló no debe dejar
+      // un proceso zombi tras el drenado.
+      setTimeout(() => process.exit(1), 60_000).unref();
+    };
     process.on("uncaughtException", fatal);
     process.on("unhandledRejection", fatal);
     const stop = () => worker.requestStop();

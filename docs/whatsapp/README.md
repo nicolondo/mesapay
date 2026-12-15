@@ -131,3 +131,15 @@ Al recuperar una fila en envío, la ausencia de `socketWriteAt` indica que
 sólo se había reclamado y puede volver a la cola. La marca se confirma
 inmediatamente antes de llamar a Baileys. Un corte entre ambos pasos es
 ambiguo. Los rechazos 463 y 479 son fallos definitivos, sin reintentos.
+
+`WA_DISCONNECT_PENDING` indica que el panel debe esperar a que se borre
+`disconnectRequestedAt`. No sobrescribir la orden. Un fallo transitorio de
+almacenamiento (`auth_failed`) permite volver a abrir al reiniciar.
+`auth_error` se reserva para claves corruptas o que no se pueden descifrar.
+
+Baileys 7.2.2 emite el cierre antes de destruir el búfer
+(`Socket/socket.js:960-969`, `Utils/event-buffer.js:61-81,189`).
+Se fuerza su vaciado en ese evento y antes del cierre local. Durante la
+parada se agrupan los entrantes pendientes en bloques cifrados marcados
+como tráfico en vivo. Se procesan con prioridad al arrancar. Los 90 s de
+systemd dejan margen para completar estas escrituras.

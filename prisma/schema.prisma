@@ -5739,6 +5739,7 @@ model WaConnection {
   ownerUserId        String?
   owner              User?              @relation(fields: [ownerUserId], references: [id], onDelete: SetNull)
   agentEnabled       Boolean            @default(false)
+  disconnectRequestedAt DateTime?
   leaseOwner         String?
   leaseEpoch         Int                @default(0)
   leaseExpiresAt     DateTime?
@@ -5908,6 +5909,7 @@ model WaOutbox {
   // Al excluir se elimina el contenido, conservando la clave de idempotencia.
   textEnc        String?
   status         WaOutboxStatus @default(queued)
+  typingAt       DateTime?
   socketWriteAt  DateTime?
   notBefore      DateTime       @default(dbgenerated("date_trunc('milliseconds'::text, (clock_timestamp() AT TIME ZONE 'UTC'::text))"))
   attempts       Int            @default(0)
@@ -5982,6 +5984,7 @@ model WaAgentSettings {
 // Bandeja durable hasta confirmar recordMessage de TODO el bloque.
 // Un solo par de identidades por fila para poder purgarlo al excluir el chat.
 model WaHistoryBatch {
+  live       Boolean  @default(false)
   id         String   @id
   jid        String
   altJid     String?

@@ -4,7 +4,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { db } from "@/lib/db";
 import { clearAll } from "@/lib/whatsapp/store/authKeys";
 import { acquire, activeConnection, release, renew, writeConnection } from "@/lib/whatsapp/store/connection";
-import type { Transport, TransportEvent } from "@/lib/whatsapp/transport";
+import type { Transport, TransportEvent, WireMessage } from "@/lib/whatsapp/transport";
 import { drainHistory, identity, inbound, revoke, stageHistory } from "./inbound";
 import { acknowledge, recoverSending, rejected, sendNext } from "./outbound";
 
@@ -30,6 +30,7 @@ export class WhatsAppWorker {
   private events = Promise.resolve();
   private staging = Promise.resolve();
   private stopping = false;
+  private readonly backlog: WireMessage[] = [];
   private failed = false;
   private readonly shutdown = new AbortController();
 
@@ -116,14 +117,14 @@ export class WhatsAppWorker {
       case "ack": await acknowledge(event.messageId, this.epoch); break;
       case "rejected": return rejected(event.messageId, event.code, this.epoch);
       case "revoke": return revoke(event.jid, event.messageId, this.epoch);
-      case "auth_error": return this.fatal("auth_error");
+      case "auth_error": return this.fatal(event.transient ? "auth_failed" : "auth_error");
     }
   }
 
   private fail = () => this.fatal();
   private failure?: Promise<void>;
 
-  fatal(code: "auth_error" | "worker_failed" = "worker_failed") {
+  fatal(code: "auth_error" | "auth_failed" | "worker_failed" = "worker_failed") {
     this.failed = true;
     this.requestStop();
     console.error("wa:fatal", code);
@@ -140,6 +141,10 @@ export class WhatsAppWorker {
       return this.staging;
     }
     const result = this.events.then(async () => {
+      if (this.stopping && event.type === "message") {
+        this.backlog.push(event.message);
+        return;
+      }
       // Un evento de datos ya aceptado fue acusado por Baileys. Persistirlo
       // aunque el socket haya cerrado mientras esperaba en la cola.
       const data = ["message", "identity", "ack", "rejected", "revoke", "auth_error"].includes(event.type);
@@ -166,9 +171,9 @@ export class WhatsAppWorker {
       return;
     }
     if (state.desiredState === "disconnected") {
-      if (!this.current && state.status === "logged_out") return;
+      if (!state.disconnectRequestedAt && !this.current && state.status === "logged_out") return;
       const saved = await db.waAuthKey.findFirst({ select: { keyId: true } });
-      if (!this.current && state.status === "disconnected" && !saved) return;
+      if (!state.disconnectRequestedAt && !this.current && state.status === "disconnected" && !saved) return;
       let failed = false;
       try {
         // El dueño pudo solicitar la desvinculación mientras se reiniciaba el
@@ -227,6 +232,10 @@ export class WhatsAppWorker {
     try {
       await this.closeSocket().catch(this.fail);
       await this.events;
+      if (this.backlog.length) {
+        await stageHistory(this.epoch, this.backlog, [], true);
+        this.backlog.length = 0;
+      }
       await this.staging;
       await this.failure;
     } finally {

@@ -2,6 +2,11 @@ import { decrypt, encrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { lockActiveLease } from "./connection";
 
+export class AuthCorrupt extends Error {}
+function plaintext(value: string) {
+  try { return decrypt(value); } catch { throw new AuthCorrupt("WA_AUTH_CORRUPT"); }
+}
+
 // El adaptador serializa/deserializa con BufferJSON. La tienda sólo conoce
 // cadenas opacas, incluyendo creds, categorías futuras y bajas en el mismo lote.
 type Key = { type: string; keyId: string };
@@ -9,12 +14,12 @@ type Change = Key & { value: string | null };
 
 export async function get(type: string, keyId: string) {
   const row = await db.waAuthKey.findUnique({ where: { type_keyId: { type, keyId } } });
-  return row ? decrypt(row.valueEnc) : null;
+  return row ? plaintext(row.valueEnc) : null;
 }
 
 export async function getMany(type: string, ids: string[]) {
   const rows = await db.waAuthKey.findMany({ where: { type, keyId: { in: ids } } });
-  return new Map(rows.map(row => [row.keyId, decrypt(row.valueEnc)]));
+  return new Map(rows.map(row => [row.keyId, plaintext(row.valueEnc)]));
 }
 
 export async function setMany(changes: Change[], epoch?: number) {
@@ -27,7 +32,7 @@ export async function setMany(changes: Change[], epoch?: number) {
     // credenciales. No abortar el cierre del socket por una baja voluntaria.
     if (epoch !== undefined && !await tx.waConnection.findFirst({
       where: { id: "platform", desiredState: "connected", leaseEpoch: epoch }, select: { id: true },
-    })) return;
+    })) throw new Error("WA_DISCONNECT_PENDING");
     // Un bloque de historial puede aportar miles de secretos. Evitar una
     // ida y vuelta por clave. La última operación gana para cada (type,keyId).
     const batch = JSON.stringify(values);

@@ -27,6 +27,8 @@ export async function writeConnection({ qr, displayName, ...data }: ConnectionCh
   const clear = qr === null || (data.status !== undefined && data.status !== "pairing");
   const change = {
     ...data,
+    ...(epoch !== undefined && (data.status === "disconnected" || data.status === "logged_out")
+      ? { disconnectRequestedAt: null } : {}),
     ...(displayName !== undefined ? { displayNameEnc: displayName === null ? null : encrypt(displayName) } : {}),
     ...(clear ? { qrEnc: null, qrExpiresAt: null }
       : qr ? { status: "pairing" as const, qrEnc: encrypt(qr.value), qrExpiresAt: qr.expiresAt } : {}),
@@ -40,7 +42,12 @@ export async function writeConnection({ qr, displayName, ...data }: ConnectionCh
       return tx.waConnection.update({ where: { id }, data: change });
     });
   }
-  return db.waConnection.upsert({ where: { id }, create: { id, ...change }, update: change });
+  await ensureConnection();
+  return db.$transaction(async tx => {
+    const [state] = await tx.$queryRaw<WaConnection[]>`SELECT * FROM "WaConnection" WHERE id = ${id} FOR UPDATE`;
+    if (state.disconnectRequestedAt && data.desiredState === "connected") throw new Error("WA_DISCONNECT_PENDING");
+    return tx.waConnection.update({ where: { id }, data: change });
+  });
 }
 
 function checkTtl(ttlMs: number) {
@@ -107,9 +114,11 @@ export async function requestDisconnect(): Promise<"requested" | "disconnected">
   return db.$transaction(async tx => {
     const [state] = await tx.$queryRaw<WaConnection[]>`SELECT * FROM "WaConnection" WHERE id = ${id} FOR UPDATE`;
     const now = await databaseNow(tx);
+    if (state.status === "disconnected" && state.desiredState === "disconnected" && !state.disconnectRequestedAt &&
+        !await tx.waAuthKey.findFirst({ select: { type: true } })) return "disconnected";
     const order = { desiredState: "disconnected", agentEnabled: false, qrEnc: null, qrExpiresAt: null } as const;
     if (state.leaseOwner && state.leaseExpiresAt && state.leaseExpiresAt > now) {
-      await tx.waConnection.update({ where: { id }, data: order });
+      await tx.waConnection.update({ where: { id }, data: { ...order, disconnectRequestedAt: now } });
       return "requested";
     }
     // Tomar una época bajo el bloqueo y liberarla en la misma transacción.
@@ -118,7 +127,7 @@ export async function requestDisconnect(): Promise<"requested" | "disconnected">
     } });
     await tx.waAuthKey.deleteMany();
     await tx.waConnection.update({ where: { id }, data: {
-      status: "disconnected", leaseOwner: null, leaseExpiresAt: null, phoneE164: null, displayNameEnc: null,
+      status: "disconnected", disconnectRequestedAt: null, leaseOwner: null, leaseExpiresAt: null, phoneE164: null, displayNameEnc: null,
       connectedAt: null, lastError: state.connectedAt ? "logout_failed" : null,
     } });
     return "disconnected";

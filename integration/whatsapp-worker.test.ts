@@ -1,3 +1,4 @@
+import { decrypt } from "../src/lib/crypto";
 import { spawn } from "node:child_process";
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, rm, symlink, unlink } from "node:fs/promises";
@@ -340,8 +341,8 @@ it("orders a real logout under the active lease and fences a racing credentials 
   await auth.setMany([key], epoch);
   expect(await requestDisconnect()).toBe("requested");
   expect(await auth.get("creds", "me")).toBe("opaque");
-  await Promise.all([worker.control(), auth.setMany([key], epoch)]);
-  await auth.setMany([key], epoch);
+  await Promise.all([worker.control(), expect(auth.setMany([key], epoch)).rejects.toThrow("WA_DISCONNECT_PENDING")]);
+  await expect(auth.setMany([key], epoch)).rejects.toThrow("WA_DISCONNECT_PENDING");
   expect(socket().logouts).toBe(1);
   expect((await readConnection()).status).toBe("disconnected");
   expect(await db.waAuthKey.count()).toBe(0);
@@ -392,8 +393,10 @@ it("T2.2 drains live events and history already emitted when SIGTERM starts", as
   const first = socket().emit({ type: "message", message: message(id) });
   const history = socket().emit({ type: "history", messages: [message(id)] });
   await Promise.all([first, history, worker.stop()]);
-  expect(await db.waMessage.count({ where: { chat: { jid: id } } })).toBe(1);
-  expect(await db.waHistoryBatch.count({ where: { jid: id } })).toBe(1);
+  expect(await db.waHistoryBatch.count({ where: { jid: id } })).toBe(2);
+  const next = await boot();
+  while (await next.worker.drain()) { /* restore */ }
+  expect(await db.waMessage.count({ where: { chat: { jid: id } } })).toBe(2);
 });
 
 it("T2.3 rejects unbounded ids, filters cleartext metadata and continues", async () => {
@@ -492,4 +495,93 @@ it("T2.14 purges keys even if the remote logout fails", async () => {
   await requestDisconnect();
   await worker.control();
   expect(await readConnection()).toMatchObject({ status: "disconnected", lastError: "logout_failed" });
+});
+
+it("N1 never starves a panel message behind a paused agent and never repeats typing", async () => {
+  const { epoch } = await boot();
+  await writeConnection({ agentEnabled: true });
+  const c = await resolveChat({ jid: jid() });
+  await db.waChat.update({ where: { id: c.id }, data: { agentMode: "sales" } });
+  const agent = await enqueue({ chatId: c.id, author: "agent", text: "A", idempotencyKey: randomUUID() });
+  const signal = new AbortController().signal;
+  await sendNext(epoch, socket(), signal, async () => { await queue(c.id); });
+  for (let i = 0; i < 4; i++) await sendNext(epoch, socket(), signal, async () => {});
+  expect(socket().sent).toMatchObject([{ text: "respuesta privada" }]);
+  expect(socket().typing.filter(Boolean)).toHaveLength(2);
+  expect(await db.waOutbox.findUnique({ where: { id: agent.id } })).toMatchObject({ status: "cancelled", cancelReason: "owner_panel" });
+});
+
+it("N1 backs off unpublished work without charging an attempt or repeating presence", async () => {
+  const { epoch } = await boot();
+  const c = await resolveChat({ jid: jid() });
+  const first = await queue(c.id);
+  const next = await queue(c.id);
+  const abort = new AbortController();
+  await sendNext(epoch, socket(), abort.signal, async () => abort.abort());
+  const retried = await db.waOutbox.findUniqueOrThrow({ where: { id: first.id } });
+  expect(retried.status).toBe("queued");
+  expect(retried.attempts).toBe(0);
+  expect((await claimNext(epoch))?.id).toBe(next.id);
+});
+
+it("R1 preserves credentials but allows restart on transient auth storage errors", async () => {
+  const { worker } = await boot();
+  await socket().emit({ type: "auth_error", transient: true });
+  expect((await readConnection()).lastError).toBe("auth_failed");
+  await worker.stop();
+  const next = makeWorker();
+  await next.start();
+  await next.control();
+  expect(sockets).toHaveLength(2);
+});
+
+it("N2 refuses reconnect while logout is pending and reports discarded writes", async () => {
+  const { worker, epoch } = await boot();
+  await requestDisconnect();
+  await expect(writeConnection({ desiredState: "connected" })).rejects.toThrow("WA_DISCONNECT_PENDING");
+  await expect(auth.setMany([], epoch)).rejects.toThrow("WA_DISCONNECT_PENDING");
+  await worker.control();
+  await writeConnection({ desiredState: "connected" });
+  await worker.control();
+  expect(sockets).toHaveLength(2);
+});
+
+it("R2 keeps logout_failed on repeated disconnect after the worker exits", async () => {
+  const { worker } = await boot();
+  socket().failLogout = true;
+  await requestDisconnect();
+  await worker.control();
+  await worker.stop();
+  await requestDisconnect();
+  expect((await readConnection()).lastError).toBe("logout_failed");
+});
+
+it("persists 5000 pending live events encrypted within the termination budget", async () => {
+  const { worker } = await boot();
+  const id = jid();
+  const events = Array.from({ length: 5000 }, () => socket().emit({ type: "message", message: message(id) }));
+  const start = performance.now();
+  await worker.stop();
+  await Promise.all(events);
+  const batches = await db.waHistoryBatch.findMany({ where: { jid: id } });
+  expect(batches.length).toBeGreaterThan(0);
+  const ids = batches.flatMap(b => {
+    const data = JSON.parse(decrypt(b.payloadEnc));
+    expect(data.live).toBe(true);
+    return data.messages.map((m: WireMessage) => m.messageId);
+  });
+  expect(new Set(ids).size + await db.waMessage.count({ where: { chat: { jid: id } } })).toBe(5000);
+  expect(performance.now() - start).toBeLessThan(30_000);
+  const next = await boot();
+  await next.worker.drain();
+  expect(await db.waMessage.count({ where: { source: "live", chat: { jid: id } } })).toBeGreaterThan(0);
+}, 45_000);
+
+it("revocation before history import creates a content-free tombstone", async () => {
+  const { worker } = await boot();
+  const m = message(jid());
+  await socket().emit({ type: "history", messages: [m] });
+  await socket().emit({ type: "revoke", jid: m.jid, messageId: m.messageId });
+  await worker.drain();
+  expect(await readThread((await resolveChat({ jid: m.jid })).id)).toMatchObject([{ kind: "other", text: null }]);
 });

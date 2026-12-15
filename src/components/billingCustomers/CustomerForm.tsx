@@ -105,6 +105,9 @@ export function CustomerForm({ initial, onSaved, onCancel, className = "rounded-
   return <form onSubmit={submit} className={className} aria-label={t(initial ? "editTitle" : "createTitle")}>
     <h3 className="font-display text-2xl mb-1 pr-10">{t(initial ? "editTitle" : "createTitle")}</h3>
     <p className="text-sm text-muted mb-5">{t("formHint")}</p>
+    {initial?.dinerLinked != null && (
+      <p className="mb-4 text-sm font-medium">{t(initial.dinerLinked ? "dinerLinked" : "dinerUnlinked")}</p>
+    )}
     <fieldset disabled={busy} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
       {field("customerName")}
       <div>

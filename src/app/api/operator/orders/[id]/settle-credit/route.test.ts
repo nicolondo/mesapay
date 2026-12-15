@@ -270,6 +270,8 @@ describe("cobro", () => {
       where: { id: "order-1" },
       data: {
         discountPct: 10,
+        discountBps: 1000,
+        checkoutDiscountKey: expect.any(String),
         discountCents: 10_000,
         totalCents: 90_000,
         // El origen queda en la cuenta: «Descuento del cliente X».

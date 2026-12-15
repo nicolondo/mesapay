@@ -1,3 +1,4 @@
+import { orderDiscountPct } from "@/lib/discountMath";
 import { displayOrderCode } from "@/lib/orderCode";
 import { orderPlace, orderPlaceLabel } from "@/lib/orders/orderPlace";
 import Link from "next/link";
@@ -109,6 +110,7 @@ export default async function ClienteDetallePage({
         paidAt: true,
         subtotalCents: true,
         discountCents: true,
+        discountBps: true,
         discountPct: true,
         tipCents: true,
         totalCents: true,
@@ -212,8 +214,8 @@ export default async function ClienteDetallePage({
                 </div>
                 {o.discountCents > 0 && (
                   <div className="font-mono text-[10px] text-terracotta mt-0.5">
-                    {o.discountPct
-                      ? t("discountApplied", { pct: o.discountPct })
+                    {orderDiscountPct(o)
+                      ? t("discountApplied", { pct: orderDiscountPct(o) ?? 0 })
                       : t("discountAppliedNoPct")}{" "}
                     {"− " + formatMoney(o.discountCents, { currency, locale })}
                   </div>

@@ -1,3 +1,4 @@
+import { orderDiscountPct } from "@/lib/discountMath";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { sendEmail } from "@/lib/mailer";
@@ -283,7 +284,7 @@ export async function issueSimpleInvoice(opts: {
     embeddedTaxCents: embedded.taxCents,
     embeddedBaseCents: embedded.baseCents,
     discountCents: order.discountCents,
-    discountPct: order.discountPct,
+    discountPct: orderDiscountPct(order),
     // El XML declara el descuento dentro de cada línea (ver
     // `dian/discountedLines.ts`); la marca le dice a los reportes y al
     // papel que la base y el impuesto de arriba ya son netos.

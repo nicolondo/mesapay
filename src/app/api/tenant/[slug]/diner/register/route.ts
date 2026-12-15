@@ -110,7 +110,9 @@ async function POSTHandler(
 
   // Sesión permanente PERO revocable (fila en DB, no JWT eterno): el
   // comensal no vuelve a ver un login, y nosotros podemos matarla.
-  await createDinerSession(diner, req.headers.get("user-agent"));
+  if (!await createDinerSession({ ...diner, passwordHash }, req.headers.get("user-agent"))) {
+    return NextResponse.json({ error: "invalid_credentials" }, { status: 401 });
+  }
 
   const locale = await getLocale();
   const sent = await sendWelcomeEmail(

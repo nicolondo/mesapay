@@ -73,7 +73,7 @@ async function POSTHandler(req: Request, { params }: { params: Promise<{ id: str
  * en cobro, pagada, cancelada o facturada). Idempotente: responde 200 con
  * `reverted: false` cuando no hay nada que deshacer.
  */
-async function DELETEHandler(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function DELETEHandler(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const scope = await requireOperatorScope();
   if (isScopeError(scope)) {
     return NextResponse.json({ error: scope.error }, { status: scope.error === "forbidden" ? 403 : 400 });
@@ -83,6 +83,7 @@ async function DELETEHandler(_req: Request, { params }: { params: Promise<{ id: 
   const result = await db.$transaction((tx) =>
     revertCustomerDiscountInTx(tx, orderId, {
       reason: "checkout_abandoned",
+      checkoutDiscountKey: req.headers.get("x-checkout-discount-key"),
       restaurantId: scope.restaurantId,
       actor: { userId: scope.userId, email: session?.user?.email ?? "", role: scope.role },
     }),

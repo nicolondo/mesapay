@@ -1,3 +1,4 @@
+import { orderDiscountPct } from "@/lib/discountMath";
 import { requestTime } from "@/lib/requestTime";
 import { floorTablesQuery } from "@/lib/pos/posTableKind";
 import { getTranslations } from "next-intl/server";
@@ -183,7 +184,7 @@ export default async function TablesPage({
     number: t.number,
     label: t.label,
     occupied: t.orders.length > 0,
-    discountPct: t.orders[0]?.discountPct ?? null,
+    discountPct: t.orders[0] ? orderDiscountPct(t.orders[0]) : null,
   }));
 
   // Recently-paid lookup. Trae los pagos aprobados de cada cuenta para saber

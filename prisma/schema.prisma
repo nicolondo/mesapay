@@ -1118,6 +1118,15 @@ model Diner {
   magicLinks DinerMagicLink[]
   discount   DinerDiscount?
 
+  /// Solo un canje del enlace verifica el buzón. La huella permite
+  /// revalidar correo y documento al abrir una cuenta, incluso sin cédula.
+  emailVerifiedAt      DateTime?
+  billingCustomerId    String?
+  billingCustomer      BillingCustomer? @relation(fields: [billingCustomerId], references: [id], onDelete: SetNull)
+  verifiedCustomerHash String?
+
+  @@index([billingCustomerId])
+
   @@unique([restaurantId, email])
   @@unique([restaurantId, cedula])
   @@index([restaurantId])
@@ -1197,6 +1206,8 @@ model DinerDiscount {
 /// pantalla de canje vive bajo `/t/[slug]/cuenta/enlace/[token]`: un enlace
 /// emitido por un restaurante abierto en la URL de otro no sirve.
 model DinerMagicLink {
+  /// Huella del destinatario al emitir. Los enlaces previos no vinculan.
+  recipientHash String?
   id        String    @id @default(cuid())
   tokenHash String    @unique
   dinerId   String
@@ -1623,21 +1634,25 @@ model Order {
   /// comensal pide otro plato, el descuento tiene que seguirlo).
   ///
   /// El mesero puede quitarlo: ambos vuelven a null / 0.
+  /// Puntos base exactos del descuento comercial. Null conserva el porcentaje histórico.
+  discountBps   Int?
   discountPct   Int?
   discountCents Int  @default(0)
 
-  /// De dónde viene el descuento cuando lo puso el paso «Cliente» del cobro
-  /// (o la factura nominativa ligada a un cliente): el cliente de
-  /// facturación con descuento comercial. null = descuento del comensal
-  /// identificado, ninguno, o una cuenta anterior a esta columna. El
-  /// descuento de un cliente pertenece a ESE cobro: si el cobro no se
-  /// completa se revierte (`customerDiscount.revertCustomerDiscountInTx`).
-  /// SetNull: borrar el cliente no toca la cuenta.
+  /// Cliente que aporta el descuento automático o el elegido al cobrar.
+  /// SetNull: borrar el cliente no toca el importe de la cuenta.
   discountBillingCustomerId String?
   discountBillingCustomer   BillingCustomer? @relation("OrderDiscountCustomer", fields: [discountBillingCustomerId], references: [id], onDelete: SetNull)
-  /// Cuándo se aplicó ese descuento del cliente (null si no hay origen).
+  /// Fecha de la selección al cobrar o facturar. Null para el beneficio automático.
   /// Las rondas montadas después lo vuelven sospechoso (orderReviewFlags).
   discountAppliedAt DateTime?
+  /// Solo la pantalla que puso el descuento temporal puede deshacerlo al salir.
+  checkoutDiscountKey String?
+  /// Beneficio sustituido al cobrar. Se conserva la tasa pactada, no el
+  /// importe de un subtotal que puede cambiar entre rondas.
+  priorDinerDiscountBps Int?
+  priorDinerCustomerId String?
+  priorDinerCustomer BillingCustomer? @relation("PriorDinerCustomer", fields: [priorDinerCustomerId], references: [id], onDelete: SetNull)
   /// «Mantener» del personal ante el aviso «Revisar» de la cuenta: las
   /// señales nacidas hasta este instante ya no se vuelven a avisar
   /// (src/lib/orderReviewFlags.ts).
@@ -3750,6 +3765,8 @@ model BillingCustomer {
   creditCharges     Payment[]
   creditPayments    CustomerCreditPayment[]
   invoiceLookups    InvoiceCustomerLookup[]
+  linkedDiners      Diner[]
+  priorDinerOrders  Order[]        @relation("PriorDinerCustomer")
   discountedOrders  Order[]        @relation("OrderDiscountCustomer")
 
   @@unique([restaurantId, docType, docNumber])

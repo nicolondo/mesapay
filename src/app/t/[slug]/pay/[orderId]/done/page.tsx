@@ -1,3 +1,4 @@
+import { orderDiscountPct } from "@/lib/discountMath";
 import { displayOrderCode } from "@/lib/orderCode";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -526,8 +527,8 @@ export default async function PayDone({
             <>
               <div className="mt-1 flex items-baseline justify-between">
                 <span className="font-mono text-[10px] tracking-wider uppercase text-terracotta">
-                  {order.discountPct
-                    ? t("discountRowPct", { pct: order.discountPct })
+                  {orderDiscountPct(order)
+                    ? t("discountRowPct", { pct: orderDiscountPct(order) ?? 0 })
                     : t("discountRow")}
                 </span>
                 <span className="font-mono tabular text-sm text-terracotta">

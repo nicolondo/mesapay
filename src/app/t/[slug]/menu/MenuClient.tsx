@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 // el body. Compartido con los menús móviles del operador y del admin.
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
 import { useRouter } from "next/navigation";
+import { dinerAuthHref } from "@/lib/dinerMenuReturn";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { fmtCOP } from "@/lib/format";
@@ -171,6 +172,7 @@ export function MenuClient({
   tenant,
   tableId,
   tableQrToken,
+  menuHref,
   resumeOrderId,
   initialWaiterCalled = false,
   locationLabel,
@@ -199,6 +201,7 @@ export function MenuClient({
   // pickup, mesero/pedir cuando todavía no se ha resuelto la mesa);
   // si falta, el FAB no se renderea.
   tableQrToken?: string;
+  menuHref?: string;
   resumeOrderId?: string;
   // Estado inicial del FAB — true si ya hay llamada pendiente (sea
   // a nivel de orden o de mesa) cuando se cargó la página.
@@ -1694,7 +1697,7 @@ export function MenuClient({
           initial={guestName}
           canCancel={true}
           browseInstead={!guestName}
-          loginHref={`/t/${tenant.slug}/cuenta/entrar`}
+          loginHref={dinerAuthHref(tenant.slug, "entrar", menuHref ?? `/t/${tenant.slug}/menu`)}
           diner={diner}
           identified={identifiedName}
           onIdentify={identifyDiner}

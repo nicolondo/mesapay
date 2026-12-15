@@ -1,3 +1,4 @@
+import { orderDiscountPct } from "@/lib/discountMath";
 import type { Prisma } from "@prisma/client";
 import {
   orderReviewFlags,
@@ -37,6 +38,7 @@ export const ORDER_REVIEW_SELECT = {
   createdAt: true,
   discountCents: true,
   discountPct: true,
+  discountBps: true,
   discountBillingCustomerId: true,
   discountAppliedAt: true,
   reviewAckAt: true,
@@ -62,7 +64,7 @@ export function reviewFlagsOf(row: OrderReviewRow, opts: { newRoundAt?: Date } =
       tableNumber: row.table.number,
       tableKind: row.table.kind,
       discountCents: row.discountCents,
-      discountPct: row.discountPct,
+      discountPct: orderDiscountPct(row),
       discountBillingCustomerId: row.discountBillingCustomerId,
       discountAppliedAt: row.discountAppliedAt,
       reviewAckAt: row.reviewAckAt,
@@ -82,7 +84,7 @@ export function orderReviewViewOf(
   return {
     flags: flags.map((f) => f.kind),
     customerName: row.discountBillingCustomer?.customerName ?? null,
-    discountPct: row.discountPct,
+    discountPct: orderDiscountPct(row),
     discountAppliedAt: row.discountAppliedAt?.toISOString() ?? null,
     openedAt: row.createdAt.toISOString(),
   };

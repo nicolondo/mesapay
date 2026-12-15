@@ -24,6 +24,7 @@ export type BillingCustomerRecord = {
   /** Descuento comercial fijo, en puntos base (1000 = 10 %). */
   discountEnabled: boolean;
   discountBps: number;
+  dinerLinked?: boolean;
   /** Lo que debe hoy por ventas a crédito (lo agrega el listado). */
   debtCents?: number;
 };

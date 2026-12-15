@@ -27,6 +27,7 @@
  *     aprobados (`computeOrderTotals`).
  */
 
+import { orderDiscountPct } from "./discountMath";
 import { computeDiscountCents } from "./dinerDiscount";
 import { orderCallName, orderPlace } from "./orders/orderPlace";
 import { formatItemSelections } from "./modifiers";
@@ -78,6 +79,7 @@ export type PrebillOrder = {
   pickupName?: string | null;
   /** Nombre que capturó la caja en el POS de mostrador. */
   customerName?: string | null;
+  discountBps?: number | null;
   discountPct: number | null;
   discountCents: number;
   table: { number: number; label: string | null; kind: string } | null;
@@ -301,8 +303,9 @@ export function buildPrebillData(
 
   // El % pactado manda (se re-deriva sobre el subtotal vivo, como el
   // sync). Sin %, el monto persistido, que nunca puede superar el subtotal.
-  const discountCents = order.discountPct
-    ? computeDiscountCents(grossSubtotalCents, order.discountPct)
+  const discountPct = orderDiscountPct(order);
+  const discountCents = discountPct
+    ? computeDiscountCents(grossSubtotalCents, discountPct)
     : Math.max(0, Math.min(order.discountCents, grossSubtotalCents));
 
   // Impuesto embebido de los platos con el descuento del cliente ya
@@ -356,7 +359,7 @@ export function buildPrebillData(
     issuedAt: opts.now,
     lines,
     grossSubtotalCents,
-    discountPct: order.discountPct ?? null,
+    discountPct: discountPct ?? null,
     discountCents,
     netSubtotalCents,
     embeddedTax:

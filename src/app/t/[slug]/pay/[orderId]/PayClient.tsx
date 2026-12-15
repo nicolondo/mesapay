@@ -43,7 +43,6 @@ import {
 import {
   billingDocument,
   creditAvailableCents,
-  discountBpsToPctText,
   type BillingCustomerRecord,
 } from "@/components/billingCustomers/types";
 import {
@@ -119,6 +118,7 @@ export type PayCustomer = Pick<
 type DiscountOutcome = {
   applied: boolean;
   changed?: boolean;
+  checkoutDiscountKey?: string;
   reason?: string;
   discountPct: number | null;
   discountCents: number;
@@ -136,6 +136,7 @@ export function PayClient({
   grossSubtotalCents,
   discountCents = 0,
   discountPct = null,
+  customerNoticeText,
   discountOrigin = null,
   review = null,
   revertedCustomerName = null,
@@ -216,6 +217,7 @@ export function PayClient({
   discountCents?: number;
   discountPct?: number | null;
   /** Sólo staff: de dónde viene el descuento («Descuento del cliente X»). */
+  customerNoticeText?: string | null;
   discountOrigin?: DiscountOriginView;
   /** Sólo staff: aviso «Revisar» de la cuenta (src/lib/orderReviewFlags.ts). */
   review?: OrderReviewView | null;
@@ -476,7 +478,7 @@ export function PayClient({
   // que salir HACIA el datáfono, el efectivo o «listo» no lo toca). Un
   // rechazo del pago lo deshace el servidor por su cuenta. No en la
   // recarga: ahí no hay desmontaje y la cuenta conserva el cliente.
-  const customerDiscountAppliedHere = useRef(false);
+  const customerDiscountAppliedHere = useRef<string | null>(null);
   useEffect(() => {
     if (!operatorMode) return;
     return () => {
@@ -484,6 +486,7 @@ export function PayClient({
       try {
         void fetch(`/api/operator/orders/${orderId}/customer`, {
           method: "DELETE",
+          headers: { "x-checkout-discount-key": customerDiscountAppliedHere.current },
           keepalive: true,
         }).catch(() => {});
       } catch {
@@ -1332,11 +1335,11 @@ export function PayClient({
       const linked = j.customer as PayCustomer;
       const d = j.discount as DiscountOutcome | undefined;
       setCustomer(linked);
-      if (d?.applied && d.changed) customerDiscountAppliedHere.current = true;
+      if (d?.applied && d.changed) customerDiscountAppliedHere.current = d.checkoutDiscountKey ?? null;
       if (d?.applied) {
         setCustomerNotice(
           t("customerDiscountApplied", {
-            pct: discountBpsToPctText(linked.discountBps),
+            pct: linked.discountBps / 100,
             amount: fmtCOP(d.discountCents),
             total: fmtCOP(Math.max(0, d.subtotalCents - d.discountCents)),
           }),
@@ -1766,6 +1769,7 @@ export function PayClient({
       )}
 
       <div className="mt-6 bg-paper rounded-2xl border border-hairline p-5">
+        {customerNoticeText && <p className="mb-3 text-sm font-medium text-[#1E5339]">{customerNoticeText}</p>}
         {discountCents > 0 && (
           <Row
             label={discountLabel}
@@ -4107,7 +4111,7 @@ function CustomerCard({
             <div className="text-xs text-muted">
               {customer.docType} {billingDocument(customer)}
               {customer.discountEnabled && customer.discountBps > 0
-                ? ` · ${t("customerDiscountBadge", { pct: discountBpsToPctText(customer.discountBps) })}`
+                ? ` · ${t("customerDiscountBadge", { pct: customer.discountBps / 100 })}`
                 : ""}
             </div>
             {customer.creditEnabled && <CustomerCreditLine customer={customer} />}

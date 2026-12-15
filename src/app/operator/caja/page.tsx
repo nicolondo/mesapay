@@ -1,3 +1,4 @@
+import { orderDiscountPct } from "@/lib/discountMath";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { getLocale } from "next-intl/server";
@@ -85,6 +86,7 @@ export default async function CajaPage({ searchParams }: {
         tableId: true,
         shortCode: true,
         customerName: true,
+        discountBps: true,
         discountPct: true,
         // Lo ya cobrado, para restarlo igual que el checkout — y lo
         // PENDIENTE, para que la ficha diga que hay un cobro en curso en
@@ -186,7 +188,7 @@ export default async function CajaPage({ searchParams }: {
           // desfasado y el checkout reconcilia al abrirse.
           grossSubtotalCents: live?.subtotalCents ?? 0,
           taxOnTopCents: live?.taxCents ?? 0,
-          discountPct: o.discountPct,
+          discountPct: orderDiscountPct(o),
           paidFoodCents: paidFoodCents(paid, tips),
           // Cuenta congelada (pagada, cobrándose, cancelada o facturada):
           // el servidor no recalcula, así que la caja tampoco proyecta.

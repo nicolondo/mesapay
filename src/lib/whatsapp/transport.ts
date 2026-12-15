@@ -14,11 +14,13 @@ export type WireMessage = Identity & {
 export type TransportEvent =
   | { type: "qr"; value: string; expiresAt: Date }
   | { type: "open"; phone?: string; displayName?: string }
-  | { type: "close"; code: number }
+  | { type: "close"; code: number; pairingExpired?: boolean }
   | { type: "message"; message: WireMessage }
   | { type: "history"; messages: WireMessage[]; identities?: Identity[] }
   | { type: "identity"; identity: Identity }
   | { type: "ack"; messageId: string }
+  | { type: "rejected"; messageId: string; code: 463 | 479 }
+  | { type: "revoke"; jid: string; messageId: string }
   | { type: "auth_error" };
 
 export type Receive = (event: TransportEvent) => Promise<void>;

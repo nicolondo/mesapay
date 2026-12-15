@@ -99,7 +99,35 @@ Tras indicar escritura se vuelve a comprobar el arriendo y el estado del
 chat. Sólo se reintentan fallos inequívocos previos al envío. Una vez que
 se intenta escribir, un fallo o 20 s sin acuse dejan la fila en
 `uncertain`. Al reiniciar se comprueba si ya hay un mensaje propio con el
-mismo id en el chat. Con eco se marca `sent`, sin él queda `uncertain`.
+mismo id en el chat. Con eco se marca `sent`. Sin eco y con marca de escritura queda `uncertain`.
 Un acuse tardío todavía puede confirmarla. Nunca reencolar automáticamente
 una entrega dudosa. El dueño debe revisar el teléfono antes de decidir si
 envía un mensaje nuevo.
+
+## Operación después de un cierre terminal
+
+La unidad requiere como mínimo Node 20.6 para cargar tsx con `--import`.
+Se probó con Node 22. Durante la primera sincronización completa vigilar
+`systemctl show mesapay-whatsapp -p MemoryCurrent -p MemoryPeak -p MemoryMax`.
+El límite de 1 GiB debe revisarse con el volumen real del teléfono.
+
+El panel solicita la desvinculación con `requestDisconnect()`. Con arriendo
+vigente devuelve `requested` y debe esperar `disconnected`. Con arriendo
+vencido invalida la época, purga las claves y devuelve `disconnected`.
+Si aparece `logout_failed`, retirar el dispositivo también en el teléfono.
+
+* 403 (`forbidden`) y 411 (`multidevice_mismatch`) son terminales como
+  440 y 405. Resolver el bloqueo, incompatibilidad o conflicto antes de
+  reintentar. No basta con reiniciar el servicio.
+* `auth_error` conserva las claves. Revisar almacenamiento y clave de cifrado.
+  Tras corregir la causa, el dueño puede volver a intentar la sesión sin
+  borrarla. `worker_failed` señala un fallo interno del proceso.
+* `pairing_expired` deja la sesión desconectada hasta una nueva orden.
+  Para reintentar explícitamente en cualquiera de estos estados usar
+  `writeConnection({ desiredState: "connected", status: "connecting", lastError: null, qr: null })`.
+  Si se quiere una sesión nueva, desvincular antes.
+
+Al recuperar una fila en envío, la ausencia de `socketWriteAt` indica que
+sólo se había reclamado y puede volver a la cola. La marca se confirma
+inmediatamente antes de llamar a Baileys. Un corte entre ambos pasos es
+ambiguo. Los rechazos 463 y 479 son fallos definitivos, sin reintentos.

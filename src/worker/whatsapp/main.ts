@@ -22,6 +22,9 @@ async function main() {
       const { BaileysTransport } = await import("@/lib/whatsapp/baileysTransport");
       return new BaileysTransport(epoch);
     });
+    const fatal = () => { void worker.fatal(); };
+    process.on("uncaughtException", fatal);
+    process.on("unhandledRejection", fatal);
     const stop = () => worker.requestStop();
     process.once("SIGTERM", stop);
     process.once("SIGINT", stop);

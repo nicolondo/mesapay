@@ -5,6 +5,7 @@ export class FakeTransport implements Transport {
   connections = 0;
   closed = 0;
   logouts = 0;
+  failLogout = false;
   typing: boolean[] = [];
   sent: { jid: string; text: string; messageId: string }[] = [];
 
@@ -29,6 +30,6 @@ export class FakeTransport implements Transport {
     this.typing.push(on);
   }
 
-  async logout() { this.logouts++; }
+  async logout() { this.logouts++; if (this.failLogout) throw new Error("WA_FAKE_LOGOUT"); }
   async close() { this.closed++; }
 }

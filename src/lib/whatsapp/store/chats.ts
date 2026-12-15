@@ -177,6 +177,21 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
 
   await tx.waAgentRun.updateMany({ where: { chatId: lid.id }, data: { chatId: pn.id } });
   await tx.waOutbox.updateMany({ where: { chatId: lid.id }, data: { chatId: pn.id } });
+  // Antes de mover filas, comprobar si un mensaje ausente del resumen
+  // quedaría detrás de su cursor. Un duplicado ya estaba cubierto.
+  if (!hidden && all.some(c => c.summaryUpToMessageId)) {
+    await tx.$executeRaw`
+      UPDATE "WaChat" c SET "summaryEnc" = NULL, "summaryUpToMessageId" = NULL
+        FROM "WaMessage" cutoff
+       WHERE c.id IN (${pn.id}, ${lid.id}) AND c."summaryUpToMessageId" = cutoff.id
+         AND EXISTS (
+           SELECT 1 FROM "WaMessage" other
+           WHERE other."chatId" IN (${pn.id}, ${lid.id}) AND other."chatId" <> c.id
+             AND other."sentAt" <= cutoff."sentAt"
+             AND NOT EXISTS (SELECT 1 FROM "WaMessage" m WHERE m."chatId" = c.id
+               AND m."fromMe" = other."fromMe" AND m."waMessageId" = other."waMessageId")
+         )`;
+  }
   if (hidden) {
     await purgeContent(tx, pn, lid);
   } else {
@@ -220,7 +235,9 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
 
 type Identity = { jid: string; altJid?: string | null; pushName?: string | null };
 
-export async function resolveChat(input: Identity, onConflict: "throw" | "mark" = "throw") {
+export function resolveChat(input: Identity, onConflict?: "throw" | "mark"): Promise<WaChat>;
+export function resolveChat(input: Identity, onConflict: "existing"): Promise<WaChat | null>;
+export async function resolveChat(input: Identity, onConflict: "throw" | "mark" | "existing" = "throw") {
   const jid = normalizeJid(input.jid);
   const kind = chatKind(jid);
   const alt = kind === "individual" && input.altJid ? normalizeJid(input.altJid) : null;
@@ -238,6 +255,7 @@ export async function resolveChat(input: Identity, onConflict: "throw" | "mark" 
       SELECT * FROM "WaChat" WHERE jid = ${jid} OR "lidJid" = ${lidJid ?? null}
         OR "pnJid" = ${pnJid ?? null} ORDER BY id FOR UPDATE`;
     if (!rows.length) {
+      if (onConflict === "existing") return null;
       return tx.waChat.create({ data: { jid: pnJid ?? jid, kind, ...identity, pushNameEnc: pushName && encrypt(pushName) } });
     }
     if (rows.some(c => (lidJid && c.lidJid && c.lidJid !== lidJid) || (pnJid && c.pnJid && c.pnJid !== pnJid))) {
@@ -249,6 +267,7 @@ export async function resolveChat(input: Identity, onConflict: "throw" | "mark" 
       if (primary) return tx.waChat.update({
         where: { id: primary.id }, data: { identityConflictAt, version: { increment: 1 } },
       });
+      if (onConflict === "existing") return null;
       return tx.waChat.create({ data: {
         jid, kind, identityConflictAt, phoneE164: phoneFromJid(jid),
         ...(jid.endsWith("@lid") ? { lidJid: jid } : { pnJid: jid }),

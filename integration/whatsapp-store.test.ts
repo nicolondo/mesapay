@@ -431,3 +431,11 @@ it("a panel message pauses once, cancels only the agent and preserves opt-out", 
   await enqueue({ ...manual, idempotencyKey: randomUUID() });
   expect((await resolveChat({ jid: c.jid })).agentState).toBe("opted_out");
 });
+
+it("T2.11 invalidates a summary when the other alias adds an earlier message", async () => {
+  const a = await chat(), b = await chat(lid());
+  const cutoff = (await recordMessage(incoming(a.id)))!.message;
+  await db.waChat.update({ where: { id: a.id }, data: { summaryEnc: encrypt("old"), summaryUpToMessageId: cutoff.id } });
+  await recordMessage({ ...incoming(b.id), sentAt: relative(-60_000) });
+  expect(await chat(a.jid, b.jid)).toMatchObject({ summaryEnc: null, summaryUpToMessageId: null });
+});

@@ -1,7 +1,7 @@
 [Unit]
 Description=MESAPAY · conexión de WhatsApp del propietario
 Wants=network-online.target
-After=network-online.target
+After=network-online.target postgresql.service
 
 [Service]
 Type=simple

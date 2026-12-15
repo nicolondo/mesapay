@@ -1,3 +1,6 @@
+import { db } from "@/lib/db";
+import { decrypt } from "@/lib/crypto";
+import { messageId, safeMessage } from "./wire";
 import {
   Browsers, BufferJSON, DEFAULT_CONNECTION_CONFIG, fetchLatestWaWebVersion, initAuthCreds,
   makeCacheableSignalKeyStore, makeWASocket, normalizeMessageContent, proto, toNumber,
@@ -29,15 +32,20 @@ const decode = (value: string) => JSON.parse(value, BufferJSON.reviver);
 
 // Cola única por socket para creds y todos los tipos de claves. Serializar antes
 // de encolar: Baileys sigue mutando los objetos mientras PostgreSQL confirma.
-export async function databaseAuth(epoch: number) {
-  const saved = await auth.get("creds", "me");
-  const creds: AuthenticationCreds = saved ? decode(saved) : initAuthCreds();
+export async function databaseAuth(epoch: number, onFailure: () => void = () => {}) {
+  async function checked<T>(operation: () => T | Promise<T>): Promise<T> {
+    try { return await operation(); }
+    catch (error) { onFailure(); throw error; }
+  }
+  const saved = await checked(() => auth.get("creds", "me"));
+  const creds: AuthenticationCreds = await checked(() => saved ? decode(saved) : initAuthCreds());
   let closed = false;
   let writes = Promise.resolve();
   function write(operation: () => void | Promise<void>) {
     if (closed) return Promise.reject(new Error("WA_AUTH_CLOSED"));
-    writes = writes.then(operation);
-    return writes;
+    const result = writes.then(() => checked(operation));
+    writes = result.catch(() => {});
+    return result;
   }
   function save() {
     const value = encode(creds);
@@ -59,14 +67,14 @@ export async function databaseAuth(epoch: number) {
     },
     async *listIds(type) {
       await writes;
-      yield* await auth.listIds(type);
+      yield* await checked(() => auth.listIds(type));
     },
     async *list(type) {
       await writes;
-      const ids = await auth.listIds(type);
+      const ids = await checked(() => auth.listIds(type));
       for (let i = 0; i < ids.length; i += 100) {
         const part = ids.slice(i, i + 100);
-        const items = await store.get(type, part);
+        const items = await checked(() => store.get(type, part));
         for (const id of part) if (items[id] !== undefined) yield [id, items[id]] as const;
       }
     },
@@ -78,7 +86,7 @@ export async function databaseAuth(epoch: number) {
     ...cached,
     async get(type, ids) {
       await writes;
-      return cached.get(type, ids);
+      return checked(() => cached.get(type, ids));
     },
     set(data) {
       const snapshot = decode(encode(data));
@@ -107,22 +115,38 @@ export function projectMessage(msg: WAMessage): WireMessage | undefined {
   const { remoteJid, remoteJidAlt, id, fromMe } = msg.key;
   const jid = individualJid(remoteJid);
   const body = normalizeMessageContent(msg.message);
-  if (!jid || !id || !body || !msg.messageTimestamp) return;
+  if (!jid || !body || !msg.messageTimestamp) return;
   if (body.protocolMessage && !body.protocolMessage.editedMessage) return;
   const media = body.imageMessage ?? body.videoMessage ?? body.documentMessage ?? body.audioMessage ?? body.stickerMessage;
   const kind = msg.message?.editedMessage || body.protocolMessage?.editedMessage ? "other" : body.imageMessage ? "image" : body.videoMessage ? "video" : body.documentMessage ? "document" :
     body.audioMessage ? "audio" : body.stickerMessage ? "sticker" : body.locationMessage ? "location" :
     body.reactionMessage || body.encReactionMessage ? "reaction" :
     body.conversation != null || body.extendedTextMessage ? "text" : "other";
-  return {
-    jid, altJid: remoteJidAlt || undefined, messageId: id, fromMe: !!fromMe, kind,
+  return safeMessage({
+    jid, altJid: remoteJidAlt || undefined, messageId: id ?? "", fromMe: !!fromMe, kind,
     timestampMs: toNumber(msg.messageTimestamp) * 1000,
     pushName: !fromMe ? msg.pushName || undefined : undefined,
     text: kind === "other" ? undefined : body.conversation ?? body.extendedTextMessage?.text ?? body.imageMessage?.caption ??
       body.videoMessage?.caption ?? body.documentMessage?.caption ?? undefined,
     mediaMime: media?.mimetype ?? undefined,
     quotedWaId: (body.extendedTextMessage ?? media)?.contextInfo?.stanzaId ?? undefined,
-  };
+  });
+}
+
+// Reintento de descifrado solicitado por WhatsApp. Impedir que un id conocido
+// recupere contenido de otro destinatario o de un chat ya excluido.
+export async function outboundMessage(key: { id?: string | null; remoteJid?: string | null; fromMe?: boolean | null }) {
+  if (!key.fromMe || !messageId(key.id)) return;
+  const jid = individualJid(key.remoteJid);
+  if (!jid) return;
+  const chat = { storage: "full" as const, identityConflictAt: null, OR: [{ jid }, { pnJid: jid }, { lidJid: jid }] };
+  const row = await db.waOutbox.findFirst({
+    where: { chat, waMessageId: key.id, socketWriteAt: { not: null }, status: { in: ["sending", "sent", "uncertain"] } },
+    select: { textEnc: true },
+  }) ?? await db.waMessage.findFirst({
+    where: { chat, waMessageId: key.id, fromMe: true, kind: "text" }, select: { textEnc: true },
+  });
+  if (row?.textEnc) return { conversation: decrypt(row.textEnc) };
 }
 
 export class BaileysTransport implements Transport {
@@ -130,16 +154,19 @@ export class BaileysTransport implements Transport {
   private session?: Awaited<ReturnType<typeof databaseAuth>>;
   private closed = false;
   private open = false;
+  private mappings = new Set<Promise<void>>();
   constructor(private readonly epoch: number) {}
 
   async connect(receive: Receive) {
     const version = await webVersion();
     if (this.closed) return;
-    const session = this.session = await databaseAuth(this.epoch);
+    const session = this.session = await databaseAuth(this.epoch, () => {
+      if (!this.closed) void receive({ type: "auth_error" }).catch(() => {});
+    });
     if (!await activeConnection(this.epoch)) throw new Error("WA_LEASE_LOST");
     if (this.closed) return;
     const socket = this.socket = makeWASocket({
-      auth: session.state, version, logger: silent, browser: Browsers.macOS("Desktop"),
+      auth: session.state, version, logger: silent, getMessage: outboundMessage, browser: Browsers.macOS("Desktop"),
       markOnlineOnConnect: false, emitOwnEvents: false, qrTimeout: 20_000,
       syncFullHistory: true, shouldSyncHistoryMessage: () => true,
     });
@@ -147,7 +174,7 @@ export class BaileysTransport implements Transport {
       if (!this.closed) void receive(event).catch(() => { /* el worker gestiona el fallo */ });
     };
     socket.ev.on("creds.update", () => {
-      if (!this.closed) void session.save().catch(() => emit({ type: "auth_error" }));
+      if (!this.closed) void session.save().catch(() => {});
     });
     socket.ev.on("connection.update", ({ qr, connection, lastDisconnect }) => {
       if (qr) emit({ type: "qr", value: qr, expiresAt: new Date(Date.now() + 20_000) });
@@ -162,7 +189,9 @@ export class BaileysTransport implements Transport {
         const error = lastDisconnect?.error as { output?: { statusCode?: number } } | undefined;
         const code = error?.output?.statusCode ?? 408;
         if (code === 405) versionCache = undefined;
-        emit({ type: "close", code });
+        const pairingExpired = code === 408 && !session.state.creds.me &&
+          lastDisconnect?.error?.message === "QR refs attempts ended";
+        emit({ type: "close", code, pairingExpired });
       }
     });
     socket.ev.on("lid-mapping.update", ({ lid, pn }) => emit({ type: "identity", identity: { jid: lid, altJid: pn } }));
@@ -187,22 +216,32 @@ export class BaileysTransport implements Transport {
           const mapping = socket.signalRepository.lidMapping;
           const alt = message.jid.endsWith("@lid") ? mapping.getPNForLID(message.jid)
             : mapping.getLIDForPN(message.jid, { useUSync: false });
-          void alt.catch(() => null).then(value => emit({
+          const pending = alt.catch(() => null).then(value => { void receive({
             type: "message", message: { ...message, altJid: value ?? undefined },
-          }));
+          }).catch(() => {}); });
+          this.mappings.add(pending);
+          void pending.finally(() => this.mappings.delete(pending));
         }
       }
     });
     // El evento sintético de sendMessage no confirma la entrega. El servidor
     // responde por esta trama incluso para texto individual (ver README).
     socket.ws.on("CB:ack,class:message", (node: BinaryNode) => {
+      if (!messageId(node.attrs.id)) return;
+      if (node.attrs.error === "463" || node.attrs.error === "479") {
+        emit({ type: "rejected", messageId: node.attrs.id, code: node.attrs.error === "463" ? 463 : 479 });
+        return;
+      }
       if (node.attrs.id && !node.attrs.error && !(Array.isArray(node.content) && node.content.some(n => n.tag === "error"))) {
         emit({ type: "ack", messageId: node.attrs.id });
       }
     });
     socket.ev.on("messages.update", updates => {
       for (const { key, update } of updates) {
-        if (key.fromMe && key.id && update.status != null && update.status >= proto.WebMessageInfo.Status.SERVER_ACK) {
+        if (!key.fromMe && key.remoteJid && messageId(key.id) && update.messageStubType === proto.WebMessageInfo.StubType.REVOKE) {
+          emit({ type: "revoke", jid: key.remoteJid, messageId: key.id });
+        }
+        if (key.fromMe && messageId(key.id) && update.status != null && update.status >= proto.WebMessageInfo.Status.SERVER_ACK) {
           emit({ type: "ack", messageId: key.id });
         }
       }
@@ -231,6 +270,6 @@ export class BaileysTransport implements Transport {
   async close() {
     this.closed = true;
     try { await this.socket?.end(undefined); }
-    finally { await this.session?.finish(); }
+    finally { await Promise.all(this.mappings); await this.session?.finish(); }
   }
 }

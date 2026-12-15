@@ -16,6 +16,9 @@ export async function recoverSending(epoch: number) {
        WHERE o.status = 'sending' AND m."fromMe" AND m."chatId" = o."chatId"
          AND m."waMessageId" = o."waMessageId"`;
     await tx.waOutbox.updateMany({
+      where: { status: "sending", socketWriteAt: null }, data: { status: "queued", leaseEpoch: null },
+    });
+    await tx.waOutbox.updateMany({
       where: { status: "sending" }, data: { status: "uncertain", lastError: "missing_ack" },
     });
   });
@@ -32,6 +35,23 @@ export async function acknowledge(waMessageId: string, epoch: number) {
   }, { epoch });
 }
 
+async function requeueUnwritten(row: { id: string; attempts: number; leaseEpoch: number }) {
+  await db.waOutbox.updateMany({
+    where: { id: row.id, attempts: row.attempts, leaseEpoch: row.leaseEpoch, status: "sending", socketWriteAt: null },
+    data: { status: "queued", leaseEpoch: null },
+  });
+}
+
+export async function rejected(waMessageId: string, code: 463 | 479, epoch: number) {
+  await db.$transaction(async tx => {
+    if (!await lockActiveLease(tx, epoch)) return;
+    await tx.waOutbox.updateMany({
+      where: { waMessageId, status: { in: ["sending", "uncertain"] } },
+      data: { status: "failed", lastError: code === 463 ? "server_463" : "server_479" },
+    });
+  });
+}
+
 export function typingMs(text: string) {
   return Math.min(6000, 600 + Array.from(text).length * 35);
 }
@@ -45,7 +65,7 @@ export async function sendNext(
   let attempted = false;
   const chat = await db.waChat.findUnique({ where: { id: row.chatId } });
   if (!chat || signal.aborted) {
-    await markUncertain(row, "chat_or_socket_changed");
+    await requeueUnwritten(row);
     return;
   }
   const jid = chat.lidJid ?? chat.jid;
@@ -59,7 +79,7 @@ export async function sendNext(
       if (!await lockActiveLease(tx, epoch)) return false;
       const current = await tx.waConnection.findUniqueOrThrow({ where: { id: "platform" } });
       if (current.desiredState !== "connected" || current.status !== "open") return false;
-      return !!await tx.waOutbox.findFirst({
+      const marked = await tx.waOutbox.updateMany({
         where: {
           id: row.id, chatId: row.chatId, attempts: row.attempts, status: "sending", leaseEpoch: epoch,
           chat: { storage: "full", kind: "individual", ...(row.author === "agent" ? {
@@ -67,11 +87,12 @@ export async function sendNext(
             agentState: { notIn: ["paused_human", "opted_out", "escalated"] },
           } : {}) },
         },
-        select: { id: true },
+        data: { socketWriteAt: await databaseNow(tx) },
       });
+      return marked.count === 1;
     });
     if (!ready || signal.aborted) {
-      await markUncertain(row, "state_changed");
+      await requeueUnwritten(row);
       return;
     }
     attempted = true;
@@ -83,7 +104,8 @@ export async function sendNext(
       .then(() => markUncertain({ id, attempts, leaseEpoch }, "ack_timeout"))
       .catch(() => { if (!signal.aborted) console.error("wa:ack_timeout_failed"); });
   } catch {
-    if (attempted || signal.aborted) await markUncertain(row, "send_interrupted");
+    if (attempted) await markUncertain(row, "send_interrupted");
+    else if (signal.aborted) await requeueUnwritten(row);
     else await markFailed(row, "presence_failed");
   } finally {
     if (!signal.aborted && await activeConnection(epoch)) await socket.setTyping(jid, false).catch(() => {});

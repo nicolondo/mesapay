@@ -6,7 +6,7 @@ import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { db } from "../src/lib/db";
-import { databaseAuth } from "../src/lib/whatsapp/baileysTransport";
+import { databaseAuth, outboundMessage } from "../src/lib/whatsapp/baileysTransport";
 import { FakeTransport } from "../src/lib/whatsapp/fakeTransport";
 import type { WireMessage } from "../src/lib/whatsapp/transport";
 import * as auth from "../src/lib/whatsapp/store/authKeys";
@@ -115,6 +115,7 @@ it("recovers an inherited sending row only on a real outbound echo, never resend
   await db.waOutbox.update({ where: { id: confirmed.id }, data: { status: "sending", sentAt: null } });
   const missing = await queue(c.id);
   await claimNext(epoch);
+  await db.waOutbox.update({ where: { id: missing.id }, data: { socketWriteAt: new Date() } });
   await worker.stop();
   const next = await boot();
   expect(await db.waOutbox.findUnique({ where: { id: confirmed.id } })).toMatchObject({ status: "sent" });
@@ -133,11 +134,11 @@ it("sends the persisted id after typing, waits for an ACK and treats phone messa
   expect(socket().typing).toEqual([true, false]);
   expect(socket().sent).toMatchObject([{ messageId: row.waMessageId, jid: c.jid }]);
   expect(await db.waOutbox.findUnique({ where: { id: row.id } })).toMatchObject({ status: "sending" });
-  await socket().emit({ type: "message", message: message(c.jid, true, row.waMessageId) });
+  await socket().emit({ type: "ack", messageId: row.waMessageId });
   expect(await db.waOutbox.findUnique({ where: { id: row.id } })).toMatchObject({ status: "sent" });
   expect(await resolveChat({ jid: c.jid })).toMatchObject({ agentState: "paused_human", pausedReason: "owner_panel" });
   const pending = await queue(c.id);
-  const owner = message(c.jid, true);
+  const owner = { ...message(c.jid, true), timestampMs: +(await readThread(c.id))[0].sentAt + 100 };
   await socket().emit({ type: "message", message: owner });
   await socket().emit({ type: "message", message: owner });
   expect(await resolveChat({ jid: c.jid })).toMatchObject({ agentState: "paused_human", pausedReason: "owner_phone" });
@@ -360,4 +361,135 @@ it("takes a fresh epoch to clear credentials without a worker and fences its pre
   await next.control();
   expect(sockets).toHaveLength(1);
   expect(await db.waAuthKey.count()).toBe(0);
+});
+
+it("T2.1 signals each auth failure without poisoning later operations or erasing the keys", async () => {
+  const { epoch } = await boot();
+  keyIds.push({ type: "creds", keyId: "me" });
+  const failed = vi.fn();
+  const session = await databaseAuth(epoch, failed);
+  const setter = vi.spyOn(auth, "setMany").mockRejectedValueOnce(new Error("simulated"));
+  try {
+    await expect(session.save()).rejects.toThrow("simulated");
+    await expect(session.save()).resolves.toBeUndefined();
+    expect(failed).toHaveBeenCalledOnce();
+  } finally { setter.mockRestore(); }
+  const getter = vi.spyOn(auth, "getMany").mockRejectedValueOnce(new Error("read"));
+  try {
+    await expect(session.state.keys.get("session", ["missing"])).rejects.toThrow("read");
+    expect(failed).toHaveBeenCalledTimes(2);
+  } finally { getter.mockRestore(); }
+  await session.finish();
+  await socket().emit({ type: "auth_error" });
+  expect(await readConnection()).toMatchObject({ status: "error", lastError: "auth_error" });
+  expect(await auth.get("creds", "me")).toBeTruthy();
+});
+
+it("T2.2 drains live events and history already emitted when SIGTERM starts", async () => {
+  const { worker } = await boot();
+  const id = jid();
+  worker.requestStop();
+  const first = socket().emit({ type: "message", message: message(id) });
+  const history = socket().emit({ type: "history", messages: [message(id)] });
+  await Promise.all([first, history, worker.stop()]);
+  expect(await db.waMessage.count({ where: { chat: { jid: id } } })).toBe(1);
+  expect(await db.waHistoryBatch.count({ where: { jid: id } })).toBe(1);
+});
+
+it("T2.3 rejects unbounded ids, filters cleartext metadata and continues", async () => {
+  await boot();
+  const id = jid();
+  await socket().emit({ type: "message", message: { ...message(id), mediaMime: "private", quotedWaId: "secret data" } });
+  await socket().emit({ type: "message", message: message(id, false, randomBytes(3000).toString("hex")) });
+  await socket().emit({ type: "message", message: { ...message(id), kind: "image", mediaMime: "image/jpeg" } });
+  const rows = await readThread((await resolveChat({ jid: id })).id);
+  expect(rows).toHaveLength(2);
+  expect(rows.every(r => r.quotedWaId === null && (!r.mediaMime || r.mediaMime === "image/jpeg"))).toBe(true);
+});
+
+it.each([403, 411])("T2.4 stops on fatal %s across restarts", async code => {
+  const { worker } = await boot();
+  await socket().emit({ type: "close", code });
+  expect(await readConnection()).toMatchObject({ status: "error", lastError: code === 403 ? "forbidden" : "multidevice_mismatch" });
+  await worker.stop();
+  const next = makeWorker();
+  await next.start();
+  await next.control();
+  expect(sockets).toHaveLength(1);
+});
+
+it("T2.5 waits for a fresh owner decision after exhausting QR codes", async () => {
+  const { worker } = await boot();
+  await socket().emit({ type: "close", code: 408, pairingExpired: true });
+  await worker.control();
+  expect(await readConnection()).toMatchObject({ desiredState: "disconnected", status: "disconnected", lastError: "pairing_expired" });
+});
+
+it("T2.6 returns owned text only for the matching destination, never after exclusion", async () => {
+  const { epoch } = await boot();
+  const c = await resolveChat({ jid: jid() });
+  const row = await queue(c.id);
+  const key = { remoteJid: c.jid, id: row.waMessageId, fromMe: true };
+  expect(await outboundMessage(key)).toBeUndefined();
+  await sendNext(epoch, socket(), new AbortController().signal, async () => {});
+  expect(await outboundMessage(key)).toEqual({ conversation: "respuesta privada" });
+  expect(await outboundMessage({ ...key, fromMe: false })).toBeUndefined();
+  expect(await outboundMessage({ ...key, remoteJid: jid() })).toBeUndefined();
+  await excludeChat(c.id);
+  expect(await outboundMessage(key)).toBeUndefined();
+});
+
+it("T2.7 never materializes the address book", async () => {
+  const { worker } = await boot();
+  const identities = Array.from({ length: 40 }, () => ({ jid: jid("lid"), altJid: jid() }));
+  for (const identity of identities) await socket().emit({ type: "identity", identity });
+  await socket().emit({ type: "history", identities, messages: [] });
+  while (await worker.drain()) { /* drain */ }
+  expect(await db.waChat.count()).toBe(0);
+  expect(await db.waHistoryBatch.count()).toBe(0);
+});
+
+it.each([463, 479] as const)("T2.8 records server rejection %s without retry", async code => {
+  const { epoch } = await boot();
+  const c = await resolveChat({ jid: jid() });
+  const row = await queue(c.id);
+  await sendNext(epoch, socket(), new AbortController().signal, async () => {});
+  await socket().emit({ type: "rejected", messageId: row.waMessageId, code });
+  expect(await db.waOutbox.findUnique({ where: { id: row.id } })).toMatchObject({ status: "failed", lastError: "server_" + code });
+  expect(await claimNext(epoch)).toBeNull();
+});
+
+it("T2.9 requeues only work interrupted before handing it to the socket", async () => {
+  const { worker, epoch } = await boot();
+  const c = await resolveChat({ jid: jid() });
+  const row = await queue(c.id);
+  await claimNext(epoch);
+  await worker.stop();
+  await boot();
+  expect(await db.waOutbox.findUnique({ where: { id: row.id } })).toMatchObject({ status: "queued" });
+});
+
+it("T2.10 persists only the technical failure code", async () => {
+  const { worker } = await boot();
+  await worker.fatal();
+  expect(await readConnection()).toMatchObject({ status: "error", lastError: "worker_failed" });
+});
+
+it("T2.12 scrubs revoked incoming text and preview without restoring it on replay", async () => {
+  await boot();
+  const m = message(jid());
+  await socket().emit({ type: "message", message: m });
+  await socket().emit({ type: "revoke", jid: m.jid, messageId: m.messageId });
+  await socket().emit({ type: "message", message: m });
+  const c = await resolveChat({ jid: m.jid });
+  expect(await readThread(c.id)).toMatchObject([{ kind: "other", text: null }]);
+  expect(c.lastMessagePreviewEnc).toBeNull();
+});
+
+it("T2.14 purges keys even if the remote logout fails", async () => {
+  const { worker } = await boot();
+  socket().failLogout = true;
+  await requestDisconnect();
+  await worker.control();
+  expect(await readConnection()).toMatchObject({ status: "disconnected", lastError: "logout_failed" });
 });

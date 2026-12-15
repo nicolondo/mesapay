@@ -46,7 +46,11 @@ export function individualJid(input: string | undefined | null): string | undefi
   else {
     try {
       kind = chatKind(raw);
-      if (kind === "individual") return normalizeJid(raw);
+      if (kind === "individual") {
+        const jid = normalizeJid(raw);
+        if (/^\d{1,20}@/.test(jid) && raw.length <= 64) return jid;
+        kind = "invalid";
+      }
     } catch { kind = "unknown"; }
   }
   const count = (ignored.get(kind) ?? 0) + 1;

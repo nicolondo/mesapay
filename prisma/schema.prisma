@@ -5680,6 +5680,11 @@ enum WaConnectionError {
   network_retry
   auth_failed
   logout_failed
+  auth_error
+  worker_failed
+  forbidden
+  multidevice_mismatch
+  pairing_expired
 }
 
 enum WaPauseReason {
@@ -5707,6 +5712,8 @@ enum WaOutboxError {
   ack_timeout
   send_interrupted
   presence_failed
+  server_463
+  server_479
 }
 
 enum WaCancelReason {
@@ -5901,6 +5908,7 @@ model WaOutbox {
   // Al excluir se elimina el contenido, conservando la clave de idempotencia.
   textEnc        String?
   status         WaOutboxStatus @default(queued)
+  socketWriteAt  DateTime?
   notBefore      DateTime       @default(dbgenerated("date_trunc('milliseconds'::text, (clock_timestamp() AT TIME ZONE 'UTC'::text))"))
   attempts       Int            @default(0)
   leaseEpoch     Int?

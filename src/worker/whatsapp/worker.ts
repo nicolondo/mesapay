@@ -5,14 +5,16 @@ import { db } from "@/lib/db";
 import { clearAll } from "@/lib/whatsapp/store/authKeys";
 import { acquire, activeConnection, release, renew, writeConnection } from "@/lib/whatsapp/store/connection";
 import type { Transport, TransportEvent } from "@/lib/whatsapp/transport";
-import { drainHistory, identity, inbound, stageHistory } from "./inbound";
-import { acknowledge, recoverSending, sendNext } from "./outbound";
+import { drainHistory, identity, inbound, revoke, stageHistory } from "./inbound";
+import { acknowledge, recoverSending, rejected, sendNext } from "./outbound";
 
 type Factory = (epoch: number) => Promise<Transport>;
 type Session = { socket: Transport; abort: AbortController; open: boolean };
 type Change = Parameters<typeof writeConnection>[0];
 
-const fatalClose = new Map<number, "connection_replaced" | "wa_web_version_rejected">([[440, "connection_replaced"], [405, "wa_web_version_rejected"]]);
+const fatalClose = new Map<number, NonNullable<Change["lastError"]>>([
+  [440, "connection_replaced"], [405, "wa_web_version_rejected"], [403, "forbidden"], [411, "multidevice_mismatch"],
+]);
 
 export function retryDelay(attempt: number) {
   const base = Math.min(60_000, 1000 * 2 ** Math.min(6, attempt));
@@ -61,18 +63,23 @@ export class WhatsAppWorker {
   private async closeSocket(logout = false) {
     const session = this.current;
     if (!session) return;
-    this.current = undefined;
     session.abort.abort();
     try {
       if (logout) await session.socket.logout();
     } finally {
-      await session.socket.close();
+      try { await session.socket.close(); }
+      finally { if (this.current === session) this.current = undefined; }
     }
   }
 
-  private async disconnected(code: number) {
+  private async disconnected(code: number, pairingExpired = false) {
     await this.closeSocket();
     await recoverSending(this.epoch);
+    if (pairingExpired) {
+      await clearAll(this.epoch);
+      await this.publish({ status: "disconnected", desiredState: "disconnected", lastError: "pairing_expired", agentEnabled: false });
+      return;
+    }
     if (code === 401) {
       await clearAll(this.epoch);
       await this.publish({ status: "logged_out", desiredState: "disconnected", lastError: "logged_out", agentEnabled: false, connectedAt: null, phoneE164: null, displayName: null });
@@ -103,30 +110,40 @@ export class WhatsAppWorker {
         });
         session.open = true;
         break;
-      case "close": return this.disconnected(event.code);
+      case "close": return this.disconnected(event.code, event.pairingExpired);
       case "identity": await identity(event.identity); break;
       case "message": await inbound(event.message, this.epoch); break;
       case "ack": await acknowledge(event.messageId, this.epoch); break;
-      case "auth_error": throw new Error("WA_AUTH_FAILED");
+      case "rejected": return rejected(event.messageId, event.code, this.epoch);
+      case "revoke": return revoke(event.jid, event.messageId, this.epoch);
+      case "auth_error": return this.fatal("auth_error");
     }
   }
 
-  private fail = () => {
+  private fail = () => this.fatal();
+  private failure?: Promise<void>;
+
+  fatal(code: "auth_error" | "worker_failed" = "worker_failed") {
     this.failed = true;
-    console.error("wa:operation_failed");
     this.requestStop();
-  };
+    console.error("wa:fatal", code);
+    this.failure ??= this.publish({ status: "error", lastError: code }).catch(() => {});
+    return this.failure;
+  }
 
   private receive(session: Session, event: TransportEvent) {
-    if (this.current !== session || this.stopping) return Promise.resolve();
+    if (this.current !== session) return Promise.resolve();
     if (event.type === "history") {
       // No poner el historial delante del tráfico vivo, ni soltarlo al apagar.
       this.staging = this.staging.then(() => stageHistory(this.epoch, event.messages, event.identities));
-      void this.staging.catch(this.fail);
+      this.staging = this.staging.catch(this.fail);
       return this.staging;
     }
     const result = this.events.then(async () => {
-      if (this.current === session) await this.handle(event, session);
+      // Un evento de datos ya aceptado fue acusado por Baileys. Persistirlo
+      // aunque el socket haya cerrado mientras esperaba en la cola.
+      const data = ["message", "identity", "ack", "rejected", "revoke", "auth_error"].includes(event.type);
+      if (data || (this.current === session && !this.stopping)) await this.handle(event, session);
     });
     this.events = result.catch(this.fail);
     return result;
@@ -179,7 +196,7 @@ export class WhatsAppWorker {
       return;
     }
     if (this.current || Date.now() < this.retryAt || state.status === "error" &&
-        [...fatalClose.values()].some(code => code === state.lastError)) return;
+        (state.lastError === "auth_error" || [...fatalClose.values()].some(code => code === state.lastError))) return;
     await this.publish({ status: "connecting", lastError: null });
     const session: Session = { socket: await this.factory(this.epoch), abort: new AbortController(), open: false };
     this.current = session;
@@ -208,9 +225,10 @@ export class WhatsAppWorker {
   async stop() {
     this.requestStop();
     try {
+      await this.closeSocket().catch(this.fail);
       await this.events;
-      await this.closeSocket();
       await this.staging;
+      await this.failure;
     } finally {
       if (this.epoch) await release(this.owner, this.epoch);
     }
@@ -224,7 +242,7 @@ export class WhatsAppWorker {
           const busy = await action();
           if (!busy) await sleep(interval);
         }
-      } catch { this.fail(); }
+      } catch { await this.fail(); }
     };
     try {
       if (!await this.start()) return 0;

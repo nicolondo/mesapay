@@ -1,3 +1,4 @@
+import { messageId as validId, safeMessage } from "@/lib/whatsapp/wire";
 import type { Prisma } from "@prisma/client";
 import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
@@ -19,14 +20,16 @@ function pair(input: Identity) {
 
 export async function identity(input: Identity) {
   const ids = pair(input);
-  if (ids) return resolveChat(ids, "mark");
+  if (ids) return resolveChat(ids, "existing");
 }
 
 export async function inbound(message: WireMessage, epoch: number, historyBatchId?: string) {
-  const { messageId, fromMe, timestampMs, kind, text, mediaMime, quotedWaId } = message;
-  if (!messageId || !Number.isFinite(timestampMs)) return;
+  const safe = safeMessage(message);
+  if (!safe) return;
+  const { messageId, fromMe, timestampMs, kind, text, mediaMime, quotedWaId } = safe;
+  const ids = pair(safe)!;
   for (let attempt = 0; ; attempt++) {
-    const chat = await identity(message);
+    const chat = await resolveChat(ids, "mark");
     if (!chat) return;
     try {
       return await recordMessage({
@@ -50,7 +53,7 @@ export async function stageHistory(epoch: number, messages: WireMessage[], ident
     if (!ids?.altJid) continue;
     aliases.set(ids.jid, ids.altJid);
     aliases.set(ids.altJid, ids.jid);
-    groups.set(ids.jid, { ids, messages: [] });
+
   }
   // También puede venir el único mapeo en remoteJidAlt de un mensaje.
   // Aplicarlo a los demás del mismo lote sólo si no es contradictorio.
@@ -65,7 +68,9 @@ export async function stageHistory(epoch: number, messages: WireMessage[], ident
     }
   }
   for (const jid of ambiguous) aliases.delete(jid);
-  for (const msg of messages) {
+  for (const raw of messages) {
+    const msg = safeMessage(raw);
+    if (!msg) continue;
     const ids = pair(msg);
     if (!ids) continue;
     ids.altJid ??= aliases.get(ids.jid);
@@ -73,6 +78,14 @@ export async function stageHistory(epoch: number, messages: WireMessage[], ident
     const group = groups.get(key) ?? { ids, messages: [] };
     group.messages.push({ ...msg, ...ids });
     groups.set(key, group);
+  }
+  // Descartar la agenda ajena al buzón antes de persistir datos personales.
+  if (aliases.size) {
+    const known = await db.waChat.findMany({ select: { jid: true, lidJid: true, pnJid: true } });
+    for (const c of known) {
+      const jid = [c.jid, c.lidJid, c.pnJid].find(j => j && aliases.has(j));
+      if (jid) groups.set(jid, { ids: { jid, altJid: aliases.get(jid) }, messages: [] });
+    }
   }
   const batches: Prisma.WaHistoryBatchCreateManyInput[] = [];
   for (const { ids, messages } of groups.values()) {
@@ -118,4 +131,25 @@ export async function drainHistory(epoch: number, interrupted: () => boolean) {
   }
   await db.waHistoryBatch.deleteMany({ where: { id: batch.id } });
   return true;
+}
+
+
+export async function revoke(jid: string, messageId: string, epoch: number) {
+  const primary = individual(jid);
+  if (!primary || !validId(messageId)) return;
+  await db.$transaction(async tx => {
+    if (!await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
+    const [chat] = await tx.$queryRaw<{id: string; lastMessageAt: Date | null}[]>`
+      SELECT id, "lastMessageAt" FROM "WaChat" WHERE jid = ${primary} OR "lidJid" = ${primary}
+        OR "pnJid" = ${primary} FOR UPDATE`;
+    if (!chat) return;
+    const key = { chatId: chat.id, fromMe: false, waMessageId: messageId };
+    const row = await tx.waMessage.findUnique({ where: { chatId_fromMe_waMessageId: key } });
+    if (!row) return;
+    await tx.waMessage.update({ where: { id: row.id }, data: { textEnc: null, mediaMime: null, quotedWaId: null, kind: "other" } });
+    await tx.waChat.update({ where: { id: chat.id }, data: {
+      summaryEnc: null, summaryUpToMessageId: null, version: { increment: 1 },
+      ...(+row.sentAt === chat.lastMessageAt?.getTime() ? { lastMessagePreviewEnc: null } : {}),
+    } });
+  });
 }

@@ -10,6 +10,8 @@ import { db } from "@/lib/db";
 import { getAccountingConfig, isMonthClosed } from "./cierre";
 import { canMutateManual, canReverse, monthOf } from "./journalManual";
 import { centsToNumber, lineCentsToNumbers } from "./ledgerCents";
+import { parseEntrySort, sortEntryRows, type EntrySortColumn } from "./entriesSort";
+import type { TableSort } from "@/lib/tableSort";
 
 export const ENTRIES_PAGE_SIZE = 50;
 export const ENTRIES_PAGE_MAX = 200;
@@ -134,17 +136,88 @@ export type EntryListItem = {
   lineCount: number;
 };
 
-/** Una tanda del libro + cursor de la siguiente + total del conjunto filtrado. */
+export type ListEntriesParams = EntriesParams & {
+  cursor?: string | null;
+  offset?: number | null;
+  limit?: number | null;
+  sort?: TableSort<EntrySortColumn> | null;
+};
+
+function mapEntryRow(e: {
+  id: string;
+  date: Date;
+  voucherNumber: number | null;
+  source: string;
+  memo: string | null;
+  thirdPartyName: string | null;
+  thirdPartyTaxId: string | null;
+  status: string;
+  annulledAt: Date | null;
+  reversalOfId: string | null;
+  createdAt: Date;
+  lines: { debitCents: Parameters<typeof centsToNumber>[0] }[];
+}): EntryListItem {
+  return {
+    id: e.id,
+    date: e.date.toISOString(),
+    voucherNumber: e.voucherNumber,
+    source: e.source,
+    memo: e.memo,
+    thirdPartyName: e.thirdPartyName,
+    thirdPartyTaxId: e.thirdPartyTaxId,
+    status: e.status,
+    annulledAt: e.annulledAt ? e.annulledAt.toISOString() : null,
+    reversalOfId: e.reversalOfId,
+    totalCents: e.lines.reduce((s, l) => s + centsToNumber(l.debitCents), 0),
+    lineCount: e.lines.length,
+  };
+}
+
+/** Una tanda del libro + cursor/offset de la siguiente + total del conjunto filtrado. */
 export async function listEntries(
   restaurantId: string,
-  params: EntriesParams & { cursor?: string | null; limit?: number | null },
+  params: ListEntriesParams,
 ): Promise<{ entries: EntryListItem[]; nextCursor: string | null; total: number }> {
   const base = buildEntriesWhere(restaurantId, params);
-  const cursor = decodeCursor(params.cursor);
   const limit = Math.min(
     Math.max(1, Math.floor(params.limit ?? ENTRIES_PAGE_SIZE)),
     ENTRIES_PAGE_MAX,
   );
+  const sort = params.sort ?? null;
+
+  if (sort) {
+    const offset = Math.max(0, Math.floor(params.offset ?? 0));
+    const [rows, total] = await Promise.all([
+      db.journalEntry.findMany({
+        where: base,
+        orderBy: ENTRIES_ORDER,
+        include: { lines: { select: { debitCents: true } } },
+      }),
+      db.journalEntry.count({ where: base }),
+    ]);
+    const sortable = rows.map((e) => ({
+      id: e.id,
+      date: e.date.toISOString(),
+      voucherNumber: e.voucherNumber,
+      thirdPartyName: e.thirdPartyName,
+      memo: e.memo,
+      source: e.source,
+      totalCents: e.lines.reduce((s, l) => s + centsToNumber(l.debitCents), 0),
+      createdAt: e.createdAt.toISOString(),
+    }));
+    const sorted = sortEntryRows(sortable, sort);
+    const slice = sorted.slice(offset, offset + limit + 1);
+    const hasMore = slice.length > limit;
+    const pageIds = (hasMore ? slice.slice(0, limit) : slice).map((r) => r.id);
+    const byId = new Map(rows.map((e) => [e.id, e]));
+    return {
+      entries: pageIds.map((id) => mapEntryRow(byId.get(id)!)),
+      nextCursor: hasMore ? String(offset + limit) : null,
+      total,
+    };
+  }
+
+  const cursor = decodeCursor(params.cursor);
   const where: Prisma.JournalEntryWhereInput = cursor
     ? { AND: [base, buildCursorWhere(cursor)] }
     : base;
@@ -152,7 +225,6 @@ export async function listEntries(
     db.journalEntry.findMany({
       where,
       orderBy: ENTRIES_ORDER,
-      // Una fila de más para saber si hay tanda siguiente sin un COUNT extra.
       take: limit + 1,
       include: { lines: { select: { debitCents: true } } },
     }),
@@ -162,20 +234,7 @@ export async function listEntries(
   const page = hasMore ? rows.slice(0, limit) : rows;
   const last = page[page.length - 1];
   return {
-    entries: page.map((e) => ({
-      id: e.id,
-      date: e.date.toISOString(),
-      voucherNumber: e.voucherNumber,
-      source: e.source,
-      memo: e.memo,
-      thirdPartyName: e.thirdPartyName,
-      thirdPartyTaxId: e.thirdPartyTaxId,
-      status: e.status,
-      annulledAt: e.annulledAt ? e.annulledAt.toISOString() : null,
-      reversalOfId: e.reversalOfId,
-      totalCents: e.lines.reduce((s, l) => s + centsToNumber(l.debitCents), 0),
-      lineCount: e.lines.length,
-    })),
+    entries: page.map(mapEntryRow),
     nextCursor:
       hasMore && last
         ? encodeCursor({
@@ -187,6 +246,11 @@ export async function listEntries(
         : null,
     total,
   };
+}
+
+/** Parsea sort/dir del request del API de comprobantes. */
+export function entriesSortFromSearchParams(sp: URLSearchParams): TableSort<EntrySortColumn> {
+  return parseEntrySort(sp);
 }
 
 // ── Detalle ─────────────────────────────────────────────────────────────────

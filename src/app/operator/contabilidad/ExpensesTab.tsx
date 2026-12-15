@@ -31,6 +31,9 @@ import {
   type ExpensePeriod,
   type ExpenseStatusFilter,
 } from "@/lib/erp/expenseListParams";
+import { type ExpenseSortColumn } from "@/lib/erp/expenseSort";
+import { cycleTableSort } from "@/lib/tableSort";
+import { SortableHeaderCell } from "@/components/table/SortableTh";
 import { SupplierCombobox } from "@/components/suppliers/SupplierCombobox";
 import { AccountCombobox } from "@/components/accounts/AccountCombobox";
 import { Icon } from "@/components/ui/Icon";
@@ -67,7 +70,20 @@ export type ExpensesPayload = {
 type AccountRef = { code: string; name: string; type: string };
 
 /** Parámetros de la URL que son de la lista (se reemplazan juntos). */
-const LIST_KEYS = ["month", "desde", "hasta", "fechas", "q", "supplier", "category", "account", "status", "page"];
+const LIST_KEYS = [
+  "month",
+  "desde",
+  "hasta",
+  "fechas",
+  "q",
+  "supplier",
+  "category",
+  "account",
+  "status",
+  "page",
+  "sort",
+  "dir",
+];
 const LIST_ID = "gastos-lista";
 
 /* ─────────────────────────── Utilidades ────────────────────────────── */
@@ -143,6 +159,7 @@ export function ExpensesTab({
     account: null,
     status: "all",
     page: 1,
+    sort: null,
   };
   const apiQuery = expenseListParams(filters).toString();
   const filtered = hasExpenseFilters(filters);
@@ -225,6 +242,10 @@ export function ExpensesTab({
     // La lista arranca arriba de la página nueva (no toda la pantalla).
     const el = document.getElementById(LIST_ID);
     if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: "start" });
+  }
+
+  function toggleSort(column: ExpenseSortColumn) {
+    navigate({ sort: cycleTableSort(filters.sort, column), page: 1 });
   }
 
   const exportHref = `/api/operator/accounting/export?book=expenses&${expenseListParams({ ...filters, page: 1 }).toString()}`;
@@ -451,15 +472,21 @@ export function ExpensesTab({
             }
           >
             <li
-              aria-hidden
-              className="hidden px-4 py-2 font-mono text-[10px] uppercase tracking-[0.14em] text-op-muted @3xl:grid @3xl:rounded-t-2xl @3xl:bg-op-bg mp-exp-row"
+              className="hidden px-4 py-2 font-mono text-[10px] tracking-[0.14em] text-op-muted @3xl:grid @3xl:rounded-t-2xl @3xl:bg-op-bg mp-exp-row"
+              role="row"
             >
-              <span>{t("expColNumber")}</span>
-              <span>{t("expColDate")}</span>
-              <span>{t("expColSupplier")}</span>
-              <span>{t("expColCategory")}</span>
-              <span className="text-right">{t("expColTotal")}</span>
-              <span>{t("expColStatus")}</span>
+              <SortableHeaderCell column="number" label={t("expColNumber")} sort={filters.sort} onSort={toggleSort} />
+              <SortableHeaderCell column="date" label={t("expColDate")} sort={filters.sort} onSort={toggleSort} />
+              <SortableHeaderCell column="supplier" label={t("expColSupplier")} sort={filters.sort} onSort={toggleSort} />
+              <SortableHeaderCell column="category" label={t("expColCategory")} sort={filters.sort} onSort={toggleSort} />
+              <SortableHeaderCell
+                column="total"
+                label={t("expColTotal")}
+                sort={filters.sort}
+                onSort={toggleSort}
+                className="text-right"
+              />
+              <SortableHeaderCell column="status" label={t("expColStatus")} sort={filters.sort} onSort={toggleSort} />
             </li>
             {data.expenses.map((e) => (
               <ExpenseRow key={e.id} e={e} currency={currency} onOpen={onOpen} />

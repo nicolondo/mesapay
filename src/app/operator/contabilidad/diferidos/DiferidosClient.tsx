@@ -2,7 +2,10 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { SortableTh } from "@/components/table/SortableTh";
+import { useClientTableSort } from "@/hooks/useClientTableSort";
+import { sortDeferredRows, type DeferredSortColumn } from "@/lib/erp/accountingClientSort";
 import { useLocale, useTranslations } from "next-intl";
 import { MoneyInput } from "@/components/MoneyInput";
 import { formatMoney } from "@/lib/format";
@@ -47,6 +50,11 @@ export function DiferidosClient({ currency }: { currency: string }) {
   const [targetCode, setTargetCode] = useState("");
   const [costCenterId, setCostCenterId] = useState("");
   const [notes, setNotes] = useState("");
+  const { sort, toggle: toggleSort } = useClientTableSort<DeferredSortColumn>();
+  const sortedItems = useMemo(() => {
+    if (!data) return [];
+    return sortDeferredRows(data.items, sort);
+  }, [data, sort]);
 
   useEffect(() => {
     let alive = true;
@@ -298,17 +306,45 @@ export function DiferidosClient({ currency }: { currency: string }) {
             <table className="w-full text-sm">
               <thead>
                 <tr>
-                  <th className={thCls + " pl-4"}>{t("colName")}</th>
-                  <th className={thCls}>{t("colKind")}</th>
-                  <th className={thCls + " text-right"}>{t("colTotal")}</th>
-                  <th className={thCls + " text-right"}>{t("colAmortized")}</th>
-                  <th className={thCls + " text-right"}>{t("colBalance")}</th>
-                  <th className={thCls + " text-right"}>{t("colMonths")}</th>
-                  <th className={thCls + " pr-4"}>{t("colStatus")}</th>
+                  <SortableTh column="name" label={t("colName")} sort={sort} onSort={toggleSort} className={thCls + " pl-4"} />
+                  <SortableTh column="kind" label={t("colKind")} sort={sort} onSort={toggleSort} className={thCls} />
+                  <SortableTh
+                    column="total"
+                    label={t("colTotal")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    align="right"
+                    className={thCls}
+                  />
+                  <SortableTh
+                    column="amortized"
+                    label={t("colAmortized")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    align="right"
+                    className={thCls}
+                  />
+                  <SortableTh
+                    column="balance"
+                    label={t("colBalance")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    align="right"
+                    className={thCls}
+                  />
+                  <SortableTh
+                    column="months"
+                    label={t("colMonths")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    align="right"
+                    className={thCls}
+                  />
+                  <SortableTh column="status" label={t("colStatus")} sort={sort} onSort={toggleSort} className={thCls + " pr-4"} />
                 </tr>
               </thead>
               <tbody>
-                {data.items.map((it) => (
+                {sortedItems.map((it) => (
                   <DeferredRow key={it.id} item={it} money={money} />
                 ))}
               </tbody>
@@ -316,7 +352,7 @@ export function DiferidosClient({ currency }: { currency: string }) {
           </div>
           {/* Celular: una tarjeta por diferido con los mismos datos. */}
           <div className="report-cards divide-y divide-op-border/50">
-            {data.items.map((it) => (
+            {sortedItems.map((it) => (
               <Link
                 key={it.id}
                 href={`${LIST_PATH}/${it.id}`}

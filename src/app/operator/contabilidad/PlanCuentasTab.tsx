@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
+import { SortableHeaderCell } from "@/components/table/SortableTh";
+import { useClientTableSort } from "@/hooks/useClientTableSort";
+import { sortChartHierarchy, type ChartSortColumn } from "@/lib/erp/chartHierarchySort";
 
 type ImportIssue = {
   line: number;
@@ -300,23 +303,27 @@ export function PlanCuentasTab() {
   }
 
   // Filtro por código/nombre que conserva las agrupadoras padres del match.
+  const { sort, toggle: toggleSort } = useClientTableSort<ChartSortColumn>();
   const filtered = useMemo(() => {
     if (!accounts) return [];
     const term = q.trim().toLowerCase();
-    if (!term) return accounts;
-    const keep = new Set<string>();
-    for (const a of accounts) {
-      if (a.code.includes(term) || a.name.toLowerCase().includes(term)) {
-        keep.add(a.code);
-        let p = a.parentCode;
-        while (p) {
-          keep.add(p);
-          p = byCode.get(p)?.parentCode ?? null;
+    let base = accounts;
+    if (term) {
+      const keep = new Set<string>();
+      for (const a of accounts) {
+        if (a.code.includes(term) || a.name.toLowerCase().includes(term)) {
+          keep.add(a.code);
+          let p = a.parentCode;
+          while (p) {
+            keep.add(p);
+            p = byCode.get(p)?.parentCode ?? null;
+          }
         }
       }
+      base = accounts.filter((a) => keep.has(a.code));
     }
-    return accounts.filter((a) => keep.has(a.code));
-  }, [accounts, q, byCode]);
+    return sortChartHierarchy(base, sort);
+  }, [accounts, q, byCode, sort]);
 
   if (err) {
     return <div className="text-sm text-danger">{t("cuentasError")}</div>;
@@ -576,6 +583,14 @@ export function PlanCuentasTab() {
         className="w-full min-h-[44px] px-4 rounded-full border border-op-border bg-op-surface text-sm focus:outline-none focus:border-op-text/40"
       />
       <div className="rounded-2xl border border-op-border bg-op-surface overflow-hidden">
+        <div
+          role="row"
+          className="hidden sm:grid grid-cols-[minmax(5rem,auto)_1fr_auto] gap-x-2.5 px-3 py-2 border-b border-op-border bg-op-bg/80 font-mono text-[9px] uppercase tracking-wider text-op-muted"
+        >
+          <SortableHeaderCell column="code" label={t("chartCodeLabel")} sort={sort} onSort={toggleSort} />
+          <SortableHeaderCell column="name" label={t("chartNameLabel")} sort={sort} onSort={toggleSort} />
+          <SortableHeaderCell column="type" label={t("chartColType")} sort={sort} onSort={toggleSort} className="text-right" />
+        </div>
         <ul className="divide-y divide-op-border/50">
           {filtered.map((a) => {
             const typeLabel = t(TYPE_KEY[a.type] ?? "ctypeOther");

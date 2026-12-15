@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { getErpContext, isDenied } from "@/lib/erp/access";
 import { createManualEntry } from "@/lib/erp/journalManual";
 import { manualEntryBodySchema } from "@/lib/erp/journalManualSchema";
-import { listEntries } from "@/lib/erp/journalQuery";
+import { entriesSortFromSearchParams, listEntries } from "@/lib/erp/journalQuery";
 import type { ModuleSlug } from "@/lib/modules";
 
 export const dynamic = "force-dynamic";
@@ -22,12 +22,16 @@ async function GETHandler(req: Request) {
   }
   const { searchParams } = new URL(req.url);
   const limitRaw = Number(searchParams.get("limit"));
+  const sort = entriesSortFromSearchParams(searchParams);
+  const offsetRaw = Number(searchParams.get("offset"));
   const result = await listEntries(ctx.restaurantId, {
     desde: searchParams.get("desde"),
     hasta: searchParams.get("hasta"),
     q: searchParams.get("q"),
-    cursor: searchParams.get("cursor"),
+    cursor: sort ? null : searchParams.get("cursor"),
+    offset: sort && Number.isFinite(offsetRaw) && offsetRaw >= 0 ? offsetRaw : sort ? 0 : null,
     limit: Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : null,
+    sort,
   });
   return NextResponse.json(result);
 }

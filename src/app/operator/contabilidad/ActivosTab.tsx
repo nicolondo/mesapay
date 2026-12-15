@@ -1,7 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { SortableTh } from "@/components/table/SortableTh";
+import { useClientTableSort } from "@/hooks/useClientTableSort";
+import { sortAssetRows, type AssetSortColumn } from "@/lib/erp/accountingClientSort";
 import { useLocale, useTranslations } from "next-intl";
 import { scrollDialogStickyHeaderOpP4Wrap } from "@/components/ui/scrollDialogStickyHeader";
 import { formatDate, formatMoney } from "@/lib/format";
@@ -311,6 +314,11 @@ export function ActivosTab({ currency }: { currency: string }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<AssetDetail | null>(null);
   const [editing, setEditing] = useState(false);
+  const { sort, toggle: toggleSort } = useClientTableSort<AssetSortColumn>();
+  const sortedAssets = useMemo(
+    () => (data ? sortAssetRows(data.assets, sort) : []),
+    [data, sort],
+  );
 
   async function load(): Promise<void> {
     const r = await fetch("/api/operator/accounting/activos");
@@ -501,17 +509,50 @@ export function ActivosTab({ currency }: { currency: string }) {
             <table className="w-full text-sm">
               <thead>
                 <tr>
-                  <th className={thCls + " pl-4"}>{t("assetColCode")}</th>
-                  <th className={thCls}>{t("assetColName")}</th>
-                  <th className={thCls + " text-right"}>{t("assetColPurchase")}</th>
-                  <th className={thCls + " text-right"}>{t("assetColDepreciated")}</th>
-                  <th className={thCls + " text-right"}>{t("assetColBook")}</th>
-                  <th className={thCls}>{t("assetColLife")}</th>
-                  <th className={thCls + " pr-4"}>{t("assetColStatus")}</th>
+                  <SortableTh
+                    column="code"
+                    label={t("assetColCode")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    className={thCls + " pl-4"}
+                  />
+                  <SortableTh column="name" label={t("assetColName")} sort={sort} onSort={toggleSort} className={thCls} />
+                  <SortableTh
+                    column="purchase"
+                    label={t("assetColPurchase")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    align="right"
+                    className={thCls}
+                  />
+                  <SortableTh
+                    column="depreciated"
+                    label={t("assetColDepreciated")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    align="right"
+                    className={thCls}
+                  />
+                  <SortableTh
+                    column="book"
+                    label={t("assetColBook")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    align="right"
+                    className={thCls}
+                  />
+                  <SortableTh column="life" label={t("assetColLife")} sort={sort} onSort={toggleSort} className={thCls} />
+                  <SortableTh
+                    column="status"
+                    label={t("assetColStatus")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    className={thCls + " pr-4"}
+                  />
                 </tr>
               </thead>
               <tbody>
-                {data.assets.map((a) => (
+                {sortedAssets.map((a) => (
                   <tr
                     key={a.id}
                     onClick={() => openDetail(a.id)}
@@ -536,7 +577,7 @@ export function ActivosTab({ currency }: { currency: string }) {
           </div>
           {/* Celular: una tarjeta por activo con los mismos datos de la tabla. */}
           <div className="report-cards divide-y divide-op-border/50">
-            {data.assets.map((a) => (
+            {sortedAssets.map((a) => (
               <button
                 key={a.id}
                 type="button"

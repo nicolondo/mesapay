@@ -1,12 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { formatDate, formatMoney } from "@/lib/format";
 import type { Locale } from "@/i18n/config";
 import { LIST_PATH, voucherLabel, type EntryRow } from "./shared";
+import { type EntrySortColumn } from "@/lib/erp/entriesSort";
+import { cycleTableSort, writeSortParams, type TableSort } from "@/lib/tableSort";
+import { SortableTh } from "@/components/table/SortableTh";
 
 const PAGE = 50;
 
@@ -25,16 +28,20 @@ export function ComprobantesClient({
   q,
   desde,
   hasta,
+  sort,
 }: {
   currency: string;
   q: string;
   desde: string;
   hasta: string;
+  sort: TableSort<EntrySortColumn>;
 }) {
   const t = useTranslations("opComprobantes");
   const tErp = useTranslations("opErp");
   const locale = useLocale() as Locale;
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [rows, setRows] = useState<EntryRow[] | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
@@ -42,14 +49,24 @@ export function ComprobantesClient({
   const [err, setErr] = useState(false);
 
   const buildUrl = useCallback(
-    (cursor: string | null) => {
+    (cursor: string | null, offset = 0) => {
       const p = new URLSearchParams({ desde, hasta, limit: String(PAGE) });
       if (q) p.set("q", q);
-      if (cursor) p.set("cursor", cursor);
+      if (sort) {
+        writeSortParams(p, sort);
+        if (offset > 0) p.set("offset", String(offset));
+      } else if (cursor) p.set("cursor", cursor);
       return `/api/operator/accounting/entries?${p.toString()}`;
     },
-    [q, desde, hasta],
+    [q, desde, hasta, sort],
   );
+
+  function toggleSort(column: EntrySortColumn) {
+    const next = cycleTableSort(sort, column);
+    const p = new URLSearchParams(searchParams.toString());
+    writeSortParams(p, next);
+    router.push(`${pathname}?${p.toString()}`, { scroll: false });
+  }
 
   useEffect(() => {
     let alive = true;
@@ -73,7 +90,8 @@ export function ComprobantesClient({
     if (!nextCursor || loading) return;
     setLoading(true);
     try {
-      const r = await fetch(buildUrl(nextCursor));
+      const offset = sort && nextCursor ? Number(nextCursor) : 0;
+      const r = await fetch(sort && nextCursor ? buildUrl(null, offset) : buildUrl(nextCursor));
       if (!r.ok) throw new Error("more");
       const j = await r.json();
       setRows((prev) => {
@@ -146,24 +164,49 @@ export function ComprobantesClient({
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-op-muted bg-op-bg border-b border-op-border">
-                  <th className="px-4 py-2 text-left font-mono text-[9px] uppercase tracking-wider font-normal">
-                    {t("colNumber")}
-                  </th>
-                  <th className="px-3 py-2 text-left font-mono text-[9px] uppercase tracking-wider font-normal">
-                    {t("colDate")}
-                  </th>
-                  <th className="px-3 py-2 text-left font-mono text-[9px] uppercase tracking-wider font-normal">
-                    {t("colThirdParty")}
-                  </th>
-                  <th className="px-3 py-2 text-left font-mono text-[9px] uppercase tracking-wider font-normal">
-                    {t("colMemo")}
-                  </th>
-                  <th className="px-3 py-2 text-left font-mono text-[9px] uppercase tracking-wider font-normal">
-                    {t("colSource")}
-                  </th>
-                  <th className="px-4 py-2 text-right font-mono text-[9px] uppercase tracking-wider font-normal">
-                    {t("colTotal")}
-                  </th>
+                  <SortableTh
+                    column="voucher"
+                    label={t("colNumber")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    className="px-4 py-2 font-mono text-[9px] uppercase tracking-wider font-normal"
+                  />
+                  <SortableTh
+                    column="date"
+                    label={t("colDate")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    className="px-3 py-2 font-mono text-[9px] uppercase tracking-wider font-normal"
+                  />
+                  <SortableTh
+                    column="thirdParty"
+                    label={t("colThirdParty")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    className="px-3 py-2 font-mono text-[9px] uppercase tracking-wider font-normal"
+                  />
+                  <SortableTh
+                    column="memo"
+                    label={t("colMemo")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    className="px-3 py-2 font-mono text-[9px] uppercase tracking-wider font-normal"
+                  />
+                  <SortableTh
+                    column="source"
+                    label={t("colSource")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    className="px-3 py-2 font-mono text-[9px] uppercase tracking-wider font-normal"
+                  />
+                  <SortableTh
+                    column="total"
+                    label={t("colTotal")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    align="right"
+                    className="px-4 py-2 font-mono text-[9px] uppercase tracking-wider font-normal"
+                  />
                 </tr>
               </thead>
               <tbody className="divide-y divide-op-border/50">

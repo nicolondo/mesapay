@@ -3,7 +3,15 @@
 import { displayOrderCode } from "@/lib/orderCode";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { MobileTableSort } from "@/components/table/MobileTableSort";
+import { SortableTh } from "@/components/table/SortableTh";
+import { useClientTableSort } from "@/hooks/useClientTableSort";
+import {
+  PNL_CATEGORY_SORT_COLUMNS,
+  sortPnlCategoryRows,
+  type PnlCategorySortColumn,
+} from "@/lib/erp/accountingClientSort";
 import { useLocale, useTranslations } from "next-intl";
 import type { Locale } from "@/i18n/config";
 import { formatDate, formatMoney, localeTag, numberFormatter } from "@/lib/format";
@@ -1121,6 +1129,21 @@ function PnlCategoryBreakdown({
   const t = useTranslations("opErp");
   const locale = useLocale() as Locale;
   const money = (cents: number) => formatMoney(cents, { currency, locale });
+  const { sort, setSort, toggle: toggleSort } = useClientTableSort<PnlCategorySortColumn>();
+  const sortedRows = useMemo(() => sortPnlCategoryRows(rows, sort), [rows, sort]);
+  const pnlSortCols = useMemo(
+    () =>
+      PNL_CATEGORY_SORT_COLUMNS.map((key) => ({
+        key,
+        label: {
+          category: t("catColCategory"),
+          sales: t("catColSales"),
+          cmv: t("catColCmv"),
+          margin: t("catColMargin"),
+        }[key],
+      })),
+    [t],
+  );
 
   // Con algún CMV atribuido mostramos las columnas de costo/margen; si
   // todo es 0 (sin inventory+recipes) sería una columna de puros ceros.
@@ -1137,6 +1160,7 @@ function PnlCategoryBreakdown({
 
   return (
     <section className="bg-op-surface border border-op-border rounded-2xl overflow-hidden">
+      <MobileTableSort sort={sort} columns={pnlSortCols} hideAbove="sm" onSortChange={setSort} className="mx-4 mt-3 mb-0" />
       <div className="px-4 py-3 border-b border-op-border">
         <span className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted">
           {t("pnlSalesByCategory")}
@@ -1146,7 +1170,8 @@ function PnlCategoryBreakdown({
         </div>
       </div>
 
-      <div className="overflow-x-auto">
+      {/* Escritorio (#693): tabla con colgroup/tfoot para totales alineados. */}
+      <div className="hidden sm:block overflow-x-auto">
         <table className="w-full min-w-full border-collapse text-sm">
           <colgroup>
             <col className="min-w-[7rem]" />
@@ -1162,26 +1187,45 @@ function PnlCategoryBreakdown({
           </colgroup>
           <thead>
             <tr className="border-b border-op-border text-[10px] font-mono tracking-[0.1em] uppercase text-op-muted">
-              <th scope="col" className="px-4 py-2 text-left font-normal">
-                {t("catColCategory")}
-              </th>
-              <th scope="col" className="px-3 py-2 text-right font-normal whitespace-nowrap tabular-nums">
-                {t("catColSales")}
-              </th>
+              <SortableTh
+                column="category"
+                label={t("catColCategory")}
+                sort={sort}
+                onSort={toggleSort}
+                className="px-4 py-2 font-normal"
+              />
+              <SortableTh
+                column="sales"
+                label={t("catColSales")}
+                sort={sort}
+                onSort={toggleSort}
+                align="right"
+                className="px-3 py-2 font-normal whitespace-nowrap tabular-nums"
+              />
               {showCmv && (
                 <>
-                  <th scope="col" className="px-3 py-2 text-right font-normal whitespace-nowrap tabular-nums">
-                    {t("catColCmv")}
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-right font-normal whitespace-nowrap tabular-nums">
-                    {t("catColMargin")}
-                  </th>
+                  <SortableTh
+                    column="cmv"
+                    label={t("catColCmv")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    align="right"
+                    className="px-3 py-2 font-normal whitespace-nowrap tabular-nums"
+                  />
+                  <SortableTh
+                    column="margin"
+                    label={t("catColMargin")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    align="right"
+                    className="px-3 py-2 font-normal whitespace-nowrap tabular-nums"
+                  />
                 </>
               )}
             </tr>
           </thead>
           <tbody className="divide-y divide-op-border">
-            {rows.map((r) => {
+            {sortedRows.map((r) => {
               const marginCents = r.salesCents - r.cmvCents;
               const marginPct =
                 r.salesCents > 0 ? (marginCents / r.salesCents) * 100 : null;
@@ -1232,7 +1276,77 @@ function PnlCategoryBreakdown({
           </tfoot>
         </table>
       </div>
+
+      {/* Móvil: tarjetas con rótulos (misma fuente de orden que la tabla). */}
+      <div className="sm:hidden">
+        {sortedRows.map((r) => {
+          const marginCents = r.salesCents - r.cmvCents;
+          const marginPct =
+            r.salesCents > 0 ? (marginCents / r.salesCents) * 100 : null;
+          return (
+            <div
+              key={r.category}
+              className="px-4 py-2.5 border-b border-op-border last:border-b-0 flex flex-col gap-1"
+            >
+              <span className="min-w-0 text-sm truncate">{r.category}</span>
+              {showCmv ? (
+                <div className="grid grid-cols-3 gap-x-3">
+                  <CatCell label={t("catColSales")}>
+                    <span className="text-sm tabular-nums">{money(r.salesCents)}</span>
+                  </CatCell>
+                  <CatCell label={t("catColCmv")}>
+                    <span className="text-sm tabular-nums text-op-muted">{money(r.cmvCents)}</span>
+                  </CatCell>
+                  <CatCell label={t("catColMargin")} wide>
+                    <span className="block text-sm tabular-nums">{money(marginCents)}</span>
+                    <span className="block text-[10px] text-op-muted tabular-nums">
+                      {fmtPct(marginPct, locale)}
+                    </span>
+                  </CatCell>
+                </div>
+              ) : (
+                <span className="text-sm tabular-nums shrink-0">{money(r.salesCents)}</span>
+              )}
+            </div>
+          );
+        })}
+        <div className="px-4 py-2.5 bg-op-bg/50 flex flex-col gap-1 font-medium">
+          <span className="min-w-0 text-sm">{t("catTotal")}</span>
+          {showCmv ? (
+            <div className="grid grid-cols-3 gap-x-3">
+              <CatCell label={t("catColSales")}>
+                <span className="text-sm tabular-nums">{money(totals.salesCents)}</span>
+              </CatCell>
+              <CatCell label={t("catColCmv")}>
+                <span className="text-sm tabular-nums text-op-muted">{money(totals.cmvCents)}</span>
+              </CatCell>
+              <CatCell label={t("catColMargin")} wide>
+                <span className="text-sm tabular-nums">{money(totalMarginCents)}</span>
+              </CatCell>
+            </div>
+          ) : (
+            <span className="text-sm tabular-nums shrink-0">{money(totals.salesCents)}</span>
+          )}
+        </div>
+      </div>
     </section>
+  );
+}
+
+function CatCell({
+  label,
+  wide,
+  children,
+}: {
+  label: string;
+  wide?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={"min-w-0 text-right " + (wide ? "min-w-[4.5rem]" : "")}>
+      <span className="block font-mono text-[9px] uppercase tracking-wider text-op-muted">{label}</span>
+      {children}
+    </div>
   );
 }
 

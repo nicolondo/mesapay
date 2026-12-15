@@ -1,5 +1,6 @@
 import { Prisma, type WaChat } from "@prisma/client";
 import { db } from "@/lib/db";
+import { decrypt, encrypt } from "@/lib/crypto";
 import { chatKind, normalizeJid, phoneFromJid } from "./jid";
 
 type Tx = Prisma.TransactionClient;
@@ -23,14 +24,14 @@ async function purgeContent(tx: Tx, chatId: string) {
     where: { chatId, status: "sending" }, data: { status: "uncertain" },
   });
   await tx.waOutbox.updateMany({ where: { chatId }, data: { textEnc: null, lastError: null } });
-  await tx.waAgentRun.updateMany({ where: { chatId }, data: { lastInboundMessageId: null, toolCalls: Prisma.DbNull } });
+  await tx.waAgentRun.updateMany({ where: { chatId }, data: { lastInboundMessageId: null, toolCallsEnc: null } });
 }
 
 const excluded = {
   storage: "excluded", agentMode: "off", pendingSince: null, replyDueAt: null,
   nextFollowUpAt: null, lastMessageAt: null, lastMessagePreviewEnc: null,
   summaryEnc: null, summaryUpToMessageId: null, pausedAt: null, pausedReason: null,
-  escalatedAt: null, escalationReason: null,
+  escalatedAt: null, escalationCode: null, escalationNoteEnc: null,
 } as const;
 
 export async function excludeChat(chatId: string) {
@@ -55,16 +56,43 @@ export async function includeChat(chatId: string) {
 
 type Transition = Partial<Pick<WaChat,
   "agentMode" | "agentState" | "pendingSince" | "replyDueAt" | "pausedAt" | "pausedReason"
-  | "escalatedAt" | "escalationReason" | "nextFollowUpAt" | "followUpCount" | "optedOutAt"
+  | "escalatedAt" | "escalationCode" | "nextFollowUpAt" | "followUpCount" | "optedOutAt"
   | "leadId" | "contactId"
->>;
+>> & { escalationNote?: string | null };
+
+// El bloqueo de lectura impide que una edición concurrente cambie de lead al
+// contacto entre esta comprobación y la escritura del chat.
+async function validContact(tx: Tx, leadId: string | null, contactId: string | null) {
+  if (!contactId) return true;
+  if (!leadId) return false;
+  const rows = await tx.$queryRaw`SELECT id FROM "CrmContact"
+    WHERE id = ${contactId} AND "leadId" = ${leadId} FOR SHARE`;
+  return Array.isArray(rows) && rows.length === 1;
+}
 
 export async function transitionChat(chatId: string, version: number, changes: Transition) {
-  const { count } = await db.waChat.updateMany({
-    where: { id: chatId, version, storage: "full", kind: "individual" },
-    data: { ...changes, version: { increment: 1 } },
+  const { escalationNote, ...fields } = changes;
+  return db.$transaction(async tx => {
+    const chat = await tx.waChat.findUnique({ where: { id: chatId, version } });
+    if (!chat) return false;
+    const previousOptOut = chat.agentState === "opted_out" || !!chat.optedOutAt;
+    const state = changes.agentState ?? chat.agentState;
+    if (previousOptOut && state !== "opted_out" && changes.optedOutAt !== null) return false;
+    if (state === "opted_out" && changes.optedOutAt === null) return false;
+    if (state !== "opted_out" && changes.optedOutAt) return false;
+    const lead = changes.leadId === undefined ? chat.leadId : changes.leadId;
+    const contact = changes.contactId === undefined ? chat.contactId : changes.contactId;
+    if (!await validContact(tx, lead, contact)) return false;
+    const { count } = await tx.waChat.updateMany({
+      where: { id: chatId, version, storage: "full", kind: "individual", leadId: chat.leadId, contactId: chat.contactId },
+      data: {
+        ...fields, version: { increment: 1 },
+        ...(state === "opted_out" ? { optedOutAt: changes.optedOutAt ?? chat.optedOutAt ?? new Date() } : {}),
+        escalationNoteEnc: escalationNote === undefined ? undefined : escalationNote === null ? null : encrypt(escalationNote),
+      },
+    });
+    return count === 1;
   });
-  return count === 1;
 }
 
 function latest(a: Date | null, b: Date | null) {
@@ -72,27 +100,35 @@ function latest(a: Date | null, b: Date | null) {
 }
 
 async function mergeMessages(tx: Tx, keep: string, remove: string) {
-  // Duplicados entre historial y vivo: conservar el vínculo al outbox y
-  // completar el texto de la otra copia si sólo una lo tenía.
+  // Conservar la copia enlazada al outbox (índice único), y a igualdad la
+  // del número. Resolver todas las referencias antes de borrar la otra copia.
+  const pairs = Prisma.sql`
+    SELECT a.id AS survivor, b.id AS duplicate
+    FROM "WaMessage" a JOIN "WaMessage" b
+      ON a."waMessageId" = b."waMessageId" AND a."fromMe" = b."fromMe"
+    WHERE a."chatId" IN (${keep}, ${remove}) AND b."chatId" IN (${keep}, ${remove})
+      AND a."chatId" <> b."chatId"
+      AND (a."outboxId" IS NOT NULL, a."chatId" = ${keep})
+        > (b."outboxId" IS NOT NULL, b."chatId" = ${keep})`;
   await tx.$executeRaw`
-    UPDATE "WaMessage" a SET "textEnc" = b."textEnc"
-      FROM "WaMessage" b
-     WHERE a."chatId" IN (${keep}, ${remove}) AND b."chatId" IN (${keep}, ${remove})
-       AND a."chatId" <> b."chatId" AND a."waMessageId" = b."waMessageId"
-       AND a."fromMe" = b."fromMe" AND a."textEnc" IS NULL AND b."textEnc" IS NOT NULL`;
+    UPDATE "WaAgentRun" r SET "lastInboundMessageId" = p.survivor
+    FROM (${pairs}) p WHERE r."lastInboundMessageId" = p.duplicate`;
   await tx.$executeRaw`
-    DELETE FROM "WaMessage" a USING "WaMessage" b
-     WHERE a."chatId" IN (${keep}, ${remove}) AND b."chatId" IN (${keep}, ${remove})
-       AND a."chatId" <> b."chatId" AND a."waMessageId" = b."waMessageId"
-       AND a."fromMe" = b."fromMe"
-       AND (b."outboxId" IS NOT NULL, b."chatId" = ${keep})
-         > (a."outboxId" IS NOT NULL, a."chatId" = ${keep})`;
+    UPDATE "WaChat" c SET "summaryUpToMessageId" = p.survivor
+    FROM (${pairs}) p WHERE c."summaryUpToMessageId" = p.duplicate`;
+  await tx.$executeRaw`
+    UPDATE "WaMessage" a SET "textEnc" = coalesce(a."textEnc", b."textEnc"),
+      "agentRunId" = coalesce(a."agentRunId", b."agentRunId"),
+      status = CASE WHEN a.status = 'failed' THEN b.status WHEN b.status = 'failed' THEN a.status
+                    ELSE greatest(a.status, b.status) END
+    FROM (${pairs}) p JOIN "WaMessage" b ON b.id = p.duplicate WHERE a.id = p.survivor`;
+  await tx.$executeRaw`DELETE FROM "WaMessage" m USING (${pairs}) p WHERE m.id = p.duplicate`;
   await tx.waMessage.updateMany({ where: { chatId: remove }, data: { chatId: keep } });
 
   // El eco pudo llegar por el otro alias antes de conocer la equivalencia.
   // Al descubrirlo aquí, tampoco se debe volver a enviar ese mensaje.
   await tx.$executeRaw`
-    UPDATE "WaMessage" m SET "outboxId" = o.id, author = o.author, "agentRunId" = o."agentRunId"
+    UPDATE "WaMessage" m SET "outboxId" = o.id, author = o.author, "agentRunId" = coalesce(o."agentRunId", m."agentRunId")
       FROM "WaOutbox" o
      WHERE m."chatId" = ${keep} AND o."chatId" = m."chatId" AND m."fromMe"
        AND m."waMessageId" = o."waMessageId" AND m."outboxId" IS NULL`;
@@ -103,9 +139,9 @@ async function mergeMessages(tx: Tx, keep: string, remove: string) {
        AND o.status IN ('sending', 'uncertain', 'queued', 'failed')`;
 }
 
-// Entre dos filas gana siempre la del teléfono. Se heredan el lead y modo
-// del LID si faltan en PN. En conflicto prevalece PN, sin cruzar contactos
-// de otro lead. Exclusión, opt-out y pausas prevalecen sobre automatización.
+// Gana la fila del número. Sólo un número sin actividad puede heredar el
+// modo del LID. Si dos conversaciones activas discrepan, el dueño debe
+// habilitar de nuevo el agente. Ningún trabajo en curso sobrevive a la unión.
 async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaChatUncheckedUpdateInput> {
   const hidden = pn.storage === "excluded" || lid.storage === "excluded";
   const optedOutAt = latest(pn.optedOutAt, lid.optedOutAt);
@@ -113,8 +149,22 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
   const optedOut = optedOutAt || all.some(c => c.agentState === "opted_out");
   const paused = all.find(c => c.agentState === "paused_human");
   const escalated = all.find(c => c.agentState === "escalated");
-  const pending = all.find(c => c.agentState === "pending");
-  const active = !hidden && !optedOut && !paused && !escalated;
+  const hasActivity = async (c: WaChat) => !!(c.lastHumanOutAt || c.lastMessageAt ||
+    await tx.waMessage.findFirst({ where: { chatId: c.id }, select: { id: true } }));
+  const pnActive = await hasActivity(pn);
+  const lidActive = await hasActivity(lid);
+  let mode = pn.agentMode;
+  if (!pnActive && (lidActive || mode === "off")) mode = lid.agentMode;
+  if (pnActive && lidActive && mode !== lid.agentMode) mode = "off";
+  const active = mode !== "off" && !hidden && !optedOut && !paused && !escalated;
+  const leadId = pn.leadId ?? lid.leadId;
+  let contactId: string | null = null;
+  for (const row of all) {
+    if (row.contactId && await validContact(tx, leadId, row.contactId)) {
+      contactId = row.contactId;
+      break;
+    }
+  }
   const recent = lid.lastMessageAt && (!pn.lastMessageAt || lid.lastMessageAt > pn.lastMessageAt) ? lid : pn;
 
   await tx.waAgentRun.updateMany({ where: { chatId: lid.id }, data: { chatId: pn.id } });
@@ -130,28 +180,30 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
       });
     }
   }
+  const summary = hidden ? null : await tx.waChat.findFirst({
+    where: { id: { in: [pn.id, lid.id] }, summaryUpToMessageId: { not: null } },
+    orderBy: [{ lastMessageAt: { sort: "desc", nulls: "last" } }, { id: "asc" }],
+    select: { summaryEnc: true, summaryUpToMessageId: true },
+  });
   // Libera lidJid antes de asignárselo al superviviente. Si está excluido
   // ON DELETE CASCADE elimina también los mensajes que quedaban en el LID.
   await tx.waChat.delete({ where: { id: lid.id } });
   return {
-    leadId: pn.leadId ?? lid.leadId,
-    contactId: pn.leadId && lid.leadId && pn.leadId !== lid.leadId ? pn.contactId : pn.contactId ?? lid.contactId,
-    pushName: pn.pushName ?? lid.pushName,
-    agentMode: pn.agentMode === "off" ? lid.agentMode : pn.agentMode,
+    leadId, contactId, pushNameEnc: pn.pushNameEnc ?? lid.pushNameEnc,
+    agentMode: mode,
     agentState: optedOut ? "opted_out" : hidden ? "idle" : escalated ? "escalated" :
-      paused ? "paused_human" : pending ? "pending" : "idle",
+      paused ? "paused_human" : "idle",
     optedOutAt,
     pausedAt: paused?.pausedAt ?? null, pausedReason: paused?.pausedReason ?? null,
-    escalatedAt: escalated?.escalatedAt ?? null, escalationReason: escalated?.escalationReason ?? null,
-    pendingSince: active ? pending?.pendingSince ?? null : null,
-    replyDueAt: active ? pending?.replyDueAt ?? null : null,
+    escalatedAt: escalated?.escalatedAt ?? null, escalationCode: escalated?.escalationCode ?? null,
+    escalationNoteEnc: escalated?.escalationNoteEnc ?? null, pendingSince: null, replyDueAt: null,
     nextFollowUpAt: active ? latest(pn.nextFollowUpAt, lid.nextFollowUpAt) : null,
     followUpCount: Math.max(pn.followUpCount, lid.followUpCount),
     lastInboundAt: latest(pn.lastInboundAt, lid.lastInboundAt),
     lastAgentOutAt: latest(pn.lastAgentOutAt, lid.lastAgentOutAt),
     lastHumanOutAt: latest(pn.lastHumanOutAt, lid.lastHumanOutAt),
     lastMessageAt: recent.lastMessageAt, lastMessagePreviewEnc: recent.lastMessagePreviewEnc,
-    summaryEnc: null, summaryUpToMessageId: null,
+    summaryEnc: summary?.summaryEnc ?? null, summaryUpToMessageId: summary?.summaryUpToMessageId ?? null,
     version: { increment: 1 },
     ...(hidden ? excluded : {}),
   };
@@ -177,7 +229,7 @@ export async function resolveChat(input: Identity) {
       SELECT * FROM "WaChat" WHERE jid = ${jid} OR "lidJid" = ${lidJid ?? null}
         OR "pnJid" = ${pnJid ?? null} ORDER BY id FOR UPDATE`;
     if (!rows.length) {
-      return tx.waChat.create({ data: { jid: pnJid ?? jid, kind, ...identity, pushName } });
+      return tx.waChat.create({ data: { jid: pnJid ?? jid, kind, ...identity, pushNameEnc: pushName && encrypt(pushName) } });
     }
     if (rows.some(c => (lidJid && c.lidJid && c.lidJid !== lidJid) || (pnJid && c.pnJid && c.pnJid !== pnJid))) {
       throw new Error("WA_IDENTITY_CONFLICT");
@@ -185,11 +237,11 @@ export async function resolveChat(input: Identity) {
     const keep = rows.find(c => c.pnJid) ?? rows[0];
     const other = rows.find(c => c.id !== keep.id);
     const merged = other ? await mergeChats(tx, keep, other) : {};
-    if (!other && (!lidJid || keep.lidJid) && (!pnJid || keep.pnJid) && (!pushName || pushName === keep.pushName)) {
+    if (!other && (!lidJid || keep.lidJid) && (!pnJid || keep.pnJid) && (!pushName || (keep.pushNameEnc && pushName === decrypt(keep.pushNameEnc)))) {
       return keep;
     }
     return tx.waChat.update({
-      where: { id: keep.id }, data: { ...identity, ...merged, ...(pushName ? { pushName } : {}) },
+      where: { id: keep.id }, data: { ...identity, ...merged, ...(pushName ? { pushNameEnc: encrypt(pushName) } : {}) },
     });
   });
 }

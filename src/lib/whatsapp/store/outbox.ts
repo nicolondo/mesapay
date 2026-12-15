@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { Prisma, WaOutbox } from "@prisma/client";
+import type { Prisma, WaOutbox, WaOutboxError, WaCancelReason } from "@prisma/client";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { lockChat } from "./chats";
@@ -25,15 +25,20 @@ export async function enqueue({ text, waMessageId, ...data }: Outgoing) {
     });
     const row = await tx.waOutbox.findUnique({ where: { idempotencyKey: data.idempotencyKey } });
     if (!row || row.chatId !== chat.id) throw new Error("WA_OUTBOX_KEY_CONFLICT");
-    return row;
+    return { ...row, conflict: row.textEnc === null || decrypt(row.textEnc) !== text };
   });
+}
+
+async function databaseNow(tx: Prisma.TransactionClient) {
+  const [row] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
+  return row.now;
 }
 
 export async function claimNext(leaseEpoch: number) {
   return db.$transaction(async tx => {
     if (!await lockActiveLease(tx, leaseEpoch)) return null;
     const ready = {
-      status: "queued", notBefore: { lte: new Date() }, textEnc: { not: null },
+      status: "queued", notBefore: { lte: await databaseNow(tx) }, textEnc: { not: null },
     } satisfies Prisma.WaOutboxWhereInput;
     const next = await tx.waOutbox.findFirst({
       where: { ...ready, chat: { kind: "individual", storage: "full" } },
@@ -55,9 +60,10 @@ export async function claimNext(leaseEpoch: number) {
 // ambos pertenecen a la misma época. Un eco confirmado también gana la carrera.
 type Claim = Pick<WaOutbox, "id" | "attempts"> & { leaseEpoch: number };
 
-async function finish({ id, leaseEpoch, attempts }: Claim, data: Prisma.WaOutboxUpdateManyMutationInput) {
+async function finish({ id, leaseEpoch, attempts }: Claim, data: Prisma.WaOutboxUpdateManyMutationInput, retryMs?: number) {
   return db.$transaction(async tx => {
     if (!await lockActiveLease(tx, leaseEpoch)) return false;
+    if (retryMs) data.notBefore = new Date((await databaseNow(tx)).getTime() + retryMs);
     const { count } = await tx.waOutbox.updateMany({
       where: { id, status: "sending", attempts, leaseEpoch }, data,
     });
@@ -71,16 +77,15 @@ export function markSent(claim: Claim, sentAt = new Date()) {
 
 // Sólo para fallos inequívocos anteriores al envío. Nunca reintentar una
 // entrega ambigua sin reconciliar el eco del waMessageId original.
-export function markFailed(claim: Claim, errorCode: string, maxAttempts = 3) {
+export function markFailed(claim: Claim, errorCode: WaOutboxError, maxAttempts = 3) {
   const retry = claim.attempts < maxAttempts;
   const delay = Math.min(300_000, 1000 * 2 ** (claim.attempts - 1));
   return finish(claim, {
     status: retry ? "queued" : "failed", lastError: errorCode,
-    ...(retry ? { notBefore: new Date(Date.now() + delay) } : {}),
-  });
+  }, retry ? delay : undefined);
 }
 
-export function markUncertain(claim: Claim, errorCode: string) {
+export function markUncertain(claim: Claim, errorCode: WaOutboxError) {
   return finish(claim, { status: "uncertain", lastError: errorCode });
 }
 
@@ -97,7 +102,7 @@ export async function markAbandonedUncertain(leaseEpoch: number) {
   });
 }
 
-export async function cancelQueuedForChat(chatId: string, cancelReason: string) {
+export async function cancelQueuedForChat(chatId: string, cancelReason: WaCancelReason) {
   const { count } = await db.waOutbox.updateMany({
     where: { chatId, status: { in: ["queued", "proposed"] } }, data: { status: "cancelled", cancelReason },
   });

@@ -8,6 +8,21 @@ CREATE TYPE "WaConnectionStatus" AS ENUM ('disconnected', 'pairing', 'connecting
 CREATE TYPE "WaDesiredState" AS ENUM ('connected', 'disconnected');
 
 -- CreateEnum
+CREATE TYPE "WaConnectionError" AS ENUM ('logged_out', 'connection_replaced', 'wa_web_version_rejected', 'network_retry', 'auth_failed', 'logout_failed');
+
+-- CreateEnum
+CREATE TYPE "WaPauseReason" AS ENUM ('owner_phone', 'owner_panel', 'manual');
+
+-- CreateEnum
+CREATE TYPE "WaEscalationCode" AS ENUM ('asks_human', 'pricing', 'complaint', 'billing', 'unknown_answer', 'other');
+
+-- CreateEnum
+CREATE TYPE "WaOutboxError" AS ENUM ('offline', 'timeout', 'lease_lost', 'missing_ack', 'chat_or_socket_changed', 'state_changed', 'ack_timeout', 'send_interrupted', 'presence_failed');
+
+-- CreateEnum
+CREATE TYPE "WaCancelReason" AS ENUM ('owner_phone', 'owner_panel', 'human', 'excluded', 'merged_inactive', 'rejected', 'opted_out', 'superseded', 'manual');
+
+-- CreateEnum
 CREATE TYPE "WaChatKind" AS ENUM ('individual', 'group', 'broadcast', 'status', 'newsletter');
 
 -- CreateEnum
@@ -46,7 +61,7 @@ CREATE TABLE "WaConnection" (
     "status" "WaConnectionStatus" NOT NULL DEFAULT 'disconnected',
     "desiredState" "WaDesiredState" NOT NULL DEFAULT 'disconnected',
     "phoneE164" TEXT,
-    "displayName" TEXT,
+    "displayNameEnc" TEXT,
     "qrEnc" TEXT,
     "qrExpiresAt" TIMESTAMP(3),
     "ownerUserId" TEXT,
@@ -55,7 +70,7 @@ CREATE TABLE "WaConnection" (
     "leaseEpoch" INTEGER NOT NULL DEFAULT 0,
     "leaseExpiresAt" TIMESTAMP(3),
     "lastHeartbeatAt" TIMESTAMP(3),
-    "lastError" TEXT,
+    "lastError" "WaConnectionError",
     "connectedAt" TIMESTAMP(3),
     "historyRequestedAt" TIMESTAMP(3),
     "updatedAt" TIMESTAMP(3) NOT NULL,
@@ -81,7 +96,7 @@ CREATE TABLE "WaChat" (
     "pnJid" TEXT,
     "phoneE164" TEXT,
     "kind" "WaChatKind" NOT NULL,
-    "pushName" TEXT,
+    "pushNameEnc" TEXT,
     "leadId" TEXT,
     "contactId" TEXT,
     "storage" "WaStorage" NOT NULL DEFAULT 'full',
@@ -90,9 +105,10 @@ CREATE TABLE "WaChat" (
     "pendingSince" TIMESTAMP(3),
     "replyDueAt" TIMESTAMP(3),
     "pausedAt" TIMESTAMP(3),
-    "pausedReason" TEXT,
+    "pausedReason" "WaPauseReason",
     "escalatedAt" TIMESTAMP(3),
-    "escalationReason" TEXT,
+    "escalationCode" "WaEscalationCode",
+    "escalationNoteEnc" TEXT,
     "lastInboundAt" TIMESTAMP(3),
     "lastAgentOutAt" TIMESTAMP(3),
     "lastHumanOutAt" TIMESTAMP(3),
@@ -142,8 +158,8 @@ CREATE TABLE "WaOutbox" (
     "notBefore" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "attempts" INTEGER NOT NULL DEFAULT 0,
     "leaseEpoch" INTEGER,
-    "lastError" TEXT,
-    "cancelReason" TEXT,
+    "lastError" "WaOutboxError",
+    "cancelReason" "WaCancelReason",
     "sentAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "agentRunId" TEXT,
@@ -164,7 +180,7 @@ CREATE TABLE "WaAgentRun" (
     "outputTokens" INTEGER NOT NULL DEFAULT 0,
     "cacheReadTokens" INTEGER NOT NULL DEFAULT 0,
     "cacheWriteTokens" INTEGER NOT NULL DEFAULT 0,
-    "toolCalls" JSONB,
+    "toolCallsEnc" TEXT,
     "outcome" "WaRunOutcome",
     "startedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "finishedAt" TIMESTAMP(3),
@@ -175,7 +191,7 @@ CREATE TABLE "WaAgentRun" (
 -- CreateTable
 CREATE TABLE "WaAgentSettings" (
     "id" TEXT NOT NULL DEFAULT 'platform',
-    "approvedFacts" TEXT NOT NULL DEFAULT '',
+    "approvedFactsEnc" TEXT,
     "approvedFactsVersion" INTEGER NOT NULL DEFAULT 0,
     "debounceSeconds" INTEGER NOT NULL DEFAULT 20,
     "maxDebounceSeconds" INTEGER NOT NULL DEFAULT 90,
@@ -266,7 +282,6 @@ ALTER TABLE "WaOutbox" ADD CONSTRAINT "WaOutbox_agentRunId_fkey" FOREIGN KEY ("a
 
 -- AddForeignKey
 ALTER TABLE "WaAgentRun" ADD CONSTRAINT "WaAgentRun_chatId_fkey" FOREIGN KEY ("chatId") REFERENCES "WaChat"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
 
 ALTER TABLE "WaConnection" ADD CONSTRAINT "WaConnection_platform_check" CHECK ("id" = 'platform');
 ALTER TABLE "WaAgentSettings" ADD CONSTRAINT "WaAgentSettings_platform_check" CHECK ("id" = 'platform');

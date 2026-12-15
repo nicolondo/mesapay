@@ -11,21 +11,22 @@ async function ensureConnection() {
 
 export async function readConnection() {
   await ensureConnection();
-  const { qrEnc, ...state } = await db.waConnection.findUniqueOrThrow({ where: { id } });
+  const { qrEnc, displayNameEnc, ...state } = await db.waConnection.findUniqueOrThrow({ where: { id } });
   const valid = state.status === "pairing" && state.qrExpiresAt && state.qrExpiresAt > new Date();
-  return { ...state, qr: valid && qrEnc ? decrypt(qrEnc) : null };
+  return { ...state, displayName: displayNameEnc ? decrypt(displayNameEnc) : null, qr: valid && qrEnc ? decrypt(qrEnc) : null };
 }
 
 type ConnectionChange = Partial<Pick<WaConnection,
-  "status" | "desiredState" | "phoneE164" | "displayName" | "ownerUserId" | "agentEnabled"
+  "status" | "desiredState" | "phoneE164" | "ownerUserId" | "agentEnabled"
   | "lastHeartbeatAt" | "lastError" | "connectedAt" | "historyRequestedAt"
->> & { qr?: { value: string; expiresAt: Date } | null };
+>> & { displayName?: string | null; qr?: { value: string; expiresAt: Date } | null };
 
 // Los errores son códigos de diagnóstico, nunca el contenido del evento.
-export async function writeConnection({ qr, ...data }: ConnectionChange) {
+export async function writeConnection({ qr, displayName, ...data }: ConnectionChange) {
   const clear = qr === null || (data.status !== undefined && data.status !== "pairing");
   const change = {
     ...data,
+    ...(displayName !== undefined ? { displayNameEnc: displayName === null ? null : encrypt(displayName) } : {}),
     ...(clear ? { qrEnc: null, qrExpiresAt: null }
       : qr ? { status: "pairing" as const, qrEnc: encrypt(qr.value), qrExpiresAt: qr.expiresAt } : {}),
   };

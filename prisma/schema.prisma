@@ -5673,12 +5673,60 @@ enum WaDesiredState {
   disconnected
 }
 
+enum WaConnectionError {
+  logged_out
+  connection_replaced
+  wa_web_version_rejected
+  network_retry
+  auth_failed
+  logout_failed
+}
+
+enum WaPauseReason {
+  owner_phone
+  owner_panel
+  manual
+}
+
+enum WaEscalationCode {
+  asks_human
+  pricing
+  complaint
+  billing
+  unknown_answer
+  other
+}
+
+enum WaOutboxError {
+  offline
+  timeout
+  lease_lost
+  missing_ack
+  chat_or_socket_changed
+  state_changed
+  ack_timeout
+  send_interrupted
+  presence_failed
+}
+
+enum WaCancelReason {
+  owner_phone
+  owner_panel
+  human
+  excluded
+  merged_inactive
+  rejected
+  opted_out
+  superseded
+  manual
+}
+
 model WaConnection {
   id                 String             @id @default("platform")
   status             WaConnectionStatus @default(disconnected)
   desiredState       WaDesiredState     @default(disconnected)
   phoneE164          String?
-  displayName        String?
+  displayNameEnc     String?
   qrEnc              String?
   qrExpiresAt        DateTime?
   ownerUserId        String?
@@ -5688,7 +5736,7 @@ model WaConnection {
   leaseEpoch         Int                @default(0)
   leaseExpiresAt     DateTime?
   lastHeartbeatAt    DateTime?
-  lastError          String?
+  lastError          WaConnectionError?
   connectedAt        DateTime?
   historyRequestedAt DateTime?
   updatedAt          DateTime           @updatedAt
@@ -5738,7 +5786,7 @@ model WaChat {
   pnJid                String?      @unique
   phoneE164            String?
   kind                 WaChatKind
-  pushName             String?
+  pushNameEnc          String?
   leadId               String?
   lead                 CrmLead?     @relation(fields: [leadId], references: [id], onDelete: SetNull)
   contactId            String?
@@ -5749,9 +5797,10 @@ model WaChat {
   pendingSince         DateTime?
   replyDueAt           DateTime?
   pausedAt             DateTime?
-  pausedReason         String?
+  pausedReason         WaPauseReason?
   escalatedAt          DateTime?
-  escalationReason     String?
+  escalationCode       WaEscalationCode?
+  escalationNoteEnc    String?
   lastInboundAt        DateTime?
   lastAgentOutAt       DateTime?
   lastHumanOutAt       DateTime?
@@ -5854,8 +5903,8 @@ model WaOutbox {
   notBefore      DateTime       @default(now())
   attempts       Int            @default(0)
   leaseEpoch     Int?
-  lastError      String?
-  cancelReason   String?
+  lastError      WaOutboxError?
+  cancelReason   WaCancelReason?
   sentAt         DateTime?
   createdAt      DateTime       @default(now())
   agentRunId     String?
@@ -5896,7 +5945,7 @@ model WaAgentRun {
   cacheReadTokens      Int            @default(0)
   cacheWriteTokens     Int            @default(0)
   // Sólo nombres y códigos de resultado, sin texto de la conversación.
-  toolCalls            Json?
+  toolCallsEnc         String?
   outcome              WaRunOutcome?
   startedAt            DateTime       @default(now())
   finishedAt           DateTime?
@@ -5909,7 +5958,7 @@ model WaAgentRun {
 
 model WaAgentSettings {
   id                    String   @id @default("platform")
-  approvedFacts         String   @default("")
+  approvedFactsEnc      String?
   approvedFactsVersion  Int      @default(0)
   debounceSeconds       Int      @default(20)
   maxDebounceSeconds    Int      @default(90)

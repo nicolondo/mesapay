@@ -70,6 +70,7 @@ export async function respond(args: {
   let messages = args.messages;
   let toolRounds = 0;
   let regenerate = false;
+  let pauses = 0;
   // Hasta cuatro rondas de herramientas y una sola corrección de formato
   // o contenido, incluso si la primera respuesta llegó tras la cuarta ronda.
   for (;;) {
@@ -86,6 +87,13 @@ export async function respond(args: {
     totals.servedModel = res.model;
     totals.fallbackUsed ||= !!u.iterations?.some(it => it.type === "fallback_message");
     if (reason === "refusal" || reason === "max_tokens") return { code: "other" as const };
+    if (reason === "pause_turn") {
+      // Sin herramientas de servidor no hay bloques parciales que continuar.
+      // Repetir la misma petición una vez y luego reprogramar el turno.
+      if (++pauses > 1) throw new Error("WA_RETRY_PAUSED_TURN");
+      await wait(500, undefined, { signal });
+      continue;
+    }
     if (reason !== "end_turn" && reason !== "tool_use") throw new Error("WA_UNEXPECTED_STOP");
     totals.fallbackUsed ||= res.content.some(b => String(b.type) === "fallback");
     if (reason === "end_turn") {
@@ -110,7 +118,7 @@ export async function respond(args: {
     const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
     for (const block of res.content) {
       if (block.type !== "tool_use") continue;
-      if (results.length >= 12) return { code: "other" as const };
+      if (session.calls.length >= 12) return { code: "other" as const };
       results.push({ type: "tool_result", tool_use_id: block.id, ...session.execute(block.name, block.input) });
       if (session.optedOut) return {};
     }

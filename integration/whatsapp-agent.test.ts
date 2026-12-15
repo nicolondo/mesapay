@@ -95,6 +95,12 @@ it("supersedes twice before responding to a continuous burst", async () => {
   const runs = await db.waAgentRun.findMany({ where: { chatId: c.id } });
   expect(runs.filter(r => r.outcome === "superseded")).toHaveLength(2);
   expect(await queue(c.id)).toHaveLength(1);
+  expect(await current(c.id)).toMatchObject({ agentState: "pending", replyDueAt: expect.any(Date) });
+  send.mockResolvedValue(answer("Ahora sí"));
+  await deliver(c.id, new FakeTransport());
+  expect(await run()).toBe(true);
+  expect(await queue(c.id)).toHaveLength(2);
+  expect((await current(c.id)).agentState).toBe("idle");
 });
 
 it.each(["phone", "panel"])("aborts on human intervention by %s and only resumes when configured", async source => {
@@ -461,4 +467,100 @@ it("rejects multiline, overlong and malformed CRM entries before staging them", 
   const result = await db.waAgentRun.findFirstOrThrow({ where: { chatId: c.id } });
   expect(JSON.parse(decrypt(result.toolCallsEnc!))).toEqual(Array(4).fill({ name: "actualizar_ficha", ok: false }));
   expect(await db.crmActivity.count({ where: { leadId: c.leadId!, type: "note" } })).toBe(0);
+});
+
+it("does not treat imported owner history as a live interruption", async () => {
+  const c = await chat();
+  await incoming(c.id);
+  send.mockImplementationOnce(async () => {
+    await recordMessage({ chatId: c.id, source: "history", fromMe: true, sentAt: new Date(+(await databaseNow()) - day),
+      waMessageId: randomUUID(), text: "anterior" }, { epoch, pauseOnOwner: true });
+    return answer("Sigo aquí");
+  });
+  await run();
+  expect(await current(c.id)).toMatchObject({ lastHumanOutAt: null, agentState: "idle" });
+  expect(await queue(c.id)).toHaveLength(1);
+});
+
+it("does not spend another turn for a late ACK", async () => {
+  const c = await chat();
+  await incoming(c.id);
+  await run();
+  await incoming(c.id);
+  send.mockImplementationOnce(async () => {
+    const before = await current(c.id);
+    await deliver(c.id, new FakeTransport());
+    expect.soft((await current(c.id)).version).toBe(before.version);
+    return answer("Listo");
+  });
+  await run();
+  expect((await current(c.id)).agentState).toBe("idle");
+  expect(await queue(c.id)).toHaveLength(2);
+});
+
+it.each(["reaction", "sticker"] as const)("stores %s without scheduling or superseding a run", async kind => {
+  const c = await chat();
+  const receive = async () => recordMessage({ chatId: c.id, waMessageId: randomUUID(), fromMe: false, kind,
+    source: "live", sentAt: await databaseNow() }, { epoch });
+  await receive();
+  expect(await run()).toBe(false);
+  const m = await incoming(c.id);
+  await receive();
+  send.mockImplementationOnce(async () => { await receive(); return answer("Hola"); });
+  await run();
+  expect(await db.waAgentRun.findFirst({ where: { chatId: c.id } }))
+    .toMatchObject({ lastInboundMessageId: m!.message.id, outcome: "replied" });
+  expect(JSON.stringify(send.mock.calls[0][0].messages)).not.toContain("[" + kind + "]");
+});
+
+it("recovers stalled jobs by database time without stealing a running request", async () => {
+  const c = await chat();
+  const m = await incoming(c.id);
+  const now = await databaseNow();
+  const job = await db.waAgentRun.create({ data: { chatId: c.id, trigger: "inbound", mode: "sales", model: "test",
+    lastInboundMessageId: m!.message.id, chatVersionAtStart: (await current(c.id)).version, startedAt: now } });
+  await db.waChat.update({ where: { id: c.id }, data: { agentState: "running" } });
+  expect(await run()).toBe(false);
+  expect((await current(c.id)).agentState).toBe("running");
+  await db.waAgentRun.update({ where: { id: job.id }, data: { startedAt: new Date(+now - 3600000) } });
+  await run();
+  expect(await current(c.id)).toMatchObject({ agentState: "pending", replyDueAt: expect.any(Date) });
+  expect(await db.waAgentRun.findUnique({ where: { id: job.id } })).toMatchObject({ outcome: "error" });
+  await makeDue(c.id);
+  expect(await run()).toBe(true);
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it.each(["aborted_human", "replied", "escalated", "error", "budget", "superseded", "no_reply"] as const)(
+  "leaves a recoverable or finished state for %s", async outcome => {
+    const c = await chat();
+    await incoming(c.id);
+    if (outcome === "budget") await configure({ maxRunsPerHour: 0 });
+    send.mockImplementationOnce(async () => {
+      if (outcome === "error") throw new Error("test");
+      if (outcome === "escalated") return { ...answer(""), stop_reason: "refusal" };
+      if (outcome === "aborted_human") await db.waChat.update({ where: { id: c.id }, data: { lastHumanOutAt: await databaseNow() } });
+      if (outcome === "superseded") await incoming(c.id);
+      if (outcome === "no_reply") await writeConnection({ agentEnabled: false });
+      return answer("Hola");
+    });
+    await run();
+    expect(await db.waAgentRun.findFirst({ where: { chatId: c.id } })).toMatchObject({ outcome, finishedAt: expect.any(Date) });
+    const result = await current(c.id);
+    expect(result.agentState).not.toBe("running");
+    if (result.agentState === "pending") expect(result.replyDueAt).toBeTruthy();
+  });
+
+it("retries pause_turn without reading partial content or committing tools", async () => {
+  const c = await chat();
+  await incoming(c.id);
+  const paused = { ...answer("partial"), stop_reason: "pause_turn" as const };
+  Object.defineProperty(paused, "content", { get() { throw new Error("unsafe"); } });
+  send.mockResolvedValueOnce(paused);
+  await run();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(await db.waAgentRun.findFirst({ where: { chatId: c.id } })).toMatchObject({
+    outcome: "replied", inputTokens: 2 * tokens.input_tokens,
+  });
+  expect(await queue(c.id)).toHaveLength(1);
 });

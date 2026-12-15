@@ -44,8 +44,13 @@ export async function recordMessage(input: IncomingMessage, options: { epoch?: n
       });
     }
 
-    const human = options.pauseOnOwner && input.source === "live" && author === "owner_phone" &&
+    const contact = input.source === "live" && !fromMe && author === "contact" &&
+      message.kind !== "sticker" && message.kind !== "reaction";
+    // El panel ya registró la intervención al encolar. Ni el ACK ni una
+    // importación antigua deben invalidar otro turno en curso.
+    const owner = input.source === "live" && (author === "owner_phone" || author === "owner_panel" && !echo) &&
       (!chat.lastAgentOutAt || sentAt > chat.lastAgentOutAt);
+    const human = options.pauseOnOwner && owner && author === "owner_phone";
     if (human) {
       await tx.waOutbox.updateMany({
         where: { chatId, status: { in: ["queued", "proposed"] } },
@@ -66,25 +71,26 @@ export async function recordMessage(input: IncomingMessage, options: { epoch?: n
         } : {}),
         ...(!fromMe && newer(chat.lastInboundAt) ? { lastInboundAt: sentAt } : {}),
         ...(author === "agent" && newer(chat.lastAgentOutAt) ? { lastAgentOutAt: sentAt } : {}),
-        ...((author === "owner_phone" || author === "owner_panel") && newer(chat.lastHumanOutAt)
+        ...(owner && newer(chat.lastHumanOutAt)
           ? { lastHumanOutAt: sentAt } : {}),
-        ...(input.source === "live" ? { version: { increment: 1 } } : {}),
+        ...(contact || owner ? { version: { increment: 1 } } : {}),
       },
     });
     if (input.source === "live") {
       await recordCrmActivity(tx, chat, sentAt, fromMe);
-      if (!fromMe) await onInbound(tx, chat);
+      if (contact) await onInbound(tx, chat);
     }
     return { inserted: true, message };
   });
 }
 
-export async function readThread(chatId: string, limit = 100, beforeId?: string) {
+export async function readThread(chatId: string, limit = 100, beforeId?: string, throughId?: string) {
   const messages = await db.waMessage.findMany({
-    where: { chatId, chat: { kind: "individual", storage: "full" } },
+    where: { chatId, chat: { kind: "individual", storage: "full" },
+      ...(throughId ? { revokedAt: null, kind: { notIn: ["reaction", "sticker"] as WaMessage["kind"][] } } : {}) },
     orderBy: [{ sentAt: "desc" }, { id: "desc" }],
     take: limit,
-    ...(beforeId ? { cursor: { id: beforeId }, skip: 1 } : {}),
+    ...(throughId ? { cursor: { id: throughId } } : beforeId ? { cursor: { id: beforeId }, skip: 1 } : {}),
   });
   return messages.reverse().map(({ textEnc, ...fields }) => ({
     ...fields, text: textEnc === null ? null : decrypt(textEnc),

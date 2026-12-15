@@ -57,11 +57,15 @@ async function retryTurn(tx: Tx, target: Target, now: Date, hours: Prisma.JsonVa
 
 // Una ejecución interrumpida no confirmó efectos. Contabilizar también
 // este intento antes de que el nuevo titular vuelva a abrir el socket.
-export async function recoverRuns(epoch: number, notify: Notify = sendPushToUser) {
+export async function recoverRuns(epoch: number, notify: Notify = sendPushToUser, staleOnly = false) {
   const owner = await db.$transaction(async tx => {
     const state = await connection(tx, epoch);
     const now = await databaseNow(tx);
-    const interrupted = await tx.waAgentRun.findMany({ where: { outcome: null, trigger: "inbound" },
+    // Incluso con seis peticiones, un pause_turn y dos reintentos de
+    // transporte por petición, el límite excede el peor caso de 90 s cada una.
+    const cutoff = new Date(+now - 35 * 60000);
+    const interrupted = await tx.waAgentRun.findMany({ where: { outcome: null, trigger: "inbound",
+      startedAt: staleOnly ? { lte: cutoff } : undefined },
       select: { id: true, chatId: true, lastInboundMessageId: true, mode: true } });
     let alert = false;
     for (const run of interrupted) {
@@ -82,7 +86,10 @@ export async function recoverRuns(epoch: number, notify: Notify = sendPushToUser
       }
       await tx.waAgentRun.updateMany({ where: { id: run.id, outcome: null }, data: { outcome, finishedAt: now } });
     }
-    await tx.waChat.updateMany({ where: { agentState: "running" }, data: { ...idle, version } });
+    // Si quedó un running sin su fila de ejecución, recuperar también el
+    // trabajo pendiente. Una ejecución vigente excluye al chat del barrido.
+    await tx.waChat.updateMany({ where: { agentState: "running", runs: { none: { outcome: null } } },
+      data: { agentState: "pending", pendingSince: now, replyDueAt: now, version } });
     return alert ? state.ownerUserId : null;
   });
   if (owner) await alertOwner(notify, owner);
@@ -125,7 +132,7 @@ async function claim(epoch: number) {
       return;
     }
     const last = await tx.waMessage.findFirst({
-      where: { chatId: chat.id, fromMe: false, source: "live", revokedAt: null },
+      where: { chatId: chat.id, fromMe: false, author: "contact", source: "live", revokedAt: null, kind: { notIn: ["reaction", "sticker"] } },
       orderBy: [{ sentAt: "desc" }, { id: "desc" }], select: { id: true },
     });
     if (!last) {
@@ -182,6 +189,7 @@ async function queueReply(tx: Tx, job: Job, messages: string[], now: Date) {
 }
 
 export async function runNext(epoch: number, client: ClaudeClient, notify: Notify = sendPushToUser, signal?: AbortSignal) {
+  await recoverRuns(epoch, notify, true);
   const job = await claim(epoch);
   if (!job) return false;
   const { chat, run, link, config } = job;
@@ -198,7 +206,7 @@ export async function runNext(epoch: number, client: ClaudeClient, notify: Notif
   if (!job.loop && !job.budget) {
     try {
       result = await respond({ client, model: run.model, effort: config.effort, facts: factsOf(config),
-        messages: conversation(await readThread(chat.id, 60), chat, config, job.now), session, totals, signal, active });
+        messages: conversation(await readThread(chat.id, 60, undefined, run.lastInboundMessageId!), chat, config, job.now), session, totals, signal, active });
     } catch { failed = true; }
   }
 
@@ -212,12 +220,14 @@ export async function runNext(epoch: number, client: ClaudeClient, notify: Notif
       } });
       return outcome;
     };
-    if (!c || c.agentState === "paused_human" || c.lastHumanOutAt?.getTime() !== chat.lastHumanOutAt?.getTime())
-      return finish("aborted_human");
+    if (!c) return finish("aborted_human");
+    if (!await tx.waAgentRun.findUnique({ where: { id: run.id, outcome: null }, select: { id: true } })) return;
     const stop = async (reason: WaRunOutcome) => {
       if (c.agentState === "running") await tx.waChat.update({ where: { id: c.id }, data: { ...idle, version } });
       return finish(reason);
     };
+    if (c.agentState === "paused_human" || c.lastHumanOutAt?.getTime() !== chat.lastHumanOutAt?.getTime())
+      return stop("aborted_human");
     if (!state.agentEnabled || state.ownerUserId !== link.userId || state.desiredState !== "connected" ||
         !await tx.user.findUnique({ where: { id: link.userId, role: "platform_admin" }, select: { id: true } }) ||
         !allowed(c, job) || !await loadScope(tx, link.leadId, link.contactId, c.phoneE164!)) return stop("no_reply");
@@ -234,7 +244,10 @@ export async function runNext(epoch: number, client: ClaudeClient, notify: Notif
       return finish(await retryTurn(tx, job, now, config.businessHours, job.failures, job.budget));
     }
     if (job.budget) return stop("budget");
-    if (c.version !== run.chatVersionAtStart && !job.loop) {
+    // Cambios administrativos y acuses no son mensajes pendientes. Las
+    // intervenciones y cambios de permisos se comprueban antes por separado.
+    const newerInbound = c.version !== run.chatVersionAtStart && c.agentState === "pending";
+    if (newerInbound && !job.loop) {
       const previous = await tx.waAgentRun.findMany({
         where: { chatId: c.id, id: { not: run.id } }, orderBy: [{ startedAt: "desc" }, { id: "desc" }],
         select: { outcome: true }, take: 2,
@@ -251,7 +264,7 @@ export async function runNext(epoch: number, client: ClaudeClient, notify: Notif
     if (!reason && !result.messages) return finish(await retryTurn(tx, job, now, config.businessHours, job.failures));
     if (!reason || session.escalation && !result.code) await session.commit(tx, link.leadId, link.contactId, link.userId, now);
     if (reason) await escalate(tx, job, reason, now);
-    else await tx.waChat.update({ where: { id: c.id }, data: { ...idle, version } });
+    else if (!newerInbound) await tx.waChat.update({ where: { id: c.id }, data: { ...idle, version } });
     if (result.messages) await queueReply(tx, job, reason ? result.messages.slice(0, 1) : result.messages, now);
     return finish(reason ? "escalated" : "replied");
   });

@@ -190,6 +190,7 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
   /** Insumo al que se le vinculó el código pendiente desde su hoja de códigos. */
   const countAfterCodes = useRef<string | null>(null);
   const scrollToItemId = useRef<string | null>(null);
+  const advanceTriggerRef = useRef<HTMLElement | null>(null);
 
   const stage: Stage = closedResult !== null ? "closed" : stageOf(count);
   const readOnly = stage === "closed";
@@ -381,7 +382,7 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
    * arriba de todo, se abre un campo —o se reutiliza el que quedó vacío— y
    * queda con el foco.
    */
-  function focusItem(item: CountItemRow, current: readonly CountEntry[]): boolean {
+  function focusItem(item: CountItemRow, current: readonly CountEntry[], opts?: { keepFilters?: boolean }): boolean {
     if (!item.ingredient.trackInventory) return false;
     // Un insumo confirmado del preliminar se RECUENTA: queda seleccionada la
     // cantidad arrastrada para escribir encima (Enter la deja como está), en
@@ -395,8 +396,10 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
     setQuantityError(null);
     // El buscador puede estar escondiendo justo la fila escaneada.
     setQ("");
-    setDifferenceFilter("all");
-    setReasonFilter("all");
+    if (!opts?.keepFilters) {
+      setDifferenceFilter("all");
+      setReasonFilter("all");
+    }
     setHintOpen(false);
     dispatchOrder({ type: "scan", itemId: item.id });
     setExpandedId(next.entries.length > 1 ? item.id : null);
@@ -758,7 +761,13 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
       void advance(action);
       return;
     }
+    advanceTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setUncountedPrompt({ action, uncounted: summary.uncounted, total: summary.total, firstId: summary.firstId });
+  }
+
+  function dismissUncountedPrompt() {
+    setUncountedPrompt(null);
+    queueMicrotask(() => advanceTriggerRef.current?.focus({ preventScroll: true }));
   }
 
   function revealUncounted(firstId: string | null) {
@@ -772,7 +781,7 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
     if (!firstId) return;
     if (stage === "initial" && canEdit) {
       const item = count.items.find((candidate) => candidate.id === firstId);
-      if (item) focusItem(item, entries[item.id] ?? []);
+      if (item) focusItem(item, entries[item.id] ?? [], { keepFilters: true });
       return;
     }
     scrollToItemId.current = firstId;
@@ -1261,7 +1270,7 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
             setUncountedPrompt(null);
             void advance(next);
           }}
-          onDismiss={() => setUncountedPrompt(null)}
+          onDismiss={dismissUncountedPrompt}
         />
       )}
     </div>

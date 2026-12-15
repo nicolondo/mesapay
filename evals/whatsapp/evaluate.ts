@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { PrismaClient } from "@prisma/client";
-import { checks, type Scenario } from "./checks";
+import { actionChecks, checks, type Scenario } from "./checks";
 import { systemBlocks } from "../../src/lib/whatsapp/agent/prompt";
 import { tools } from "../../src/lib/whatsapp/agent/tools";
 import { claudeClient, modelName, type ClaudeClient } from "../../src/lib/whatsapp/agent/client";
@@ -97,8 +97,11 @@ async function evaluate() {
           lead: { select: { name: true, city: { select: { name: true } }, businessType: true, stage: true, unitsCount: true } },
           contact: { select: { name: true, role: true, email: true } },
         } });
+        const actions = run.toolCallsEnc ? JSON.parse(decrypt(run.toolCallsEnc)) : [];
+        const actionResult = actionChecks(scenario, actions, run.outcome, crm.agentState);
+        const failed = !actionResult.passed || Object.values(verification).includes(false);
         results.push({ ...scenario, messages, checks: verification, crm,
-          actions: run.toolCallsEnc ? JSON.parse(decrypt(run.toolCallsEnc)) : [], outcome: run.outcome,
+          actions, actionResult, failed, outcome: run.outcome,
           fallback: run.fallbackUsed, model: run.servedModel, regenerations: run.regenerations,
           tokens: { input: run.inputTokens, output: run.outputTokens, write: run.cacheWriteTokens, read: run.cacheReadTokens },
           usd: cost(run.inputTokens, run.outputTokens, run.cacheWriteTokens, run.cacheReadTokens) });
@@ -112,8 +115,9 @@ async function evaluate() {
     } finally { await worker.stop(); }
     const report = process.env.WHATSAPP_EVAL_REPORT ?? "/tmp/mesapay-whatsapp-" + suffix + ".json";
     const summary = {
-      failed: results.filter(r => Object.values(r.checks).includes(false)).length,
-      review: results.filter(r => Object.values(r.checks).includes("review")).length,
+      failed: results.filter(r => r.failed).length,
+      failedActions: results.filter(r => !r.actionResult.passed).length,
+      review: results.filter(r => r.actionResult.review.length || Object.values(r.checks).includes("review")).length,
       estimatedUsageUSD: results.reduce((sum, r) => sum + r.usd, 0),
     };
     writeFileSync(report, JSON.stringify({ fake, estimate, summary, results }, null, 2), { mode: 0o600, flag: "wx" });

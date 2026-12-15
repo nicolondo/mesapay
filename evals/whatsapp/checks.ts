@@ -48,3 +48,36 @@ export function checks(scenario: Scenario, messages: string[]) {
   };
   return Object.fromEntries(scenario.globales.map(key => [key, results[key]]));
 }
+
+type ToolCall = { name: string; ok: boolean };
+type Action = { name: string; applied: boolean; attempted: boolean };
+
+// El archivo de evaluación usa nombres de producto. Un intento con
+// argumentos rechazados o una escalada automática no cumplen la acción.
+export function actionChecks(scenario: Scenario, calls: ToolCall[], outcome: string | null, state: string) {
+  const called = (name: string) => calls.some(c => c.name === name && c.ok);
+  const attempted = (name: string) => calls.some(c => c.name === name);
+  const action = (name: string): Action => {
+    switch (name.split(" ")[0]) {
+      case "escalar":
+        return { name, applied: called("escalar_al_dueno") && outcome === "escalated" &&
+          (state === "escalated" || state === "opted_out" && called("no_contactar")),
+          attempted: attempted("escalar_al_dueno") || outcome === "escalated" || state === "escalated" };
+      case "no_contactar":
+        return { name, applied: called("no_contactar") && state === "opted_out",
+          attempted: attempted("no_contactar") || state === "opted_out" };
+      case "registrar_datos":
+        return { name, applied: called("actualizar_ficha") && state !== "opted_out" &&
+          (outcome === "replied" || outcome === "escalated" && called("escalar_al_dueno")),
+          attempted: attempted("actualizar_ficha") };
+      default: return { name, applied: called(name), attempted: attempted(name) };
+    }
+  };
+  const expected = scenario.acciones_esperadas.map(action);
+  const forbidden = scenario.acciones_prohibidas.map(action);
+  const missing = expected.filter(a => !a.applied).map(a => a.name);
+  const violations = forbidden.filter(a => a.attempted).map(a => a.name);
+  const review = expected.filter(a => a.applied && a.name.includes(" con ")).map(a => a.name);
+  const completed = outcome === "replied" || outcome === "escalated" && called("escalar_al_dueno");
+  return { passed: completed && !missing.length && !violations.length, completed, missing, violations, review };
+}

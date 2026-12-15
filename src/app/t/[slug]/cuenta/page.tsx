@@ -1,3 +1,4 @@
+import { needsFirstPassword } from "@/lib/dinerPassword";
 import { displayOrderCode } from "@/lib/orderCode";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -68,6 +69,7 @@ export default async function TenantDinerAccountPage({
         phone: true,
         cedula: true,
         marketingOptIn: true,
+        passwordHash: true,
         createdAt: true,
       },
     }),
@@ -207,6 +209,7 @@ export default async function TenantDinerAccountPage({
             {t("securityTitle")}
           </div>
           <SecurityPanel
+            firstPassword={needsFirstPassword(profile.passwordHash)}
             slug={slug}
             locale={locale}
             currentSessionId={diner.sessionId}

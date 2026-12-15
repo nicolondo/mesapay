@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { resolveLoginIdentifier } from "@/lib/customerIdentity";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
@@ -31,6 +32,18 @@ export function DinerSignup({
   const [name, setName] = useState("");
   const [cedula, setCedula] = useState("");
   const [email, setEmail] = useState("");
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      try {
+        const key = `signup:${slug}`;
+        const prefill = resolveLoginIdentifier(sessionStorage.getItem(key));
+        sessionStorage.removeItem(key);
+        if (prefill.kind === "cedula") setCedula(current => current || prefill.value);
+        if (prefill.kind === "email") setEmail(current => current || prefill.value);
+      } catch { /* El registro también funciona sin almacenamiento local. */ }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [slug]);
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [marketingOptIn, setMarketingOptIn] = useState(true);

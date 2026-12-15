@@ -1,3 +1,4 @@
+import { needsFirstPassword } from "@/lib/dinerPassword";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -10,7 +11,7 @@ import {
 import { requireTenantDiner } from "@/lib/dinerTenant";
 
 const schema = z.object({
-  currentPassword: z.string().min(1).max(200),
+  currentPassword: z.string().max(200).optional(),
   newPassword: z.string().min(8).max(120),
 });
 
@@ -40,24 +41,29 @@ async function POSTHandler(
   }
 
   const diner = await db.diner.findUnique({
-    where: { id: ctx.diner.id },
+    where: { id: ctx.diner.id, restaurantId: ctx.restaurantId },
     select: { id: true, restaurantId: true, passwordHash: true },
   });
   if (!diner) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const ok = await bcrypt.compare(
-    parsed.data.currentPassword,
-    diner.passwordHash,
-  );
-  if (!ok) {
+  const { currentPassword } = parsed.data;
+  if (!needsFirstPassword(diner.passwordHash) &&
+      (!currentPassword || !await bcrypt.compare(currentPassword, diner.passwordHash))) {
     return NextResponse.json({ error: "wrong_password" }, { status: 400 });
   }
 
   // Mismo mecanismo de hashing que el resto del repo.
   const passwordHash = await bcrypt.hash(parsed.data.newPassword, 10);
-  await db.diner.update({ where: { id: diner.id }, data: { passwordHash } });
+  // Dos sesiones no pueden definir la primera clave a la vez.
+  const updated = await db.diner.updateMany({
+    where: { id: diner.id, restaurantId: ctx.restaurantId, disabledAt: null, passwordHash: diner.passwordHash },
+    data: { passwordHash },
+  });
+  if (!updated.count) {
+    return NextResponse.json({ error: "wrong_password" }, { status: 400 });
+  }
 
   // Primero mata todo (incluida la de este dispositivo), después abre una
   // limpia acá. En ese orden no queda ninguna sesión vieja viva.

@@ -45,13 +45,14 @@ type SendArgs = {
   attachments?: EmailAttachment[];
   /** Optional provider deduplication; existing callers remain unchanged. */
   idempotencyKey?: string;
+  sensitive?: boolean;
 };
 
 export async function sendEmail(args: SendArgs): Promise<boolean> {
   const key = process.env.RESEND_API_KEY;
   const from = args.from ?? process.env.MAIL_FROM ?? "MESAPAY <hola@mesapay.co>";
   if (!key) {
-    console.log(`[mailer] skipped (no RESEND_API_KEY) → ${args.to}${args.cc?.length ? ` (+${args.cc.length} cc)` : ""} — ${args.subject}`);
+    if (!args.sensitive) console.log(`[mailer] skipped (no RESEND_API_KEY) → ${args.to}${args.cc?.length ? ` (+${args.cc.length} cc)` : ""} — ${args.subject}`);
     return false;
   }
   try {
@@ -74,12 +75,13 @@ export async function sendEmail(args: SendArgs): Promise<boolean> {
       }),
     });
     if (!res.ok) {
-      console.error(`[mailer] resend ${res.status}: ${await res.text().catch(() => "")}`);
+      if (args.sensitive) console.error(`[mailer] resend ${res.status}`);
+      else console.error(`[mailer] resend ${res.status}: ${await res.text().catch(() => "")}`);
       return false;
     }
     return true;
   } catch (err) {
-    console.error("[mailer] send failed", err);
+    console.error("[mailer] send failed", args.sensitive ? undefined : err);
     return false;
   }
 }
@@ -348,7 +350,7 @@ export async function sendMagicLinkEmail(
   locale?: string | null,
 ): Promise<boolean> {
   const { html, text, subject } = await renderMagicLinkEmail(user.name, magicUrl, locale);
-  return sendEmail({ to: user.email, subject, html, text });
+  return sendEmail({ to: user.email, subject, html, text, sensitive: true });
 }
 
 /**

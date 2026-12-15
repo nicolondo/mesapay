@@ -21,7 +21,7 @@ import {
 import { SupplierCreditSummary } from "@/components/suppliers/SupplierCreditSummary";
 import {
   scrollDialogStickyHeaderOp,
-  scrollDialogStickyHeaderOpMb1Gap2,
+  scrollDialogStickyHeaderOpGap2,
 } from "@/components/ui/scrollDialogStickyHeader";
 
 type Supplier = {
@@ -711,7 +711,7 @@ function SupplierDetailSheet({
         className="flex flex-col overflow-hidden w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className={scrollDialogStickyHeaderOpMb1Gap2}>
+        <div className={scrollDialogStickyHeaderOpGap2}>
           <h2 className="font-display text-2xl min-w-0 truncate">
             {supplier.name}
           </h2>
@@ -727,7 +727,7 @@ function SupplierDetailSheet({
               type="button"
               onClick={onClose}
               className="text-op-muted text-sm min-h-[44px] min-w-[44px]"
-              aria-label={t("cancel")}
+              aria-label={t("closeSheet")}
             >
               {"✕"}
             </button>

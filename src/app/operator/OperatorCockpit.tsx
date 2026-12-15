@@ -519,6 +519,7 @@ function RailGroup({
    crea acá mismo y aterriza en Mesas con su ficha desplegada. */
 function CockpitTopbar({ navItems }: { navItems: NavEntry[] }) {
   const t = useTranslations("operator");
+  const ux = useTranslations("workspaceUi");
   const router = useRouter();
   const [q, setQ] = useState("");
   const [chooserOpen, setChooserOpen] = useState(false);
@@ -649,16 +650,16 @@ function CockpitTopbar({ navItems }: { navItems: NavEntry[] }) {
         <AppDialog
           label={t("newOrder")}
           onClose={() => setChooserOpen(false)}
-          className="m-auto w-[min(92vw,24rem)] rounded-3xl overflow-hidden"
+          className="m-auto w-[min(92vw,24rem)] rounded-3xl overflow-hidden open:flex open:flex-col"
         >
-          <div className="flex max-h-[inherit] flex-col">
+          <div className="flex min-h-0 flex-1 flex-col">
             <div className="shrink-0 flex items-start justify-between gap-3 px-5 pt-5 pb-3">
               <h2 className="font-display text-2xl">{t("newOrderChoose")}</h2>
               <button
                 type="button"
                 onClick={() => setChooserOpen(false)}
                 className="text-op-muted text-sm shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center"
-                aria-label={t("newOrderCancel")}
+                aria-label={ux("close")}
               >
                 {"✕"}
               </button>

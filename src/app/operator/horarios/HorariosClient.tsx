@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
-import { scrollDialogStickyHeaderOp, scrollDialogStickyHeaderOpMb2 } from "@/components/ui/scrollDialogStickyHeader";
+import { scrollDialogStickyHeaderOp } from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
 import { formatDate, formatMoney, localeTag, pesosToCents, numberFormatter } from "@/lib/format";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -2432,7 +2432,7 @@ function ReviewsSheet({
             type="button"
             onClick={onClose}
             className="text-op-muted text-sm shrink-0 min-h-[44px] min-w-[44px] -mt-2 -mr-2"
-            aria-label={t("cancel")}
+            aria-label={t("closeSheet")}
           >
             {"✕"}
           </button>
@@ -2808,13 +2808,13 @@ function AttendanceReportSheet({ onClose }: { onClose: () => void }) {
         className="flex flex-col overflow-hidden w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className={scrollDialogStickyHeaderOpMb2}>
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t("attReportTitle")}</h2>
           <button
             type="button"
             onClick={onClose}
             className="text-op-muted text-sm shrink-0 min-h-[44px] min-w-[44px] -mt-2 -mr-2"
-            aria-label={t("cancel")}
+            aria-label={t("closeSheet")}
           >
             {"✕"}
           </button>

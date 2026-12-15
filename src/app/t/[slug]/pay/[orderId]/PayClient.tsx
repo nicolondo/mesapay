@@ -2818,8 +2818,8 @@ function PseSheet({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-end md:items-center justify-center">
-      <div className="bg-paper w-full md:max-w-md md:rounded-2xl rounded-t-2xl p-5 max-h-[90vh] overflow-auto">
-        <div className="flex items-baseline justify-between mb-4">
+      <div className="flex flex-col overflow-hidden bg-paper w-full md:max-w-md md:rounded-2xl rounded-t-2xl max-h-[90dvh]">
+        <div className="shrink-0 flex items-baseline justify-between border-b border-hairline bg-paper px-5 pt-5 pb-3">
           <div>
             <div className="font-mono text-[10px] tracking-wider uppercase text-op-muted">
               {t("pseLabel")}
@@ -2834,11 +2834,12 @@ function PseSheet({
           <button
             type="button"
             onClick={onClose}
-            className="text-op-muted text-sm"
+            className="text-op-muted text-sm shrink-0 -my-3 -mr-2 inline-flex min-h-[44px] items-center px-2"
           >
             {t("close")}
           </button>
         </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pt-4 pb-5">
 
         <p className="text-xs text-op-muted mb-4">{t("pseIntro")}</p>
 
@@ -2958,6 +2959,7 @@ function PseSheet({
         <p className="text-[11px] text-op-muted text-center mt-2">
           {t("pseFootnote")}
         </p>
+        </div>
       </div>
     </div>
   );
@@ -3542,21 +3544,22 @@ function CardSheet({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md bg-paper rounded-t-3xl sm:rounded-3xl p-6 max-h-[90dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full sm:max-w-md bg-paper rounded-t-3xl sm:rounded-3xl max-h-[90dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between">
+        <div className="shrink-0 flex items-center justify-between border-b border-hairline bg-paper px-6 pt-6 pb-3">
           <div className="font-mono text-[10px] tracking-[0.16em] uppercase text-muted">
             {t("cardLabel")}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="text-sm text-muted hover:text-ink"
+            className="text-sm text-muted hover:text-ink shrink-0 -my-3 -mr-2 inline-flex min-h-[44px] items-center px-2"
           >
             {t("close")}
           </button>
         </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 pt-4 pb-6">
         <div className="mt-1">
           <div className="font-display text-2xl">
             {t("payAmount", { amount: fmtCOP(amountCents) })}
@@ -3657,6 +3660,7 @@ function CardSheet({
               ? t("processingPayment")
               : t("payAmount", { amount: fmtCOP(amountCents) })}
         </button>
+        </div>
       </div>
     </div>
   );

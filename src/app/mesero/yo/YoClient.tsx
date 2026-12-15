@@ -4,6 +4,7 @@ import { scrollDialogStickyHeaderPaperSpaceY } from "@/components/ui/scrollDialo
 import { MoneyInput } from "@/components/MoneyInput";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { useTranslations } from "next-intl";
 import { fmtCOP } from "@/lib/format";
 import { fmtBogotaDateTime } from "@/lib/bogota";
 import type { TipPolicy, ShiftPolicy } from "@/lib/staffPolicies";
@@ -243,6 +244,7 @@ function CloseSummarySheet({
   tipPolicy: TipPolicy;
   onClose: () => void;
 }) {
+  const tu = useTranslations("workspaceUi");
   const durationMinutes = Math.floor(summary.durationMs / 60_000);
   const hours = Math.floor(durationMinutes / 60);
   const mins = durationMinutes % 60;
@@ -269,7 +271,7 @@ function CloseSummarySheet({
             type="button"
             onClick={onClose}
             className="text-muted text-sm shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center"
-            aria-label="Cerrar"
+            aria-label={tu("close")}
           >
             ✕
           </button>
@@ -421,6 +423,7 @@ function SheetShell({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const tu = useTranslations("workspaceUi");
   return (
     <div
       // Sin cierre al tocar afuera: un clic perdido borraba el arqueo digitado.
@@ -441,7 +444,7 @@ function SheetShell({
             type="button"
             onClick={onClose}
             className="text-muted text-sm shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center"
-            aria-label="Cerrar"
+            aria-label={tu("close")}
           >
             ✕
           </button>

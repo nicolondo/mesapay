@@ -12,10 +12,9 @@ import { ingredientMatchesSearch } from "@/lib/erp/ingredientSearch";
 import { applyArchive } from "@/lib/erp/inventoryView";
 import { MoneyInput } from "@/components/MoneyInput";
 import {
-  scrollDialogScrollPadOp,
   scrollDialogBodyScroll,
+  scrollDialogScrollPadOp,
   scrollDialogStickyHeaderOp,
-  scrollDialogStickyHeaderOpMb1,
 } from "@/components/ui/scrollDialogStickyHeader";
 import {
   DEFAULT_INPUT_UNIT,
@@ -508,7 +507,7 @@ function InventorySettingsSheet({
         aria-label={t("invSettingsTitle")}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className={scrollDialogStickyHeaderOpMb1}>
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t("invSettingsTitle")}</h2>
           <button
             type="button"
@@ -987,7 +986,7 @@ function NewCountSheet({
         aria-label={t("newCountTitle")}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className={scrollDialogStickyHeaderOpMb1}>
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t("newCountTitle")}</h2>
           <button
             type="button"

@@ -16,9 +16,8 @@ import { useLocale, useTranslations } from "next-intl";
 import {
   scrollDialogBodyScroll,
   scrollDialogScrollPadOp,
-  scrollDialogScrollPadOpSm6,
   scrollDialogStickyFooterOp,
-  scrollDialogStickyHeaderOpMb1,
+  scrollDialogStickyHeaderOp,
   scrollDialogStickyHeaderOpWide,
 } from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
@@ -768,7 +767,9 @@ export function ExpenseSheet({
           </button>
         </div>
 
-        <div className={`${scrollDialogBodyScroll} ${scrollDialogScrollPadOpSm6}`}>
+        {/* Sin relleno abajo: el pie fijo lleva el suyo (con área segura);
+            con relleno, el contenido asomaba por debajo del pie. */}
+        <div className={`${scrollDialogBodyScroll} px-5 pt-4 sm:px-6`}>
         <div className="space-y-3">
           {/* Lo esencial en una grilla: escritorio, Categoría | Fecha y
               Proveedor | Valor; celular, Categoría, Proveedor y Valor | Fecha. */}
@@ -1687,7 +1688,7 @@ export function SupplierQuickCreate({
         aria-modal="true"
         aria-label={t("supplierNewTitle")}
       >
-        <div className={scrollDialogStickyHeaderOpMb1}>
+        <div className={scrollDialogStickyHeaderOp}>
           <h3 className="font-display text-xl">{t("supplierNewTitle")}</h3>
           <button
             type="button"

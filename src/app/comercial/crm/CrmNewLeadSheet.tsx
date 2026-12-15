@@ -247,7 +247,7 @@ export function CrmNewLeadSheet({
     <Overlay>
       <SheetContent innerRef={sheetRef}>
         <SheetHandle />
-        <div className={scrollDialogStickyHeaderCrm + " shrink-0"}>
+        <div className={scrollDialogStickyHeaderCrm}>
           <div className="font-display text-xl">{t("newLeadTitle")}</div>
           <button
             onClick={onClose}

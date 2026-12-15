@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { scrollDialogStickyHeaderOpMb1 } from "@/components/ui/scrollDialogStickyHeader";
+import { scrollDialogStickyHeaderOp } from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
 import { formatDate, formatMoney } from "@/lib/format";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -163,7 +163,7 @@ export function CreditNoteDetail({
         className="flex flex-col overflow-hidden w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[94dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className={scrollDialogStickyHeaderOpMb1}>
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 id="credit-note-detail-title" className="font-display text-2xl min-w-0 truncate">
             {note ? t("detailTitle_note", { number: note.number }) : t("loading")}
           </h2>

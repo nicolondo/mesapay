@@ -9,7 +9,7 @@
 
 import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { scrollDialogStickyHeaderOpMb3 } from "@/components/ui/scrollDialogStickyHeader";
+import { scrollDialogStickyHeaderOp } from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
 import { formatMoney, formatNumber } from "@/lib/format";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -496,7 +496,7 @@ function ConceptSheet({
         aria-modal="true"
         aria-label={title}
       >
-        <div className={scrollDialogStickyHeaderOpMb3}>
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{title}</h2>
           <button
             type="button"

@@ -581,29 +581,34 @@ export function ActivosTab({ currency }: { currency: string }) {
             onClick={(e) => e.stopPropagation()}
             className="flex flex-col overflow-hidden w-full md:max-w-2xl max-h-[92dvh] rounded-t-2xl md:rounded-2xl bg-op-surface border border-op-border"
           >
-            {detail !== null && (
-              <div className={scrollDialogStickyHeaderOpP4Wrap}>
-                <div className="min-w-0">
-                  <div className="font-display text-2xl truncate">{detail.asset.name}</div>
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-op-muted">
-                    {detail.asset.code && <span className="font-mono">{detail.asset.code}</span>}
-                    {statusBadge(detail.asset)}
-                  </div>
-                </div>
-                <div className="flex gap-2 shrink-0">
-                  {!editing && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setErr(null);
-                        setEditing(true);
-                      }}
-                      disabled={busy}
-                      className="mp-btn mp-btn--secondary mp-btn--sm px-3"
-                    >
-                      {t("edit")}
-                    </button>
-                  )}
+            {/* La cabecera (con «Cerrar») está también mientras carga o si falla. */}
+            <div className={scrollDialogStickyHeaderOpP4Wrap}>
+              <div className="min-w-0">
+                {detail !== null && (
+                  <>
+                    <div className="font-display text-2xl truncate">{detail.asset.name}</div>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-op-muted">
+                      {detail.asset.code && <span className="font-mono">{detail.asset.code}</span>}
+                      {statusBadge(detail.asset)}
+                    </div>
+                  </>
+                )}
+              </div>
+              <div className="flex gap-2 shrink-0">
+                {detail !== null && !editing && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErr(null);
+                      setEditing(true);
+                    }}
+                    disabled={busy}
+                    className="mp-btn mp-btn--secondary mp-btn--sm px-3"
+                  >
+                    {t("edit")}
+                  </button>
+                )}
+                {detail !== null && (
                   <button
                     type="button"
                     onClick={() => dispose(detail.asset)}
@@ -614,16 +619,16 @@ export function ActivosTab({ currency }: { currency: string }) {
                   >
                     {detail.asset.active ? t("assetDispose") : t("assetReactivate")}
                   </button>
-                  <button
-                    type="button"
-                    onClick={closeDetail}
-                    className="mp-btn mp-btn--ghost mp-btn--sm px-3"
-                  >
-                    {t("assetCloseDetail")}
-                  </button>
-                </div>
+                )}
+                <button
+                  type="button"
+                  onClick={closeDetail}
+                  className="mp-btn mp-btn--ghost mp-btn--sm px-3"
+                >
+                  {t("assetCloseDetail")}
+                </button>
               </div>
-            )}
+            </div>
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-4 space-y-4" style={{ paddingBottom: "calc(1rem + env(safe-area-inset-bottom, 0px))" }}>
             {detail === null ? (
               <div className="text-sm text-op-muted">{err ? errText(err) : t("loadingEllipsis")}</div>

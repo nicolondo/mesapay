@@ -105,7 +105,7 @@ test("la ✕ sigue visible y pulsable al desplazar el popup hasta el final", asy
     await page.goto(`/operator/compras?oc=${f.orderId}`);
     // El detalle de OC no declara role="dialog": se localiza por su capa.
     dialog = page.locator("div.fixed.inset-0").filter({ hasText: "Insumo de prueba 8" }).last();
-    close = dialog.getByRole("button", { name: es.opErp.cancel, exact: true }).first();
+    close = dialog.getByRole("button", { name: es.opErp.closeSheet, exact: true }).first();
     await expectCloseReachableAfterScroll(dialog, close);
     await close.click();
     await expect(dialog).toBeHidden();

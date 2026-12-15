@@ -37,9 +37,8 @@ import { retentionTotalCents } from "@/lib/erp/purchaseRetentions";
 import { useLocale, useTranslations } from "next-intl";
 import {
   scrollDialogBodyScroll,
-  scrollDialogStickyHeaderOpMb1,
-  scrollDialogStickyHeaderOpMb1Gap2,
-  scrollDialogStickyHeaderOpPt5,
+  scrollDialogStickyHeaderOp,
+  scrollDialogStickyHeaderOpGap2,
 } from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
 import { formatDate, formatMoney, pesosToCents } from "@/lib/format";
@@ -757,13 +756,13 @@ function SuggestedSheet({
         className="flex flex-col overflow-hidden w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className={scrollDialogStickyHeaderOpMb1}>
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t("suggestedTitle")}</h2>
           <button
             type="button"
             onClick={onClose}
             className="text-op-muted text-sm shrink-0 min-h-[44px] min-w-[44px] -mt-2 -mr-2"
-            aria-label={t("cancel")}
+            aria-label={t("closeSheet")}
           >
             {"✕"}
           </button>
@@ -1932,7 +1931,7 @@ function InvoiceReviewSheet({
         className="w-full md:max-w-3xl xl:max-w-[1360px] bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className={scrollDialogStickyHeaderOpPt5}>
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t("invReviewTitle")}</h2>
           <button
             type="button"
@@ -1946,7 +1945,7 @@ function InvoiceReviewSheet({
         </div>
         {/* Sin relleno abajo: el pie fijo lleva el suyo; con relleno, el
             contenido asomaba por debajo del pie al desplazar. */}
-        <div className={`${scrollDialogBodyScroll} px-5`}>
+        <div className={`${scrollDialogBodyScroll} px-5 pt-4`}>
         <fieldset disabled={busy} className="min-w-0">
         <p className="text-[11px] text-op-muted mb-4">{t("invReviewHint")}</p>
 
@@ -2734,35 +2733,38 @@ function OrderDetailSheet({
             </button>
           </div>
         )}
-        {!loadErr && order !== null && (
-          <div className={scrollDialogStickyHeaderOpMb1Gap2}>
-            <div className="flex items-center gap-2 min-w-0">
-              <h2 className="font-display text-2xl shrink-0">
-                {t("poNumber", { number: padNumber(order.number) })}
-              </h2>
-              <StatusChip status={order.status} />
-            </div>
-            <div className="flex items-center shrink-0 -mt-1 -mr-2">
-              {order.status === "draft" && !editing && (
-                <button
-                  type="button"
-                  onClick={startEdit}
-                  className="min-h-[44px] px-3 rounded-full text-[11px] font-medium text-op-muted hover:text-ink"
-                >
-                  {t("edit")}
-                </button>
-              )}
+        {/* La cabecera (con la ✕) está también mientras carga o si falla. */}
+        <div className={scrollDialogStickyHeaderOpGap2}>
+          <div className="flex items-center gap-2 min-w-0">
+            {!loadErr && order !== null && (
+              <>
+                <h2 className="font-display text-2xl shrink-0">
+                  {t("poNumber", { number: padNumber(order.number) })}
+                </h2>
+                <StatusChip status={order.status} />
+              </>
+            )}
+          </div>
+          <div className="flex items-center shrink-0 -mt-1 -mr-2">
+            {!loadErr && order !== null && order.status === "draft" && !editing && (
               <button
                 type="button"
-                onClick={onClose}
-                className="text-op-muted text-sm min-h-[44px] min-w-[44px]"
-                aria-label={t("cancel")}
+                onClick={startEdit}
+                className="min-h-[44px] px-3 rounded-full text-[11px] font-medium text-op-muted hover:text-ink"
               >
-                {"✕"}
+                {t("edit")}
               </button>
-            </div>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-op-muted text-sm min-h-[44px] min-w-[44px]"
+              aria-label={t("closeSheet")}
+            >
+              {"✕"}
+            </button>
           </div>
-        )}
+        </div>
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pt-4 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5">
         {loadErr ? (
           <div className="text-xs text-danger">{t("errLoadFailed")}</div>
@@ -3591,7 +3593,7 @@ function ReceiveSheet({
         className="flex flex-col overflow-hidden w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className={scrollDialogStickyHeaderOpMb1}>
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t("receiveGoods")}</h2>
           <button
             type="button"
@@ -4078,7 +4080,7 @@ function RegisterPaymentSheet({
         className="flex flex-col overflow-hidden w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className={scrollDialogStickyHeaderOpMb1}>
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t("registerPaymentTitle")}</h2>
           <button
             type="button"
@@ -4175,7 +4177,7 @@ function InvoiceSheet({
         className="flex flex-col overflow-hidden w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className={scrollDialogStickyHeaderOpMb1}>
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t("editInvoiceTitle")}</h2>
           <button
             type="button"

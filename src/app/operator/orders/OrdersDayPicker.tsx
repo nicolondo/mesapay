@@ -85,8 +85,9 @@ export function OrdersDayPicker({ selectedDate, today, onSelect, onClose }: {
   }
 
   return (
-    <AppDialog label={t("dayPickerTitle")} onClose={onClose} placement="center" className="rounded-2xl border border-op-border bg-op-surface text-op-text shadow-xl overflow-hidden">
-      <div className="flex max-h-[inherit] flex-col">
+    <AppDialog label={t("dayPickerTitle")} onClose={onClose} placement="center" className="rounded-2xl border border-op-border bg-op-surface text-op-text shadow-xl overflow-hidden open:flex open:flex-col" style={{ overflowY: "hidden" }}>
+      {/* El <dialog> es la columna: la cabecera con la ✕ queda fuera del scroll del calendario. */}
+      <div className="flex min-h-0 flex-1 flex-col">
       <div className="shrink-0 flex items-center justify-between gap-3 px-4 pt-4 pb-3 sm:px-5 sm:pt-5">
         <h2 className="font-display text-2xl">{t("dayPickerTitle")}</h2>
         <button type="button" onClick={onClose} aria-label={t("dayPickerClose")} className="mp-icobtn shrink-0">

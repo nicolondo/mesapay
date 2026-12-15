@@ -499,8 +499,8 @@ export function ManualInvoiceSendDialog({
   }
 
   return (
-    <AppDialog label={title} onClose={close} dismissOnBackdrop={false} placement="center" className="rounded-2xl overflow-hidden">
-      <div className="flex max-h-[inherit] w-full max-w-md flex-col">
+    <AppDialog label={title} onClose={close} dismissOnBackdrop={false} placement="center" className="rounded-2xl overflow-hidden open:flex open:flex-col" style={{ overflowY: "hidden" }}>
+      <div className="flex min-h-0 w-full max-w-md flex-1 flex-col">
         <div className="shrink-0 flex items-start justify-between gap-3 px-5 pt-5 pb-3">
           <div className="min-w-0">
             <h2 className="font-display text-xl">{title}</h2>

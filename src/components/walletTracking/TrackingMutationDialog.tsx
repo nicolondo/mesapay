@@ -50,8 +50,9 @@ export function TrackingMutationDialog({ tracking, candidate, onClose, onSaved }
   }
   const canEdit = !busy && (!tracking.pending || ["invalid_payload", "tracking_source_ineligible", "tracking_source_not_found", "unsafe_money", "tracking_history_changed"].includes(error ?? ""));
   const title = t(candidate ? "incorporateTitle" : "adjustmentTitle");
-  return <AppDialog label={title} placement="center" onClose={() => { if (!busy) onClose(); }} dismissOnBackdrop={false} className="rounded-2xl bg-op-surface text-op-text"><div className="p-5 md:p-6">
-    <header className="flex items-start justify-between gap-4"><h2 className="font-display text-2xl">{title}</h2><button type="button" className="min-h-11 px-2 text-sm text-op-muted" disabled={busy} onClick={onClose}>{t("close")}</button></header>
+  return <AppDialog label={title} placement="center" onClose={() => { if (!busy) onClose(); }} dismissOnBackdrop={false} className="rounded-2xl bg-op-surface text-op-text overflow-hidden open:flex open:flex-col" style={{ overflowY: "hidden" }}><div className="flex min-h-0 flex-1 flex-col">
+    <header className="shrink-0 flex items-start justify-between gap-4 border-b border-op-border px-5 pt-5 pb-3 md:px-6 md:pt-6"><h2 className="font-display text-2xl">{title}</h2><button type="button" className="min-h-11 px-2 text-sm text-op-muted" disabled={busy} onClick={onClose}>{t("close")}</button></header>
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-1 pb-5 md:px-6 md:pb-6">
     <p className="mt-3 text-sm leading-relaxed text-op-muted">{t(candidate ? "historyFormHint" : "adjustmentHint")}</p>
     {error && <p role="alert" className="mt-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-950">{t(t.has("errors." + error) ? "errors." + error : "errors.tracking_unavailable")}</p>}
     {review ? <div className="mt-5 space-y-4">
@@ -74,5 +75,6 @@ export function TrackingMutationDialog({ tracking, candidate, onClose, onSaved }
       {historicalChanged && <div className="space-y-3 rounded-xl bg-amber-50 p-4 text-sm text-amber-950"><p>{t("historicalChangeNotice")}</p><label className="flex items-start gap-3"><input type="checkbox" checked={Boolean(historicalToken)} disabled={tracking.loading || !tracking.view?.historicalChangeToken} onChange={event => setHistoricalToken(event.target.checked ? tracking.view?.historicalChangeToken ?? null : null)} className="mt-1 h-4 w-4 shrink-0" /><span>{t("ackHistoricalChanges")}</span></label></div>}
       <button type="submit" disabled={tracking.loading} className={primary}>{t("reviewOperation")}</button>
     </form>}
+    </div>
   </div></AppDialog>;
 }

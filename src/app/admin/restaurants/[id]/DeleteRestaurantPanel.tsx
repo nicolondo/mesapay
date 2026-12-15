@@ -6,7 +6,7 @@ import { useLocale, useTranslations } from "next-intl";
 import {
   scrollDialogBodyScroll,
   scrollDialogScrollPadOp,
-  scrollDialogStickyHeaderOpMb3,
+  scrollDialogStickyHeaderOp,
 } from "@/components/ui/scrollDialogStickyHeader";
 import { formatMoney, localeTag, numberFormatter } from "@/lib/format";
 import type { Locale } from "@/i18n/config";
@@ -281,7 +281,7 @@ function DeleteDialog({
         className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border-2 border-danger/60 max-h-[90dvh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className={scrollDialogStickyHeaderOpMb3}>
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl text-danger min-w-0 break-words">{t("dialogTitle", { name })}</h2>
           <button
             type="button"

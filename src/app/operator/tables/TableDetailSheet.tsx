@@ -1058,7 +1058,7 @@ export function TableDetailSheet({
                 {"✕"}
               </button>
             </div>
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 space-y-4">
 
             {!selectMode && <>
             {/* Lo que el comensal ya pidió para pagar va primero: es lo
@@ -2005,7 +2005,9 @@ export function TableDetailSheet({
               </div>
             )}
 
-            <p className="text-[10px] text-op-muted">
+            {/* El hueco final va aquí y no en el cuerpo: con relleno en el
+                cuerpo, la lista asomaba bajo la barra de selección fija. */}
+            <p className="text-[10px] text-op-muted pb-5">
               {tr("autoRefreshNote")}
             </p>
             </div>

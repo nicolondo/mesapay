@@ -4,7 +4,7 @@ import { displayOrderCode } from "@/lib/orderCode";
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { fmtCOP } from "@/lib/format";
-import { scrollDialogStickyHeaderPaperSpaceY } from "@/components/ui/scrollDialogStickyHeader";
+import { scrollDialogStickyHeaderOp } from "@/components/ui/scrollDialogStickyHeader";
 
 export type PaymentCardInfo = {
   brand: string | null;
@@ -76,7 +76,7 @@ export function PaymentDetailSheet({ detail }: { detail: PaymentDetail }) {
             className="flex flex-col overflow-hidden max-h-[90dvh] w-full rounded-t-3xl border border-op-border bg-op-surface md:max-w-md md:rounded-3xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className={scrollDialogStickyHeaderPaperSpaceY}>
+            <div className={scrollDialogStickyHeaderOp}>
               <div>
                 <div className="font-mono text-[10px] uppercase tracking-[0.15em] text-op-muted" title={detail.shortCode}>
                   {displayOrderCode(detail.shortCode)}
@@ -86,13 +86,13 @@ export function PaymentDetailSheet({ detail }: { detail: PaymentDetail }) {
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="shrink-0 text-op-muted"
+                className="shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-op-muted"
                 aria-label={t("close")}
               >
                 {"✕"}
               </button>
             </div>
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pb-5">
 
             <div className="mt-4 flex items-baseline justify-between border-b border-op-border pb-3">
               <span className="font-mono text-[10px] uppercase tracking-wider text-op-muted">

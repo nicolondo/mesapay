@@ -9,6 +9,7 @@ import { CHAT_PAGE_SIZE, CHAT_REFRESH_MAX } from "@/lib/whatsapp/panel/chatFilte
 import { api, displayPhone, errorCode, usePolling, type ChatPage, type ChatSummary } from "./client";
 import { refreshedList } from "./clientState";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { Hint } from "./Hint";
 
 export type ChatFiltersState = {
   q: string;
@@ -317,7 +318,12 @@ export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
                 <button type="button" className="mp-btn mp-btn--sm mp-btn--primary" disabled={bulkBusy} onClick={() => runBulk("sales")}>{t("bulk.sales")}</button>
                 <button type="button" className="mp-btn mp-btn--sm mp-btn--primary" disabled={bulkBusy} onClick={() => runBulk("support")}>{t("bulk.support")}</button>
                 <button type="button" className="mp-btn mp-btn--sm mp-btn--secondary" disabled={bulkBusy} onClick={() => runBulk("off")}>{t("bulk.off")}</button>
-                <button type="button" className="mp-btn mp-btn--sm mp-btn--danger" disabled={bulkBusy} onClick={() => { setExcludeError(null); setConfirmExclude(true); }}>{t("bulk.exclude")}</button>
+                <Hint text={t("bulk.excludeHint")} placement="top">
+                  {describedBy => (
+                    <button type="button" className="mp-btn mp-btn--sm mp-btn--danger" disabled={bulkBusy} aria-describedby={describedBy}
+                      onClick={() => { setExcludeError(null); setConfirmExclude(true); }}>{t("bulk.exclude")}</button>
+                  )}
+                </Hint>
                 <button type="button" className="mp-btn mp-btn--sm mp-btn--ghost" disabled={bulkBusy} onClick={() => { setSelected(new Set()); setAnchor(null); }}>{t("bulk.clear")}</button>
               </div>
               {bulkResult && <p className="wa-bulk-note" role="status">{bulkResult}</p>}

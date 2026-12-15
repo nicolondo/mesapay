@@ -16,8 +16,8 @@ export const POST = panelRoute(async (actor, req) => {
   if (!parsed.success) return fail("invalid", 400);
   const target = { type: "whatsapp_connection", id: "platform" };
   if (parsed.data.action === "link") {
-    await requestLink(actor.userId);
-    await audit(actor, "whatsapp.link", target);
+    const result = await requestLink(actor.userId);
+    await audit(actor, "whatsapp.link", target, { result });
   } else {
     const result = await unlink();
     await audit(actor, "whatsapp.unlink", target, { result });

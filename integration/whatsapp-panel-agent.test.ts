@@ -168,7 +168,8 @@ describe("hilo", () => {
     const detail = await (await chatGet(req(`/chats/${c.id}`), params({ id: c.id }))).json();
     expect(detail.agent.status.kind).toMatch(/^(waiting|paused|ready)$/);
     expect(detail.agent.lastRun).toMatchObject({ outcome: "replied" });
-    expect(detail.agent.lastReply.preview).toBe("Te cuento cómo funciona el QR");
+    expect(detail.agent.lastReply).toEqual({ at: expect.any(String) });
+    expect(JSON.stringify(detail.agent)).not.toContain("Te cuento");
     expect(JSON.stringify(detail.agent)).not.toMatch(/token|999/i);
 
     await db.waChat.update({ where: { id: c.id }, data: { agentState: "escalated", escalationCode: "pricing" } });

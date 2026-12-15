@@ -1,9 +1,9 @@
 import QRCode from "qrcode";
 import type { WaConnectionError } from "@prisma/client";
 import { db } from "@/lib/db";
-import { readConnection, requestDisconnect, writeConnection } from "../store/connection";
-import { deriveConnectionState, type PanelConnectionState } from "./connectionState";
-import { PanelError, rethrowStoreError } from "./errors";
+import { readConnection, requestDisconnect } from "../store/connection";
+import { deriveConnectionState, HEARTBEAT_STALE_MS, type PanelConnectionState } from "./connectionState";
+import { PanelError } from "./errors";
 
 export type ConnectionView = {
   state: PanelConnectionState;
@@ -49,22 +49,36 @@ export async function connectionView(now = new Date()): Promise<ConnectionView> 
 }
 
 /**
- * Vincular o reintentar. El primer platform_admin que lo pide queda como
- * dueño del buzón (reclamo condicional: dos a la vez no pueden quedar ambos).
- * Con una baja pendiente el almacén lo rechaza: hay que esperar a que termine.
+ * Vincular o reintentar, con la fila de conexión bloqueada:
+ * - El primer platform_admin que lo pide queda como dueño del buzón.
+ * - Con una baja pendiente se rechaza: hay que esperar a que termine.
+ * - Si el servicio ya está conectado, mostrando un QR o conectando (con
+ *   latido vigente según el reloj de PostgreSQL), no cambia nada: una pestaña
+ *   vieja no puede degradar la sesión ni borrar el QR vigente.
+ * - Desde desconectado, sesión cerrada, error o servicio caído, pide conectar
+ *   con los mismos cambios que `writeConnection` del almacén para esa orden.
  */
-export async function requestLink(userId: string) {
+export async function requestLink(userId: string): Promise<"requested" | "unchanged"> {
   await readConnection();
-  const { count } = await db.waConnection.updateMany({
-    where: { id: "platform", OR: [{ ownerUserId: null }, { ownerUserId: userId }] },
-    data: { ownerUserId: userId },
+  return db.$transaction(async tx => {
+    const [row] = await tx.$queryRaw<{ ownerUserId: string | null; disconnectRequestedAt: Date | null; active: boolean }[]>`
+      SELECT "ownerUserId", "disconnectRequestedAt",
+             ("desiredState" = 'connected' AND status IN ('open', 'pairing', 'connecting')
+              AND "lastHeartbeatAt" IS NOT NULL
+              AND "lastHeartbeatAt" > (clock_timestamp() AT TIME ZONE 'UTC') - ${HEARTBEAT_STALE_MS} * interval '1 millisecond') AS active
+        FROM "WaConnection" WHERE id = 'platform' FOR UPDATE`;
+    if (row.ownerUserId && row.ownerUserId !== userId) throw new PanelError("owner_taken");
+    if (row.disconnectRequestedAt) throw new PanelError("disconnect_pending");
+    if (row.active) {
+      if (!row.ownerUserId) await tx.waConnection.update({ where: { id: "platform" }, data: { ownerUserId: userId } });
+      return "unchanged";
+    }
+    await tx.waConnection.update({ where: { id: "platform" }, data: {
+      ownerUserId: userId, desiredState: "connected", status: "connecting", lastError: null,
+      qrEnc: null, qrExpiresAt: null, authFailureCount: 0, authRetryAt: null,
+    } });
+    return "requested";
   });
-  if (count !== 1) throw new PanelError("owner_taken");
-  try {
-    await writeConnection({ desiredState: "connected", status: "connecting", lastError: null, qr: null });
-  } catch (error) {
-    rethrowStoreError(error);
-  }
 }
 
 /**

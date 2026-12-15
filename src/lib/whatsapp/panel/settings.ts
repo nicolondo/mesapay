@@ -3,13 +3,16 @@ import { z } from "zod";
 import { encrypt, tryDecrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { readConnection, writeConnection } from "../store/connection";
-import { deriveConnectionState } from "./connectionState";
+import { HEARTBEAT_STALE_MS } from "./connectionState";
 import { PanelError } from "./errors";
 
 /** El agente existe (tanda 5): el dueño puede encenderlo y apagarlo. */
 export const WHATSAPP_AGENT_AVAILABLE = true;
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const satisfies readonly WaEffort[];
+
+/** Sin saltos de línea, tabuladores, controles ni marcas de dirección del texto. */
+export const SINGLE_LINE = /^[^\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069]*$/u;
 
 const time = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 
@@ -38,9 +41,11 @@ export const DEFAULT_BUSINESS_HOURS: BusinessHours = { start: "07:00", end: "22:
 
 /** Contrato de WaAgentSettings (T5). Los reservados para seguimientos no se editan aquí. */
 export const settingsSchema = z.object({
-  agentName: z.string().trim().max(40).nullable(),
+  // Entra al contexto del agente: una sola línea, sin caracteres de control.
+  agentName: z.string().trim().max(40).regex(SINGLE_LINE).nullable(),
   effort: z.enum(EFFORTS),
-  maxRunsPerHour: z.number().int().min(0).max(120),
+  // Para dejar de responder están el interruptor global y el presupuesto diario en 0.
+  maxRunsPerHour: z.number().int().min(1).max(120),
   maxRepliesPerWindow: z.number().int().min(1).max(50),
   loopWindowMinutes: z.number().int().min(1).max(1440),
   debounceSeconds: z.number().int().min(0).max(600),
@@ -118,16 +123,28 @@ export async function updateSettings(input: unknown) {
 }
 
 /**
- * Interruptor global del agente. Encender exige WhatsApp conectado y con
- * el servicio vivo. Apagar lo hace el almacén, que además cancela lo que el
- * agente tenga en curso o en cola.
+ * Interruptor global del agente.
+ * - Encender comprueba y escribe en UNA transacción con la fila de conexión
+ *   bloqueada: una desvinculación o una caída no pueden colarse en medio.
+ *   El latido se mide con el reloj de PostgreSQL, no con el de Node.
+ * - Apagar lo hace el almacén, que además cancela lo que el agente tenga en
+ *   curso o en cola. Desvincular (requestDisconnect) también lo apaga.
  */
 export async function setAgentEnabled(enabled: boolean) {
   if (enabled && !WHATSAPP_AGENT_AVAILABLE) throw new PanelError("agent_unavailable");
-  if (enabled) {
-    const connection = await readConnection();
-    if (deriveConnectionState(connection, new Date()) !== "open") throw new PanelError("not_connected");
+  if (!enabled) {
+    await writeConnection({ agentEnabled: false });
+    return readSettings();
   }
-  await writeConnection({ agentEnabled: enabled });
+  await readConnection();
+  await db.$transaction(async tx => {
+    const [row] = await tx.$queryRaw<{ ok: boolean }[]>`
+      SELECT (status = 'open' AND "desiredState" = 'connected' AND "disconnectRequestedAt" IS NULL
+              AND "ownerUserId" IS NOT NULL AND "lastHeartbeatAt" IS NOT NULL
+              AND "lastHeartbeatAt" > (clock_timestamp() AT TIME ZONE 'UTC') - ${HEARTBEAT_STALE_MS} * interval '1 millisecond') AS ok
+        FROM "WaConnection" WHERE id = 'platform' FOR UPDATE`;
+    if (!row?.ok) throw new PanelError("not_connected");
+    await tx.waConnection.update({ where: { id: "platform" }, data: { agentEnabled: true } });
+  });
   return readSettings();
 }

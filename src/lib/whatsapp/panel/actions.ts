@@ -76,6 +76,8 @@ export async function allowContact(chatId: string, version: number) {
 /** «Marcar como revisado» el aviso de que el número cambió de identidad. */
 export async function reviewIdentity(chatId: string, version: number) {
   const chat = await findChat(chatId);
+  // Un chat excluido no guarda nada ni lo atiende el agente: no hay qué revisar.
+  if (chat.storage === "excluded") throw new PanelError("chat_unavailable");
   if (!chat.identityConflictAt) throw new PanelError("invalid");
   if (!await clearIdentityConflict(chatId, version)) throw new PanelError("version_conflict");
 }
@@ -158,50 +160,38 @@ export async function sendFromPanel(chatId: string, idempotencyKey: string, text
 const RETRYABLE = ["failed", "uncertain"] as const;
 
 /**
- * Reintento explícito de un envío fallido o incierto. Pasa por `enqueue`
- * del almacén (id de WhatsApp, pausa del agente, invariantes) con la clave
- * del cliente; el original queda cancelado como reemplazado. Repetir la
- * petición con la misma clave devuelve el mismo reintento; la clave de
- * OTRO mensaje es un conflicto. Nunca se reenvía solo.
+ * Reintento explícito de un envío fallido o incierto. Todo ocurre en UNA
+ * transacción con el chat bloqueado: comprobar la clave, cancelar el
+ * original como reemplazado y encolar con `enqueue` del almacén (id de
+ * WhatsApp, pausa del agente, invariantes). Dos peticiones simultáneas con
+ * la misma clave se ordenan en el bloqueo y reciben el mismo envío; si algo
+ * falla, el rollback deja el original intacto. La clave de OTRO mensaje es
+ * un conflicto. Nunca se reenvía solo.
  */
 export async function retrySend(chatId: string, outboxId: string, idempotencyKey: string) {
-  const chat = await findChat(chatId);
-  if (chat.storage === "excluded") throw new PanelError("chat_unavailable");
-  const original = await db.waOutbox.findFirst({ where: { id: outboxId, chatId, textEnc: { not: null } } });
-  if (!original?.textEnc) throw new PanelError("not_retryable");
-  const text = decrypt(original.textEnc);
-
-  const existing = await db.waOutbox.findUnique({ where: { idempotencyKey } });
-  if (existing) {
-    if (existing.chatId !== chatId || existing.id === original.id || !existing.textEnc || decrypt(existing.textEnc) !== text) {
-      throw new PanelError("key_conflict");
-    }
-    return { id: existing.id, status: existing.status, createdAt: existing.createdAt.toISOString() };
-  }
-  if (!(RETRYABLE as readonly string[]).includes(original.status)) throw new PanelError("not_retryable");
-
-  const { count } = await db.waOutbox.updateMany({
-    where: { id: original.id, status: { in: [...RETRYABLE] } },
-    data: { status: "cancelled", cancelReason: "superseded" },
-  });
-  if (!count) {
-    // Otra petición con la misma clave pudo ganar la carrera.
-    const again = await db.waOutbox.findUnique({ where: { idempotencyKey } });
-    if (again?.chatId === chatId && again.textEnc && decrypt(again.textEnc) === text) {
-      return { id: again.id, status: again.status, createdAt: again.createdAt.toISOString() };
-    }
-    throw new PanelError("not_retryable");
-  }
   try {
-    const row = await enqueue({ chatId, idempotencyKey, author: "owner_panel", text });
-    if (row.conflict) throw new PanelError("key_conflict");
-    return { id: row.id, status: row.status, createdAt: row.createdAt.toISOString() };
-  } catch (error) {
-    // Sin reemplazo, el original vuelve a quedar disponible para reintentar.
-    await db.waOutbox.updateMany({
-      where: { id: original.id, status: "cancelled", cancelReason: "superseded" },
-      data: { status: original.status, cancelReason: null },
+    return await db.$transaction(async tx => {
+      const chat = await lockChat(tx, chatId).catch(() => { throw new PanelError("not_found"); });
+      if (chat.kind !== "individual") throw new PanelError("not_found");
+      if (chat.storage === "excluded") throw new PanelError("chat_unavailable");
+      const original = await tx.waOutbox.findFirst({ where: { id: outboxId, chatId, textEnc: { not: null } } });
+      if (!original?.textEnc) throw new PanelError("not_retryable");
+      const text = decrypt(original.textEnc);
+
+      const existing = await tx.waOutbox.findUnique({ where: { idempotencyKey } });
+      if (existing) {
+        if (existing.chatId !== chatId || existing.id === original.id || !existing.textEnc || decrypt(existing.textEnc) !== text) {
+          throw new PanelError("key_conflict");
+        }
+        return { id: existing.id, status: existing.status, createdAt: existing.createdAt.toISOString() };
+      }
+      if (!(RETRYABLE as readonly string[]).includes(original.status)) throw new PanelError("not_retryable");
+      await tx.waOutbox.update({ where: { id: original.id }, data: { status: "cancelled", cancelReason: "superseded" } });
+      const row = await enqueue({ chatId, idempotencyKey, author: "owner_panel", text }, tx);
+      if (row.conflict) throw new PanelError("key_conflict");
+      return { id: row.id, status: row.status, createdAt: row.createdAt.toISOString() };
     });
+  } catch (error) {
     if (error instanceof PanelError) throw error;
     rethrowStoreError(error);
   }

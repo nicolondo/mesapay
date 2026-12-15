@@ -8,15 +8,15 @@ import { audit, fail, json, panelRoute, readJson } from "../../guard";
 type Params = { id: string };
 
 const patchSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("mode"), version: z.number().int().min(0), mode: z.enum(["off", "sales", "support"]) }),
-  z.object({ action: z.literal("resume"), version: z.number().int().min(0) }),
+  z.object({ action: z.literal("mode"), version: z.number().int().min(0), mode: z.enum(["off", "sales", "support"]) }).strict(),
+  z.object({ action: z.literal("resume"), version: z.number().int().min(0) }).strict(),
   // Levantar un «no contactar» es explícito y con confirmación.
-  z.object({ action: z.literal("allow_contact"), version: z.number().int().min(0), confirm: z.literal(true) }),
+  z.object({ action: z.literal("allow_contact"), version: z.number().int().min(0), confirm: z.literal(true) }).strict(),
   // Excluir borra el contenido guardado: exige confirmación explícita.
-  z.object({ action: z.literal("exclude"), confirm: z.literal(true) }),
-  z.object({ action: z.literal("include") }),
+  z.object({ action: z.literal("exclude"), confirm: z.literal(true) }).strict(),
+  z.object({ action: z.literal("include") }).strict(),
   // Dar por revisado el cambio de identidad del número (con confirmación).
-  z.object({ action: z.literal("clear_identity"), version: z.number().int().min(0), confirm: z.literal(true) }),
+  z.object({ action: z.literal("clear_identity"), version: z.number().int().min(0), confirm: z.literal(true) }).strict(),
 ]);
 
 export const GET = panelRoute<Params>(async (_actor, _req, { id }) => {

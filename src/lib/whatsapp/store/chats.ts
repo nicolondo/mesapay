@@ -1,3 +1,5 @@
+import { nameRank } from "../wire";
+import { lockActiveLease } from "./connection";
 import { lockCrmPhones, lockHistoryPurge } from "./locks";
 import { storeTransaction } from "./retry";
 import { databaseNow } from "./clock";
@@ -252,7 +254,7 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
   await tx.waChat.delete({ where: { id: lid.id } });
   return {
     identityConflictAt: latest(pn.identityConflictAt, lid.identityConflictAt),
-    leadId, contactId, pushNameEnc: pn.pushNameEnc ?? lid.pushNameEnc,
+    leadId, contactId,
     agentMode: mode,
     agentState: optedOut ? "opted_out" : hidden ? "idle" : escalated ? "escalated" :
       paused ? "paused_human" : "idle",
@@ -275,11 +277,11 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
   };
 }
 
-type Identity = { jid: string; altJid?: string | null; pushName?: string | null };
+type Identity = { jid: string; altJid?: string | null; pushName?: string | null; nameSource?: WaChat["pushNameSource"] };
 
-export function resolveChat(input: Identity, onConflict?: "throw" | "mark"): Promise<WaChat>;
-export function resolveChat(input: Identity, onConflict: "existing"): Promise<WaChat | null>;
-export async function resolveChat(input: Identity, onConflict: "throw" | "mark" | "existing" = "throw") {
+export function resolveChat(input: Identity, onConflict?: "throw" | "mark", epoch?: number): Promise<WaChat>;
+export function resolveChat(input: Identity, onConflict: "existing", epoch?: number): Promise<WaChat | null>;
+export async function resolveChat(input: Identity, onConflict: "throw" | "mark" | "existing" = "throw", epoch?: number) {
   const jid = normalizeJid(input.jid);
   const kind = chatKind(jid);
   const alt = kind === "individual" && input.altJid ? normalizeJid(input.altJid) : null;
@@ -288,9 +290,11 @@ export async function resolveChat(input: Identity, onConflict: "throw" | "mark" 
   const pnJid = ids.find(id => id.endsWith("@s.whatsapp.net"));
   if (ids.length === 2 && !(lidJid && pnJid)) throw new Error("WA_IDENTITY_CONFLICT");
   const identity = { lidJid, pnJid, phoneE164: pnJid ? phoneFromJid(pnJid) : undefined };
-  const pushName = input.pushName?.trim() || undefined;
+  const pushName = input.pushName?.trim().slice(0, 200) || undefined;
+  const source = input.nameSource ?? "push";
 
   return storeTransaction(async tx => {
+    if (epoch !== undefined && !await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
     // También bloquea alias aún sin fila. El orden es el mismo con jid/alt invertidos.
     for (const key of ids) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}), 872)`;
     // Sólo un par de alias puede fusionar o ampliar un chat excluido.
@@ -300,14 +304,15 @@ export async function resolveChat(input: Identity, onConflict: "throw" | "mark" 
         OR "pnJid" = ${pnJid ?? null} ORDER BY id FOR UPDATE`;
     if (!rows.length) {
       if (onConflict === "existing") return null;
-      return tx.waChat.create({ data: { jid: pnJid ?? jid, kind, ...identity, pushNameEnc: pushName && encrypt(pushName) } });
+      return tx.waChat.create({ data: { jid: pnJid ?? jid, kind, ...identity, pushNameEnc: pushName && encrypt(pushName), pushNameSource: pushName ? source : "push" } });
     }
     if (rows.some(c => (lidJid && c.lidJid && c.lidJid !== lidJid) || (pnJid && c.pnJid && c.pnJid !== pnJid))) {
       if (onConflict === "throw") throw new Error("WA_IDENTITY_CONFLICT");
       // Número reciclado o cambio de LID: conservar los vínculos anteriores.
       // Sólo confiar en el identificador principal del evento.
       const primary = rows.find(c => c.jid === jid || c.lidJid === jid || c.pnJid === jid);
-      const identityConflictAt = new Date();
+      if (primary?.identityConflictAt && onConflict === "existing") return primary;
+      const identityConflictAt = await databaseNow(tx);
       if (primary) return tx.waChat.update({
         where: { id: primary.id }, data: { identityConflictAt, version: { increment: 1 } },
       });
@@ -320,14 +325,20 @@ export async function resolveChat(input: Identity, onConflict: "throw" | "mark" 
     const keep = rows.find(c => c.pnJid) ?? rows[0];
     const other = rows.find(c => c.id !== keep.id);
     const merged = other ? await mergeChats(tx, keep, other) : {};
-    if (!other && (!lidJid || keep.lidJid) && (!pnJid || keep.pnJid) && (!pushName || (keep.pushNameEnc && pushName === decrypt(keep.pushNameEnc)))) {
-      return keep;
-    }
+    // Comparar también la procedencia del nombre de la fila absorbida.
+    const best = other?.pushNameEnc && (!keep.pushNameEnc ||
+      nameRank[other.pushNameSource] > nameRank[keep.pushNameSource]) ? other : keep;
+    const replace = pushName && (!best.pushNameEnc || nameRank[source] > nameRank[best.pushNameSource] ||
+      (source === best.pushNameSource && pushName !== decrypt(best.pushNameEnc)));
+    const name = replace ? { pushNameEnc: encrypt(pushName), pushNameSource: source }
+      : best !== keep ? { pushNameEnc: best.pushNameEnc, pushNameSource: best.pushNameSource } : {};
+    const phone = identity.phoneE164 ?? (keep.pnJid && phoneFromJid(keep.pnJid));
+    if (!other && (!lidJid || keep.lidJid) && (!pnJid || keep.pnJid) && !replace && (!phone || keep.phoneE164)) return keep;
     if (!other && keep.storage === "excluded" && ((lidJid && !keep.lidJid) || (pnJid && !keep.pnJid))) {
       await purgeContent(tx, { ...keep, lidJid: lidJid ?? keep.lidJid, pnJid: pnJid ?? keep.pnJid });
     }
     return tx.waChat.update({
-      where: { id: keep.id }, data: { ...identity, ...merged, ...(pushName ? { pushNameEnc: encrypt(pushName) } : {}) },
+      where: { id: keep.id }, data: { ...identity, phoneE164: keep.phoneE164 ?? phone, ...merged, ...name },
     });
   });
 }

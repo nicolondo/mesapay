@@ -9,11 +9,12 @@ import { db } from "@/lib/db";
 import { clearAll } from "@/lib/whatsapp/store/authKeys";
 import { acquire, activeConnection, authFailure, confirmStableAuth, releaseClosedSocket, renew, writeConnection } from "@/lib/whatsapp/store/connection";
 import type { Transport, TransportEvent, WireMessage } from "@/lib/whatsapp/transport";
-import { drainHistory, identity, inbound, revoke, stageHistory } from "./inbound";
+import { drainHistory, inbound, revoke, stageHistory } from "./inbound";
+import { ContactHints, identity, pair, reconcilePage, type IdentitySession } from "./identities";
 import { acknowledge, recoverSending, rejected, sendNext } from "./outbound";
 
 type Factory = (epoch: number) => Promise<Transport>;
-type Session = { socket: Transport; abort: AbortController; open: boolean };
+type Session = IdentitySession & { open: boolean };
 type Change = Parameters<typeof writeConnection>[0];
 
 const highWater = 128;
@@ -134,11 +135,23 @@ export class WhatsAppWorker {
           await recoverRuns(this.epoch);
           this.recoverAgent = false;
         }
+        await reconcilePage(session, this.epoch);
         session.open = true;
         break;
       case "close": return this.disconnected(event.code, event.pairingExpired);
-      case "identity": await identity(event.identity); break;
-      case "message": await inbound(event.message, this.epoch); break;
+      case "identity": {
+        const ids = pair(event.identity);
+        if (ids) {
+          session.hints.remember(ids);
+          await identity(session.hints.enrich(ids), this.epoch);
+        }
+        break;
+      }
+      case "message": {
+        const ids = pair(event.message);
+        if (ids) await inbound({ ...event.message, ...session.hints.enrich(ids) }, this.epoch);
+        break;
+      }
       case "ack": await acknowledge(event.messageId, this.epoch); break;
       case "rejected": return rejected(event.messageId, event.code, this.epoch);
       case "revoke": return revoke(event.jid, event.messageId, this.epoch, event.timestampMs);
@@ -203,7 +216,10 @@ export class WhatsAppWorker {
     if (this.current !== session) return Promise.resolve();
     if (event.type === "history") {
       // No poner el historial delante del tráfico vivo, ni soltarlo al apagar.
-      this.staging = this.staging.then(() => stageHistory(this.epoch, event.messages, event.identities));
+      this.staging = this.staging.then(async () => {
+        await stageHistory(this.epoch, event.messages, event.identities, false, session.hints);
+        session.cursor = "";
+      });
       this.staging = this.staging.catch(this.fail);
       return this.staging;
     }
@@ -279,7 +295,7 @@ export class WhatsAppWorker {
     if (this.current || Date.now() < this.retryAt || state.status === "error" &&
         (state.lastError === "auth_error" || [...fatalClose.values()].some(code => code === state.lastError))) return;
     await this.publish({ status: "connecting", lastError: null });
-    const session: Session = { socket: await this.factory(this.epoch), abort: new AbortController(), open: false };
+    const session: Session = { socket: await this.factory(this.epoch), abort: new AbortController(), hints: new ContactHints(), open: false };
     this.current = session;
     try {
       await session.socket.connect(event => this.receive(session, event));
@@ -300,7 +316,10 @@ export class WhatsAppWorker {
       if (this.persisting.size || this.queued) return false;
       this.replaying = pending;
     }
-    return drainHistory(this.epoch, () => this.stopping);
+    const session = this.current?.open ? this.current : undefined;
+    const drained = await drainHistory(this.epoch, () => this.stopping, session);
+    if (session && session.cursor !== undefined && !this.stopping) await reconcilePage(session, this.epoch);
+    return drained || session?.cursor !== undefined;
   }
 
   requestStop() {

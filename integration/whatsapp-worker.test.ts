@@ -10,10 +10,11 @@ import { db } from "../src/lib/db";
 import { databaseAuth, outboundMessage } from "../src/lib/whatsapp/baileysTransport";
 import { FakeTransport } from "../src/lib/whatsapp/fakeTransport";
 import type { WireMessage } from "../src/lib/whatsapp/transport";
+import { listChats } from "../src/lib/whatsapp/panel/chats";
 import * as crm from "../src/lib/whatsapp/crm";
 import * as auth from "../src/lib/whatsapp/store/authKeys";
 import { acquire, readConnection, writeConnection, requestDisconnect } from "../src/lib/whatsapp/store/connection";
-import { excludeChat, resolveChat } from "../src/lib/whatsapp/store/chats";
+import { excludeChat, resolveChat, transitionChat } from "../src/lib/whatsapp/store/chats";
 import { readThread, recordMessage } from "../src/lib/whatsapp/store/messages";
 import { claimNext, enqueue } from "../src/lib/whatsapp/store/outbox";
 import { drainHistory } from "../src/worker/whatsapp/inbound";
@@ -753,4 +754,195 @@ it("keeps the worker open and persists the inbound once after a PostgreSQL deadl
     expect(await readConnection()).toMatchObject({ status: "open", lastError: null });
     expect(await readThread((await resolveChat({ jid: m.jid })).id)).toHaveLength(1);
   } finally { record.mockRestore(); }
+});
+
+it("identity recovery fills an existing PN with a missing phone and never invents a service number", async () => {
+  const own = jid();
+  const c = await db.waChat.create({ data: { kind: "individual", jid: own, pnJid: own } });
+  const service = "0@s.whatsapp.net";
+  jids.push(service);
+  await resolveChat({ jid: service });
+  await boot();
+  expect((await db.waChat.findUniqueOrThrow({ where: { id: c.id } })).phoneE164).toBe("+" + own.split("@")[0]);
+  expect((await resolveChat({ jid: service })).phoneE164).toBeNull();
+});
+
+it("identity recovery keeps the contact name from a history batch without an alias", async () => {
+  const { worker } = await boot();
+  const lid = jid("lid");
+  await socket().emitHistory({ messages: [message(lid)], contacts: [{ id: lid, notify: "Luz" }] });
+  while (await worker.drain()) { /* import */ }
+  const chat = await resolveChat({ jid: lid });
+  expect(chat.pushNameEnc && decrypt(chat.pushNameEnc)).toBe("Luz");
+});
+
+it("identity recovery looks up a local device PN when buffered history omitted its mapping", async () => {
+  const { worker } = await boot();
+  const lid = jid("lid"), pn = jid();
+  await socket().emitHistory({ messages: [message(lid)], lidPnMappings: [{ lid, pn }] });
+  while (await worker.drain()) { /* import */ }
+  expect((await resolveChat({ jid: lid })).pnJid).toBe(pn);
+});
+
+it("identity recovery restores the 43 LIDs and one PN on open from 100 local mapping keys, idempotently", async () => {
+  const worker = makeWorker();
+  expect(await worker.start()).toBe(true);
+  await worker.control();
+  const epoch = (await readConnection()).leaseEpoch;
+  const pairs = Array.from({ length: 50 }, () => ({ lid: jid("lid"), pn: jid() }));
+  const own = jid();
+  const rows = [...pairs.slice(0, 43).map(({ lid }) => ({ jid: lid, lidJid: lid })), { jid: own, pnJid: own }]
+    .map(row => ({ ...row, id: randomUUID(), kind: "individual" as const }));
+  await db.waChat.createMany({ data: rows });
+  const now = Date.now();
+  await db.waMessage.createMany({ data: Array.from({ length: 1464 }, (_, i) => ({
+    chatId: rows[i % 44].id, fromMe: i >= 780, author: i >= 780 ? "owner_phone" as const : "contact" as const,
+    source: "history" as const, kind: "text" as const, waMessageId: randomUUID(), sentAt: new Date(now - i * 1000),
+  })) });
+  const changes = pairs.flatMap(({ lid, pn }) => {
+    const l = lid.split("@")[0], p = pn.split("@")[0];
+    return [{ type: "lid-mapping", keyId: p, value: JSON.stringify(l) },
+      { type: "lid-mapping", keyId: l + "_reverse", value: JSON.stringify(p) }];
+  });
+  keyIds.push(...changes.map(({ type, keyId }) => ({ type, keyId })), { type: "creds", keyId: "me" });
+  await auth.setMany(changes, epoch);
+  expect(await auth.listIds("lid-mapping")).toHaveLength(100);
+  expect(await db.waChat.count({ where: { phoneE164: null, pushNameEnc: null, leadId: null } })).toBe(44);
+  const session = await databaseAuth(epoch);
+  const lookup = vi.spyOn(socket(), "getPNForLID").mockImplementation(async lid => {
+    const key = lid.split("@")[0] + "_reverse";
+    const stored = await session.state.keys.get("lid-mapping", [key]);
+    return stored[key] ? stored[key] + ":0@s.whatsapp.net" : null;
+  });
+  try {
+    await socket().emit({ type: "open", phone: "+" + own.split("@")[0] });
+    const recovered = await db.waChat.findMany({ orderBy: { id: "asc" } });
+    expect(recovered).toHaveLength(44);
+    for (const row of recovered) {
+      const pn = row.jid === own ? own : pairs.find(pair => pair.lid === row.jid)!.pn;
+      expect(row).toMatchObject({ pnJid: pn, phoneE164: "+" + pn.split("@")[0], pushNameEnc: null, leadId: null });
+    }
+    await socket().emit({ type: "open" });
+    expect(lookup).toHaveBeenCalledTimes(43);
+    expect(await db.waChat.findMany({ orderBy: { id: "asc" } })).toEqual(recovered);
+    expect(await db.waMessage.count({ where: { source: "history", fromMe: false } })).toBe(780);
+    expect(await db.waMessage.count({ where: { source: "history", fromMe: true } })).toBe(684);
+  } finally { await session.finish(); }
+});
+
+it("identity recovery handles PUSH_NAME across batches before, during and after import without creating contacts", async () => {
+  const { worker } = await boot();
+  const first = jid("lid"), second = jid("lid"), third = jid("lid");
+  await socket().emitHistory({ contacts: [{ id: first, notify: "Uno" }, { id: jid(), name: "Ajeno" }] });
+  expect(await db.waHistoryBatch.count()).toBe(0);
+  await socket().emitHistory({ messages: [message(first), message(second), message(third)] });
+  await socket().emitHistory({ contacts: [{ id: second, notify: "Dos" }] });
+  await worker.stop();
+  const next = await boot();
+  while (await next.worker.drain()) { /* reinicio */ }
+  await socket().emitHistory({ contacts: [{ id: third, notify: "Tres" }] });
+  while (await next.worker.drain()) { /* PUSH_NAME posterior */ }
+  expect(await db.waChat.count()).toBe(3);
+  for (const [id, expected] of [[first, "Uno"], [second, "Dos"], [third, "Tres"]]) {
+    const chat = await resolveChat({ jid: id });
+    expect(decrypt(chat.pushNameEnc!)).toBe(expected);
+  }
+});
+
+it("identity recovery prioritizes saved over verified and push, including after a device alias merge", async () => {
+  const { worker } = await boot();
+  const lid = jid("lid"), pn = jid();
+  await socket().emitHistory({ messages: [message(lid), message(pn)], contacts: [
+    { id: lid, name: "Agenda", notify: "Alias", verifiedName: "Oficial" },
+    { id: pn, verifiedName: "Oficial", notify: "Alias" },
+  ] });
+  while (await worker.drain()) { /* dos hilos */ }
+  expect(decrypt((await resolveChat({ jid: pn })).pushNameEnc!)).toBe("Oficial");
+  await socket().emit({ type: "identity", identity: { jid: lid.replace("@", ":7@"), altJid: pn.replace("@", ":0@") } });
+  expect(await db.waChat.count()).toBe(1);
+  await worker.stop();
+  await boot();
+  await socket().emit({ type: "message", message: { ...message(pn), pushName: "Otro alias" } });
+  await socket().emit({ type: "identity", identity: { jid: lid, pushName: "Otro oficial", nameSource: "verified" } });
+  const chat = await resolveChat({ jid: pn });
+  expect(chat).toMatchObject({ lidJid: lid, pnJid: pn, pushNameSource: "saved" });
+  expect(decrypt(chat.pushNameEnc!)).toBe("Agenda");
+  expect(await readThread(chat.id)).toHaveLength(3);
+});
+
+it.each(["contact", "early", "late", "late-keys"] as const)("identity recovery maps a LID via %s without a new inbound", async source => {
+  const { worker } = await boot();
+  const lid = jid("lid"), pn = jid();
+  const mapping = { jid: lid.replace("@", ":2@"), altJid: pn.replace("@", ":0@") };
+  if (source === "early") await socket().emit({ type: "identity", identity: mapping });
+  await socket().emitHistory({ messages: [message(lid)], conversations: [
+    source === "contact" ? { id: lid, pnJid: mapping.altJid, name: "Guardado" } : { id: lid },
+  ] });
+  while (await worker.drain()) { /* historial */ }
+  if (source === "late") await socket().emit({ type: "identity", identity: mapping });
+  if (source === "late-keys") {
+    expect((await resolveChat({ jid: lid })).phoneE164).toBeNull();
+    await socket().emitHistory({ lidPnMappings: [{ lid, pn }] });
+    while (await worker.drain()) { /* sincronización de mapeos sin mensajes */ }
+  }
+  const chat = await resolveChat({ jid: lid });
+  expect(chat).toMatchObject({ pnJid: pn, phoneE164: "+" + pn.split("@")[0] });
+  if (source === "contact") expect(decrypt(chat.pushNameEnc!)).toBe("Guardado");
+});
+
+it("identity recovery links an active LID to CRM and makes it searchable by phone", async () => {
+  const { worker } = await boot();
+  const lid = jid("lid"), pn = jid();
+  const owner = await db.user.create({ data: { email: randomUUID() + "@example.invalid", role: "platform_admin", passwordHash: "x" } });
+  await writeConnection({ ownerUserId: owner.id });
+  settingsId = (await db.waAgentSettings.create({ data: {} })).id;
+  try {
+    await socket().emitHistory({ messages: [message(lid)] });
+    while (await worker.drain()) { /* LID sin teléfono */ }
+    const chat = await resolveChat({ jid: lid });
+    await transitionChat(chat.id, chat.version, { agentMode: "support" });
+    expect(await crm.ensureLeadForChat(chat.id)).toBeNull();
+    await socket().emitHistory({ lidPnMappings: [{ lid, pn }] });
+    while (await worker.drain()) { /* mapeo posterior */ }
+    const linked = await resolveChat({ jid: lid });
+    expect(linked.leadId).toBeTruthy();
+    expect(await crm.ensureLeadForChat(chat.id)).toMatchObject({ leadId: linked.leadId, contactId: linked.contactId });
+    expect((await listChats({ q: pn.split("@")[0] })).chats).toMatchObject([{ id: chat.id, phoneE164: linked.phoneE164 }]);
+  } finally {
+    await db.crmLead.deleteMany({ where: { createdByUserId: owner.id } });
+    await writeConnection({ ownerUserId: null });
+    await db.user.delete({ where: { id: owner.id } });
+  }
+});
+
+it("identity recovery bounds each page and leaves unresolved LIDs without a guessed number", async () => {
+  const rows = Array.from({ length: 70 }, () => {
+    const id = jid("lid");
+    return { jid: id, lidJid: id, kind: "individual" as const };
+  });
+  await db.waChat.createMany({ data: rows });
+  const worker = makeWorker();
+  await worker.start();
+  await worker.control();
+  const lookup = vi.spyOn(socket(), "getPNForLID");
+  await socket().emit({ type: "open" });
+  expect(lookup).toHaveBeenCalledTimes(64);
+  while (await worker.drain()) { /* siguiente página */ }
+  expect(lookup).toHaveBeenCalledTimes(70);
+  expect(await db.waChat.count({ where: { phoneE164: null, pnJid: null } })).toBe(70);
+});
+
+it("identity recovery merges the existing PN thread and flags a recycled PN without remapping", async () => {
+  const { worker } = await boot();
+  const lid = jid("lid"), pn = jid(), newer = jid("lid");
+  const original = await resolveChat({ jid: pn });
+  for (const id of [pn, lid, newer]) await socket().emit({ type: "message", message: message(id) });
+  await socket().emitHistory({ lidPnMappings: [{ lid, pn }] });
+  while (await worker.drain()) { /* fusión */ }
+  expect(await readThread(original.id)).toHaveLength(2);
+  await socket().emitHistory({ lidPnMappings: [{ lid: newer, pn }] });
+  while (await worker.drain()) { /* conflicto */ }
+  expect(await resolveChat({ jid: newer })).toMatchObject({ pnJid: null, identityConflictAt: expect.any(Date) });
+  expect(await resolveChat({ jid: pn })).toMatchObject({ id: original.id, lidJid: lid });
+  expect(await db.waMessage.count()).toBe(3);
 });

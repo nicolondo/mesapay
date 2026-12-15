@@ -1,15 +1,15 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, type WaEffort } from "@prisma/client";
 import { z } from "zod";
 import { encrypt, tryDecrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
-import { readConnection } from "../store/connection";
+import { readConnection, writeConnection } from "../store/connection";
+import { deriveConnectionState } from "./connectionState";
 import { PanelError } from "./errors";
 
-/**
- * El agente llega en la tanda 5. Hasta entonces el interruptor global se
- * muestra bloqueado y el servidor rechaza encenderlo.
- */
-export const WHATSAPP_AGENT_AVAILABLE = false;
+/** El agente existe (tanda 5): el dueño puede encenderlo y apagarlo. */
+export const WHATSAPP_AGENT_AVAILABLE = true;
+
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const satisfies readonly WaEffort[];
 
 const time = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 
@@ -23,31 +23,41 @@ export function isTimeZone(value: string) {
   }
 }
 
-/** Horario de respuesta: hora de inicio y de fin en una zona horaria. */
+/**
+ * Horario de respuesta. Admite rangos nocturnos (fin antes que inicio) y,
+ * como el agente, dos extremos iguales significan «todo el día».
+ */
 export const businessHoursSchema = z.object({
   start: time,
   end: time,
   timeZone: z.string().max(64).refine(isTimeZone),
-}).strict().refine(hours => hours.start !== hours.end, { path: ["end"] });
+}).strict();
 
 export type BusinessHours = z.infer<typeof businessHoursSchema>;
 export const DEFAULT_BUSINESS_HOURS: BusinessHours = { start: "07:00", end: "22:00", timeZone: "America/Bogota" };
 
+/** Contrato de WaAgentSettings (T5). Los reservados para seguimientos no se editan aquí. */
 export const settingsSchema = z.object({
-  approvedFacts: z.string().max(8000),
-  debounceSeconds: z.number().int().min(5).max(120),
-  maxDebounceSeconds: z.number().int().min(5).max(600),
-  pauseHoursAfterHuman: z.number().int().min(1).max(720).nullable(),
+  agentName: z.string().trim().max(40).nullable(),
+  effort: z.enum(EFFORTS),
+  maxRunsPerHour: z.number().int().min(0).max(120),
+  maxRepliesPerWindow: z.number().int().min(1).max(50),
+  loopWindowMinutes: z.number().int().min(1).max(1440),
+  debounceSeconds: z.number().int().min(0).max(600),
+  maxDebounceSeconds: z.number().int().min(0).max(3600),
+  pauseHoursAfterHuman: z.number().int().min(0).max(720).nullable(),
   businessHours: businessHoursSchema,
-  followUpDays: z.array(z.number().int().min(1).max(365)).max(5)
-    .refine(days => days.every((day, i) => i === 0 || day > days[i - 1])),
   dailyBudgetRuns: z.number().int().min(0).max(10_000),
-  followUpNeedsApproval: z.boolean(),
-  agentEnabled: z.boolean(),
+  markReadOnReply: z.boolean(),
+  approvedFacts: z.string().max(8000),
 }).strict().refine(value => value.maxDebounceSeconds >= value.debounceSeconds, { path: ["maxDebounceSeconds"] });
 
 export type SettingsInput = z.infer<typeof settingsSchema>;
-export type AgentSettings = SettingsInput & { approvedFactsVersion: number; agentAvailable: boolean };
+export type AgentSettings = SettingsInput & {
+  approvedFactsVersion: number;
+  agentEnabled: boolean;
+  agentAvailable: boolean;
+};
 
 async function ensureSettings() {
   await db.waAgentSettings.createMany({ data: [{ id: "platform" }], skipDuplicates: true });
@@ -62,15 +72,19 @@ function businessHours(value: unknown): BusinessHours {
 export async function readSettings(): Promise<AgentSettings> {
   const [row, connection] = await Promise.all([ensureSettings(), readConnection()]);
   return {
-    approvedFacts: tryDecrypt(row.approvedFactsEnc) ?? "",
-    approvedFactsVersion: row.approvedFactsVersion,
+    agentName: row.agentName,
+    effort: row.effort,
+    maxRunsPerHour: row.maxRunsPerHour,
+    maxRepliesPerWindow: row.maxRepliesPerWindow,
+    loopWindowMinutes: row.loopWindowMinutes,
     debounceSeconds: row.debounceSeconds,
     maxDebounceSeconds: row.maxDebounceSeconds,
     pauseHoursAfterHuman: row.pauseHoursAfterHuman,
     businessHours: businessHours(row.businessHours),
-    followUpDays: row.followUpDays,
     dailyBudgetRuns: row.dailyBudgetRuns,
-    followUpNeedsApproval: row.followUpNeedsApproval,
+    markReadOnReply: row.markReadOnReply,
+    approvedFacts: tryDecrypt(row.approvedFactsEnc) ?? "",
+    approvedFactsVersion: row.approvedFactsVersion,
     agentEnabled: connection.agentEnabled,
     agentAvailable: WHATSAPP_AGENT_AVAILABLE,
   };
@@ -85,24 +99,35 @@ export function invalidFields(error: z.ZodError): string[] {
 export async function updateSettings(input: unknown) {
   const parsed = settingsSchema.safeParse(input);
   if (!parsed.success) throw new PanelError("invalid", invalidFields(parsed.error));
-  const next = parsed.data;
-  if (next.agentEnabled && !WHATSAPP_AGENT_AVAILABLE) throw new PanelError("agent_unavailable");
+  const next = { ...parsed.data, agentName: parsed.data.agentName || null };
   const current = await readSettings();
   const changed = (Object.keys(next) as (keyof SettingsInput)[])
     .filter(key => JSON.stringify(next[key]) !== JSON.stringify(current[key]));
   if (!changed.length) return { changed, settings: current };
-  const { agentEnabled, businessHours: hours, approvedFacts, ...rest } = next;
-  await db.$transaction([
-    db.waAgentSettings.update({
-      where: { id: "platform" },
-      data: {
-        ...rest,
-        approvedFactsEnc: approvedFacts ? encrypt(approvedFacts) : null,
-        businessHours: hours as Prisma.InputJsonValue,
-        ...(changed.includes("approvedFacts") ? { approvedFactsVersion: { increment: 1 } } : {}),
-      },
-    }),
-    db.waConnection.update({ where: { id: "platform" }, data: { agentEnabled } }),
-  ]);
+  const { businessHours: hours, approvedFacts, ...rest } = next;
+  await db.waAgentSettings.update({
+    where: { id: "platform" },
+    data: {
+      ...rest,
+      approvedFactsEnc: approvedFacts ? encrypt(approvedFacts) : null,
+      businessHours: hours as Prisma.InputJsonValue,
+      ...(changed.includes("approvedFacts") ? { approvedFactsVersion: { increment: 1 } } : {}),
+    },
+  });
   return { changed, settings: await readSettings() };
+}
+
+/**
+ * Interruptor global del agente. Encender exige WhatsApp conectado y con
+ * el servicio vivo. Apagar lo hace el almacén, que además cancela lo que el
+ * agente tenga en curso o en cola.
+ */
+export async function setAgentEnabled(enabled: boolean) {
+  if (enabled && !WHATSAPP_AGENT_AVAILABLE) throw new PanelError("agent_unavailable");
+  if (enabled) {
+    const connection = await readConnection();
+    if (deriveConnectionState(connection, new Date()) !== "open") throw new PanelError("not_connected");
+  }
+  await writeConnection({ agentEnabled: enabled });
+  return readSettings();
 }

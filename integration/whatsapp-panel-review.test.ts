@@ -407,12 +407,12 @@ describe("conexión y cuerpo", () => {
     expect((await settingsPut(req("/settings", "PUT", undefined, big))).status).toBe(400);
     expect(performance.now() - started).toBeLessThan(2000);
     const r = await settingsPut(req("/settings", "PUT", {
-      approvedFacts: "", debounceSeconds: 2, maxDebounceSeconds: 90, pauseHoursAfterHuman: null,
-      businessHours: { start: "07:00", end: "07:00", timeZone: "Marte/Olimpo" }, followUpDays: [30, 7], dailyBudgetRuns: 0,
-      followUpNeedsApproval: true, agentEnabled: false,
+      agentName: null, effort: "turbo", maxRunsPerHour: 12, maxRepliesPerWindow: 0, loopWindowMinutes: 10,
+      debounceSeconds: 20, maxDebounceSeconds: 90, pauseHoursAfterHuman: null,
+      businessHours: { start: "07:00", end: "22:00", timeZone: "Marte/Olimpo" }, dailyBudgetRuns: 300, markReadOnReply: true, approvedFacts: "",
     }));
     const body = await r.json();
     expect(body.error).toBe("invalid");
-    expect(body.fields.sort()).toEqual(["businessHours", "debounceSeconds", "followUpDays"]);
+    expect(body.fields.sort()).toEqual(["businessHours", "effort", "maxRepliesPerWindow"]);
   });
 });

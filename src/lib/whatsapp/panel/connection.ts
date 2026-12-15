@@ -16,6 +16,11 @@ export type ConnectionView = {
   qrSvg: string | null;
   qrExpiresAt: string | null;
   hasOwner: boolean;
+  agentEnabled: boolean;
+  /** Bloques de mensajes que el servicio no pudo leer (aviso, no detiene nada). */
+  failedBatchCount: number;
+  /** Próximo reintento automático tras un fallo de autenticación. */
+  authRetryAt: string | null;
 };
 
 const iso = (date: Date | null) => date?.toISOString() ?? null;
@@ -37,6 +42,9 @@ export async function connectionView(now = new Date()): Promise<ConnectionView> 
     qrSvg,
     qrExpiresAt: qrSvg ? iso(connection.qrExpiresAt) : null,
     hasOwner: connection.ownerUserId !== null,
+    agentEnabled: connection.agentEnabled,
+    failedBatchCount: connection.failedBatchCount,
+    authRetryAt: state === "error" && connection.lastError === "auth_failed" ? iso(connection.authRetryAt) : null,
   };
 }
 

@@ -6,6 +6,7 @@ import {
 } from "./chatFilters";
 import { connectionActions, connectionPollMs, deriveConnectionState, HEARTBEAT_STALE_MS } from "./connectionState";
 import { businessHoursSchema, settingsSchema } from "./settings";
+import { agentStatus, startOfDayIn } from "./agentStatus";
 
 const now = new Date(Date.UTC(2030, 0, 1, 12));
 const ago = (ms: number) => new Date(now.getTime() - ms);
@@ -120,21 +121,60 @@ describe("presentación de chats y mensajes", () => {
 
 describe("ajustes del agente", () => {
   const base = {
-    approvedFacts: "", debounceSeconds: 20, maxDebounceSeconds: 90, pauseHoursAfterHuman: null,
-    businessHours: { start: "07:00", end: "22:00", timeZone: "America/Bogota" }, followUpDays: [7, 30], dailyBudgetRuns: 0, followUpNeedsApproval: true, agentEnabled: false,
+    agentName: null, effort: "medium", maxRunsPerHour: 12, maxRepliesPerWindow: 5, loopWindowMinutes: 10,
+    debounceSeconds: 20, maxDebounceSeconds: 90, pauseHoursAfterHuman: null,
+    businessHours: { start: "07:00", end: "22:00", timeZone: "America/Bogota" }, dailyBudgetRuns: 300, markReadOnReply: true, approvedFacts: "",
   };
-  it("valida rangos y coherencia", () => {
+  it("valida el contrato de T5 por campo", () => {
     expect(settingsSchema.safeParse(base).success).toBe(true);
-    expect(settingsSchema.safeParse({ ...base, maxDebounceSeconds: 10 }).success).toBe(false);
-    expect(settingsSchema.safeParse({ ...base, followUpDays: [30, 7] }).success).toBe(false);
-    expect(settingsSchema.safeParse({ ...base, extra: 1 }).success).toBe(false);
+    expect(settingsSchema.safeParse({ ...base, debounceSeconds: 0, maxDebounceSeconds: 0, pauseHoursAfterHuman: 0, dailyBudgetRuns: 0, maxRunsPerHour: 0 }).success).toBe(true);
+    for (const bad of [
+      { maxDebounceSeconds: 10 }, { maxRepliesPerWindow: 0 }, { loopWindowMinutes: 0 }, { effort: "turbo" },
+      { agentName: "x".repeat(41) }, { debounceSeconds: -1 }, { extra: 1 }, { agentEnabled: true },
+    ]) expect(settingsSchema.safeParse({ ...base, ...bad }).success, JSON.stringify(bad)).toBe(false);
   });
-  it("el horario necesita dos horas válidas diferentes y una zona horaria real", () => {
-    expect(businessHoursSchema.safeParse({ start: "08:00", end: "18:30", timeZone: "America/Bogota" }).success).toBe(true);
+  it("el horario admite rangos nocturnos y todo el día, y exige una zona horaria real", () => {
     expect(businessHoursSchema.safeParse({ start: "22:00", end: "06:00", timeZone: "UTC" }).success).toBe(true);
+    expect(businessHoursSchema.safeParse({ start: "08:00", end: "08:00", timeZone: "America/Bogota" }).success).toBe(true);
     expect(businessHoursSchema.safeParse({ start: "8:00", end: "18:00", timeZone: "America/Bogota" }).success).toBe(false);
-    expect(businessHoursSchema.safeParse({ start: "08:00", end: "08:00", timeZone: "America/Bogota" }).success).toBe(false);
     expect(businessHoursSchema.safeParse({ start: "08:00", end: "18:00", timeZone: "Marte/Olimpo" }).success).toBe(false);
-    expect(businessHoursSchema.safeParse({ start: "08:00", end: "18:00", timeZone: "America/Bogota", days: [1] }).success).toBe(false);
+  });
+});
+
+describe("estado del agente en un chat", () => {
+  const chat = {
+    agentMode: "sales" as const, agentState: "idle" as const, storage: "full" as const, optedOutAt: null, identityConflictAt: null,
+    pausedAt: null, pausedReason: null, escalationCode: null, replyDueAt: null,
+  };
+  const base = { chat, agentEnabled: true, pauseHoursAfterHuman: 12, dailyBudgetRuns: 300, lastOutcomeToday: null, nextOpening: now, now };
+  it("prioriza lo que impide responder", () => {
+    expect(agentStatus({ ...base, chat: { ...chat, agentMode: "off" } }).kind).toBe("chat_off");
+    expect(agentStatus({ ...base, agentEnabled: false }).kind).toBe("global_off");
+    expect(agentStatus({ ...base, chat: { ...chat, optedOutAt: now } }).kind).toBe("opted_out");
+    expect(agentStatus({ ...base, chat: { ...chat, identityConflictAt: now } }).kind).toBe("identity");
+    expect(agentStatus({ ...base, chat: { ...chat, agentState: "escalated", escalationCode: "pricing" } })).toEqual({ kind: "escalated", code: "pricing" });
+  });
+  it("la pausa por escribir dura las horas configuradas; manual o con 0, hasta reanudar", () => {
+    const paused = { ...chat, agentState: "paused_human" as const, pausedReason: "owner_panel" as const, pausedAt: ago(3_600_000) };
+    expect(agentStatus({ ...base, chat: paused })).toEqual({ kind: "paused", reason: "owner_panel", until: new Date(+ago(3_600_000) + 12 * 3_600_000).toISOString() });
+    expect(agentStatus({ ...base, pauseHoursAfterHuman: 0, chat: paused })).toEqual({ kind: "paused", reason: "owner_panel", until: null });
+    expect(agentStatus({ ...base, chat: { ...paused, pausedReason: "manual" } }).kind).toBe("paused");
+    expect(agentStatus({ ...base, pauseHoursAfterHuman: 1, chat: { ...paused, pausedAt: ago(2 * 3_600_000) } }).kind).toBe("ready");
+  });
+  it("informa espera, respuesta en curso, presupuesto y horario", () => {
+    expect(agentStatus({ ...base, chat: { ...chat, agentState: "pending", replyDueAt: now } })).toEqual({ kind: "waiting", at: now.toISOString() });
+    expect(agentStatus({ ...base, chat: { ...chat, agentState: "running" } }).kind).toBe("running");
+    expect(agentStatus({ ...base, dailyBudgetRuns: 0 }).kind).toBe("no_budget");
+    expect(agentStatus({ ...base, lastOutcomeToday: "budget" }).kind).toBe("no_budget");
+    const opens = new Date(+now + 3_600_000);
+    expect(agentStatus({ ...base, nextOpening: opens })).toEqual({ kind: "outside_hours", opensAt: opens.toISOString() });
+    expect(agentStatus(base).kind).toBe("ready");
+  });
+  it("el día empieza a medianoche de la zona del negocio", () => {
+    // 2030-01-01T12:00Z es 07:00 en Bogotá: el día empezó a las 05:00 UTC.
+    expect(startOfDayIn("America/Bogota", now).toISOString()).toBe("2030-01-01T05:00:00.000Z");
+    expect(startOfDayIn("UTC", now).toISOString()).toBe("2030-01-01T00:00:00.000Z");
+    // En Tokio ya son las 21:00 del 1 de enero: ese día empezó el 31 a las 15:00 UTC.
+    expect(startOfDayIn("Asia/Tokyo", now).toISOString()).toBe("2029-12-31T15:00:00.000Z");
   });
 });

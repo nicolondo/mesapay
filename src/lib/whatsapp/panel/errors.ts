@@ -12,6 +12,7 @@ export type PanelErrorCode =
   | "not_retryable"
   | "owner_taken"
   | "disconnect_pending"
+  | "not_connected"
   | "agent_unavailable"
   | "rate_limited";
 
@@ -27,6 +28,7 @@ const STATUS: Record<PanelErrorCode, number> = {
   not_retryable: 409,
   owner_taken: 409,
   disconnect_pending: 409,
+  not_connected: 409,
   agent_unavailable: 409,
   rate_limited: 429,
 };

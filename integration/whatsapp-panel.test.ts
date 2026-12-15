@@ -277,26 +277,31 @@ describe("propuestas del agente", () => {
 
 describe("ajustes", () => {
   const base = {
-    approvedFacts: "Horario: lunes a viernes", debounceSeconds: 25, maxDebounceSeconds: 90, pauseHoursAfterHuman: 12,
-    businessHours: { start: "08:00", end: "18:00", timeZone: "America/Bogota" }, followUpDays: [7, 30],
-    dailyBudgetRuns: 100, followUpNeedsApproval: true, agentEnabled: false,
+    agentName: "Laura", effort: "high", maxRunsPerHour: 6, maxRepliesPerWindow: 4, loopWindowMinutes: 15,
+    debounceSeconds: 25, maxDebounceSeconds: 90, pauseHoursAfterHuman: 12,
+    businessHours: { start: "08:00", end: "18:00", timeZone: "America/Bogota" },
+    dailyBudgetRuns: 100, markReadOnReply: false, approvedFacts: "Horario: lunes a viernes",
   };
-  it("no deja encender el agente y audita sólo los nombres de lo que cambió", async () => {
-    const blocked = await settingsPut(req("/settings", "PUT", { ...base, agentEnabled: true }), undefined as never);
-    expect(await blocked.json()).toEqual({ error: "agent_unavailable" });
+  it("guarda el contrato de T5, versiona los datos aprobados y audita sólo los nombres", async () => {
+    // El interruptor del agente no se toca desde Ajustes: tiene su propia ruta.
+    expect((await settingsPut(req("/settings", "PUT", { ...base, agentEnabled: true }), undefined as never)).status).toBe(400);
     expect((await db.waConnection.findUniqueOrThrow({ where: { id: "platform" } })).agentEnabled).toBe(false);
 
     const saved = await (await settingsPut(req("/settings", "PUT", base), undefined as never)).json();
-    expect(saved).toMatchObject({ ...base, approvedFactsVersion: 1, agentAvailable: false });
+    expect(saved).toMatchObject({ ...base, approvedFactsVersion: 1, agentAvailable: true, agentEnabled: false });
+    const row = await db.waAgentSettings.findUniqueOrThrow({ where: { id: "platform" } });
+    expect(row).toMatchObject({ agentName: "Laura", effort: "high", maxRunsPerHour: 6, markReadOnReply: false });
     const [event] = await db.auditEvent.findMany({ where: { actorUserId: users.owner, kind: "whatsapp.settings.update" } });
     expect(JSON.stringify(event)).not.toContain("lunes a viernes");
-    expect((event.diff as { after: { fields: string[] } }).after.fields).toContain("approvedFacts");
+    expect((event.diff as { after: { fields: string[] } }).after.fields).toEqual(expect.arrayContaining(["approvedFacts", "effort", "agentName"]));
 
-    // El horario es obligatorio (sin él, el agente no sabría cuándo responder).
+    // El horario es obligatorio; admite rangos nocturnos. Sin cambiar los datos aprobados, su versión no sube.
     expect((await settingsPut(req("/settings", "PUT", { ...base, businessHours: null }), undefined as never)).status).toBe(400);
     const moved = await (await settingsPut(req("/settings", "PUT", { ...base, businessHours: { start: "22:00", end: "06:00", timeZone: "America/Mexico_City" } }), undefined as never)).json();
     expect(moved.businessHours).toEqual({ start: "22:00", end: "06:00", timeZone: "America/Mexico_City" });
     expect(moved.approvedFactsVersion).toBe(1);
+    // Vaciar el nombre lo guarda como nulo.
+    expect((await (await settingsPut(req("/settings", "PUT", { ...base, agentName: "  " }), undefined as never)).json()).agentName).toBeNull();
   });
 });
 

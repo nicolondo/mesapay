@@ -1,7 +1,11 @@
+import { agentUsage } from "@/lib/whatsapp/panel/agent";
 import { readSettings, updateSettings } from "@/lib/whatsapp/panel/settings";
 import { audit, json, panelRoute, readJson } from "../guard";
 
-export const GET = panelRoute(async () => json(await readSettings()));
+export const GET = panelRoute(async () => {
+  const [settings, usage] = await Promise.all([readSettings(), agentUsage()]);
+  return json({ ...settings, usage });
+});
 
 export const PUT = panelRoute(async (actor, req) => {
   const { changed, settings } = await updateSettings(await readJson(req));

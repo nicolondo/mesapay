@@ -2,7 +2,7 @@ import { Prisma, type WaAgentMode, type WaChat } from "@prisma/client";
 import { decrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { ensureLeadForChat } from "../crm";
-import { excludeChat, includeChat, lockChat } from "../store/chats";
+import { clearIdentityConflict, excludeChat, includeChat, lockChat } from "../store/chats";
 import { enqueue } from "../store/outbox";
 import { canResume } from "./chatFilters";
 import { PanelError, rethrowStoreError } from "./errors";
@@ -69,9 +69,15 @@ export async function resumeChat(chatId: string, version: number) {
 export async function allowContact(chatId: string, version: number) {
   const chat = await findChat(chatId);
   if (chat.storage === "excluded" || !optedOut(chat)) throw new PanelError("invalid");
+  // El almacén apaga el modo y cancela lo del agente en la misma transacción.
   if (!await allowContactTransition(chatId, version)) throw new PanelError("version_conflict");
-  // Si el almacén dejó propuestas del agente de antes del opt-out, no deben reaparecer.
-  await cancelAgentOutbox(db, [chatId]);
+}
+
+/** «Marcar como revisado» el aviso de que el número cambió de identidad. */
+export async function reviewIdentity(chatId: string, version: number) {
+  const chat = await findChat(chatId);
+  if (!chat.identityConflictAt) throw new PanelError("invalid");
+  if (!await clearIdentityConflict(chatId, version)) throw new PanelError("version_conflict");
 }
 
 export async function excludeOne(chatId: string) {
@@ -100,17 +106,15 @@ export async function bulkChats(ids: string[], action: BulkAction): Promise<Bulk
   if (!unique.length || unique.length > BULK_LIMIT) throw new PanelError("invalid");
 
   if (action === "exclude") {
-    // Cada exclusión es atómica en el almacén (bloquea, purga y marca). El
-    // almacén no ofrece hacerlo dentro de una transacción común, así que
-    // un fallo a mitad deja excluidos los anteriores: se informa lo hecho.
-    const rows = await db.waChat.findMany({
-      where: { id: { in: unique }, kind: "individual", storage: "full" }, orderBy: { id: "asc" }, select: { id: true },
-    });
-    let updated = 0;
-    for (const row of rows) {
-      await excludeChat(row.id);
-      updated += 1;
-    }
+    // Todo o nada: una transacción común, filas bloqueadas en orden y la
+    // elegibilidad comprobada sobre el estado bloqueado.
+    const updated = await db.$transaction(async tx => {
+      const rows = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "WaChat" WHERE id = ANY(${unique}::text[]) AND kind = 'individual' AND storage = 'full'
+        ORDER BY id FOR UPDATE`;
+      for (const row of rows) await excludeChat(row.id, tx);
+      return rows.length;
+    }, { timeout: 60_000 });
     return { requested: unique.length, updated, skipped: unique.length - updated };
   }
 

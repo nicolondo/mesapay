@@ -114,6 +114,9 @@ export type AuditKind =
   | "whatsapp.chat.bulk"
   | "whatsapp.chat.resume"
   | "whatsapp.chat.allow_contact"
+  | "whatsapp.chat.identity_reviewed"
+  | "whatsapp.agent.enable"
+  | "whatsapp.agent.disable"
   | "whatsapp.chat.exclude"
   | "whatsapp.chat.include"
   | "whatsapp.proposal.approve"
@@ -211,6 +214,9 @@ const AUDIT_KIND_LABEL: Record<string, string> = {
   "whatsapp.chat.bulk": "Acción masiva sobre chats de WhatsApp",
   "whatsapp.chat.resume": "Reanudó el agente en un chat",
   "whatsapp.chat.allow_contact": "Permitió volver a contactar un chat de WhatsApp",
+  "whatsapp.chat.identity_reviewed": "Revisó el cambio de identidad de un chat de WhatsApp",
+  "whatsapp.agent.enable": "Encendió el agente de WhatsApp",
+  "whatsapp.agent.disable": "Apagó el agente de WhatsApp",
   "whatsapp.chat.exclude": "Excluyó un chat de WhatsApp",
   "whatsapp.chat.include": "Volvió a incluir un chat de WhatsApp",
   "whatsapp.proposal.approve": "Aprobó un mensaje propuesto",

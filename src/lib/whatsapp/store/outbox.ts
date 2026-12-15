@@ -26,6 +26,10 @@ export function generateOutgoingId() {
   return "3EB0" + createHash("sha256").update(data).digest("hex").slice(0, 18).toUpperCase();
 }
 
+export function firstReplyDue(now: Date) {
+  return new Date(Math.floor(+now + 4000 + Math.random() * 1300));
+}
+
 export function enqueue(input: Outgoing, tx?: Prisma.TransactionClient) {
   return tx ? enqueueInside(tx, input) : storeTransaction(client => enqueueInside(client, input));
 }
@@ -72,8 +76,10 @@ export async function claimNext(leaseEpoch: number) {
       data: { status: "sending", leaseEpoch, attempts: { increment: 1 } },
     });
     if (!count) return null;
-    const { textEnc, ...row } = await tx.waOutbox.findUniqueOrThrow({ where: { id: next.id } });
-    return { ...row, leaseEpoch, text: decrypt(textEnc!) };
+    const { textEnc, agentRun, ...row } = await tx.waOutbox.findUniqueOrThrow({
+      where: { id: next.id }, include: { agentRun: { select: { trigger: true } } },
+    });
+    return { ...row, leaseEpoch, text: decrypt(textEnc!), trigger: agentRun?.trigger };
   });
 }
 

@@ -1,5 +1,5 @@
 // Orden común del store y el panel dentro de cada transacción:
-// WaConnection (si corresponde), avisos de identidad, historial, teléfono o claves,
+// WaConnection (si corresponde), avisos de identidad, historial, teléfono, claves o seguimientos,
 // WaChat, CRM y por último WaOutbox/WaMessage. Omitir los pasos innecesarios.
 // Un chat se toma con lockChat. Para varios, bloquear el conjunto completo
 // por id ANTES de escribir y limitar la escritura a los ids bloqueados.
@@ -15,6 +15,12 @@ type Id = { id: string };
 // el panel debe reservar todos los avisos que va a necesitar de una vez.
 export async function lockHistoryPurge(tx: Tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(873, 1)`;
+}
+
+// Serializa cada reserva global con su contador de PostgreSQL. No se
+// mantiene el bloqueo durante llamadas externas ni durante el tecleo.
+export async function lockFollowUps(tx: Tx) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(876, 1)`;
 }
 
 // Baileys ya serializa las escrituras de claves en memoria. Proteger

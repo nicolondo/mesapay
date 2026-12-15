@@ -1,5 +1,6 @@
 import { lockCrmPhones } from "./locks";
 import { storeTransaction } from "./retry";
+import { followUpDue } from "../agent/followUpPolicy";
 import { onInbound } from "../agent/schedule";
 import { databaseNow } from "./clock";
 import { recordCrmActivity } from "../crm";
@@ -85,9 +86,27 @@ export async function recordInTransaction(tx: Prisma.TransactionClient, input: I
     });
   }
   const newer = (date: Date | null) => !date || date <= sentAt;
+  // Una reacción también invalida el silencio, pero no genera respuesta.
+  // El historial anterior al último mensaje no reabre ciclos agotados.
+  const reset = !fromMe && author === "contact" && (input.source === "live" || newer(chat.lastMessageAt));
+  const reschedule = reset || newer(chat.lastMessageAt);
+  if (reset && chat.lastInboundAt) {
+    await tx.waOutbox.updateMany({
+      where: { chatId, agentRun: { trigger: "followup" }, OR: [
+        { status: { in: ["proposed", "queued"] } }, { status: "sending", socketWriteAt: null },
+      ] },
+      data: { status: "cancelled", cancelReason: "superseded" },
+    });
+  }
+  const config = reschedule && chat.agentMode === "support" && !human
+    ? await tx.waAgentSettings.findUnique({ where: { id: "platform" }, select: { followUpDays: true } }) : null;
+  const last = newer(chat.lastMessageAt) ? sentAt : chat.lastMessageAt!;
   await tx.waChat.update({
     where: { id: chatId },
     data: {
+      ...(reset ? { followUpCount: 0 } : {}),
+      ...(reschedule ? { nextFollowUpAt: config && (chat.lastInboundAt || reset)
+        ? followUpDue(last, reset ? 0 : chat.followUpCount, config.followUpDays) : null } : {}),
       ...(human && !chat.optedOutAt && chat.agentState !== "opted_out" ? {
         agentState: "paused_human", pausedAt: new Date(Math.min(+sentAt, +await databaseNow(tx))), pausedReason: "owner_phone",
         pendingSince: null, replyDueAt: null, nextFollowUpAt: null,

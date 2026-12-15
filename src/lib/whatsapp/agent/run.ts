@@ -10,7 +10,8 @@ import { cancelForOptOut, lockChat } from "../store/chats";
 import { databaseNow } from "../store/clock";
 import { activeConnection, lockActiveLease, sessionCanResume, sessionOpen } from "../store/connection";
 import { readPreviousReplies, readThread } from "../store/messages";
-import { enqueue } from "../store/outbox";
+import { runFollowUp } from "./followUp";
+import { enqueue, firstReplyDue } from "../store/outbox";
 import { chatLimits, dailyQuota } from "./availability";
 import { type ClaudeClient, modelName, respond, usage } from "./client";
 import type { JudgeClient } from "./judge";
@@ -76,9 +77,13 @@ export async function recoverRuns(epoch: number, notify: Notify = sendPushToUser
         SELECT 1 FROM "WaAgentRun" r WHERE r."chatId" = c.id AND r.outcome IS NULL
       )) OR EXISTS (
         SELECT 1 FROM "WaAgentRun" r WHERE r."chatId" = c.id AND r.outcome IS NULL
-          AND r.trigger = 'inbound' ${staleOnly ? Prisma.sql`AND r."startedAt" <= ${cutoff}` : Prisma.empty}
+          AND r.trigger IN ('inbound', 'followup') ${staleOnly ? Prisma.sql`AND r."startedAt" <= ${cutoff}` : Prisma.empty}
       )`);
     if (!ids.length) return null;
+    // El seguimiento ya reservó el intervalo siguiente antes de llamar
+    // al modelo. Al recuperar no convertirlo en una respuesta al cliente.
+    await tx.waAgentRun.updateMany({ where: { chatId: { in: ids }, outcome: null, trigger: "followup",
+      startedAt: staleOnly ? { lte: cutoff } : undefined }, data: { outcome: "error", finishedAt: now } });
     const interrupted = await tx.waAgentRun.findMany({ where: { chatId: { in: ids }, outcome: null, trigger: "inbound",
       startedAt: staleOnly ? { lte: cutoff } : undefined },
       orderBy: [{ chatId: "asc" }, { id: "asc" }],
@@ -138,7 +143,7 @@ async function claim(epoch: number) {
         data: { ...idle, pausedAt: null, pausedReason: null, version },
       });
     }
-    if (!candidate) return;
+    if (!candidate) return config.followUpDays.length ? "followup" as const : undefined;
     const where = { id: candidate.id, version: candidate.version, agentState: "pending" as const };
     const next = nextOpening(now, config.businessHours);
     if (+next > +now) {
@@ -203,7 +208,7 @@ async function claim(epoch: number) {
   });
 }
 
-type Job = NonNullable<Awaited<ReturnType<typeof claim>>>;
+type Job = Exclude<Awaited<ReturnType<typeof claim>>, undefined | "followup">;
 function allowed(c: WaChat, job: Job) {
   return !c.identityConflictAt && !c.optedOutAt && c.storage === "full" && c.agentMode === job.run.mode &&
     ["pending", "running"].includes(c.agentState) && c.leadId === job.link.leadId &&
@@ -232,7 +237,7 @@ async function escalate(tx: Tx, job: Target, reason: EscalationReason, now: Date
 }
 
 async function queueReply(tx: Tx, job: Job, messages: string[], now: Date) {
-  let due = +now + 4000 + Math.random() * 1300;
+  let due = +firstReplyDue(now);
   for (const [n, text] of messages.entries()) {
     // El transporte añade el tiempo de tecleo visible de cada mensaje.
     const row = await enqueue({ chatId: job.chat.id, author: "agent", agentRunId: job.run.id,
@@ -246,6 +251,7 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
   await recoverRuns(epoch, notify, true);
   const job = await claim(epoch);
   if (!job) return false;
+  if (job === "followup") return runFollowUp(epoch, client, judge, signal);
   const { chat, run, link, config } = job;
   if (job.budget) {
     if (job.warn) await alertOwner(notify, link.userId, "budget");

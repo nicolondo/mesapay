@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { claudeClient, respond, retry, usage } from "./client";
 import { nextOpening } from "./schedule";
 import { ToolSession, tools } from "./tools";
-import { validateReply } from "./validate";
+import { followUpDue, validFollowUpDays } from "./followUpPolicy";
+import { checkReply, validateReply } from "./validate";
 
 describe("response gate", () => {
   it.each([
@@ -102,4 +103,24 @@ it("retries connection failures including timeouts and respects server vetoes", 
     new Headers({ "x-should-retry": "false" })));
   await expect(retry(refused, undefined, delay)).rejects.toThrow();
   expect(refused).toHaveBeenCalledOnce();
+});
+
+it("uses at most three relative whole-day support intervals and disables invalid lists", () => {
+  const now = new Date();
+  expect(validFollowUpDays([])).toBe(true);
+  expect(followUpDue(now, 0, [])).toBeNull();
+  expect(followUpDue(now, 1, [1, 1, 365])).toEqual(new Date(+now + 86_400_000));
+  expect(followUpDue(now, 3, [1, 2, 3])).toBeNull();
+  for (const days of [[1, 2, 3, 4], [1, 0], [-1], [1.5], [366]]) {
+    expect(validFollowUpDays(days)).toBe(false);
+    expect(followUpDue(now, 0, days)).toBeNull();
+  }
+});
+
+it("requires a single brief support question without links or even approved monetary amounts", () => {
+  for (const mensajes of [["Hola"], ["Hola", "¿Todo bien?"], ["x".repeat(240) + "?"],
+    ["¿Te sirve $500?"], ["¿Viste https://mesapay.co?"]]) {
+    expect(checkReply({ mensajes }, "$500", true).messages).toBeUndefined();
+  }
+  expect(checkReply({ mensajes: ["How is your printer working?"] }, "", true).messages).toHaveLength(1);
 });

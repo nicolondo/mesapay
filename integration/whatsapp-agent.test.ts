@@ -7,6 +7,7 @@ import { acquire, readConnection, release, writeConnection } from "../src/lib/wh
 import { databaseNow } from "../src/lib/whatsapp/store/clock";
 import * as clock from "../src/lib/whatsapp/store/clock";
 import { enqueue } from "../src/lib/whatsapp/store/outbox";
+import { approveProposal, listProposals, rejectProposal } from "../src/lib/whatsapp/panel/proposals";
 import { recordMessage } from "../src/lib/whatsapp/store/messages";
 import { FakeTransport } from "../src/lib/whatsapp/fakeTransport";
 import { ToolSession } from "../src/lib/whatsapp/agent/tools";
@@ -70,7 +71,7 @@ beforeEach(async () => {
     businessHours: { start: "00:00", end: "24:00" } } })).id;
   epoch = (await acquire(owner))!;
   const bucket = Math.floor((+(await databaseNow()) - 5 * 3600000) / day);
-  for (const b of [bucket, bucket + 1]) for (const kind of ["daily", "budget-notice"])
+  for (const b of [bucket, bucket + 1, bucket + 2]) for (const kind of ["daily", "budget-notice"])
     quotaKeys.add(createHash("sha256").update("wa:" + kind + ":" + owner + ":" + b).digest("hex"));
 });
 afterEach(async () => {
@@ -1351,4 +1352,289 @@ it("replays the entire database commit after 40P01 and 40001 without repeating C
     expect(await queue(c.id)).toHaveLength(1);
     expect(await db.waAgentRun.count({ where: { chatId: c.id } })).toBe(1);
   } finally { commit.mockRestore(); }
+});
+
+async function support(silence = 4, contact = true) {
+  const c = await chat();
+  const last = +(await databaseNow()) - silence * day;
+  if (contact) await recordMessage({ chatId: c.id, source: "history", fromMe: false, waMessageId: randomUUID(),
+    text: "La impresora de la cocina se queda en pausa", sentAt: new Date(last - 60_000) });
+  await recordMessage({ chatId: c.id, source: "history", fromMe: true, waMessageId: randomUUID(),
+    text: "Prueba a reconectarla", sentAt: new Date(last) });
+  const version = (await current(c.id)).version;
+  expect(await transitionChat(c.id, version, { agentMode: "support" })).toBe(true);
+  return current(c.id);
+}
+
+const question = "¿Cómo les ha ido con la impresora de la cocina?";
+
+it.each([true, false])("support followup respects approval=%s and ends the cycle without a second message", async approval => {
+  await configure({ followUpDays: [3], followUpNeedsApproval: approval });
+  const c = await support();
+  send.mockResolvedValue(answer(question));
+  await Promise.all([run(), run()]);
+  expect(send).toHaveBeenCalledOnce();
+  const req = send.mock.calls[0][0];
+  expect(req.messages.at(-1)?.role).toBe("system");
+  expect(JSON.parse(String(req.messages.at(-1)?.content))).toMatchObject({ motivo: "seguimiento", diasSilencio: 4 });
+  expect(JSON.stringify(req.system)).not.toContain("diasSilencio");
+  expect(req.tools).toBeUndefined();
+  expect(JSON.stringify(review.mock.calls[0][0].system)).toContain("seguimiento de soporte");
+  expect(JSON.stringify(req.messages)).toContain("Prueba a reconectarla");
+  expect(review).toHaveBeenCalledOnce();
+  const rows = await queue(c.id);
+  expect(rows).toHaveLength(1);
+  expect(rows[0].status).toBe(approval ? "proposed" : "queued");
+  expect(await db.waAgentRun.findUnique({ where: { id: rows[0].agentRunId! } })).toMatchObject({
+    trigger: "followup", mode: "support", judgeVerdict: "permitir", outcome: "replied",
+  });
+  const socket = new FakeTransport();
+  if (approval) {
+    expect((await listProposals()).proposals).toMatchObject([{ id: rows[0].id, text: question }]);
+    await sendNext(epoch, socket, new AbortController().signal, async () => {});
+    expect(socket.sent).toHaveLength(0);
+    await approveProposal(rows[0].id);
+  }
+  await deliver(c.id, socket);
+  expect(socket.sent.map(m => m.text)).toEqual([question]);
+  expect(socket.reads).toHaveLength(0);
+  expect(await current(c.id)).toMatchObject({ followUpCount: 1, nextFollowUpAt: null, agentState: "idle" });
+  const time = vi.spyOn(clock, "databaseNow").mockResolvedValue(new Date(+await databaseNow() + 10 * day));
+  try { expect(await run()).toBe(false); } finally { time.mockRestore(); }
+  expect(send).toHaveBeenCalledOnce();
+  await incoming(c.id);
+  const restarted = await current(c.id);
+  expect(restarted.followUpCount).toBe(0);
+  expect(restarted.nextFollowUpAt).toEqual(new Date(+restarted.lastMessageAt! + 3 * day));
+});
+
+it("support followup expires on inbound before approval, including a reaction", async () => {
+  await configure({ followUpDays: [2] });
+  const c = await support();
+  send.mockResolvedValue(answer(question));
+  await run();
+  const [proposal] = await queue(c.id);
+  expect(proposal.status).toBe("proposed");
+  await recordMessage({ chatId: c.id, fromMe: false, kind: "reaction", source: "live",
+    waMessageId: randomUUID(), sentAt: await databaseNow() }, { epoch });
+  await expect(approveProposal(proposal.id)).rejects.toThrow();
+  expect(await queue(c.id)).toMatchObject([{ status: "cancelled", cancelReason: "superseded" }]);
+  expect(await run()).toBe(false);
+});
+
+it("support followup cancels the proposal when the customer writes, even after approval during typing", async () => {
+  await configure({ followUpDays: [1] });
+  const c = await support();
+  send.mockResolvedValue(answer(question));
+  await run();
+  const [proposal] = await queue(c.id);
+  await approveProposal(proposal.id);
+  await db.waOutbox.update({ where: { id: proposal.id }, data: { notBefore: await databaseNow() } });
+  const socket = new FakeTransport();
+  await sendNext(epoch, socket, new AbortController().signal, async () => { await incoming(c.id); });
+  expect(socket.sent).toHaveLength(0);
+  expect(await queue(c.id)).toMatchObject([{ status: "cancelled" }]);
+  expect(await current(c.id)).toMatchObject({ agentState: "pending", followUpCount: 0 });
+});
+
+it.each(["judge", "format", "tool", "network"])("support followup silently reschedules a %s failure", async failure => {
+  await configure({ followUpDays: [2] });
+  const c = await support();
+  const now = await databaseNow();
+  send.mockResolvedValue(answer(question));
+  if (failure === "judge") review.mockResolvedValue(decision("precio"));
+  if (failure === "format") send.mockResolvedValue(answer("Hola", "¿Todo bien?"));
+  if (failure === "tool") send.mockResolvedValue(call("escalar_al_dueno", { codigo: "other", nota: "private" }));
+  if (failure === "network") send.mockRejectedValue(new Error("offline"));
+  expect(await run()).toBe(true);
+  if (failure === "judge") expect(review).toHaveBeenCalledTimes(2);
+  if (failure === "format") expect(send).toHaveBeenCalledTimes(2);
+  const after = await current(c.id);
+  expect(after).toMatchObject({ agentState: "idle", escalationCode: null, followUpCount: 0 });
+  expect(+after.nextFollowUpAt!).toBeGreaterThanOrEqual(+now + 2 * day);
+  expect(await queue(c.id)).toHaveLength(0);
+  expect(notify).not.toHaveBeenCalled();
+  expect(await db.crmActivity.count({ where: { leadId: c.leadId!, type: "note" } })).toBe(0);
+});
+
+it("support followup respects opening, the shared budget, the daily cap and disabled settings", async () => {
+  const c = await support();
+  expect(await run()).toBe(false);
+  const now = await databaseNow();
+  const start = (now.getUTCHours() + 2) % 24;
+  await configure({ followUpDays: [2], businessHours: { start, end: (start + 1) % 24, timeZone: "UTC" } });
+  expect(await run()).toBe(false);
+  await configure({ businessHours: { start: 0, end: 24 }, dailyBudgetRuns: 0 });
+  expect(await run()).toBe(false);
+  await configure({ dailyBudgetRuns: 1 });
+  const middle = new Date(now);
+  middle.setUTCHours(17, 0, 0, 0);
+  const time = vi.spyOn(clock, "databaseNow").mockResolvedValue(middle);
+  try {
+    const other = await support();
+    await db.waAgentRun.createMany({ data: Array.from({ length: 20 }, (_, n) => ({
+      chatId: other.id, mode: "support" as const, trigger: "followup" as const, model: "fake",
+      startedAt: new Date(+middle - (n + 2) * 3600_000 / 2), outcome: "no_reply" as const, chatVersionAtStart: 0,
+    })) });
+    expect(await run()).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    await db.waAgentRun.deleteMany({ where: { chatId: other.id } });
+    send.mockResolvedValue(answer(question));
+    expect(await run()).toBe(true);
+    expect((await agentAvailability(c.id)).dailyBudget).toBe("exhausted");
+    time.mockResolvedValue(new Date(+middle + 3600_000));
+    expect(await run()).toBe(false);
+    expect(send).toHaveBeenCalledOnce();
+    expect(notify).not.toHaveBeenCalled();
+  } finally { time.mockRestore(); }
+});
+
+it("support followup skips sales, inactive, unsafe, excluded or never contacted chats", async () => {
+  await configure({ followUpDays: [1] });
+  for (const patch of [{ agentMode: "sales" }, { agentMode: "off" }, { agentState: "paused_human", pausedReason: "manual" },
+    { agentState: "escalated" }, { agentState: "opted_out" }, { optedOutAt: await databaseNow() },
+    { storage: "excluded" }, { identityConflictAt: await databaseNow() }, { kind: "group" }] as const) {
+    const c = await support();
+    await db.waChat.update({ where: { id: c.id }, data: patch });
+  }
+  await support(4, false);
+  await support(0.5);
+  expect(await run()).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+  const active = await support();
+  await writeConnection({ status: "connecting" });
+  expect(await run()).toBe(false);
+  await writeConnection({ status: "open", agentEnabled: false });
+  expect(await run()).toBe(false);
+  expect(await queue(active.id)).toHaveLength(0);
+  expect(send).not.toHaveBeenCalled();
+});
+
+
+it("support followup paces thirty overdue chats across restarts and batches of approvals", async () => {
+  await configure({ followUpDays: [1, 3] });
+  for (let i = 0; i < 30; i++) await support();
+  send.mockResolvedValue(answer(question));
+  const now = await databaseNow();
+  const time = vi.spyOn(clock, "databaseNow").mockResolvedValue(now);
+  try {
+    await Promise.all([run(), run(), run()]);
+    await release(owner, epoch);
+    epoch = (await acquire(owner))!;
+    await recoverRuns(epoch, notify);
+    expect(await run()).toBe(false);
+    expect(send).toHaveBeenCalledOnce();
+    time.mockResolvedValue(new Date(+now + 11 * 60_000));
+    expect(await run()).toBe(true);
+    const { proposals } = await listProposals();
+    expect(proposals).toHaveLength(2);
+    await Promise.all(proposals.map(row => approveProposal(row.id)));
+    time.mockResolvedValue(new Date(+now + 12 * 60_000));
+    const socket = new FakeTransport();
+    const push = () => sendNext(epoch, socket, new AbortController().signal, async () => {});
+    await Promise.all([push(), push()]);
+    expect(socket.sent).toHaveLength(1);
+    await acknowledge(socket.sent[0].messageId, epoch);
+    const sent = await db.waOutbox.findUniqueOrThrow({ where: { waMessageId: socket.sent[0].messageId } });
+    expect(await current(sent.chatId)).toMatchObject({ followUpCount: 1, nextFollowUpAt: new Date(+sent.sentAt! + 3 * day) });
+    await release(owner, epoch);
+    epoch = (await acquire(owner))!;
+    await recoverSending(epoch);
+    await push();
+    expect(socket.sent).toHaveLength(1);
+    time.mockResolvedValue(new Date(+now + 23 * 60_000));
+    await push();
+    expect(socket.sent).toHaveLength(2);
+  } finally { time.mockRestore(); }
+});
+
+it("support followup never repeats a lost run or sends after another lease takes over", async () => {
+  await configure({ followUpDays: [1] });
+  const c = await support();
+  send.mockImplementationOnce(async () => {
+    await release(owner, epoch);
+    epoch = (await acquire(owner))!;
+    await recoverRuns(epoch, notify);
+    return answer(question);
+  });
+  await run().catch(error => { expect(error.message).toBe("WA_LEASE_LOST"); });
+  expect(await run()).toBe(false);
+  expect(await queue(c.id)).toHaveLength(0);
+  expect(await db.waAgentRun.findMany({ where: { chatId: c.id } })).toMatchObject([{ trigger: "followup", outcome: "error" }]);
+  expect(send).toHaveBeenCalledOnce();
+  expect(notify).not.toHaveBeenCalled();
+});
+
+it("support followup stops after explicit rejection until a customer writes", async () => {
+  await configure({ followUpDays: [1] });
+  const c = await support();
+  send.mockResolvedValue(answer(question));
+  await run();
+  const [proposal] = await queue(c.id);
+  await rejectProposal(proposal.id);
+  const time = vi.spyOn(clock, "databaseNow").mockResolvedValue(new Date(+await databaseNow() + 3 * day));
+  try { expect(await run()).toBe(false); } finally { time.mockRestore(); }
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it("support followup discards an obsolete proposal after an incoming question", async () => {
+  await configure({ followUpDays: [1] });
+  const c = await support();
+  send.mockResolvedValue(answer(question));
+  await run();
+  const [proposal] = await queue(c.id);
+  await incoming(c.id);
+  await expect(approveProposal(proposal.id)).rejects.toThrow();
+  expect(await queue(c.id)).toMatchObject([{ status: "cancelled" }]);
+  expect((await current(c.id)).agentState).toBe("pending");
+});
+
+it("support followup measures the second interval from the first send, including delayed approval", async () => {
+  await configure({ followUpDays: [1, 2] });
+  const c = await support(7);
+  send.mockResolvedValue(answer(question));
+  await run();
+  const [proposal] = await queue(c.id);
+  const now = await databaseNow();
+  const time = vi.spyOn(clock, "databaseNow").mockResolvedValue(now);
+  try {
+    await approveProposal(proposal.id);
+    const socket = new FakeTransport();
+    await deliver(c.id, socket);
+    const second = +now + 2 * day;
+    time.mockResolvedValue(new Date(second - 1));
+    expect(await run()).toBe(false);
+    time.mockResolvedValue(new Date(second));
+    expect(await run()).toBe(true);
+    const rows = await queue(c.id);
+    expect(rows.map(r => r.status)).toEqual(["sent", "proposed"]);
+    await approveProposal(rows[1].id);
+    await deliver(c.id, socket);
+    expect(socket.sent).toHaveLength(2);
+    expect(await current(c.id)).toMatchObject({ followUpCount: 2, nextFollowUpAt: null });
+  } finally { time.mockRestore(); }
+});
+
+it("support followup cannot overwrite an inbound while the judge is deciding", async () => {
+  await configure({ followUpDays: [2], followUpNeedsApproval: false });
+  const c = await support();
+  send.mockResolvedValue(answer(question));
+  review.mockImplementationOnce(async () => { await incoming(c.id); return decision(); });
+  await run();
+  expect(await current(c.id)).toMatchObject({ agentState: "pending", followUpCount: 0 });
+  expect(await queue(c.id)).toHaveLength(0);
+  expect(await db.waAgentRun.findFirst({ where: { chatId: c.id } })).toMatchObject({ outcome: "superseded" });
+  expect(notify).not.toHaveBeenCalled();
+});
+
+it.each([{ days: [] }, { days: [1] }])("support followup rechecks automation permissions at dispatch %#", async ({ days }) => {
+  await configure({ followUpDays: [1], followUpNeedsApproval: false });
+  const c = await support();
+  send.mockResolvedValue(answer(question));
+  await run();
+  await configure({ followUpDays: days, followUpNeedsApproval: true });
+  const socket = new FakeTransport();
+  await deliver(c.id, socket);
+  expect(socket.sent).toHaveLength(0);
+  expect(await queue(c.id)).toMatchObject([{ status: "cancelled" }]);
 });

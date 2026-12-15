@@ -42,11 +42,12 @@ export function judgeClient(injected?: Anthropic): JudgeClient {
   };
 }
 
-export type JudgeInput = { customer: string[]; previous?: string[]; candidate: string[]; facts: string };
+export type JudgeInput = { customer: string[]; previous?: string[]; candidate: string[]; facts: string; followUp?: boolean };
 export function judgeRequest(input: JudgeInput): JudgeRequest {
   return {
     model: judgeModel(), max_tokens: 4000,
-    system: [instructions + "\n\nFicha de producto\n" + product, "Datos aprobados\n" + (input.facts || "Sin datos adicionales.")]
+    system: [instructions + "\n\nFicha de producto\n" + product, "Datos aprobados\n" + (input.facts || "Sin datos adicionales."),
+      ...(input.followUp ? ["Este es un seguimiento de soporte. Permite sólo una consulta breve y respetuosa sobre cómo va el servicio, en el idioma del cliente. Bloquea como dato_no_respaldado cualquier venta, precio, oferta, presión o contacto después de una petición de baja, aunque el producto o el importe consten en la ficha."] : [])]
       .map(text => ({ type: "text" as const, text, cache_control: { type: "ephemeral" as const, ttl: "1h" as const } })),
     messages: [{ role: "user", content: JSON.stringify({
       ultimos_mensajes_del_cliente: input.customer.slice(-5),

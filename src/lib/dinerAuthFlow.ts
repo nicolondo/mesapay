@@ -53,12 +53,7 @@ export function pathWithSignedInQuery(path: string): string {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
-export function withSignedInQuery(path: string): string {
-  if (typeof window !== "undefined") {
-    return pathWithSignedInQuery(path);
-  }
-  return pathWithSignedInQuery(path);
-}
+export const withSignedInQuery = pathWithSignedInQuery;
 
 export function consumeSignedInQuery(): boolean {
   if (typeof window === "undefined") return false;
@@ -68,13 +63,4 @@ export function consumeSignedInQuery(): boolean {
   const next = `${url.pathname}${url.search}${url.hash}`;
   window.history.replaceState(null, "", next);
   return true;
-}
-
-export function tryCloseAuxiliaryTab() {
-  if (typeof window === "undefined") return;
-  try {
-    window.close();
-  } catch {
-    /* El navegador suele ignorar close() en pestañas abiertas desde el correo. */
-  }
 }

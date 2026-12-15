@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { BackToMenu } from "../../BackToMenu";
-import { dinerAuthHref, dinerMenuReturn, dinerPostAuthReturn } from "@/lib/dinerMenuReturn";
+import { dinerAuthDestination, dinerAuthHref, dinerMenuReturn } from "@/lib/dinerMenuReturn";
 import { pathWithSignedInQuery } from "@/lib/dinerAuthFlow";
 import { notFound, redirect } from "next/navigation";
 import { headers } from "next/headers";
@@ -34,14 +34,17 @@ export default async function MagicLinkPage({
   params,
   searchParams,
 }: {
-  searchParams: Promise<{ from?: string | string[] }>;
+  searchParams: Promise<{ from?: string | string[]; callbackUrl?: string | string[] }>;
   params: Promise<{ slug: string; token: string }>;
 }) {
   const { slug, token } = await params;
-  const { from } = await searchParams;
+  const { from, callbackUrl } = await searchParams;
   const rawFrom = typeof from === "string" ? from : null;
   const menu = dinerMenuReturn(slug, rawFrom);
-  const postAuth = dinerPostAuthReturn(slug, rawFrom);
+  const postAuth = dinerAuthDestination(slug, {
+    from: rawFrom,
+    callbackUrl: typeof callbackUrl === "string" ? callbackUrl : null,
+  });
   const t = await getTranslations("customerAuth");
 
   const tenant = await db.restaurant.findUnique({

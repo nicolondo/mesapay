@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { getDiner } from "@/lib/dinerSession";
 import { MAGIC_LINK_TTL_MS } from "@/lib/magicLink";
-import { dinerPostAuthReturn } from "@/lib/dinerMenuReturn";
+import { dinerAuthDestination } from "@/lib/dinerMenuReturn";
 import { DinerLogin } from "./DinerLogin";
 
 export const dynamic = "force-dynamic";
@@ -29,10 +29,10 @@ export default async function TenantDinerLoginPage({
   searchParams,
 }: {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ from?: string | string[] }>;
+  searchParams: Promise<{ from?: string | string[]; callbackUrl?: string | string[] }>;
 }) {
   const { slug } = await params;
-  const { from } = await searchParams;
+  const { from, callbackUrl } = await searchParams;
   const tenant = await db.restaurant.findUnique({
     where: { slug },
     select: { id: true, name: true },
@@ -42,7 +42,12 @@ export default async function TenantDinerLoginPage({
   // Ya tiene sesión en ESTE comercio: no hay nada que hacer acá.
   const diner = await getDiner(tenant.id);
   if (diner) {
-    redirect(dinerPostAuthReturn(slug, typeof from === "string" ? from : null));
+    redirect(
+      dinerAuthDestination(slug, {
+        from: typeof from === "string" ? from : null,
+        callbackUrl: typeof callbackUrl === "string" ? callbackUrl : null,
+      }),
+    );
   }
 
   return <DinerLogin ttlMinutes={MAGIC_LINK_TTL_MS / 60000} slug={slug} restaurantName={tenant.name} />;

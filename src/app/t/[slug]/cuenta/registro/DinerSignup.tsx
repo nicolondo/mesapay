@@ -2,7 +2,6 @@
 
 import { resolveLoginIdentifier } from "@/lib/customerIdentity";
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { BackToMenu } from "../BackToMenu";
 import { dinerAuthHref } from "@/lib/dinerMenuReturn";
@@ -35,7 +34,6 @@ export function DinerSignup({
 }) {
   const t = useTranslations("customerAuth");
   const tLegal = useTranslations("legal");
-  const router = useRouter();
   const [name, setName] = useState("");
   const [cedula, setCedula] = useState("");
   const [email, setEmail] = useState("");

@@ -1,13 +1,13 @@
 "use client";
 
 import { Suspense, useEffect, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { BackToMenu } from "../BackToMenu";
 import {
+  dinerAuthDestination,
   dinerAuthHref,
   dinerMenuReturn,
-  dinerPostAuthReturn,
 } from "@/lib/dinerMenuReturn";
 import { withSignedInQuery } from "@/lib/dinerAuthFlow";
 import { DinerMagicWaitPoller } from "../DinerMagicWaitPoller";
@@ -34,11 +34,13 @@ type Mode = "password" | "magic" | "magic_sent" | "not_found";
 
 function Inner({ slug, restaurantName, ttlMinutes }: LoginProps) {
   const t = useTranslations("customerAuth");
-  const router = useRouter();
   const search = useSearchParams();
   const rawFrom = search.get("from");
+  const rawCallback = search.get("callbackUrl");
   const menu = dinerMenuReturn(slug, rawFrom);
-  const returnTo = dinerPostAuthReturn(slug, rawFrom);
+  // Desde la carta vuelve a la carta (con su mesa); desde «Mi cuenta», a
+  // «Mi cuenta». Ambos validados: nunca sale del comercio.
+  const returnTo = dinerAuthDestination(slug, { from: rawFrom, callbackUrl: rawCallback });
   const [magicExpiresAtMs] = useState(() => Date.now() + ttlMinutes * 60_000);
 
   const [mode, setMode] = useState<Mode>("password");
@@ -113,6 +115,7 @@ function Inner({ slug, restaurantName, ttlMinutes }: LoginProps) {
         body: JSON.stringify({
           identifier,
           returnTo: rawFrom ?? undefined,
+          callbackUrl: rawCallback ?? undefined,
         }),
       });
       const data = await res.json();
@@ -170,16 +173,17 @@ function Inner({ slug, restaurantName, ttlMinutes }: LoginProps) {
           <>
             <DinerMagicWaitPoller
               slug={slug}
-              returnPath={rawFrom ?? returnTo}
+              returnPath={returnTo}
               expiresAtMs={magicExpiresAtMs}
             />
             <div ref={feedback} role="status" tabIndex={-1} className="outline-none">
               <h1 className="font-display text-3xl tracking-[-0.015em] mb-2">
                 {t("magicSentTitle")}
               </h1>
-              <p className="text-sm text-muted mb-6 break-words">
+              <p className="text-sm text-muted mb-3 break-words">
                 {t("magicSentBody", { email: sentTo, minutes: ttlMinutes })}
               </p>
+              <p className="text-sm text-muted mb-6">{t("magicSentSameBrowser")}</p>
             </div>
             <button
               type="button"

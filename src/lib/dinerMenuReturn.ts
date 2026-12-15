@@ -32,3 +32,29 @@ export function dinerPostAuthReturn(slug: string, raw?: string | null) {
   if (dest === cuenta || dest.startsWith(`${cuenta}/`)) return menu;
   return dest;
 }
+
+/**
+ * Parámetros de retorno de las pantallas de acceso del comensal:
+ * - `from`: la carta (con su mesa) de la que salió; manda si viene.
+ * - `callbackUrl`: otra página del comercio, p. ej. «Mi cuenta», cuando la
+ *   pantalla de acceso se abrió desde ahí y no desde la carta.
+ */
+export type DinerAuthReturn = { from?: string | null; callbackUrl?: string | null };
+
+/** Destino validado tras iniciar sesión, registrarse o canjear el enlace. */
+export function dinerAuthDestination(slug: string, { from, callbackUrl }: DinerAuthReturn) {
+  if (from?.trim()) return dinerPostAuthReturn(slug, from);
+  if (callbackUrl?.trim()) return dinerLoginReturn(slug, callbackUrl.trim());
+  return `/t/${slug}/menu`;
+}
+
+/**
+ * Los mismos parámetros, ya validados, para propagarlos a otra URL (el
+ * enlace del correo). Devuelve "" cuando el destino es la carta sin mesa.
+ */
+export function dinerAuthReturnQuery(slug: string, ret: DinerAuthReturn) {
+  const dest = dinerAuthDestination(slug, ret);
+  if (dest === `/t/${slug}/menu`) return "";
+  const key = ret.from?.trim() ? "from" : "callbackUrl";
+  return new URLSearchParams({ [key]: dest }).toString();
+}

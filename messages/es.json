@@ -1575,6 +1575,7 @@
     "magicSubmitting": "Enviando…",
     "magicSentTitle": "Revisa tu correo",
     "magicSentBody": "Enviamos el enlace a {email}. Vence en {minutes} minutos.",
+    "magicSentSameBrowser": "Ábrelo en este mismo navegador para seguir donde estabas. Si se abrió en otra aplicación (por ejemplo, la de tu correo), mantén presionado el enlace, cópialo y pégalo en la barra de direcciones de este navegador, o entra con tu contraseña si tienes una.",
     "magicMissing": "No encontramos una cuenta ni un cliente con ese dato en {restaurant}.",
     "magicCreate": "Crear mi cuenta",
     "magicAnother": "Probar con otro dato",

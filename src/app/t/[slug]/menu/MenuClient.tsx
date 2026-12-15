@@ -4,7 +4,7 @@ import { startTransition } from "react";
 import { useApplePaySupport } from "@/lib/browser/capabilities";
 import { useChargeDeclineText } from "@/lib/useChargeDeclineText";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 // Bloqueo del scroll del fondo (position: fixed en el body): la carta
 // scrollea en la ventana, así que al abrir la lista de categorías se bloquea
 // el body. Compartido con los menús móviles del operador y del admin.
@@ -16,7 +16,6 @@ import {
   markDinerAuthReturn,
   peekDinerAuthReturn,
   takeDinerAuthReturn,
-  tryCloseAuxiliaryTab,
 } from "@/lib/dinerAuthFlow";
 import { shouldRunAutoIdentify } from "@/lib/dinerAutoIdentify";
 import {
@@ -333,7 +332,7 @@ export function MenuClient({
   const [hydrated, setHydrated] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const autoIdentifyRan = useRef(false);
-  const pendingSignedInBanner = useRef(false);
+  const signedInChecked = useRef(false);
   // Aviso «¡Agregado!» que apunta al botón del carrito: sale sólo con el
   // primer plato de cada carrito y se va solo a los 2 s (ver ./cartHint.ts).
   // Mientras la hoja del plato está abierta el dock no se pinta, así que el
@@ -882,7 +881,6 @@ export function MenuClient({
     }
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const subtotal = cart.reduce((s, l) => s + l.priceCents * l.qty, 0);
@@ -1023,49 +1021,54 @@ export function MenuClient({
     }
   }
 
+  // Vuelta tras iniciar sesión (`?signedIn=1`): aviso breve, una sola vez.
+  // La carta NUNCA intenta cerrar su pestaña: puede ser la única que tiene
+  // el comensal (QR abierto desde la cámara o desde el enlace del correo).
   useEffect(() => {
-    if (!hydrated || readOnly) return;
-    tryCloseAuxiliaryTab();
-    if (!pendingSignedInBanner.current && consumeSignedInQuery()) {
-      pendingSignedInBanner.current = true;
-    }
-    let hideSession: ReturnType<typeof setTimeout> | undefined;
-    let hideIdentify: ReturnType<typeof setTimeout> | undefined;
-    if (pendingSignedInBanner.current && diner) {
-      pendingSignedInBanner.current = false;
+    if (!hydrated || readOnly || signedInChecked.current) return;
+    signedInChecked.current = true;
+    if (consumeSignedInQuery() && diner) {
       const label = diner.name ?? diner.email;
       startTransition(() => setSessionStatus(label));
-      hideSession = setTimeout(() => setSessionStatus(null), 6000);
     }
-    const marker = peekDinerAuthReturn(tenant.slug);
-    if (
-      diner &&
-      marker &&
-      shouldRunAutoIdentify(marker, activeOrder?.id) &&
-      !autoIdentifyRan.current
-    ) {
-      autoIdentifyRan.current = true;
-      takeDinerAuthReturn(tenant.slug);
-      void (async () => {
-        const result = await identifyDiner();
-        if (!result) return;
-        if (result.discountPct) {
-          startTransition(() =>
-            setIdentifyNotice({ kind: "discount", pct: result.discountPct! }),
-          );
-        } else {
-          startTransition(() =>
-            setIdentifyNotice({ kind: "named", name: result.name }),
-          );
-        }
-        hideIdentify = setTimeout(() => setIdentifyNotice(null), 8000);
-      })();
-    }
-    return () => {
-      if (hideSession) clearTimeout(hideSession);
-      if (hideIdentify) clearTimeout(hideIdentify);
-    };
-  }, [hydrated, readOnly, diner, activeOrder?.id, tenant.slug]);
+  }, [hydrated, readOnly, diner]);
+
+  // Identificarse con un cierre fresco (pedido y comensal actuales) sin que
+  // el efecto dependa de la función, que cambia en cada render.
+  const runAutoIdentify = useEffectEvent(async () => {
+    const result = await identifyDiner();
+    if (!result) return;
+    setIdentifyNotice(
+      result.discountPct
+        ? { kind: "discount", pct: result.discountPct }
+        : { kind: "named", name: result.name },
+    );
+  });
+
+  // Autoidentificación: sólo si ESTA pestaña dejó el marcador al tocar
+  // «¿Tienes cuenta?» y el pedido abierto es el mismo. El marcador se borra
+  // antes de llamar, así que recargar o ir atrás no lo repite.
+  const hasDiner = diner !== null;
+  const activeOrderId = activeOrder?.id ?? null;
+  useEffect(() => {
+    if (!hydrated || readOnly || !hasDiner || autoIdentifyRan.current) return;
+    if (!shouldRunAutoIdentify(peekDinerAuthReturn(tenant.slug), activeOrderId)) return;
+    autoIdentifyRan.current = true;
+    takeDinerAuthReturn(tenant.slug);
+    startTransition(() => void runAutoIdentify());
+  }, [hydrated, readOnly, hasDiner, activeOrderId, tenant.slug]);
+
+  useEffect(() => {
+    if (!sessionStatus) return;
+    const id = setTimeout(() => setSessionStatus(null), 6000);
+    return () => clearTimeout(id);
+  }, [sessionStatus]);
+
+  useEffect(() => {
+    if (!identifyNotice) return;
+    const id = setTimeout(() => setIdentifyNotice(null), 8000);
+    return () => clearTimeout(id);
+  }, [identifyNotice]);
 
   /**
    * «Revisar» antes de enviar (sólo personal, cuenta ya abierta): el
@@ -1350,7 +1353,7 @@ export function MenuClient({
                 onPointerUp={(e) => onSearchInputPointerUp(e.currentTarget)}
                 placeholder={tMenu("searchPlaceholder")}
                 aria-label={tMenu("searchPlaceholder")}
-                className="w-full h-10 pl-9 pr-9 rounded-full border border-hairline bg-paper text-sm focus:outline-none focus:border-terracotta"
+                className="mp-menu-search w-full h-10 pl-9 pr-9 rounded-full border border-hairline bg-paper text-sm focus:outline-none focus:border-terracotta"
               />
               <svg
                 aria-hidden="true"

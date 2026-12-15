@@ -993,3 +993,13 @@ input[type="time"] {
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+/* Buscador de la carta: conserva type="search" (teclado con «Buscar») pero
+   oculta el ⓧ nativo de WebKit/Blink; la ✕ propia limpia y cierra el
+   teclado. Con los dos se veían dos botones de borrar. */
+.mp-menu-search::-webkit-search-cancel-button,
+.mp-menu-search::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}

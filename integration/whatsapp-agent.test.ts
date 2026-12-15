@@ -634,11 +634,15 @@ it.each([["Please stop contacting me", "won’t contact"], ["Não me escreva mai
 it("can combine an opt-out and a requested human handoff without sending another message", async () => {
   const c = await chat();
   await incoming(c.id, "no me contacten más y cancelen mi cuenta");
+  const proposal = await enqueue({ chatId: c.id, author: "agent", text: "seguimiento",
+    status: "proposed", idempotencyKey: randomUUID() });
   const stop = call("no_contactar", {});
   stop.content.push(...call("escalar_al_dueno", { codigo: "other", nota: "cancelación" }).content);
   send.mockResolvedValueOnce(stop);
   await run();
   expect(await current(c.id)).toMatchObject({ agentState: "opted_out", escalationCode: "other" });
+  expect(await db.waOutbox.findUnique({ where: { id: proposal.id } }))
+    .toMatchObject({ status: "cancelled", cancelReason: "opted_out" });
   expect(notify).toHaveBeenCalledOnce();
   const socket = new FakeTransport();
   await deliver(c.id, socket);

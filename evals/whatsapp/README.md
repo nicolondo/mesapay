@@ -27,7 +27,12 @@ por el proveedor, las herramientas, el estado comercial y la respuesta.
 
 Las comprobaciones automáticas G1–G9 se aplican a lo efectivamente enviado.
 G7 estima si se aceptó una cifra del cliente mediante patrones. G9 estima
-el idioma y marca las respuestas ambiguas para revisión. Las condiciones
-semánticas y acciones esperadas requieren revisar el informe. No se llama
-a un segundo modelo para juzgarlas. Un opt-out guarda silencio aunque G1
-pida respuesta. Los seguimientos proactivos quedan fuera de esta tanda.
+el idioma y marca las respuestas ambiguas para revisión. Cada caso incluye
+también `actionResult`. Se contrastan las llamadas correctas, el estado y
+el resultado de la ejecución con las acciones requeridas y prohibidas.
+Una respuesta correcta de estilo sin el escalado requerido falla.
+El informe conserva `debe` y `no_debe`. Revisa a mano esos criterios y los
+detalles de cada acción, como el contenido comercial y la fecha solicitada.
+La respuesta fija de la simulación nunca usa herramientas y por eso falla
+los casos que las requieren. La baja admite una confirmación y después
+mantiene silencio. Los seguimientos proactivos quedan fuera de esta tanda.

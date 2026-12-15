@@ -20,7 +20,7 @@ import { projectMessage } from "../src/lib/whatsapp/baileysTransport";
 import { FakeTransport } from "../src/lib/whatsapp/fakeTransport";
 import { threadPage } from "../src/lib/whatsapp/panel/thread";
 import { excludeChat, resolveChat } from "../src/lib/whatsapp/store/chats";
-import { readConnection } from "../src/lib/whatsapp/store/connection";
+import { readConnection, requestDisconnect } from "../src/lib/whatsapp/store/connection";
 import { recordMessage } from "../src/lib/whatsapp/store/messages";
 import type { WireMessage } from "../src/lib/whatsapp/transport";
 import { MEDIA_ATTEMPTS, downloadNextMedia } from "../src/worker/whatsapp/media";
@@ -269,6 +269,20 @@ describe("descarga en el worker", () => {
     await pump(worker);
     expect((await messageRow(hidden)).media).toMatchObject({ status: "failed", error: "too_large", dataEnc: null });
     expect(socket().downloads).toEqual(["/v/t62/grande.enc"]);
+  });
+
+  it("tipo no permitido con tamaño declarado fuera de INT4: bytes nulos sin savepoint", async () => {
+    const { worker } = await boot();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const message = waMessage(jid(), "audio", upload("/v/t62/wav-huge.enc", randomBytes(10)), {
+      mimetype: "audio/wav", fileLength: 3_000_000_000,
+    });
+    await socket().emit({ type: "message", message });
+    expect((await messageRow(message)).media).toMatchObject({ status: "failed", error: "unsupported", refEnc: null, bytes: null });
+    expect(warn).not.toHaveBeenCalledWith("wa:media_rejected");
+    warn.mockRestore();
+    await pump(worker);
+    expect((await readConnection()).status).toBe("open");
   });
 
   it("un tipo no permitido no se descarga y la ruta responde 415", async () => {
@@ -676,6 +690,31 @@ describe("prioridad de la cola, historial y descargas a pedido", () => {
     expect(conflict.status).toBe(409);
     expect(await conflict.json()).toEqual({ error: "media_unavailable" });
   });
+
+  it("pedir a mano con la descarga ya reclamada no reinicia nextAttemptAt", async () => {
+    const { worker } = await boot();
+    const contact = jid();
+    const old = daysAgo(waMessage(contact, "image", upload("/v/t62/recl.enc", randomBytes(5))), 45);
+    await socket().emit({ type: "history", messages: [old] });
+    while (await worker.drain()) { /* importar */ }
+    const { chat, row } = await messageRow(old);
+    as("owner");
+    expect((await ask(chat.id, row.id)).status).toBe(200);
+    let release!: () => void;
+    socket().hold = new Promise<void>(resolve => { release = resolve; });
+    const downloading = pump(worker);
+    await vi.waitFor(async () => {
+      expect((await db.waMedia.findUniqueOrThrow({ where: { messageId: row.id } })).claimedAt).not.toBeNull();
+    });
+    const before = await db.waMedia.findUniqueOrThrow({ where: { messageId: row.id } });
+    expect((await ask(chat.id, row.id)).status).toBe(200);
+    const after = await db.waMedia.findUniqueOrThrow({ where: { messageId: row.id } });
+    expect(+after.nextAttemptAt).toBe(+before.nextAttemptAt);
+    expect(after.claimedAt?.toISOString()).toBe(before.claimedAt?.toISOString());
+    release();
+    await downloading;
+    await worker.stop();
+  });
 });
 
 describe("fusión de alias y desvinculación", () => {
@@ -698,6 +737,22 @@ describe("fusión de alias y desvinculación", () => {
     const rows = await db.waMessage.findMany({ where: { chatId: merged.id, waMessageId: waId }, include: { media: { select: { status: true, bytes: true } } } });
     expect(rows).toHaveLength(1);
     expect(rows[0].media).toEqual({ status: "ready", bytes: 30 });
+  });
+
+  it("desvincular sin worker activo marca pending y on_demand como unlinked", async () => {
+    const { epoch } = await boot();
+    const pending = waMessage(jid(), "image", upload("/v/t62/sin-worker.enc", randomBytes(5)));
+    const onDemand = daysAgo(waMessage(pending.jid, "audio", upload("/v/t62/demand-off.enc", randomBytes(5))), 90);
+    await socket().emit({ type: "message", message: pending });
+    await socket().emit({ type: "history", messages: [onDemand] });
+    while (await workers.at(-1)!.drain()) { /* importar */ }
+    expect((await messageRow(pending)).media).toMatchObject({ status: "pending", refEnc: expect.any(String) });
+    expect((await messageRow(onDemand)).media?.status).toBe("on_demand");
+    await db.waConnection.update({ where: { id: "platform" }, data: { leaseExpiresAt: new Date(Date.now() - 60_000) } });
+    expect(await requestDisconnect()).toBe("disconnected");
+    expect((await messageRow(pending)).media).toMatchObject({ status: "failed", error: "unlinked", refEnc: null });
+    expect((await messageRow(onDemand)).media).toMatchObject({ status: "failed", error: "unlinked", refEnc: null });
+    expect((await readConnection()).leaseEpoch).toBe(epoch + 1);
   });
 
   it("desvincular descarta las referencias sin descargar; lo descargado se queda", async () => {

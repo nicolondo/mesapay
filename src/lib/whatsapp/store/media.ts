@@ -62,7 +62,7 @@ async function write(tx: Tx, message: Pick<WaMessage, "id" | "source" | "sentAt"
     mime: (mime ?? ref.mimetype.split(";")[0].trim().toLowerCase()).slice(0, 64),
     ptt: ref.kind === "audio" && !!ref.ptt,
     // Nunca un valor fuera de INT4: por encima del tope ya es too_large.
-    bytes: failure === "too_large" || length === null ? null : length,
+    bytes: failure || length === null ? null : length,
     durationSeconds: seconds,
     lane: live ? MEDIA_LANE.live : MEDIA_LANE.history,
     sentAt: message.sentAt,
@@ -72,6 +72,14 @@ async function write(tx: Tx, message: Pick<WaMessage, "id" | "source" | "sentAt"
   };
   if (current) await tx.waMedia.update({ where: { messageId: message.id }, data });
   else await tx.waMedia.create({ data: { messageId: message.id, ...data } });
+}
+
+/** Referencias sin descargar quedan inválidas al desvincular (con o sin worker). */
+export async function failUnlinkedPendingMedia(tx: Tx) {
+  await tx.waMedia.updateMany({
+    where: { status: { in: ["pending", "on_demand"] } },
+    data: { status: "failed", error: "unlinked", refEnc: null, claimedAt: null },
+  });
 }
 
 /** Total guardado frente al techo (lo muestra Ajustes). */

@@ -4,6 +4,7 @@ import {
 } from "@/lib/whatsapp/media";
 import { databaseNow } from "@/lib/whatsapp/store/clock";
 import { lockActiveLease } from "@/lib/whatsapp/store/connection";
+import { failUnlinkedPendingMedia } from "@/lib/whatsapp/store/media";
 import { storeTransaction } from "@/lib/whatsapp/store/retry";
 import { MediaDownloadError, type MediaRef, type Transport } from "@/lib/whatsapp/transport";
 import type { WaMediaError } from "@prisma/client";
@@ -66,10 +67,7 @@ export async function recoverMedia(epoch: number) {
 export async function dropPendingMedia(epoch: number) {
   await storeTransaction(async tx => {
     if (!await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
-    await tx.waMedia.updateMany({
-      where: { status: { in: ["pending", "on_demand"] } },
-      data: { status: "failed", error: "unlinked", refEnc: null, claimedAt: null },
-    });
+    await failUnlinkedPendingMedia(tx);
   });
 }
 

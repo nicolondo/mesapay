@@ -356,14 +356,19 @@ export class BaileysTransport implements Transport {
   async reuploadMedia(target: MediaTarget, ref: MediaRef, signal: AbortSignal) {
     const socket = this.socket;
     const me = this.session?.state.creds.me?.id;
-    if (this.closed || !socket || !this.open || !me) throw new MediaDownloadError("failed");
+    if (signal.aborted || this.closed || !socket || !this.open || !me) throw new MediaDownloadError("failed");
     const mediaKey = Buffer.from(ref.mediaKey, "base64");
     const key = { remoteJid: ref.remoteJid, id: target.messageId, fromMe: target.fromMe };
     const limit = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+    if (limit.aborted) throw new MediaDownloadError("failed");
     let listener!: (updates: BaileysEventMap["messages.media-update"]) => void;
     let stop!: () => void;
     const answer = new Promise<string>((resolve, reject) => {
       stop = () => reject(new MediaDownloadError("failed"));
+      if (limit.aborted) {
+        stop();
+        return;
+      }
       limit.addEventListener("abort", stop, { once: true });
       listener = updates => {
         const update = updates.find(item => item.key.id === target.messageId);

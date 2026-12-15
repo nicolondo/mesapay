@@ -125,3 +125,13 @@ it("sin sesión abierta no pide resubidas", async () => {
   const { ref } = await encrypted(randomBytes(10), "audio");
   expect(await failure(new BaileysTransport(1).reuploadMedia({ messageId: "id", fromMe: false }, ref, new AbortController().signal))).toBe("failed");
 });
+
+it("señal ya abortada rechaza al instante sin registrar listeners", async () => {
+  const { ref } = await encrypted(randomBytes(10), "audio");
+  const { transport, ev, sent } = connected();
+  const abort = new AbortController();
+  abort.abort();
+  expect(await failure(transport.reuploadMedia({ messageId: "MSG0", fromMe: false }, ref, abort.signal))).toBe("failed");
+  expect(ev.listenerCount("messages.media-update")).toBe(0);
+  expect(sent.length).toBe(0);
+});

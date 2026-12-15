@@ -57,10 +57,11 @@ export async function requestMedia(chatId: string, messageId: string): Promise<T
     if (!message || message.revokedAt) throw new PanelError("not_found");
     const media = await tx.waMedia.findUnique({
       where: { messageId },
-      select: { status: true, error: true, mime: true, ptt: true, durationSeconds: true, lane: true, refEnc: true },
+      select: { status: true, error: true, mime: true, ptt: true, durationSeconds: true, lane: true, refEnc: true, claimedAt: true },
     });
     if (!media) throw new PanelError("media_unavailable");
     if (media.status === "ready" || (media.status === "pending" && media.lane !== MEDIA_LANE.history)) return threadMedia(media);
+    if (media.status === "pending" && media.claimedAt) return threadMedia(media);
     if (!media.refEnc || (media.status !== "pending" && media.status !== "on_demand")) throw new PanelError("media_unavailable");
     const now = await databaseNow(tx);
     const updated = await tx.waMedia.update({

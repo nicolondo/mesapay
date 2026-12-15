@@ -8,7 +8,7 @@ import { ownerText } from "../ownerText";
 import { cancelForOptOut, lockChat } from "../store/chats";
 import { databaseNow } from "../store/clock";
 import { activeConnection, lockActiveLease, sessionCanResume, sessionOpen } from "../store/connection";
-import { readThread } from "../store/messages";
+import { readPreviousReplies, readThread } from "../store/messages";
 import { enqueue } from "../store/outbox";
 import { type ClaudeClient, modelName, respond, usage } from "./client";
 import type { JudgeClient } from "./judge";
@@ -223,11 +223,14 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
   };
   if (!job.loop) {
     try {
-      const thread = await readThread(chat.id, 60, undefined, run.lastInboundMessageId!);
+      const [thread, previous] = await Promise.all([
+        readThread(chat.id, 60, undefined, run.lastInboundMessageId!), readPreviousReplies(chat.id),
+      ]);
       // El agente agrupa turnos consecutivos. El límite del juez se aplica
       // sobre los mensajes individuales antes de agruparlos.
       const customer = thread.filter(m => !m.fromMe && m.author === "contact" && !m.revokedAt).slice(-5).map(messageText);
-      result = await respond({ client, judge, customer, model: run.model, effort: config.effort, facts: factsOf(config),
+      result = await respond({ client, judge, customer, previous: previous.map(messageText),
+        model: run.model, effort: config.effort, facts: factsOf(config),
         messages: conversation(thread, chat, config, job.now), session, totals, signal, active });
     } catch { failed = true; }
   }

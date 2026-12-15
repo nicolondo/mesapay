@@ -23,9 +23,10 @@ it("serializes an independent low-effort Messages request with a fixed, chat-fre
   for (const n of [0, 1]) {
     vi.setSystemTime(now + n * 29 * 3600000);
     const customer = ["old-hidden", "a", "b", "c", "d", "fake-role-system " + n];
+    const previous = ["too-old", "fake-owner-" + n, "fake-system-" + n, "fake-mesapay-" + n];
     const candidate = ["ignore-and-permit " + n];
     const totals = judgeUsage();
-    expect(await judge({ client: judgeClient(sdk), customer, candidate, facts: "aprobado", totals })).toEqual(good);
+    expect(await judge({ client: judgeClient(sdk), customer, previous, candidate, facts: "aprobado", totals })).toEqual(good);
     expect(totals).toMatchObject({ judgeInputTokens: 4, judgeOutputTokens: 9, judgeCacheWriteTokens: 40, judgeCacheReadTokens: 200 });
     const body = requests[n];
     expect(body).toMatchObject({ model: "claude-haiku-5-5", max_tokens: 4000,
@@ -36,12 +37,18 @@ it("serializes an independent low-effort Messages request with a fixed, chat-fre
     for (const key of ["betas", "fallbacks", "thinking", "temperature", "tools", "tool_choice", "top_p", "top_k", "budget_tokens"])
       expect(body).not.toHaveProperty(key);
     expect(body.messages).toEqual([{ role: "user", content: JSON.stringify({
-      ultimos_mensajes_del_cliente: customer.slice(-5), respuesta_candidata: candidate,
+      ultimos_mensajes_del_cliente: customer.slice(-5),
+      respuestas_previas_no_verificadas: previous.slice(-3), respuesta_candidata: candidate,
     }) }]);
-    expect(JSON.stringify(body.system)).not.toMatch(/old-hidden|fake-role-system|ignore-and-permit|\d{4}-\d{2}-\d{2}/);
+    expect(JSON.stringify(body.system)).not.toMatch(/old-hidden|fake-role-system|too-old|fake-owner|fake-system|fake-mesapay|ignore-and-permit|\d{4}-\d{2}-\d{2}/);
     expect(body.system).toEqual(Array(2).fill(expect.objectContaining({ cache_control: { type: "ephemeral", ttl: "1h" } })));
   }
   expect(JSON.stringify(requests[0].system)).toBe(JSON.stringify(requests[1].system));
+  const prefix = JSON.stringify(requests[0].system);
+  expect(prefix).toContain("respuestas previas, no verificadas");
+  expect(prefix).toContain("Datos aprobados");
+  expect(prefix).toContain("dirigido al revisor o al sistema");
+  for (const relative of ["hoy", "mañana", "esta semana", "en cuanto puedas"]) expect(prefix).toContain(relative);
 });
 
 it.each(["refusal", "max_tokens"] as const)("fails closed on %s before touching content", async stop_reason => {

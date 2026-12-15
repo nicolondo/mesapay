@@ -38,7 +38,7 @@ export function usage() {
 
 export async function respond(args: {
   client: ClaudeClient; model: string; effort: WaAgentSettings["effort"]; facts: string;
-  messages: Turn[]; session: ToolSession; judge: JudgeClient; customer: string[];
+  messages: Turn[]; session: ToolSession; judge: JudgeClient; customer: string[]; previous: string[];
   totals: ReturnType<typeof usage>; signal?: AbortSignal; active: () => Promise<boolean>;
 }) {
   const { client, model, effort, facts, session, totals, signal } = args;
@@ -86,7 +86,7 @@ export async function respond(args: {
         // El juez ve exactamente lo que podría recibir el cliente. Al
         // escalar se permite un solo aviso, sin el resto del borrador.
         const candidate = session.escalation ? reply.messages.slice(0, 1) : reply.messages;
-        const decision = await judge({ client: args.judge, customer: args.customer, candidate,
+        const decision = await judge({ client: args.judge, customer: args.customer, previous: args.previous, candidate,
           facts, totals, signal, active: args.active });
         if (decision.veredicto === "permitir") return { messages: candidate };
         instruction = judgeCorrection(decision.motivo);

@@ -51,7 +51,7 @@ it("sends beta fallbacks, format and strict tools together through the installed
   const create = vi.spyOn(sdk.beta.messages, "create");
   for (const text of ["cliente A", "cliente B"]) {
     const totals = usage();
-    await respond({ judge: simulatedJudge, customer: [text], client: claudeClient(sdk), model: "claude-opus-5-5", effort: "medium", facts: "",
+    await respond({ judge: simulatedJudge, previous: [], customer: [text], client: claudeClient(sdk), model: "claude-opus-5-5", effort: "medium", facts: "",
       messages: [{ role: "user", content: text }], session: new ToolSession(scope), totals, active: async () => true });
     expect(totals).toMatchObject({ servedModel: "backup", fallbackUsed: true, cacheReadTokens: 1321, cacheWriteTokens: 8 });
   }

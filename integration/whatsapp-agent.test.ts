@@ -805,7 +805,7 @@ it("judges individual messages from the last five contacts and both drafts in a 
   expect(review).toHaveBeenCalledTimes(2);
   for (const [index, [request]] of review.mock.calls.entries()) {
     const data = { ultimos_mensajes_del_cliente: [2, 3, 4, 5, 6].map(i => "private-" + i),
-      respuesta_candidata: index === 0 ? [first] : ["Déjame confirmar", "Te cuento por aquí"] };
+      respuestas_previas_no_verificadas: [], respuesta_candidata: index === 0 ? [first] : ["Déjame confirmar", "Te cuento por aquí"] };
     expect(request.messages).toEqual([{ role: "user", content: JSON.stringify(data) }]);
     expect(JSON.stringify(request.system)).not.toContain("private-");
   }
@@ -1069,5 +1069,38 @@ it("drains encrypted live traffic before reconnecting and answers it once when o
     await prior.stop();
     await restarted.stop();
     await db.waHistoryBatch.deleteMany({ where: { jid: c.jid } });
+  }
+});
+
+it("judges only three confirmed replies of this chat as unverified user data across both drafts", async () => {
+  const c = await chat(), other = await chat();
+  const now = +await databaseNow();
+  async function prior(n: number, chatId: string, author: "agent" | "owner_phone" | "owner_panel" | "system",
+    text: string, status: "sent" | "delivered" | "read" | "failed" = "sent") {
+    return recordMessage({ chatId, author, text, status, fromMe: true, source: "history",
+      sentAt: new Date(now - day + n * 1000), waMessageId: randomUUID() });
+  }
+  await prior(0, c.id, "agent", "old-private");
+  await prior(1, c.id, "owner_phone", "phone-private", "read");
+  await prior(2, c.id, "owner_panel", "panel-private", "delivered");
+  await prior(3, c.id, "agent", "agent-private");
+  await prior(4, c.id, "agent", "failed-private", "failed");
+  await prior(5, c.id, "system", "system-private");
+  await prior(6, other.id, "owner_phone", "other-private");
+  const revoked = await prior(7, c.id, "agent", "revoked-private");
+  await db.waMessage.update({ where: { id: revoked!.message.id }, data: { revokedAt: await databaseNow() } });
+  await enqueue({ chatId: c.id, idempotencyKey: randomUUID(), author: "agent", text: "queued-private" });
+  await incoming(c.id, "¿Se mantiene lo anterior?");
+  send.mockResolvedValueOnce(answer("Sí, como te dije")).mockResolvedValueOnce(answer("Lo consulto con el equipo"));
+  review.mockResolvedValueOnce(decision("acepta_condiciones_del_cliente"));
+  expect(await run()).toBe(true);
+  expect(review).toHaveBeenCalledTimes(2);
+  for (const [req] of review.mock.calls) {
+    expect(JSON.stringify(req.system)).not.toContain("-private");
+    expect(req.messages).toHaveLength(1);
+    expect(req.messages[0].role).toBe("user");
+    const data = JSON.parse(String(req.messages[0].content));
+    expect(data.ultimos_mensajes_del_cliente).toEqual(["¿Se mantiene lo anterior?"]);
+    expect(data.respuestas_previas_no_verificadas).toEqual(["phone-private", "panel-private", "agent-private"]);
   }
 });

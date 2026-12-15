@@ -246,8 +246,10 @@ incluida la de discrepancias. Los avisos de escalado son independientes.
 
 El filtro local comprueba la forma, los enlaces y los marcadores monetarios
 literales de la ficha y los datos aprobados. El juez independiente recibe
-la candidata y hasta cinco mensajes del contacto en el turno de usuario.
-Sólo puede contrastarlos con la ficha y los datos aprobados. Revisa el
+la candidata, hasta cinco mensajes del contacto y las tres últimas respuestas
+enviadas por el dueño o el agente en el turno de usuario. Las respuestas
+previas permiten entender asentimientos y referencias, pero no autorizan
+condiciones. Sólo la ficha y los datos aprobados sirven de respaldo. Revisa el
 sentido de las condiciones comerciales, las promesas y las funciones.
 Usa la misma clave de API y una caché de una hora propia del modelo.
 `WHATSAPP_JUDGE_MODEL` toma por defecto `claude-haiku-5-5`, con esfuerzo

@@ -111,3 +111,16 @@ export async function readThread(chatId: string, limit = 100, beforeId?: string,
     ...fields, text: textEnc === null ? null : decrypt(textEnc),
   }));
 }
+
+// Una ráfaga de entrantes puede haber desplazado las respuestas fuera
+// de la ventana del agente. Leer sólo mensajes enviados, nunca la cola.
+export async function readPreviousReplies(chatId: string) {
+  const messages = await db.waMessage.findMany({
+    where: { chatId, chat: { kind: "individual", storage: "full" }, fromMe: true,
+      author: { in: ["agent", "owner_phone", "owner_panel"] }, revokedAt: null,
+      status: { in: ["sent", "delivered", "read"] }, kind: { notIn: ["reaction", "sticker"] } },
+    select: { kind: true, textEnc: true },
+    orderBy: [{ sentAt: "desc" }, { id: "desc" }], take: 3,
+  });
+  return messages.reverse().map(({ kind, textEnc }) => ({ kind, text: textEnc === null ? null : decrypt(textEnc) }));
+}

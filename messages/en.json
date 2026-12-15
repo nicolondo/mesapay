@@ -12979,7 +12979,8 @@
       "escalated": "Escalated",
       "opted_out": "Do not contact",
       "excluded": "Excluded",
-      "identity": "Check identity"
+      "identity": "Check identity",
+      "escalatedReason": "Handed to you: {reason}"
     },
     "bulk": {
       "label": "Actions for selected chats",
@@ -13265,7 +13266,15 @@
       "no_phone": "The agent can't handle this chat: WhatsApp hasn't shared the contact's number.",
       "hourlyLimit": "The agent isn't replying in this chat: the turns-per-hour limit doesn't allow it.",
       "hourlyLimitUntil": "Turns-per-hour limit reached in this chat: it replies again from {time}",
-      "activity": "Activity"
+      "activity": "Activity",
+      "loopLimit": "Replies-in-a-row limit reached: if the contact writes again, the agent will hand the chat to you.",
+      "loopLimitUntil": "Replies-in-a-row limit reached: if the contact writes before {time}, the agent will hand the chat to you"
+    },
+    "escalationReason": {
+      "stale_inbound": "message unanswered for more than 12 hours",
+      "reply_limit": "reached the replies-in-a-row limit",
+      "invalid_response": "couldn’t prepare a valid reply",
+      "failed_reply": "couldn’t reply after several attempts"
     }
   }
 }

@@ -7,9 +7,6 @@ import {
 import { connectionActions, connectionPollMs, deriveConnectionState, HEARTBEAT_STALE_MS } from "./connectionState";
 import { businessHoursSchema, settingsSchema } from "./settings";
 import { agentStatus, startOfDayIn } from "./agentStatus";
-import { Prisma } from "@prisma/client";
-import { isRetryableConflict, withConflictRetry } from "./retry";
-import { PanelError } from "./errors";
 
 const now = new Date(Date.UTC(2030, 0, 1, 12));
 const ago = (ms: number) => new Date(now.getTime() - ms);
@@ -149,11 +146,12 @@ describe("estado del agente en un chat", () => {
     agentMode: "sales" as const, agentState: "idle" as const, storage: "full" as const, optedOutAt: null, identityConflictAt: null,
     pausedAt: null, pausedReason: null, escalationCode: null, replyDueAt: null, phoneE164: "+573001112233",
   };
+  const free = { blocked: false, blockedUntil: null };
   const base = {
-    chat, agentEnabled: true, connectionOpen: true, pauseHoursAfterHuman: 12, dailyBudgetRuns: 300, dailyExhausted: false,
-    maxRunsPerHour: 3, runsLastHour: [] as Date[], nextOpening: now, now,
+    chat, agentEnabled: true, connectionOpen: true, paused: false, outsideHoursUntil: null as Date | null,
+    dailyBudget: "ok" as "ok" | "zero" | "exhausted", hourly: free, loop: free, pauseHoursAfterHuman: 12, now,
   };
-  it("prioriza lo que impide responder", () => {
+  it("prioriza lo que impide responder, en el orden del agente", () => {
     expect(agentStatus({ ...base, chat: { ...chat, agentMode: "off" } }).kind).toBe("chat_off");
     expect(agentStatus({ ...base, agentEnabled: false }).kind).toBe("global_off");
     expect(agentStatus({ ...base, connectionOpen: false }).kind).toBe("not_connected");
@@ -163,31 +161,28 @@ describe("estado del agente en un chat", () => {
     expect(agentStatus({ ...base, chat: { ...chat, identityConflictAt: now } }).kind).toBe("identity");
     expect(agentStatus({ ...base, chat: { ...chat, agentState: "escalated", escalationCode: "pricing" } })).toEqual({ kind: "escalated", code: "pricing" });
   });
-  it("la pausa por escribir dura las horas configuradas; manual o con 0, hasta reanudar", () => {
+  it("la pausa la decide el agente; el panel sólo dice hasta cuándo", () => {
     const paused = { ...chat, agentState: "paused_human" as const, pausedReason: "owner_panel" as const, pausedAt: ago(3_600_000) };
-    expect(agentStatus({ ...base, chat: paused })).toEqual({ kind: "paused", reason: "owner_panel", until: new Date(+ago(3_600_000) + 12 * 3_600_000).toISOString() });
-    expect(agentStatus({ ...base, pauseHoursAfterHuman: 0, chat: paused })).toEqual({ kind: "paused", reason: "owner_panel", until: null });
-    expect(agentStatus({ ...base, chat: { ...paused, pausedReason: "manual" } }).kind).toBe("paused");
-    expect(agentStatus({ ...base, pauseHoursAfterHuman: 1, chat: { ...paused, pausedAt: ago(2 * 3_600_000) } }).kind).toBe("ready");
+    expect(agentStatus({ ...base, paused: true, chat: paused })).toEqual({ kind: "paused", reason: "owner_panel", until: new Date(+ago(3_600_000) + 12 * 3_600_000).toISOString() });
+    expect(agentStatus({ ...base, paused: true, pauseHoursAfterHuman: 0, chat: paused })).toEqual({ kind: "paused", reason: "owner_panel", until: null });
+    expect(agentStatus({ ...base, paused: true, chat: { ...paused, pausedReason: "manual" } })).toEqual({ kind: "paused", reason: "manual", until: null });
+    expect(agentStatus({ ...base, paused: false, chat: paused }).kind).toBe("ready");
   });
-  it("informa espera, respuesta en curso, presupuesto y horario", () => {
+  it("límites: respuestas seguidas antes que presupuesto, presupuesto antes que el límite por hora", () => {
+    const until = new Date(+now + 600_000);
+    const pending = { ...chat, agentState: "pending" as const, replyDueAt: now };
+    expect(agentStatus({ ...base, loop: { blocked: true, blockedUntil: until }, dailyBudget: "exhausted" })).toEqual({ kind: "loop_limit", until: until.toISOString() });
+    expect(agentStatus({ ...base, dailyBudget: "zero" }).kind).toBe("no_budget");
+    expect(agentStatus({ ...base, dailyBudget: "exhausted", chat: pending }).kind).toBe("no_budget");
+    expect(agentStatus({ ...base, hourly: { blocked: true, blockedUntil: until }, chat: pending })).toEqual({ kind: "hourly_limit", until: until.toISOString() });
+    expect(agentStatus({ ...base, hourly: { blocked: true, blockedUntil: null } })).toEqual({ kind: "hourly_limit", until: null });
+  });
+  it("informa espera, respuesta en curso y horario", () => {
     expect(agentStatus({ ...base, chat: { ...chat, agentState: "pending", replyDueAt: now } })).toEqual({ kind: "waiting", at: now.toISOString() });
     expect(agentStatus({ ...base, chat: { ...chat, agentState: "running" } }).kind).toBe("running");
-    expect(agentStatus({ ...base, dailyBudgetRuns: 0 }).kind).toBe("no_budget");
-    expect(agentStatus({ ...base, dailyExhausted: true }).kind).toBe("no_budget");
-    expect(agentStatus({ ...base, dailyExhausted: true, chat: { ...chat, agentState: "pending", replyDueAt: now } }).kind).toBe("no_budget");
     const opens = new Date(+now + 3_600_000);
-    expect(agentStatus({ ...base, nextOpening: opens })).toEqual({ kind: "outside_hours", opensAt: opens.toISOString() });
+    expect(agentStatus({ ...base, outsideHoursUntil: opens })).toEqual({ kind: "outside_hours", opensAt: opens.toISOString() });
     expect(agentStatus(base).kind).toBe("ready");
-  });
-  it("el límite por hora del chat dice cuándo se libera, también con el chat en espera", () => {
-    const runs = [ago(50 * 60_000), ago(30 * 60_000), ago(10 * 60_000), ago(2 * 3_600_000)];
-    expect(agentStatus({ ...base, runsLastHour: runs })).toEqual({ kind: "hourly_limit", until: new Date(+ago(50 * 60_000) + 3_600_000).toISOString() });
-    expect(agentStatus({ ...base, maxRunsPerHour: 2, runsLastHour: runs })).toEqual({ kind: "hourly_limit", until: new Date(+ago(30 * 60_000) + 3_600_000).toISOString() });
-    expect(agentStatus({ ...base, maxRunsPerHour: 4, runsLastHour: runs }).kind).toBe("ready");
-    expect(agentStatus({ ...base, runsLastHour: runs, chat: { ...chat, agentState: "pending", replyDueAt: now } }).kind).toBe("hourly_limit");
-    // Un 0 guardado antes de exigir 1 no deja al agente mudo en silencio.
-    expect(agentStatus({ ...base, maxRunsPerHour: 0 })).toEqual({ kind: "hourly_limit", until: null });
   });
   it("el día empieza a medianoche de la zona del negocio", () => {
     // 2030-01-01T12:00Z es 07:00 en Bogotá: el día empezó a las 05:00 UTC.
@@ -195,30 +190,5 @@ describe("estado del agente en un chat", () => {
     expect(startOfDayIn("UTC", now).toISOString()).toBe("2030-01-01T00:00:00.000Z");
     // En Tokio ya son las 21:00 del 1 de enero: ese día empezó el 31 a las 15:00 UTC.
     expect(startOfDayIn("Asia/Tokyo", now).toISOString()).toBe("2029-12-31T15:00:00.000Z");
-  });
-});
-
-describe("reintento ante abrazo mortal o serialización", () => {
-  const known = (code: string, meta?: Record<string, unknown>, message = "x") =>
-    new Prisma.PrismaClientKnownRequestError(message, { code, clientVersion: "6", meta });
-  it("reconoce 40P01 y 40001 en sus tres formas, y nada más", () => {
-    expect(isRetryableConflict(known("P2010", { code: "40P01" }))).toBe(true);
-    expect(isRetryableConflict(known("P2010", { code: "40001" }))).toBe(true);
-    expect(isRetryableConflict(known("P2034"))).toBe(true);
-    expect(isRetryableConflict(new Prisma.PrismaClientUnknownRequestError("... deadlock detected ...", { clientVersion: "6" }))).toBe(true);
-    for (const other of [known("P2002"), known("P2010", { code: "55P03" }), known("P2028"), known("P2024"), new Error("deadlock detected"), new Error("WA_CHAT_NOT_FOUND")]) {
-      expect(isRetryableConflict(other)).toBe(false);
-    }
-  });
-  it("repite la operación entera hasta 3 veces y deja pasar los demás errores", async () => {
-    let calls = 0;
-    await expect(withConflictRetry(async () => { calls++; if (calls < 3) throw known("P2034"); return "ok"; })).resolves.toBe("ok");
-    expect(calls).toBe(3);
-    calls = 0;
-    await expect(withConflictRetry(async () => { calls++; throw known("P2034"); })).rejects.toMatchObject({ code: "P2034" });
-    expect(calls).toBe(3);
-    calls = 0;
-    await expect(withConflictRetry(async () => { calls++; throw new PanelError("version_conflict"); })).rejects.toBeInstanceOf(PanelError);
-    expect(calls).toBe(1);
   });
 });

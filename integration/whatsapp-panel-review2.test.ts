@@ -105,8 +105,9 @@ describe("B1: encender el agente frente a la desvinculación", () => {
   it("comprueba con el reloj de la base: latido viejo o baja pedida → no se enciende", async () => {
     await open({ lastHeartbeatAt: new Date(Date.now() - 61_000) });
     await expect(setAgentEnabled(true)).rejects.toMatchObject({ code: "not_connected" });
+    // Con una baja pendiente lo rechaza writeConnection del almacén.
     await open({ disconnectRequestedAt: new Date() });
-    await expect(setAgentEnabled(true)).rejects.toMatchObject({ code: "not_connected" });
+    await expect(setAgentEnabled(true)).rejects.toMatchObject({ code: "disconnect_pending" });
     await open({ desiredState: "disconnected" });
     await expect(setAgentEnabled(true)).rejects.toMatchObject({ code: "not_connected" });
     // Un latido «del futuro» (reloj de Node adelantado) no cuenta como vigente para siempre.

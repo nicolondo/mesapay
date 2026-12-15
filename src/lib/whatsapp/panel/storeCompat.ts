@@ -1,5 +1,6 @@
 import type { WaChat, WaEscalationCode, WaPauseReason } from "@prisma/client";
 import { tryDecrypt } from "@/lib/crypto";
+import { ownerText } from "../ownerText";
 import { transitionChat } from "../store/chats";
 import { enqueue } from "../store/outbox";
 
@@ -14,12 +15,35 @@ export type EscalationCode = WaEscalationCode;
 
 type ReasonFields = Pick<WaChat, "pausedReason" | "escalationCode" | "escalationNoteEnc">;
 
-/** Motivos para mostrar. La nota de escalado se descifra sólo aquí. */
+/**
+ * Notas de escalado que escribe el propio agente (agent/run.ts), no el
+ * modelo: códigos en crudo o textos de ownerText en el idioma del worker.
+ * El panel las muestra con su texto del catálogo, en el idioma del dueño.
+ */
+export const SYSTEM_ESCALATIONS = ["stale_inbound", "reply_limit", "invalid_response", "failed_reply"] as const;
+export type SystemEscalation = (typeof SYSTEM_ESCALATIONS)[number];
+
+export function systemEscalation(note: string | null): SystemEscalation | null {
+  if (!note) return null;
+  if (note === "reply_limit") return "reply_limit";
+  if (note === "invalid_or_incomplete_response") return "invalid_response";
+  if (note === ownerText("staleInbound")) return "stale_inbound";
+  if (note === ownerText("failedReply")) return "failed_reply";
+  return null;
+}
+
+/**
+ * Motivos para mostrar. La nota de escalado se descifra sólo aquí; si es del
+ * sistema se devuelve como código (lista y detalle) y nunca como texto.
+ */
 export function chatReasons(chat: ReasonFields, withNote: boolean) {
+  const note = chat.escalationNoteEnc ? tryDecrypt(chat.escalationNoteEnc) : null;
+  const system = systemEscalation(note);
   return {
     pauseCode: chat.pausedReason,
     escalationCode: chat.escalationCode,
-    escalationNote: withNote ? tryDecrypt(chat.escalationNoteEnc) : null,
+    escalationReason: system,
+    escalationNote: withNote && !system ? note : null,
   };
 }
 

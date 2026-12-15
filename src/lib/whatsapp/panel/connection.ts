@@ -1,10 +1,10 @@
 import QRCode from "qrcode";
 import type { WaConnectionError } from "@prisma/client";
 import { db } from "@/lib/db";
-import { readConnection, requestDisconnect } from "../store/connection";
+import { readConnection, requestDisconnect, writeConnection } from "../store/connection";
+import { storeTransaction } from "../store/retry";
 import { deriveConnectionState, HEARTBEAT_STALE_MS, type PanelConnectionState } from "./connectionState";
-import { PanelError } from "./errors";
-import { withConflictRetry } from "./retry";
+import { PanelError, rethrowStoreError } from "./errors";
 
 export type ConnectionView = {
   state: PanelConnectionState;
@@ -57,29 +57,31 @@ export async function connectionView(now = new Date()): Promise<ConnectionView> 
  *   latido vigente según el reloj de PostgreSQL), no cambia nada: una pestaña
  *   vieja no puede degradar la sesión ni borrar el QR vigente.
  * - Desde desconectado, sesión cerrada, error o servicio caído, pide conectar
- *   con los mismos cambios que `writeConnection` del almacén para esa orden.
+ *   con `writeConnection(…, tx)` del almacén en la misma transacción.
  */
 export async function requestLink(userId: string): Promise<"requested" | "unchanged"> {
   await readConnection();
-  return withConflictRetry(() => db.$transaction(async tx => {
-    const [row] = await tx.$queryRaw<{ ownerUserId: string | null; disconnectRequestedAt: Date | null; active: boolean }[]>`
-      SELECT "ownerUserId", "disconnectRequestedAt",
-             ("desiredState" = 'connected' AND status IN ('open', 'pairing', 'connecting')
-              AND "lastHeartbeatAt" IS NOT NULL
-              AND "lastHeartbeatAt" > (clock_timestamp() AT TIME ZONE 'UTC') - ${HEARTBEAT_STALE_MS} * interval '1 millisecond') AS active
-        FROM "WaConnection" WHERE id = 'platform' FOR UPDATE`;
-    if (row.ownerUserId && row.ownerUserId !== userId) throw new PanelError("owner_taken");
-    if (row.disconnectRequestedAt) throw new PanelError("disconnect_pending");
-    if (row.active) {
-      if (!row.ownerUserId) await tx.waConnection.update({ where: { id: "platform" }, data: { ownerUserId: userId } });
-      return "unchanged";
-    }
-    await tx.waConnection.update({ where: { id: "platform" }, data: {
-      ownerUserId: userId, desiredState: "connected", status: "connecting", lastError: null,
-      qrEnc: null, qrExpiresAt: null, authFailureCount: 0, authRetryAt: null,
-    } });
-    return "requested";
-  }));
+  try {
+    return await storeTransaction(async tx => {
+      const [row] = await tx.$queryRaw<{ ownerUserId: string | null; disconnectRequestedAt: Date | null; active: boolean }[]>`
+        SELECT "ownerUserId", "disconnectRequestedAt",
+               ("desiredState" = 'connected' AND status IN ('open', 'pairing', 'connecting')
+                AND "lastHeartbeatAt" IS NOT NULL
+                AND "lastHeartbeatAt" > (clock_timestamp() AT TIME ZONE 'UTC') - ${HEARTBEAT_STALE_MS} * interval '1 millisecond') AS active
+          FROM "WaConnection" WHERE id = 'platform' FOR UPDATE`;
+      if (row.ownerUserId && row.ownerUserId !== userId) throw new PanelError("owner_taken");
+      if (row.disconnectRequestedAt) throw new PanelError("disconnect_pending");
+      if (row.active) {
+        if (!row.ownerUserId) await writeConnection({ ownerUserId: userId }, tx);
+        return "unchanged";
+      }
+      await writeConnection({ ownerUserId: userId, desiredState: "connected", status: "connecting", lastError: null, qr: null }, tx);
+      return "requested";
+    });
+  } catch (error) {
+    if (error instanceof PanelError) throw error;
+    rethrowStoreError(error);
+  }
 }
 
 /**
@@ -88,7 +90,6 @@ export async function requestLink(userId: string): Promise<"requested" | "unchan
  * Los chats guardados se conservan.
  */
 export function unlink() {
-  // El almacén apaga el agente actualizando muchos chats sin orden fijo y
-  // puede chocar con otra transacción (40P01): se repite entera.
-  return withConflictRetry(() => requestDisconnect());
+  // requestDisconnect ya repite su transacción ante 40P01/40001.
+  return requestDisconnect();
 }

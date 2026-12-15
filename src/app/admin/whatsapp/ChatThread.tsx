@@ -378,7 +378,9 @@ function StateBanner({ chat, busy, onResume, onAllowContact, onInclude }: {
       <div className={`wa-banner ${escalated ? "wa-banner--warn" : ""}`}>
         <div className="min-w-0">
           <p>{escalated
-            ? t("banner.escalated", { reason: t(`escalation.${chat.escalationCode ?? "other"}`) })
+            ? t("banner.escalated", { reason: chat.escalationReason
+              ? t(`escalationReason.${chat.escalationReason}`)
+              : t(`escalation.${chat.escalationCode ?? "other"}`) })
             : t("banner.paused", { reason: t(`pause.${chat.pauseCode ?? "unknown"}`) })}</p>
           {escalated && chat.escalationNote && <p className="mt-1 text-sm text-op-muted">{chat.escalationNote}</p>}
         </div>

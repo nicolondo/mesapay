@@ -1,14 +1,11 @@
-import { createHash } from "node:crypto";
 import type { WaRunOutcome } from "@prisma/client";
 import { db } from "@/lib/db";
-import { nextOpening } from "../agent/schedule";
+import { agentAvailability } from "../agent/availability";
 import { readConnection } from "../store/connection";
 import { agentStatus, startOfDayIn, type AgentStatus } from "./agentStatus";
 import { deriveConnectionState } from "./connectionState";
 import { PanelError } from "./errors";
 import { readSettings } from "./settings";
-
-const HOUR = 3_600_000;
 
 export type AgentSummary = {
   status: AgentStatus;
@@ -17,38 +14,31 @@ export type AgentSummary = {
   lastRun: { at: string; outcome: WaRunOutcome | null } | null;
 };
 
-/**
- * Contador diario que consume el agente (agent/run.ts: rateLimit
- * "wa:daily:<dueño>" con el día que empieza a las 05:00 UTC). Se lee sin
- * consumir nada.
- */
-async function dailyHits(ownerUserId: string, now: Date) {
-  const bucket = Math.floor((+now - 5 * HOUR) / 86_400_000);
-  const key = createHash("sha256").update(`wa:daily:${ownerUserId}:${bucket}`).digest("hex");
-  return (await db.rateLimitBucket.findUnique({ where: { key }, select: { hits: true } }))?.hits ?? 0;
-}
-
 /** Estado y resumen del agente en un chat. Sin tokens ni costes. */
 export async function chatAgent(chatId: string, now = new Date()): Promise<AgentSummary> {
   const chat = await db.waChat.findFirst({ where: { id: chatId, kind: "individual" } });
   if (!chat) throw new PanelError("not_found");
-  const [settings, connection] = await Promise.all([readSettings(), readConnection()]);
-  const [lastRun, lastReply, recent, hits] = await Promise.all([
+  // readSettings crea la fila de ajustes si falta; agentAvailability la lee
+  // con upsert dentro de su transacción: en serie, para no competir por crearla.
+  const settings = await readSettings();
+  // Instantánea del agente (no reserva cuota ni reclama turnos).
+  const [availability, connection, lastRun, lastReply] = await Promise.all([
+    agentAvailability(chatId),
+    readConnection(),
     db.waAgentRun.findFirst({ where: { chatId }, orderBy: [{ startedAt: "desc" }, { id: "desc" }], select: { startedAt: true, outcome: true } }),
     db.waMessage.findFirst({ where: { chatId, author: "agent" }, orderBy: [{ sentAt: "desc" }, { id: "desc" }], select: { sentAt: true } }),
-    db.waAgentRun.findMany({ where: { chatId, startedAt: { gt: new Date(+now - HOUR) } }, select: { startedAt: true } }),
-    connection.ownerUserId ? dailyHits(connection.ownerUserId, now) : Promise.resolve(0),
   ]);
   const status = agentStatus({
     chat, now,
-    agentEnabled: settings.agentEnabled,
-    connectionOpen: !!connection.ownerUserId && deriveConnectionState(connection, now) === "open",
+    agentEnabled: availability.agentEnabled,
+    // El agente mira la sesión; el panel exige además un latido vigente.
+    connectionOpen: availability.sessionOpen && availability.ownerReady && deriveConnectionState(connection, now) === "open",
+    paused: availability.paused,
+    outsideHoursUntil: availability.outsideHoursUntil,
+    dailyBudget: availability.dailyBudget,
+    hourly: availability.hourly,
+    loop: availability.loop,
     pauseHoursAfterHuman: settings.pauseHoursAfterHuman,
-    dailyBudgetRuns: settings.dailyBudgetRuns,
-    dailyExhausted: hits >= settings.dailyBudgetRuns,
-    maxRunsPerHour: settings.maxRunsPerHour,
-    runsLastHour: recent.map(r => r.startedAt),
-    nextOpening: nextOpening(now, settings.businessHours),
   });
   return {
     status,

@@ -15,42 +15,49 @@ export type AgentStatus =
   | { kind: "paused"; reason: WaPauseReason | null; until: string | null }
   | { kind: "no_phone" }
   | { kind: "running" }
+  | { kind: "loop_limit"; until: string | null }
   | { kind: "no_budget" }
   | { kind: "hourly_limit"; until: string | null }
   | { kind: "waiting"; at: string | null }
   | { kind: "outside_hours"; opensAt: string }
   | { kind: "ready" };
 
-type Input = {
+type Window = { blocked: boolean; blockedUntil: Date | null };
+
+/** Lo que devuelve agentAvailability del agente, más el latido que mira el panel. */
+export type AvailabilityInput = {
+  agentEnabled: boolean;
+  /** Sesión abierta, dueño válido y servicio con latido vigente. */
+  connectionOpen: boolean;
+  paused: boolean;
+  outsideHoursUntil: Date | null;
+  dailyBudget: "zero" | "exhausted" | "ok";
+  hourly: Window;
+  loop: Window;
+};
+
+type Input = AvailabilityInput & {
   chat: {
     agentMode: WaAgentMode; agentState: WaAgentState; storage: WaStorage;
     optedOutAt: Date | null; identityConflictAt: Date | null; phoneE164: string | null;
     pausedAt: Date | null; pausedReason: WaPauseReason | null;
     escalationCode: WaEscalationCode | null; replyDueAt: Date | null;
   };
-  agentEnabled: boolean;
-  /** WhatsApp abierto, sin baja pedida, con latido vigente y con dueño. */
-  connectionOpen: boolean;
+  /** Sólo para decir hasta cuándo dura una pausa con plazo. */
   pauseHoursAfterHuman: number | null;
-  dailyBudgetRuns: number;
-  /** El contador diario que usa el agente ya llegó al presupuesto. */
-  dailyExhausted: boolean;
-  maxRunsPerHour: number;
-  /** Inicio de las ejecuciones de este chat en la última hora, de la más antigua a la más reciente. */
-  runsLastHour: Date[];
-  /** Próxima apertura del horario (igual a `now` si está dentro). */
-  nextOpening: Date;
   now: Date;
 };
 
 const HOUR = 3_600_000;
+const iso = (date: Date | null) => date?.toISOString() ?? null;
 
 /**
  * Mismo orden de comprobaciones que el agente (agent/schedule.ts onInbound y
  * agent/run.ts claim): si el agente no va a responder, el estado dice por qué.
+ * Las cifras (pausa, cupos, horario) vienen de agentAvailability.
  */
 export function agentStatus(input: Input): AgentStatus {
-  const { chat, now } = input;
+  const { chat } = input;
   if (chat.storage === "excluded") return { kind: "excluded" };
   if (chat.optedOutAt || chat.agentState === "opted_out") return { kind: "opted_out" };
   if (chat.agentMode === "off") return { kind: "chat_off" };
@@ -58,24 +65,19 @@ export function agentStatus(input: Input): AgentStatus {
   if (!input.connectionOpen) return { kind: "not_connected" };
   if (chat.identityConflictAt) return { kind: "identity" };
   if (chat.agentState === "escalated") return { kind: "escalated", code: chat.escalationCode };
-  if (chat.agentState === "paused_human") {
+  if (input.paused) {
     const hours = input.pauseHoursAfterHuman ?? 0;
     const timed = hours > 0 && chat.pausedReason !== "manual" && chat.pausedAt;
-    const until = timed ? new Date(+chat.pausedAt! + hours * HOUR) : null;
-    // Pasado el plazo, el agente vuelve a responder al siguiente mensaje.
-    if (!until || until > now) return { kind: "paused", reason: chat.pausedReason, until: until?.toISOString() ?? null };
+    return { kind: "paused", reason: chat.pausedReason, until: timed ? new Date(+chat.pausedAt! + hours * HOUR).toISOString() : null };
   }
   if (!chat.phoneE164) return { kind: "no_phone" };
   if (chat.agentState === "running") return { kind: "running" };
-  if (input.dailyBudgetRuns <= 0 || input.dailyExhausted) return { kind: "no_budget" };
-  const recent = input.runsLastHour.filter(at => +at > +now - HOUR).sort((a, b) => +a - +b);
-  if (recent.length >= input.maxRunsPerHour) {
-    // Se libera cuando salga de la ventana la ejecución que sobra.
-    const freeing = input.maxRunsPerHour > 0 ? recent[recent.length - input.maxRunsPerHour] : null;
-    return { kind: "hourly_limit", until: freeing ? new Date(+freeing + HOUR).toISOString() : null };
-  }
-  if (chat.agentState === "pending") return { kind: "waiting", at: chat.replyDueAt?.toISOString() ?? null };
-  if (+input.nextOpening > +now) return { kind: "outside_hours", opensAt: input.nextOpening.toISOString() };
+  // Con el límite de respuestas seguidas, el próximo turno pasa el chat al dueño.
+  if (input.loop.blocked) return { kind: "loop_limit", until: iso(input.loop.blockedUntil) };
+  if (input.dailyBudget !== "ok") return { kind: "no_budget" };
+  if (input.hourly.blocked) return { kind: "hourly_limit", until: iso(input.hourly.blockedUntil) };
+  if (chat.agentState === "pending") return { kind: "waiting", at: iso(chat.replyDueAt) };
+  if (input.outsideHoursUntil) return { kind: "outside_hours", opensAt: input.outsideHoursUntil.toISOString() };
   return { kind: "ready" };
 }
 

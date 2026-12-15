@@ -3,10 +3,11 @@ import { decrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { ensureLeadForChat } from "../crm";
 import { clearIdentityConflict, excludeChat, includeChat, lockChat } from "../store/chats";
+import { lockChatIds, lockCrmPhones, lockHistoryPurge } from "../store/locks";
 import { enqueue } from "../store/outbox";
+import { storeTransaction } from "../store/retry";
 import { canResume } from "./chatFilters";
 import { PanelError, rethrowStoreError } from "./errors";
-import { withConflictRetry } from "./retry";
 import { allowContactTransition, enqueueOwnerText, resumeTransition } from "./storeCompat";
 
 export const BULK_LIMIT = 500;
@@ -33,10 +34,13 @@ function cancelAgentOutbox(tx: Tx, chatIds: string[]) {
 /**
  * Cambia el modo de un chat bajo bloqueo de fila: versión, exclusión y
  * «no contactar» se comprueban sobre el estado bloqueado, y apagar el agente
- * cancela lo suyo en la MISMA transacción.
+ * cancela lo suyo en la MISMA transacción. Orden canónico (store/locks.ts):
+ * aviso del teléfono para el CRM si se enciende, luego el chat y por último
+ * sus envíos. La transacción entera se repite ante 40P01/40001.
  */
 export async function setChatMode(chatId: string, version: number, mode: WaAgentMode) {
-  return withConflictRetry(() => db.$transaction(async tx => {
+  return storeTransaction(async tx => {
+    if (mode !== "off") await lockCrmPhones(tx, [chatId]);
     const chat = await lockChat(tx, chatId).catch(() => { throw new PanelError("not_found"); });
     if (chat.kind !== "individual") throw new PanelError("not_found");
     if (chat.version !== version) throw new PanelError("version_conflict");
@@ -55,14 +59,14 @@ export async function setChatMode(chatId: string, version: number, mode: WaAgent
     // Como transitionChat del almacén: con el agente encendido, el chat tiene prospecto.
     else await ensureLeadForChat(chatId, tx);
     return { from: chat.agentMode, to: mode };
-  }));
+  });
 }
 
 export async function resumeChat(chatId: string, version: number) {
   const chat = await findChat(chatId);
   // «No contactar» tiene su propia acción explícita: reanudar no lo levanta.
   if (optedOut(chat) || !canResume(chat)) throw new PanelError("invalid");
-  if (!await withConflictRetry(() => resumeTransition(chatId, version))) throw new PanelError("version_conflict");
+  if (!await resumeTransition(chatId, version)) throw new PanelError("version_conflict");
   return { from: chat.agentState };
 }
 
@@ -71,7 +75,7 @@ export async function allowContact(chatId: string, version: number) {
   const chat = await findChat(chatId);
   if (chat.storage === "excluded" || !optedOut(chat)) throw new PanelError("invalid");
   // El almacén apaga el modo y cancela lo del agente en la misma transacción.
-  if (!await withConflictRetry(() => allowContactTransition(chatId, version))) throw new PanelError("version_conflict");
+  if (!await allowContactTransition(chatId, version)) throw new PanelError("version_conflict");
 }
 
 /** «Marcar como revisado» el aviso de que el número cambió de identidad. */
@@ -85,13 +89,13 @@ export async function reviewIdentity(chatId: string, version: number) {
 
 export async function excludeOne(chatId: string) {
   await findChat(chatId);
-  await withConflictRetry(() => excludeChat(chatId));
+  await excludeChat(chatId);
 }
 
 export async function includeOne(chatId: string) {
   const chat = await findChat(chatId);
   if (chat.storage === "full") return;
-  await withConflictRetry(() => includeChat(chatId));
+  await includeChat(chatId);
 }
 
 export type BulkAction = "sales" | "support" | "off" | "exclude";
@@ -109,39 +113,42 @@ export async function bulkChats(ids: string[], action: BulkAction): Promise<Bulk
   if (!unique.length || unique.length > BULK_LIMIT) throw new PanelError("invalid");
 
   if (action === "exclude") {
-    // Todo o nada: una transacción común, filas bloqueadas en orden y la
-    // elegibilidad comprobada sobre el estado bloqueado.
-    const updated = await withConflictRetry(() => db.$transaction(async tx => {
-      const rows = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM "WaChat" WHERE id = ANY(${unique}::text[]) AND kind = 'individual' AND storage = 'full'
-        ORDER BY id FOR UPDATE`;
-      for (const row of rows) await excludeChat(row.id, tx);
-      return rows.length;
-    }, { timeout: 60_000 }));
+    // Todo o nada. Orden canónico: aviso del borrado de historial, luego el
+    // conjunto de chats por id; sólo se excluyen los bloqueados y elegibles.
+    const updated = await storeTransaction(async tx => {
+      await lockHistoryPurge(tx);
+      const locked = await lockChatIds(tx, Prisma.sql`c.id = ANY(${unique}::text[]) AND c.kind = 'individual' AND c.storage = 'full'`);
+      for (const id of locked) await excludeChat(id, tx);
+      return locked.length;
+    }, { timeout: 60_000 });
     return { requested: unique.length, updated, skipped: unique.length - updated };
   }
 
-  const changed = await withConflictRetry(() => db.$transaction(async tx => {
-    // Bloquear en orden de id evita interbloqueos entre dos acciones masivas.
-    await tx.$queryRaw`SELECT id FROM "WaChat" WHERE id = ANY(${unique}::text[]) ORDER BY id FOR UPDATE`;
+  const changed = await storeTransaction(async tx => {
+    // Orden canónico: avisos de teléfono del CRM (si se enciende), el
+    // conjunto de chats por id y, al final, sus envíos. La escritura se
+    // limita a los ids bloqueados.
+    if (action !== "off") await lockCrmPhones(tx, unique);
+    const locked = await lockChatIds(tx, Prisma.sql`c.id = ANY(${unique}::text[])`);
+    if (!locked.length) return 0;
     const rows = action === "off"
       ? await tx.$queryRaw<{ id: string }[]>`
           UPDATE "WaChat" SET "agentMode" = 'off', "pendingSince" = NULL, "replyDueAt" = NULL, "nextFollowUpAt" = NULL,
             "agentState" = CASE WHEN "agentState" IN ('pending', 'running') THEN 'idle'::"WaAgentState" ELSE "agentState" END,
             version = version + 1, "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
-          WHERE id = ANY(${unique}::text[]) AND kind = 'individual' AND storage = 'full'
+          WHERE id = ANY(${locked}::text[]) AND kind = 'individual' AND storage = 'full'
           RETURNING id`
       : await tx.$queryRaw<{ id: string }[]>`
           UPDATE "WaChat" SET "agentMode" = ${action}::"WaAgentMode",
             version = version + 1, "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
-          WHERE id = ANY(${unique}::text[]) AND kind = 'individual' AND storage = 'full'
+          WHERE id = ANY(${locked}::text[]) AND kind = 'individual' AND storage = 'full'
             AND "agentState" <> 'opted_out' AND "optedOutAt" IS NULL
           RETURNING id`;
-    const updated = rows.map(row => row.id);
+    const updated = rows.map(row => row.id).sort();
     if (updated.length && action === "off") await cancelAgentOutbox(tx, updated);
     if (action !== "off") for (const id of updated) await ensureLeadForChat(id, tx);
     return updated.length;
-  }, { timeout: 30_000 }));
+  }, { timeout: 30_000 });
   return { requested: unique.length, updated: changed, skipped: unique.length - changed };
 }
 
@@ -149,7 +156,8 @@ export async function bulkChats(ids: string[], action: BulkAction): Promise<Bulk
 export async function sendFromPanel(chatId: string, idempotencyKey: string, text: string) {
   await findChat(chatId);
   try {
-    const { row, conflict } = await withConflictRetry(() => enqueueOwnerText(chatId, idempotencyKey, text));
+    // enqueue del almacén ya repite su transacción ante 40P01/40001.
+    const { row, conflict } = await enqueueOwnerText(chatId, idempotencyKey, text);
     if (conflict) throw new PanelError("key_conflict");
     return { id: row.id, status: row.status, createdAt: row.createdAt.toISOString() };
   } catch (error) {
@@ -171,7 +179,7 @@ const RETRYABLE = ["failed", "uncertain"] as const;
  */
 export async function retrySend(chatId: string, outboxId: string, idempotencyKey: string) {
   try {
-    return await withConflictRetry(() => db.$transaction(async tx => {
+    return await storeTransaction(async tx => {
       const chat = await lockChat(tx, chatId).catch(() => { throw new PanelError("not_found"); });
       if (chat.kind !== "individual") throw new PanelError("not_found");
       if (chat.storage === "excluded") throw new PanelError("chat_unavailable");
@@ -191,7 +199,7 @@ export async function retrySend(chatId: string, outboxId: string, idempotencyKey
       const row = await enqueue({ chatId, idempotencyKey, author: "owner_panel", text }, tx);
       if (row.conflict) throw new PanelError("key_conflict");
       return { id: row.id, status: row.status, createdAt: row.createdAt.toISOString() };
-    }));
+    });
   } catch (error) {
     if (error instanceof PanelError) throw error;
     rethrowStoreError(error);

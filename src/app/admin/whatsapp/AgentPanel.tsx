@@ -34,6 +34,9 @@ export function AgentPanel({ agent }: { agent: AgentSummary }) {
     case "outside_hours":
       text = t("agentStatus.outsideHours", { time: time(status.opensAt) });
       break;
+    case "loop_limit":
+      text = status.until ? t("agentStatus.loopLimitUntil", { time: time(status.until) }) : t("agentStatus.loopLimit");
+      break;
     case "hourly_limit":
       text = status.until ? t("agentStatus.hourlyLimitUntil", { time: time(status.until) }) : t("agentStatus.hourlyLimit");
       break;
@@ -41,7 +44,7 @@ export function AgentPanel({ agent }: { agent: AgentSummary }) {
       text = t(`agentStatus.${status.kind}`);
   }
   const tone = status.kind === "ready" || status.kind === "waiting" || status.kind === "running" ? "ok"
-    : status.kind === "escalated" || status.kind === "identity" || status.kind === "no_budget" || status.kind === "hourly_limit"
+    : status.kind === "escalated" || status.kind === "identity" || status.kind === "no_budget" || status.kind === "hourly_limit" || status.kind === "loop_limit"
       || status.kind === "not_connected" || status.kind === "no_phone" ? "warn" : "muted";
 
   // Una sola línea; la actividad (sin repetir el texto, que ya está en el hilo) va plegada.

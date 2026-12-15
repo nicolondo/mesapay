@@ -52,6 +52,8 @@ export function storeErrorCode(error: unknown): PanelErrorCode | null {
   if (message === "WA_CHAT_UNAVAILABLE") return "chat_unavailable";
   if (message === "WA_OUTBOX_KEY_CONFLICT") return "key_conflict";
   if (message === "WA_DISCONNECT_PENDING") return "disconnect_pending";
+  // Encender el agente exige una sesión abierta (writeConnection del almacén).
+  if (message === "WA_CONNECTION_NOT_OPEN") return "not_connected";
   return null;
 }
 

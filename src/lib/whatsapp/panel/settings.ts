@@ -4,8 +4,8 @@ import { encrypt, tryDecrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { readConnection, writeConnection } from "../store/connection";
 import { HEARTBEAT_STALE_MS } from "./connectionState";
-import { PanelError } from "./errors";
-import { withConflictRetry } from "./retry";
+import { PanelError, rethrowStoreError } from "./errors";
+import { storeTransaction } from "../store/retry";
 
 /** El agente existe (tanda 5): el dueño puede encenderlo y apagarlo. */
 export const WHATSAPP_AGENT_AVAILABLE = true;
@@ -125,27 +125,32 @@ export async function updateSettings(input: unknown) {
 
 /**
  * Interruptor global del agente.
- * - Encender comprueba y escribe en UNA transacción con la fila de conexión
- *   bloqueada: una desvinculación o una caída no pueden colarse en medio.
- *   El latido se mide con el reloj de PostgreSQL, no con el de Node.
- * - Apagar lo hace el almacén, que además cancela lo que el agente tenga en
- *   curso o en cola. Desvincular (requestDisconnect) también lo apaga.
+ * - Encender: en UNA transacción con la fila de conexión bloqueada, el panel
+ *   exige además latido vigente (reloj de PostgreSQL) y escribe con
+ *   `writeConnection(…, tx)`, que comprueba la sesión abierta y la baja
+ *   pendiente bajo el mismo bloqueo.
+ * - Apagar: lo hace el almacén, que también cancela lo que el agente tenga
+ *   en curso o en cola. Desvincular (requestDisconnect) también lo apaga.
+ * Ambas se repiten enteras ante 40P01/40001.
  */
 export async function setAgentEnabled(enabled: boolean) {
   if (enabled && !WHATSAPP_AGENT_AVAILABLE) throw new PanelError("agent_unavailable");
-  if (!enabled) {
-    await withConflictRetry(() => writeConnection({ agentEnabled: false }));
-    return readSettings();
+  try {
+    if (!enabled) await writeConnection({ agentEnabled: false });
+    else {
+      await readConnection();
+      await storeTransaction(async tx => {
+        const [row] = await tx.$queryRaw<{ ok: boolean }[]>`
+          SELECT ("ownerUserId" IS NOT NULL AND "lastHeartbeatAt" IS NOT NULL
+                  AND "lastHeartbeatAt" > (clock_timestamp() AT TIME ZONE 'UTC') - ${HEARTBEAT_STALE_MS} * interval '1 millisecond') AS ok
+            FROM "WaConnection" WHERE id = 'platform' FOR UPDATE`;
+        if (!row?.ok) throw new PanelError("not_connected");
+        await writeConnection({ agentEnabled: true }, tx);
+      });
+    }
+  } catch (error) {
+    if (error instanceof PanelError) throw error;
+    rethrowStoreError(error);
   }
-  await readConnection();
-  await withConflictRetry(() => db.$transaction(async tx => {
-    const [row] = await tx.$queryRaw<{ ok: boolean }[]>`
-      SELECT (status = 'open' AND "desiredState" = 'connected' AND "disconnectRequestedAt" IS NULL
-              AND "ownerUserId" IS NOT NULL AND "lastHeartbeatAt" IS NOT NULL
-              AND "lastHeartbeatAt" > (clock_timestamp() AT TIME ZONE 'UTC') - ${HEARTBEAT_STALE_MS} * interval '1 millisecond') AS ok
-        FROM "WaConnection" WHERE id = 'platform' FOR UPDATE`;
-    if (!row?.ok) throw new PanelError("not_connected");
-    await tx.waConnection.update({ where: { id: "platform" }, data: { agentEnabled: true } });
-  }));
   return readSettings();
 }

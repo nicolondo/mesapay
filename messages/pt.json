@@ -12979,7 +12979,8 @@
       "escalated": "Escalada",
       "opted_out": "Não contatar",
       "excluded": "Excluída",
-      "identity": "Revisar identidade"
+      "identity": "Revisar identidade",
+      "escalatedReason": "Passada para você: {reason}"
     },
     "bulk": {
       "label": "Ações com as conversas selecionadas",
@@ -13265,7 +13266,15 @@
       "no_phone": "O agente não pode atender esta conversa: o WhatsApp não compartilhou o número do contato.",
       "hourlyLimit": "O agente não responde nesta conversa: o limite de turnos por hora não permite.",
       "hourlyLimitUntil": "Limite de turnos por hora atingido nesta conversa: volta a responder a partir de {time}",
-      "activity": "Atividade"
+      "activity": "Atividade",
+      "loopLimit": "Limite de respostas seguidas atingido: se o contato escrever de novo, o agente vai passar a conversa para você.",
+      "loopLimitUntil": "Limite de respostas seguidas atingido: se o contato escrever antes de {time}, o agente vai passar a conversa para você"
+    },
+    "escalationReason": {
+      "stale_inbound": "mensagem sem resposta há mais de 12 horas",
+      "reply_limit": "atingiu o limite de respostas seguidas",
+      "invalid_response": "não conseguiu preparar uma resposta válida",
+      "failed_reply": "não conseguiu responder após várias tentativas"
     }
   }
 }

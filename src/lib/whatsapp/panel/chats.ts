@@ -6,7 +6,7 @@ import {
   type ChatBadge, type ChatCursor, type ChatFilters,
 } from "./chatFilters";
 import { PanelError } from "./errors";
-import { chatReasons, reasonSelect, type EscalationCode, type PauseCode } from "./storeCompat";
+import { chatReasons, reasonSelect, type EscalationCode, type PauseCode, type SystemEscalation } from "./storeCompat";
 
 export type ChatSummary = {
   id: string;
@@ -23,7 +23,9 @@ export type ChatSummary = {
   identityConflictAt: string | null;
   pauseCode: PauseCode | null;
   escalationCode: EscalationCode | null;
-  /** Sólo en el detalle del chat; en la lista siempre null. */
+  /** Motivo puesto por el propio agente (turno vencido, límite…), como código. */
+  escalationReason: SystemEscalation | null;
+  /** Sólo en el detalle del chat y si la nota no es del sistema; en la lista siempre null. */
   escalationNote: string | null;
 };
 
@@ -37,7 +39,8 @@ const select = {
 type Row = Prisma.WaChatGetPayload<{ select: typeof select }>;
 
 function summary(row: Row, detail = false): ChatSummary {
-  const reasons = chatReasons(row, detail && row.agentState === "escalated");
+  const escalated = row.agentState === "escalated";
+  const reasons = chatReasons(escalated ? row : { ...row, escalationNoteEnc: null }, detail && escalated);
   return {
     id: row.id,
     name: tryDecrypt(row.pushNameEnc),
@@ -53,7 +56,8 @@ function summary(row: Row, detail = false): ChatSummary {
     lead: row.lead,
     identityConflictAt: row.identityConflictAt?.toISOString() ?? null,
     pauseCode: row.agentState === "paused_human" ? reasons.pauseCode : null,
-    escalationCode: row.agentState === "escalated" ? reasons.escalationCode : null,
+    escalationCode: escalated ? reasons.escalationCode : null,
+    escalationReason: escalated ? reasons.escalationReason : null,
     escalationNote: reasons.escalationNote,
   };
 }

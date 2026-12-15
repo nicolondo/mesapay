@@ -23,13 +23,13 @@ function tokens(text: string) {
       while (/\p{Nd}/u.test(String.fromCodePoint(first - 1))) first--;
       return String((code - first) % 10);
     });
-  return plain.match(/\d+(?:[.,]\d+|[ _'’]\d{3}(?!\d))*|(?:us|r)\$|por (?:ciento|cento)\b|\p{L}+|[^\s]/gu) ?? [];
+  return plain.match(/\d+(?:[.,٫٬]\d+|[ _'’]\d{3}(?!\d))*|(?:us|r)\$|por (?:ciento|cento)\b|\p{L}+|[^\s]/gu) ?? [];
 }
-const currency = /^(?:\p{Sc}|us\$|r\$|pesos?|dolares?|dollars?|reais|euros?|usd|cop|brl|mxn|eur|gbp|ars|clp|pen|lucas?|palos?|%|por ciento|percent|por cento)$/u;
+const currency = /^(?:\p{Sc}|us\$|r\$|pesos?|dolar(?:es)?|dollars?|reais|euros?|usd|cop|brl|mxn|eur|gbp|ars|clp|pen|lucas?|palos?|[%٪]|por ciento|percent|por cento)$/u;
 const scale = /^(?:mil|millon|millones|milhao|milhoes|million|millions|thousand)$/;
 const numberWord = new Set(("medio meio half un una uno dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince " +
   "veinte treinta cuarenta cincuenta sesenta setenta ochenta noventa cien ciento quinientos " +
-  "um uma dois duas quatro seis sete oito nove dez vinte trinta quarenta cinquenta sessenta oitenta cem cento " +
+  "um uma dois duas quatro seis sete oito nove dez onze doze treze catorze quatorze quinze vinte trinta quarenta cinquenta sessenta oitenta cem cento " +
   "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen " +
   "twenty thirty forty fifty sixty seventy eighty ninety hundred").split(" "));
 const written = (s: string) => numberWord.has(s) || /^(?:dieci|veinti|dez[ea])|(?:cientos|zentos|entos)$/.test(s);
@@ -39,8 +39,10 @@ function markers(text: string, trusted = false) {
   for (let i = 0; i < t.length; i++) {
     const word = t[i], prev = t[i - 1];
     const amount = numeric(word);
-    if (!currency.test(word) && !(scale.test(word) && (numeric(prev) || written(prev))) &&
-        !(word === "k" && numeric(prev)) && !(amount && /\d{4}|[., _'’]\d{3}\b/.test(word))) continue;
+    // «Real» sólo designa la moneda junto a una cantidad.
+    const reais = word === "real" && (numeric(prev) || written(prev) || scale.test(prev));
+    if (!currency.test(word) && !reais && !(scale.test(word) && (numeric(prev) || written(prev))) &&
+        !(word === "k" && numeric(prev)) && !(amount && /\d{4}|[.,٫٬ _'’]\d{3}\b/.test(word))) continue;
     let left = i, right = i;
     if (!amount && numeric(t[i + 1])) right++;
     else if (!amount) {

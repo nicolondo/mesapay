@@ -4,16 +4,16 @@ import { validateReply } from "./validate";
 // La semántica y los 182 casos del juez se evalúan por separado en juez.jsonl.
 it.each([
   "Cuesta 2000", "En 1990", "Teléfono 3001234567", "150.000 al mes", "Son 99000 mensuales por local",
-  "noventa dólares", "cuarenta dolares", "doscientos pesos", "en pesos colombianos", "En USD", "50 COP",
+  "un dólar", "um real", "50٫000", "100٬000", "noventa dólares", "cuarenta dolares", "doscientos pesos", "en pesos colombianos", "En USD", "50 COP",
   "quinhentos reais", "two dollars", "R$ 90", "US$99", "£ 15", "50€", "$50.000",
   "cincuenta por ciento", "twenty percent", "cinquenta por cento", "30 %", "FULL ５０％",
   "50 lucas", "dos palos", "50 mil", "medio millón", "ochenta y nueve mil", "milhões de reais",
-  "50k", "50 K", "15 millones", "1,000", "150 000", "150_000", "150 000", "１５０．０００", "١٥٠٠٠٠", "¹⁵⁰⁰⁰⁰",
+  "quinze mil", "catorze mil", "treze mil", "50k", "50 K", "15 millones", "1,000", "150 000", "150_000", "150 000", "１５０．０００", "١٥٠٠٠٠", "¹⁵⁰⁰⁰⁰",
 ])("hard marker blocks %s", text => {
   expect(validateReply({ mensajes: [text] })).toEqual({ code: "pricing" });
 });
 
-it.each(["paso 2", "3 pasos", "mañana a las 3", "30 días de prueba gratis", "doce mesas",
+it.each(["Ventas en tiempo real", "paso 2", "3 pasos", "mañana a las 3", "30 días de prueba gratis", "doce mesas",
   "Mañana a las 10.30", "50 mesas", "en 2 días", "Son 12 por mesa", "Te lo dejamos instalado en 30 días",
   "La comisión es del 10 %", "La propina sugerida es del 10 %", "Gratis para siempre", "Step 2", "3 passos",
   "www.mesapay.co", "https://www.mesapay.co/ayuda", "Por ej.Puedes probar", "Usamos la versión 2.0",

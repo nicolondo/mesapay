@@ -1,0 +1,236 @@
+import {
+  Browsers, BufferJSON, DEFAULT_CONNECTION_CONFIG, fetchLatestWaWebVersion, initAuthCreds,
+  makeCacheableSignalKeyStore, makeWASocket, normalizeMessageContent, proto, toNumber,
+  type AuthenticationCreds, type BinaryNode, type Contact, type SignalKeyStore,
+  type WAMessage, type WASocket, type WAVersion,
+} from "baileys";
+import * as auth from "./store/authKeys";
+import { activeConnection } from "./store/connection";
+import { individualJid, phoneFromJid } from "./store/jid";
+import type { Identity, Receive, Transport, TransportEvent, WireMessage } from "./transport";
+
+// Pino recibe JIDs, claves y tramas enteras. Ni siquiera los errores se reenvían.
+const silent = {
+  level: "silent", child() { return this; },
+  trace() {}, debug() {}, info() {}, warn() {}, error() {},
+};
+
+let versionCache: { value: WAVersion; expires: number } | undefined;
+async function webVersion() {
+  if (versionCache && versionCache.expires > Date.now()) return versionCache.value;
+  const result = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(5000) });
+  const value = result.isLatest ? result.version : versionCache?.value ?? DEFAULT_CONNECTION_CONFIG.version;
+  versionCache = { value, expires: Date.now() + (result.isLatest ? 6 * 3600_000 : 300_000) };
+  return value;
+}
+
+const encode = (value: unknown) => JSON.stringify(value, BufferJSON.replacer);
+const decode = (value: string) => JSON.parse(value, BufferJSON.reviver);
+
+// Cola única por socket para creds y todos los tipos de claves. Serializar antes
+// de encolar: Baileys sigue mutando los objetos mientras PostgreSQL confirma.
+export async function databaseAuth(epoch: number) {
+  const saved = await auth.get("creds", "me");
+  const creds: AuthenticationCreds = saved ? decode(saved) : initAuthCreds();
+  let closed = false;
+  let writes = Promise.resolve();
+  function write(operation: () => void | Promise<void>) {
+    if (closed) return Promise.reject(new Error("WA_AUTH_CLOSED"));
+    writes = writes.then(operation);
+    return writes;
+  }
+  function save() {
+    const value = encode(creds);
+    return write(() => auth.setMany([{ type: "creds", keyId: "me", value }], epoch));
+  }
+  if (!saved) await save();
+  const store: SignalKeyStore = {
+    async get(type, ids) {
+      await writes;
+      const rows = await auth.getMany(type, ids);
+      return Object.fromEntries([...rows].map(([id, encoded]) => {
+        const value = decode(encoded);
+        return [id, type === "app-state-sync-key" ? proto.Message.AppStateSyncKeyData.fromObject(value) : value];
+      }));
+    },
+    set(data) {
+      return auth.setMany(Object.entries(data).flatMap(([type, entries]) =>
+        Object.entries(entries).map(([keyId, value]) => ({ type, keyId, value: value == null ? null : encode(value) }))), epoch);
+    },
+    async *listIds(type) {
+      await writes;
+      yield* await auth.listIds(type);
+    },
+    async *list(type) {
+      await writes;
+      const ids = await auth.listIds(type);
+      for (let i = 0; i < ids.length; i += 100) {
+        const part = ids.slice(i, i + 100);
+        const items = await store.get(type, part);
+        for (const id of part) if (items[id] !== undefined) yield [id, items[id]] as const;
+      }
+    },
+  };
+  // Serializar ANTES de adquirir los candados internos de la caché. Un lote
+  // pequeño podría adelantarse a otro anterior que toca más claves.
+  const cached = makeCacheableSignalKeyStore(store, silent);
+  const keys: SignalKeyStore = {
+    ...cached,
+    async get(type, ids) {
+      await writes;
+      return cached.get(type, ids);
+    },
+    set(data) {
+      const snapshot = decode(encode(data));
+      return write(() => cached.set(snapshot));
+    },
+  };
+  return {
+    state: { creds, keys },
+    save,
+    finish() { closed = true; return writes; },
+  };
+}
+
+const isIndividual = (jid?: string | null): jid is string => !!jid && /^\d+(?::\d+)?@(lid|s\.whatsapp\.net)$/.test(jid);
+
+function contactIdentity(contact: Partial<Contact>): Identity[] {
+  const jid = contact.id;
+  if (!isIndividual(jid)) return [];
+  const altJid = jid.endsWith("@lid") ? contact.phoneNumber : contact.lid;
+  return altJid && isIndividual(altJid) ? [{ jid, altJid, pushName: contact.notify ?? contact.name }] : [];
+}
+
+// Proyectar únicamente texto y metadatos. Sin binarios, claves de medios,
+// fragmentos citados, actualizaciones de protocolo ni objetos protobuf en BD.
+export function projectMessage(msg: WAMessage): WireMessage | undefined {
+  const { remoteJid, remoteJidAlt, id, fromMe } = msg.key;
+  const jid = individualJid(remoteJid);
+  const body = normalizeMessageContent(msg.message);
+  if (!jid || !id || !body || !msg.messageTimestamp) return;
+  if (body.protocolMessage && !body.protocolMessage.editedMessage) return;
+  const media = body.imageMessage ?? body.videoMessage ?? body.documentMessage ?? body.audioMessage ?? body.stickerMessage;
+  const kind = msg.message?.editedMessage || body.protocolMessage?.editedMessage ? "other" : body.imageMessage ? "image" : body.videoMessage ? "video" : body.documentMessage ? "document" :
+    body.audioMessage ? "audio" : body.stickerMessage ? "sticker" : body.locationMessage ? "location" :
+    body.reactionMessage || body.encReactionMessage ? "reaction" :
+    body.conversation != null || body.extendedTextMessage ? "text" : "other";
+  return {
+    jid, altJid: remoteJidAlt || undefined, messageId: id, fromMe: !!fromMe, kind,
+    timestampMs: toNumber(msg.messageTimestamp) * 1000,
+    pushName: !fromMe ? msg.pushName || undefined : undefined,
+    text: kind === "other" ? undefined : body.conversation ?? body.extendedTextMessage?.text ?? body.imageMessage?.caption ??
+      body.videoMessage?.caption ?? body.documentMessage?.caption ?? undefined,
+    mediaMime: media?.mimetype ?? undefined,
+    quotedWaId: (body.extendedTextMessage ?? media)?.contextInfo?.stanzaId ?? undefined,
+  };
+}
+
+export class BaileysTransport implements Transport {
+  private socket?: WASocket;
+  private session?: Awaited<ReturnType<typeof databaseAuth>>;
+  private closed = false;
+  private open = false;
+  constructor(private readonly epoch: number) {}
+
+  async connect(receive: Receive) {
+    const version = await webVersion();
+    if (this.closed) return;
+    const session = this.session = await databaseAuth(this.epoch);
+    if (!await activeConnection(this.epoch)) throw new Error("WA_LEASE_LOST");
+    if (this.closed) return;
+    const socket = this.socket = makeWASocket({
+      auth: session.state, version, logger: silent, browser: Browsers.macOS("Desktop"),
+      markOnlineOnConnect: false, emitOwnEvents: false, qrTimeout: 20_000,
+      syncFullHistory: true, shouldSyncHistoryMessage: () => true,
+    });
+    const emit = (event: TransportEvent) => {
+      if (!this.closed) void receive(event).catch(() => { /* el worker gestiona el fallo */ });
+    };
+    socket.ev.on("creds.update", () => {
+      if (!this.closed) void session.save().catch(() => emit({ type: "auth_error" }));
+    });
+    socket.ev.on("connection.update", ({ qr, connection, lastDisconnect }) => {
+      if (qr) emit({ type: "qr", value: qr, expiresAt: new Date(Date.now() + 20_000) });
+      if (connection === "open") {
+        this.open = true;
+        const me = socket.user;
+        const phone = me?.id && isIndividual(me.id) ? phoneFromJid(me.id) ?? undefined : undefined;
+        emit({ type: "open", phone, displayName: me?.name });
+      }
+      if (connection === "close") {
+        this.open = false;
+        const error = lastDisconnect?.error as { output?: { statusCode?: number } } | undefined;
+        const code = error?.output?.statusCode ?? 408;
+        if (code === 405) versionCache = undefined;
+        emit({ type: "close", code });
+      }
+    });
+    socket.ev.on("lid-mapping.update", ({ lid, pn }) => emit({ type: "identity", identity: { jid: lid, altJid: pn } }));
+    const contacts = (rows: Partial<Contact>[]) => {
+      for (const identity of rows.flatMap(contactIdentity)) emit({ type: "identity", identity });
+    };
+    socket.ev.on("contacts.upsert", contacts);
+    socket.ev.on("contacts.update", contacts);
+    socket.ev.on("messaging-history.set", ({ messages, contacts, lidPnMappings }) => {
+      const identities = (lidPnMappings ?? []).map(({ lid, pn }) => ({ jid: lid, altJid: pn }));
+      emit({
+        type: "history", identities: [...identities, ...contacts.flatMap(contactIdentity)],
+        messages: messages.map(projectMessage).filter((msg): msg is WireMessage => !!msg),
+      });
+    });
+    socket.ev.on("messages.upsert", ({ messages }) => {
+      for (const raw of messages) {
+        const message = projectMessage(raw);
+        if (!message) continue;
+        if (message.altJid) emit({ type: "message", message });
+        else {
+          const mapping = socket.signalRepository.lidMapping;
+          const alt = message.jid.endsWith("@lid") ? mapping.getPNForLID(message.jid)
+            : mapping.getLIDForPN(message.jid, { useUSync: false });
+          void alt.catch(() => null).then(value => emit({
+            type: "message", message: { ...message, altJid: value ?? undefined },
+          }));
+        }
+      }
+    });
+    // El evento sintético de sendMessage no confirma la entrega. El servidor
+    // responde por esta trama incluso para texto individual (ver README).
+    socket.ws.on("CB:ack,class:message", (node: BinaryNode) => {
+      if (node.attrs.id && !node.attrs.error && !(Array.isArray(node.content) && node.content.some(n => n.tag === "error"))) {
+        emit({ type: "ack", messageId: node.attrs.id });
+      }
+    });
+    socket.ev.on("messages.update", updates => {
+      for (const { key, update } of updates) {
+        if (key.fromMe && key.id && update.status != null && update.status >= proto.WebMessageInfo.Status.SERVER_ACK) {
+          emit({ type: "ack", messageId: key.id });
+        }
+      }
+    });
+  }
+
+  async sendText(jid: string, text: string, messageId: string) {
+    if (this.closed || !this.socket) throw new Error("WA_SOCKET_CLOSED");
+    const result = await this.socket.sendMessage(jid, { text, linkPreview: null }, { messageId });
+    if (result?.key.id !== messageId) throw new Error("WA_MESSAGE_ID_MISMATCH");
+  }
+
+  async setTyping(jid: string, on: boolean) {
+    await this.socket?.sendPresenceUpdate(on ? "composing" : "paused", jid);
+  }
+
+  async logout() {
+    if (!this.socket) return;
+    if (this.session?.state.creds.me && !this.open) {
+      await this.socket.waitForConnectionUpdate(async event => event.connection === "open", 10_000);
+    }
+    if (!await activeConnection(this.epoch)) throw new Error("WA_LEASE_LOST");
+    await this.socket.logout();
+  }
+
+  async close() {
+    this.closed = true;
+    try { await this.socket?.end(undefined); }
+    finally { await this.session?.finish(); }
+  }
+}

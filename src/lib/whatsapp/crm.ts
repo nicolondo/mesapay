@@ -1,3 +1,4 @@
+import { phoneVariants } from "./phones";
 import type { Prisma, WaChat } from "@prisma/client";
 import { CALLING_CODES } from "@/lib/crm/phone";
 import { decrypt } from "@/lib/crypto";
@@ -19,13 +20,15 @@ async function link(tx: Tx, chat: WaChat): Promise<Link | null> {
   if (state?.owner?.role !== "platform_admin") return null;
   const userId = state.owner.id;
   const phone = chat.phoneE164;
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${phone}), 874)`;
-  const match = await tx.crmContact.findFirst({
-    where: { phone, ...(chat.leadId ? { leadId: chat.leadId } : {}) },
+  const variants = phoneVariants(phone);
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${[...variants].sort()[0]}), 874)`;
+  const lookup = (number: string) => tx.crmContact.findFirst({
+    where: { phone: number, ...(chat.leadId ? { leadId: chat.leadId } : {}) },
     orderBy: [{ isPrimary: "desc" }, { id: "asc" }],
     select: { id: true, leadId: true },
   });
-  let contact = match;
+  let contact = await lookup(phone);
+  if (!contact && variants[1]) contact = await lookup(variants[1]);
   if (!contact) {
     // Un vínculo manual incompatible requiere revisión del dueño.
     if (chat.leadId || chat.contactId) return null;

@@ -83,3 +83,20 @@ it("keeps private, excluded and historical conversations out of the CRM", async 
   expect(await db.crmLead.count({ where: { createdByUserId: owner } })).toBe(0);
   expect(await db.crmActivity.count({ where: { userId: owner } })).toBe(0);
 });
+
+it("N7 reuses the Mexican mobile variant without reassigning the other salesperson", async () => {
+  const phone = "+5255" + randomInt(10000000, 99999999);
+  const c = await resolveChat({ jid: "521" + phone.slice(3) + "@s.whatsapp.net" });
+  ids.push(c.id);
+  const seller = await db.user.create({ data: { email: randomUUID() + "@example.invalid", role: "platform_admin", passwordHash: "unused" } });
+  const lead = await db.crmLead.create({ data: { name: "MX", countryCode: "MX", createdVia: "manual",
+    assignedToUserId: seller.id, createdByUserId: owner, contacts: { create: { name: "A", phone } } } });
+  try {
+    await transitionChat(c.id, c.version, { agentMode: "sales" });
+    expect((await ensureLeadForChat(c.id))?.leadId).toBe(lead.id);
+    expect((await db.crmLead.findUniqueOrThrow({ where: { id: lead.id } })).assignedToUserId).toBe(seller.id);
+  } finally {
+    await db.crmLead.delete({ where: { id: lead.id } });
+    await db.user.delete({ where: { id: seller.id } });
+  }
+});

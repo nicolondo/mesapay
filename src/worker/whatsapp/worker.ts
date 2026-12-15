@@ -1,0 +1,240 @@
+import { randomUUID } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
+import { db } from "@/lib/db";
+import { clearAll } from "@/lib/whatsapp/store/authKeys";
+import { acquire, activeConnection, release, renew, writeConnection } from "@/lib/whatsapp/store/connection";
+import type { Transport, TransportEvent } from "@/lib/whatsapp/transport";
+import { drainHistory, identity, inbound, stageHistory } from "./inbound";
+import { acknowledge, recoverSending, sendNext } from "./outbound";
+
+type Factory = (epoch: number) => Promise<Transport>;
+type Session = { socket: Transport; abort: AbortController; open: boolean };
+type Change = Parameters<typeof writeConnection>[0];
+
+const fatalClose = new Map<number, "connection_replaced" | "wa_web_version_rejected">([[440, "connection_replaced"], [405, "wa_web_version_rejected"]]);
+
+export function retryDelay(attempt: number) {
+  const base = Math.min(60_000, 1000 * 2 ** Math.min(6, attempt));
+  return Math.floor(base * (0.75 + Math.random() * 0.5));
+}
+
+export class WhatsAppWorker {
+  private readonly owner = randomUUID();
+  private epoch = 0;
+  private current?: Session;
+  private retryAt = 0;
+  private failures = 0;
+  private events = Promise.resolve();
+  private staging = Promise.resolve();
+  private stopping = false;
+  private failed = false;
+  private readonly shutdown = new AbortController();
+
+  constructor(private readonly factory: Factory) {}
+
+  private async publish(data: Change) {
+    await writeConnection(data, this.epoch);
+    if (data.status) console.info("wa:state", data.status, data.lastError ?? "");
+  }
+
+  async start() {
+    const epoch = await acquire(this.owner);
+    if (!epoch) return false;
+    this.epoch = epoch;
+    await recoverSending(epoch);
+    await this.publish({ lastHeartbeatAt: new Date(), qr: null });
+    return true;
+  }
+
+  async heartbeat() {
+    if (!await renew(this.owner, this.epoch)) {
+      this.failed = true;
+      this.requestStop();
+      await this.closeSocket();
+      return false;
+    }
+    await this.publish({ lastHeartbeatAt: new Date() });
+    return true;
+  }
+
+  private async closeSocket(logout = false) {
+    const session = this.current;
+    if (!session) return;
+    this.current = undefined;
+    session.abort.abort();
+    try {
+      if (logout) await session.socket.logout();
+    } finally {
+      await session.socket.close();
+    }
+  }
+
+  private async disconnected(code: number) {
+    await this.closeSocket();
+    await recoverSending(this.epoch);
+    if (code === 401) {
+      await clearAll(this.epoch);
+      await this.publish({ status: "logged_out", desiredState: "disconnected", lastError: "logged_out", agentEnabled: false, connectedAt: null, phoneE164: null, displayName: null });
+      return;
+    }
+    const terminal = fatalClose.get(code);
+    if (terminal) {
+      await this.publish({ status: "error", lastError: terminal });
+      return;
+    }
+    this.retryAt = code === 515 ? 0 : Date.now() + retryDelay(this.failures++);
+    await this.publish({ status: "connecting", lastError: code === 515 ? null : "network_retry" });
+    if (code === 515 && !this.stopping) await this.applyDesiredState();
+  }
+
+  private async handle(event: TransportEvent, session: Session) {
+    switch (event.type) {
+      case "qr": return this.publish({ status: "pairing", qr: event });
+      case "open":
+        this.failures = this.retryAt = 0;
+        await this.publish({
+          status: "open", phoneE164: event.phone ?? null, displayName: event.displayName ?? null,
+          connectedAt: new Date(), lastError: null,
+        });
+        session.open = true;
+        break;
+      case "close": return this.disconnected(event.code);
+      case "identity": await identity(event.identity); break;
+      case "message": await inbound(event.message, this.epoch); break;
+      case "ack": await acknowledge(event.messageId, this.epoch); break;
+      case "auth_error": throw new Error("WA_AUTH_FAILED");
+    }
+  }
+
+  private fail = () => {
+    this.failed = true;
+    console.error("wa:operation_failed");
+    this.requestStop();
+  };
+
+  private receive(session: Session, event: TransportEvent) {
+    if (this.current !== session || this.stopping) return Promise.resolve();
+    if (event.type === "history") {
+      // No poner el historial delante del tráfico vivo, ni soltarlo al apagar.
+      this.staging = this.staging.then(() => stageHistory(this.epoch, event.messages, event.identities));
+      void this.staging.catch(this.fail);
+      return this.staging;
+    }
+    const result = this.events.then(async () => {
+      if (this.current === session) await this.handle(event, session);
+    });
+    this.events = result.catch(this.fail);
+    return result;
+  }
+
+  // El bucle de control y los cambios del socket se serializan. connect()
+  // instala escuchas, sin esperar la vinculación del teléfono.
+  control() {
+    const work = this.events.then(() => this.applyDesiredState());
+    this.events = work.catch(this.fail);
+    return work;
+  }
+
+  private async applyDesiredState() {
+    if (this.stopping) return;
+    const state = await activeConnection(this.epoch);
+    if (state?.leaseOwner !== this.owner) {
+      this.fail();
+      await this.closeSocket();
+      return;
+    }
+    if (state.desiredState === "disconnected") {
+      if (!this.current && state.status === "logged_out") return;
+      const saved = await db.waAuthKey.findFirst({ select: { keyId: true } });
+      if (!this.current && state.status === "disconnected" && !saved) return;
+      let failed = false;
+      try {
+        // El dueño pudo solicitar la desvinculación mientras se reiniciaba el
+        // servicio. Abrir sólo para revocar la sesión, nunca tras 440 o 405.
+        if (!this.current && saved && state.connectedAt) {
+          if (state.status === "error") failed = true;
+          else {
+            const socket = await this.factory(this.epoch);
+            try {
+              await socket.connect(async () => {});
+              await socket.logout();
+            } finally { await socket.close(); }
+          }
+        } else await this.closeSocket(true);
+      } catch {
+        failed = true;
+      }
+      await clearAll(this.epoch);
+      await recoverSending(this.epoch);
+      this.retryAt = this.failures = 0;
+      await this.publish({
+        status: "disconnected", lastError: failed ? "logout_failed" : null,
+        agentEnabled: false, phoneE164: null, displayName: null, connectedAt: null,
+      });
+      return;
+    }
+    if (this.current || Date.now() < this.retryAt || state.status === "error" &&
+        [...fatalClose.values()].some(code => code === state.lastError)) return;
+    await this.publish({ status: "connecting", lastError: null });
+    const session: Session = { socket: await this.factory(this.epoch), abort: new AbortController(), open: false };
+    this.current = session;
+    try {
+      await session.socket.connect(event => this.receive(session, event));
+    } catch {
+      await this.disconnected(408);
+    }
+  }
+
+  async send() {
+    const session = this.current;
+    if (session?.open && !this.stopping) await sendNext(this.epoch, session.socket, session.abort.signal);
+  }
+
+  async drain() {
+    return drainHistory(this.epoch, () => this.stopping);
+  }
+
+  requestStop() {
+    this.stopping = true;
+    this.shutdown.abort();
+    this.current?.abort.abort();
+  }
+
+  async stop() {
+    this.requestStop();
+    try {
+      await this.events;
+      await this.closeSocket();
+      await this.staging;
+    } finally {
+      if (this.epoch) await release(this.owner, this.epoch);
+    }
+  }
+
+  async run(changed: () => Promise<boolean>) {
+    const sleep = (ms: number) => wait(ms, undefined, { signal: this.shutdown.signal }).catch(() => {});
+    const loop = async (action: () => Promise<unknown>, interval: number) => {
+      try {
+        while (!this.stopping) {
+          const busy = await action();
+          if (!busy) await sleep(interval);
+        }
+      } catch { this.fail(); }
+    };
+    try {
+      if (!await this.start()) return 0;
+      await Promise.all([
+        loop(async () => {
+          if (await changed()) { this.requestStop(); return; }
+          await this.control();
+        }, 1000),
+        loop(async () => { await this.heartbeat(); }, 10_000),
+        loop(() => this.send(), 500),
+        loop(() => this.drain(), 1000),
+      ]);
+      return this.failed ? 1 : 0;
+    } finally {
+      await this.stop();
+    }
+  }
+}

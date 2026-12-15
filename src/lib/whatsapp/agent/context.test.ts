@@ -62,3 +62,12 @@ it("distinguishes first contact from a continuing conversation and personalizes 
   expect(core).toMatch(/ya hay conversación.*salud.*present/i);
   expect(core).toMatch(/aviso.*pregunta.*plantilla.*tiempos/i);
 });
+
+it("bounds the owner signature to one line without control or formatting characters", () => {
+  const signature = (agentName: string) => JSON.parse(String(conversation([
+    { fromMe: false, kind: "text", text: "Hola", revokedAt: null },
+  ], { agentMode: "sales", agentState: "running" }, { businessHours: null, agentName }, new Date()).at(-1)!.content)).firma;
+  expect(signature(" \u0000 Sofía \r\n\u2028López\u2029 \t\u202e ")).toBe("Sofía López");
+  expect(signature("🍽".repeat(100))).toBe("🍽".repeat(60));
+  expect(signature("\n\u200d\t")).toBeNull();
+});

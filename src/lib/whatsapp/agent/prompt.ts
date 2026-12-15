@@ -57,6 +57,11 @@ export function messageText(m: Pick<WaMessage, "kind"> & { text: string | null }
   return [m.kind === "text" ? "" : "[" + marker + "]", m.text].filter(Boolean).join(" ") || "[mensaje]";
 }
 
+function signature(name: string | null) {
+  const clean = (name ?? "").replace(/[\p{C}\s]+/gu, " ").trim();
+  return Array.from(clean).slice(0, 60).join("").trimEnd() || null;
+}
+
 export function conversation(
   thread: (Pick<WaMessage, "kind" | "revokedAt" | "fromMe"> & { text: string | null })[],
   chat: Pick<WaChat, "agentMode" | "agentState">,
@@ -77,7 +82,7 @@ export function conversation(
   if (messages.at(-1)?.role !== "user") throw new Error("WA_NO_INBOUND");
   const content = JSON.stringify({
     modo: chat.agentMode === "sales" ? "venta" : "soporte", horaLocal: localTime(now, config),
-    estado: chat.agentState, firma: config.agentName, primerMensaje: thread.length === 1,
+    estado: chat.agentState, firma: signature(config.agentName), primerMensaje: thread.length === 1,
   });
   return [...messages, { role: "system", content }];
 }

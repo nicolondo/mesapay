@@ -1,6 +1,6 @@
-import type { WaMessageKind } from "@prisma/client";
+import type { WaMessageKind, WaNameSource } from "@prisma/client";
 
-export type Identity = { jid: string; altJid?: string; pushName?: string };
+export type Identity = { jid: string; altJid?: string; pushName?: string; nameSource?: WaNameSource };
 export type WireMessage = Identity & {
   messageId: string;
   fromMe: boolean;
@@ -26,6 +26,8 @@ export type TransportEvent =
 export type Receive = (event: TransportEvent) => Promise<void>;
 
 export interface Transport {
+  // Sólo el índice inverso de Signal. Nunca consulta la red.
+  getPNForLID(lid: string): Promise<string | null>;
   pauseInput(paused: boolean): void;
   connect(receive: Receive): Promise<void>;
   // La promesa confirma la escritura en el socket. El acuse llega por separado.

@@ -1,5 +1,24 @@
-import type { WireMessage } from "./transport";
+import type { Identity, WireMessage } from "./transport";
 import { individualJid } from "./store/jid";
+
+export const nameRank = { push: 0, verified: 1, saved: 2 } as const;
+
+export type ContactFields = {
+  id?: string; name?: string; verifiedName?: string; notify?: string; lid?: string; phoneNumber?: string;
+};
+
+// PUSH_NAME sólo lleva id y notify. El nombre y el alias son independientes.
+export function contactIdentity(contact: ContactFields): Identity[] {
+  const jid = individualJid(contact.id);
+  if (!jid) return [];
+  const alt = jid.endsWith("@lid") ? contact.phoneNumber : contact.lid;
+  const altJid = alt ? individualJid(alt) : undefined;
+  const saved = contact.name?.trim();
+  const verified = contact.verifiedName?.trim();
+  const pushName = (saved || verified || contact.notify?.trim())?.slice(0, 200);
+  if (!pushName && !altJid) return [];
+  return [{ jid, altJid, pushName, nameSource: saved ? "saved" : verified ? "verified" : "push" }];
+}
 
 let rejected = 0;
 export function messageId(id?: string | null): id is string {

@@ -5797,6 +5797,12 @@ enum WaAgentState {
   opted_out
 }
 
+enum WaNameSource {
+  push
+  verified
+  saved
+}
+
 model WaChat {
   id                   String       @id @default(cuid())
   jid                  String       @unique
@@ -5805,6 +5811,7 @@ model WaChat {
   phoneE164            String?
   kind                 WaChatKind
   pushNameEnc          String?
+  pushNameSource       WaNameSource @default(push)
   identityConflictAt   DateTime?
   leadId               String?
   lead                 CrmLead?     @relation(fields: [leadId], references: [id], onDelete: SetNull)

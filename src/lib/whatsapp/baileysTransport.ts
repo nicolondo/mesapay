@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
 import { decrypt } from "@/lib/crypto";
-import { messageId, safeMessage } from "./wire";
+import { contactIdentity, messageId, safeMessage } from "./wire";
 import {
   Browsers, BufferJSON, DEFAULT_CONNECTION_CONFIG, fetchLatestWaWebVersion, initAuthCreds,
   makeCacheableSignalKeyStore, makeWASocket, normalizeMessageContent, proto, toNumber,
@@ -10,7 +10,7 @@ import {
 import * as auth from "./store/authKeys";
 import { activeConnection } from "./store/connection";
 import { individualJid, phoneFromJid } from "./store/jid";
-import type { Identity, Receive, Transport, TransportEvent, WireMessage } from "./transport";
+import type { Receive, Transport, TransportEvent, WireMessage } from "./transport";
 
 // Pino recibe JIDs, claves y tramas enteras. Ni siquiera los errores se reenvían.
 const silent = {
@@ -108,13 +108,6 @@ export async function databaseAuth(epoch: number, onFailure: (transient: boolean
 
 const isIndividual = (jid?: string | null): jid is string => !!jid && /^\d+(?::\d+)?@(lid|s\.whatsapp\.net)$/.test(jid);
 
-function contactIdentity(contact: Partial<Contact>): Identity[] {
-  const jid = contact.id;
-  if (!isIndividual(jid)) return [];
-  const altJid = jid.endsWith("@lid") ? contact.phoneNumber : contact.lid;
-  return altJid && isIndividual(altJid) ? [{ jid, altJid, pushName: contact.notify ?? contact.name }] : [];
-}
-
 // Proyectar únicamente texto y metadatos. Sin binarios, claves de medios,
 // fragmentos citados, actualizaciones de protocolo ni objetos protobuf en BD.
 export function projectMessage(msg: WAMessage): WireMessage | undefined {
@@ -131,7 +124,8 @@ export function projectMessage(msg: WAMessage): WireMessage | undefined {
   return safeMessage({
     jid, altJid: remoteJidAlt || undefined, messageId: id ?? "", fromMe: !!fromMe, kind,
     timestampMs: toNumber(msg.messageTimestamp) * 1000,
-    pushName: !fromMe ? msg.pushName || undefined : undefined,
+    pushName: !fromMe ? msg.verifiedBizName?.trim() || msg.pushName || undefined : undefined,
+    nameSource: !fromMe && msg.verifiedBizName?.trim() ? "verified" : "push",
     text: kind === "other" ? undefined : body.conversation ?? body.extendedTextMessage?.text ?? body.imageMessage?.caption ??
       body.videoMessage?.caption ?? body.documentMessage?.caption ?? undefined,
     mediaMime: media?.mimetype ?? undefined,
@@ -162,6 +156,11 @@ export class BaileysTransport implements Transport {
   private open = false;
   private mappings = new Set<Promise<void>>();
   constructor(private readonly epoch: number) {}
+
+  async getPNForLID(lid: string) {
+    if (this.closed || !this.socket) return null;
+    return this.socket.signalRepository.lidMapping.getPNForLID(lid);
+  }
 
   pauseInput(paused: boolean) {
     // Baileys 7.2.2 envuelve ws en WebSocketClient.socket y no expone

@@ -288,12 +288,13 @@ it.each([
   [401, "logged_out", "logged_out"], [440, "error", "connection_replaced"], [405, "error", "wa_web_version_rejected"],
 ] as const)("stops reconnecting after %s and clears credentials only on 401", async (code, status, lastError) => {
   const { worker } = await boot();
+  await writeConnection({ agentEnabled: true });
   keyIds.push({ type: "creds", keyId: "me" });
   await auth.setMany([{ ...keyIds[0], value: "session" }]);
   await socket().emit({ type: "close", code });
   await worker.control();
   expect(sockets).toHaveLength(1);
-  expect(await readConnection()).toMatchObject({ status, lastError });
+  expect(await readConnection()).toMatchObject({ status, lastError, agentEnabled: false });
   expect(await db.waAuthKey.count()).toBe(code === 401 ? 0 : 1);
 });
 
@@ -339,10 +340,12 @@ it("runs the actual tsx entry in fake mode and exits cleanly when current moves"
 
 it("orders a real logout under the active lease and fences a racing credentials update", async () => {
   const { worker, epoch } = await boot();
+  await writeConnection({ agentEnabled: true });
   const key = { type: "creds", keyId: "me", value: "opaque" };
   keyIds.push({ type: key.type, keyId: key.keyId });
   await auth.setMany([key], epoch);
   expect(await requestDisconnect()).toBe("requested");
+  expect((await readConnection()).agentEnabled).toBe(false);
   expect(await auth.get("creds", "me")).toBe("opaque");
   await Promise.all([worker.control(), expect(auth.setMany([key], epoch)).rejects.toThrow("WA_DISCONNECT_PENDING")]);
   await expect(auth.setMany([key], epoch)).rejects.toThrow("WA_DISCONNECT_PENDING");
@@ -353,13 +356,14 @@ it("orders a real logout under the active lease and fences a racing credentials 
 
 it("takes a fresh epoch to clear credentials without a worker and fences its predecessor", async () => {
   const { epoch } = await boot();
+  await writeConnection({ agentEnabled: true });
   const key = { type: "creds", keyId: "me", value: "opaque" };
   keyIds.push({ type: key.type, keyId: key.keyId });
   await auth.setMany([key], epoch);
   await db.waConnection.update({ where: { id: "platform" }, data: { leaseExpiresAt: new Date(Date.now() - 60_000) } });
   expect(await requestDisconnect()).toBe("disconnected");
   await expect(auth.setMany([key], epoch)).rejects.toThrow("WA_LEASE_LOST");
-  expect(await readConnection()).toMatchObject({ status: "disconnected", leaseOwner: null, leaseEpoch: epoch + 1 });
+  expect(await readConnection()).toMatchObject({ status: "disconnected", agentEnabled: false, leaseOwner: null, leaseEpoch: epoch + 1 });
   const next = makeWorker();
   await next.start();
   await next.control();
@@ -384,8 +388,9 @@ it("T2.1 signals each auth failure without poisoning later operations or erasing
     expect(failed).toHaveBeenCalledTimes(2);
   } finally { getter.mockRestore(); }
   await session.finish();
+  await writeConnection({ agentEnabled: true });
   await socket().emit({ type: "auth_error" });
-  expect(await readConnection()).toMatchObject({ status: "error", lastError: "auth_error" });
+  expect(await readConnection()).toMatchObject({ status: "error", agentEnabled: false, lastError: "auth_error" });
   expect(await auth.get("creds", "me")).toBeTruthy();
 });
 
@@ -415,8 +420,9 @@ it("T2.3 rejects unbounded ids, filters cleartext metadata and continues", async
 
 it.each([403, 411])("T2.4 stops on fatal %s across restarts", async code => {
   const { worker } = await boot();
+  await writeConnection({ agentEnabled: true });
   await socket().emit({ type: "close", code });
-  expect(await readConnection()).toMatchObject({ status: "error", lastError: code === 403 ? "forbidden" : "multidevice_mismatch" });
+  expect(await readConnection()).toMatchObject({ status: "error", agentEnabled: false, lastError: code === 403 ? "forbidden" : "multidevice_mismatch" });
   await worker.stop();
   const next = makeWorker();
   await next.start();
@@ -426,9 +432,10 @@ it.each([403, 411])("T2.4 stops on fatal %s across restarts", async code => {
 
 it("T2.5 waits for a fresh owner decision after exhausting QR codes", async () => {
   const { worker } = await boot();
+  await writeConnection({ agentEnabled: true });
   await socket().emit({ type: "close", code: 408, pairingExpired: true });
   await worker.control();
-  expect(await readConnection()).toMatchObject({ desiredState: "disconnected", status: "disconnected", lastError: "pairing_expired" });
+  expect(await readConnection()).toMatchObject({ desiredState: "disconnected", status: "disconnected", agentEnabled: false, lastError: "pairing_expired" });
 });
 
 it("T2.6 returns owned text only for the matching destination, never after exclusion", async () => {
@@ -478,7 +485,7 @@ it("T2.9 requeues only work interrupted before handing it to the socket", async 
 it("T2.10 persists only the technical failure code", async () => {
   const { worker } = await boot();
   await worker.fatal();
-  expect(await readConnection()).toMatchObject({ status: "error", lastError: "worker_failed" });
+  expect(await readConnection()).toMatchObject({ status: "error", agentEnabled: false, lastError: "worker_failed" });
 });
 
 it("T2.12 scrubs revoked incoming text and preview without restoring it on replay", async () => {
@@ -494,10 +501,11 @@ it("T2.12 scrubs revoked incoming text and preview without restoring it on repla
 
 it("T2.14 purges keys even if the remote logout fails", async () => {
   const { worker } = await boot();
+  await writeConnection({ agentEnabled: true });
   socket().failLogout = true;
   await requestDisconnect();
   await worker.control();
-  expect(await readConnection()).toMatchObject({ status: "disconnected", lastError: "logout_failed" });
+  expect(await readConnection()).toMatchObject({ status: "disconnected", agentEnabled: false, lastError: "logout_failed" });
 });
 
 it("N1 never starves a panel message behind a paused agent and never repeats typing", async () => {
@@ -531,6 +539,7 @@ it("N1 backs off unpublished work without charging an attempt or repeating prese
 
 it("R1 preserves credentials but allows restart on transient auth storage errors", async () => {
   const { worker } = await boot();
+  await writeConnection({ agentEnabled: true });
   await socket().emit({ type: "auth_error", transient: true });
   expect((await readConnection()).lastError).toBe("auth_failed");
   await worker.stop();
@@ -634,11 +643,13 @@ it("C4 persists increasing auth backoff, stops after five and permits explicit i
   let { worker } = await boot();
   let previous = 0;
   for (let n = 1; n <= 5; n++) {
+    await writeConnection({ agentEnabled: true });
     const before = Date.now();
     await socket().emit({ type: "auth_error", transient: true });
     await worker.stop();
     const state = await readConnection();
     expect(state.authFailureCount).toBe(n);
+    expect(state.agentEnabled).toBe(false);
     worker = makeWorker();
     await worker.start();
     await worker.control();
@@ -714,4 +725,16 @@ it("C7 can open the logout-only session despite a refused pre-key write", async 
   expect(transport.logouts).toBe(1);
   expect((await readConnection()).lastError).toBeNull();
   expect(await db.waAuthKey.count()).toBe(0);
+});
+
+it("stops automation on transport shutdown without logging out or erasing credentials", async () => {
+  const { worker, epoch } = await boot();
+  const key = { type: "creds", keyId: "me", value: "session" };
+  keyIds.push({ type: key.type, keyId: key.keyId });
+  await auth.setMany([key], epoch);
+  await writeConnection({ agentEnabled: true });
+  await worker.stop();
+  expect(await readConnection()).toMatchObject({ agentEnabled: false, status: "connecting", leaseOwner: null });
+  expect(socket().logouts).toBe(0);
+  expect(await auth.get(key.type, key.keyId)).toBe(key.value);
 });

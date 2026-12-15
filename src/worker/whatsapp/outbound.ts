@@ -4,7 +4,7 @@ import { databaseNow } from "@/lib/whatsapp/store/clock";
 import { setTimeout as wait } from "node:timers/promises";
 import { db } from "@/lib/db";
 import { decrypt } from "@/lib/crypto";
-import { activeConnection, lockActiveLease } from "@/lib/whatsapp/store/connection";
+import { activeConnection, lockActiveLease, sessionOpen } from "@/lib/whatsapp/store/connection";
 import { recordMessage } from "@/lib/whatsapp/store/messages";
 import { claimNext, markFailed, markUncertain } from "@/lib/whatsapp/store/outbox";
 import type { Transport } from "@/lib/whatsapp/transport";
@@ -112,7 +112,7 @@ export async function sendNext(
             c.agentState === "escalated" && !handoff || c.lastHumanOutAt?.getTime() !== chat.lastHumanOutAt?.getTime() ||
             (pending.agentRun && pending.agentRun.mode !== c.agentMode)) return cancel("superseded");
       }
-      if (current.desiredState !== "connected" || current.status !== "open") return false;
+      if (!sessionOpen(current)) return false;
       const now = await databaseNow(tx);
       if (row.author === "agent") {
         const config = await tx.waAgentSettings.findUnique({ where: { id: "platform" } });

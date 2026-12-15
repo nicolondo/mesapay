@@ -875,3 +875,16 @@ it("revalidates human intervention while the judge decides", async () => {
   expect((await current(c.id)).agentState).toBe("paused_human");
   expect(await queue(c.id)).toHaveLength(0);
 });
+
+it.each(["closed", "pending logout"] as const)("blocks scheduling and claiming with a stale true flag (%s)", async kind => {
+  const c = await chat();
+  await incoming(c.id);
+  await db.waConnection.update({ where: { id: "platform" },
+    data: kind === "closed" ? { status: "error" } : { disconnectRequestedAt: await databaseNow() } });
+  expect(await run()).toBe(false);
+  const next = await chat();
+  await incoming(next.id);
+  expect((await current(next.id)).agentState).toBe("idle");
+  expect(send).not.toHaveBeenCalled();
+  expect(review).not.toHaveBeenCalled();
+});

@@ -5,11 +5,17 @@ import { db } from "@/lib/db";
 
 const id = "platform";
 
+export function sessionOpen(state: Pick<WaConnection, "status" | "desiredState" | "disconnectRequestedAt">) {
+  return state.status === "open" && state.desiredState === "connected" && !state.disconnectRequestedAt;
+}
+
 async function stopAutomation(tx: Prisma.TransactionClient) {
   await tx.waChat.updateMany({ where: { agentState: { in: ["pending", "running"] } }, data: {
     agentState: "idle", replyDueAt: null, pendingSince: null, nextFollowUpAt: null, version: { increment: 1 },
   } });
-  await tx.waOutbox.updateMany({ where: { author: "agent", status: { in: ["queued", "proposed"] } },
+  await tx.waOutbox.updateMany({ where: { author: "agent", OR: [
+    { status: { in: ["queued", "proposed"] } }, { status: "sending", socketWriteAt: null },
+  ] },
     data: { status: "cancelled", cancelReason: "manual" } });
 }
 
@@ -43,23 +49,19 @@ export async function writeConnection({ qr, displayName, ...data }: ConnectionCh
     ...(clear ? { qrEnc: null, qrExpiresAt: null }
       : qr ? { status: "pairing" as const, qrEnc: encrypt(qr.value), qrExpiresAt: qr.expiresAt } : {}),
   };
-  if (epoch !== undefined) {
-    return db.$transaction(async tx => {
-      // Bloqueo exclusivo desde el inicio: evitar promover dos FOR SHARE
-      // simultáneos (estado del socket y latido) a escritores.
-      await tx.$queryRaw`SELECT id FROM "WaConnection" WHERE id = ${id} FOR UPDATE`;
-      if (!await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
-      const updated = await tx.waConnection.update({ where: { id }, data: change });
-      if (data.agentEnabled === false) await stopAutomation(tx);
-      return updated;
-    });
-  }
-  await ensureConnection();
+  if (epoch === undefined) await ensureConnection();
   return db.$transaction(async tx => {
+    // El panel y el worker comprueban y modifican la misma fila bajo el
+    // mismo bloqueo. Una apertura tardía no anula una orden de baja.
     const [state] = await tx.$queryRaw<WaConnection[]>`SELECT * FROM "WaConnection" WHERE id = ${id} FOR UPDATE`;
-    if (state.disconnectRequestedAt && data.desiredState === "connected") throw new Error("WA_DISCONNECT_PENDING");
-    const updated = await tx.waConnection.update({ where: { id }, data: change });
-    if (data.agentEnabled === false) await stopAutomation(tx);
+    if (!state || epoch !== undefined && !await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
+    if (state.disconnectRequestedAt && (data.desiredState === "connected" || data.agentEnabled))
+      throw new Error("WA_DISCONNECT_PENDING");
+    const open = sessionOpen({ ...state, ...change });
+    if (data.agentEnabled && (!sessionOpen(state) || !open)) throw new Error("WA_CONNECTION_NOT_OPEN");
+    const updated = await tx.waConnection.update({ where: { id },
+      data: open ? change : { ...change, agentEnabled: false } });
+    if (data.agentEnabled === false || state.agentEnabled && !updated.agentEnabled) await stopAutomation(tx);
     return updated;
   });
 }
@@ -101,6 +103,24 @@ export async function release(owner: string, epoch: number) {
   return result.count === 1;
 }
 
+// Liberar un arriendo por sí solo no acredita el cierre del socket. Al
+// parar el worker sí hay que publicar el cierre sin borrar la sesión.
+export async function releaseClosedSocket(owner: string, epoch: number) {
+  return db.$transaction(async tx => {
+    const [state] = await tx.$queryRaw<WaConnection[]>`SELECT * FROM "WaConnection"
+      WHERE id = ${id} AND "leaseOwner" = ${owner} AND "leaseEpoch" = ${epoch} FOR UPDATE`;
+    if (!state) return false;
+    const closing = state.status === "open" || state.status === "pairing";
+    await tx.waConnection.update({ where: { id }, data: {
+      leaseOwner: null, leaseExpiresAt: null, agentEnabled: false,
+      ...(closing ? { status: state.desiredState === "connected" ? "connecting" : "disconnected",
+        qrEnc: null, qrExpiresAt: null } : {}),
+    } });
+    if (state.agentEnabled) await stopAutomation(tx);
+    return true;
+  });
+}
+
 // Mantener el bloqueo hasta el commit de la operación de cola. Las lecturas
 // concurrentes son compatibles, pero un relevo no puede adelantar al reclamo.
 export async function lockActiveLease(tx: Prisma.TransactionClient, epoch: number) {
@@ -129,7 +149,13 @@ export async function requestDisconnect(): Promise<"requested" | "disconnected">
     const [state] = await tx.$queryRaw<WaConnection[]>`SELECT * FROM "WaConnection" WHERE id = ${id} FOR UPDATE`;
     const now = await databaseNow(tx);
     if (state.status === "disconnected" && state.desiredState === "disconnected" && !state.disconnectRequestedAt &&
-        !await tx.waAuthKey.findFirst({ select: { type: true } })) return "disconnected";
+        !await tx.waAuthKey.findFirst({ select: { type: true } })) {
+      if (state.agentEnabled) {
+        await tx.waConnection.update({ where: { id }, data: { agentEnabled: false } });
+        await stopAutomation(tx);
+      }
+      return "disconnected";
+    }
     await stopAutomation(tx);
     const order = { desiredState: "disconnected", agentEnabled: false, qrEnc: null, qrExpiresAt: null } as const;
     if (state.leaseOwner && state.leaseExpiresAt && state.leaseExpiresAt > now) {
@@ -152,17 +178,20 @@ export async function requestDisconnect(): Promise<"requested" | "disconnected">
 // El proceso y su arriendo pueden desaparecer. El límite de intentos no.
 // Sólo el titular puede cargar un fallo o declarar estable la sesión.
 export async function authFailure(epoch: number) {
-  const [failure] = await db.$queryRaw<{ authFailureCount: number }[]>`
-    UPDATE "WaConnection" SET "authFailureCount" = "authFailureCount" + 1,
-      "authRetryAt" = CASE WHEN "authFailureCount" < 4 THEN (clock_timestamp() AT TIME ZONE 'UTC')
-        + interval '10 seconds' * power(3, "authFailureCount") END,
-      status = 'error', "lastError" = CASE WHEN "authFailureCount" >= 4 THEN 'auth_retry_exhausted'
-        ELSE 'auth_failed' END::"WaConnectionError", "qrEnc" = NULL, "qrExpiresAt" = NULL,
-      "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
-    WHERE id = ${id} AND "leaseEpoch" = ${epoch} AND "leaseOwner" IS NOT NULL
-      AND "leaseExpiresAt" > clock_timestamp() AT TIME ZONE 'UTC'
-    RETURNING "authFailureCount"`;
-  if (!failure) throw new Error("WA_LEASE_LOST");
+  await db.$transaction(async tx => {
+    const [failure] = await tx.$queryRaw<{ authFailureCount: number }[]>`
+      UPDATE "WaConnection" SET "authFailureCount" = "authFailureCount" + 1,
+        "authRetryAt" = CASE WHEN "authFailureCount" < 4 THEN (clock_timestamp() AT TIME ZONE 'UTC')
+          + interval '10 seconds' * power(3, "authFailureCount") END,
+        status = 'error', "agentEnabled" = FALSE, "lastError" = CASE WHEN "authFailureCount" >= 4 THEN 'auth_retry_exhausted'
+          ELSE 'auth_failed' END::"WaConnectionError", "qrEnc" = NULL, "qrExpiresAt" = NULL,
+        "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
+      WHERE id = ${id} AND "leaseEpoch" = ${epoch} AND "leaseOwner" IS NOT NULL
+        AND "leaseExpiresAt" > clock_timestamp() AT TIME ZONE 'UTC'
+      RETURNING "authFailureCount"`;
+    if (!failure) throw new Error("WA_LEASE_LOST");
+    await stopAutomation(tx);
+  });
 }
 
 export async function confirmStableAuth(epoch: number) {

@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { db } from "@/lib/db";
 import { clearAll } from "@/lib/whatsapp/store/authKeys";
-import { acquire, activeConnection, authFailure, confirmStableAuth, release, renew, writeConnection } from "@/lib/whatsapp/store/connection";
+import { acquire, activeConnection, authFailure, confirmStableAuth, releaseClosedSocket, renew, writeConnection } from "@/lib/whatsapp/store/connection";
 import type { Transport, TransportEvent, WireMessage } from "@/lib/whatsapp/transport";
 import { drainHistory, identity, inbound, revoke, stageHistory } from "./inbound";
 import { acknowledge, recoverSending, rejected, sendNext } from "./outbound";
@@ -309,7 +309,7 @@ export class WhatsAppWorker {
       await this.staging;
       await this.failure;
     } finally {
-      if (this.epoch) await release(this.owner, this.epoch);
+      if (this.epoch) await releaseClosedSocket(this.owner, this.epoch);
     }
   }
 

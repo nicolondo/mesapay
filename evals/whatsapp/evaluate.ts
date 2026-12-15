@@ -70,10 +70,11 @@ async function evaluate() {
     const { resolveChat, transitionChat } = await import("../../src/lib/whatsapp/store/chats");
     const { runNext } = await import("../../src/lib/whatsapp/agent/run");
     const { sendNext } = await import("../../src/worker/whatsapp/outbound");
+    const { writeConnection } = await import("../../src/lib/whatsapp/store/connection");
     const { databaseNow } = await import("../../src/lib/whatsapp/store/clock");
     const { decrypt } = await import("../../src/lib/crypto");
     const owner = await db.user.create({ data: { role: "platform_admin", email: "eval@example.invalid", passwordHash: "unused" } });
-    await db.waConnection.create({ data: { desiredState: "connected", agentEnabled: true, ownerUserId: owner.id } });
+    await db.waConnection.create({ data: { desiredState: "connected", ownerUserId: owner.id } });
     await db.waAgentSettings.create({ data: { debounceSeconds: 0, dailyBudgetRuns: cases.length, businessHours: { start: 0, end: 24 } } });
     const socket = new FakeTransport();
     const worker = new WhatsAppWorker(async () => socket);
@@ -84,6 +85,7 @@ async function evaluate() {
       if (!await worker.start()) throw new Error("WA_EVAL_LEASE");
       await worker.control();
       await socket.emit({ type: "open" });
+      await writeConnection({ agentEnabled: true });
       const epoch = (await db.waConnection.findUniqueOrThrow({ where: { id: "platform" } })).leaseEpoch;
       for (const [i, scenario] of cases.entries()) {
         if (!await worker.heartbeat()) throw new Error("WA_EVAL_LEASE");

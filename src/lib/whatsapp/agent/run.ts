@@ -7,7 +7,7 @@ import { ensureLeadForChat } from "../crm";
 import { ownerText } from "../ownerText";
 import { cancelForOptOut, lockChat } from "../store/chats";
 import { databaseNow } from "../store/clock";
-import { activeConnection, lockActiveLease } from "../store/connection";
+import { activeConnection, lockActiveLease, sessionOpen } from "../store/connection";
 import { readThread } from "../store/messages";
 import { enqueue } from "../store/outbox";
 import { type ClaudeClient, modelName, respond, usage } from "./client";
@@ -61,6 +61,7 @@ async function retryTurn(tx: Tx, target: Target, now: Date, hours: Prisma.JsonVa
 export async function recoverRuns(epoch: number, notify: Notify = sendPushToUser, staleOnly = false) {
   const owner = await db.$transaction(async tx => {
     const state = await connection(tx, epoch);
+    if (staleOnly && !sessionOpen(state)) return null;
     const now = await databaseNow(tx);
     // Siete peticiones al agente de hasta 90 s y dos al juez de hasta
     // 30 s, con dos reintentos de transporte y sus esperas por petición.
@@ -75,7 +76,7 @@ export async function recoverRuns(epoch: number, notify: Notify = sendPushToUser
       // Un entrante nuevo ya tiene su plazo. Una pausa, baja o exclusión
       // posterior tampoco se revierte al recuperar el turno viejo.
       if (chat.agentState === "running" && state.agentEnabled && state.ownerUserId &&
-          state.desiredState === "connected" && chat.agentMode === run.mode && !chat.identityConflictAt &&
+          sessionOpen(state) && chat.agentMode === run.mode && !chat.identityConflictAt &&
           !chat.optedOutAt && chat.storage === "full" && run.lastInboundMessageId && chat.leadId &&
           chat.contactId && chat.phoneE164 &&
           await tx.user.findUnique({ where: { id: state.ownerUserId, role: "platform_admin" }, select: { id: true } }) &&
@@ -99,7 +100,7 @@ export async function recoverRuns(epoch: number, notify: Notify = sendPushToUser
 async function claim(epoch: number) {
   return db.$transaction(async tx => {
     const state = await connection(tx, epoch);
-    if (!state.agentEnabled || !state.ownerUserId || state.status !== "open" || state.desiredState !== "connected") return;
+    if (!state.agentEnabled || !state.ownerUserId || !sessionOpen(state)) return;
     const now = await databaseNow(tx);
     const config = await settings(tx);
     const pause = config.pauseHoursAfterHuman ?? 0;
@@ -218,7 +219,7 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
     const state = await activeConnection(epoch);
     const current = await db.waChat.findUnique({ where: { id: chat.id } });
     return !!(current && allowed(current, job) && state?.agentEnabled && state.ownerUserId === link.userId &&
-      state.desiredState === "connected" && state.status === "open" && state.leaseEpoch === epoch);
+      sessionOpen(state) && state.leaseEpoch === epoch);
   };
   if (!job.loop) {
     try {
@@ -249,7 +250,7 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
     };
     if (c.agentState === "paused_human" || c.lastHumanOutAt?.getTime() !== chat.lastHumanOutAt?.getTime())
       return stop("aborted_human");
-    if (!state.agentEnabled || state.ownerUserId !== link.userId || state.desiredState !== "connected" ||
+    if (!state.agentEnabled || state.ownerUserId !== link.userId || !sessionOpen(state) ||
         !await tx.user.findUnique({ where: { id: link.userId, role: "platform_admin" }, select: { id: true } }) ||
         !allowed(c, job) || !await loadScope(tx, link.leadId, link.contactId, c.phoneE164!)) return stop("no_reply");
     if (session.optedOut) {
@@ -258,13 +259,13 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
       await tx.waChat.update({ where: { id: c.id }, data: {
         ...idle, agentState: "opted_out", optedOutAt: now, nextFollowUpAt: null, version,
       } });
-      if (result.messages && !signal?.aborted && state.status === "open") {
+      if (result.messages && !signal?.aborted) {
         await queueReply(tx, job, result.messages.slice(0, 1), now);
         return finish(session.escalation ? "escalated" : "replied");
       }
       return finish(session.escalation ? "escalated" : "no_reply");
     }
-    if (failed || signal?.aborted || state.status !== "open") {
+    if (failed || signal?.aborted) {
       if (c.agentState === "pending") return finish("superseded");
       return finish(await retryTurn(tx, job, now, config.businessHours, job.failures));
     }

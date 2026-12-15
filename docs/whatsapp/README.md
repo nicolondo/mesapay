@@ -186,11 +186,20 @@ push al dueño requiere una suscripción y VAPID configurado.
 `WHATSAPP_AGENT_MODEL` por defecto usa `claude-opus-5-5`. El esfuerzo sale
 de `WaAgentSettings.effort` y empieza en `medium`. `WHATSAPP_OWNER_LOCALE`
 admite es, en o pt para textos del CRM y avisos, con español por defecto.
-El idioma del cliente se deduce de su conversación. El horario usa
+La firma `agentName` se reduce a una línea de hasta 60 caracteres sin
+controles. El idioma del cliente se deduce de su conversación. El horario usa
 `businessHours` con `{"start":"07:00","end":"22:00","timeZone":"America/Bogota"}`
 por defecto. La cuota se renueva a medianoche de Bogotá. El límite horario
 por chat cuenta las ejecuciones de la última hora. La sexta respuesta en
 diez minutos, con los ajustes por defecto, se sustituye por un escalado.
+
+El interruptor global sólo admite activación sobre una sesión abierta
+sin orden de baja. `writeConnection({ agentEnabled: true })` devuelve un
+error `WA_DISCONNECT_PENDING` durante la desvinculación o
+`WA_CONNECTION_NOT_OPEN` sin conexión. Al salir de `open`, incluso por
+reintento de red o parada ordenada, el interruptor se apaga y se cancelan
+los envíos pendientes del agente. El dueño debe reactivarlo al reconectar.
+Los mensajes manuales en cola se conservan.
 
 Tanto el teléfono como `enqueue` con autor `owner_panel` pausan la
 automatización del chat. `pauseHoursAfterHuman` en cero o nulo requiere

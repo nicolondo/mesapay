@@ -1,3 +1,4 @@
+import { sessionOpen } from "../store/connection";
 import { businessZone } from "./businessZone";
 import type { Prisma, WaAgentSettings, WaChat } from "@prisma/client";
 import { databaseNow } from "../store/clock";
@@ -48,7 +49,7 @@ export async function onInbound(tx: Tx, chat: WaChat) {
   if (chat.agentMode === "off" || chat.optedOutAt || chat.identityConflictAt ||
       chat.agentState === "opted_out" || chat.agentState === "escalated") return;
   const state = await tx.waConnection.findUnique({ where: { id: "platform" } });
-  if (!state?.agentEnabled || !state.ownerUserId) return;
+  if (!state?.agentEnabled || !state.ownerUserId || !sessionOpen(state)) return;
   const now = await databaseNow(tx);
   const config = await settings(tx);
   if (config.dailyBudgetRuns <= 0 || paused(chat, config, now)) return;

@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 import { db } from "../src/lib/db";
 import { decrypt, encrypt } from "../src/lib/crypto";
 import * as auth from "../src/lib/whatsapp/store/authKeys";
-import { acquire, readConnection, release, renew, writeConnection } from "../src/lib/whatsapp/store/connection";
+import { acquire, readConnection, release, renew, requestDisconnect, writeConnection } from "../src/lib/whatsapp/store/connection";
 import { clearIdentityConflict, excludeChat, includeChat, resolveChat, transitionChat } from "../src/lib/whatsapp/store/chats";
 import { readThread, recordMessage } from "../src/lib/whatsapp/store/messages";
 import {
@@ -479,4 +479,40 @@ it("commits an outbox acknowledgment and its thread message together", async () 
   const claim = (await claimNext(await lease()))!;
   expect(await markSent(claim)).toBe(true);
   expect(await readThread(c.id)).toMatchObject([{ outboxId: row.id, author: "agent", text: outgoing(c.id).text }]);
+});
+
+it.each(["pairing", "connecting", "disconnected", "logged_out", "error"] as const)(
+  "disarms the agent atomically on %s and cannot re-enable it until open", async status => {
+    const epoch = await lease();
+    await writeConnection({ status: "open", desiredState: "connected" }, epoch);
+    await writeConnection({ agentEnabled: true });
+    const c = await chat();
+    const reply = await enqueue(outgoing(c.id));
+    const closed = await writeConnection({ status }, epoch);
+    expect(closed.agentEnabled).toBe(false);
+    await expect(writeConnection({ agentEnabled: true })).rejects.toThrow("WA_CONNECTION_NOT_OPEN");
+    await expect(writeConnection({ agentEnabled: true }, epoch)).rejects.toThrow("WA_CONNECTION_NOT_OPEN");
+    await expect(writeConnection({ status: "open", agentEnabled: true })).rejects.toThrow("WA_CONNECTION_NOT_OPEN");
+    expect((await writeConnection({ status: "open" }, epoch)).agentEnabled).toBe(false);
+    expect(await db.waOutbox.findUnique({ where: { id: reply.id } })).toMatchObject({ status: "cancelled" });
+  });
+
+it("serializes re-enabling against disconnect and preserves the order through late opens", async () => {
+  const epoch = await lease();
+  await writeConnection({ status: "open", desiredState: "connected" }, epoch);
+  await writeConnection({ agentEnabled: true });
+  await Promise.all([requestDisconnect(), writeConnection({ agentEnabled: true }).catch(error =>
+    expect(error.message).toBe("WA_DISCONNECT_PENDING"))]);
+  await writeConnection({ status: "open" }, epoch);
+  expect(await readConnection()).toMatchObject({ agentEnabled: false, disconnectRequestedAt: expect.any(Date) });
+  await expect(writeConnection({ agentEnabled: true })).rejects.toThrow("WA_DISCONNECT_PENDING");
+  await expect(writeConnection({ agentEnabled: true }, epoch)).rejects.toThrow("WA_DISCONNECT_PENDING");
+  await writeConnection({ status: "disconnected" }, epoch);
+  expect(await readConnection()).toMatchObject({ agentEnabled: false, disconnectRequestedAt: null });
+});
+
+it("repairs a stale enabled flag even on an already completed disconnect", async () => {
+  await db.waConnection.update({ where: { id: "platform" }, data: { agentEnabled: true, lastError: "logout_failed" } });
+  expect(await requestDisconnect()).toBe("disconnected");
+  expect(await readConnection()).toMatchObject({ agentEnabled: false, lastError: "logout_failed" });
 });

@@ -7,7 +7,7 @@ import { lockChatIds, lockCrmPhones, lockHistoryPurge } from "../store/locks";
 import { enqueue } from "../store/outbox";
 import { storeTransaction } from "../store/retry";
 import { canResume } from "./chatFilters";
-import { PanelError, rethrowStoreError } from "./errors";
+import { PanelError, rethrowStoreError, storeErrorCode } from "./errors";
 import { allowContactTransition, enqueueOwnerText, resumeTransition } from "./storeCompat";
 
 export const BULK_LIMIT = 500;
@@ -21,6 +21,20 @@ async function findChat(chatId: string) {
   const chat = await db.waChat.findFirst({ where: { id: chatId, kind: "individual" } });
   if (!chat) throw new PanelError("not_found");
   return chat;
+}
+
+/**
+ * lockChat dentro de una transacción reintentable: sólo «no existe» se
+ * traduce a 404. Un abrazo mortal o un fallo de serialización tienen que
+ * llegar intactos a storeTransaction para que repita la transacción.
+ */
+async function lockPanelChat(tx: Tx, chatId: string) {
+  try {
+    return await lockChat(tx, chatId);
+  } catch (error) {
+    if (storeErrorCode(error) === "not_found") throw new PanelError("not_found");
+    throw error;
+  }
 }
 
 // Lo que el agente tenía sin enviar en esos chats. Lo que escribió el dueño no se toca.
@@ -41,7 +55,7 @@ function cancelAgentOutbox(tx: Tx, chatIds: string[]) {
 export async function setChatMode(chatId: string, version: number, mode: WaAgentMode) {
   return storeTransaction(async tx => {
     if (mode !== "off") await lockCrmPhones(tx, [chatId]);
-    const chat = await lockChat(tx, chatId).catch(() => { throw new PanelError("not_found"); });
+    const chat = await lockPanelChat(tx, chatId);
     if (chat.kind !== "individual") throw new PanelError("not_found");
     if (chat.version !== version) throw new PanelError("version_conflict");
     if (chat.storage === "excluded") throw new PanelError("chat_unavailable");
@@ -87,15 +101,30 @@ export async function reviewIdentity(chatId: string, version: number) {
   if (!await clearIdentityConflict(chatId, version)) throw new PanelError("version_conflict");
 }
 
+// El chat puede desaparecer entre la lectura y la escritura (fusión de un
+// alias LID con su número): eso es un 404, no un error del servidor.
+const gone = (error: unknown) =>
+  storeErrorCode(error) === "not_found" || error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025";
+
 export async function excludeOne(chatId: string) {
   await findChat(chatId);
-  await excludeChat(chatId);
+  try {
+    await excludeChat(chatId);
+  } catch (error) {
+    if (gone(error)) throw new PanelError("not_found");
+    rethrowStoreError(error);
+  }
 }
 
 export async function includeOne(chatId: string) {
   const chat = await findChat(chatId);
   if (chat.storage === "full") return;
-  await includeChat(chatId);
+  try {
+    await includeChat(chatId);
+  } catch (error) {
+    if (gone(error)) throw new PanelError("not_found");
+    throw error;
+  }
 }
 
 export type BulkAction = "sales" | "support" | "off" | "exclude";
@@ -180,7 +209,7 @@ const RETRYABLE = ["failed", "uncertain"] as const;
 export async function retrySend(chatId: string, outboxId: string, idempotencyKey: string) {
   try {
     return await storeTransaction(async tx => {
-      const chat = await lockChat(tx, chatId).catch(() => { throw new PanelError("not_found"); });
+      const chat = await lockPanelChat(tx, chatId);
       if (chat.kind !== "individual") throw new PanelError("not_found");
       if (chat.storage === "excluded") throw new PanelError("chat_unavailable");
       const original = await tx.waOutbox.findFirst({ where: { id: outboxId, chatId, textEnc: { not: null } } });

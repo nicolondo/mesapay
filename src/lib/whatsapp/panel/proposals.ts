@@ -3,7 +3,9 @@ import { db } from "@/lib/db";
 import { reject } from "../store/outbox";
 import { MAX_TEXT } from "./actions";
 import { proposalWhere } from "./chats";
-import { PanelError } from "./errors";
+import { PanelError, storeErrorCode } from "./errors";
+import { lockChat } from "../store/chats";
+import { storeTransaction } from "../store/retry";
 
 export type Proposal = {
   id: string;
@@ -45,19 +47,36 @@ async function chatOf(id: string) {
 }
 
 /**
- * Aprueba (opcionalmente con el texto editado). La elegibilidad va en el
- * WHERE de la escritura: una sola aprobación gana y un opt-out o una
- * exclusión concurrentes la impiden. 404 si ya no se puede aprobar.
+ * Aprueba (opcionalmente con el texto editado). Orden canónico: el chat padre
+ * bloqueado y, bajo ese bloqueo, la elegibilidad (incluido, sin «no
+ * contactar», sin conflicto de identidad) antes de encolar. Una sola
+ * aprobación gana; 404 si ya no se puede aprobar. Se repite entera ante
+ * 40P01/40001.
  */
 export async function approveProposal(id: string, text?: string) {
   const chatId = await chatOf(id);
   const value = text?.trim();
   if (text !== undefined && (!value || value.length > MAX_TEXT)) throw new PanelError("invalid");
-  const { count } = await db.waOutbox.updateMany({
-    where: { id, ...proposalWhere },
-    data: value === undefined ? { status: "queued" } : { status: "queued", textEnc: encrypt(value) },
+  const textEnc = value === undefined ? undefined : encrypt(value);
+  const approved = await storeTransaction(async tx => {
+    let chat;
+    try {
+      chat = await lockChat(tx, chatId);
+    } catch (error) {
+      if (storeErrorCode(error) === "not_found") return false;
+      throw error;
+    }
+    const eligible = chat.kind === "individual" && chat.storage === "full" && !chat.optedOutAt &&
+      chat.agentState !== "opted_out" && !chat.identityConflictAt;
+    if (!eligible) return false;
+    // El envío pudo cambiar de chat (fusión de alias): sólo si sigue en el bloqueado.
+    const { count } = await tx.waOutbox.updateMany({
+      where: { id, chatId, status: "proposed", textEnc: { not: null } },
+      data: textEnc === undefined ? { status: "queued" } : { status: "queued", textEnc },
+    });
+    return count === 1;
   });
-  if (count !== 1) throw new PanelError("not_found");
+  if (!approved) throw new PanelError("not_found");
   return { chatId, edited: value !== undefined };
 }
 

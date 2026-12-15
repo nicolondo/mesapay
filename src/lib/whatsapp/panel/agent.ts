@@ -1,4 +1,4 @@
-import type { WaRunOutcome } from "@prisma/client";
+import { Prisma, type WaRunOutcome } from "@prisma/client";
 import { db } from "@/lib/db";
 import { agentAvailability } from "../agent/availability";
 import { readConnection } from "../store/connection";
@@ -23,7 +23,11 @@ export async function chatAgent(chatId: string, now = new Date()): Promise<Agent
   const settings = await readSettings();
   // Instantánea del agente (no reserva cuota ni reclama turnos).
   const [availability, connection, lastRun, lastReply] = await Promise.all([
-    agentAvailability(chatId),
+    // El chat pudo desaparecer (fusión de alias) tras la lectura: 404.
+    agentAvailability(chatId).catch(error => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") throw new PanelError("not_found");
+      throw error;
+    }),
     readConnection(),
     db.waAgentRun.findFirst({ where: { chatId }, orderBy: [{ startedAt: "desc" }, { id: "desc" }], select: { startedAt: true, outcome: true } }),
     db.waMessage.findFirst({ where: { chatId, author: "agent" }, orderBy: [{ sentAt: "desc" }, { id: "desc" }], select: { sentAt: true } }),

@@ -153,8 +153,9 @@
 
 /* Agente: estado en el hilo, interruptor, uso y profundidad */
 .wa-row-action { align-self: center; flex-shrink: 0; margin-right: 12px; }
-/* Una sola línea de estado; la actividad, plegada, ocupa la fila entera al abrirse. */
-.wa-agent { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 8px 14px; border-bottom: 1px solid var(--op-border); background: var(--op-surface); font-size: 13px; }
+/* Estado del agente en la fila del selector de modo: una línea y la actividad
+   plegada, que al abrirse ocupa el ancho del bloque. */
+.wa-agent { display: flex; flex: 1 1 220px; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-width: 0; font-size: 13px; }
 .wa-agent-status { display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 0; font-weight: 500; }
 .wa-agent-more { flex-shrink: 0; max-width: 100%; color: var(--op-muted); font-size: 12px; }
 .wa-agent-more[open] { flex-basis: 100%; }

@@ -51,3 +51,13 @@ export async function lockQueue(tx: Tx, pending: Prisma.Sql, extraChats = Prisma
     ORDER BY o.id FOR UPDATE OF o`;
   return { chatIds, outboxIds: rows.map(row => row.id) };
 }
+
+// Avisos de teléfono del CRM para una lista de números (p. ej. los de los
+// contactos que se van a borrar), con la misma clave y el mismo orden que
+// lockCrmPhones. Reservar todos en UNA llamada, antes de bloquear chats.
+export async function lockPhoneNumbers(tx: Tx, phones: string[]) {
+  const keys = [...new Set(phones.filter(phone => !!phone).map(phone => phoneVariants(phone).sort()[0]))].sort();
+  if (keys.length) await tx.$executeRaw`
+    SELECT pg_advisory_xact_lock(hashtext(phone), 874)
+    FROM unnest(${keys}::text[]) AS phones(phone) ORDER BY phone`;
+}

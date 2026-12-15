@@ -1,12 +1,17 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { formatDate } from "@/lib/format";
 import type { Locale } from "@/i18n/config";
 import type { AgentSummary } from "./client";
 
 /** Estado del agente en este chat y su última actividad, en lenguaje del dueño. */
-export function AgentPanel({ agent }: { agent: AgentSummary }) {
+/**
+ * Va en la misma fila que el selector de modo para dejar al hilo su altura.
+ * Si no hay nada que decir (agente apagado en el chat…), muestra `fallback`.
+ */
+export function AgentPanel({ agent, fallback = null }: { agent: AgentSummary; fallback?: ReactNode }) {
   const t = useTranslations("adminWhatsapp");
   const locale = useLocale() as Locale;
   // Hoy basta la hora; otro día lleva también la fecha.
@@ -16,7 +21,7 @@ export function AgentPanel({ agent }: { agent: AgentSummary }) {
     return formatDate(iso, { locale, dateStyle: sameDay ? undefined : "medium", timeStyle: "short" });
   };
   const { status } = agent;
-  if (status.kind === "chat_off" || status.kind === "excluded" || status.kind === "opted_out") return null;
+  if (status.kind === "chat_off" || status.kind === "excluded" || status.kind === "opted_out") return fallback;
 
   // La pausa y el escalado ya tienen su aviso con «Reanudar»; aquí sólo se
   // añade cuándo vuelve solo el agente, si es que vuelve.
@@ -49,7 +54,7 @@ export function AgentPanel({ agent }: { agent: AgentSummary }) {
 
   // Una sola línea; la actividad (sin repetir el texto, que ya está en el hilo) va plegada.
   const activity = agent.lastReply || agent.lastRun?.outcome;
-  if (!text && !activity) return null;
+  if (!text && !activity) return fallback;
   return (
     <section className={`wa-agent wa-agent--${tone}`} aria-label={t("agentStatus.label")}>
       {text

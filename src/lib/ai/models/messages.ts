@@ -1,0 +1,32 @@
+import type Anthropic from "@anthropic-ai/sdk";
+import { efforts, type Effort, type Model, type Usage } from "./catalog";
+import { withModel } from "./retry";
+
+export function limits(model: Model, tokens: number, effort?: Effort | null) {
+  // Nunca elevar el esfuerzo solicitado. Si no hay un nivel válido, omitirlo.
+  const level = effort && efforts.slice(0, efforts.indexOf(effort) + 1).reverse().find(e => model.efforts.includes(e));
+  return {
+    model: model.id,
+    max_tokens: Math.min(tokens, model.maxTokens ?? 8192),
+    ...(level ? { output_config: { effort: level } } : {}),
+  };
+}
+
+export function invoiceBudget(model: Model, attempt: number) {
+  return (model.maxTokens ?? 0) >= 64_000 ? (attempt === 0 ? 32_000 : 64_000) : 8192;
+}
+
+type Params = Omit<Anthropic.Messages.MessageCreateParamsNonStreaming, "model" | "thinking" | "output_config">;
+
+export function sendMessage(client: Anthropic, usage: Usage, params: Params) {
+  return withModel(client, usage, model => client.messages.create({
+    ...params, ...limits(model, params.max_tokens, usage === "insights" ? "medium" : null),
+  }));
+}
+
+export function readDocument(client: Anthropic, params: Omit<Params, "max_tokens">,
+  invoice?: { attempt: number; signal: AbortSignal }) {
+  return withModel(client, "documents", model => client.messages.stream({
+    ...params, ...limits(model, invoice ? invoiceBudget(model, invoice.attempt) : 64_000),
+  }, invoice ? { signal: invoice.signal, timeout: 480_000, maxRetries: 0 } : undefined).finalMessage());
+}

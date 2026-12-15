@@ -1,3 +1,8 @@
+import { preferredFor } from "./models/catalog";
+const mockModel = vi.hoisted(() => vi.fn());
+vi.mock("./models/store", () => ({
+  resolveModel: async () => mockModel() ?? { id: DEFAULT_INSIGHTS_MODEL, maxTokens: 64000, efforts: ["medium"] },
+}));
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ToolContext } from "./tools/types";
 import { describe, it, expect, vi, afterEach } from "vitest";
@@ -64,7 +69,6 @@ describe("runInsightsAgent", () => {
     const exec = vi.fn(async () => ({ dishes: [{ name: "Taco", qty: 9 }] }));
     const out = await runInsightsAgent({
       client: client as unknown as Anthropic,
-      model: DEFAULT_INSIGHTS_MODEL,
       system: "sys",
       messages: [{ role: "user", content: "top?" }],
       ctx,
@@ -91,7 +95,6 @@ describe("runInsightsAgent", () => {
     const client = fakeClient([toolMsg, toolMsg, finalMsg]);
     const out = await runInsightsAgent({
       client: client as unknown as Anthropic,
-      model: DEFAULT_INSIGHTS_MODEL,
       system: "s",
       messages: [{ role: "user", content: "x" }],
       ctx,
@@ -113,9 +116,9 @@ describe("runInsightsAgent", () => {
     const client = fakeClient([
       { stop_reason: "end_turn", content: [{ type: "text", text: "ok" }] },
     ]);
+    mockModel.mockReturnValueOnce({ id: "claude-haiku-4-5-20251001", maxTokens: 64000, efforts: [] });
     await runInsightsAgent({
       client: client as unknown as Anthropic,
-      model: "claude-haiku-4-5-20251001",
       system: "s",
       messages: [{ role: "user", content: "?" }],
       ctx,
@@ -139,7 +142,6 @@ describe("runInsightsAgent", () => {
     ]);
     await runInsightsAgent({
       client: client as unknown as Anthropic,
-      model: DEFAULT_INSIGHTS_MODEL,
       system: "s",
       messages: [{ role: "user", content: "?" }],
       ctx,
@@ -165,7 +167,6 @@ describe("runInsightsAgent", () => {
     ]);
     const out = await runInsightsAgent({
       client: client as unknown as Anthropic,
-      model: DEFAULT_INSIGHTS_MODEL,
       system: "s",
       messages: [{ role: "user", content: "?" }],
       ctx,
@@ -180,7 +181,6 @@ describe("runInsightsAgent", () => {
     ]);
     const out = await runInsightsAgent({
       client: client as unknown as Anthropic,
-      model: DEFAULT_INSIGHTS_MODEL,
       system: "s",
       messages: [{ role: "user", content: "?" }],
       ctx,
@@ -193,7 +193,6 @@ describe("runInsightsAgent", () => {
     const client = fakeClient([{ stop_reason: "refusal", content: [] }]);
     const out = await runInsightsAgent({
       client: client as unknown as Anthropic,
-      model: DEFAULT_INSIGHTS_MODEL,
       system: "s",
       messages: [{ role: "user", content: "?" }],
       ctx,
@@ -215,7 +214,6 @@ describe("runInsightsAgent", () => {
     ]);
     const out = await runInsightsAgent({
       client: client as unknown as Anthropic,
-      model: DEFAULT_INSIGHTS_MODEL,
       system: "s",
       messages: [{ role: "user", content: "?" }],
       ctx,
@@ -234,14 +232,12 @@ describe("INSIGHTS_MODEL", () => {
   it("por defecto es claude-sonnet-5-5 sin ANTHROPIC_INSIGHTS_MODEL", async () => {
     vi.unstubAllEnvs();
     vi.resetModules();
-    const { INSIGHTS_MODEL } = await import("@/lib/anthropic");
-    expect(INSIGHTS_MODEL).toBe("claude-sonnet-5-5");
+    expect(preferredFor("insights")).toBe("claude-sonnet-5-5");
   });
 
   it("respeta ANTHROPIC_INSIGHTS_MODEL cuando está definida", async () => {
     vi.stubEnv("ANTHROPIC_INSIGHTS_MODEL", "claude-haiku-4-5-20251001");
     vi.resetModules();
-    const { INSIGHTS_MODEL } = await import("@/lib/anthropic");
-    expect(INSIGHTS_MODEL).toBe("claude-haiku-4-5-20251001");
+    expect(preferredFor("insights")).toBe("claude-haiku-4-5-20251001");
   });
 });

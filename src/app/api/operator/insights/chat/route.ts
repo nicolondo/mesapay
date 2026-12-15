@@ -5,7 +5,7 @@ import { z } from "zod";
 import { getLocale, getTranslations } from "next-intl/server";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
-import { getClient, INSIGHTS_MODEL } from "@/lib/anthropic";
+import { getClient } from "@/lib/anthropic";
 import { resolveInsightsScope } from "@/lib/ai/scope";
 import { resolveAiEnabled, dailyMessageLimit, localIsoDate, messagesUsedToday } from "@/lib/ai/aiAccess";
 import { anthropicTools, executeTool } from "@/lib/ai/toolRegistry";
@@ -85,7 +85,6 @@ async function POSTHandler(req: Request) {
   try {
     result = await runInsightsAgent({
       client: getClient(),
-      model: INSIGHTS_MODEL,
       system,
       messages,
       ctx: { scope, timezone: timeZone },

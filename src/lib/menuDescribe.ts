@@ -1,7 +1,7 @@
+import { sendMessage } from "@/lib/ai/models/messages";
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import { getMenuAiClient, MenuAiError } from "@/lib/menuAiConfig";
-import { env } from "@/lib/env";
 
 /**
  * Generación de descripciones de platos con IA (acción masiva del editor de
@@ -59,8 +59,7 @@ export async function generateMenuDescriptions(
       // Solo cuando el ítem está en una subcategoría (tiene grupo padre).
       ...(m.parentCategoryLabel ? { group: m.parentCategoryLabel } : {}),
     }));
-    const msg = await c.messages.create({
-      model: env.ANTHROPIC_MODEL,
+    const msg = await sendMessage(c, "menu", {
       max_tokens: 8192,
       system: prompt,
       messages: [{ role: "user", content: JSON.stringify(payload) }],

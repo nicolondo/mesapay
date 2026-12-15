@@ -1,3 +1,6 @@
+vi.mock("@/lib/ai/models/store", () => ({
+  resolveModel: async () => ({ id: mock.env.ANTHROPIC_MODEL, maxTokens: mock.env.ANTHROPIC_MODEL === "custom-invoice-model" ? null : 64000 }),
+}));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ create: vi.fn(), stream: vi.fn(), env: { ANTHROPIC_MODEL: "claude-haiku-4-5" } }));

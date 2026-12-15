@@ -1,8 +1,6 @@
-import "server-only";
 import { createHash } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AiModelCatalog } from "@prisma/client";
-import { db } from "@/lib/db";
 import {
   candidates, describeModel, override, preferredFor, selectModel,
   type Model, type Selections, type Usage,
@@ -56,6 +54,8 @@ export class InvalidPreference extends Error {}
  * catálogo, preferencia y avisos juntos. Fuera de una revisión sólo se verifica
  * la versión, para no servir un modelo retirado por otro worker. */
 export async function resolveUses(client: Anthropic, uses: Usage[], options: Options = {}): Promise<Snapshot> {
+  // El evaluador de WhatsApp importa el cliente antes de aislar su base.
+  const { db } = await import("@/lib/db");
   const scope = scopeFor(client);
   const cached = memory.get(scope);
   if (!options.save && !options.force && !options.rejected && cached && fresh(cached.checkedAt) &&

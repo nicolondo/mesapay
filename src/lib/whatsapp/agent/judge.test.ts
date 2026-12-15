@@ -1,3 +1,4 @@
+vi.mock("@/lib/ai/models/store", () => import("@/test/stubs/modelStore"));
 import { checkedFake } from "../../../../evals/whatsapp/fakeRequest";
 import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, expect, it, vi } from "vitest";

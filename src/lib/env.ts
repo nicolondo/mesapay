@@ -1,4 +1,3 @@
-import defaults from "./ai/models/defaults.json";
 import { z } from "zod";
 
 /**
@@ -82,7 +81,7 @@ const schema = z.object({
 
   // Anthropic — bank-certification OCR.
   ANTHROPIC_API_KEY: z.string().optional(),
-  ANTHROPIC_MODEL: z.string().default(defaults.general),
+  ANTHROPIC_MODEL: z.string().optional(),
 
   // Cron auth — shared secret in `x-cron-secret` header for cron endpoints.
   CRON_SECRET: z.string().optional(),

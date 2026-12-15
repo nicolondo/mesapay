@@ -1,3 +1,4 @@
+vi.mock("@/lib/ai/models/store", () => import("@/test/stubs/modelStore"));
 // POST /api/operator/purchase-invoices de punta a punta con el modelo
 // SIMULADO (sin red): la respuesta es la que daría la IA para una factura
 // sintética con la estructura de un distribuidor de licores — Cant. |

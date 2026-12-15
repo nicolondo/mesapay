@@ -10821,6 +10821,7 @@
     "noAccess": "Esta pantalla es sólo para la administración del comercio.",
     "exportLabel": "Exportar la vista actual",
     "exportExcel": "Exportar a Excel",
+    "exportPdf": "Exportar PDF",
     "breadcrumbs": "Ruta del análisis",
     "filtersLabel": "Filtros del análisis",
     "periodLabel": "Período",
@@ -11116,7 +11117,15 @@
       "productsCount": "Productos",
       "payments": "Pagos",
       "placedAtCol": "Hora del pedido",
-      "paidAtCol": "Hora del pago"
+      "paidAtCol": "Hora del pago",
+      "filtersMore": "+ {count} más",
+      "pdfGenerated": "Generado el {at}",
+      "pdfPage": "Página {page} de {total}",
+      "pdfBrandFooter": "{name} · MESAPAY",
+      "rowLimitNote": "Se muestran las primeras {count} filas; usa Excel para el detalle completo.",
+      "kpiSection": "Indicadores clave",
+      "appliedFiltersTitle": "Filtros aplicados",
+      "trendChart": "Tendencia de venta neta"
     },
     "def": {
       "title": "¿Cómo se calcula cada cifra?",

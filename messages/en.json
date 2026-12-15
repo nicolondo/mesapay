@@ -10821,6 +10821,7 @@
     "noAccess": "This screen is only for the restaurant's management.",
     "exportLabel": "Export the current view",
     "exportExcel": "Export to Excel",
+    "exportPdf": "Export PDF",
     "breadcrumbs": "Analysis path",
     "filtersLabel": "Analysis filters",
     "periodLabel": "Period",
@@ -11116,7 +11117,15 @@
       "productsCount": "Products",
       "payments": "Payments",
       "placedAtCol": "Order time",
-      "paidAtCol": "Payment time"
+      "paidAtCol": "Payment time",
+      "filtersMore": "+ {count} more",
+      "pdfGenerated": "Generated on {at}",
+      "pdfPage": "Page {page} of {total}",
+      "pdfBrandFooter": "{name} · MESAPAY",
+      "rowLimitNote": "Showing the first {count} rows; use Excel for the full detail.",
+      "kpiSection": "Key indicators",
+      "appliedFiltersTitle": "Applied filters",
+      "trendChart": "Net sales trend"
     },
     "def": {
       "title": "How is each figure calculated?",

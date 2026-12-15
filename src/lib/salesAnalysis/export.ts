@@ -1,4 +1,4 @@
-// Exportación de la vista actual del análisis de ventas a CSV y a Excel —
+// Exportación de la vista actual del análisis de ventas a Excel y PDF —
 // sin base de datos: recibe el análisis ya cargado (con los mismos filtros de
 // la pantalla) y arma secciones tipadas. El CSV usa el dialecto de los
 // reportes contables (`;`, coma decimal, BOM y guardia contra fórmulas); el
@@ -41,10 +41,7 @@ export function buildExportSections(a: SalesAnalysis, ctx: ExportContext): Expor
   const { t, locale, counterMode } = ctx;
   const hasCompare = a.compare !== null;
   const labelCtx = { t, locale, options: a.options, counterMode };
-  const filtersText = a.filters.dimOrder
-    .filter((d) => a.filters.dims[d] !== undefined)
-    .map((d: Dimension) => `${dimName(d, t)}: ${dimValueLabel(d, a.filters.dims[d] as never, labelCtx)}`)
-    .join(" · ");
+  const filtersText = buildAppliedFiltersText(a, ctx);
 
   const kpiRows: [KpiKey, string, "money" | "int" | "dec"][] = [
     ["netCents", t("kpi.net"), "money"],
@@ -339,4 +336,32 @@ export async function sectionsToXlsx(sections: ExportSection[], currency: string
 /** Nombre de archivo de la exportación. */
 export function exportFilename(a: Pick<SalesAnalysis, "range">, ext: "xlsx" | "pdf"): string {
   return `ventas-${a.range.from}-a-${a.range.to}.${ext}`;
+}
+
+export const EXPORT_PDF_MAX_ROWS_PER_SECTION = 250;
+export const EXPORT_FILTER_MAX_PRODUCT_NAMES = 5;
+
+/** Texto legible de los filtros aplicados (nombres, no ids). */
+export function buildAppliedFiltersText(
+  a: SalesAnalysis,
+  ctx: Pick<ExportContext, "t" | "locale" | "counterMode">,
+): string {
+  const labelCtx = { t: ctx.t, locale: ctx.locale, options: a.options, counterMode: ctx.counterMode };
+  if (!a.filters.dimOrder.length) return ctx.t("all");
+  const parts: string[] = [];
+  for (const d of a.filters.dimOrder) {
+    const v = a.filters.dims[d];
+    if (v === undefined) continue;
+    if (d === "producto" && Array.isArray(v) && v.length > EXPORT_FILTER_MAX_PRODUCT_NAMES) {
+      const names = v
+        .slice(0, EXPORT_FILTER_MAX_PRODUCT_NAMES)
+        .map((id) => a.options.products.find((p) => p.id === id)?.name ?? ctx.t("unknownValue"));
+      parts.push(
+        `${dimName(d, ctx.t)}: ${names.join(", ")} · ${ctx.t("export.filtersMore", { count: v.length - EXPORT_FILTER_MAX_PRODUCT_NAMES })}`,
+      );
+    } else {
+      parts.push(`${dimName(d, ctx.t)}: ${dimValueLabel(d, v as never, labelCtx)}`);
+    }
+  }
+  return parts.join(" · ");
 }

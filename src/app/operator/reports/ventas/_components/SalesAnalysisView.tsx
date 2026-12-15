@@ -49,7 +49,7 @@ export function SalesAnalysisView({
   const heat = buildHeatmap(analysis.heat, cutoffHour);
   const showHeat = rangeDays(analysis.range) >= 7;
   const exportQs = salesFiltersToSearchParams(filters);
-  const exportHref = (format: "xlsx") => {
+  const exportHref = (format: "xlsx" | "pdf") => {
     const sp = new URLSearchParams(exportQs);
     sp.set("formato", format);
     return `${SALES_EXPORT_PATH}?${sp.toString()}`;
@@ -70,6 +70,7 @@ export function SalesAnalysisView({
           </div>
           <div className="mp-sales-export" role="group" aria-label={t("exportLabel")}>
             <a href={exportHref("xlsx")} className="mp-btn mp-btn--secondary" download>{t("exportExcel")}</a>
+            <a href={exportHref("pdf")} className="mp-btn mp-btn--secondary" download>{t("exportPdf")}</a>
           </div>
         </header>
 

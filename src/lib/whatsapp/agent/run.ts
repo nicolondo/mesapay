@@ -15,7 +15,7 @@ import { chatLimits, dailyQuota } from "./availability";
 import { type ClaudeClient, modelName, respond, usage } from "./client";
 import type { JudgeClient } from "./judge";
 import { conversation, factsOf, messageText } from "./prompt";
-import { nextOpening, settings } from "./schedule";
+import { nextOpening, replyAfterGrouping, settings } from "./schedule";
 import { loadScope, ToolSession, type Escalation } from "./tools";
 
 type Tx = Prisma.TransactionClient;
@@ -23,7 +23,7 @@ type Notify = (userId: string, payload: PushPayload) => Promise<unknown>;
 const idle = { agentState: "idle", pendingSince: null, replyDueAt: null } as const;
 const version = { increment: 1 };
 const hour = 3600000;
-const maxPendingAgeMs = 12 * hour;
+const maxOverdueMs = 12 * hour;
 
 async function connection(tx: Tx, epoch: number) {
   if (!await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
@@ -175,7 +175,10 @@ async function claim(epoch: number) {
         orderBy: { sentAt: "asc" }, select: { sentAt: true },
       }) : null;
     const oldest = first?.sentAt ?? last.sentAt;
-    const stale = +now - +oldest > maxPendingAgeMs;
+    // El primer mensaje fija el plazo tras la agrupación y la apertura.
+    // Un reintento o un entrante posterior puede mover replyDueAt, no este límite.
+    const expiresAt = +replyAfterGrouping(oldest, oldest, config) + maxOverdueMs;
+    const stale = +now > expiresAt;
     const failures = await previousErrors(tx, chat.id, last.id);
     if (!stale && config.dailyBudgetRuns <= 0 && !failures) {
       await tx.waChat.update({ where: { id: chat.id }, data: { ...idle, version } });
@@ -196,7 +199,7 @@ async function claim(epoch: number) {
     // Completar aquí el turno sin API. Ni una caída antes de notificar al
     // dueño puede convertir un límite de gasto en un error reintentable.
     if (budget) await tx.waChat.update({ where: { id: chat.id }, data: { ...idle, version } });
-    return { link, config, scope, handoff, oldest, budget, warn, chat, run, now, failures };
+    return { link, config, scope, handoff, expiresAt, budget, warn, chat, run, now, failures };
   });
 }
 
@@ -288,7 +291,7 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
         !await tx.user.findUnique({ where: { id: link.userId, role: "platform_admin" }, select: { id: true } }) ||
         !allowed(c, job) || !await loadScope(tx, link.leadId, link.contactId, c.phoneE164!)) return stop("no_reply");
     // Una llamada al agente o al juez también puede cruzar el límite.
-    const expired = +now - +job.oldest > maxPendingAgeMs;
+    const expired = +now > job.expiresAt;
     if (session.optedOut) {
       if (session.escalation) await escalate(tx, job, session.escalation, now, true);
       else await cancelForOptOut(tx, c.id);

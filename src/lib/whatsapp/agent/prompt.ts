@@ -64,9 +64,14 @@ function messageAge(sentAt: Date, now: Date, timeZone: string) {
     hours && hours + (hours === 1 ? " hora" : " horas"),
     remainder && remainder + (remainder === 1 ? " minuto" : " minutos"),
   ].filter(Boolean).join(" y ");
-  const day = new Intl.DateTimeFormat("es-CO", { timeZone, dateStyle: "short" });
-  // Los turnos de más de 12 horas ya se han derivado al dueño.
-  const when = day.format(sentAt) === day.format(now) ? "hoy" : "ayer";
+  // Contar cambios de fecha locales incluso si un día tuvo 23 o 25 horas.
+  const calendar = new Intl.DateTimeFormat("es-CO", { timeZone, year: "numeric", month: "numeric", day: "numeric" });
+  const localDay = (date: Date) => {
+    const parts = Object.fromEntries(calendar.formatToParts(date).map(p => [p.type, p.value]));
+    return Date.UTC(+parts.year, +parts.month - 1, +parts.day) / 86_400_000;
+  };
+  const when = ["hoy", "ayer", "anteayer"][localDay(now) - localDay(sentAt)] ??
+    "el " + new Intl.DateTimeFormat("es-CO", { timeZone, day: "numeric", month: "long" }).format(sentAt);
   const time = new Intl.DateTimeFormat("es-CO", {
     timeZone, hour: "numeric", minute: "2-digit", hour12: true,
   }).format(sentAt).replace(/\s/g, " ");

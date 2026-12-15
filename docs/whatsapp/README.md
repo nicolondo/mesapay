@@ -224,10 +224,11 @@ arriendo, un 515, un corte de red, `worker_failed` y los reintentos de
 los turnos pendientes con el horario, los límites y el presupuesto vigentes.
 
 A partir de treinta minutos de espera, el contexto del operador incluye
-la antigüedad y la hora local del último mensaje del cliente. Si el primer
-mensaje pendiente sin responder supera las doce horas al procesar el turno,
-se escala al dueño con código `other` sin enviar nada al cliente. Se usa
-la hora de envío original, incluso al recuperar mensajes tras un reinicio.
+la antigüedad real y la hora local del último mensaje del cliente. El plazo
+para escalar empieza cuando se podía responder al primer mensaje pendiente,
+tras la agrupación y la siguiente apertura si correspondía. Si desde entonces
+pasan más de doce horas, se escala al dueño con código `other` sin enviar
+nada al cliente. Los reintentos y los reinicios conservan ese plazo.
 Los mensajes de antes de activar el agente quedan fuera del turno pendiente.
 
 La desvinculación, la pérdida de la sesión que exige otro QR y los errores

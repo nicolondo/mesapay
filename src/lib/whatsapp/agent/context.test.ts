@@ -86,3 +86,14 @@ it("places the 9-hour delay in local operator context only, across midnight", ()
   expect(core).toMatch(/demora.*ahora.*hoy.*ya/);
   expect(core).not.toContain("hace 9 horas");
 });
+
+it("uses the local calendar for older messages across midnight in Bogotá", () => {
+  const now = new Date();
+  now.setUTCHours(5, 10, 0, 0);
+  const timeZone = "America/Bogota";
+  const age = (sent: Date) => JSON.parse(String(context("Hola", timeZone, now, sent).at(-1)?.content)).ultimoMensajeCliente;
+  expect(age(new Date(+now - 25 * 3600_000))).toContain("25 horas, anteayer a las 11:10 p. m.");
+  const older = new Date(+now - 49 * 3600_000);
+  const date = new Intl.DateTimeFormat("es-CO", { timeZone, day: "numeric", month: "long" }).format(older);
+  expect(age(older)).toContain("49 horas, el " + date + " a las 11:10 p. m.");
+});

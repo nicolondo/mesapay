@@ -5,6 +5,7 @@ import { decrypt } from "../src/lib/crypto";
 import { resolveChat, transitionChat } from "../src/lib/whatsapp/store/chats";
 import { acquire, readConnection, release, writeConnection } from "../src/lib/whatsapp/store/connection";
 import { databaseNow } from "../src/lib/whatsapp/store/clock";
+import * as clock from "../src/lib/whatsapp/store/clock";
 import { enqueue } from "../src/lib/whatsapp/store/outbox";
 import { recordMessage } from "../src/lib/whatsapp/store/messages";
 import { FakeTransport } from "../src/lib/whatsapp/fakeTransport";
@@ -1228,6 +1229,43 @@ it.each([false, true])("limits replies to the current turn after sales activatio
   expect(await run()).toBe(false);
   expect(await current(c.id)).toMatchObject({ agentState: "idle", escalationCode: null });
   expect(notify).not.toHaveBeenCalled();
+});
+
+it.each([
+  { start: "09:00", end: "18:00", debounce: 20, utcHour: 14, seconds: 0,
+    ageMs: 14.5 * 3600_000, sinceOpening: 0, age: "14 horas y 30 minutos, ayer a las 6:30 p. m." },
+  // 23:59:45 + 90 s cae tras el cierre de las 00:01. El turno abre a las
+  // 21:00 y a las 00:00:15 aún está abierto, dos fechas después del envío.
+  { start: "21:00", end: "00:01", debounce: 90, utcHour: 5, seconds: 15,
+    ageMs: day + 30_000, sinceOpening: 3 * 3600_000 + 15_000, age: "24 horas, anteayer a las 11:59 p. m." },
+])("answers once after a normal closure in Bogotá ($start–$end), preserving the real age", async row => {
+  const c = await chat();
+  const now = await databaseNow();
+  now.setUTCHours(row.utcHour, 0, row.seconds, 0);
+  const opens = new Date(+now - row.sinceOpening);
+  const sentAt = new Date(+now - row.ageMs);
+  await configure({ businessHours: { start: row.start, end: row.end, timeZone: "America/Bogota" },
+    debounceSeconds: row.debounce, maxDebounceSeconds: 90 });
+  const time = vi.spyOn(clock, "databaseNow").mockResolvedValue(sentAt);
+  try {
+    await incoming(c.id, "¿Me pueden llamar ahora?");
+    expect(await current(c.id)).toMatchObject({ agentState: "pending", pendingSince: sentAt, replyDueAt: opens });
+    time.mockResolvedValue(new Date(+opens - 1));
+    expect(await run()).toBe(false);
+    time.mockResolvedValue(now);
+    expect(await run()).toBe(true);
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0][0].messages.at(-1)).toMatchObject({
+      role: "system", content: expect.stringContaining("hace " + row.age),
+    });
+    expect(await current(c.id)).toMatchObject({ agentState: "idle", escalationCode: null });
+    expect(await queue(c.id)).toHaveLength(1);
+    const socket = new FakeTransport();
+    await deliver(c.id, socket);
+    expect(socket.sent).toHaveLength(1);
+    expect(await run()).toBe(false);
+    expect(notify).not.toHaveBeenCalled();
+  } finally { time.mockRestore(); }
 });
 
 it.each([false, true])("escalates the oldest 13-hour pending message without sending or spending (newer inbound %s)", async newer => {

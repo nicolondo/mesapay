@@ -42,6 +42,12 @@ export function paused(chat: Pick<WaChat, "agentState" | "pausedReason" | "pause
     (hours <= 0 || chat.pausedReason === "manual" || !chat.pausedAt || +chat.pausedAt + hours * 3600_000 > +now);
 }
 
+export function replyAfterGrouping(first: Date, latest: Date, config: WaAgentSettings) {
+  const due = Math.min(+latest + 1000 * Math.max(0, config.debounceSeconds),
+    +first + 1000 * Math.max(0, config.maxDebounceSeconds));
+  return nextOpening(new Date(Math.max(+latest, due)), config.businessHours);
+}
+
 // Se ejecuta en la misma transacción que el entrante. Una caída entre el
 // registro y el siguiente tick no pierde la intención de responder.
 export async function onInbound(tx: Tx, chat: WaChat, sentAt: Date) {
@@ -58,10 +64,8 @@ export async function onInbound(tx: Tx, chat: WaChat, sentAt: Date) {
   // reimportación ni otro entrante durante una ejecución rejuvenecen el turno.
   const first = chat.agentState === "pending" || chat.agentState === "running" ? chat.pendingSince : null;
   const pendingSince = new Date(Math.min(+now, +sentAt, +(first ?? now)));
-  const due = Math.min(+now + 1000 * Math.max(0, config.debounceSeconds),
-    +pendingSince + 1000 * Math.max(0, config.maxDebounceSeconds));
   await tx.waChat.update({ where: { id: chat.id }, data: {
-    agentState: "pending", pendingSince, replyDueAt: nextOpening(new Date(Math.max(+now, due)), config.businessHours),
+    agentState: "pending", pendingSince, replyDueAt: replyAfterGrouping(pendingSince, now, config),
     pausedAt: null, pausedReason: null, nextFollowUpAt: null,
   } });
 }

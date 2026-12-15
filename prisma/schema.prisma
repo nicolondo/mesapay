@@ -935,6 +935,7 @@ enum CommissionStatus {
 /// siendo correcto — y es exactamente lo que NO se puede pedirle al
 /// comensal ahora que se registra por comercio.
 model User {
+  waConnections WaConnection[]
   crmMcpGrants CrmMcpGrant[]
   createdCreditNotes CreditNote[]
 
@@ -3958,6 +3959,7 @@ enum CrmLeadChannel {
   manual
   import
   mcp
+  whatsapp
 }
 
 enum CrmLeadDataSource {
@@ -3971,6 +3973,9 @@ enum CrmLeadDataSource {
 /// Lead comercial — el corazón del CRM.
 /// Un lead es un restaurante potencial que el comercial está trabajando.
 model CrmLead {
+  // Sólo mientras el nombre sea provisional, asignado al crear desde WhatsApp.
+  waAutoNameHash String?
+  waChats      WaChat[]
   id           String   @id @default(cuid())
   name         String
   countryCode  String // ISO-2 (CO, MX, …)
@@ -4019,6 +4024,7 @@ model CrmLead {
 
 /// Contacto de un lead. Puede haber varios; uno es principal.
 model CrmContact {
+  waChats   WaChat[]
   id        String  @id @default(cuid())
   leadId    String
   lead      CrmLead @relation(fields: [leadId], references: [id], onDelete: Cascade)
@@ -4030,6 +4036,7 @@ model CrmContact {
   notes     String?
 
   @@index([leadId])
+  @@index([phone])
 }
 
 /// Actividad registrada en el timeline de un lead.
@@ -5651,4 +5658,400 @@ model CrmMcpToken {
   grant CrmMcpGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
   @@index([grantId])
   @@index([rotatedAt])
+}
+
+// WhatsApp de plataforma: una sola sesión, independiente de los restaurantes.
+enum WaConnectionStatus {
+  disconnected
+  pairing
+  connecting
+  open
+  logged_out
+  error
+}
+
+enum WaDesiredState {
+  connected
+  disconnected
+}
+
+enum WaConnectionError {
+  logged_out
+  connection_replaced
+  wa_web_version_rejected
+  network_retry
+  auth_failed
+  auth_retry_exhausted
+  logout_failed
+  auth_error
+  worker_failed
+  forbidden
+  multidevice_mismatch
+  pairing_expired
+}
+
+enum WaPauseReason {
+  owner_phone
+  owner_panel
+  manual
+}
+
+enum WaEscalationCode {
+  asks_human
+  pricing
+  complaint
+  billing
+  unknown_answer
+  other
+  stale_inbound
+  failed_reply
+  reply_limit
+  invalid_response
+}
+
+enum WaOutboxError {
+  offline
+  timeout
+  lease_lost
+  missing_ack
+  chat_or_socket_changed
+  state_changed
+  ack_timeout
+  send_interrupted
+  presence_failed
+  server_463
+  server_479
+}
+
+enum WaCancelReason {
+  owner_phone
+  owner_panel
+  human
+  excluded
+  merged_inactive
+  rejected
+  opted_out
+  superseded
+  manual
+}
+
+model WaConnection {
+  id                 String             @id @default("platform")
+  status             WaConnectionStatus @default(disconnected)
+  desiredState       WaDesiredState     @default(disconnected)
+  phoneE164          String?
+  displayNameEnc     String?
+  qrEnc              String?
+  qrExpiresAt        DateTime?
+  ownerUserId        String?
+  owner              User?              @relation(fields: [ownerUserId], references: [id], onDelete: SetNull)
+  agentEnabled       Boolean            @default(false)
+  disconnectRequestedAt DateTime?
+  failedBatchCount   Int                @default(0)
+  authFailureCount   Int                @default(0)
+  authRetryAt        DateTime?
+  leaseOwner         String?
+  leaseEpoch         Int                @default(0)
+  leaseExpiresAt     DateTime?
+  lastHeartbeatAt    DateTime?
+  lastError          WaConnectionError?
+  connectedAt        DateTime?
+  historyRequestedAt DateTime?
+  updatedAt          DateTime           @updatedAt
+}
+
+model WaAuthKey {
+  type      String
+  keyId     String
+  valueEnc  String
+  updatedAt DateTime @updatedAt
+
+  @@id([type, keyId])
+}
+
+enum WaChatKind {
+  individual
+  group
+  broadcast
+  status
+  newsletter
+}
+
+enum WaStorage {
+  full
+  excluded
+}
+
+enum WaAgentMode {
+  off
+  sales
+  support
+}
+
+enum WaAgentState {
+  idle
+  pending
+  running
+  paused_human
+  escalated
+  opted_out
+}
+
+model WaChat {
+  id                   String       @id @default(cuid())
+  jid                  String       @unique
+  lidJid               String?      @unique
+  pnJid                String?      @unique
+  phoneE164            String?
+  kind                 WaChatKind
+  pushNameEnc          String?
+  identityConflictAt   DateTime?
+  leadId               String?
+  lead                 CrmLead?     @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  contactId            String?
+  contact              CrmContact?  @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  storage              WaStorage    @default(full)
+  agentMode            WaAgentMode  @default(off)
+  agentState           WaAgentState @default(idle)
+  pendingSince         DateTime?
+  replyDueAt           DateTime?
+  pausedAt             DateTime?
+  pausedReason         WaPauseReason?
+  escalatedAt          DateTime?
+  escalationCode       WaEscalationCode?
+  escalationNoteEnc    String?
+  lastInboundAt        DateTime?
+  lastAgentOutAt       DateTime?
+  lastHumanOutAt       DateTime?
+  nextFollowUpAt       DateTime?
+  followUpCount        Int          @default(0)
+  summaryEnc           String?
+  summaryUpToMessageId String?
+  optedOutAt           DateTime?
+  lastMessageAt        DateTime?
+  lastMessagePreviewEnc String?
+  version              Int          @default(0)
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+  messages             WaMessage[]
+  outbox               WaOutbox[]
+  runs                 WaAgentRun[]
+
+  @@index([agentState, replyDueAt])
+  @@index([nextFollowUpAt])
+  @@index([leadId])
+  @@index([contactId])
+  @@index([lastMessageAt])
+}
+
+enum WaAuthor {
+  contact
+  agent
+  owner_phone
+  owner_panel
+  system
+}
+
+enum WaMessageKind {
+  text
+  image
+  video
+  audio
+  document
+  sticker
+  location
+  reaction
+  other
+}
+
+enum WaMessageSource {
+  live
+  history
+}
+
+enum WaDeliveryStatus {
+  sent
+  delivered
+  read
+  failed
+}
+
+model WaMessage {
+  id          String           @id @default(cuid())
+  chatId      String
+  chat        WaChat           @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  waMessageId String
+  fromMe      Boolean
+  author      WaAuthor
+  kind        WaMessageKind
+  textEnc     String?
+  mediaMime   String?
+  quotedWaId  String?
+  revokedAt   DateTime?
+  sentAt      DateTime
+  source      WaMessageSource
+  status      WaDeliveryStatus @default(sent)
+  outboxId    String?          @unique
+  outbox      WaOutbox?        @relation(fields: [outboxId], references: [id], onDelete: SetNull)
+  agentRunId  String?
+  agentRun    WaAgentRun?      @relation(fields: [agentRunId], references: [id], onDelete: SetNull)
+
+  @@unique([chatId, fromMe, waMessageId])
+  @@index([chatId, sentAt, id])
+}
+
+enum WaOutboxStatus {
+  proposed
+  queued
+  sending
+  sent
+  failed
+  cancelled
+  uncertain
+}
+
+model WaOutbox {
+  id             String         @id @default(cuid())
+  chatId         String
+  chat           WaChat         @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  idempotencyKey String         @unique
+  waMessageId    String         @unique
+  author         WaAuthor
+  // Al excluir se elimina el contenido, conservando la clave de idempotencia.
+  textEnc        String?
+  status         WaOutboxStatus @default(queued)
+  typingAt       DateTime?
+  socketWriteAt  DateTime?
+  notBefore      DateTime       @default(dbgenerated("date_trunc('milliseconds'::text, (clock_timestamp() AT TIME ZONE 'UTC'::text))"))
+  attempts       Int            @default(0)
+  leaseEpoch     Int?
+  lastError      WaOutboxError?
+  cancelReason   WaCancelReason?
+  sentAt         DateTime?
+  createdAt      DateTime       @default(now())
+  agentRunId     String?
+  agentRun       WaAgentRun?    @relation(fields: [agentRunId], references: [id], onDelete: SetNull)
+  message        WaMessage?
+
+  @@index([status, notBefore])
+  @@index([chatId])
+}
+
+enum WaRunTrigger {
+  inbound
+  followup
+  manual
+}
+
+enum WaRunOutcome {
+  replied
+  escalated
+  no_reply
+  superseded
+  aborted_human
+  error
+  budget
+}
+
+enum WaJudgeVerdict {
+  permitir
+  bloquear
+}
+
+enum WaJudgeReason {
+  precio
+  descuento_o_gratis
+  plazo_o_tiempo_de_respuesta
+  garantia
+  dato_no_respaldado
+  acepta_condiciones_del_cliente
+  ninguno
+  error
+  refusal
+  max_tokens
+  invalid_output
+}
+
+model WaAgentRun {
+  judgeModel           String?
+  judgeCalls           Int            @default(0)
+  judgeVerdict         WaJudgeVerdict?
+  judgeReason          WaJudgeReason?
+  judgeInputTokens     Int            @default(0)
+  judgeOutputTokens    Int            @default(0)
+  judgeCacheReadTokens Int            @default(0)
+  judgeCacheWriteTokens Int           @default(0)
+  // Solo capa, veredicto y códigos por candidata. Sin mensajes ni texto del juez.
+  validationTrace      Json?
+  id                   String         @id @default(cuid())
+  chatId               String
+  chat                 WaChat         @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  trigger              WaRunTrigger
+  mode                 WaAgentMode
+  regenerations        Int            @default(0)
+  fallbackUsed         Boolean        @default(false)
+  servedModel          String?
+  chatVersionAtStart   Int
+  lastInboundMessageId String?
+  model                String
+  inputTokens          Int            @default(0)
+  outputTokens         Int            @default(0)
+  cacheReadTokens      Int            @default(0)
+  cacheWriteTokens     Int            @default(0)
+  // Sólo nombres y códigos de resultado, sin texto de la conversación.
+  toolCallsEnc         String?
+  outcome              WaRunOutcome?
+  startedAt            DateTime       @default(now())
+  finishedAt           DateTime?
+  messages             WaMessage[]
+  outbox               WaOutbox[]
+
+  @@index([chatId, startedAt])
+  @@index([startedAt])
+}
+
+enum WaEffort {
+  low
+  medium
+  high
+  xhigh
+  max
+}
+
+model WaAgentSettings {
+  agentName             String?
+  effort                WaEffort @default(medium)
+  maxRunsPerHour        Int      @default(12)
+  maxRepliesPerWindow   Int      @default(5)
+  loopWindowMinutes     Int      @default(10)
+  id                    String   @id @default("platform")
+  approvedFactsEnc      String?
+  approvedFactsVersion  Int      @default(0)
+  debounceSeconds       Int      @default(20)
+  maxDebounceSeconds    Int      @default(90)
+  pauseHoursAfterHuman  Int?
+  businessHours         Json?
+  followUpDays          Int[]    @default([])
+  dailyBudgetRuns       Int      @default(300)
+  markReadOnReply       Boolean  @default(true)
+  followUpNeedsApproval Boolean  @default(true)
+  updatedAt             DateTime @updatedAt
+}
+
+// Bandeja durable hasta confirmar recordMessage de TODO el bloque.
+// Un solo par de identidades por fila para poder purgarlo al excluir el chat.
+model WaHistoryBatch {
+  failedAt    DateTime?
+  firstSentAt DateTime?
+  live       Boolean  @default(false)
+  id         String   @id
+  jid        String
+  altJid     String?
+  payloadEnc String
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt, id])
+  @@index([jid])
+  @@index([altJid])
+  @@index([live, failedAt, firstSentAt])
 }

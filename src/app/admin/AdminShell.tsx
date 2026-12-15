@@ -4,15 +4,17 @@ import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { ADMIN_ACCOUNT, ADMIN_NAV_GROUPS, resolveAdminLocation } from "@/lib/adminNav";
+import { ADMIN_ACCOUNT, adminNavGroups, resolveAdminLocation } from "@/lib/adminNav";
 import { Icon } from "@/components/ui/Icon";
 import { AppDialog } from "@/components/ui/AppDialog";
 import { WORKSPACE_RAIL_THEME } from "@/components/ui/workspaceRailTheme";
 import { ScrollerNavigationReset } from "@/components/ScrollerNavigationReset";
 import { NavigationSearch } from "../operator/NavigationSearch";
 
-export function AdminShell({ userEmail, localeSwitcher, signOut, children }: {
+export function AdminShell({ userEmail, showWhatsapp, localeSwitcher, signOut, children }: {
   userEmail: string;
+  /** El buzón de WhatsApp sólo aparece para su dueño. */
+  showWhatsapp: boolean;
   localeSwitcher: ReactNode;
   signOut: ReactNode;
   children: ReactNode;
@@ -21,7 +23,8 @@ export function AdminShell({ userEmail, localeSwitcher, signOut, children }: {
   const ux = useTranslations("adminWorkspace");
   const workspace = useTranslations("workspaceUi");
   const pathname = usePathname();
-  const location = resolveAdminLocation(pathname);
+  const groups = adminNavGroups({ whatsapp: showWhatsapp });
+  const location = resolveAdminLocation(pathname, groups);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [previousPath, setPreviousPath] = useState(pathname);
   if (previousPath !== pathname) {
@@ -30,7 +33,7 @@ export function AdminShell({ userEmail, localeSwitcher, signOut, children }: {
   }
 
   const searchItems = [
-    ...ADMIN_NAV_GROUPS.map((group) => ({
+    ...groups.map((group) => ({
       label: ux(`groups.${group.key}`),
       children: group.items.map((item) => ({ href: item.href, label: t(item.labelKey) })),
     })),
@@ -49,7 +52,7 @@ export function AdminShell({ userEmail, localeSwitcher, signOut, children }: {
       </Link>
 
       <nav className="mp-admin-navigation" aria-label={ux("navigationLabel")}>
-        {ADMIN_NAV_GROUPS.map((group) => (
+        {groups.map((group) => (
           <div key={group.key} className="mp-admin-nav-group">
             {group.key !== "overview" && <p className="mp-admin-nav-label">{ux(`groups.${group.key}`)}</p>}
             {group.items.map((item) => (

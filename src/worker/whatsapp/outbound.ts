@@ -1,0 +1,174 @@
+import { storeTransaction } from "@/lib/whatsapp/store/retry";
+import { isConfirmation } from "@/lib/whatsapp/agent/optOut";
+import { nextOpening } from "@/lib/whatsapp/agent/schedule";
+import { databaseNow } from "@/lib/whatsapp/store/clock";
+import { setTimeout as wait } from "node:timers/promises";
+import { db } from "@/lib/db";
+import { Prisma } from "@prisma/client";
+import { lockQueue } from "@/lib/whatsapp/store/locks";
+import { decrypt } from "@/lib/crypto";
+import { activeConnection, lockActiveLease, sessionOpen } from "@/lib/whatsapp/store/connection";
+import { recordMessage } from "@/lib/whatsapp/store/messages";
+import { claimNext, markFailed, markUncertain } from "@/lib/whatsapp/store/outbox";
+import type { Transport } from "@/lib/whatsapp/transport";
+
+export async function recoverSending(epoch: number) {
+  await storeTransaction(async tx => {
+    if (!await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
+    const { outboxIds } = await lockQueue(tx, Prisma.sql`o.status = 'sending'`);
+    if (!outboxIds.length) return;
+    await tx.$executeRaw`
+      UPDATE "WaMessage" m SET "outboxId" = o.id, author = o.author, "agentRunId" = coalesce(o."agentRunId", m."agentRunId")
+        FROM "WaOutbox" o
+       WHERE o.id = ANY(${outboxIds}::text[]) AND o.status = 'sending' AND m."fromMe" AND m."chatId" = o."chatId"
+         AND m."waMessageId" = o."waMessageId" AND m."outboxId" IS NULL`;
+    await tx.$executeRaw`
+      UPDATE "WaOutbox" o SET status = 'sent', "sentAt" = m."sentAt", "lastError" = NULL
+        FROM "WaMessage" m
+       WHERE o.id = ANY(${outboxIds}::text[]) AND o.status = 'sending' AND m."fromMe" AND m."chatId" = o."chatId"
+         AND m."waMessageId" = o."waMessageId"`;
+    await tx.$executeRaw`
+      UPDATE "WaOutbox" SET status = 'queued', "leaseEpoch" = NULL, attempts = greatest(attempts - 1, 0),
+        "notBefore" = (clock_timestamp() AT TIME ZONE 'UTC') + interval '2 seconds'
+      WHERE id = ANY(${outboxIds}::text[]) AND status = 'sending' AND "socketWriteAt" IS NULL`;
+    await tx.waOutbox.updateMany({
+      where: { id: { in: outboxIds }, status: "sending" }, data: { status: "uncertain", lastError: "missing_ack" },
+    });
+  });
+}
+
+// El id de transporte es único. Un acuse tardío sirve también tras un reinicio.
+// recordMessage confirma la cola y crea el mensaje en la misma transacción.
+export async function acknowledge(waMessageId: string, epoch: number) {
+  const row = await db.waOutbox.findUnique({ where: { waMessageId } });
+  if (!row?.textEnc || !row.attempts || !["sending", "uncertain"].includes(row.status)) return;
+  await recordMessage({
+    chatId: row.chatId, waMessageId, fromMe: true, sentAt: await databaseNow(), source: "live",
+    text: decrypt(row.textEnc), author: row.author,
+  }, { epoch });
+}
+
+async function requeueUnwritten(row: { id: string; attempts: number; leaseEpoch: number }) {
+  await storeTransaction(async tx => {
+    if (!await lockActiveLease(tx, row.leaseEpoch)) return;
+    const now = await databaseNow(tx);
+    await tx.waOutbox.updateMany({
+      where: { id: row.id, attempts: row.attempts, leaseEpoch: row.leaseEpoch, status: "sending", socketWriteAt: null },
+      data: { status: "queued", leaseEpoch: null, attempts: { decrement: 1 }, notBefore: new Date(+now + 2000) },
+    });
+  });
+}
+
+export async function rejected(waMessageId: string, code: 463 | 479, epoch: number) {
+  await storeTransaction(async tx => {
+    if (!await lockActiveLease(tx, epoch)) return;
+    await tx.waOutbox.updateMany({
+      where: { waMessageId, status: { in: ["sending", "uncertain"] } },
+      data: { status: "failed", lastError: code === 463 ? "server_463" : "server_479" },
+    });
+  });
+}
+
+export function typingMs(text: string) {
+  return Math.min(6000, 600 + Array.from(text).length * 35);
+}
+
+export async function sendNext(
+  epoch: number, socket: Transport, signal: AbortSignal,
+  delay: (ms: number) => Promise<void> = ms => wait(ms, undefined, { signal }),
+) {
+  const row = await claimNext(epoch);
+  if (!row) return;
+  let readId: string | undefined;
+  const first = !!row.agentRunId && row.idempotencyKey === "run:" + row.agentRunId + ":0";
+  let attempted = false;
+  let typing = false;
+  const chat = await db.waChat.findUnique({ where: { id: row.chatId } });
+  if (!chat || signal.aborted) {
+    await requeueUnwritten(row);
+    return;
+  }
+  const jid = chat.lidJid ?? chat.jid;
+  try {
+    const check = (mark: boolean) => storeTransaction(async tx => {
+      readId = undefined;
+      if (!await lockActiveLease(tx, epoch) || signal.aborted) return false;
+      const current = await tx.waConnection.findUniqueOrThrow({ where: { id: "platform" } });
+      const where = { id: row.id, attempts: row.attempts, status: "sending" as const, leaseEpoch: epoch };
+      const pending = await tx.waOutbox.findFirst({ where, include: { chat: true, agentRun: true } });
+      if (!pending) return false;
+      const c = pending.chat;
+      const cancel = async (cancelReason: "owner_phone" | "owner_panel" | "opted_out" | "manual" | "superseded") => {
+        await tx.waOutbox.updateMany({ where, data: { status: "cancelled", cancelReason } });
+        return false;
+      };
+      if (c.storage !== "full" || c.kind !== "individual" || c.id !== row.chatId) return cancel("superseded");
+      if (row.author === "agent") {
+        if (c.optedOutAt || c.agentState === "opted_out") {
+          // Sólo el aviso fijo del mismo turno que aplicó esta baja.
+          const run = pending.agentRun;
+          if (!first || !c.optedOutAt || run?.finishedAt?.getTime() !== c.optedOutAt.getTime() ||
+              run.chatId !== c.id || !isConfirmation(row.text) || !run.toolCallsEnc ||
+              !JSON.parse(decrypt(run.toolCallsEnc)).some((t: { name: string; ok: boolean }) => t.ok && t.name === "no_contactar"))
+            return cancel("opted_out");
+        }
+        if (c.agentState === "paused_human") return cancel(c.pausedReason ?? "manual");
+        const handoff = c.agentState === "escalated" && pending.agentRun?.outcome === "escalated";
+        if (!current.agentEnabled || c.agentMode === "off" || c.identityConflictAt ||
+            c.agentState === "escalated" && !handoff || c.lastHumanOutAt?.getTime() !== chat.lastHumanOutAt?.getTime() ||
+            (pending.agentRun && pending.agentRun.mode !== c.agentMode)) return cancel("superseded");
+      }
+      if (!sessionOpen(current)) return false;
+      const now = await databaseNow(tx);
+      if (row.author === "agent") {
+        const config = await tx.waAgentSettings.findUnique({ where: { id: "platform" } });
+        const run = pending.agentRun;
+        if (mark && first && config?.markReadOnReply !== false && !c.optedOutAt && run?.chatId === c.id &&
+            (run.outcome === "replied" || run.outcome === "escalated") && run.lastInboundMessageId) {
+          const message = await tx.waMessage.findUnique({
+            where: { id: run.lastInboundMessageId, chatId: c.id, fromMe: false, source: "live", revokedAt: null },
+            select: { waMessageId: true },
+          });
+          readId = message?.waMessageId;
+        }
+        const next = nextOpening(now, config?.businessHours ?? null);
+        if (+next > +now) {
+          await tx.waOutbox.updateMany({ where, data: { status: "queued", notBefore: next, leaseEpoch: null, attempts: { decrement: 1 } } });
+          return false;
+        }
+      }
+      if (!mark && pending.typingAt) return true;
+      return (await tx.waOutbox.updateMany({ where, data: mark ? { socketWriteAt: now } : { typingAt: now } })).count === 1;
+    });
+    if (!await check(false)) {
+      await requeueUnwritten(row);
+      return;
+    }
+    if (!row.typingAt) {
+      typing = true;
+      await socket.setTyping(jid, true);
+      await delay(typingMs(row.text));
+    }
+    if (!await check(true) || signal.aborted) {
+      await requeueUnwritten(row);
+      return;
+    }
+    // Sin esperar otra ida y vuelta entre la comprobación de época y el
+    // envío. Un fallo de la confirmación de lectura no impide responder.
+    if (readId) void socket.markRead(jid, readId).catch(() => console.error("wa:read_failed"));
+    attempted = true;
+    await socket.sendText(jid, row.text, row.waMessageId);
+    // No mantener el bucle de salida esperando el ACK. El CAS de markUncertain
+    // no altera filas ya confirmadas por eco o acuse.
+    const { id, attempts, leaseEpoch } = row;
+    void wait(20_000, undefined, { signal, ref: false })
+      .then(() => markUncertain({ id, attempts, leaseEpoch }, "ack_timeout"))
+      .catch(() => { if (!signal.aborted) console.error("wa:ack_timeout_failed"); });
+  } catch {
+    if (attempted) await markUncertain(row, "send_interrupted");
+    else if (signal.aborted) await requeueUnwritten(row);
+    else await markFailed(row, "presence_failed");
+  } finally {
+    if (typing && !signal.aborted && await activeConnection(epoch)) await socket.setTyping(jid, false).catch(() => {});
+  }
+}

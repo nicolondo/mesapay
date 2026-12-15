@@ -23,7 +23,9 @@ async function guard(req: Request): Promise<Response | null> {
   if ((mutation || path === "/api/mcp-crm/mcp") && !path.startsWith("/api/cron/") && !path.startsWith("/api/webhooks/")) {
     // nginx must replace X-Real-IP; never trust a caller-controlled forwarded chain.
     const ip = req.headers.get("x-real-ip") ?? "unattributed";
-    const expensive = /import|ocr|insights/.test(path);
+    // Por segmento de la ruta (import, menu/import, inventory-import, ocr-rut,
+    // insights…), nunca por subcadena: un id que contenga «ocr» no la vuelve costosa.
+    const expensive = /(?:^|\/)(?:[a-z]+-)*(?:import|ocr|insights)(?:-[a-z]+)*(?=\/|$)/.test(path);
     const limit = (path.startsWith("/api/auth/") || /\/diner\/(login|register|magic-link|password)$/.test(path)) ? 15 : expensive ? 20 : 120;
     if (!await rateLimit(`api:${path}:${ip}`, limit, 60)) {
       const response = deny("rate_limited", 429); response.headers.set("Retry-After", "60"); return response;

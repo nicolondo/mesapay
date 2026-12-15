@@ -3,6 +3,7 @@ import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getCrmContext } from "@/lib/crm/access";
+import { deleteContactLockingChats } from "@/lib/crm/deleteWithWhatsapp";
 
 // ── Helper: resolve contact + scope check ────────────────────────────────────
 
@@ -54,7 +55,8 @@ async function DELETEHandler(
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
 
-  await db.crmContact.delete({ where: { id } });
+  // Its WhatsApp chats are locked first (same lock order as WhatsApp).
+  await deleteContactLockingChats(id);
   return NextResponse.json({ ok: true });
 }
 

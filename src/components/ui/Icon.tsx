@@ -21,6 +21,7 @@ export type IconName =
   | "wallet"
   | "audit"
   | "user"
+  | "chat"
   | "logout";
 const paths: Record<IconName, React.ReactNode> = {
   overview: (
@@ -100,6 +101,7 @@ const paths: Record<IconName, React.ReactNode> = {
   wallet: <><path d="M20 8V5H6a3 3 0 0 0 0 6h15v9H6a3 3 0 0 1-3-3V8" /><path d="M21 13h-5v5h5M17.5 15.5h.01" /></>,
   audit: <><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M9 7h6M9 11h6m-6 4 2 2 4-4" /></>,
   user: <><circle cx="12" cy="8" r="4" /><path d="M5 21v-2a7 7 0 0 1 14 0v2" /></>,
+  chat: <><path d="M4 20l1.4-4.2A8 8 0 1 1 8.6 19z" /><path d="M9 10h6M9 13h4" /></>,
   logout: <><path d="M9 4H4v16h5m0-8h12m-4-4 4 4-4 4" /></>,
 };
 export function Icon({

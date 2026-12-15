@@ -106,6 +106,22 @@ export type AuditKind =
   | "crm.lead.reassign"
   | "crm.lead.delete"
   | "crm.export"
+  // WhatsApp de la plataforma (panel del dueño del buzón). Nunca el texto
+  // de los mensajes: sólo qué se hizo y sobre qué chat o cuántos.
+  | "whatsapp.link"
+  | "whatsapp.unlink"
+  | "whatsapp.chat.mode"
+  | "whatsapp.chat.bulk"
+  | "whatsapp.chat.resume"
+  | "whatsapp.chat.allow_contact"
+  | "whatsapp.chat.identity_reviewed"
+  | "whatsapp.agent.enable"
+  | "whatsapp.agent.disable"
+  | "whatsapp.chat.exclude"
+  | "whatsapp.chat.include"
+  | "whatsapp.proposal.approve"
+  | "whatsapp.proposal.reject"
+  | "whatsapp.settings.update"
   // Suscripción del operador (débito automático)
   | "subscription.activate"
   | "subscription.cancel"
@@ -192,6 +208,20 @@ const AUDIT_KIND_LABEL: Record<string, string> = {
   "crm.lead.reassign": "Reasignó lead",
   "crm.lead.delete": "Eliminó lead",
   "crm.export": "Exportó leads CRM",
+  "whatsapp.link": "Pidió vincular WhatsApp",
+  "whatsapp.unlink": "Desvinculó WhatsApp",
+  "whatsapp.chat.mode": "Cambió el modo del agente en un chat",
+  "whatsapp.chat.bulk": "Acción masiva sobre chats de WhatsApp",
+  "whatsapp.chat.resume": "Reanudó el agente en un chat",
+  "whatsapp.chat.allow_contact": "Permitió volver a contactar un chat de WhatsApp",
+  "whatsapp.chat.identity_reviewed": "Revisó el cambio de identidad de un chat de WhatsApp",
+  "whatsapp.agent.enable": "Encendió el agente de WhatsApp",
+  "whatsapp.agent.disable": "Apagó el agente de WhatsApp",
+  "whatsapp.chat.exclude": "Excluyó un chat de WhatsApp",
+  "whatsapp.chat.include": "Volvió a incluir un chat de WhatsApp",
+  "whatsapp.proposal.approve": "Aprobó un mensaje propuesto",
+  "whatsapp.proposal.reject": "Descartó un mensaje propuesto",
+  "whatsapp.settings.update": "Cambió los ajustes del agente de WhatsApp",
   "subscription.activate": "Activó débito automático",
   "subscription.cancel": "Canceló débito automático",
   "subscription.card.update": "Actualizó tarjeta de débito",

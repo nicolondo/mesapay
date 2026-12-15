@@ -1,0 +1,26 @@
+[Unit]
+Description=MESAPAY · conexión de WhatsApp del propietario
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+Type=simple
+User=deploy
+WorkingDirectory=/opt/mesapay/current
+EnvironmentFile=/opt/mesapay/shared/.env.production
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node --import tsx src/worker/whatsapp/main.ts
+Restart=always
+RestartSec=5s
+KillSignal=SIGTERM
+TimeoutStopSec=90s
+MemoryMax=1G
+NoNewPrivileges=true
+PrivateTmp=true
+LimitCORE=0
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=mesapay-whatsapp
+
+[Install]
+WantedBy=multi-user.target

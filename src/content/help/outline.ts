@@ -34,6 +34,7 @@ export const HELP_OUTLINE: Record<HelpCategoryId, HelpOutlineEntry[]> = {
   /* ─────────────────────────── primeros-pasos ─────────────────────────── */
   "primeros-pasos": [
     { slug: "conectar-crm", title: "Conectar un asistente al CRM", covers: "Autorizar el acceso, gestionar prospectos y revocar el conector." },
+    { slug: "whatsapp-de-la-plataforma", title: "Conectar WhatsApp y asignar el agente", covers: "Vincular por QR, riesgo de bloqueo, lista de chats, asignación masiva por modo, hilo, exclusión, «no contactar», propuestas, ajustes y desvincular." },
     {
       slug: "por-donde-empezar",
       title: "Por dónde empezar con MESAPAY",

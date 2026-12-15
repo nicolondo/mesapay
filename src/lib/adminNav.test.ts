@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ADMIN_NAV_GROUPS, resolveAdminLocation } from "./adminNav";
+import { ADMIN_NAV_GROUPS, adminNavGroups, resolveAdminLocation, WHATSAPP_HREF } from "./adminNav";
 
 describe("platform administration navigation", () => {
   it("keeps every platform destination reachable exactly once", () => {
@@ -8,8 +8,19 @@ describe("platform administration navigation", () => {
     expect(hrefs.sort()).toEqual([
       "/admin/resumen", "/admin/restaurants", "/admin/groups", "/admin/plans",
       "/admin/audit", "/admin/comisiones", "/admin/wallet", "/comercial",
-      "/admin/configuracion",
+      "/admin/configuracion", "/admin/whatsapp",
     ].sort());
+  });
+
+  it("muestra WhatsApp sólo a quien tiene acceso al buzón", () => {
+    const hrefs = (whatsapp: boolean) => adminNavGroups({ whatsapp }).flatMap((group) => group.items.map((item) => item.href));
+    expect(hrefs(true)).toContain(WHATSAPP_HREF);
+    expect(hrefs(false)).not.toContain(WHATSAPP_HREF);
+    expect(hrefs(false)).toHaveLength(hrefs(true).length - 1);
+    expect(adminNavGroups({ whatsapp: false }).map((group) => group.key)).toEqual(ADMIN_NAV_GROUPS.map((group) => group.key));
+    // Para quien no lo ve, la ruta no se resuelve: la cabecera no delata el buzón.
+    expect(resolveAdminLocation("/admin/whatsapp", adminNavGroups({ whatsapp: false }))).toBeNull();
+    expect(resolveAdminLocation("/admin/whatsapp", adminNavGroups({ whatsapp: true }))?.item.href).toBe(WHATSAPP_HREF);
   });
 
   it.each([
@@ -28,13 +39,14 @@ describe("platform administration navigation", () => {
     ["/admin/comisiones", "/admin/comisiones", null],
     ["/comercial/leads", "/comercial", null],
     ["/admin/cuenta", "/admin/cuenta", null],
+    ["/admin/whatsapp", "/admin/whatsapp", null],
   ])("resolves %s without losing its parent section", (path, href, detailKey) => {
     const location = resolveAdminLocation(path);
     expect(location?.item.href).toBe(href);
     expect(location?.detailKey).toBe(detailKey);
   });
 
-  it.each(["/admin/restaurants-extra", "/admin/groups-other", "/unknown", "/admin", ""])(
+  it.each(["/admin/whatsapp-otro", "/admin/restaurants-extra", "/admin/groups-other", "/unknown", "/admin", ""])(
     "does not mark a similarly named or unknown route active: %s", (path) => {
       expect(resolveAdminLocation(path)).toBeNull();
     },

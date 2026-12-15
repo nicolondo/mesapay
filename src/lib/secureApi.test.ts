@@ -69,6 +69,29 @@ describe("HTTP authorization boundaries", () => {
     expect(response.status).toBe(429); expect(response.headers.get("Retry-After")).toBe("60"); expect(handler).not.toHaveBeenCalled();
   });
 });
+describe("rutas costosas", () => {
+  const expensiveLimit = () => h.rate.mock.calls.find(([subject]) => String(subject).startsWith("api:"))?.[1];
+  it("las rutas de importación, OCR e insights llevan el límite estricto", async () => {
+    for (const path of ["/api/crm/import", "/api/operator/menu/import/confirm", "/api/operator/inventory-import",
+      "/api/operator/onboarding/ocr-rut", "/api/operator/onboarding/ocr-bank-cert", "/api/operator/insights/conversations/abc123"]) {
+      vi.clearAllMocks(); h.rate.mockResolvedValue(true); h.context.mockResolvedValue(null);
+      await invoke(path, {}).result;
+      expect(expensiveLimit(), path).toBe(20);
+    }
+  });
+  it("un id que contiene «ocr», «import» o «insights» no vuelve costosa una ruta (ni pide el comercio activo)", async () => {
+    for (const path of ["/api/admin/whatsapp/chats/cmxomocr1003z1rolerk8rzcr", "/api/crm/leads/cmximport9x2k1/convert", "/api/admin/whatsapp/proposals/cinsightsq81z"]) {
+      vi.clearAllMocks(); h.rate.mockResolvedValue(true);
+      h.context.mockRejectedValue(new Error("cookies outside request scope"));
+      const { result, handler } = invoke(path, {});
+      expect((await result).status, path).toBe(200);
+      expect(handler).toHaveBeenCalled();
+      expect(expensiveLimit(), path).toBe(120);
+      expect(h.context).not.toHaveBeenCalled();
+    }
+  });
+});
+
 describe("errores de cobro", () => {
   beforeEach(() => {
     h.context.mockResolvedValue({ restaurantId: "rest-a", session: { user: { id: "admin", role: "operator" } } });

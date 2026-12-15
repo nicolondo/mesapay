@@ -1,0 +1,4 @@
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+ALTER TABLE "WaAgentRun" ADD COLUMN "regenerations" INTEGER NOT NULL DEFAULT 0;
+COMMIT;

@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { getCrmContext } from "@/lib/crm/access";
 import { loadLeadDetail } from "@/lib/crm/leadDetail";
 import { recordAuditEvent, type RecordAuditArgs } from "@/lib/auditLog";
+import { deleteLeadLockingChats } from "@/lib/crm/deleteWithWhatsapp";
 
 // ── Helper: scope check ──────────────────────────────────────────────────────
 
@@ -74,7 +75,8 @@ async function DELETEHandler(
   }
 
   // All children (CrmContact, CrmActivity, CrmAppointment) cascade automatically.
-  await db.crmLead.delete({ where: { id } });
+  // Its WhatsApp chats are locked first (same lock order as WhatsApp).
+  await deleteLeadLockingChats(id);
 
   await recordAuditEvent({
     kind: "crm.lead.delete",

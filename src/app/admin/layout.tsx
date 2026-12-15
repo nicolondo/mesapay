@@ -6,6 +6,7 @@ import { LocaleSwitcher } from "@/components/LocaleSwitcher";
 import { Icon } from "@/components/ui/Icon";
 import "./admin-workspace.css";
 import { FullIntlProvider } from "@/i18n/IntlProviders";
+import { hasPanelAccess } from "@/lib/whatsapp/panel/access";
 
 /**
  * Área con sesión del equipo: todo lo que pinta este layout (menús, avisos,
@@ -27,10 +28,12 @@ async function AdminLayoutContent({
   if (!session?.user) redirect("/signin?callbackUrl=/admin");
   if (session.user.role !== "platform_admin") redirect("/");
   const t = await getTranslations("opAdmin");
+  const showWhatsapp = await hasPanelAccess(session.user.role, session.user.id);
 
   return (
     <AdminShell
       userEmail={session.user.email ?? ""}
+      showWhatsapp={showWhatsapp}
       localeSwitcher={<LocaleSwitcher />}
       signOut={
         <form action={async () => {

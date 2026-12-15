@@ -17,7 +17,8 @@
     "db:seed": "tsx prisma/seed.ts",
     "postinstall": "prisma generate",
     "test:integration": "vitest run --config vitest.integration.config.ts",
-    "test:browser": "playwright test --config playwright.hardening.config.ts"
+    "test:browser": "playwright test --config playwright.hardening.config.ts",
+    "whatsapp:eval": "node --import tsx evals/whatsapp/evaluate.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
@@ -34,7 +35,7 @@
     "and_ff >= 107"
   ],
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.98.0",
+    "@anthropic-ai/sdk": "^0.98.1",
     "@auth/core": "^0.41.2",
     "@auth/prisma-adapter": "^2.11.2",
     "@fontsource/noto-sans": "^5.3.0",
@@ -46,6 +47,7 @@
     "@types/web-push": "^3.6.4",
     "@vladmandic/face-api": "^1.7.15",
     "@xmldom/xmldom": "^0.9.10",
+    "baileys": "7.2.2",
     "bcryptjs": "^3.0.3",
     "exceljs": "^4.4.0",
     "jszip": "^3.10.1",

@@ -278,8 +278,8 @@ export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
                       <span className={`wa-chip wa-chip--${chat.mode}`}>{t(`mode.${chat.mode}`)}</span>
                       {chat.badges.filter(b => b !== "pending").map(b => (
                         <span key={b} className={`wa-chip wa-chip--${b}`}>
-                          {b === "escalated" && chat.escalationReason
-                            ? t("badge.escalatedReason", { reason: t(`escalationReason.${chat.escalationReason}`) })
+                          {b === "escalated" && chat.escalationCode
+                            ? t("badge.escalatedReason", { reason: t(`escalation.${chat.escalationCode}`) })
                             : t(`badge.${b}`)}
                         </span>
                       ))}

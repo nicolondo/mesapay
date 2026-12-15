@@ -12950,7 +12950,7 @@
     "list": {
       "label": "Conversas",
       "search": "Buscar conversas",
-      "searchPlaceholder": "Buscar por nome, número ou prospecto",
+      "searchPlaceholder": "Nome, número ou prospecto",
       "modeFilter": "Filtrar por modo do agente",
       "statusFilter": "Filtrar por estado",
       "allModes": "Todos os modos",
@@ -13100,7 +13100,11 @@
       "complaint": "tem uma reclamação",
       "billing": "assunto de faturamento",
       "unknown_answer": "não soube o que responder",
-      "other": "outro motivo"
+      "other": "outro motivo",
+      "stale_inbound": "mensagem sem resposta há mais de 12 horas",
+      "failed_reply": "não conseguiu responder após várias tentativas",
+      "reply_limit": "atingiu o limite de respostas seguidas",
+      "invalid_response": "não conseguiu preparar uma resposta válida"
     },
     "proposals": {
       "title": "Mensagens propostas",
@@ -13269,12 +13273,6 @@
       "activity": "Atividade",
       "loopLimit": "Limite de respostas seguidas atingido: se o contato escrever de novo, o agente vai passar a conversa para você.",
       "loopLimitUntil": "Limite de respostas seguidas atingido: se o contato escrever antes de {time}, o agente vai passar a conversa para você"
-    },
-    "escalationReason": {
-      "stale_inbound": "mensagem sem resposta há mais de 12 horas",
-      "reply_limit": "atingiu o limite de respostas seguidas",
-      "invalid_response": "não conseguiu preparar uma resposta válida",
-      "failed_reply": "não conseguiu responder após várias tentativas"
     }
   }
 }

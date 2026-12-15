@@ -192,3 +192,15 @@ describe("estado del agente en un chat", () => {
     expect(startOfDayIn("Asia/Tokyo", now).toISOString()).toBe("2029-12-31T15:00:00.000Z");
   });
 });
+
+describe("textos de los códigos del almacén", () => {
+  it("todo motivo de escalado, de pausa y resultado de turno tiene texto en es/en/pt", async () => {
+    const { WaEscalationCode, WaPauseReason, WaRunOutcome } = await import("@prisma/client");
+    for (const locale of ["es", "en", "pt"]) {
+      const m = (await import(`../../../../messages/${locale}.json`)).default.adminWhatsapp;
+      for (const code of Object.values(WaEscalationCode)) expect(typeof m.escalation[code], `${locale} escalation.${code}`).toBe("string");
+      for (const code of Object.values(WaPauseReason)) expect(typeof m.pause[code], `${locale} pause.${code}`).toBe("string");
+      for (const code of Object.values(WaRunOutcome)) expect(typeof m.agentStatus.outcome[code], `${locale} outcome.${code}`).toBe("string");
+    }
+  });
+});

@@ -225,7 +225,10 @@ export function ChatThread({ chatId, onBack, onChanged }: {
               </label>
             ))}
           </fieldset>
-          <p className="text-xs text-op-muted">{t("thread.modeHelp")}</p>
+          {/* El estado del agente ocupa la misma fila; sin agente en el chat, la ayuda del modo. */}
+          {agent
+            ? <AgentPanel agent={agent} fallback={<p className="text-xs text-op-muted">{t("thread.modeHelp")}</p>} />
+            : <p className="text-xs text-op-muted">{t("thread.modeHelp")}</p>}
         </div>
       )}
 
@@ -236,7 +239,6 @@ export function ChatThread({ chatId, onBack, onChanged }: {
             onClick={() => { setActionError(null); setConfirm("clear_identity"); }}>{t("identity.review")}</button>
         </div>
       )}
-      {agent && !excluded && <AgentPanel agent={agent} />}
       <StateBanner chat={chat} busy={busy}
         onResume={() => void patch({ action: "resume", version: chat.version })}
         onAllowContact={() => { setActionError(null); setConfirm("allow_contact"); }}
@@ -378,9 +380,7 @@ function StateBanner({ chat, busy, onResume, onAllowContact, onInclude }: {
       <div className={`wa-banner ${escalated ? "wa-banner--warn" : ""}`}>
         <div className="min-w-0">
           <p>{escalated
-            ? t("banner.escalated", { reason: chat.escalationReason
-              ? t(`escalationReason.${chat.escalationReason}`)
-              : t(`escalation.${chat.escalationCode ?? "other"}`) })
+            ? t("banner.escalated", { reason: t(`escalation.${chat.escalationCode ?? "other"}`) })
             : t("banner.paused", { reason: t(`pause.${chat.pauseCode ?? "unknown"}`) })}</p>
           {escalated && chat.escalationNote && <p className="mt-1 text-sm text-op-muted">{chat.escalationNote}</p>}
         </div>

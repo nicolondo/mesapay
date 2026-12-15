@@ -12950,7 +12950,7 @@
     "list": {
       "label": "Chats",
       "search": "Buscar chats",
-      "searchPlaceholder": "Buscar por nombre, número o prospecto",
+      "searchPlaceholder": "Nombre, número o prospecto",
       "modeFilter": "Filtrar por modo del agente",
       "statusFilter": "Filtrar por estado",
       "allModes": "Todos los modos",
@@ -13100,7 +13100,11 @@
       "complaint": "tiene una queja",
       "billing": "tema de facturación",
       "unknown_answer": "no supo qué responder",
-      "other": "otro motivo"
+      "other": "otro motivo",
+      "stale_inbound": "mensaje sin responder desde hace más de 12 horas",
+      "failed_reply": "no pudo responder tras varios intentos",
+      "reply_limit": "llegó al límite de respuestas seguidas",
+      "invalid_response": "no pudo preparar una respuesta válida"
     },
     "proposals": {
       "title": "Mensajes propuestos",
@@ -13269,12 +13273,6 @@
       "activity": "Actividad",
       "loopLimit": "Límite de respuestas seguidas alcanzado: si el contacto vuelve a escribir, el agente te pasará el chat.",
       "loopLimitUntil": "Límite de respuestas seguidas alcanzado: si el contacto escribe antes de las {time}, el agente te pasará el chat"
-    },
-    "escalationReason": {
-      "stale_inbound": "mensaje sin responder desde hace más de 12 horas",
-      "reply_limit": "llegó al límite de respuestas seguidas",
-      "invalid_response": "no pudo preparar una respuesta válida",
-      "failed_reply": "no pudo responder tras varios intentos"
     }
   }
 }

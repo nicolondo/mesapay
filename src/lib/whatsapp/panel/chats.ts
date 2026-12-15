@@ -1,4 +1,5 @@
-import type { Prisma, WaAgentMode, WaAgentState, WaStorage } from "@prisma/client";
+import type { Prisma, WaAgentMode, WaAgentSettings, WaAgentState, WaStorage } from "@prisma/client";
+import { paused } from "../agent/schedule";
 import { tryDecrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import {
@@ -6,7 +7,7 @@ import {
   type ChatBadge, type ChatCursor, type ChatFilters,
 } from "./chatFilters";
 import { PanelError } from "./errors";
-import { chatReasons, reasonSelect, type EscalationCode, type PauseCode, type SystemEscalation } from "./storeCompat";
+import { chatReasons, reasonSelect, type EscalationCode, type PauseCode } from "./storeCompat";
 
 export type ChatSummary = {
   id: string;
@@ -23,24 +24,37 @@ export type ChatSummary = {
   identityConflictAt: string | null;
   pauseCode: PauseCode | null;
   escalationCode: EscalationCode | null;
-  /** Motivo puesto por el propio agente (turno vencido, límite…), como código. */
-  escalationReason: SystemEscalation | null;
-  /** Sólo en el detalle del chat y si la nota no es del sistema; en la lista siempre null. */
+  /** Nota escrita por el modelo, sólo en el detalle del chat; en la lista siempre null. */
   escalationNote: string | null;
 };
 
 const select = {
   id: true, pushNameEnc: true, phoneE164: true, lastMessageAt: true, lastMessagePreviewEnc: true,
   agentMode: true, agentState: true, storage: true, optedOutAt: true, version: true, identityConflictAt: true,
+  pausedAt: true,
   lead: { select: { id: true, name: true } },
   ...reasonSelect,
 } satisfies Prisma.WaChatSelect;
 
 type Row = Prisma.WaChatGetPayload<{ select: typeof select }>;
 
-function summary(row: Row, detail = false): ChatSummary {
+/**
+ * La pausa por escribir con plazo vence sola aunque el worker aún no haya
+ * pasado por el chat. Mismo criterio que el agente (agent/schedule.ts
+ * paused): una pausa vencida no lleva etiqueta, ni aviso, ni código.
+ */
+type PauseClock = { config: WaAgentSettings; now: Date };
+
+async function pauseClock(): Promise<PauseClock> {
+  // Crear la fila si falta sin competir con otra lectura (sin upsert).
+  await db.waAgentSettings.createMany({ data: [{ id: "platform" }], skipDuplicates: true });
+  return { config: await db.waAgentSettings.findUniqueOrThrow({ where: { id: "platform" } }), now: new Date() };
+}
+
+function summary(row: Row, clock: PauseClock, detail = false): ChatSummary {
   const escalated = row.agentState === "escalated";
-  const reasons = chatReasons(escalated ? row : { ...row, escalationNoteEnc: null }, detail && escalated);
+  const pauseActive = paused(row, clock.config, clock.now);
+  const reasons = chatReasons(row, detail && escalated);
   return {
     id: row.id,
     name: tryDecrypt(row.pushNameEnc),
@@ -51,23 +65,29 @@ function summary(row: Row, detail = false): ChatSummary {
     mode: row.agentMode,
     state: row.agentState,
     storage: row.storage,
-    badges: chatBadges(row),
+    badges: chatBadges({ ...row, agentState: row.agentState === "paused_human" && !pauseActive ? "idle" : row.agentState }),
     version: row.version,
     lead: row.lead,
     identityConflictAt: row.identityConflictAt?.toISOString() ?? null,
-    pauseCode: row.agentState === "paused_human" ? reasons.pauseCode : null,
+    pauseCode: pauseActive ? reasons.pauseCode : null,
     escalationCode: escalated ? reasons.escalationCode : null,
-    escalationReason: escalated ? reasons.escalationReason : null,
     escalationNote: reasons.escalationNote,
   };
 }
 
-function filterWhere(filters: ChatFilters): Prisma.WaChatWhereInput {
+function filterWhere(filters: ChatFilters, clock: PauseClock): Prisma.WaChatWhereInput {
   const and: Prisma.WaChatWhereInput[] = [{ kind: "individual" }];
   // Los excluidos sólo aparecen cuando se piden, para poder volver a incluirlos.
   and.push({ storage: filters.status === "excluded" ? "excluded" : "full" });
   if (filters.mode) and.push({ agentMode: filters.mode });
-  if (filters.status === "paused") and.push({ agentState: "paused_human" });
+  if (filters.status === "paused") {
+    // Sólo las pausas vigentes (mismo criterio que paused del agente).
+    const hours = clock.config.pauseHoursAfterHuman ?? 0;
+    and.push({ agentState: "paused_human" });
+    if (hours > 0) and.push({ OR: [
+      { pausedReason: "manual" }, { pausedAt: null }, { pausedAt: { gt: new Date(+clock.now - hours * 3_600_000) } },
+    ] });
+  }
   if (filters.status === "escalated") and.push({ agentState: "escalated" });
   if (filters.status === "opted_out") and.push({ OR: [{ agentState: "opted_out" }, { optedOutAt: { not: null } }] });
   if (filters.status === "linked") and.push({ leadId: { not: null } });
@@ -132,7 +152,8 @@ export async function listChats(filters: ChatFilters) {
   const limit = filters.limit ?? CHAT_PAGE_SIZE;
   const cursor = filters.cursor ? decodeChatCursor(filters.cursor) : null;
   if (filters.cursor && !cursor) throw new PanelError("invalid");
-  const base = filterWhere(filters);
+  const clock = await pauseClock();
+  const base = filterWhere(filters, clock);
   let rows: Row[];
   if (filters.q) {
     // Como mucho limit + 1 ids por consulta.
@@ -147,7 +168,7 @@ export async function listChats(filters: ChatFilters) {
   const page = rows.slice(0, limit);
   const last = page.at(-1);
   return {
-    chats: page.map(row => summary(row)),
+    chats: page.map(row => summary(row, clock)),
     nextCursor: rows.length > limit && last ? cursorOf(last) : null,
   };
 }
@@ -155,7 +176,7 @@ export async function listChats(filters: ChatFilters) {
 export async function chatSummary(chatId: string) {
   const row = await db.waChat.findFirst({ where: { id: chatId, kind: "individual" }, select });
   if (!row) throw new PanelError("not_found");
-  return summary(row, true);
+  return summary(row, await pauseClock(), true);
 }
 
 /**

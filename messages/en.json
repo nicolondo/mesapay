@@ -12950,7 +12950,7 @@
     "list": {
       "label": "Chats",
       "search": "Search chats",
-      "searchPlaceholder": "Search by name, number or prospect",
+      "searchPlaceholder": "Name, number or prospect",
       "modeFilter": "Filter by agent mode",
       "statusFilter": "Filter by status",
       "allModes": "All modes",
@@ -13100,7 +13100,11 @@
       "complaint": "has a complaint",
       "billing": "billing topic",
       "unknown_answer": "didn't know how to answer",
-      "other": "other reason"
+      "other": "other reason",
+      "stale_inbound": "message unanswered for more than 12 hours",
+      "failed_reply": "couldn’t reply after several attempts",
+      "reply_limit": "reached the replies-in-a-row limit",
+      "invalid_response": "couldn’t prepare a valid reply"
     },
     "proposals": {
       "title": "Proposed messages",
@@ -13269,12 +13273,6 @@
       "activity": "Activity",
       "loopLimit": "Replies-in-a-row limit reached: if the contact writes again, the agent will hand the chat to you.",
       "loopLimitUntil": "Replies-in-a-row limit reached: if the contact writes before {time}, the agent will hand the chat to you"
-    },
-    "escalationReason": {
-      "stale_inbound": "message unanswered for more than 12 hours",
-      "reply_limit": "reached the replies-in-a-row limit",
-      "invalid_response": "couldn’t prepare a valid reply",
-      "failed_reply": "couldn’t reply after several attempts"
     }
   }
 }

@@ -1,0 +1,85 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import { useTranslations } from "next-intl";
+
+/** Aviso antes de avanzar si quedan insumos sin contar en el primer conteo. */
+export function CountUncountedDialog({
+  context,
+  uncounted,
+  total,
+  busy,
+  onPrimary,
+  onProceed,
+  onDismiss,
+}: {
+  context: "initial" | "preliminary";
+  uncounted: number;
+  total: number;
+  busy: boolean;
+  onPrimary: () => void;
+  onProceed: () => void;
+  onDismiss: () => void;
+}) {
+  const t = useTranslations("opErp");
+  const primaryRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    primaryRef.current?.focus();
+  }, [context, uncounted]);
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") onDismiss();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onDismiss]);
+
+  const title = context === "initial" ? t("countUncountedWarnTitleInitial") : t("countUncountedWarnTitleRecount");
+  const body =
+    context === "initial"
+      ? t("countUncountedWarnBodyInitial", { uncounted, total })
+      : t("countUncountedWarnBodyRecount", { uncounted, total });
+  const primaryLabel =
+    context === "initial" ? t("countUncountedKeepCounting") : t("countUncountedReviewPending");
+  const proceedLabel =
+    context === "initial" ? t("countUncountedProceedPreliminary") : t("countUncountedStartRecountAnyway");
+
+  return (
+    <div
+      className="fixed inset-0 z-[60] flex items-end justify-center bg-ink/45 p-3 sm:items-center sm:p-4"
+      onClick={onDismiss}
+    >
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="count-uncounted-title"
+        aria-describedby="count-uncounted-body"
+        className="w-full max-w-md rounded-2xl border border-op-border bg-op-surface p-4 shadow-xl"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <h3 id="count-uncounted-title" className="font-display text-lg leading-snug">
+          {title}
+        </h3>
+        <p id="count-uncounted-body" className="mt-2 text-sm leading-relaxed text-op-muted">
+          {body}
+        </p>
+        <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <button type="button" disabled={busy} onClick={onProceed} className="mp-btn mp-btn--ghost min-h-[44px]">
+            {proceedLabel}
+          </button>
+          <button
+            ref={primaryRef}
+            type="button"
+            disabled={busy}
+            onClick={onPrimary}
+            className="mp-btn mp-btn--primary min-h-[44px]"
+          >
+            {primaryLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,9 +1,12 @@
 import Link from "next/link";
+import { BackToMenu } from "../../BackToMenu";
+import { dinerAuthHref, dinerMenuReturn } from "@/lib/dinerMenuReturn";
 import { notFound, redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { getTranslations } from "next-intl/server";
 import { db } from "@/lib/db";
 import { hashMagicLinkToken, isMagicLinkUsable } from "@/lib/magicLink";
+import { consumeDinerLink } from "@/lib/verifiedDinerCustomer";
 import { createDinerSession } from "@/lib/dinerSession";
 
 export const dynamic = "force-dynamic";
@@ -28,10 +31,14 @@ export const dynamic = "force-dynamic";
  */
 export default async function MagicLinkPage({
   params,
+  searchParams,
 }: {
+  searchParams: Promise<{ from?: string | string[] }>;
   params: Promise<{ slug: string; token: string }>;
 }) {
   const { slug, token } = await params;
+  const { from } = await searchParams;
+  const menu = dinerMenuReturn(slug, typeof from === "string" ? from : null);
   const t = await getTranslations("customerAuth");
 
   const tenant = await db.restaurant.findUnique({
@@ -62,6 +69,7 @@ export default async function MagicLinkPage({
     return (
       <main className="flex flex-1 items-center justify-center px-6 py-16 bg-bone">
         <div className="w-full max-w-sm bg-paper rounded-2xl p-7 border border-hairline text-center">
+          <BackToMenu href={menu} />
           <div className="font-mono text-[10px] tracking-[0.18em] uppercase text-muted mb-2">
             {tenant.name}
           </div>
@@ -70,7 +78,7 @@ export default async function MagicLinkPage({
           </h1>
           <p className="text-sm text-muted mb-6">{t("linkInvalidBody")}</p>
           <Link
-            href={`/t/${slug}/cuenta/entrar`}
+            href={dinerAuthHref(slug, "entrar", menu)}
             className="inline-flex items-center justify-center w-full h-11 rounded-lg bg-ink text-bone font-medium"
           >
             {t("linkRequestNew")}
@@ -82,37 +90,13 @@ export default async function MagicLinkPage({
 
   async function consume() {
     "use server";
-    // Se vuelve a leer y se reclama con updateMany({ usedAt: null }): esa
-    // condición es la que hace el "un solo uso" a prueba de dobles clics /
-    // dos pestañas. Si otro request ya lo canjeó, count = 0 y no seguimos.
-    const claimed = await db.dinerMagicLink.updateMany({
-      where: {
-        tokenHash: hashMagicLinkToken(token),
-        usedAt: null,
-        expiresAt: { gt: new Date() },
-      },
-      data: { usedAt: new Date() },
-    });
-    if (claimed.count === 0) redirect(`/t/${slug}/cuenta/entrar`);
-
-    const fresh = await db.dinerMagicLink.findUnique({
-      where: { tokenHash: hashMagicLinkToken(token) },
-      select: {
-        diner: { select: { id: true, restaurantId: true, disabledAt: true } },
-      },
-    });
-    // Se revalida el comercio también acá: entre el GET y el POST el enlace
-    // sigue siendo del restaurante que lo emitió, y de ningún otro.
-    if (
-      !fresh ||
-      fresh.diner.disabledAt ||
-      fresh.diner.restaurantId !== tenantId
-    ) {
-      redirect(`/t/${slug}/cuenta/entrar`);
-    }
+    const diner = await consumeDinerLink(tenantId, token);
+    if (!diner) redirect(dinerAuthHref(slug, "entrar", menu));
 
     const h = await headers();
-    await createDinerSession(fresh.diner, h.get("user-agent"));
+    if (!await createDinerSession(diner, h.get("user-agent"))) {
+      redirect(dinerAuthHref(slug, "entrar", menu));
+    }
     redirect(`/t/${slug}/cuenta`);
   }
 

@@ -5,7 +5,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { formatMoney } from "@/lib/format";
 import type { Locale } from "@/i18n/config";
 import { CUSTOMER_PICKER_PAGE_SIZE } from "@/lib/billingCustomerList";
-import { billingDocument, discountBpsToPctText, type BillingCustomerRecord } from "./types";
+import { billingDocument, type BillingCustomerRecord } from "./types";
 
 /**
  * Only mounted in staff checkout. Customer records never reach diner pages.
@@ -75,7 +75,7 @@ export function CustomerPicker({ onSelect, creditOnly = false, currency = "COP" 
         {(customer.creditEnabled || (customer.debtCents ?? 0) > 0 || customer.discountEnabled) && <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs mt-1">
           {customer.creditEnabled && <span className="text-muted">{t("creditBadge")}</span>}
           {(customer.debtCents ?? 0) > 0 && <span className="text-terracotta">{t("debtValue", { amount: money(customer.debtCents ?? 0) })}</span>}
-          {customer.discountEnabled && customer.discountBps > 0 && <span className="text-success">{t("discountBadge", { pct: discountBpsToPctText(customer.discountBps) })}</span>}
+          {customer.discountEnabled && customer.discountBps > 0 && <span className="text-success">{t("discountBadge", { pct: customer.discountBps / 100 })}</span>}
         </span>}
       </button></li>)}
     </ul>

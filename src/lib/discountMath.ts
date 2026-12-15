@@ -24,3 +24,8 @@ export function computeDiscountCents(
   const capped = Math.min(percent, MAX_DISCOUNT_PCT);
   return Math.min(subtotalCents, Math.round((subtotalCents * capped) / 100));
 }
+
+/** La tasa pactada, sin reconstruir decimales en cuentas anteriores. */
+export function orderDiscountPct(order: { discountBps?: number | null; discountPct: number | null }) {
+  return order.discountBps == null ? order.discountPct : order.discountBps / 100;
+}

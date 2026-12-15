@@ -78,18 +78,28 @@ export type DinerViewer = {
  * revocación masiva.
  */
 export async function createDinerSession(
-  diner: { id: string; restaurantId: string },
+  diner: { id: string; restaurantId: string; passwordHash: string },
   userAgent?: string | null,
-): Promise<string> {
+): Promise<string | null> {
   const token = generateSessionToken();
-  const row = await db.dinerSession.create({
-    data: {
-      tokenHash: hashSessionToken(token),
-      dinerId: diner.id,
-      userAgent: userAgent ? userAgent.slice(0, 200) : null,
-    },
-    select: { id: true },
+  const row = await db.$transaction(async tx => {
+    // Serializar con el canje: una contraseña comprobada antes de la
+    // rotación no puede abrir una sesión nueva después de la revocación.
+    const [current] = await tx.$queryRaw<{ passwordHash: string }[]>`
+      SELECT "passwordHash" FROM "Diner"
+      WHERE id = ${diner.id} AND "restaurantId" = ${diner.restaurantId}
+        AND "disabledAt" IS NULL FOR UPDATE`;
+    if (current?.passwordHash !== diner.passwordHash) return null;
+    return tx.dinerSession.create({
+      data: {
+        tokenHash: hashSessionToken(token),
+        dinerId: diner.id,
+        userAgent: userAgent ? userAgent.slice(0, 200) : null,
+      },
+      select: { id: true },
+    });
   });
+  if (!row) return null;
 
   const jar = await cookies();
   jar.set(dinerSessionCookieName(diner.restaurantId), token, {

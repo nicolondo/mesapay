@@ -60,6 +60,7 @@ export async function loadPrebill(args: {
       pickupName: true,
       customerName: true,
       locale: true,
+      discountBps: true,
       discountPct: true,
       discountCents: true,
       table: { select: { number: true, label: true, kind: true } },

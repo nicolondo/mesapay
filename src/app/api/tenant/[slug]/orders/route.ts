@@ -19,9 +19,8 @@ import {
   computeSelectionsPriceDelta,
   normalizeModifiers,
 } from "@/lib/modifiers";
-import {
-  getActiveDiscountPct,
-} from "@/lib/dinerDiscount";
+import { dinerBenefit } from "@/lib/dinerDiscount";
+import { applyCustomerDiscount } from "@/lib/customerDiscount";
 import { ROUND_ITEM_MAX_QTY } from "@/lib/orders/roundLimits";
 import { posAccess, posDenied } from "@/lib/pos/posPolicy";
 import { roundBodyHash } from "@/lib/pos/posRoundToken";
@@ -229,12 +228,6 @@ async function POSTHandler(
     return NextResponse.json(marked({ error: "invalid items" }, "attempt"), { status: 400 });
   }
 
-  // Descuento del comensal identificado. Se resuelve fuera de la
-  // transacción (es una lectura) y se aplica adentro. El descuento cuelga
-  // del comensal, y el comensal de un solo comercio: el pactado en otro
-  // local no llega hasta acá ni por accidente.
-  const dinerDiscountPct = diner ? await getActiveDiscountPct(diner.id) : null;
-
   /**
    * LA FACTURA YA EMITIDA es un rechazo DEFINITIVO y posterior a la
    * consulta del token: la cuenta no admite más platos, y el lote tiene
@@ -288,6 +281,11 @@ async function POSTHandler(
     // Cuenta ya facturada (factura antes de cobrar): no se le suman platos.
     // 409 `order_invoiced` (secureApi) — lo nuevo va en otra cuenta.
     if (order) await assertOrderNotInvoicedInTx(tx, order.id);
+    // Se pacta una sola vez, al abrir. Otra ronda no sustituye al titular,
+    // no relee la tasa ni reinstala un descuento retirado por el personal.
+    const benefit = !order && diner
+      ? await dinerBenefit(tx, tenant.id, diner.id, !placedBy && table.kind === "standard" ? diner.sessionId : undefined)
+      : null;
     if (!order) {
       // Counter-mode tenants (food trucks, mostrador) have no
       // mains-together flow — force "asReady" regardless of what the
@@ -307,7 +305,7 @@ async function POSTHandler(
           locale: await getLocale(),
           // Snapshot del porcentaje pactado al abrir la cuenta. El valor en
           // pesos se calcula abajo, cuando ya se conoce el subtotal.
-          discountPct: dinerDiscountPct,
+          discountPct: benefit?.discountPct ?? null,
         },
       });
     }
@@ -439,7 +437,11 @@ async function POSTHandler(
         servedAt: manualServed ? (order.servedAt ?? now) : undefined,
       },
     });
-    const recalculated = await recomputeOrderLinesInTx(tx, updated.id);
+    let recalculated = await recomputeOrderLinesInTx(tx, updated.id);
+    if (benefit?.customer) {
+      await applyCustomerDiscount(tx, updated.id, tenant.id, benefit.customer, "diner");
+      recalculated = await tx.order.findUniqueOrThrow({ where: { id: updated.id } });
+    }
     return { order: recalculated, round, roundItems, fired, replayed: false };
     });
   } catch (error) {

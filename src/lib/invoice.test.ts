@@ -7,6 +7,7 @@ import {
   invoicePayableOf,
   payableRows,
   renderInvoiceEmail,
+  summaryLabelsFrom,
   summaryRows,
   taxRows,
   type InvoiceSnapshot,
@@ -652,4 +653,14 @@ describe("emitida con «Sin propina»: el datáfono tampoco sugiere propina", ()
     expect(texts.join("\n")).not.toContain("Propina voluntaria");
     expect(texts[texts.indexOf("TOTAL A PAGAR\n") + 1]).toBe("$\u00a0120,000\n");
   });
+});
+
+it.each([["es", "12,5"], ["pt", "12,5"], ["en", "12.5"]])("etiqueta de descuento en %s sin alterar el importe", async (locale, expected) => {
+  const { t } = await getEmailTranslator(locale, "emailInvoice");
+  for (const [pct, label] of [[10, "10"], [12.5, expected], [33.33, locale === "en" ? "33.33" : "33,33"]] as const) {
+    const rows = summaryRows(snap({ discountPct: pct, discountCents: 1234 }), summaryLabelsFrom(t));
+    const discount = rows.find(row => row.negative);
+    expect(discount?.label).toContain(label + "%");
+    expect(discount?.cents).toBe(1234);
+  }
 });

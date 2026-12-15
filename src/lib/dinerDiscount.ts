@@ -1,3 +1,6 @@
+import type { Prisma } from "@prisma/client";
+import { applyCustomerDiscount, bpsToPct, type DiscountCustomer } from "./customerDiscount";
+import { verifiedCustomers } from "./verifiedDinerCustomer";
 /**
  * Descuento por comensal identificado en la cuenta.
  *
@@ -9,7 +12,7 @@
  *   - El mesero lo puede quitar.
  */
 
-import { computeDiscountCents, MAX_DISCOUNT_PCT } from "./discountMath";
+import { computeDiscountCents, MAX_DISCOUNT_PCT, orderDiscountPct } from "./discountMath";
 import { lockOrder } from "./orderLock";
 import { db } from "./db";
 
@@ -28,21 +31,19 @@ export function isValidDiscountPct(percent: number): boolean {
   );
 }
 
-/**
- * Porcentaje vigente para ese comensal, o null.
- *
- * Ya no hace falta pasar el restaurante: el descuento cuelga del comensal,
- * y el comensal cuelga de un solo comercio.
- */
-export async function getActiveDiscountPct(
-  dinerId: string,
-): Promise<number | null> {
-  const row = await db.dinerDiscount.findUnique({
-    where: { dinerId },
-    select: { percent: true, active: true },
-  });
-  if (!row || !row.active) return null;
-  return row.percent;
+/** Un solo origen. En empate se conserva el beneficio propio del comensal. */
+export function chooseDinerBenefit(percent: number | null, customer?: DiscountCustomer) {
+  return customer?.discountEnabled && customer.discountBps > (percent ?? 0) * 100
+    ? { discountPct: null, customer }
+    : { discountPct: percent, customer: null };
+}
+
+export async function dinerBenefit(
+  tx: Prisma.TransactionClient, restaurantId: string, dinerId: string, sessionId?: string,
+) {
+  const own = await tx.dinerDiscount.findUnique({ where: { dinerId } });
+  const [customer] = sessionId ? await verifiedCustomers(tx, restaurantId, { dinerId, sessionId }) : [];
+  return chooseDinerBenefit(own?.active ? own.percent : null, customer);
 }
 
 export type IdentifyResult = {
@@ -64,26 +65,37 @@ export async function applyDinerToOrder(args: {
   orderId: string;
   restaurantId: string;
   dinerId: string;
+  sessionId?: string;
 }): Promise<IdentifyResult | null> {
   return db.$transaction(async tx => {
     await lockOrder(tx, args.orderId);
-    const order = await tx.order.findUnique({ where: { id: args.orderId } });
+    const order = await tx.order.findUnique({
+      where: { id: args.orderId }, include: { table: { select: { kind: true } } },
+    });
     if (!order || order.restaurantId !== args.restaurantId || ["paid", "cancelled", "paying"].includes(order.status)) return null;
     if (await tx.payment.count({ where: { orderId: order.id, status: { in: ["approved", "pending"] } } })) return null;
     // Cuenta ya facturada: el descuento quedó en la factura tal como estaba.
     if (await tx.simpleInvoice.count({ where: { orderId: order.id } })) return null;
     const diner = await tx.diner.findUnique({ where: { id: args.dinerId }, select: { id: true, name: true, restaurantId: true, disabledAt: true } });
     if (!diner || diner.disabledAt || diner.restaurantId !== args.restaurantId) return null;
-    const discount = await tx.dinerDiscount.findUnique({ where: { dinerId: diner.id } });
-    const pct = discount?.active ? discount.percent : null;
+    const { discountPct: pct, customer } = await dinerBenefit(
+      tx, order.restaurantId, diner.id, order.orderType === "dineIn" && order.table.kind === "standard" ? args.sessionId : undefined,
+    );
     const discountCents = computeDiscountCents(order.subtotalCents, pct);
     await tx.order.update({ where: { id: order.id }, data: {
       dinerId: diner.id, discountPct: pct, discountCents,
       totalCents: Math.max(0, order.subtotalCents - discountCents) + order.taxCents + order.tipCents,
       // El descuento de la cuenta pasa a ser el del comensal: deja de ser el
       // de un cliente de facturación (y ya no se revierte con el cobro).
-      discountBillingCustomerId: null, discountAppliedAt: null,
+      discountBps: null, discountBillingCustomerId: null, discountAppliedAt: null,
+      checkoutDiscountKey: null, priorDinerDiscountBps: null, priorDinerCustomerId: null,
     } });
+    if (customer) {
+      const applied = await applyCustomerDiscount(tx, order.id, order.restaurantId, customer, "diner");
+      if (applied.applied) {
+        return { dinerId: diner.id, name: diner.name, discountPct: bpsToPct(customer.discountBps), discountCents: applied.discountCents };
+      }
+    }
     return { dinerId: diner.id, name: diner.name, discountPct: pct, discountCents };
   });
 }
@@ -95,6 +107,7 @@ export async function applyDinerToOrder(args: {
  * mismo que borrar quién es.
  */
 export async function removeOrderDiscount(args: {
+  forgetDiner?: boolean;
   orderId: string;
   restaurantId: string;
 }): Promise<boolean> {
@@ -105,8 +118,10 @@ export async function removeOrderDiscount(args: {
     if (await tx.payment.count({ where: { orderId: order.id, status: { in: ["approved", "pending"] } } })) return false;
     if (await tx.simpleInvoice.count({ where: { orderId: order.id } })) return false;
     await tx.order.update({ where: { id: order.id }, data: {
+      ...(args.forgetDiner && { dinerId: null }),
       discountPct: null, discountCents: 0,
-      discountBillingCustomerId: null, discountAppliedAt: null,
+      discountBps: null, discountBillingCustomerId: null, discountAppliedAt: null,
+      checkoutDiscountKey: null, priorDinerDiscountBps: null, priorDinerCustomerId: null,
       totalCents: order.subtotalCents + order.taxCents + order.tipCents,
     } });
     return true;
@@ -114,16 +129,16 @@ export async function removeOrderDiscount(args: {
 }
 
 /**
- * Recalcula `discountCents` a partir del `discountPct` guardado. Se llama
+ * Recalcula `discountCents` a partir de la tasa guardada. Se llama
  * cuando cambia el subtotal (el comensal pidió otro plato, se canceló una
  * ronda): el porcentaje es el pactado, el valor tiene que seguir a la
  * cuenta.
  */
 export function recalcDiscountForSubtotal(
-  order: { discountPct: number | null },
+  order: { discountPct: number | null; discountBps?: number | null },
   subtotalCents: number,
 ): number {
-  return computeDiscountCents(subtotalCents, order.discountPct);
+  return computeDiscountCents(subtotalCents, orderDiscountPct(order));
 }
 
 /**

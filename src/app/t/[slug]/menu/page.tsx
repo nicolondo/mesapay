@@ -1,3 +1,4 @@
+import { orderDiscountPct } from "@/lib/discountMath";
 import { canAccessTable } from "@/lib/guestAccess";
 import { db } from "@/lib/db";
 import { loadOrderReview } from "@/lib/orderReview";
@@ -212,6 +213,11 @@ export default async function MenuPage({
     label: tr("MenuTag", tag.slug, "label", tag.label),
   }));
 
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(sp)) {
+    if (typeof value === "string") query.set(key, value);
+  }
+
   return (
     <MenuClient
       key={`${tenant.id}:${readOnly ? "browse" : table?.id}:${operatorMode ? "staff" : "diner"}`}
@@ -229,6 +235,7 @@ export default async function MenuPage({
       }}
       tableId={table?.id ?? ""}
       tableQrToken={table?.qrToken ?? tableToken}
+      menuHref={`/t/${tenant.slug}/menu${query.size ? `?${query}` : ""}`}
       resumeOrderId={sp.order}
       // Llamada al mesero "ya pendiente" para hidratar el FAB:
       // (a) si hay orden activa con needsWaiter, o
@@ -294,7 +301,7 @@ export default async function MenuPage({
                 activeOrder.subtotalCents - activeOrder.discountCents,
               ),
               discountCents: activeOrder.discountCents,
-              discountPct: activeOrder.discountPct,
+              discountPct: orderDiscountPct(activeOrder),
               status: activeOrder.status,
               itemCount: activeOrder.items.reduce((s, i) => s + i.qty, 0),
               roundCount: activeOrder.rounds.length,

@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { getDiner } from "@/lib/dinerSession";
+import { dinerMenuReturn } from "@/lib/dinerMenuReturn";
 import { DinerSignup } from "./DinerSignup";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +16,9 @@ export const dynamic = "force-dynamic";
  */
 export default async function TenantDinerSignupPage({
   params,
+  searchParams,
 }: {
+  searchParams: Promise<{ from?: string | string[] }>;
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
@@ -28,5 +31,7 @@ export default async function TenantDinerSignupPage({
   const diner = await getDiner(tenant.id);
   if (diner) redirect(`/t/${slug}/cuenta`);
 
-  return <DinerSignup slug={slug} restaurantName={tenant.name} />;
+  const { from } = await searchParams;
+  const menu = dinerMenuReturn(slug, typeof from === "string" ? from : null);
+  return <DinerSignup slug={slug} restaurantName={tenant.name} menu={menu} />;
 }

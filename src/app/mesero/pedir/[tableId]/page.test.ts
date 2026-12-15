@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   menuItemOrder: "alphabetical" as string,
   menuItemFindMany: vi.fn(),
+  orderRead: vi.fn(),
 }));
 
 vi.mock("@/auth", () => ({
@@ -53,7 +54,7 @@ vi.mock("@/lib/db", () => ({
       ],
     },
     menuItem: { findMany: h.menuItemFindMany },
-    order: { findFirst: async () => null },
+    order: { findFirst: h.orderRead, findUnique: async () => null },
   },
 }));
 
@@ -79,6 +80,7 @@ async function itemIds(): Promise<string[]> {
 }
 
 beforeEach(() => {
+  h.orderRead.mockResolvedValue(null);
   h.menuItemFindMany.mockReset();
   h.menuItemFindMany.mockResolvedValue([
     item("solomito", "Solomito", 10),
@@ -102,4 +104,11 @@ describe("tomar pedido del mesero — orden de los platos", () => {
       { id: "asc" },
     ]);
   });
+});
+
+it("pasa a la carta del mesero el porcentaje exacto de la cuenta activa", async () => {
+  h.orderRead.mockResolvedValue({ items: [], rounds: [], subtotalCents: 10000, discountCents: 1250,
+    discountBps: 1250, discountPct: 13 });
+  const page = await MeseroPedirPage({ params: Promise.resolve({ tableId: "t1" }) });
+  expect(page.props.activeOrder).toMatchObject({ discountPct: 12.5, subtotalCents: 8750 });
 });

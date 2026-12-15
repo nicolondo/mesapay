@@ -28,6 +28,7 @@ const workers: WhatsAppWorker[] = [];
 const jids: string[] = [];
 const keyIds: { type: string; keyId: string }[] = [];
 let connection: string | undefined;
+let settingsId: string | undefined;
 const socket = () => sockets[sockets.length - 1];
 function makeWorker() {
   const worker = new WhatsAppWorker(async () => {
@@ -66,6 +67,8 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const worker of workers.splice(0)) await worker.stop();
   sockets.length = 0;
+  if (settingsId) await db.waAgentSettings.delete({ where: { id: settingsId } });
+  settingsId = undefined;
   await db.waHistoryBatch.deleteMany({ where: { jid: { in: jids } } });
   await db.waChat.deleteMany({ where: { jid: { in: jids.splice(0) } } });
   if (keyIds.length) await auth.deleteMany(keyIds.splice(0));
@@ -500,6 +503,8 @@ it("T2.14 purges keys even if the remote logout fails", async () => {
 it("N1 never starves a panel message behind a paused agent and never repeats typing", async () => {
   const { epoch } = await boot();
   await writeConnection({ agentEnabled: true });
+  const config = await db.waAgentSettings.create({ data: { businessHours: { start: 0, end: 24 } } });
+  settingsId = config.id;
   const c = await resolveChat({ jid: jid() });
   await db.waChat.update({ where: { id: c.id }, data: { agentMode: "sales" } });
   const agent = await enqueue({ chatId: c.id, author: "agent", text: "A", idempotencyKey: randomUUID() });

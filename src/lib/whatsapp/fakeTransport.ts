@@ -8,6 +8,7 @@ export class FakeTransport implements Transport {
   closed = 0;
   logouts = 0;
   failLogout = false;
+  reads: string[] = [];
   typing: boolean[] = [];
   sent: { jid: string; text: string; messageId: string }[] = [];
 
@@ -27,6 +28,8 @@ export class FakeTransport implements Transport {
   async sendText(jid: string, text: string, messageId: string) {
     this.sent.push({ jid, text, messageId });
   }
+
+  async markRead(_jid: string, messageId: string) { this.reads.push(messageId); }
 
   async setTyping(_jid: string, on: boolean) {
     this.typing.push(on);

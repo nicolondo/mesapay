@@ -14,6 +14,7 @@ async function main() {
           !/^\/mesapay_[a-z_]*(test|validation)$/.test(url.pathname)) throw new Error("WA_TEST_DATABASE_REQUIRED");
     }
     const { WhatsAppWorker } = await import("./worker");
+    const { claudeClient } = await import("@/lib/whatsapp/agent/client");
     const worker = new WhatsAppWorker(async epoch => {
       if (fake) {
         const { FakeTransport } = await import("@/lib/whatsapp/fakeTransport");
@@ -21,7 +22,7 @@ async function main() {
       }
       const { BaileysTransport } = await import("@/lib/whatsapp/baileysTransport");
       return new BaileysTransport(epoch);
-    });
+    }, fake ? undefined : claudeClient());
     const fatal = () => {
       process.exitCode = 1;
       void worker.fatal();

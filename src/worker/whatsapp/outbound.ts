@@ -1,3 +1,4 @@
+import { nextOpening } from "@/lib/whatsapp/agent/schedule";
 import { databaseNow } from "@/lib/whatsapp/store/clock";
 import { setTimeout as wait } from "node:timers/promises";
 import { db } from "@/lib/db";
@@ -98,6 +99,14 @@ export async function sendNext(
       }
       if (current.desiredState !== "connected" || current.status !== "open") return false;
       const now = await databaseNow(tx);
+      if (row.author === "agent") {
+        const config = await tx.waAgentSettings.findUnique({ where: { id: "platform" } });
+        const next = nextOpening(now, config?.businessHours ?? null);
+        if (+next > +now) {
+          await tx.waOutbox.updateMany({ where, data: { status: "queued", notBefore: next, leaseEpoch: null, attempts: { decrement: 1 } } });
+          return false;
+        }
+      }
       if (!mark && pending.typingAt) return true;
       return (await tx.waOutbox.updateMany({ where, data: mark ? { socketWriteAt: now } : { typingAt: now } })).count === 1;
     });
@@ -109,6 +118,13 @@ export async function sendNext(
       typing = true;
       await socket.setTyping(jid, true);
       await delay(typingMs(row.text));
+    }
+    if (row.author === "agent" && row.agentRunId && row.idempotencyKey === "run:" + row.agentRunId + ":0") {
+      const run = await db.waAgentRun.findUnique({ where: { id: row.agentRunId, chatId: row.chatId } });
+      const message = run?.lastInboundMessageId && await db.waMessage.findUnique({
+        where: { id: run.lastInboundMessageId, chatId: row.chatId, fromMe: false }, select: { waMessageId: true },
+      });
+      if (message && await check(false)) await socket.markRead(jid, message.waMessageId);
     }
     if (!await check(true) || signal.aborted) {
       await requeueUnwritten(row);

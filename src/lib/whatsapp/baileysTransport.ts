@@ -279,6 +279,10 @@ export class BaileysTransport implements Transport {
     if (result?.key.id !== messageId) throw new Error("WA_MESSAGE_ID_MISMATCH");
   }
 
+  async markRead(jid: string, messageId: string) {
+    await this.socket?.readMessages([{ remoteJid: jid, fromMe: false, id: messageId }]);
+  }
+
   async setTyping(jid: string, on: boolean) {
     await this.socket?.sendPresenceUpdate(on ? "composing" : "paused", jid);
   }

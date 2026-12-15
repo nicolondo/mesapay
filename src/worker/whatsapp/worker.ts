@@ -1,3 +1,5 @@
+import type { ClaudeClient } from "@/lib/whatsapp/agent/client";
+import { recoverRuns, runNext } from "@/lib/whatsapp/agent/run";
 import { databaseNow } from "@/lib/whatsapp/store/clock";
 import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
@@ -40,7 +42,7 @@ export class WhatsAppWorker {
   private failed = false;
   private readonly shutdown = new AbortController();
 
-  constructor(private readonly factory: Factory) {}
+  constructor(private readonly factory: Factory, private readonly ai?: ClaudeClient) {}
 
   private async publish(data: Change) {
     await writeConnection(data, this.epoch);
@@ -53,6 +55,7 @@ export class WhatsAppWorker {
     this.epoch = epoch;
     this.replaying = await this.hasLiveBacklog();
     await recoverSending(epoch);
+    if (this.ai) await recoverRuns(epoch);
     await this.publish({ lastHeartbeatAt: await databaseNow(), qr: null });
     return true;
   }
@@ -328,6 +331,10 @@ export class WhatsAppWorker {
         }, 1000),
         loop(async () => { await this.heartbeat(); }, 10_000),
         loop(() => this.send(), 500),
+        loop(async () => {
+          const session = this.current;
+          if (this.ai && !this.replaying && session?.open) return runNext(this.epoch, this.ai, undefined, session.abort.signal);
+        }, 1000),
         loop(() => this.drain(), 1000),
       ]);
       return this.failed ? 1 : 0;

@@ -2,13 +2,14 @@
 
 Un servicio Node separado de Next mantiene una sola sesión de la plataforma.
 Funciona con el agente apagado. Sólo importa conversaciones individuales y
-envía texto. No marca mensajes como leídos ni anuncia presencia en línea al
-conectar. El QR sólo se entrega al propietario por el flujo de vinculación.
+envía texto. Sólo marca leído el último entrante justo antes de responder
+con el agente. Al conectar mantiene la presencia fuera de línea. El QR sólo se entrega al propietario por el flujo de vinculación.
 
 ## Instalación manual
 
 Antes de activar la unidad, comprobar que la release incluye el árbol
-`src/worker`, `src/lib`, `tsconfig.json`, Prisma Client generado y `tsx`
+`src/worker`, `src/lib` con los tres Markdown de conocimiento, `src/content/help`,
+`src/i18n`, `tsconfig.json`, Prisma Client generado y `tsx`
 (es una dependencia de desarrollo, debe conservarse en la release). Usar Node
 22 con soporte para `--import tsx` y aplicar las migraciones de la release.
 El usuario `deploy` debe poder leer la release. systemd carga
@@ -168,3 +169,33 @@ La baja pendiente conserva el bloqueo de escritura de claves. En 7.2.2
 emite `open`. El envío de `remove-companion-device` en las líneas 1033–1056
 usa el identificador de las credenciales existentes. Si no se logra abrir
 o enviar la orden, el aviso local es `logout_failed`.
+
+
+## Agente y CRM
+
+El agente necesita `ANTHROPIC_API_KEY`, interruptor global, modo de venta
+o soporte, identidad sin conflictos y presupuesto diario positivo. El
+presupuesto por defecto es cero. Al activarlo, revisar que el dueño puede
+compartir con el proveedor los últimos 60 mensajes y la ficha comercial.
+La activación con número disponible vincula o crea un prospecto. El CRM
+recibe recuentos por sesión de seis horas de inactividad, sin copiar la
+conversación. Las notas solicitadas por herramienta se guardan como notas
+de CRM. El detalle de un escalado se cifra en el buzón. La notificación
+push al dueño requiere una suscripción y VAPID configurado.
+
+`WHATSAPP_AGENT_MODEL` por defecto usa `claude-opus-5-5`. El esfuerzo sale
+de `WaAgentSettings.effort` y empieza en `medium`. `WHATSAPP_OWNER_LOCALE`
+admite es, en o pt para textos del CRM y avisos, con español por defecto.
+El idioma del cliente se deduce de su conversación. El horario usa
+`businessHours` con `{"start":"07:00","end":"22:00","timeZone":"America/Bogota"}`
+por defecto. La cuota se renueva a medianoche de Bogotá. El límite horario
+por chat cuenta las ejecuciones de la última hora. La sexta respuesta en
+diez minutos, con los ajustes por defecto, se sustituye por un escalado.
+
+Tanto el teléfono como `enqueue` con autor `owner_panel` pausan la
+automatización del chat. `pauseHoursAfterHuman` en cero o nulo requiere
+reanudación explícita. Un valor positivo permite volver a responder a
+nuevos mensajes cuando vence el plazo. Las pausas manuales, los conflictos
+de identidad, la exclusión, el escalado y el opt-out requieren intervención.
+Para probar con clientes simulados y estimar costes ver
+[el evaluador](../../evals/whatsapp/README.md).

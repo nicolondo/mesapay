@@ -30,6 +30,7 @@ export interface Transport {
   connect(receive: Receive): Promise<void>;
   // La promesa confirma la escritura en el socket. El acuse llega por separado.
   sendText(jid: string, text: string, messageId: string): Promise<void>;
+  markRead(jid: string, messageId: string): Promise<void>;
   setTyping(jid: string, on: boolean): Promise<void>;
   logout(): Promise<void>;
   close(): Promise<void>;

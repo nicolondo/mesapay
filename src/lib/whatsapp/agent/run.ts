@@ -1,0 +1,214 @@
+import type { Prisma, WaChat, WaRunOutcome } from "@prisma/client";
+import { db } from "@/lib/db";
+import { encrypt } from "@/lib/crypto";
+import { sendPushToUser, type PushPayload } from "@/lib/push";
+import { rateLimit } from "@/lib/rateLimit";
+import { ensureLeadForChat } from "../crm";
+import { ownerText } from "../ownerText";
+import { lockChat } from "../store/chats";
+import { databaseNow } from "../store/clock";
+import { activeConnection, lockActiveLease } from "../store/connection";
+import { readThread } from "../store/messages";
+import { enqueue } from "../store/outbox";
+import { type ClaudeClient, modelName, respond, usage } from "./client";
+import { conversation, factsOf } from "./prompt";
+import { nextOpening, settings } from "./schedule";
+import { loadScope, ToolSession, type Escalation } from "./tools";
+
+type Tx = Prisma.TransactionClient;
+type Notify = (userId: string, payload: PushPayload) => Promise<unknown>;
+const idle = { agentState: "idle", pendingSince: null, replyDueAt: null } as const;
+const version = { increment: 1 };
+const hour = 3600000;
+
+async function connection(tx: Tx, epoch: number) {
+  if (!await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
+  return tx.waConnection.findUniqueOrThrow({ where: { id: "platform" } });
+}
+
+// Una ejecución sin resultado nunca confirmó efectos, cola y estado se
+// confirman juntos. El nuevo titular puede volver a planificarla.
+export async function recoverRuns(epoch: number) {
+  await db.$transaction(async tx => {
+    const state = await connection(tx, epoch);
+    const now = await databaseNow(tx);
+    await tx.waAgentRun.updateMany({ where: { outcome: null, trigger: "inbound" },
+      data: { outcome: "error", finishedAt: now } });
+    await tx.waChat.updateMany({ where: { agentState: "running" },
+      data: state.agentEnabled ? { agentState: "pending", replyDueAt: now, pendingSince: now, version } : { ...idle, version } });
+  });
+}
+
+async function claim(epoch: number) {
+  return db.$transaction(async tx => {
+    const state = await connection(tx, epoch);
+    if (!state.agentEnabled || !state.ownerUserId || state.status !== "open" || state.desiredState !== "connected") return;
+    const now = await databaseNow(tx);
+    const config = await settings(tx);
+    const pause = config.pauseHoursAfterHuman ?? 0;
+    if (pause > 0) {
+      await tx.waChat.updateMany({
+        where: { agentState: "paused_human", pausedReason: { in: ["owner_panel", "owner_phone"] },
+          optedOutAt: null, pausedAt: { lte: new Date(+now - pause * hour) } },
+        data: { ...idle, pausedAt: null, pausedReason: null, version },
+      });
+    }
+    const candidate = await tx.waChat.findFirst({
+      where: { agentState: "pending", agentMode: { not: "off" }, replyDueAt: { lte: now }, optedOutAt: null,
+        identityConflictAt: null, phoneE164: { not: null }, storage: "full", kind: "individual",
+        runs: { none: { outcome: null } } },
+      orderBy: [{ replyDueAt: "asc" }, { id: "asc" }],
+    });
+    if (!candidate) return;
+    const where = { id: candidate.id, version: candidate.version, agentState: "pending" as const };
+    const next = nextOpening(now, config.businessHours);
+    if (+next > +now) {
+      await tx.waChat.updateMany({ where, data: { replyDueAt: next } });
+      return;
+    }
+    const won = await tx.waChat.updateMany({ where, data: { agentState: "running", version } });
+    if (!won.count) return;
+    const link = await ensureLeadForChat(candidate.id, tx);
+    const chat = await lockChat(tx, candidate.id);
+    const scope = link && chat.phoneE164 && await loadScope(tx, link.leadId, link.contactId, chat.phoneE164);
+    if (!scope || !link) {
+      await tx.waChat.update({ where: { id: chat.id }, data: { ...idle, version } });
+      return;
+    }
+    const last = await tx.waMessage.findFirst({
+      where: { chatId: chat.id, fromMe: false, source: "live", revokedAt: null },
+      orderBy: [{ sentAt: "desc" }, { id: "desc" }], select: { id: true },
+    });
+    if (!last) {
+      await tx.waChat.update({ where: { id: chat.id }, data: { ...idle, version } });
+      return;
+    }
+    const count = (ms: number, outcome?: WaRunOutcome) => tx.waAgentRun.count({
+      where: { chatId: chat.id, startedAt: { gt: new Date(+now - ms) }, outcome },
+    });
+    const loop = await count(config.loopWindowMinutes * 60000, "replied") >= config.maxRepliesPerWindow;
+    // Un día civil de Bogotá empieza a las 05:00 UTC. rateLimit recibe
+    // el reloj de la misma transacción y reserva presupuesto antes de la API.
+    const budget = !loop && (config.dailyBudgetRuns <= 0 || await count(hour) >= config.maxRunsPerHour ||
+      !await rateLimit("wa:daily:" + link.userId, config.dailyBudgetRuns, 86400, { tx, now: new Date(+now - 5 * hour) }));
+    const run = await tx.waAgentRun.create({ data: {
+      chatId: chat.id, chatVersionAtStart: chat.version, mode: chat.agentMode, trigger: "inbound",
+      lastInboundMessageId: last.id, startedAt: now, model: modelName(),
+    } });
+    return { link, config, scope, loop, budget, chat, run, now };
+  });
+}
+
+type Job = NonNullable<Awaited<ReturnType<typeof claim>>>;
+function allowed(c: WaChat, job: Job) {
+  return !c.identityConflictAt && !c.optedOutAt && c.storage === "full" && c.agentMode === job.run.mode &&
+    ["pending", "running"].includes(c.agentState) && c.leadId === job.link.leadId &&
+    c.contactId === job.link.contactId && c.phoneE164 === job.chat.phoneE164;
+}
+
+async function escalate(tx: Tx, job: Job, reason: Escalation, now: Date) {
+  const { leadId, userId } = job.link;
+  await tx.waChat.update({ where: { id: job.chat.id }, data: {
+    ...idle, agentState: "escalated", escalationCode: reason.codigo, escalationNoteEnc: encrypt(reason.nota),
+    escalatedAt: now, nextFollowUpAt: null, version,
+  } });
+  await tx.waOutbox.updateMany({ where: { chatId: job.chat.id, author: "agent", status: { in: ["queued", "proposed"] } },
+    data: { status: "cancelled", cancelReason: "superseded" } });
+  // El detalle cifrado sólo está disponible al dueño en el buzón.
+  await tx.crmActivity.create({ data: { leadId, userId, type: "note", content: ownerText("escalation"),
+    meta: { chatId: job.chat.id, code: reason.codigo }, createdAt: now } });
+  await tx.crmLead.update({ where: { id: leadId }, data: { nextActionAt: now, lastActivityAt: now } });
+}
+
+async function queueReply(tx: Tx, job: Job, messages: string[], now: Date) {
+  let due = +now + 4000 + Math.random() * 1300;
+  for (const [n, text] of messages.entries()) {
+    // El transporte añade el tiempo de tecleo visible de cada mensaje.
+    const row = await enqueue({ chatId: job.chat.id, author: "agent", agentRunId: job.run.id,
+      text, notBefore: new Date(Math.floor(due)), idempotencyKey: `run:${job.run.id}:${n}` }, tx);
+    if (row.conflict) throw new Error("WA_REPLY_CONFLICT");
+    due += 1200 + Math.random() * 900 + Math.min(6000, Array.from(text).length * (30 + Math.random() * 10));
+  }
+}
+
+export async function runNext(epoch: number, client: ClaudeClient, notify: Notify = sendPushToUser, signal?: AbortSignal) {
+  const job = await claim(epoch);
+  if (!job) return false;
+  const { chat, run, link, config } = job;
+  const totals = usage();
+  const session = new ToolSession(job.scope);
+  let result: { messages?: string[]; code?: "pricing" | "other" } = {};
+  let failed = false;
+  const active = async () => {
+    const state = await activeConnection(epoch);
+    const current = await db.waChat.findUnique({ where: { id: chat.id } });
+    return !!(current && allowed(current, job) && state?.agentEnabled && state.ownerUserId === link.userId &&
+      state.desiredState === "connected" && state.status === "open" && state.leaseEpoch === epoch);
+  };
+  if (!job.loop && !job.budget) {
+    try {
+      result = await respond({ client, model: run.model, effort: config.effort, facts: factsOf(config),
+        messages: conversation(await readThread(chat.id, 60), chat, config, job.now), session, totals, signal, active });
+    } catch { failed = true; }
+  }
+
+  const outcome = await db.$transaction(async tx => {
+    const state = await connection(tx, epoch);
+    const now = await databaseNow(tx);
+    const [c] = await tx.$queryRaw<WaChat[]>`SELECT * FROM "WaChat" WHERE id = ${chat.id} FOR UPDATE`;
+    const finish = async (outcome: WaRunOutcome) => {
+      await tx.waAgentRun.updateMany({ where: { id: run.id, outcome: null }, data: {
+        ...totals, outcome, finishedAt: now, toolCallsEnc: c?.storage === "full" ? encrypt(JSON.stringify(session.calls)) : null,
+      } });
+      return outcome;
+    };
+    if (!c || c.agentState === "paused_human" || c.lastHumanOutAt?.getTime() !== chat.lastHumanOutAt?.getTime())
+      return finish("aborted_human");
+    const stop = async (reason: WaRunOutcome) => {
+      if (c.agentState === "running") await tx.waChat.update({ where: { id: c.id }, data: { ...idle, version } });
+      return finish(reason);
+    };
+    if (!state.agentEnabled || state.ownerUserId !== link.userId || state.desiredState !== "connected" ||
+        !await tx.user.findUnique({ where: { id: link.userId, role: "platform_admin" }, select: { id: true } }) ||
+        !allowed(c, job) || !await loadScope(tx, link.leadId, link.contactId, c.phoneE164!)) return stop("no_reply");
+    if (session.optedOut) {
+      await tx.waChat.update({ where: { id: c.id }, data: {
+        ...idle, agentState: "opted_out", optedOutAt: now, nextFollowUpAt: null, version,
+      } });
+      await tx.waOutbox.updateMany({ where: { chatId: c.id, status: { in: ["queued", "proposed"] } },
+        data: { status: "cancelled", cancelReason: "opted_out" } });
+      return finish("no_reply");
+    }
+    if (signal?.aborted || state.status !== "open") {
+      await tx.waChat.update({ where: { id: c.id }, data: { agentState: "pending", replyDueAt: now, version } });
+      return finish("error");
+    }
+    if (failed) return stop("error");
+    if (job.budget) return stop("budget");
+    if (c.version !== run.chatVersionAtStart && !job.loop) {
+      const previous = await tx.waAgentRun.findMany({
+        where: { chatId: c.id, id: { not: run.id } }, orderBy: [{ startedAt: "desc" }, { id: "desc" }],
+        select: { outcome: true }, take: 2,
+      });
+      if (previous.length < 2 || !previous.every(r => r.outcome === "superseded")) {
+        await tx.waChat.update({ where: { id: c.id }, data: {
+          agentState: "pending", pendingSince: c.pendingSince ?? now, replyDueAt: c.replyDueAt ?? now, version,
+        } });
+        return finish("superseded");
+      }
+    }
+    const reason = job.loop ? { codigo: "other" as const, nota: "reply_limit" }
+      : result.code ? { codigo: result.code, nota: "invalid_or_incomplete_response" } : session.escalation;
+    if (!reason && !result.messages) return stop("error");
+    if (!reason || session.escalation && !result.code) await session.commit(tx, link.leadId, link.contactId, link.userId, now);
+    if (reason) await escalate(tx, job, reason, now);
+    else await tx.waChat.update({ where: { id: c.id }, data: { ...idle, version } });
+    if (result.messages) await queueReply(tx, job, reason ? result.messages.slice(0, 1) : result.messages, now);
+    return finish(reason ? "escalated" : "replied");
+  });
+  if (outcome === "escalated") {
+    await notify(link.userId, { title: "MESAPAY", body: ownerText("escalation"), url: "/admin/whatsapp", tag: "whatsapp" })
+      .catch(() => console.error("wa:push_failed"));
+  }
+  return true;
+}

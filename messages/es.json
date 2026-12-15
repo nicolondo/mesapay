@@ -192,6 +192,9 @@
     "identifyAs": "Soy {name} · aplicar mi cuenta",
     "identifying": "Identificando…",
     "identifiedAs": "Identificado como {name}. Tu descuento ya está aplicado.",
+    "sessionSignedIn": "Sesión iniciada como {name}",
+    "discountAppliedToAccount": "Se aplicó tu {pct, number} % de descuento a esta cuenta",
+    "identifiedOnAccount": "Identificado como {name}",
     "haveAccount": "¿Tienes cuenta MESAPAY? Entra para usar tu descuento",
     "orderInvoicedDiner": "Esta cuenta ya tiene la factura. Para pedir algo más, avísale al mesero.",
     "orderInvoicedStaff": "Esta cuenta ya está facturada: no se le pueden agregar platos. Cóbrala y abre una cuenta nueva para lo adicional."
@@ -1572,6 +1575,7 @@
     "magicSubmitting": "Enviando…",
     "magicSentTitle": "Revisa tu correo",
     "magicSentBody": "Enviamos el enlace a {email}. Vence en {minutes} minutos.",
+    "magicSentSameBrowser": "Ábrelo en este mismo navegador para seguir donde estabas. Si se abrió en otra aplicación (por ejemplo, la de tu correo), mantén presionado el enlace, cópialo y pégalo en la barra de direcciones de este navegador, o entra con tu contraseña si tienes una.",
     "magicMissing": "No encontramos una cuenta ni un cliente con ese dato en {restaurant}.",
     "magicCreate": "Crear mi cuenta",
     "magicAnother": "Probar con otro dato",

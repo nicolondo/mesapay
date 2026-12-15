@@ -18,6 +18,25 @@ const schema = z.object({
 });
 
 /**
+ * GET /api/tenant/[slug]/diner/profile — sesión actual del comensal (ligero).
+ */
+async function GETHandler(
+  _req: Request,
+  { params }: { params: Promise<{ slug: string }> },
+) {
+  const { slug } = await params;
+  const ctx = await requireTenantDiner(slug);
+  if (!ctx) {
+    return NextResponse.json({ authenticated: false });
+  }
+  return NextResponse.json({
+    authenticated: true,
+    name: ctx.diner.name,
+    email: ctx.diner.email,
+  });
+}
+
+/**
  * PATCH /api/tenant/[slug]/diner/profile — el comensal edita SU perfil en
  * ese comercio. Nombre, celular y la aceptación de marketing son de esa
  * cuenta: si la misma persona está registrada en otro restaurante, ese
@@ -50,4 +69,5 @@ async function PATCHHandler(
   return NextResponse.json({ ok: true });
 }
 
+export const GET = secureApi(GETHandler);
 export const PATCH = secureApi(PATCHHandler);

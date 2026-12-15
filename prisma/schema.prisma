@@ -5953,6 +5953,7 @@ model WaAgentRun {
   chat                 WaChat         @relation(fields: [chatId], references: [id], onDelete: Cascade)
   trigger              WaRunTrigger
   mode                 WaAgentMode
+  regenerations        Int            @default(0)
   fallbackUsed         Boolean        @default(false)
   servedModel          String?
   chatVersionAtStart   Int

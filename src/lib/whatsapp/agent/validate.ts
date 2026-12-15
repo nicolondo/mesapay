@@ -12,7 +12,39 @@ export const format = {
 // El subconjunto JSON Schema del servidor no admite maxItems/maxLength.
 const response = z.strictObject({ mensajes: z.array(z.string().trim().min(1)).min(1).max(3) });
 export const markdown = /(?:^|\n)\s*(?:[-+*•▪‣>]\s*|#{1,6}|\d+[.)]\s)|[*`]|_{2}|(?:^|\s)_[^_]+_|~[^~]+~|\[[^\]]+\]\(|<\/?[a-z][^>]*>/iu;
-export const amounts = /(?:[$€£¥]|\b(?:us[d$]|cop|eur|brl|mxn|r\$))\s*\d+(?:[.,]\d+)*|\d+(?:[.,]\d+)*\s*(?:%|por\s*(?:ciento|cento)|percent|cop|usd|eur|mxn|brl|pesos?|dólares?|dollars?|reais|mil(?:lones)?\b|k\b|segundos?|seconds?|secs?\b|horas?|hours?|h\b|minutos?|minutes?|mins?\b|d[ií]as?|days?|semanas?|weeks?|meses|mes\b|m[eê]s\b|months?|a[ñn]os?|years?|hrs?\b|[$€£¥])/giu;
+// Divisas y porcentajes exigen coincidencia literal, incluidos el símbolo,
+// la escala y la cifra entera. Un plazo puede expresarse en los tres idiomas.
+const number = "\\d+(?:[.,]\\d+)*";
+const currency = "(?:[$€£¥]|\\b(?:us[d$]|cop|eur|brl|mxn|r\\$))";
+const scale = "(?:mil(?:lones|l[oó]n|h[ãa]o|h[oõ]es|lion[s]?)?|thousand|k)\\b";
+const money = "(?:cop|usd|eur|mxn|brl|pesos?|d[oó]lares?|dollars?|reais|real)\\b";
+const amounts = new RegExp(
+  currency + "\\s*" + number + "(?:\\s*" + scale + ")?|" +
+  number + "\\s*(?:%|por\\s*(?:ciento|cento)|percent|" + scale + "|" + money + "|[$€£¥])", "giu");
+const units = {
+  second: "segundo segundos second seconds sec secs",
+  minute: "minuto minutos minute minutes min mins",
+  hour: "hora horas hour hours h hr hrs",
+  day: "dia dias day days",
+  week: "semana semanas week weeks",
+  month: "mes meses month months",
+  year: "ano anos year years",
+};
+const durations = new Map(Object.entries(units).flatMap(([kind, values]) =>
+  values.split(" ").map(value => [value, kind] as const)));
+const duration = new RegExp("(" + number + ")\\s*[-‐‑–]?\\s*(" + [...durations.keys()].join("|") + ")\\b", "gu");
+
+function quantities(text: string) {
+  const values = Array.from(text.matchAll(amounts), m => m[0]);
+  const plain = text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+  for (const [, n, unit] of plain.matchAll(duration)) {
+    // Mantener los separadores de miles ambiguos. No aceptar 30.000 días
+    // por el mero hecho de que la ficha mencione 30.
+    const normalized = n.replace(/^0+(?=\d)/, "").replace(/^(\d+)[.,]0{1,2}$/, "$1");
+    values.push(normalized + "/" + durations.get(unit));
+  }
+  return values;
+}
 
 function badLink(s: string) {
   if (/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\\]|\b(?:mailto|tel|javascript|data):/iu.test(s)) return true;
@@ -25,19 +57,34 @@ function badLink(s: string) {
   });
 }
 
-export function validateReply(value: unknown, approved = "") {
+const rules = {
+  format: "Devuelve sólo el objeto JSON con mensajes, entre uno y tres textos no vacíos.",
+  pricing: "Hay un importe, porcentaje o plazo sin respaldo. Omítelo y no hagas promesas.",
+  length: "Acorta cada mensaje a 320 caracteres o menos.",
+  markdown: "Usa texto corrido sin listas, guiones iniciales ni formato.",
+  link: "Quita los enlaces ajenos a https://mesapay.co y los caracteres ocultos.",
+  question: "Haz una sola pregunta en toda la respuesta.",
+};
+
+export function checkReply(value: unknown, approved: string, customer: string[]) {
   const parsed = response.safeParse(value);
-  if (!parsed.success) return { code: "other" as const };
+  if (!parsed.success) return { rule: "format" as const };
   const messages = parsed.data.mensajes;
-  const all = messages.join("\n");
-  const facts = product + "\n" + approved;
-  // Comparar cantidades completas. Aprobar una cifra mayor no habilita
-  // prefijos, decimales ni otra unidad con el mismo importe.
-  const literals = new Set(Array.from(facts.matchAll(amounts), match => match[0]));
-  for (const [literal] of all.normalize("NFKC").matchAll(amounts)) {
-    if (!literals.has(literal)) return { code: "pricing" as const };
-  }
-  if (messages.some(m => Array.from(m).length > 350 || markdown.test(m) || badLink(m)) ||
-    (all.match(/[?？]/g)?.length ?? 0) > 1) return { code: "other" as const };
+  const evidence = new Set([product, approved, ...customer].flatMap(quantities));
+  if (messages.some(m => quantities(m.normalize("NFKC")).some(v => !evidence.has(v)))) return { rule: "pricing" as const };
+  if (messages.some(m => Array.from(m).length > 350)) return { rule: "length" as const };
+  if (messages.some(m => markdown.test(m))) return { rule: "markdown" as const };
+  if (messages.some(badLink)) return { rule: "link" as const };
+  if ((messages.join("\n").match(/[?？]/g)?.length ?? 0) > 1) return { rule: "question" as const };
   return { messages };
+}
+
+export function correction(rule: keyof typeof rules) {
+  return "Regenera sólo la respuesta final sin repetir herramientas. " + rules[rule];
+}
+
+export function validateReply(value: unknown, approved = "", customer: string[] = []) {
+  const result = checkReply(value, approved, customer);
+  if (result.messages) return { messages: result.messages };
+  return { code: result.rule === "pricing" ? "pricing" as const : "other" as const };
 }

@@ -271,9 +271,15 @@ it("blocks invalid final answers and rolls back staged tool writes", async () =>
   const c = await chat();
   await incoming(c.id);
   send.mockResolvedValueOnce(call("registrar_nota", { nota: "must not commit" }))
-    .mockResolvedValueOnce(answer("Un segundo", "El costo es de $98.500."));
+    .mockResolvedValueOnce(answer("Un segundo", "El costo es de $98.500."))
+    .mockResolvedValueOnce(answer("Cuesta $42.000."));
   await run();
   expect(await current(c.id)).toMatchObject({ agentState: "escalated", escalationCode: "pricing" });
+  expect(send).toHaveBeenCalledTimes(3);
+  const retry = send.mock.calls[2][0].messages;
+  expect(retry.at(-1)).toMatchObject({ role: "system", content: expect.stringMatching(/importe/) });
+  expect(retry.at(-2)?.role).toBe("user");
+  expect(await db.waAgentRun.findFirst({ where: { chatId: c.id } })).toMatchObject({ regenerations: 1 });
   expect(await db.crmActivity.count({ where: { leadId: c.leadId!, content: "must not commit" } })).toBe(0);
   expect(await queue(c.id)).toHaveLength(0);
 });
@@ -369,4 +375,53 @@ it("alerts the owner if the budget prevents completing a retry", async () => {
   expect((await current(c.id)).agentState).toBe("escalated");
   expect(await queue(c.id)).toHaveLength(0);
   expect(notify).toHaveBeenCalledOnce();
+});
+
+it("corrects two questions once over system without repeating customer text or tool effects", async () => {
+  const c = await chat();
+  await incoming(c.id, "private-client");
+  send.mockResolvedValueOnce(answer("¿Dónde queda? ¿Cuántas mesas tienes?"))
+    .mockResolvedValueOnce(answer("¿Cuántas mesas tienes?"));
+  await run();
+  expect(send).toHaveBeenCalledTimes(2);
+  const [first, second] = send.mock.calls.map(([req]) => req);
+  expect(second.system).toEqual(first.system);
+  expect(second.messages.map(m => m.role)).toEqual(["user", "system"]);
+  expect(second.messages.at(-1)?.content).toMatch(/una sola pregunta/);
+  expect(second.messages.at(-1)?.content).not.toMatch(/private-client|Dónde queda/);
+  expect(second.messages.at(-1)?.content).toContain("venta");
+  expect(await db.waAgentRun.findFirst({ where: { chatId: c.id } })).toMatchObject({
+    outcome: "replied", regenerations: 1, inputTokens: tokens.input_tokens * 2,
+  });
+  const rows = await queue(c.id);
+  expect(rows).toHaveLength(1);
+  expect(decrypt(rows[0].textEnc!)).toBe("¿Cuántas mesas tienes?");
+  expect(notify).not.toHaveBeenCalled();
+});
+
+it.each(["- Aquí va una lista", "x".repeat(360)])("escalates a repeated style failure only after correction", async text => {
+  const c = await chat();
+  await incoming(c.id);
+  send.mockResolvedValue(answer(text));
+  await run();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect((await current(c.id)).escalationCode).toBe("other");
+  expect(await queue(c.id)).toHaveLength(0);
+});
+
+it("allows a translated duration and a customer quote only in their own thread", async () => {
+  const a = await chat(), b = await chat();
+  await incoming(a.id, "Hoy pagamos 200 mil. Abrimos hace 2 años.");
+  const reply = "You have paid 200 mil for 2 years. We offer a 30-day free trial.";
+  send.mockResolvedValue(answer(reply));
+  await run();
+  expect(await queue(a.id)).toHaveLength(1);
+  expect(send).toHaveBeenCalledOnce();
+  await recordMessage({ chatId: b.id, fromMe: true, source: "history", sentAt: new Date(Date.now() - day),
+    text: reply, waMessageId: randomUUID() });
+  await incoming(b.id, "What do you offer?");
+  await run();
+  expect(send).toHaveBeenCalledTimes(3);
+  expect((await current(b.id)).escalationCode).toBe("pricing");
+  expect(await queue(b.id)).toHaveLength(0);
 });

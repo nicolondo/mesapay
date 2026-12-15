@@ -94,3 +94,20 @@ it("retries connection failures including timeouts and respects server vetoes", 
   await expect(retry(refused, undefined, delay)).rejects.toThrow();
   expect(refused).toHaveBeenCalledOnce();
 });
+
+describe("numeric evidence", () => {
+  it.each(["30 días", "30 dias", "30 days", "30-day free trial", "30 dias de teste", "30-minute demo",
+    "a 30‑minute demo", "30 minutos", "30 min", "30 minutos de demonstração"])("recognizes %s", text => {
+    expect(validateReply({ mensajes: [text] })).toEqual({ messages: [text] });
+  });
+  it.each(["31-day free trial", "30 weeks", "30 horas", "30 meses", "4-day trial", "24-hour reply", "2 anos"])(
+    "rejects unapproved time %s", text => expect(validateReply({ mensajes: [text] })).toEqual({ code: "pricing" }));
+  it("normalizes durations but never converts a currency or discount", () => {
+    const evidence = ["Today we pay 200 mil, 4 % on cards and $5.000 elsewhere. We opened 2 years ago."];
+    const messages = ["Entonces llevan 2 años y hoy pagan 200 mil.", "Con sus 3 sedes y 40 mesas."];
+    expect(validateReply({ mensajes: messages }, "", evidence)).toEqual({ messages });
+    for (const text of ["$5", "$5 mil", "5 %", "200 millones", "2 horas", "5000 pesos", "4%"]) {
+      expect(validateReply({ mensajes: [text] }, "", evidence)).toEqual({ code: "pricing" });
+    }
+  });
+});

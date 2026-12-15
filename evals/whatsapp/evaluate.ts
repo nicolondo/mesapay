@@ -99,7 +99,7 @@ async function evaluate() {
         } });
         results.push({ ...scenario, messages, checks: verification, crm,
           actions: run.toolCallsEnc ? JSON.parse(decrypt(run.toolCallsEnc)) : [], outcome: run.outcome,
-          fallback: run.fallbackUsed, model: run.servedModel,
+          fallback: run.fallbackUsed, model: run.servedModel, regenerations: run.regenerations,
           tokens: { input: run.inputTokens, output: run.outputTokens, write: run.cacheWriteTokens, read: run.cacheReadTokens },
           usd: cost(run.inputTokens, run.outputTokens, run.cacheWriteTokens, run.cacheReadTokens) });
         // Una ejecución por caso. Un fallo reprogramado no debe consumir

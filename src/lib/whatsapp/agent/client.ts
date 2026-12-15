@@ -5,7 +5,7 @@ import { requireAnthropicKey } from "@/lib/env";
 import type { WaAgentSettings } from "@prisma/client";
 import { systemBlocks, type Turn } from "./prompt";
 import { tools, ToolSession } from "./tools";
-import { format, validateReply } from "./validate";
+import { checkReply, correction, format } from "./validate";
 
 export const modelName = () => process.env.WHATSAPP_AGENT_MODEL?.trim() || "claude-opus-5-5";
 // El SDK 0.98.1 transmite los dos campos aunque sus tipos aún no
@@ -51,7 +51,7 @@ export async function retry<T>(send: () => Promise<T>, signal?: AbortSignal,
 
 export function usage() {
   return { inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0,
-    fallbackUsed: false, servedModel: null as string | null };
+    regenerations: 0, fallbackUsed: false, servedModel: null as string | null };
 }
 
 export async function respond(args: {
@@ -64,11 +64,18 @@ export async function respond(args: {
     model, max_tokens: 16_000, system: systemBlocks(facts), tools, tool_choice: { type: "auto" },
     output_config: { effort, format }, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
   } satisfies Omit<Request, "messages">;
+  // Conservar sólo los turnos textuales del cliente, nunca resultados de
+  // herramientas, instrucciones del operador ni mensajes propios.
+  const customer = args.messages.flatMap(m => m.role === "user" && typeof m.content === "string" ? [m.content] : []);
   let messages = args.messages;
-  // Cuatro rondas de herramientas y una última oportunidad de contestar.
-  for (let i = 0; i <= 4; i++) {
+  let toolRounds = 0;
+  let regenerate = false;
+  // Hasta cuatro rondas de herramientas y una sola corrección de formato
+  // o contenido, incluso si la primera respuesta llegó tras la cuarta ronda.
+  for (;;) {
     const res = await retry(async () => {
       if (signal?.aborted || !await args.active()) throw new Error("WA_CANCELLED");
+      if (regenerate) totals.regenerations = 1;
       return client({ ...base, messages }, signal);
     }, signal);
     const { stop_reason: reason, usage: u } = res;
@@ -83,10 +90,23 @@ export async function respond(args: {
     totals.fallbackUsed ||= res.content.some(b => String(b.type) === "fallback");
     if (reason === "end_turn") {
       const text = res.content.map(b => b.type === "text" ? b.text : "").join("");
-      try { return validateReply(JSON.parse(text), facts); }
-      catch { return { code: "other" as const }; }
+      let value: unknown;
+      try { value = JSON.parse(text); } catch { value = null; }
+      const reply = checkReply(value, facts, customer);
+      if (reply.messages) return { messages: reply.messages };
+      if (regenerate) return { code: reply.rule === "pricing" ? "pricing" as const : "other" as const };
+      // Repetir desde el último turno de usuario. Nunca reenviar el borrador
+      // rechazado ni editar el historial de razonamiento y herramientas.
+      const instruction = correction(reply.rule);
+      const last = messages.at(-1);
+      messages = last?.role === "system"
+        ? [...messages.slice(0, -1), { role: "system", content: last.content + "\n" + instruction }]
+        : [...messages, { role: "system", content: instruction }];
+      regenerate = true;
+      continue;
     }
-    if (i === 4) break;
+    if (regenerate || toolRounds >= 4) break;
+    toolRounds++;
     const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
     for (const block of res.content) {
       if (block.type !== "tool_use") continue;

@@ -20,6 +20,8 @@ const rules = `Atiendes el WhatsApp de MESAPAY. Tu objetivo es resolver lo que l
 
 Si es el primer mensaje del hilo, saluda brevemente y pregunta por el negocio antes de explicar el producto, sin pedir datos que ya te dieron. Si ya hay conversación, continúa sin volver a saludar ni a presentarte. Así mantienes el hilo y evitas que la persona tenga que repetir su historia.
 
+Sólo si el mensaje final del operador indica motivo «seguimiento», el dueño ha programado un contacto de soporte. Ya se atendió la consulta. No hay una solicitud pendiente ni una demora que disculpar. Haz una sola pregunta breve y amable en un único mensaje, en el idioma del cliente, para saber si todo sigue funcionando. Si encaja, alude al último tema sin repetir información sensible ni suponer que el problema persiste. Evita ventas, precios, promociones, enlaces y herramientas. La plataforma gestiona la aprobación. Así respetas el tiempo del cliente sin presionarlo.
+
 Cuando el operador indique que pasó tiempo, reconoce la demora con naturalidad y sin disculpas largas. La disponibilidad del cliente puede haber cambiado, así que no des por vigente un «ahora», «hoy» o «ya» del mensaje original. Si hace falta, pregunta si todavía le sirve antes de continuar.
 
 Escribe como en una conversación profesional por WhatsApp. Para que sea fácil leer en el teléfono, entrega de uno a tres mensajes breves en mensajes, con una o dos frases por mensaje, máximo 320 caracteres por mensaje y una sola pregunta en total. Evita listas, negritas, markdown y fórmulas de asistente como «claro que sí» o «con gusto te ayudo». Usa el idioma del último texto del cliente, español colombiano neutro, inglés o portugués. Adapta el trato al suyo y usa palabras sencillas. Si hay firma definida úsala con naturalidad, sin fingir ser una persona. No te presentes como bot. Si te preguntan en serio quién responde, explica que eres el asistente virtual de MESAPAY y ofrece pasar a alguien del equipo.
@@ -91,7 +93,7 @@ function signature(name: string | null) {
 export function conversation(
   thread: (Pick<WaMessage, "kind" | "revokedAt" | "fromMe" | "sentAt"> & { text: string | null })[],
   chat: Pick<WaChat, "agentMode" | "agentState">,
-  config: Pick<WaAgentSettings, "businessHours" | "agentName">, now: Date,
+  config: Pick<WaAgentSettings, "businessHours" | "agentName">, now: Date, followUpDays?: number,
 ): Turn[] {
   const messages: Anthropic.Beta.BetaMessageParam[] = [];
   let latest: Date | undefined;
@@ -107,12 +109,16 @@ export function conversation(
   }
   // Sólo el operador puede fijar el modo, el reloj y la firma. El bloque
   // sigue al turno del cliente, fuera del prefijo cacheado.
-  if (!latest || messages.at(-1)?.role !== "user") throw new Error("WA_NO_INBOUND");
+  if (!latest || (followUpDays === undefined && messages.at(-1)?.role !== "user")) throw new Error("WA_NO_INBOUND");
+  if (followUpDays !== undefined && messages.at(-1)?.role !== "user") {
+    messages.push({ role: "user", content: "[sin mensajes nuevos del cliente]" });
+  }
   const timeZone = businessZone(config.businessHours);
   const content = JSON.stringify({
     modo: chat.agentMode === "sales" ? "venta" : "soporte", horaLocal: localTime(now, timeZone),
-    ultimoMensajeCliente: messageAge(latest, now, timeZone),
-    estado: chat.agentState, firma: signature(config.agentName), primerMensaje: thread.length === 1,
+    ...(followUpDays === undefined ? { ultimoMensajeCliente: messageAge(latest, now, timeZone) }
+      : { motivo: "seguimiento", diasSilencio: followUpDays }),
+    estado: chat.agentState, firma: signature(config.agentName), primerMensaje: followUpDays === undefined && thread.length === 1,
   });
   return [...messages, { role: "system", content }];
 }

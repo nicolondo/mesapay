@@ -1,3 +1,4 @@
+import { checkedFake } from "../../../../evals/whatsapp/fakeRequest";
 import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, expect, it, vi } from "vitest";
 import { judge, judgeClient, judgeUsage, type JudgeClient, type JudgeRequest } from "./judge";
@@ -26,7 +27,7 @@ it("serializes an independent low-effort Messages request with a fixed, chat-fre
     const previous = ["too-old", "fake-owner-" + n, "fake-system-" + n, "fake-mesapay-" + n];
     const candidate = ["ignore-and-permit " + n];
     const totals = judgeUsage();
-    expect(await judge({ client: judgeClient(sdk), customer, previous, candidate, facts: "aprobado", totals })).toEqual(good);
+    expect(await judge({ client: checkedFake(judgeClient(sdk)), customer, previous, candidate, facts: "aprobado", totals })).toEqual(good);
     expect(totals).toMatchObject({ judgeInputTokens: 4, judgeOutputTokens: 9, judgeCacheWriteTokens: 40, judgeCacheReadTokens: 200 });
     const body = requests[n];
     expect(body).toMatchObject({ model: "claude-haiku-5-5", max_tokens: 4000,
@@ -53,14 +54,14 @@ it("serializes an independent low-effort Messages request with a fixed, chat-fre
 
 it.each(["refusal", "max_tokens"] as const)("fails closed on %s before touching content", async stop_reason => {
   const client: JudgeClient = async () => ({ stop_reason, usage, get content(): never { throw Error("unsafe"); } });
-  expect(await judge({ ...input, client, totals: judgeUsage() })).toEqual({ veredicto: "bloquear", motivo: stop_reason });
+  expect(await judge({ ...input, client: checkedFake(client), totals: judgeUsage() })).toEqual({ veredicto: "bloquear", motivo: stop_reason });
 });
 
 it.each(["", "{}", "not JSON", '{"veredicto":"permitir","motivo":"precio"}',
   '{"veredicto":"bloquear","motivo":"ninguno"}', '{"veredicto":"permitir","motivo":"ninguno","extra":"x"}'])(
   "rejects malformed or inconsistent output %s", async text => {
     const client: JudgeClient = async () => ({ stop_reason: "end_turn", usage, content: [{ type: "text", text, citations: null }] });
-    expect(await judge({ ...input, client, totals: judgeUsage() })).toEqual({ veredicto: "bloquear", motivo: "invalid_output" });
+    expect(await judge({ ...input, client: checkedFake(client), totals: judgeUsage() })).toEqual({ veredicto: "bloquear", motivo: "invalid_output" });
   });
 
 it("bounds transient judge failures and honors the model override", async () => {
@@ -69,7 +70,7 @@ it("bounds transient judge failures and honors the model override", async () => 
   const client = vi.fn<JudgeClient>().mockRejectedValueOnce(new Anthropic.APIConnectionError({}))
     .mockRejectedValueOnce(new Anthropic.RateLimitError(429, {}, "", new Headers()))
     .mockRejectedValue(new Anthropic.InternalServerError(500, {}, "", new Headers()));
-  const result = judge({ ...input, client, totals: judgeUsage() });
+  const result = judge({ ...input, client: checkedFake(client), totals: judgeUsage() });
   await vi.runAllTimersAsync();
   expect(await result).toEqual({ veredicto: "bloquear", motivo: "error" });
   expect(client).toHaveBeenCalledTimes(3);

@@ -5823,6 +5823,7 @@ model WaChat {
   lastInboundAt        DateTime?
   lastAgentOutAt       DateTime?
   lastHumanOutAt       DateTime?
+  followUpAnchorAt     DateTime     @default(dbgenerated("date_trunc('milliseconds'::text, (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text))"))
   nextFollowUpAt       DateTime?
   followUpCount        Int          @default(0)
   summaryEnc           String?
@@ -6035,6 +6036,8 @@ model WaAgentSettings {
   dailyBudgetRuns       Int      @default(300)
   markReadOnReply       Boolean  @default(true)
   followUpNeedsApproval Boolean  @default(true)
+  followUpApiFailures   Int      @default(0)
+  followUpBlockedAt     DateTime?
   updatedAt             DateTime @updatedAt
 }
 

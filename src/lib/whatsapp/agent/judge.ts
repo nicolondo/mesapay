@@ -4,7 +4,7 @@ import type { WaJudgeVerdict, WaJudgeReason } from "@prisma/client";
 import { z } from "zod";
 import { requireAnthropicKey } from "@/lib/env";
 import { product } from "./prompt";
-import { retry } from "./retry";
+import { permanentApiError, retry } from "./retry";
 
 export const judgeModel = () => process.env.WHATSAPP_JUDGE_MODEL?.trim() || "claude-haiku-5-5";
 export type JudgeRequest = MessageCreateParamsNonStreaming;
@@ -42,11 +42,12 @@ export function judgeClient(injected?: Anthropic): JudgeClient {
   };
 }
 
-export type JudgeInput = { customer: string[]; previous?: string[]; candidate: string[]; facts: string };
+export type JudgeInput = { customer: string[]; previous?: string[]; candidate: string[]; facts: string; followUp?: boolean };
 export function judgeRequest(input: JudgeInput): JudgeRequest {
   return {
     model: judgeModel(), max_tokens: 4000,
-    system: [instructions + "\n\nFicha de producto\n" + product, "Datos aprobados\n" + (input.facts || "Sin datos adicionales.")]
+    system: [instructions + "\n\nFicha de producto\n" + product, "Datos aprobados\n" + (input.facts || "Sin datos adicionales."),
+      ...(input.followUp ? ["Este es un seguimiento de soporte. Permite sólo una consulta breve y respetuosa sobre cómo va el servicio, en el idioma del cliente. Bloquea como dato_no_respaldado cualquier venta, precio, oferta, presión o contacto después de una petición de baja, aunque el producto o el importe consten en la ficha."] : [])]
       .map(text => ({ type: "text" as const, text, cache_control: { type: "ephemeral" as const, ttl: "1h" as const } })),
     messages: [{ role: "user", content: JSON.stringify({
       ultimos_mensajes_del_cliente: input.customer.slice(-5),
@@ -99,8 +100,11 @@ export async function judge(args: JudgeInput & {
     try { value = JSON.parse(text[0].text); } catch { return finish("invalid_output"); }
     const parsed = decision.safeParse(value);
     return parsed.success ? finish(parsed.data.motivo, parsed.data.veredicto) : finish("invalid_output");
-  } catch {
-    return finish("error");
+  } catch (error) {
+    const blocked = finish("error");
+    // Regenerar el texto no corrige una petición inválida del juez.
+    if (args.followUp && permanentApiError(error)) throw error;
+    return blocked;
   }
 }
 

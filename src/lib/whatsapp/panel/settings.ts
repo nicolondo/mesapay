@@ -2,6 +2,7 @@ import { Prisma, type WaEffort } from "@prisma/client";
 import { z } from "zod";
 import { encrypt, tryDecrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
+import { followUpApiStatus, lockFollowUpSettings, resetFollowUpApiFailures, updateFollowUpSettings } from "../agent/followUpPolicy";
 import { readConnection, writeConnection } from "../store/connection";
 import { HEARTBEAT_STALE_MS } from "./connectionState";
 import { PanelError, rethrowStoreError } from "./errors";
@@ -40,7 +41,22 @@ export const businessHoursSchema = z.object({
 export type BusinessHours = z.infer<typeof businessHoursSchema>;
 export const DEFAULT_BUSINESS_HOURS: BusinessHours = { start: "07:00", end: "22:00", timeZone: "America/Bogota" };
 
-/** Contrato de WaAgentSettings (T5). Los reservados para seguimientos no se editan aquí. */
+export type FollowUpApiStatus = Awaited<ReturnType<typeof followUpApiStatus>>;
+
+/** Seguimiento en soporte: de 0 a 3 intervalos de 1 a 365 días ([] = apagado). */
+export const FOLLOW_UP_MAX = 3;
+export const followUpDaysSchema = z.array(z.number().int().min(1).max(365)).max(FOLLOW_UP_MAX);
+
+/** Lo que el panel vio de la sección de seguimiento (contra pestañas o formularios viejos). */
+export const followUpBaseSchema = z.object({ days: followUpDaysSchema, needsApproval: z.boolean() }).strict();
+
+/**
+ * Contrato de WaAgentSettings. Los dos campos de seguimiento son opcionales:
+ * el cliente los manda sólo si el dueño los cambió, junto con `followUpBase`
+ * (lo que vio); si lo guardado ya es otro, 409 sin escribir nada. Pasar a
+ * enviar seguimientos sin aprobación (encendido y sin aprobación cuando
+ * antes no lo estaba) exige `confirmAutoSend: true`.
+ */
 export const settingsSchema = z.object({
   // Entra al contexto del agente: una sola línea, sin caracteres de control.
   agentName: z.string().trim().max(40).regex(SINGLE_LINE).nullable(),
@@ -56,10 +72,23 @@ export const settingsSchema = z.object({
   dailyBudgetRuns: z.number().int().min(0).max(10_000),
   markReadOnReply: z.boolean(),
   approvedFacts: z.string().max(8000),
+  followUpDays: followUpDaysSchema.optional(),
+  followUpNeedsApproval: z.boolean().optional(),
+  followUpBase: followUpBaseSchema.optional(),
+  confirmAutoSend: z.literal(true).optional(),
 }).strict().refine(value => value.maxDebounceSeconds >= value.debounceSeconds, { path: ["maxDebounceSeconds"] });
 
-export type SettingsInput = z.infer<typeof settingsSchema>;
+type ParsedSettings = z.infer<typeof settingsSchema>;
+export type SettingsInput = Omit<ParsedSettings, "followUpDays" | "followUpNeedsApproval" | "followUpBase" | "confirmAutoSend"> & {
+  followUpDays: number[];
+  followUpNeedsApproval: boolean;
+};
 export type AgentSettings = SettingsInput & {
+  /** Estado del agente para seguimientos (p. ej. «api_4xx»: detenidos por errores del servicio de IA). */
+  followUpApi: FollowUpApiStatus;
+  followUpBlockedAt: string | null;
+  /** Seguimientos pendientes (propuestos o en cola sin enviar) que cancelaría cambiar las esperas o reanudar. */
+  pendingFollowUps: number;
   approvedFactsVersion: number;
   agentEnabled: boolean;
   agentAvailable: boolean;
@@ -75,8 +104,10 @@ function businessHours(value: unknown): BusinessHours {
   return parsed.success ? parsed.data : DEFAULT_BUSINESS_HOURS;
 }
 
-export async function readSettings(): Promise<AgentSettings> {
-  const [row, connection] = await Promise.all([ensureSettings(), readConnection()]);
+type SettingsRow = Prisma.WaAgentSettingsGetPayload<object>;
+
+/** Los campos editables tal como están guardados. */
+function editable(row: SettingsRow): SettingsInput {
   return {
     agentName: row.agentName,
     effort: row.effort,
@@ -90,10 +121,43 @@ export async function readSettings(): Promise<AgentSettings> {
     dailyBudgetRuns: row.dailyBudgetRuns,
     markReadOnReply: row.markReadOnReply,
     approvedFacts: tryDecrypt(row.approvedFactsEnc) ?? "",
+    // Una lista guardada fuera de rango la trata el agente como apagada.
+    followUpDays: followUpDaysSchema.safeParse(row.followUpDays).success ? row.followUpDays : [],
+    followUpNeedsApproval: row.followUpNeedsApproval,
+  };
+}
+
+/** Lo mismo que cancela el agente al cambiar las esperas o reanudar (restartSilence). */
+function pendingFollowUpCount() {
+  return db.waOutbox.count({
+    where: { status: { in: ["proposed", "queued"] }, socketWriteAt: null, agentRun: { trigger: "followup" } },
+  });
+}
+
+export async function readSettings(): Promise<AgentSettings> {
+  const [row, connection, pending] = await Promise.all([ensureSettings(), readConnection(), pendingFollowUpCount()]);
+  return {
+    ...editable(row),
+    followUpApi: await followUpApiStatus(row),
+    followUpBlockedAt: row.followUpBlockedAt?.toISOString() ?? null,
+    pendingFollowUps: pending,
     approvedFactsVersion: row.approvedFactsVersion,
     agentEnabled: connection.agentEnabled,
     agentAvailable: WHATSAPP_AGENT_AVAILABLE,
   };
+}
+
+const sameDays = (a: number[], b: number[]) => a.length === b.length && a.every((day, i) => day === b[i]);
+/** Encendido y sin aprobación: los seguimientos salen solos. */
+const autoSend = (days: number[], needsApproval: boolean) => days.length > 0 && !needsApproval;
+
+/**
+ * Reanuda los seguimientos detenidos por errores permanentes del servicio de
+ * IA (acción explícita del dueño). Devuelve si había algo que reanudar.
+ */
+export async function resumeFollowUps() {
+  const { count } = await storeTransaction(tx => resetFollowUpApiFailures(tx));
+  return { resumed: count > 0, settings: await readSettings() };
 }
 
 /** Nombres de los campos inválidos (para marcar cada uno en la pantalla). */
@@ -101,24 +165,54 @@ export function invalidFields(error: z.ZodError): string[] {
   return [...new Set(error.issues.map(issue => String(issue.path[0] ?? "form")))];
 }
 
-/** Guarda los ajustes. Devuelve sólo los NOMBRES de los campos que cambiaron. */
+/**
+ * Guarda los ajustes. Devuelve sólo los NOMBRES de los campos que cambiaron.
+ * Todo se lee, valida y escribe en UNA transacción, con la fila de ajustes y
+ * el aviso de seguimientos bloqueados antes de cualquier chat.
+ */
 export async function updateSettings(input: unknown) {
   const parsed = settingsSchema.safeParse(input);
   if (!parsed.success) throw new PanelError("invalid", invalidFields(parsed.error));
-  const next = { ...parsed.data, agentName: parsed.data.agentName || null };
-  const current = await readSettings();
-  const changed = (Object.keys(next) as (keyof SettingsInput)[])
-    .filter(key => JSON.stringify(next[key]) !== JSON.stringify(current[key]));
-  if (!changed.length) return { changed, settings: current };
-  const { businessHours: hours, approvedFacts, ...rest } = next;
-  await db.waAgentSettings.update({
-    where: { id: "platform" },
-    data: {
-      ...rest,
-      approvedFactsEnc: approvedFacts ? encrypt(approvedFacts) : null,
-      businessHours: hours as Prisma.InputJsonValue,
-      ...(changed.includes("approvedFacts") ? { approvedFactsVersion: { increment: 1 } } : {}),
-    },
+  const { confirmAutoSend, followUpBase, followUpDays: daysIn, followUpNeedsApproval: approvalIn, ...data } = parsed.data;
+  const touchesFollowUp = daysIn !== undefined || approvalIn !== undefined;
+  if (touchesFollowUp && !followUpBase) throw new PanelError("invalid", ["followUpBase"]);
+  await ensureSettings();
+  const changed = await storeTransaction(async tx => {
+    await lockFollowUpSettings(tx);
+    const current = editable(await tx.waAgentSettings.findUniqueOrThrow({ where: { id: "platform" } }));
+    const followUpChange: { followUpDays?: number[]; followUpNeedsApproval?: boolean } = {};
+    if (touchesFollowUp && followUpBase) {
+      // Otra pestaña o un formulario viejo: no pisar lo que el dueño ve distinto.
+      if (!sameDays(followUpBase.days, current.followUpDays) || followUpBase.needsApproval !== current.followUpNeedsApproval) {
+        throw new PanelError("settings_conflict");
+      }
+      const days = daysIn ?? current.followUpDays;
+      // Apagado siempre queda «con aprobación»: reencender nunca reactiva solo el envío automático.
+      const needsApproval = days.length ? approvalIn ?? current.followUpNeedsApproval : true;
+      if (autoSend(days, needsApproval) && !autoSend(current.followUpDays, current.followUpNeedsApproval) && !confirmAutoSend) {
+        throw new PanelError("invalid", ["followUpNeedsApproval"]);
+      }
+      if (!sameDays(days, current.followUpDays)) followUpChange.followUpDays = days;
+      if (needsApproval !== current.followUpNeedsApproval) followUpChange.followUpNeedsApproval = needsApproval;
+    }
+    const next = { ...data, agentName: data.agentName || null };
+    const others = (Object.keys(next) as (keyof typeof next)[])
+      .filter(key => JSON.stringify(next[key]) !== JSON.stringify(current[key]));
+    // Sólo updateFollowUpSettings del agente escribe los dos campos de seguimiento.
+    if (Object.keys(followUpChange).length) await updateFollowUpSettings(tx, followUpChange);
+    if (others.length) {
+      const { businessHours: hours, approvedFacts, ...rest } = next;
+      await tx.waAgentSettings.update({
+        where: { id: "platform" },
+        data: {
+          ...rest,
+          approvedFactsEnc: approvedFacts ? encrypt(approvedFacts) : null,
+          businessHours: hours as Prisma.InputJsonValue,
+          ...(others.includes("approvedFacts") ? { approvedFactsVersion: { increment: 1 } } : {}),
+        },
+      });
+    }
+    return [...others, ...Object.keys(followUpChange)] as string[];
   });
   return { changed, settings: await readSettings() };
 }

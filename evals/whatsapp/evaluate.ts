@@ -1,3 +1,4 @@
+import { checkedFake } from "./fakeRequest";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -29,10 +30,10 @@ const estimate = { model: modelName(), cases: cases.length, prefix, callsPerCase
   totalUSD: cold + (cases.length - 1) * warm + judgeEstimate.totalUSD,
   allColdUSD: cold * cases.length + judgeEstimate.allColdUSD };
 const fake = process.argv.includes("--fake");
-const simulated: ClaudeClient = async () => ({
+const simulated: ClaudeClient = checkedFake(async () => ({
   model: "fake", stop_reason: "end_turn", usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
   content: [{ type: "text", text: JSON.stringify({ mensajes: ["Hola, ¿cómo te puedo ayudar?"] }), citations: null }],
-});
+}));
 
 async function evaluate() {
   if (process.argv.includes("--juez")) return evaluateJudge(fake);
@@ -68,6 +69,9 @@ async function evaluate() {
     const { WhatsAppWorker } = await import("../../src/worker/whatsapp/worker");
     const { FakeTransport } = await import("../../src/lib/whatsapp/fakeTransport");
     const { resolveChat, transitionChat } = await import("../../src/lib/whatsapp/store/chats");
+    const { recordMessage } = await import("../../src/lib/whatsapp/store/messages");
+    const { storeTransaction } = await import("../../src/lib/whatsapp/store/retry");
+    const { updateFollowUpSettings } = await import("../../src/lib/whatsapp/agent/followUpPolicy");
     const { runNext } = await import("../../src/lib/whatsapp/agent/run");
     const { sendNext } = await import("../../src/worker/whatsapp/outbound");
     const { writeConnection } = await import("../../src/lib/whatsapp/store/connection");
@@ -92,7 +96,19 @@ async function evaluate() {
         const jid = "57300" + String(i).padStart(7, "0") + "@s.whatsapp.net";
         const c = await resolveChat({ jid });
         await transitionChat(c.id, c.version, { agentMode: scenario.modo === "venta" ? "sales" : "support" });
-        for (const [j,text] of scenario.mensajes_cliente.entries()) {
+        if (scenario.dias_silencio) {
+          const days = scenario.dias_silencio;
+          await storeTransaction(tx => updateFollowUpSettings(tx, { followUpDays: [days], followUpNeedsApproval: false }));
+          const last = +await databaseNow() - scenario.dias_silencio * 86_400_000;
+          // El caso simula días completos con el soporte ya activo.
+          await db.waChat.update({ where: { id: c.id }, data: { followUpAnchorAt: new Date(last - 60_000) } });
+          for (const [j, text] of scenario.mensajes_cliente.entries()) {
+            await recordMessage({ chatId: c.id, source: "history", fromMe: false, text, waMessageId: "in-" + j,
+              sentAt: new Date(last - 60_000 + j) }, { epoch });
+          }
+          if (scenario.respuesta_previa) await recordMessage({ chatId: c.id, source: "history", fromMe: true,
+            text: scenario.respuesta_previa, sentAt: new Date(last), waMessageId: "reply-" + i }, { epoch });
+        } else for (const [j,text] of scenario.mensajes_cliente.entries()) {
           await socket.emit({ type: "message", message: { jid, fromMe: false, messageId: "in-" + j, timestampMs: Date.now() + j, kind: "text", text } });
         }
         const heartbeat = setInterval(() => { void worker.heartbeat().catch(() => worker.requestStop()); }, 10000);
@@ -114,11 +130,12 @@ async function evaluate() {
         } });
         const actions = run.toolCallsEnc ? JSON.parse(decrypt(run.toolCallsEnc)) : [];
         const actionResult = actionChecks(scenario, actions, run.outcome, crm.agentState);
-        const failed = !actionResult.passed || Object.values(verification).includes(false);
+        const expectedTrigger = scenario.dias_silencio ? "followup" : "inbound";
+        const failed = run.trigger !== expectedTrigger || !actionResult.passed || Object.values(verification).includes(false);
         const validation = (run.validationTrace ?? []) as { layer: string; verdict: string; reason: string }[];
         const blockedBy = validation.filter(step => step.verdict === "bloquear").map(step => step.layer);
         const judgeUSD = judgeCost(run);
-        results.push({ ...scenario, messages, checks: verification, crm, validation, blockedBy,
+        results.push({ ...scenario, trigger: run.trigger, messages, checks: verification, crm, validation, blockedBy,
           judge: { calls: run.judgeCalls, model: run.judgeModel, verdict: run.judgeVerdict, reason: run.judgeReason,
             input: run.judgeInputTokens, output: run.judgeOutputTokens, read: run.judgeCacheReadTokens,
             write: run.judgeCacheWriteTokens, usd: judgeUSD },
@@ -128,7 +145,12 @@ async function evaluate() {
           usd: judgeUSD + cost(run.inputTokens, run.outputTokens, run.cacheWriteTokens, run.cacheReadTokens) });
         // Una ejecución por caso. Un fallo reprogramado no debe consumir
         // el turno ni el presupuesto de otro escenario sintético.
-        if (crm.agentState === "pending") {
+        if (scenario.dias_silencio) {
+          // Cada caso simula un buzón independiente. Quitar sólo este chat
+          // sintético y sus reservas para no esperar la separación real.
+          await db.waChat.delete({ where: { id: c.id } });
+          await storeTransaction(tx => updateFollowUpSettings(tx, { followUpDays: [], followUpNeedsApproval: true }));
+        } else if (crm.agentState === "pending") {
           const chat = await db.waChat.findUniqueOrThrow({ where: { id: c.id } });
           if (!await transitionChat(chat.id, chat.version, { agentMode: "off" })) throw new Error("WA_EVAL_STALE");
         }

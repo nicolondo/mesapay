@@ -122,6 +122,7 @@ export type AuditKind =
   | "whatsapp.proposal.approve"
   | "whatsapp.proposal.reject"
   | "whatsapp.settings.update"
+  | "whatsapp.followup.resume"
   // Suscripción del operador (débito automático)
   | "subscription.activate"
   | "subscription.cancel"
@@ -222,6 +223,7 @@ const AUDIT_KIND_LABEL: Record<string, string> = {
   "whatsapp.proposal.approve": "Aprobó un mensaje propuesto",
   "whatsapp.proposal.reject": "Descartó un mensaje propuesto",
   "whatsapp.settings.update": "Cambió los ajustes del agente de WhatsApp",
+  "whatsapp.followup.resume": "Reanudó los seguimientos de WhatsApp",
   "subscription.activate": "Activó débito automático",
   "subscription.cancel": "Canceló débito automático",
   "subscription.card.update": "Actualizó tarjeta de débito",

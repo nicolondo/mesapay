@@ -1,6 +1,7 @@
-import { Prisma, type WaRunOutcome } from "@prisma/client";
+import { Prisma, type WaChat, type WaRunOutcome } from "@prisma/client";
 import { db } from "@/lib/db";
 import { agentAvailability } from "../agent/availability";
+import { followUpDue, silenceSince } from "../agent/followUpPolicy";
 import { readConnection } from "../store/connection";
 import { agentStatus, startOfDayIn, type AgentStatus } from "./agentStatus";
 import { deriveConnectionState } from "./connectionState";
@@ -12,6 +13,12 @@ export type AgentSummary = {
   /** Sólo la hora: el texto ya está en el hilo. */
   lastReply: { at: string } | null;
   lastRun: { at: string; outcome: WaRunOutcome | null } | null;
+  /**
+   * Seguimiento en soporte (sólo en chats en modo soporte). `next` es la
+   * primera fecha posible según el agente (WaChat.nextFollowUpAt, de solo
+   * lectura); `pending`, un seguimiento esperando tu aprobación.
+   */
+  followUp: { enabled: boolean; next: string | null; pending: boolean; inFlight: boolean; stopped: boolean } | null;
 };
 
 /** Estado y resumen del agente en un chat. Sin tokens ni costes. */
@@ -44,11 +51,62 @@ export async function chatAgent(chatId: string, now = new Date()): Promise<Agent
     loop: availability.loop,
     pauseHoursAfterHuman: settings.pauseHoursAfterHuman,
   });
+  const support = chat.agentMode === "support" && chat.storage === "full" && !chat.optedOutAt && chat.agentState !== "opted_out";
+  const days = settings.followUpDays;
+  const plan = support && days.length ? await followUpPlan(chat, days, now) : { pending: false, inFlight: false, next: null };
   return {
     status,
     lastReply: lastReply ? { at: lastReply.sentAt.toISOString() } : null,
     lastRun: lastRun ? { at: lastRun.startedAt.toISOString(), outcome: lastRun.outcome } : null,
+    followUp: support ? {
+      enabled: days.length > 0,
+      next: plan.next?.toISOString() ?? null,
+      pending: plan.pending,
+      inFlight: plan.inFlight,
+      stopped: days.length > 0 && settings.followUpApi !== "ok",
+    } : null,
   };
+}
+
+/**
+ * Próximo seguimiento con el criterio del barrido del agente
+ * (agent/followUp.ts, claimFollowUp):
+ * - `pending`: hay un seguimiento esperando tu aprobación.
+ * - `inFlight`: uno en camino (en cola, enviándose o con su ejecución
+ *   abierta) o ya vencido a la espera del barrido: nunca una fecha pasada.
+ * - `next`: la fecha que guardó el barrido (WaChat.nextFollowUpAt) o, si aún
+ *   no pasó, followUpDue desde silenceSince (entrada en soporte o último
+ *   mensaje, lo más reciente).
+ * Nada si el agente no le escribiría: chat no disponible, sin un mensaje del
+ * cliente sin revocar, otro envío pendiente, intervalos agotados o ciclo
+ * cerrado por un descarte.
+ */
+async function followUpPlan(chat: WaChat, days: number[], now: Date) {
+  const none = { pending: false, inFlight: false, next: null as Date | null };
+  const [outbox, openRun] = await Promise.all([
+    db.waOutbox.findMany({
+      where: { chatId: chat.id, status: { in: ["proposed", "queued", "sending"] } },
+      select: { status: true, agentRun: { select: { trigger: true } } },
+    }),
+    db.waAgentRun.findFirst({ where: { chatId: chat.id, outcome: null }, select: { trigger: true } }),
+  ]);
+  const followUps = outbox.filter(o => o.agentRun?.trigger === "followup");
+  if (followUps.some(o => o.status === "proposed")) return { ...none, pending: true };
+  if (followUps.length || openRun?.trigger === "followup") return { ...none, inFlight: true };
+  if (outbox.length || openRun) return none;
+  if (chat.agentState !== "idle" || chat.identityConflictAt || !chat.lastMessageAt || !chat.lastInboundAt) return none;
+  if (chat.followUpCount >= days.length) return none;
+  const [rejected, inbound] = await Promise.all([
+    db.waOutbox.findFirst({
+      where: { chatId: chat.id, cancelReason: "rejected", agentRun: { trigger: "followup", startedAt: { gte: chat.lastInboundAt } } },
+      select: { id: true },
+    }),
+    db.waMessage.findFirst({ where: { chatId: chat.id, fromMe: false, author: "contact", revokedAt: null }, select: { id: true } }),
+  ]);
+  if (rejected || !inbound) return none;
+  const next = chat.nextFollowUpAt ?? followUpDue(silenceSince(chat, chat.lastMessageAt), chat.followUpCount, days);
+  if (!next) return none;
+  return next <= now ? { ...none, inFlight: true } : { ...none, next };
 }
 
 export type AgentUsage = { today: { replies: number; escalations: number }; week: { replies: number; escalations: number } };

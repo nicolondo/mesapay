@@ -14,6 +14,7 @@ export type PanelErrorCode =
   | "disconnect_pending"
   | "not_connected"
   | "agent_unavailable"
+  | "settings_conflict"
   | "rate_limited";
 
 const STATUS: Record<PanelErrorCode, number> = {
@@ -30,6 +31,8 @@ const STATUS: Record<PanelErrorCode, number> = {
   disconnect_pending: 409,
   not_connected: 409,
   agent_unavailable: 409,
+  // Ajustes de seguimiento cambiados en otra pestaña: recargar antes de guardar.
+  settings_conflict: 409,
   rate_limited: 429,
 };
 

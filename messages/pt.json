@@ -12849,7 +12849,8 @@
       "unknown": "Algo deu errado. Tente de novo.",
       "identity_conflict": "Este número mudou de identidade no WhatsApp: revise-o antes de ligar o agente.",
       "disconnect_pending": "Aguarde o fim da desvinculação para vincular de novo.",
-      "not_connected": "Para ligar o agente, o WhatsApp precisa estar conectado. Veja a aba Conexão."
+      "not_connected": "Para ligar o agente, o WhatsApp precisa estar conectado. Veja a aba Conexão.",
+      "settings_conflict": "Estes ajustes mudaram em outra aba ou dispositivo. Recarregue a página para ver os atuais; nada foi salvo."
     },
     "connection": {
       "eyebrow": "Dispositivo conectado",
@@ -13016,7 +13017,13 @@
       "liveFromHere": "Daqui em diante, mensagens ao vivo",
       "goneTitle": "Esta conversa não existe mais",
       "goneBody": "Ela pode ter sido unida a outra conversa do mesmo contato. Volte à lista para encontrá-la.",
-      "revoked": "Mensagem apagada"
+      "revoked": "Mensagem apagada",
+      "followUpNext": "Próximo acompanhamento: {date}",
+      "followUpNone": "Nenhum acompanhamento programado",
+      "followUpPending": "Acompanhamento esperando sua aprovação em Propostas",
+      "followUpOff": "Acompanhamento desligado em Ajustes",
+      "followUpStopped": "Acompanhamentos parados: veja em Ajustes",
+      "followUpInFlight": "Acompanhamento a caminho"
     },
     "author": {
       "contact": "Contato",
@@ -13108,7 +13115,7 @@
     },
     "proposals": {
       "title": "Mensagens propostas",
-      "lead": "Acompanhamentos que o agente propõe enviar. Nada sai até você aprovar.",
+      "lead": "Mensagens do agente que esperam sua aprovação antes de serem enviadas.",
       "emptyTitle": "Não há propostas pendentes",
       "emptyBody": "Quando o agente propuser um acompanhamento, você o verá aqui para aprovar, editar ou descartar.",
       "noText": "Sem texto",
@@ -13119,7 +13126,11 @@
       "reject": "Descartar",
       "approved": "Mensagem aprovada: está na fila para envio.",
       "rejected": "Proposta descartada.",
-      "showing": "Mostrando as {shown} mais antigas de {total}."
+      "showing": "Mostrando as {shown} mais antigas de {total}.",
+      "followUpBadge": "Acompanhamento",
+      "followUpSilence": "{days, plural, =0 {Sem mensagens desde hoje} one {Há # dia sem mensagens} other {Há # dias sem mensagens}}",
+      "followUpRejectHelp": "Se você descartar, nenhum acompanhamento será proposto de novo até o cliente escrever.",
+      "followUpRejected": "Acompanhamento descartado. Não será proposto de novo até o cliente escrever."
     },
     "settings": {
       "title": "Ajustes do agente",
@@ -13140,7 +13151,33 @@
       "hours": "Horário de resposta",
       "from": "De",
       "to": "Até",
-      "followUp": "Acompanhamentos no modo suporte",
+      "followUp": {
+        "title": "Acompanhamento no suporte",
+        "help": "O agente pode perguntar de vez em quando se está tudo bem nas conversas em modo suporte que estão há alguns dias em silêncio. Nunca escreve para quem não escreveu para você antes, só faz isso dentro do horário de resposta e envia no máximo 20 acompanhamentos por dia. Passar uma conversa para suporte não envia nada na hora: o primeiro acompanhamento chega depois da primeira espera.",
+        "toggle": "Fazer acompanhamento nas conversas em modo suporte",
+        "daysLabel": "Quando perguntar",
+        "daysHelp": "Dias sem mensagens antes de cada acompanhamento (até 3, de 1 a 365). Contam desde a última mensagem ou desde que a conversa passou para suporte (ou foi retomada), o que for mais recente. Se o cliente responder, começa de novo. Mudar as esperas reinicia a contagem em todas as conversas em suporte e cancela os acompanhamentos pendentes (em Propostas ou por enviar): o primeiro acompanhamento chega depois da nova espera.",
+        "remove": "Remover",
+        "removeLabel": "Remover o acompanhamento {n}",
+        "add": "Adicionar outro acompanhamento",
+        "approval": "Pedir minha aprovação antes de enviar",
+        "approvalOnHelp": "Cada acompanhamento vai primeiro para Propostas e só é enviado se você aprovar.",
+        "approvalOffHelp": "Os acompanhamentos são enviados sozinhos, sem passar por Propostas.",
+        "autoSendTitle": "Enviar acompanhamentos sem sua aprovação?",
+        "autoSendBody": "As mensagens serão enviadas sozinhas aos clientes do suporte que estão há dias sem escrever. Se o WhatsApp as considerar mensagens automáticas indesejadas, pode bloquear o número. Você pode voltar a pedir sua aprovação quando quiser.",
+        "autoSendConfirm": "Sim, enviar sem aprovação",
+        "after": "Após",
+        "daysShort": "dias",
+        "dayLabel": "Acompanhamento {n}: dias sem mensagens antes de perguntar",
+        "stopped": "Em {date}, os acompanhamentos pararam por um erro do serviço de IA. Quando o serviço voltar a funcionar, retome-os: ao retomar, os acompanhamentos pendentes são cancelados e a contagem recomeça em todas as conversas em suporte.",
+        "resume": "Retomar acompanhamentos",
+        "resumed": "Acompanhamentos retomados.",
+        "installIssue": "Os acompanhamentos estão desativados por um problema de instalação. Fale com o suporte técnico.",
+        "cancelTitle": "Cancelar os acompanhamentos pendentes?",
+        "cancelSaveBody": "Mudar as esperas cancela {count, plural, one {o acompanhamento pendente} other {os # acompanhamentos pendentes}} (em Propostas ou por enviar) e reinicia a contagem em todas as conversas em suporte.",
+        "cancelResumeBody": "Retomar cancela {count, plural, one {o acompanhamento pendente} other {os # acompanhamentos pendentes}} (em Propostas ou por enviar) e reinicia a contagem em todas as conversas em suporte.",
+        "cancelConfirm": "Sim, continuar"
+      },
       "save": "Salvar ajustes",
       "saved": "Ajustes salvos.",
       "hoursHelp": "O agente só responde neste horário; o que chegar fora dele é respondido na abertura. Se o fim for antes do início, o horário passa da meia-noite; se forem iguais, responde o dia todo.",
@@ -13212,8 +13249,6 @@
       "loopWindowHelp": "Tempo em que as respostas seguidas são contadas.",
       "markRead": "Marcar como lida ao responder",
       "markReadHelp": "O contato verá o duplo visto azul quando o agente responder, e essa conversa deixará de aparecer como não lida no seu celular.",
-      "soon": "Em breve",
-      "followUpSoon": "O agente poderá propor mensagens de acompanhamento no modo suporte. Isso será ativado numa próxima entrega.",
       "turnOnHours": "entre {start} e {end} ({zone})",
       "turnOnAnyTime": "a qualquer hora",
       "zones": {

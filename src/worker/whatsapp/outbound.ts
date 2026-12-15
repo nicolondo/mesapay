@@ -5,7 +5,8 @@ import { databaseNow } from "@/lib/whatsapp/store/clock";
 import { setTimeout as wait } from "node:timers/promises";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
-import { lockQueue } from "@/lib/whatsapp/store/locks";
+import { followUpBlockedUntil, followUpDue, hasFollowUpTrigger, readyForFollowUp } from "@/lib/whatsapp/agent/followUpPolicy";
+import { lockFollowUps, lockQueue } from "@/lib/whatsapp/store/locks";
 import { decrypt } from "@/lib/crypto";
 import { activeConnection, lockActiveLease, sessionOpen } from "@/lib/whatsapp/store/connection";
 import { recordMessage } from "@/lib/whatsapp/store/messages";
@@ -80,6 +81,7 @@ export async function sendNext(
   const row = await claimNext(epoch);
   if (!row) return;
   let readId: string | undefined;
+  const followUp = row.trigger === "followup";
   const first = !!row.agentRunId && row.idempotencyKey === "run:" + row.agentRunId + ":0";
   let attempted = false;
   let typing = false;
@@ -95,6 +97,10 @@ export async function sendNext(
       if (!await lockActiveLease(tx, epoch) || signal.aborted) return false;
       const current = await tx.waConnection.findUniqueOrThrow({ where: { id: "platform" } });
       const where = { id: row.id, attempts: row.attempts, status: "sending" as const, leaseEpoch: epoch };
+      if (followUp) {
+        await lockFollowUps(tx);
+        await tx.$queryRaw`SELECT id FROM "WaChat" WHERE id = ${row.chatId} FOR UPDATE`;
+      }
       const pending = await tx.waOutbox.findFirst({ where, include: { chat: true, agentRun: true } });
       if (!pending) return false;
       const c = pending.chat;
@@ -120,10 +126,10 @@ export async function sendNext(
       }
       if (!sessionOpen(current)) return false;
       const now = await databaseNow(tx);
+      const config = row.author === "agent" ? await tx.waAgentSettings.findUnique({ where: { id: "platform" } }) : null;
       if (row.author === "agent") {
-        const config = await tx.waAgentSettings.findUnique({ where: { id: "platform" } });
         const run = pending.agentRun;
-        if (mark && first && config?.markReadOnReply !== false && !c.optedOutAt && run?.chatId === c.id &&
+        if (mark && !followUp && first && config?.markReadOnReply !== false && !c.optedOutAt && run?.chatId === c.id &&
             (run.outcome === "replied" || run.outcome === "escalated") && run.lastInboundMessageId) {
           const message = await tx.waMessage.findUnique({
             where: { id: run.lastInboundMessageId, chatId: c.id, fromMe: false, source: "live", revokedAt: null },
@@ -131,14 +137,32 @@ export async function sendNext(
           });
           readId = message?.waMessageId;
         }
-        const next = nextOpening(now, config?.businessHours ?? null);
+        let earliest = now;
+        if (followUp) {
+          if (!config || !run || run.trigger !== "followup" || run.chatId !== c.id || run.chatVersionAtStart !== c.version ||
+              !current.ownerUserId || !await tx.user.findUnique({ where: { id: current.ownerUserId, role: "platform_admin" }, select: { id: true } }) ||
+              !readyForFollowUp(c, config.followUpDays, now) || !run.lastInboundMessageId || !await hasFollowUpTrigger(tx) ||
+              (config.followUpNeedsApproval && row.idempotencyKey.endsWith(":auto")) ||
+              !await tx.waMessage.findUnique({ where: { id: run.lastInboundMessageId, chatId: c.id, revokedAt: null,
+                fromMe: false, author: "contact" }, select: { id: true } })) return cancel("superseded");
+          earliest = await followUpBlockedUntil(tx, now, "send", config.businessHours) ?? now;
+        }
+        const next = nextOpening(earliest, config?.businessHours ?? null);
         if (+next > +now) {
           await tx.waOutbox.updateMany({ where, data: { status: "queued", notBefore: next, leaseEpoch: null, attempts: { decrement: 1 } } });
           return false;
         }
       }
       if (!mark && pending.typingAt) return true;
-      return (await tx.waOutbox.updateMany({ where, data: mark ? { socketWriteAt: now } : { typingAt: now } })).count === 1;
+      const { count } = await tx.waOutbox.updateMany({ where, data: mark ? { socketWriteAt: now } : { typingAt: now } });
+      if (count && mark && followUp && config) {
+        // El socket puede perder el acuse. Contar ya este contacto para
+        // no duplicarlo al reiniciar. El ACK ajusta la fecha si llega después.
+        await tx.waChat.update({ where: { id: c.id }, data: {
+          followUpCount: { increment: 1 }, nextFollowUpAt: followUpDue(now, c.followUpCount + 1, config.followUpDays),
+        } });
+      }
+      return count === 1;
     });
     if (!await check(false)) {
       await requeueUnwritten(row);

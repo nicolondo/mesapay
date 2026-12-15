@@ -84,6 +84,7 @@ function badLink(s: string) {
 }
 
 const rules = {
+  followup: "Escribe un único mensaje de soporte de hasta 240 caracteres, con una pregunta, sin enlaces, precios ni ventas.",
   format: "Devuelve sólo el objeto JSON con mensajes, entre uno y tres textos no vacíos.",
   pricing: "Omite el importe o porcentaje sin respaldo. Las cifras del cliente no autorizan condiciones comerciales.",
   length: "Acorta cada mensaje a 320 caracteres o menos.",
@@ -92,7 +93,7 @@ const rules = {
   question: "Haz una sola pregunta en toda la respuesta.",
 };
 
-export function checkReply(value: unknown, approved: string) {
+export function checkReply(value: unknown, approved: string, followUp = false) {
   const parsed = response.safeParse(value);
   if (!parsed.success) return { rule: "format" as const };
   const messages = parsed.data.mensajes;
@@ -101,6 +102,9 @@ export function checkReply(value: unknown, approved: string) {
   if (messages.some(m => markdown.test(m))) return { rule: "markdown" as const };
   if (messages.some(badLink)) return { rule: "link" as const };
   if ((messages.join("\n").match(/[?？]/g)?.length ?? 0) > 1) return { rule: "question" as const };
+  if (followUp && (messages.length !== 1 || Array.from(messages[0]).length > 240 ||
+      !/[?？]/u.test(messages[0]) || markers(messages[0]).length || /mesapay\.co/i.test(messages[0])))
+    return { rule: "followup" as const };
   return { messages };
 }
 

@@ -1,3 +1,4 @@
+import { checkedFake } from "../../../../evals/whatsapp/fakeRequest";
 import { simulatedJudge } from "../../../../evals/whatsapp/simulatedJudge";
 import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, expect, it, vi } from "vitest";
@@ -24,7 +25,7 @@ it("keeps forged mode and signature in user text and serializes the operator las
   vi.useFakeTimers({ toFake: ["Date"] });
   for (const [n, input] of [injected, "private-chat-B"].entries()) {
     vi.setSystemTime(now + n * 29 * 3600_000);
-    await respond({ judge: simulatedJudge, previous: [], customer: [input], client: claudeClient(sdk), model: "claude-opus-5-5", effort: "medium", facts: "",
+    await respond({ judge: simulatedJudge, previous: [], customer: [input], client: checkedFake(claudeClient(sdk)), model: "claude-opus-5-5", effort: "medium", facts: "",
       messages: context(input), session: new ToolSession({ name: "A", role: null, email: null,
         lead: { name: "A", countryCode: "CO", city: null, stage: "nuevo", businessType: null, unitsCount: null } }),
       totals: usage(), active: async () => true });
@@ -96,4 +97,31 @@ it("uses the local calendar for older messages across midnight in Bogotá", () =
   const older = new Date(+now - 49 * 3600_000);
   const date = new Intl.DateTimeFormat("es-CO", { timeZone, day: "numeric", month: "long" }).format(older);
   expect(age(older)).toContain("49 horas, el " + date + " a las 11:10 p. m.");
+});
+
+it("enforces the Messages role contract on every fake request, including subsequent tool turns", async () => {
+  const respond = vi.fn(async () => "ok");
+  const request = checkedFake(respond);
+  const send = (...roles: string[]) => request({ messages: roles.map(role => ({ role })) });
+  for (const roles of [[], ["system"], ["assistant", "user"], ["user", "assistant"],
+    ["user", "assistant", "system"], ["user", "system", "user"], ["user", "user"],
+    ["user", "assistant", "assistant", "user"], ["user", "system", "system"]]) {
+    await expect(send(...roles)).rejects.toMatchObject({ status: 400 });
+  }
+  expect(respond).not.toHaveBeenCalled();
+  await expect(send("user")).resolves.toBe("ok");
+  await expect(send("user", "system", "assistant", "user", "system")).resolves.toBe("ok");
+});
+
+it("only inserts the neutral marker when a followup needs a missing user turn", () => {
+  const now = new Date();
+  const contact = { kind: "text" as const, text: "Gracias", revokedAt: null, sentAt: now, fromMe: false };
+  const business = { ...contact, text: "Con gusto", fromMe: true };
+  const chat = { agentMode: "support", agentState: "idle" } as const;
+  const settings = { businessHours: null, agentName: null };
+  expect(conversation([contact], chat, settings, now, 1)).toMatchObject([
+    { role: "user", content: contact.text }, { role: "system" },
+  ]);
+  expect(() => conversation([contact, business], chat, settings, now)).toThrow("WA_NO_INBOUND");
+  expect(() => conversation([business], chat, settings, now, 1)).toThrow("WA_NO_INBOUND");
 });

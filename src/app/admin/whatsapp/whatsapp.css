@@ -229,3 +229,14 @@
 @media (prefers-reduced-motion: reduce) {
   .wa-row--skeleton { animation: none; }
 }
+
+/* Seguimiento en soporte: Ajustes, propuestas e hilo */
+.wa-followup-days { display: grid; gap: 8px; min-width: 0; }
+.wa-followup-list { display: grid; gap: 8px; }
+.wa-followup-day { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-width: 0; }
+.wa-followup-after { font-size: 14px; }
+.wa-followup-day > .wa-input { width: 84px; flex: 0 0 84px; }
+.wa-followup-remove { margin-left: auto; }
+.wa-followup-stopped { border: 1px solid rgba(212, 150, 30, .35); border-radius: 12px; }
+.wa-chip--followup { background: rgba(43, 108, 176, .1); color: #1f4f82; }
+.wa-followup-line { flex-basis: 100%; margin: 0; font-size: 12px; color: var(--op-muted); }

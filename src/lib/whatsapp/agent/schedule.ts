@@ -66,6 +66,6 @@ export async function onInbound(tx: Tx, chat: WaChat, sentAt: Date) {
   const pendingSince = new Date(Math.min(+now, +sentAt, +(first ?? now)));
   await tx.waChat.update({ where: { id: chat.id }, data: {
     agentState: "pending", pendingSince, replyDueAt: replyAfterGrouping(pendingSince, now, config),
-    pausedAt: null, pausedReason: null, nextFollowUpAt: null,
+    pausedAt: null, pausedReason: null,
   } });
 }

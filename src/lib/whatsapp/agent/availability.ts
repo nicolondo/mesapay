@@ -12,12 +12,17 @@ const day = daySeconds * 1000;
 
 // El presupuesto cambia a medianoche de Bogotá, independientemente del
 // horario de atención. Sólo el planificador hace la reserva atómica.
+export function dailyResetAt(now: Date) {
+  const offset = 5 * hour;
+  return new Date((Math.floor((+now - offset) / day) + 1) * day + offset);
+}
+
 export function dailyQuota(tx: Tx, now: Date, ownerId: string | null, limit: number) {
   const offset = 5 * hour;
   const bucket = { tx, now: new Date(+now - offset) };
   const subject = "wa:daily:" + ownerId;
   return {
-    resetAt: new Date((Math.floor(+bucket.now / day) + 1) * day + offset),
+    resetAt: dailyResetAt(now),
     async status(): Promise<"zero" | "exhausted" | "ok"> {
       if (limit <= 0) return "zero";
       if (!ownerId) return "ok"; // Sin dueño no hay consumo. ownerReady impide operar.

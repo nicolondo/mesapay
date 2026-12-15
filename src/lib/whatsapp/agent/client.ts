@@ -38,12 +38,15 @@ export function usage() {
 
 export async function respond(args: {
   client: ClaudeClient; model: string; effort: WaAgentSettings["effort"]; facts: string;
-  messages: Turn[]; session: ToolSession; judge: JudgeClient; customer: string[]; previous: string[];
+  messages: Turn[]; session: ToolSession | null; judge: JudgeClient; customer: string[]; previous: string[];
   totals: ReturnType<typeof usage>; signal?: AbortSignal; active: () => Promise<boolean>;
 }) {
   const { client, model, effort, facts, session, totals, signal } = args;
+  // Un seguimiento no recibe herramientas ni puede modificar el CRM.
+  const followUp = session === null;
   const base = {
-    model, max_tokens: 16_000, system: systemBlocks(facts), tools, tool_choice: { type: "auto" },
+    model, max_tokens: 16_000, system: systemBlocks(facts),
+    ...(followUp ? {} : { tools, tool_choice: { type: "auto" as const } }),
     output_config: { effort, format }, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
   } satisfies Omit<Request, "messages">;
   let messages = args.messages;
@@ -79,15 +82,15 @@ export async function respond(args: {
       const text = res.content.map(b => b.type === "text" ? b.text : "").join("");
       let value: unknown;
       try { value = JSON.parse(text); } catch { value = null; }
-      const reply = checkReply(value, facts);
+      const reply = checkReply(value, facts, followUp);
       let instruction: string;
       let code: "pricing" | "other";
       if (reply.messages) {
         // El juez ve exactamente lo que podría recibir el cliente. Al
         // escalar se permite un solo aviso, sin el resto del borrador.
-        const candidate = session.escalation ? reply.messages.slice(0, 1) : reply.messages;
+        const candidate = session?.escalation ? reply.messages.slice(0, 1) : reply.messages;
         const decision = await judge({ client: args.judge, customer: args.customer, previous: args.previous, candidate,
-          facts, totals, signal, active: args.active });
+          facts, followUp, totals, signal, active: args.active });
         if (decision.veredicto === "permitir") return { messages: candidate };
         instruction = judgeCorrection(decision.motivo);
         code = escalationFor(decision.motivo);
@@ -105,7 +108,7 @@ export async function respond(args: {
       regenerate = true;
       continue;
     }
-    if (regenerate || toolRounds >= 4) break;
+    if (!session || regenerate || toolRounds >= 4) break;
     toolRounds++;
     const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
     for (const block of res.content) {

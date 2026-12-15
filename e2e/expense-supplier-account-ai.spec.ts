@@ -1,0 +1,232 @@
+// Gasto: proveedor escrito sin elegir (en rojo, guardar bloqueado con foco
+// en el campo) y «Sugerir con IA» de la cuenta del gasto.
+//
+// La IA NUNCA es la real: este spec levanta un imitador local de
+// POST /v1/messages en EXPENSE_AI_MOCK_PORT, y la app debe arrancar con
+// ANTHROPIC_BASE_URL=http://127.0.0.1:<puerto> y una ANTHROPIC_API_KEY
+// falsa. Sin EXPENSE_AI_MOCK_PORT, los casos de IA se saltan.
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import { PrismaClient } from "@prisma/client";
+import bcrypt from "bcryptjs";
+import http from "node:http";
+import { randomUUID } from "node:crypto";
+
+const application = new URL(process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3300");
+const database = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
+test.skip(
+  !["localhost", "127.0.0.1"].includes(application.hostname)
+    || !["localhost", "127.0.0.1"].includes(database.hostname)
+    || !/^\/mesapay_.*(?:test|validation)$/.test(database.pathname),
+  "Requiere app y base locales aisladas",
+);
+test.setTimeout(120_000);
+test.use({ actionTimeout: 15_000, navigationTimeout: 60_000 });
+const SHOTS = process.env.GASTOS_SHOTS_DIR;
+const MOCK_PORT = Number(process.env.EXPENSE_AI_MOCK_PORT ?? 0);
+const db = new PrismaClient();
+const tenants: string[] = [];
+
+/** Peticiones que recibió el imitador de Anthropic. */
+const aiCalls: Array<{ model: string; tool_choice: unknown; prompt: string }> = [];
+let mock: http.Server | null = null;
+
+test.beforeAll(async () => {
+  if (!MOCK_PORT) return;
+  mock = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      const j = JSON.parse(body || "{}");
+      const prompt = JSON.stringify(j.messages ?? []);
+      aiCalls.push({ model: j.model, tool_choice: j.tool_choice, prompt });
+      if (prompt.includes("FALLA")) {
+        // 400: el SDK no reintenta; la app lo trata como servicio caído.
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "simulado" } }));
+        return;
+      }
+      const m = prompt.match(/(\d{6}) · Servicios públicos/);
+      const code = /luz|energ/i.test(prompt) && m ? m[1] : "NINGUNA";
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        id: "msg_local", type: "message", role: "assistant", model: j.model, stop_reason: "tool_use",
+        stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 },
+        content: [{ type: "tool_use", id: "toolu_local", name: "elegir_cuenta_gasto",
+          input: { code, reason: "El recibo de energía es un servicio público del local." } }],
+      }));
+    });
+  });
+  await new Promise<void>((ok) => mock!.listen(MOCK_PORT, "127.0.0.1", ok));
+});
+
+async function fixture(page: Page, info: { project: { name: string } }) {
+  if (info.project.name === "desktop") await page.setViewportSize({ width: 1280, height: 800 });
+  const token = randomUUID();
+  const password = `Expense-local-${token}`;
+  const restaurant = await db.restaurant.create({ data: {
+    name: "Gastos IA de prueba", slug: `expense-ai-${token}`, country: "CO",
+    enabledModules: ["accounting"], kitchenPrintEnabled: false, barPrintEnabled: false, invoiceAutoPrint: false,
+  } });
+  tenants.push(restaurant.id);
+  const user = await db.user.create({ data: {
+    restaurantId: restaurant.id, role: "operator", name: "Administrador de prueba",
+    email: `expense-ai-${token}@example.test`, passwordHash: await bcrypt.hash(password, 4),
+  } });
+  const supplier = await db.supplier.create({ data: {
+    restaurantId: restaurant.id, name: "Distribuidora Andina", taxId: "901944469-1", taxIdType: "NIT", personType: "juridica",
+  } });
+  await page.route(/^https?:\/\//, (route) =>
+    ["localhost", "127.0.0.1"].includes(new URL(route.request().url()).hostname) ? route.fallback() : route.abort());
+  await page.context().addCookies([{ name: "MESAPAY_LOCALE", value: "es", domain: application.hostname, path: "/" }]);
+  const headers = { "x-real-ip": `127.13.${parseInt(token.slice(0, 2), 16)}.${parseInt(token.slice(2, 4), 16)}` };
+  await page.setExtraHTTPHeaders(headers);
+  const csrf = await (await page.request.get("/api/auth/csrf")).json();
+  const login = await page.request.post("/api/auth/callback/credentials", {
+    headers: { ...headers, "X-Auth-Return-Redirect": "1" },
+    form: { csrfToken: csrf.csrfToken, email: user.email, password, callbackUrl: `${application.origin}/operator/contabilidad` },
+  });
+  expect(login.ok()).toBe(true);
+  const suppliersLoaded = page.waitForResponse((r) => r.url().endsWith("/api/operator/suppliers") && r.request().method() === "GET");
+  await page.goto("/operator/contabilidad?tab=expenses&month=2026-11");
+  expect((await suppliersLoaded).ok()).toBe(true);
+  await page.getByRole("button", { name: "Nuevo gasto", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Nuevo gasto", exact: true });
+  await expect(dialog).toBeVisible();
+  return { restaurant, supplier, dialog };
+}
+
+async function basicFields(dialog: Locator, description: string) {
+  await dialog.getByRole("combobox", { name: /^Categoría/ }).fill("Servicios");
+  await dialog.getByRole("textbox", { name: /^Monto/ }).fill("250000");
+  await dialog.getByLabel(/^Fecha/).fill("2026-11-05");
+  await dialog.getByRole("textbox", { name: "Descripción", exact: true }).fill(description);
+}
+
+async function shot(page: Page, info: { project: { name: string }; outputPath: (s: string) => string }, name: string) {
+  const file = `${name}-${info.project.name === "desktop" ? "1280x800" : "390x844"}.png`;
+  await page.screenshot({ path: SHOTS ? `${SHOTS}/${file}` : info.outputPath(file) });
+}
+
+test.afterEach(async () => {
+  if (tenants.length) {
+    await db.restaurant.deleteMany({ where: { id: { in: tenants } } });
+    await db.platformEvent.deleteMany({ where: { restaurantId: { in: tenants } } });
+  }
+  tenants.splice(0);
+});
+test.afterAll(async () => {
+  await db.$disconnect();
+  await new Promise<void>((ok) => (mock ? mock.close(() => ok()) : ok()));
+});
+
+test("proveedor escrito sin elegir: rojo al salir, guardar bloqueado con foco, crear/borrar/elegir lo quitan", async ({ page }, info) => {
+  const { supplier, dialog } = await fixture(page, info);
+  await basicFields(dialog, "Tornillos y repuestos");
+  const supplierField = dialog.getByRole("combobox", { name: /^Proveedor/ });
+  await supplierField.fill("Ferretería La Nueva");
+  // Mientras escribe no hay error.
+  await expect(dialog.getByRole("alert").filter({ hasText: "No elegiste un proveedor" })).toHaveCount(0);
+  await dialog.getByRole("textbox", { name: "Descripción", exact: true }).click();
+
+  const error = dialog.locator("#expense-supplier-error");
+  await expect(error).toHaveText(/No elegiste un proveedor de la lista\. Elige uno o crea «Ferretería La Nueva»/);
+  await expect(supplierField).toHaveAttribute("aria-invalid", "true");
+  await expect(supplierField).toHaveAttribute("aria-describedby", "expense-supplier-error");
+  await expect(supplierField).toHaveValue("Ferretería La Nueva");
+  const createBtn = dialog.getByRole("button", { name: "Crear proveedor «Ferretería La Nueva»", exact: true });
+  await expect(createBtn).toBeVisible();
+  await supplierField.scrollIntoViewIfNeeded();
+  await shot(page, info, "1-proveedor-en-rojo");
+
+  // Guardar NO guarda: el foco vuelve al campo.
+  let posted = false;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/operator/expenses") && r.method() === "POST") posted = true;
+  });
+  // Abajo del todo: el campo queda fuera de la vista antes de guardar.
+  await dialog.getByRole("checkbox", { name: "Gasto recurrente (se repite cada mes)", exact: true }).scrollIntoViewIfNeeded();
+  await expect(supplierField).not.toBeInViewport();
+  await dialog.getByRole("button", { name: "Guardar", exact: true }).click();
+  await expect(supplierField).toBeFocused();
+  await expect(error).toBeVisible();
+  await expect(supplierField).toBeInViewport();
+  await page.waitForTimeout(600);
+  expect(posted).toBe(false);
+  await shot(page, info, "2-guardar-bloqueado-foco");
+
+  // La acción abre el alta rápida con lo escrito; al cancelar, el aviso vuelve.
+  await createBtn.click();
+  const quick = page.getByRole("dialog", { name: "Nuevo proveedor", exact: true });
+  await expect(quick).toBeVisible();
+  await expect(quick.getByRole("textbox", { name: /^Nombre/ })).toHaveValue("Ferretería La Nueva");
+  await expect(error).toHaveCount(0);
+  await quick.getByRole("button", { name: "Cancelar" }).first().click();
+  await expect(error).toBeVisible();
+
+  // Borrar el texto quita el error.
+  await dialog.getByRole("button", { name: "Quitar proveedor", exact: true }).click();
+  await expect(error).toHaveCount(0);
+  await expect(supplierField).not.toHaveAttribute("aria-invalid", "true");
+
+  // Elegir de la lista también, y entonces sí guarda con ese proveedor.
+  await supplierField.fill("Distri");
+  await dialog.getByRole("textbox", { name: "Descripción", exact: true }).click();
+  await expect(error).toBeVisible();
+  await supplierField.click();
+  await dialog.getByRole("option", { name: /^Distribuidora Andina/ }).click();
+  await expect(error).toHaveCount(0);
+  const saved = page.waitForResponse((r) => r.url().endsWith("/api/operator/expenses") && r.request().method() === "POST");
+  await dialog.getByRole("button", { name: "Guardar", exact: true }).click();
+  const res = await saved;
+  expect(res.status()).toBe(201);
+  const { expense } = await res.json();
+  expect((await db.expense.findUniqueOrThrow({ where: { id: expense.id } })).supplierId).toBe(supplier.id);
+});
+
+test("«Sugerir con IA» elige una cuenta existente, dice por qué y maneja errores", async ({ page }, info) => {
+  test.skip(!MOCK_PORT, "Necesita EXPENSE_AI_MOCK_PORT y la app apuntando al imitador");
+  const { dialog } = await fixture(page, info);
+  const account = dialog.getByRole("combobox", { name: "Cuenta del gasto", exact: true });
+  const suggest = dialog.getByRole("button", { name: "Sugerir con IA", exact: true });
+  const line = dialog.locator("#expense-account-ai");
+
+  // Sin datos: pide la descripción y no llama al modelo.
+  const before = aiCalls.length;
+  await suggest.click();
+  await expect(line).toHaveText(/Escribe una descripción del gasto/);
+  expect(aiCalls.length).toBe(before);
+
+  await basicFields(dialog, "Recibo de luz de noviembre");
+  const answered = page.waitForResponse((r) => r.url().endsWith("/api/operator/expenses/account-suggest"));
+  await suggest.click();
+  expect((await answered).status()).toBe(200);
+  await expect(account).toHaveValue(/Servicios públicos/);
+  await expect(line).toHaveText("Sugerida por IA: El recibo de energía es un servicio público del local.");
+  const call = aiCalls.at(-1)!;
+  expect(call.tool_choice).toEqual({ type: "tool", name: "elegir_cuenta_gasto" });
+  expect(call.prompt).toContain("Recibo de luz de noviembre");
+  await account.scrollIntoViewIfNeeded();
+  await shot(page, info, "3-cuenta-sugerida");
+
+  // Servicio caído: error traducido; la cuenta ya elegida no se toca.
+  await dialog.getByRole("textbox", { name: "Descripción", exact: true }).fill("FALLA del servicio");
+  await suggest.click();
+  await expect(line).toHaveText(/La IA no está disponible en este momento/);
+  await expect(account).toHaveValue(/Servicios públicos/);
+  await account.scrollIntoViewIfNeeded();
+  await shot(page, info, "4-error-ia");
+
+  // Sin cuenta adecuada.
+  await dialog.getByRole("textbox", { name: "Descripción", exact: true }).fill("Algo sin cuenta clara");
+  await suggest.click();
+  await expect(line).toHaveText(/no encontró una cuenta de gasto adecuada/);
+
+  // Guarda con la cuenta sugerida.
+  const saved = page.waitForResponse((r) => r.url().endsWith("/api/operator/expenses") && r.request().method() === "POST");
+  await dialog.getByRole("button", { name: "Guardar", exact: true }).click();
+  const res = await saved;
+  expect(res.status()).toBe(201);
+  const { expense } = await res.json();
+  const stored = await db.expense.findUniqueOrThrow({ where: { id: expense.id } });
+  expect(stored.accountCode).toMatch(/^5135/);
+});

@@ -1240,7 +1240,7 @@ export function ExpenseSheet({
                   disabled={acctAiBusy || busy}
                   aria-busy={acctAiBusy || undefined}
                   aria-describedby={acctAiLine ? "expense-account-ai" : undefined}
-                  className="mp-btn mp-btn--sm mp-btn--ghost -my-2 shrink-0"
+                  className="mp-btn mp-btn--sm mp-btn--secondary mb-1.5 shrink-0"
                 >
                   {acctAiBusy ? t("expenseAccountAiBusy") : t("expenseAccountAiButton")}
                 </button>
@@ -2009,7 +2009,7 @@ function ComboField({
   return (
     <div className="min-w-0">
       {action ? (
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-end justify-between gap-2">
           {labelEl}
           {action}
         </div>

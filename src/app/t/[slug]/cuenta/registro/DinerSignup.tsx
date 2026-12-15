@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { resolveLoginIdentifier } from "@/lib/customerIdentity";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
@@ -29,8 +30,15 @@ export function DinerSignup({
   const tLegal = useTranslations("legal");
   const router = useRouter();
   const [name, setName] = useState("");
-  const [cedula, setCedula] = useState("");
-  const [email, setEmail] = useState("");
+  const [prefill] = useState(() => {
+    try { return resolveLoginIdentifier(sessionStorage.getItem(`signup:${slug}`)); }
+    catch { return null; }
+  });
+  useEffect(() => {
+    try { sessionStorage.removeItem(`signup:${slug}`); } catch { /* opcional */ }
+  }, [slug]);
+  const [cedula, setCedula] = useState(prefill?.kind === "cedula" ? prefill.value : "");
+  const [email, setEmail] = useState(prefill?.kind === "email" ? prefill.value : "");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [marketingOptIn, setMarketingOptIn] = useState(true);

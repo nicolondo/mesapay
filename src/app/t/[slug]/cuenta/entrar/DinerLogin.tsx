@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
@@ -12,29 +12,19 @@ import { useTranslations } from "next-intl";
  * viaja en la ruta, nunca en el cuerpo. Si lo mandara el cliente, cualquiera
  * podría pedir un enlace de acceso "por" otro local.
  */
-export function DinerLogin({
-  slug,
-  restaurantName,
-}: {
-  slug: string;
-  restaurantName: string;
-}) {
+type LoginProps = { slug: string; restaurantName: string; ttlMinutes: number };
+
+export function DinerLogin(props: LoginProps) {
   return (
     <Suspense fallback={null}>
-      <Inner slug={slug} restaurantName={restaurantName} />
+      <Inner {...props} />
     </Suspense>
   );
 }
 
-type Mode = "password" | "magic" | "magic_sent";
+type Mode = "password" | "magic" | "magic_sent" | "not_found";
 
-function Inner({
-  slug,
-  restaurantName,
-}: {
-  slug: string;
-  restaurantName: string;
-}) {
+function Inner({ slug, restaurantName, ttlMinutes }: LoginProps) {
   const t = useTranslations("customerAuth");
   const router = useRouter();
   const search = useSearchParams();
@@ -46,10 +36,25 @@ function Inner({
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const [sentTo, setSentTo] = useState("");
+  const [retry, setRetry] = useState(false);
+  const feedback = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (err || mode === "magic_sent" || mode === "not_found") feedback.current?.focus();
+    else if (mode === "magic" && !busy) input.current?.focus();
+  }, [mode, err, busy]);
+
   // Los endpoints devuelven CÓDIGOS de error, no texto: la app es
   // trilingüe y el copy sale del catálogo, no del servidor.
   function messageFor(code: string | undefined): string {
     switch (code) {
+      case "invalid_identifier":
+        return t("magicInvalid");
+      case "account_disabled":
+        return t("magicDisabled");
+      case "email_failed":
+        return t("magicFailed");
       case "invalid_credentials":
         return t("errInvalidCredentials");
       case "invalid":
@@ -88,13 +93,25 @@ function Inner({
     setBusy(true);
     setErr(null);
     try {
-      // El endpoint siempre responde ok — no revela si la cuenta existe.
-      await fetch(`/api/tenant/${slug}/diner/magic-link`, {
+      setRetry(false);
+      const res = await fetch(`/api/tenant/${slug}/diner/magic-link`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ identifier }),
       });
-      setMode("magic_sent");
+      const data = await res.json();
+      if (res.ok && data.ok && data.sentTo) {
+        setSentTo(data.sentTo);
+        setMode("magic_sent");
+      } else if (data.error === "not_found") {
+        setMode("not_found");
+      } else if (data.error === "rate_limited") {
+        const seconds = Number(res.headers.get("Retry-After")) || 60;
+        setErr(t("magicLimited", { minutes: Math.ceil(seconds / 60) }));
+      } else {
+        setRetry(data.error === "email_failed");
+        setErr(messageFor(data.error));
+      }
     } catch {
       setErr(t("errGeneric"));
     } finally {
@@ -111,6 +128,8 @@ function Inner({
         {t("fieldIdentifier")}
       </label>
       <input
+        ref={input}
+        disabled={busy}
         id="identifier"
         type="text"
         required
@@ -132,16 +151,44 @@ function Inner({
 
         {mode === "magic_sent" ? (
           <>
-            <h1 className="font-display text-3xl tracking-[-0.015em] mb-2">
-              {t("magicSentTitle")}
-            </h1>
-            <p className="text-sm text-muted mb-6">{t("magicSentBody")}</p>
+            <div ref={feedback} role="status" tabIndex={-1} className="outline-none">
+              <h1 className="font-display text-3xl tracking-[-0.015em] mb-2">
+                {t("magicSentTitle")}
+              </h1>
+              <p className="text-sm text-muted mb-6 break-words">
+                {t("magicSentBody", { email: sentTo, minutes: ttlMinutes })}
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => setMode("password")}
               className="w-full h-11 rounded-lg border border-hairline text-ink font-medium"
             >
               {t("passwordToggle")}
+            </button>
+          </>
+        ) : mode === "not_found" ? (
+          <>
+            <h1 className="font-display text-3xl tracking-[-0.015em] mb-2">{t("magicTitle")}</h1>
+            <div ref={feedback} role="alert" tabIndex={-1} className="text-sm mb-6 outline-none">
+              {t("magicMissing", { restaurant: restaurantName })}
+            </div>
+            <Link
+              href={`/t/${slug}/cuenta/registro`}
+              onClick={() => {
+                // Evita poner correo o documento en la URL y en los logs.
+                try { sessionStorage.setItem(`signup:${slug}`, identifier); } catch { /* opcional */ }
+              }}
+              className="flex items-center justify-center w-full h-11 rounded-lg bg-ink text-bone font-medium"
+            >
+              {t("magicCreate")}
+            </Link>
+            <button
+              type="button"
+              onClick={() => { setIdentifier(""); setMode("magic"); }}
+              className="w-full mt-3 h-11 rounded-lg border border-hairline text-ink font-medium"
+            >
+              {t("magicAnother")}
             </button>
           </>
         ) : mode === "magic" ? (
@@ -151,16 +198,17 @@ function Inner({
             </h1>
             <p className="text-sm text-muted mb-6">{t("magicSubtitle")}</p>
             {identifierField}
-            {err && <div className="text-danger text-sm mb-4">{err}</div>}
+            {err && <div ref={feedback} role="alert" tabIndex={-1} className="text-danger text-sm mb-4 outline-none">{err}</div>}
             <button
               type="submit"
               disabled={busy}
               className="w-full h-11 rounded-lg bg-ink text-bone font-medium disabled:opacity-60"
             >
-              {busy ? t("magicSubmitting") : t("magicSubmit")}
+              {busy ? t("magicSubmitting") : retry ? t("magicRetry") : t("magicSubmit")}
             </button>
             <button
               type="button"
+              disabled={busy}
               onClick={() => {
                 setMode("password");
                 setErr(null);
@@ -208,6 +256,7 @@ function Inner({
             </p>
             <button
               type="button"
+              disabled={busy}
               onClick={() => {
                 setMode("magic");
                 setErr(null);
@@ -220,7 +269,7 @@ function Inner({
         )}
 
         <div className="mt-5 text-sm text-muted text-center">
-          <div>
+          {mode !== "not_found" && mode !== "magic_sent" && <div>
             {t("noAccount")}{" "}
             <Link
               href={`/t/${slug}/cuenta/registro`}
@@ -228,7 +277,7 @@ function Inner({
             >
               {t("goSignup")}
             </Link>
-          </div>
+          </div>}
           <p className="text-xs text-muted-2 mt-3 leading-snug">
             {t("scopeNote", { restaurant: restaurantName })}
           </p>

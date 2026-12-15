@@ -6,12 +6,13 @@ import { useLocale, useTranslations } from "next-intl";
 import { formatDate } from "@/lib/format";
 import type { Locale } from "@/i18n/config";
 import { messageLabelKind } from "@/lib/whatsapp/panel/chatFilters";
-import { ApiError, api, displayPhone, errorCode, newKey, usePolling, type ChatSummary, type PendingSend, type ThreadMessage, type ThreadPage } from "./client";
+import { ApiError, api, displayPhone, errorCode, newKey, usePolling, type AgentSummary, type ChatSummary, type PendingSend, type ThreadMessage, type ThreadPage } from "./client";
+import { AgentPanel } from "./AgentPanel";
 import { attemptFor, type Attempt } from "./clientState";
 import { ConfirmDialog } from "./ConfirmDialog";
 
-type Detail = { chat: ChatSummary; thread: ThreadPage };
-type Confirm = "exclude" | "allow_contact" | { retry: PendingSend } | null;
+type Detail = { chat: ChatSummary; thread: ThreadPage; agent: AgentSummary };
+type Confirm = "exclude" | "allow_contact" | "clear_identity" | { retry: PendingSend } | null;
 const MODES = ["off", "sales", "support"] as const;
 
 export function ChatThread({ chatId, onBack, onChanged }: {
@@ -23,6 +24,7 @@ export function ChatThread({ chatId, onBack, onChanged }: {
   const locale = useLocale() as Locale;
   const [chat, setChat] = useState<ChatSummary | null>(null);
   const [latest, setLatest] = useState<ThreadPage | null>(null);
+  const [agent, setAgent] = useState<AgentSummary | null>(null);
   const [older, setOlder] = useState<ThreadMessage[]>([]);
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -48,6 +50,7 @@ export function ChatThread({ chatId, onBack, onChanged }: {
       const detail = await api<Detail>(`chats/${chatId}`);
       setChat(detail.chat);
       setLatest(detail.thread);
+      setAgent(detail.agent);
       setLoadError(null);
     } catch (e) {
       // El chat dejó de existir (p. ej. se unió con otro al resolver su identidad).
@@ -226,7 +229,14 @@ export function ChatThread({ chatId, onBack, onChanged }: {
         </div>
       )}
 
-      {chat.identityConflictAt && !excluded && <div className="wa-banner wa-banner--warn" role="status"><p>{t("banner.identity")}</p></div>}
+      {chat.identityConflictAt && !excluded && (
+        <div className="wa-banner wa-banner--warn" role="status">
+          <p>{t("banner.identity")}</p>
+          <button type="button" className="mp-btn mp-btn--sm mp-btn--secondary" disabled={busy}
+            onClick={() => { setActionError(null); setConfirm("clear_identity"); }}>{t("identity.review")}</button>
+        </div>
+      )}
+      {agent && !excluded && <AgentPanel agent={agent} />}
       <StateBanner chat={chat} busy={busy}
         onResume={() => void patch({ action: "resume", version: chat.version })}
         onAllowContact={() => { setActionError(null); setConfirm("allow_contact"); }}
@@ -298,6 +308,10 @@ export function ChatThread({ chatId, onBack, onChanged }: {
         <ConfirmDialog title={t("exclude.title")} body={t("exclude.body")} confirmLabel={t("exclude.confirm")} danger busy={busy} error={actionError}
           onConfirm={() => void patch({ action: "exclude", confirm: true })} onClose={() => setConfirm(null)} />
       )}
+      {confirm === "clear_identity" && (
+        <ConfirmDialog title={t("identity.reviewTitle")} body={t("identity.reviewBody")} confirmLabel={t("identity.reviewConfirm")} busy={busy} error={actionError}
+          onConfirm={() => void patch({ action: "clear_identity", version: chat.version, confirm: true })} onClose={() => setConfirm(null)} />
+      )}
       {confirm === "allow_contact" && (
         <ConfirmDialog title={t("allowContact.title")} body={t("allowContact.body")} confirmLabel={t("allowContact.confirm")} busy={busy} error={actionError}
           onConfirm={() => void patch({ action: "allow_contact", version: chat.version, confirm: true })} onClose={() => setConfirm(null)} />
@@ -316,8 +330,10 @@ export function ChatThread({ chatId, onBack, onChanged }: {
     return (
       <li className={`wa-bubble ${system ? "wa-bubble--system" : inbound ? "wa-bubble--in" : `wa-bubble--out wa-bubble--${message.author}`}`}>
         {!inbound && !system && <span className="wa-bubble-author">{t(`author.${message.author}`)}</span>}
-        {label && <span className="wa-bubble-kind">{t(`kind.${label}`)}</span>}
-        {message.text && <p className="wa-bubble-text">{message.text}</p>}
+        {label && !message.revoked && <span className="wa-bubble-kind">{t(`kind.${label}`)}</span>}
+        {message.revoked
+          ? <p className="wa-bubble-text wa-bubble-revoked">{t("thread.revoked")}</p>
+          : message.text && <p className="wa-bubble-text">{message.text}</p>}
         <span className="wa-bubble-meta">
           <time dateTime={message.sentAt}>{formatDate(message.sentAt, { locale, dateStyle: undefined, timeStyle: "short" })}</time>
           {!inbound && !system && message.status !== "sent" && <span>{t(`delivery.${message.status}`)}</span>}

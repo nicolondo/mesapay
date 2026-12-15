@@ -12848,7 +12848,8 @@
       "network": "Can't reach the server. Check your internet connection.",
       "unknown": "Something went wrong. Please try again.",
       "identity_conflict": "This number changed identity on WhatsApp: review it before turning the agent on.",
-      "disconnect_pending": "Wait for the unlinking to finish before linking again."
+      "disconnect_pending": "Wait for the unlinking to finish before linking again.",
+      "not_connected": "To turn the agent on, WhatsApp has to be connected. Check the Connection tab."
     },
     "connection": {
       "eyebrow": "Linked device",
@@ -12870,7 +12871,7 @@
         "open": "WhatsApp is connected. New messages arrive in the chat list automatically.",
         "logged_out": "The session ended. To reconnect you need to scan a new code.",
         "error": "The connection stopped because of a problem that needs your action.",
-        "service_down": "The service that keeps the connection isn't responding: no messages come in or go out. You can retry or unlink.",
+        "service_down": "The service that keeps the connection running isn't responding: no messages come in or go out. You can retry or unlink.",
         "disconnecting": "We're closing the session on WhatsApp. Once it's done you can link again."
       },
       "name": "Name",
@@ -12892,7 +12893,9 @@
       "unlinkTitle": "Unlink WhatsApp?",
       "unlinkBody": "The saved session is deleted and MESAPAY stops receiving and sending messages. Saved chats are kept. To reconnect you'll have to scan a new code.",
       "unlinkConfirm": "Yes, unlink",
-      "retry": "Retry the connection"
+      "retry": "Retry the connection",
+      "authRetryAt": "We'll try again on our own at {time}.",
+      "failedBatches": "{count, plural, one {# batch of messages couldn't be read} other {# batches of messages couldn't be read}}. Everything else keeps working normally."
     },
     "connectionError": {
       "logged_out": {
@@ -12913,7 +12916,7 @@
       },
       "auth_failed": {
         "title": "The saved session couldn't be read.",
-        "next": "Tap “Retry the connection”. If it happens again, unlink and link again."
+        "next": "We'll try again on our own. You can also tap “Retry the connection” now."
       },
       "auth_error": {
         "title": "WhatsApp didn't accept the saved session.",
@@ -12938,6 +12941,10 @@
       "logout_failed": {
         "title": "The session couldn't be closed in WhatsApp.",
         "next": "On the phone, open Linked devices and log MESAPAY out manually."
+      },
+      "auth_retry_exhausted": {
+        "title": "The session couldn't be recovered after several attempts.",
+        "next": "Unlink and link again by scanning a new code."
       }
     },
     "list": {
@@ -13007,7 +13014,8 @@
       "history": "Imported history",
       "liveFromHere": "Live messages from here",
       "goneTitle": "This chat no longer exists",
-      "goneBody": "It may have been merged with another chat from the same contact. Go back to the list to find it."
+      "goneBody": "It may have been merged with another chat from the same contact. Go back to the list to find it.",
+      "revoked": "Message deleted"
     },
     "author": {
       "contact": "Contact",
@@ -13042,8 +13050,7 @@
       "resend": "Send again",
       "uncertainHelp": "We don't know if it arrived. We don't resend it automatically to avoid duplicates: check the chat on the phone before sending it again.",
       "resendTitle": "Send again?",
-      "resendBody": "If the message did arrive, the contact will receive it twice. Check the chat on the phone first.",
-      "sent": "Sent"
+      "resendBody": "If the message did arrive, the contact will receive it twice. Check the chat on the phone first."
     },
     "outboxError": {
       "offline": "WhatsApp wasn't connected.",
@@ -13067,7 +13074,7 @@
     },
     "allowContact": {
       "action": "Allow contact again",
-      "title": "Allow contacting again?",
+      "title": "Allow contact again?",
       "body": "This contact asked not to receive messages. Only do this if they asked you again. The agent stays off until you choose a mode.",
       "confirm": "Yes, allow"
     },
@@ -13113,49 +13120,131 @@
       "title": "Agent settings",
       "lead": "How the agent will work once it's activated. You can set it up now.",
       "agentTitle": "WhatsApp agent",
-      "agentHelp": "Turn the agent on or off in every chat.",
-      "agentUnavailable": "Available once the agent is activated.",
       "facts": "Approved facts",
       "factsHelp": "The only thing the agent can quote besides the MESAPAY product sheet: prices when they exist, hours, promotions. If something isn't here, the agent hands it to you.",
       "factsVersion": "Version {version}",
-      "debounce": "Wait to group messages (seconds)",
-      "debounceHelp": "If the contact sends several messages in a row, the agent waits this long to answer them together.",
+      "debounce": "Wait before replying (seconds)",
+      "debounceHelp": "If the contact sends several messages in a row, the agent waits this long to answer them together. With 0 it replies right away.",
       "maxDebounce": "Maximum wait (seconds)",
-      "maxDebounceHelp": "Even if messages keep arriving, it answers within this time.",
+      "maxDebounceHelp": "Even if messages keep arriving, it replies within this time.",
       "pause": "Pause after you write (hours)",
-      "pausePlaceholder": "Until you resume",
-      "pauseHelp": "If you write in a chat, the agent pauses there. Empty: until you resume it.",
-      "budget": "Agent replies per day",
-      "budgetHelp": "Daily cap to control cost. With 0 the agent doesn't reply.",
+      "pausePlaceholder": "Until you resume it",
+      "pauseHelp": "When you write in a chat, the agent pauses there. With 0 or empty, it stays paused until you resume it.",
+      "budget": "Replies per day",
+      "budgetHelp": "Maximum agent replies in a day. With 0 it doesn't reply.",
       "hours": "Reply hours",
       "from": "From",
       "to": "To",
       "followUp": "Follow-ups in support mode",
-      "followUpDays": "Days without conversation before proposing a follow-up",
-      "followUpPlaceholder": "For example: 7, 30",
-      "followUpHelp": "Up to five values, ascending, separated by commas. Empty: no follow-ups.",
-      "followUpApproval": "Ask for my approval before sending each follow-up",
       "save": "Save settings",
       "saved": "Settings saved.",
-      "hoursHelp": "The agent only replies within these hours. If the end time is earlier than the start time, the hours run past midnight.",
+      "hoursHelp": "The agent only replies within these hours; anything that arrives outside them is answered when they open. If the end is before the start, the hours run past midnight; if they're the same, it replies all day.",
       "timeZone": "Time zone",
       "fixErrors": "Check the highlighted fields.",
       "errors": {
         "required": "This field is required.",
         "range": "Enter a number within the allowed range.",
         "tooLong": "The text is too long.",
-        "maxBelowMin": "Must be greater than or equal to the grouping wait.",
+        "maxBelowMin": "Must be greater than or equal to the wait before replying.",
         "time": "Enter a valid time.",
-        "sameTimes": "Start and end can't be the same.",
-        "days": "Up to five numbers, ascending, separated by commas.",
         "rejected": "The server rejected this value."
-      }
+      },
+      "agentOnHelp": "It only replies in chats set to sales or support mode, within reply hours.",
+      "agentOffHelp": "While it's off, it doesn't reply in any chat. You can set everything up and turn it on whenever you want.",
+      "agentOn": "On",
+      "agentOff": "Off",
+      "turnOn": "Turn the agent on",
+      "turnOff": "Turn the agent off",
+      "turnOnTitle": "Turn the agent on?",
+      "turnOnConfirm": "Yes, turn it on",
+      "turnOnBody": "It will only reply in chats set to sales or support mode, between {start} and {end} ({zone}). It pauses in a chat when you write, and you can turn it off at any time; turning it off cancels anything it has pending.",
+      "usageTitle": "Agent usage",
+      "usage": {
+        "today": "Today",
+        "week": "Last 7 days",
+        "replies": "{count, plural, one {# reply} other {# replies}}",
+        "escalations": "{count, plural, one {# chat handed to you} other {# chats handed to you}}"
+      },
+      "voiceTitle": "How it introduces itself",
+      "agentName": "Name it signs with",
+      "agentNamePlaceholder": "No name",
+      "agentNameHelp": "Optional. If left empty, it signs without a name. It never pretends to be a person.",
+      "effort": "Reasoning depth",
+      "effortHelp": "How much the agent thinks before replying. More depth means more careful replies, but it takes a bit longer and costs more.",
+      "efforts": {
+        "low": {
+          "title": "Quick",
+          "body": "For simple questions."
+        },
+        "medium": {
+          "title": "Balanced",
+          "body": "Recommended for most."
+        },
+        "high": {
+          "title": "Careful",
+          "body": "Thinks more about each reply."
+        },
+        "xhigh": {
+          "title": "Very careful",
+          "body": "Slower; for delicate cases."
+        },
+        "max": {
+          "title": "Maximum",
+          "body": "The slowest and most costly."
+        }
+      },
+      "timingTitle": "When it replies",
+      "limitsTitle": "Limits",
+      "limitsHelp": "They protect your number and your spending. When one is reached, the agent stops replying until it frees up.",
+      "perHour": "Turns per hour in a chat",
+      "perHourHelp": "Maximum times per hour the agent handles the same chat. With 0 it doesn't reply.",
+      "loopReplies": "Replies in a row",
+      "loopRepliesHelp": "If it replies this many times within the time below, it stops in that chat (avoids endless conversations with another bot).",
+      "loopWindow": "Time to count replies in a row (minutes)",
+      "loopWindowHelp": "Time window for the limit above.",
+      "markRead": "Mark as read when replying",
+      "markReadHelp": "The contact will see the blue double check when the agent replies, and that chat will stop showing as unread on your phone.",
+      "soon": "Coming soon",
+      "followUpSoon": "The agent will be able to propose follow-up messages in support mode. It will be enabled in an upcoming release."
     },
     "help": "How it works",
     "modeShort": {
       "off": "Off",
       "sales": "Sales",
       "support": "Support"
+    },
+    "identity": {
+      "review": "Mark as reviewed",
+      "reviewShort": "Reviewed",
+      "reviewFor": "Mark {name}'s chat as reviewed",
+      "reviewTitle": "Mark as reviewed?",
+      "reviewBody": "Confirm this number still belongs to the same person or business. If the chat has the agent in sales or support, the agent starts replying again.",
+      "reviewConfirm": "Yes, it's reviewed"
+    },
+    "agentStatus": {
+      "label": "Agent status in this chat",
+      "global_off": "The agent is off for all chats (Settings).",
+      "identity": "The agent won't reply until you review the identity change.",
+      "running": "The agent is replying now.",
+      "waiting": "The agent will reply shortly.",
+      "waitingAt": "The agent will reply around {time}.",
+      "no_budget": "The agent didn't reply: today's reply limit was reached.",
+      "outsideHours": "Outside reply hours: the agent will reply from {time}.",
+      "ready": "The agent will reply to the contact's next message.",
+      "pausedUntil": "Paused because {reason}, until {time}.",
+      "pausedManual": "Paused because {reason}, until you resume it.",
+      "escalated": "The agent handed this chat to you: {reason}.",
+      "lastReply": "Agent's last reply",
+      "lastTurn": "Last turn",
+      "outcome": {
+        "replied": "replied",
+        "escalated": "handed the chat to you",
+        "no_reply": "no reply was needed",
+        "superseded": "replaced by a newer message",
+        "aborted_human": "stopped because you wrote",
+        "error": "failed and will be retried",
+        "budget": "a reply limit was reached"
+      }
     }
   }
 }

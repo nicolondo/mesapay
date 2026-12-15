@@ -51,6 +51,9 @@ export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
   const [bulkResult, setBulkResult] = useState<string | null>(null);
   const [confirmExclude, setConfirmExclude] = useState(false);
   const [excludeError, setExcludeError] = useState<string | null>(null);
+  const [review, setReview] = useState<ChatSummary | null>(null);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
   // Cada consulta (filtros) tiene su generación: una respuesta de otra
   // generación se descarta y la petición anterior se cancela.
   const generation = useRef(0);
@@ -186,6 +189,21 @@ export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
     }
   }
 
+  async function confirmReview() {
+    if (!review) return;
+    setReviewBusy(true); setReviewError(null);
+    try {
+      await api(`chats/${review.id}`, { method: "PATCH", body: { action: "clear_identity", version: review.version, confirm: true } });
+      setReview(null);
+      await refresh();
+    } catch (e) {
+      setReviewError(t(`errors.${errorCode(e)}`));
+      await refresh();
+    } finally {
+      setReviewBusy(false);
+    }
+  }
+
   const filtered = !!(applied.q || applied.mode || applied.status);
 
   return (
@@ -262,6 +280,11 @@ export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
                       {chat.lead && <span className="wa-chip wa-chip--lead">{t("list.leadTag")}</span>}
                     </span>
                   </button>
+                  {chat.identityConflictAt && chat.storage === "full" && (
+                    <button type="button" className="wa-row-action mp-btn mp-btn--xs mp-btn--secondary"
+                      onClick={() => { setReviewError(null); setReview(chat); }}
+                      aria-label={t("identity.reviewFor", { name: title })}>{t("identity.reviewShort")}</button>
+                  )}
                 </li>
               );
             })}
@@ -302,6 +325,16 @@ export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
         </div>
       )}
 
+      {review && (
+        <ConfirmDialog
+          title={t("identity.reviewTitle")}
+          body={t("identity.reviewBody")}
+          confirmLabel={t("identity.reviewConfirm")}
+          busy={reviewBusy} error={reviewError}
+          onConfirm={() => void confirmReview()}
+          onClose={() => setReview(null)}
+        />
+      )}
       {confirmExclude && (
         <ConfirmDialog
           title={t("bulk.excludeTitle", { count: selected.size })}

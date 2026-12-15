@@ -1,8 +1,13 @@
 // Validación por campo de los ajustes del agente (pura, con pruebas).
 // Los límites son los mismos que exige el servidor en panel/settings.ts.
+import type { WaEffort } from "@prisma/client";
 
 export type SettingsForm = {
-  approvedFacts: string;
+  agentName: string;
+  effort: WaEffort;
+  maxRunsPerHour: string;
+  maxRepliesPerWindow: string;
+  loopWindowMinutes: string;
   debounceSeconds: string;
   maxDebounceSeconds: string;
   pauseHoursAfterHuman: string;
@@ -10,60 +15,72 @@ export type SettingsForm = {
   start: string;
   end: string;
   timeZone: string;
-  followUpDays: string;
-  followUpNeedsApproval: boolean;
+  markReadOnReply: boolean;
+  approvedFacts: string;
 };
-export type SettingsField = Exclude<keyof SettingsForm, "followUpNeedsApproval">;
-export type FieldErrorCode = "required" | "range" | "tooLong" | "maxBelowMin" | "time" | "sameTimes" | "days";
+export type SettingsField = Exclude<keyof SettingsForm, "effort" | "markReadOnReply">;
+export type FieldErrorCode = "required" | "range" | "tooLong" | "maxBelowMin" | "time";
 
 export type ValidSettings = {
-  approvedFacts: string;
+  agentName: string | null;
+  effort: WaEffort;
+  maxRunsPerHour: number;
+  maxRepliesPerWindow: number;
+  loopWindowMinutes: number;
   debounceSeconds: number;
   maxDebounceSeconds: number;
   pauseHoursAfterHuman: number | null;
   dailyBudgetRuns: number;
   businessHours: { start: string; end: string; timeZone: string };
-  followUpDays: number[];
-  followUpNeedsApproval: boolean;
+  markReadOnReply: boolean;
+  approvedFacts: string;
 };
 
-const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+/** Rangos por campo [mínimo, máximo]; el de pausa admite vacío (= hasta reanudar). */
+export const LIMITS = {
+  maxRunsPerHour: [0, 120], maxRepliesPerWindow: [1, 50], loopWindowMinutes: [1, 1440],
+  debounceSeconds: [0, 600], maxDebounceSeconds: [0, 3600], pauseHoursAfterHuman: [0, 720], dailyBudgetRuns: [0, 10_000],
+} as const satisfies Partial<Record<SettingsField, readonly [number, number]>>;
 
-function integer(value: string, min: number, max: number, optional = false): number | null | FieldErrorCode {
-  const text = value.trim();
-  if (!text) return optional ? null : "required";
-  if (!/^\d+$/.test(text)) return "range";
-  const n = Number(text);
-  return n < min || n > max ? "range" : n;
-}
+const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
 export function validateSettingsForm(form: SettingsForm):
   | { ok: true; value: ValidSettings }
   | { ok: false; errors: Partial<Record<SettingsField, FieldErrorCode>> } {
   const errors: Partial<Record<SettingsField, FieldErrorCode>> = {};
-  const num = (field: SettingsField, min: number, max: number, optional = false) => {
-    const result = integer(form[field] as string, min, max, optional);
-    if (typeof result === "string") { errors[field] = result; return 0; }
-    return result;
+  const num = (field: keyof typeof LIMITS, optional = false): number | null => {
+    const text = form[field].trim();
+    if (!text) {
+      if (!optional) errors[field] = "required";
+      return null;
+    }
+    const [min, max] = LIMITS[field];
+    const n = Number(text);
+    if (!/^\d+$/.test(text) || n < min || n > max) { errors[field] = "range"; return null; }
+    return n;
   };
-  const debounceSeconds = num("debounceSeconds", 5, 120) ?? 0;
-  const maxDebounceSeconds = num("maxDebounceSeconds", 5, 600) ?? 0;
-  const pauseHoursAfterHuman = num("pauseHoursAfterHuman", 1, 720, true);
-  const dailyBudgetRuns = num("dailyBudgetRuns", 0, 10_000) ?? 0;
-  if (!errors.debounceSeconds && !errors.maxDebounceSeconds && maxDebounceSeconds < debounceSeconds) errors.maxDebounceSeconds = "maxBelowMin";
+  const maxRunsPerHour = num("maxRunsPerHour");
+  const maxRepliesPerWindow = num("maxRepliesPerWindow");
+  const loopWindowMinutes = num("loopWindowMinutes");
+  const debounceSeconds = num("debounceSeconds");
+  const maxDebounceSeconds = num("maxDebounceSeconds");
+  const pauseHoursAfterHuman = num("pauseHoursAfterHuman", true);
+  const dailyBudgetRuns = num("dailyBudgetRuns");
+  if (debounceSeconds !== null && maxDebounceSeconds !== null && maxDebounceSeconds < debounceSeconds) errors.maxDebounceSeconds = "maxBelowMin";
+  if (form.agentName.trim().length > 40) errors.agentName = "tooLong";
   if (form.approvedFacts.length > 8000) errors.approvedFacts = "tooLong";
   if (!TIME.test(form.start)) errors.start = form.start ? "time" : "required";
   if (!TIME.test(form.end)) errors.end = form.end ? "time" : "required";
-  if (!errors.start && !errors.end && form.start === form.end) errors.end = "sameTimes";
   if (!form.timeZone) errors.timeZone = "required";
-  const parts = form.followUpDays.split(/[,\s]+/).filter(Boolean);
-  const followUpDays = parts.map(Number);
-  if (parts.length > 5 || parts.some(p => !/^\d+$/.test(p)) || followUpDays.some(d => d < 1 || d > 365) ||
-      followUpDays.some((d, i) => i > 0 && d <= followUpDays[i - 1])) errors.followUpDays = "days";
   if (Object.keys(errors).length) return { ok: false, errors };
   return { ok: true, value: {
-    approvedFacts: form.approvedFacts, debounceSeconds, maxDebounceSeconds, pauseHoursAfterHuman, dailyBudgetRuns,
-    businessHours: { start: form.start, end: form.end, timeZone: form.timeZone }, followUpDays,
-    followUpNeedsApproval: form.followUpNeedsApproval,
+    agentName: form.agentName.trim() || null,
+    effort: form.effort,
+    maxRunsPerHour: maxRunsPerHour!, maxRepliesPerWindow: maxRepliesPerWindow!, loopWindowMinutes: loopWindowMinutes!,
+    debounceSeconds: debounceSeconds!, maxDebounceSeconds: maxDebounceSeconds!,
+    pauseHoursAfterHuman, dailyBudgetRuns: dailyBudgetRuns!,
+    businessHours: { start: form.start, end: form.end, timeZone: form.timeZone },
+    markReadOnReply: form.markReadOnReply,
+    approvedFacts: form.approvedFacts,
   } };
 }

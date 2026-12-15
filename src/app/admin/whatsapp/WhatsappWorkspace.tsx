@@ -72,7 +72,7 @@ export function WhatsappWorkspace({ initialView, initialConnection }: { initialV
       )}
       {view === "propuestas" && <ProposalsPanel onOpenChat={id => go("chats", id)} onCount={onProposals} />}
       {view === "conexion" && <ConnectionPanel connection={connection} onChange={setConnection} />}
-      {view === "ajustes" && <SettingsPanel />}
+      {view === "ajustes" && <SettingsPanel connectionOpen={connection.state === "open"} />}
     </div>
   );
 }

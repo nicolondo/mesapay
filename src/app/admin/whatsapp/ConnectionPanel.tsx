@@ -70,6 +70,9 @@ export function ConnectionPanel({ connection, onChange }: {
           <div className="wa-diagnosis" role="note">
             <p className="font-medium">{t(`connectionError.${connection.errorCode}.title`)}</p>
             <p className="mt-1 text-sm">{t(`connectionError.${connection.errorCode}.next`)}</p>
+            {connection.authRetryAt && (
+              <p className="mt-1 text-sm">{t("connection.authRetryAt", { time: formatDate(connection.authRetryAt, { locale, dateStyle: undefined, timeStyle: "short" }) })}</p>
+            )}
           </div>
         )}
 
@@ -79,6 +82,9 @@ export function ConnectionPanel({ connection, onChange }: {
             {connection.phoneE164 && <div><dt>{t("connection.number")}</dt><dd className="tabular-nums">{displayPhone(connection.phoneE164)}</dd></div>}
             {connection.connectedAt && <div><dt>{t("connection.since")}</dt><dd>{formatDate(connection.connectedAt, { locale })}</dd></div>}
           </dl>
+        )}
+        {connection.failedBatchCount > 0 && (
+          <p className="wa-quiet-note" role="note">{t("connection.failedBatches", { count: connection.failedBatchCount })}</p>
         )}
         {state === "service_down" && connection.lastHeartbeatAt && (
           <p className="mt-3 text-sm text-op-muted">{t("connection.lastSignal", { date: formatDate(connection.lastHeartbeatAt, { locale }) })}</p>

@@ -5,9 +5,10 @@ import type { ChatSummary } from "@/lib/whatsapp/panel/chats";
 import type { ConnectionView } from "@/lib/whatsapp/panel/connection";
 import type { Proposal } from "@/lib/whatsapp/panel/proposals";
 import type { AgentSettings } from "@/lib/whatsapp/panel/settings";
+import type { AgentSummary, AgentUsage } from "@/lib/whatsapp/panel/agent";
 import type { PendingSend, ThreadMessage } from "@/lib/whatsapp/panel/thread";
 
-export type { AgentSettings, ChatSummary, ConnectionView, PendingSend, Proposal, ThreadMessage };
+export type { AgentSettings, AgentSummary, AgentUsage, ChatSummary, ConnectionView, PendingSend, Proposal, ThreadMessage };
 export type ThreadPage = { messages: ThreadMessage[]; pending: PendingSend[]; hasMore: boolean };
 export type ChatPage = { chats: ChatSummary[]; nextCursor: string | null; proposals: number };
 
@@ -18,7 +19,7 @@ export class ApiError extends Error {
 
 const KNOWN = new Set([
   "forbidden", "invalid", "not_found", "version_conflict", "chat_unavailable", "opted_out", "identity_conflict",
-  "key_conflict", "not_retryable", "owner_taken", "disconnect_pending", "agent_unavailable", "rate_limited", "network",
+  "key_conflict", "not_retryable", "owner_taken", "disconnect_pending", "not_connected", "agent_unavailable", "rate_limited", "network",
 ]);
 
 export function errorCode(error: unknown): string {

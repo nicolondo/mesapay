@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
-import { ApiError, api, errorCode, type AgentSettings } from "./client";
+import type { WaEffort } from "@prisma/client";
+import { ApiError, api, errorCode, type AgentSettings, type AgentUsage } from "./client";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { validateSettingsForm, type SettingsField, type SettingsForm } from "./settingsForm";
 
 // Zonas horarias ofrecidas (el servidor acepta cualquier zona IANA válida).
@@ -10,43 +12,50 @@ const ZONES = [
   "America/Bogota", "America/Mexico_City", "America/Lima", "America/Guayaquil", "America/Panama",
   "America/Santiago", "America/Argentina/Buenos_Aires", "America/Sao_Paulo", "America/New_York", "Europe/Madrid", "UTC",
 ];
+const EFFORTS: WaEffort[] = ["low", "medium", "high", "xhigh", "max"];
 
 const FIELD_ORDER: SettingsField[] = [
-  "approvedFacts", "debounceSeconds", "maxDebounceSeconds", "pauseHoursAfterHuman", "dailyBudgetRuns", "start", "end", "timeZone", "followUpDays",
+  "agentName", "approvedFacts", "start", "end", "timeZone", "debounceSeconds", "maxDebounceSeconds", "pauseHoursAfterHuman",
+  "maxRunsPerHour", "maxRepliesPerWindow", "loopWindowMinutes", "dailyBudgetRuns",
 ];
-const FIELD_INPUT: Record<SettingsField, string> = {
-  approvedFacts: "wa-facts", debounceSeconds: "wa-debounceSeconds", maxDebounceSeconds: "wa-maxDebounceSeconds",
-  pauseHoursAfterHuman: "wa-pauseHoursAfterHuman", dailyBudgetRuns: "wa-dailyBudgetRuns", start: "wa-start", end: "wa-end",
-  timeZone: "wa-zone", followUpDays: "wa-followup-days",
-};
+const inputId = (field: SettingsField) => `wa-${field}`;
 
-function toForm(settings: AgentSettings): SettingsForm {
+type Loaded = AgentSettings & { usage: AgentUsage };
+
+function toForm(s: AgentSettings): SettingsForm {
   return {
-    approvedFacts: settings.approvedFacts,
-    debounceSeconds: String(settings.debounceSeconds),
-    maxDebounceSeconds: String(settings.maxDebounceSeconds),
-    pauseHoursAfterHuman: settings.pauseHoursAfterHuman?.toString() ?? "",
-    dailyBudgetRuns: String(settings.dailyBudgetRuns),
-    start: settings.businessHours.start,
-    end: settings.businessHours.end,
-    timeZone: settings.businessHours.timeZone,
-    followUpDays: settings.followUpDays.join(", "),
-    followUpNeedsApproval: settings.followUpNeedsApproval,
+    agentName: s.agentName ?? "",
+    effort: s.effort,
+    maxRunsPerHour: String(s.maxRunsPerHour),
+    maxRepliesPerWindow: String(s.maxRepliesPerWindow),
+    loopWindowMinutes: String(s.loopWindowMinutes),
+    debounceSeconds: String(s.debounceSeconds),
+    maxDebounceSeconds: String(s.maxDebounceSeconds),
+    pauseHoursAfterHuman: s.pauseHoursAfterHuman?.toString() ?? "",
+    dailyBudgetRuns: String(s.dailyBudgetRuns),
+    start: s.businessHours.start,
+    end: s.businessHours.end,
+    timeZone: s.businessHours.timeZone,
+    markReadOnReply: s.markReadOnReply,
+    approvedFacts: s.approvedFacts,
   };
 }
 
-export function SettingsPanel() {
+export function SettingsPanel({ connectionOpen }: { connectionOpen: boolean }) {
   const t = useTranslations("adminWhatsapp");
-  const [settings, setSettings] = useState<AgentSettings | null>(null);
+  const [settings, setSettings] = useState<Loaded | null>(null);
   const [form, setForm] = useState<SettingsForm | null>(null);
   const [errors, setErrors] = useState<Partial<Record<SettingsField, string>>>({});
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [confirmOn, setConfirmOn] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    api<AgentSettings>("settings")
+    api<Loaded>("settings")
       .then(value => { if (active) { setSettings(value); setForm(toForm(value)); } })
       .catch(e => { if (active) setError(t(`errors.${errorCode(e)}`)); });
     return () => { active = false; };
@@ -60,7 +69,10 @@ export function SettingsPanel() {
     setErrors(current => ({ ...current, [key]: undefined }));
     setSaved(false);
   };
-  const fieldError = (field: SettingsField) => errors[field] ? `wa-err-${field}` : undefined;
+  const described = (field: SettingsField, help?: string) =>
+    [help, errors[field] ? `wa-err-${field}` : undefined].filter(Boolean).join(" ") || undefined;
+  const errorText = (field: SettingsField) =>
+    errors[field] ? <p id={`wa-err-${field}`} className="wa-field-error" role="alert">{errors[field]}</p> : null;
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -71,13 +83,15 @@ export function SettingsPanel() {
       setError(t("settings.fixErrors"));
       // El foco va al primer campo con error (en el orden de la pantalla).
       const first = FIELD_ORDER.find(field => field in result.errors);
-      if (first) requestAnimationFrame(() => document.getElementById(FIELD_INPUT[first])?.focus());
+      if (first) requestAnimationFrame(() => document.getElementById(inputId(first))?.focus());
       return;
     }
     setSaving(true); setError(null); setSaved(false); setErrors({});
     try {
-      const value = await api<AgentSettings>("settings", { method: "PUT", body: { ...result.value, agentEnabled: false } });
-      setSettings(value); setForm(toForm(value)); setSaved(true);
+      const value = await api<AgentSettings>("settings", { method: "PUT", body: result.value });
+      setSettings(current => current && { ...current, ...value });
+      setForm(toForm(value));
+      setSaved(true);
     } catch (e) {
       setError(t(`errors.${errorCode(e)}`));
       // El servidor también marca qué campos rechazó.
@@ -89,8 +103,29 @@ export function SettingsPanel() {
     }
   }
 
-  const errorText = (field: SettingsField) =>
-    errors[field] ? <p id={`wa-err-${field}`} className="wa-field-error" role="alert">{errors[field]}</p> : null;
+  async function switchAgent(enabled: boolean) {
+    setSwitching(true); setSwitchError(null);
+    try {
+      const value = await api<AgentSettings>("agent", { method: "POST", body: enabled ? { enabled, confirm: true } : { enabled } });
+      setSettings(current => current && { ...current, agentEnabled: value.agentEnabled });
+      setConfirmOn(false);
+    } catch (e) {
+      setSwitchError(t(`errors.${errorCode(e)}`));
+    } finally {
+      setSwitching(false);
+    }
+  }
+
+  const NumberInput = (field: keyof typeof form & SettingsField, label: string, help: string, placeholder?: string) => (
+    <div className="wa-field">
+      <label htmlFor={inputId(field)}>{label}</label>
+      <input id={inputId(field)} className="wa-input" inputMode="numeric" value={form[field] as string} placeholder={placeholder}
+        aria-invalid={!!errors[field]} aria-describedby={described(field, `${inputId(field)}-help`)}
+        onChange={e => set(field, e.target.value.replace(/[^\d]/g, "") as never)} />
+      {errorText(field)}
+      <p id={`${inputId(field)}-help`}>{help}</p>
+    </div>
+  );
 
   return (
     <form className="wa-settings" onSubmit={save} noValidate>
@@ -102,32 +137,66 @@ export function SettingsPanel() {
       <section className="wa-card wa-agent-switch" aria-labelledby="wa-agent-title">
         <div className="min-w-0">
           <h3 id="wa-agent-title" className="font-medium">{t("settings.agentTitle")}</h3>
-          <p className="mt-1 text-sm text-op-muted" id="wa-agent-help">{settings.agentAvailable ? t("settings.agentHelp") : t("settings.agentUnavailable")}</p>
+          <p className="mt-1 text-sm text-op-muted" id="wa-agent-help">
+            {settings.agentEnabled ? t("settings.agentOnHelp") : t("settings.agentOffHelp")}
+          </p>
+          {switchError && <p role="alert" className="mt-2 text-sm text-red-700">{switchError}</p>}
         </div>
-        <label className="wa-switch">
-          <input type="checkbox" role="switch" checked={settings.agentEnabled} disabled aria-describedby="wa-agent-help" onChange={() => {}} />
-          <span className="sr-only">{t("settings.agentTitle")}</span>
-        </label>
+        <div className="wa-agent-switch-actions">
+          <span className={`wa-state ${settings.agentEnabled ? "wa-state--ok" : "wa-state--muted"}`} role="status">
+            {t(settings.agentEnabled ? "settings.agentOn" : "settings.agentOff")}
+          </span>
+          {settings.agentEnabled
+            ? <button type="button" className="mp-btn mp-btn--secondary" disabled={switching} onClick={() => void switchAgent(false)}>{switching ? t("working") : t("settings.turnOff")}</button>
+            : <button type="button" className="mp-btn mp-btn--primary" disabled={switching} onClick={() => { setSwitchError(null); setConfirmOn(true); }}>{t("settings.turnOn")}</button>}
+        </div>
+      </section>
+
+      <section className="wa-card" aria-labelledby="wa-usage-title">
+        <h3 id="wa-usage-title" className="font-medium">{t("settings.usageTitle")}</h3>
+        <dl className="wa-usage">
+          {(["today", "week"] as const).map(range => (
+            <div key={range}>
+              <dt>{t(`settings.usage.${range}`)}</dt>
+              <dd>{t("settings.usage.replies", { count: settings.usage[range].replies })}</dd>
+              <dd>{t("settings.usage.escalations", { count: settings.usage[range].escalations })}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+
+      <section className="wa-card space-y-4" aria-labelledby="wa-voice-title">
+        <h3 id="wa-voice-title" className="font-medium">{t("settings.voiceTitle")}</h3>
+        <div className="wa-field">
+          <label htmlFor={inputId("agentName")}>{t("settings.agentName")}</label>
+          <input id={inputId("agentName")} className="wa-input" maxLength={40} value={form.agentName} placeholder={t("settings.agentNamePlaceholder")}
+            aria-invalid={!!errors.agentName} aria-describedby={described("agentName", "wa-agentName-help")} onChange={e => set("agentName", e.target.value)} />
+          {errorText("agentName")}
+          <p id="wa-agentName-help">{t("settings.agentNameHelp")}</p>
+        </div>
+        <fieldset className="wa-field">
+          <legend className="font-medium">{t("settings.effort")}</legend>
+          <p className="text-sm text-op-muted">{t("settings.effortHelp")}</p>
+          <div className="wa-effort">
+            {EFFORTS.map(level => (
+              <label key={level} className={form.effort === level ? "is-active" : undefined}>
+                <input type="radio" name="wa-effort" value={level} checked={form.effort === level} onChange={() => set("effort", level)} />
+                <span className="font-medium">{t(`settings.efforts.${level}.title`)}</span>
+                <span className="text-xs text-op-muted">{t(`settings.efforts.${level}.body`)}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
       </section>
 
       <section className="wa-card space-y-2">
-        <label htmlFor="wa-facts" className="font-medium">{t("settings.facts")}</label>
+        <label htmlFor={inputId("approvedFacts")} className="font-medium">{t("settings.facts")}</label>
         <p className="text-sm text-op-muted" id="wa-facts-help">{t("settings.factsHelp")}</p>
-        <textarea id="wa-facts" className="wa-input w-full" rows={7} maxLength={8000} aria-describedby={`wa-facts-help ${fieldError("approvedFacts") ?? ""}`}
-          aria-invalid={!!errors.approvedFacts} value={form.approvedFacts} onChange={e => set("approvedFacts", e.target.value)} />
+        <textarea id={inputId("approvedFacts")} className="wa-input w-full" rows={6} maxLength={8000}
+          aria-describedby={described("approvedFacts", "wa-facts-help")} aria-invalid={!!errors.approvedFacts}
+          value={form.approvedFacts} onChange={e => set("approvedFacts", e.target.value)} />
         {errorText("approvedFacts")}
         <p className="text-xs text-op-muted">{t("settings.factsVersion", { version: settings.approvedFactsVersion })}</p>
-      </section>
-
-      <section className="wa-card wa-grid">
-        <NumberField id="debounceSeconds" label={t("settings.debounce")} help={t("settings.debounceHelp")} value={form.debounceSeconds}
-          error={errors.debounceSeconds} onChange={v => set("debounceSeconds", v)} />
-        <NumberField id="maxDebounceSeconds" label={t("settings.maxDebounce")} help={t("settings.maxDebounceHelp")} value={form.maxDebounceSeconds}
-          error={errors.maxDebounceSeconds} onChange={v => set("maxDebounceSeconds", v)} />
-        <NumberField id="pauseHoursAfterHuman" label={t("settings.pause")} help={t("settings.pauseHelp")} value={form.pauseHoursAfterHuman}
-          placeholder={t("settings.pausePlaceholder")} error={errors.pauseHoursAfterHuman} onChange={v => set("pauseHoursAfterHuman", v)} />
-        <NumberField id="dailyBudgetRuns" label={t("settings.budget")} help={t("settings.budgetHelp")} value={form.dailyBudgetRuns}
-          error={errors.dailyBudgetRuns} onChange={v => set("dailyBudgetRuns", v)} />
       </section>
 
       <section className="wa-card space-y-3" aria-labelledby="wa-hours-title">
@@ -137,21 +206,21 @@ export function SettingsPanel() {
         </div>
         <div className="wa-grid">
           <div className="wa-field">
-            <label htmlFor="wa-start">{t("settings.from")}</label>
-            <input id="wa-start" type="time" className="wa-input" value={form.start} aria-invalid={!!errors.start}
-              aria-describedby={fieldError("start")} onChange={e => set("start", e.target.value)} />
+            <label htmlFor={inputId("start")}>{t("settings.from")}</label>
+            <input id={inputId("start")} type="time" className="wa-input" value={form.start} aria-invalid={!!errors.start}
+              aria-describedby={described("start")} onChange={e => set("start", e.target.value)} />
             {errorText("start")}
           </div>
           <div className="wa-field">
-            <label htmlFor="wa-end">{t("settings.to")}</label>
-            <input id="wa-end" type="time" className="wa-input" value={form.end} aria-invalid={!!errors.end}
-              aria-describedby={fieldError("end")} onChange={e => set("end", e.target.value)} />
+            <label htmlFor={inputId("end")}>{t("settings.to")}</label>
+            <input id={inputId("end")} type="time" className="wa-input" value={form.end} aria-invalid={!!errors.end}
+              aria-describedby={described("end")} onChange={e => set("end", e.target.value)} />
             {errorText("end")}
           </div>
           <div className="wa-field">
-            <label htmlFor="wa-zone">{t("settings.timeZone")}</label>
-            <select id="wa-zone" className="wa-input" value={form.timeZone} aria-invalid={!!errors.timeZone}
-              aria-describedby={fieldError("timeZone")} onChange={e => set("timeZone", e.target.value)}>
+            <label htmlFor={inputId("timeZone")}>{t("settings.timeZone")}</label>
+            <select id={inputId("timeZone")} className="wa-input" value={form.timeZone} aria-invalid={!!errors.timeZone}
+              aria-describedby={described("timeZone")} onChange={e => set("timeZone", e.target.value)}>
               {(ZONES.includes(form.timeZone) ? ZONES : [form.timeZone, ...ZONES]).map(zone => <option key={zone} value={zone}>{zone}</option>)}
             </select>
             {errorText("timeZone")}
@@ -159,21 +228,40 @@ export function SettingsPanel() {
         </div>
       </section>
 
-      <section className="wa-card space-y-3" aria-labelledby="wa-followup-title">
-        <h3 id="wa-followup-title" className="font-medium">{t("settings.followUp")}</h3>
-        <div className="wa-field">
-          <label htmlFor="wa-followup-days">{t("settings.followUpDays")}</label>
-          <input id="wa-followup-days" className="wa-input" inputMode="numeric" value={form.followUpDays}
-            placeholder={t("settings.followUpPlaceholder")} aria-invalid={!!errors.followUpDays}
-            aria-describedby={`wa-followup-help ${fieldError("followUpDays") ?? ""}`}
-            onChange={e => set("followUpDays", e.target.value)} />
-          <p id="wa-followup-help">{t("settings.followUpHelp")}</p>
-          {errorText("followUpDays")}
+      <section className="wa-card wa-grid" aria-label={t("settings.timingTitle")}>
+        {NumberInput("debounceSeconds", t("settings.debounce"), t("settings.debounceHelp"))}
+        {NumberInput("maxDebounceSeconds", t("settings.maxDebounce"), t("settings.maxDebounceHelp"))}
+        {NumberInput("pauseHoursAfterHuman", t("settings.pause"), t("settings.pauseHelp"), t("settings.pausePlaceholder"))}
+      </section>
+
+      <section className="wa-card space-y-3" aria-labelledby="wa-limits-title">
+        <div>
+          <h3 id="wa-limits-title" className="font-medium">{t("settings.limitsTitle")}</h3>
+          <p className="mt-1 text-sm text-op-muted">{t("settings.limitsHelp")}</p>
         </div>
+        <div className="wa-grid">
+          {NumberInput("dailyBudgetRuns", t("settings.budget"), t("settings.budgetHelp"))}
+          {NumberInput("maxRunsPerHour", t("settings.perHour"), t("settings.perHourHelp"))}
+          {NumberInput("maxRepliesPerWindow", t("settings.loopReplies"), t("settings.loopRepliesHelp"))}
+          {NumberInput("loopWindowMinutes", t("settings.loopWindow"), t("settings.loopWindowHelp"))}
+        </div>
+      </section>
+
+      <section className="wa-card space-y-2">
         <label className="wa-check-label">
-          <input type="checkbox" className="wa-check" checked={form.followUpNeedsApproval} onChange={e => set("followUpNeedsApproval", e.target.checked)} />
-          <span>{t("settings.followUpApproval")}</span>
+          <input type="checkbox" className="wa-check" checked={form.markReadOnReply} aria-describedby="wa-read-help"
+            onChange={e => set("markReadOnReply", e.target.checked)} />
+          <span className="font-medium">{t("settings.markRead")}</span>
         </label>
+        <p id="wa-read-help" className="text-sm text-op-muted">{t("settings.markReadHelp")}</p>
+      </section>
+
+      <section className="wa-card wa-card--muted" aria-labelledby="wa-followup-title">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 id="wa-followup-title" className="font-medium">{t("settings.followUp")}</h3>
+          <span className="wa-chip">{t("settings.soon")}</span>
+        </div>
+        <p className="mt-1 text-sm text-op-muted">{t("settings.followUpSoon")}</p>
       </section>
 
       <div className="wa-settings-actions">
@@ -181,21 +269,19 @@ export function SettingsPanel() {
         {saved && <p role="status" className="wa-notice-ok">{t("settings.saved")}</p>}
         <button type="submit" className="mp-btn mp-btn--primary" disabled={saving} aria-busy={saving}>{saving ? t("working") : t("settings.save")}</button>
       </div>
-    </form>
-  );
-}
 
-function NumberField({ id, label, help, value, placeholder, error, onChange }: {
-  id: SettingsField; label: string; help: string; value: string; placeholder?: string; error?: string; onChange: (value: string) => void;
-}) {
-  return (
-    <div className="wa-field">
-      <label htmlFor={`wa-${id}`}>{label}</label>
-      <input id={`wa-${id}`} className="wa-input" inputMode="numeric" value={value} placeholder={placeholder}
-        aria-invalid={!!error} aria-describedby={`wa-${id}-help${error ? ` wa-err-${id}` : ""}`}
-        onChange={e => onChange(e.target.value.replace(/[^\d]/g, ""))} />
-      {error && <p id={`wa-err-${id}`} className="wa-field-error" role="alert">{error}</p>}
-      <p id={`wa-${id}-help`}>{help}</p>
-    </div>
+      {confirmOn && (
+        <ConfirmDialog
+          title={t("settings.turnOnTitle")}
+          body={connectionOpen
+            ? t("settings.turnOnBody", { start: settings.businessHours.start, end: settings.businessHours.end, zone: settings.businessHours.timeZone })
+            : t("errors.not_connected")}
+          confirmLabel={t("settings.turnOnConfirm")}
+          busy={switching} error={switchError}
+          onConfirm={() => void switchAgent(true)}
+          onClose={() => setConfirmOn(false)}
+        />
+      )}
+    </form>
   );
 }

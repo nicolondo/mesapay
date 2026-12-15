@@ -12848,7 +12848,8 @@
       "network": "Não há conexão com o servidor. Verifique sua internet.",
       "unknown": "Algo deu errado. Tente de novo.",
       "identity_conflict": "Este número mudou de identidade no WhatsApp: revise-o antes de ligar o agente.",
-      "disconnect_pending": "Aguarde o fim da desvinculação para vincular de novo."
+      "disconnect_pending": "Aguarde o fim da desvinculação para vincular de novo.",
+      "not_connected": "Para ligar o agente, o WhatsApp precisa estar conectado. Veja a aba Conexão."
     },
     "connection": {
       "eyebrow": "Dispositivo conectado",
@@ -12892,7 +12893,9 @@
       "unlinkTitle": "Desvincular o WhatsApp?",
       "unlinkBody": "A sessão salva é apagada e o MESAPAY deixa de receber e enviar mensagens. As conversas salvas são mantidas. Para reconectar, você terá de ler um código novo.",
       "unlinkConfirm": "Sim, desvincular",
-      "retry": "Tentar conectar de novo"
+      "retry": "Tentar conectar de novo",
+      "authRetryAt": "Vamos tentar de novo sozinhos às {time}.",
+      "failedBatches": "{count, plural, one {# bloco de mensagens não pôde ser lido} other {# blocos de mensagens não puderam ser lidos}}. O resto continua funcionando normalmente."
     },
     "connectionError": {
       "logged_out": {
@@ -12913,7 +12916,7 @@
       },
       "auth_failed": {
         "title": "Não foi possível ler a sessão salva.",
-        "next": "Toque em “Tentar conectar de novo”. Se acontecer de novo, desvincule e vincule outra vez."
+        "next": "Vamos tentar de novo sozinhos. Se quiser, toque em “Tentar conectar de novo” agora."
       },
       "auth_error": {
         "title": "O WhatsApp não aceitou a sessão salva.",
@@ -12938,6 +12941,10 @@
       "logout_failed": {
         "title": "Não foi possível encerrar a sessão no WhatsApp.",
         "next": "No celular, abra Dispositivos conectados e desconecte o MESAPAY manualmente."
+      },
+      "auth_retry_exhausted": {
+        "title": "Depois de várias tentativas não foi possível recuperar a sessão.",
+        "next": "Desvincule e vincule de novo lendo um código novo."
       }
     },
     "list": {
@@ -12977,7 +12984,7 @@
     "bulk": {
       "label": "Ações com as conversas selecionadas",
       "count": "{count, plural, one {# conversa selecionada} other {# conversas selecionadas}}",
-      "outside": "{count, plural, one {# fora da vista} other {# fora da vista}}",
+      "outside": "{count, plural, one {# fora desta visualização} other {# fora desta visualização}}",
       "sales": "Agente em venda",
       "support": "Agente em suporte",
       "off": "Desligar agente",
@@ -13007,7 +13014,8 @@
       "history": "Histórico importado",
       "liveFromHere": "Daqui em diante, mensagens ao vivo",
       "goneTitle": "Esta conversa não existe mais",
-      "goneBody": "Ela pode ter sido unida a outra conversa do mesmo contato. Volte à lista para encontrá-la."
+      "goneBody": "Ela pode ter sido unida a outra conversa do mesmo contato. Volte à lista para encontrá-la.",
+      "revoked": "Mensagem apagada"
     },
     "author": {
       "contact": "Contato",
@@ -13042,8 +13050,7 @@
       "resend": "Enviar de novo",
       "uncertainHelp": "Não sabemos se chegou. Não reenviamos sozinhos para não duplicar: confira a conversa no celular antes de enviar de novo.",
       "resendTitle": "Enviar de novo?",
-      "resendBody": "Se a mensagem chegou, o contato vai recebê-la duas vezes. Confira primeiro a conversa no celular.",
-      "sent": "Enviada"
+      "resendBody": "Se a mensagem chegou, o contato vai recebê-la duas vezes. Confira primeiro a conversa no celular."
     },
     "outboxError": {
       "offline": "O WhatsApp não estava conectado.",
@@ -13113,49 +13120,131 @@
       "title": "Ajustes do agente",
       "lead": "Como o agente vai trabalhar quando for ativado. Você já pode deixá-lo pronto.",
       "agentTitle": "Agente do WhatsApp",
-      "agentHelp": "Liga ou desliga o agente em todas as conversas.",
-      "agentUnavailable": "Disponível quando o agente for ativado.",
       "facts": "Dados aprovados",
       "factsHelp": "A única coisa que o agente poderá citar além da ficha do MESAPAY: preços quando existirem, horários, promoções. Se algo não estiver aqui, o agente passa para você.",
       "factsVersion": "Versão {version}",
-      "debounce": "Espera para agrupar mensagens (segundos)",
-      "debounceHelp": "Se o contato mandar várias mensagens seguidas, o agente espera esse tempo para responder tudo junto.",
+      "debounce": "Espera antes de responder (segundos)",
+      "debounceHelp": "Se o contato manda várias mensagens seguidas, o agente espera esse tempo para responder tudo junto. Com 0 responde na hora.",
       "maxDebounce": "Espera máxima (segundos)",
       "maxDebounceHelp": "Mesmo que continuem chegando mensagens, responde no máximo nesse tempo.",
       "pause": "Pausa depois de você escrever (horas)",
       "pausePlaceholder": "Até você retomar",
-      "pauseHelp": "Se você escrever em uma conversa, o agente pausa nela. Vazio: até você retomar.",
-      "budget": "Respostas do agente por dia",
-      "budgetHelp": "Limite diário para controlar o custo. Com 0 o agente não responde.",
+      "pauseHelp": "Quando você escreve numa conversa, o agente pausa nela. Com 0 ou vazio, fica pausado até você retomar.",
+      "budget": "Respostas por dia",
+      "budgetHelp": "Máximo de respostas do agente em um dia. Com 0 não responde.",
       "hours": "Horário de resposta",
       "from": "De",
       "to": "Até",
       "followUp": "Acompanhamentos no modo suporte",
-      "followUpDays": "Dias sem conversa para propor um acompanhamento",
-      "followUpPlaceholder": "Por exemplo: 7, 30",
-      "followUpHelp": "Até cinco valores, em ordem crescente, separados por vírgulas. Vazio: sem acompanhamentos.",
-      "followUpApproval": "Pedir minha aprovação antes de enviar cada acompanhamento",
       "save": "Salvar ajustes",
       "saved": "Ajustes salvos.",
-      "hoursHelp": "O agente só responde dentro deste horário. Se o horário de fim for menor que o de início, o horário passa da meia-noite.",
+      "hoursHelp": "O agente só responde neste horário; o que chegar fora dele é respondido na abertura. Se o fim for antes do início, o horário passa da meia-noite; se forem iguais, responde o dia todo.",
       "timeZone": "Fuso horário",
       "fixErrors": "Revise os campos marcados.",
       "errors": {
         "required": "Este campo é obrigatório.",
         "range": "Digite um número dentro do intervalo permitido.",
         "tooLong": "O texto é longo demais.",
-        "maxBelowMin": "Deve ser maior ou igual à espera para agrupar.",
+        "maxBelowMin": "Deve ser maior ou igual à espera antes de responder.",
         "time": "Digite um horário válido.",
-        "sameTimes": "O início e o fim não podem ser iguais.",
-        "days": "Até cinco números, em ordem crescente, separados por vírgulas.",
         "rejected": "O servidor recusou este valor."
-      }
+      },
+      "agentOnHelp": "Responde só nas conversas em modo venda ou suporte e dentro do horário.",
+      "agentOffHelp": "Enquanto estiver desligado, não responde em nenhuma conversa. Você pode deixar tudo pronto e ligar quando quiser.",
+      "agentOn": "Ligado",
+      "agentOff": "Desligado",
+      "turnOn": "Ligar o agente",
+      "turnOff": "Desligar o agente",
+      "turnOnTitle": "Ligar o agente?",
+      "turnOnConfirm": "Sim, ligar",
+      "turnOnBody": "Vai responder só nas conversas em modo venda ou suporte, entre {start} e {end} ({zone}). Pausa numa conversa quando você escreve e pode ser desligado a qualquer momento; desligar cancela o que estiver pendente.",
+      "usageTitle": "Uso do agente",
+      "usage": {
+        "today": "Hoje",
+        "week": "Últimos 7 dias",
+        "replies": "{count, plural, one {# resposta} other {# respostas}}",
+        "escalations": "{count, plural, one {# conversa passada para você} other {# conversas passadas para você}}"
+      },
+      "voiceTitle": "Como se apresenta",
+      "agentName": "Nome com que assina",
+      "agentNamePlaceholder": "Sem nome",
+      "agentNameHelp": "Opcional. Se ficar vazio, assina sem nome. Nunca finge ser uma pessoa.",
+      "effort": "Profundidade de raciocínio",
+      "effortHelp": "Quanto o agente pensa antes de responder. Mais profundidade: respostas mais cuidadosas, mas demora um pouco mais e gasta mais.",
+      "efforts": {
+        "low": {
+          "title": "Rápida",
+          "body": "Para perguntas simples."
+        },
+        "medium": {
+          "title": "Equilibrada",
+          "body": "Recomendada para a maioria."
+        },
+        "high": {
+          "title": "Cuidadosa",
+          "body": "Pensa mais em cada resposta."
+        },
+        "xhigh": {
+          "title": "Muito cuidadosa",
+          "body": "Mais lenta; para casos delicados."
+        },
+        "max": {
+          "title": "Máxima",
+          "body": "A mais lenta e cara."
+        }
+      },
+      "timingTitle": "Quando responde",
+      "limitsTitle": "Limites",
+      "limitsHelp": "Protegem seu número e o gasto. Quando um é atingido, o agente para de responder até ele se liberar.",
+      "perHour": "Turnos por hora numa conversa",
+      "perHourHelp": "Máximo de vezes por hora que o agente atende a mesma conversa. Com 0 não responde.",
+      "loopReplies": "Respostas seguidas",
+      "loopRepliesHelp": "Se responder essa quantidade de vezes no tempo abaixo, ele para naquela conversa (evita conversas sem fim com outro robô).",
+      "loopWindow": "Tempo para contar respostas seguidas (minutos)",
+      "loopWindowHelp": "Janela de tempo do limite acima.",
+      "markRead": "Marcar como lida ao responder",
+      "markReadHelp": "O contato verá o duplo visto azul quando o agente responder, e essa conversa deixará de aparecer como não lida no seu celular.",
+      "soon": "Em breve",
+      "followUpSoon": "O agente poderá propor mensagens de acompanhamento no modo suporte. Isso será ativado numa próxima entrega."
     },
     "help": "Como funciona",
     "modeShort": {
       "off": "Desligado",
       "sales": "Venda",
       "support": "Suporte"
+    },
+    "identity": {
+      "review": "Marcar como revisado",
+      "reviewShort": "Revisado",
+      "reviewFor": "Marcar como revisada a conversa de {name}",
+      "reviewTitle": "Marcar como revisado?",
+      "reviewBody": "Confirme que este número continua sendo da mesma pessoa ou empresa. Se a conversa tem o agente em venda ou suporte, o agente volta a responder.",
+      "reviewConfirm": "Sim, está revisado"
+    },
+    "agentStatus": {
+      "label": "Estado do agente nesta conversa",
+      "global_off": "O agente está desligado para todas as conversas (Ajustes).",
+      "identity": "O agente não responde até você revisar a mudança de identidade.",
+      "running": "O agente está respondendo agora.",
+      "waiting": "O agente vai responder em breve.",
+      "waitingAt": "O agente vai responder por volta das {time}.",
+      "no_budget": "O agente não respondeu: o limite de respostas de hoje foi atingido.",
+      "outsideHours": "Fora do horário de resposta: o agente vai responder a partir das {time}.",
+      "ready": "O agente vai responder à próxima mensagem do contato.",
+      "pausedUntil": "Pausado porque {reason}, até as {time}.",
+      "pausedManual": "Pausado porque {reason}, até você retomar.",
+      "escalated": "O agente passou esta conversa para você: {reason}.",
+      "lastReply": "Última resposta do agente",
+      "lastTurn": "Último turno",
+      "outcome": {
+        "replied": "respondeu",
+        "escalated": "passou a conversa para você",
+        "no_reply": "não precisou responder",
+        "superseded": "foi substituído por uma mensagem nova",
+        "aborted_human": "parou porque você escreveu",
+        "error": "falhou e será tentado de novo",
+        "budget": "um limite de respostas foi atingido"
+      }
     }
   }
 }

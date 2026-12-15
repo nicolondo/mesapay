@@ -24,6 +24,7 @@ import {
   isRecentlyPaidVisible,
   minutesSincePaid,
 } from "@/lib/tables/phonePaid";
+import { PhonePaidDetailTrigger } from "./PhonePaidDetailSheet";
 import { TableDetailSheet, type AllTable } from "./TableDetailSheet";
 import { resolveOpenDetail, type OpenTileRef } from "./openDetail";
 import { useActiveSectionCollapsed } from "./activeSectionMemory";
@@ -997,8 +998,12 @@ function RecentlyPaidTile({
     ? {}
     : { target: "_blank" as const, rel: "noreferrer" };
   const base =
-    "aspect-[4/3] rounded-xl border p-2 flex flex-col items-center justify-center text-center relative transition-colors ";
+    "rounded-xl border p-2 flex flex-col items-center justify-center text-center relative transition-colors h-full w-full ";
+  const tableLabel = counterMode
+    ? tr("tileCounterShort")
+    : tr("tableFull", { number: tile.number });
   return (
+    <div className="relative aspect-[4/3] w-full">
     <Link
       href={href}
       prefetch={false}
@@ -1060,6 +1065,15 @@ function RecentlyPaidTile({
         }
       />
     </Link>
+    {tile.paidFromPhone && (
+      <PhonePaidDetailTrigger
+        tableId={tile.id}
+        tableLabel={tableLabel}
+        className="absolute top-1 right-1"
+        variant="op"
+      />
+    )}
+    </div>
   );
 }
 

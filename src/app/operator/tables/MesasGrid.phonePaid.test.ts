@@ -142,6 +142,13 @@ describe("MesasGrid — mesa que acaba de pagar desde el celular", () => {
     expect(html).toContain("elapsedAgo:10");
   });
 
+  it("muestra el icono de detalle solo cuando pagó desde el celular", () => {
+    const withIcon = render([recentlyPaid(9, 1, true)]);
+    const withoutIcon = render([recentlyPaid(9, 1, false)]);
+    expect(withIcon).toContain("viewPhonePaidDetail");
+    expect(withoutIcon).not.toContain("viewPhonePaidDetail");
+  });
+
   it("una recién pagada de hace más de 15 minutos ya se dibuja libre sin esperar al servidor", () => {
     const html = render([recentlyPaid(9, 16, false)]);
     expect(html).toContain("tileFree");

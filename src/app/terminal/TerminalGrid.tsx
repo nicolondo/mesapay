@@ -25,6 +25,7 @@ import type { TerminalChargeState } from "@/lib/tables/terminalCharge";
 import type { TerminalAmountView } from "@/lib/payments/terminalAmount";
 import { TerminalAmountNote, terminalChargeOutcomeText } from "@/components/payments/TerminalAmountNote";
 import { TerminalPrintActions } from "./TerminalPrintActions";
+import { PhonePaidDetailTrigger } from "@/app/operator/tables/PhonePaidDetailSheet";
 
 export type TableState = TerminalTableState;
 
@@ -413,13 +414,15 @@ function TableTile({
   // Cuenta abierta que se puede cobrar y no muestra ya "Cobrar $X" (las que
   // pidieron datáfono o efectivo lo dicen arriba): pie "Toca para cobrar".
   const showTapToCharge = t.charge.canCharge && requestedAmount == null;
+  const tableLabel = tr("tableNumber", { number: t.number });
   return (
+    <div className="relative">
     <button
       type="button"
       onClick={onOpen}
       disabled={disabled}
       className={
-        "flex flex-col text-left rounded-2xl border-2 p-4 min-h-[140px] transition-[color,background-color,border-color,transform] enabled:cursor-pointer enabled:active:scale-[0.98] disabled:cursor-default disabled:opacity-60 " +
+        "w-full flex flex-col text-left rounded-2xl border-2 p-4 min-h-[140px] transition-[color,background-color,border-color,transform] enabled:cursor-pointer enabled:active:scale-[0.98] disabled:cursor-default disabled:opacity-60 " +
         (highlight ? PHONE_PAID_TINT : STATE_TINT[t.state]) +
         ringClass
       }
@@ -504,6 +507,15 @@ function TableTile({
         </div>
       )}
     </button>
+    {t.state === "paid" && t.paidFromPhone && (
+      <PhonePaidDetailTrigger
+        tableId={t.tableId}
+        tableLabel={tableLabel}
+        className="absolute top-2 right-2"
+        variant="terminal"
+      />
+    )}
+    </div>
   );
 }
 

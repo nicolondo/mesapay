@@ -37,7 +37,7 @@ export function CountItemPicker({ title, intro, items, busy, onPick, onClose }: 
   return (
     <AppDialog label={title} onClose={() => { if (!busy) onClose(); }} dismissOnBackdrop={false} className="mp-sheet mp-sheet--md-center">
       <div className="flex max-h-[85dvh] flex-col">
-        <div className="flex items-start justify-between gap-3 border-b border-op-border py-4 pl-5 pr-3">
+        <div className="flex items-start justify-between gap-3 border-b border-op-border py-4 pl-5 pr-3 shrink-0">
           <div className="min-w-0">
             <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
             <p className="mt-0.5 text-sm text-op-muted">{intro}</p>
@@ -157,7 +157,7 @@ export function CountAddCategoriesDialog({ options, busy, onConfirm, onClose }: 
   return (
     <AppDialog label={t("countAddCategoriesTitle")} onClose={() => { if (!busy) onClose(); }} dismissOnBackdrop={false} className="mp-sheet mp-sheet--md-center">
       <div className="flex max-h-[85dvh] flex-col">
-        <div className="flex items-start justify-between gap-3 border-b border-op-border py-4 pl-5 pr-3">
+        <div className="flex items-start justify-between gap-3 border-b border-op-border py-4 pl-5 pr-3 shrink-0">
           <div className="min-w-0">
             <h2 className="text-lg font-semibold tracking-tight">{t("countAddCategoriesTitle")}</h2>
             <p className="mt-0.5 text-sm text-op-muted">{t("countAddCategoriesIntro")}</p>
@@ -173,7 +173,7 @@ export function CountAddCategoriesDialog({ options, busy, onConfirm, onClose }: 
             <div className="overflow-hidden rounded-2xl border border-op-border">
               {options.map((option) => (
                 <label
-                  key={option.category ?? ""}
+                  key={option.category ?? "\u0000"}
                   className="flex min-h-[48px] cursor-pointer items-center gap-3 border-b border-op-border px-4 py-2.5 last:border-b-0 hover:bg-op-bg"
                 >
                   <input

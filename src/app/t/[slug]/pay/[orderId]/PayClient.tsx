@@ -22,6 +22,7 @@ import type { Locale } from "@/i18n/config";
 import Link from "next/link";
 import { fmtCOP, formatMoney, formatNumber } from "@/lib/format";
 import { scrollDialogStickyHeaderPaperSpaceY } from "@/components/ui/scrollDialogStickyHeader";
+import { serialGuestsKey } from "./serialGuests";
 import { isCashMethod } from "@/lib/payments/methods";
 import { ApplePayButton } from "./ApplePayButton";
 import { BreBSheet, type BreBCloseReason } from "@/components/payments/BreBSheet";
@@ -630,7 +631,7 @@ export function PayClient({
   // Comensales ya cobrados del modo individual: chip marcado y, cuando el
   // elegido quedó pagado, se pasa solo al siguiente pendiente.
   const serialGuestsPaid = serial.plan?.mode === "mine" ? serial.plan.guestsPaid : [];
-  const serialGuestsPaidKey = serialGuestsPaid.join("");
+  const serialGuestsPaidKey = serialGuestsKey(serialGuestsPaid);
   useEffect(() => {
     if (!operatorMode || mode !== "mine" || !serialGuestsPaid.includes(myGuest)) return;
     const nextGuest = guestTotals.find((g) => !serialGuestsPaid.includes(g.name));

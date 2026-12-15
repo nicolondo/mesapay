@@ -1623,6 +1623,8 @@ model Order {
   /// comensal pide otro plato, el descuento tiene que seguirlo).
   ///
   /// El mesero puede quitarlo: ambos vuelven a null / 0.
+  /// Puntos base exactos del descuento comercial. Null conserva el porcentaje histórico.
+  discountBps   Int?
   discountPct   Int?
   discountCents Int  @default(0)
 

@@ -1,3 +1,4 @@
+import { orderDiscountPct } from "@/lib/discountMath";
 import { computeDiscountCents } from "./dinerDiscount";
 import type { Prisma } from "@prisma/client";
 import { lockOrder } from "./orderLock";
@@ -15,7 +16,7 @@ export async function recomputeOrderLinesInTx(tx: Prisma.TransactionClient, orde
     OR: [{ roundId: null }, { round: { status: { not: "cancelled" } } }],
   } });
   const totals = orderTaxTotals(items.map(i => ({ amountCents: i.priceCentsSnapshot * i.qty, taxKind: i.taxKind, taxPct: i.taxPct })), { kind: "none", pct: 0 });
-  const discountCents = computeDiscountCents(totals.subtotalCents, order.discountPct);
+  const discountCents = computeDiscountCents(totals.subtotalCents, orderDiscountPct(order));
   return tx.order.update({ where: { id: orderId }, data: {
     subtotalCents: totals.subtotalCents,
     taxCents: totals.taxOnTopCents,

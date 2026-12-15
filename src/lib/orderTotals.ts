@@ -1,3 +1,4 @@
+import { orderDiscountPct } from "@/lib/discountMath";
 import type { Prisma, PaymentMethod } from "@prisma/client";
 import { db } from "./db";
 import { lockOrder } from "./orderLock";
@@ -275,7 +276,7 @@ export type LiveTotalsItem = {
  */
 export function liveOrderTotals(
   items: readonly LiveTotalsItem[],
-  order: { discountPct: number | null; tipCents: number },
+  order: { discountPct: number | null; discountBps?: number | null; tipCents: number },
 ): { subtotalCents: number; taxCents: number; discountCents: number; totalCents: number } {
   const taxed = orderTaxTotals(
     items.map((i) => ({
@@ -291,7 +292,7 @@ export function liveOrderTotals(
   const taxCents = taxed.taxOnTopCents;
   // El descuento es un PORCENTAJE, así que si el subtotal cambió (otro
   // plato, una ronda cancelada) el valor en pesos tiene que seguirlo.
-  const discountCents = computeDiscountCents(subtotalCents, order.discountPct);
+  const discountCents = computeDiscountCents(subtotalCents, orderDiscountPct(order));
   return {
     subtotalCents,
     taxCents,
@@ -330,6 +331,7 @@ export async function readLiveOrderTotals(orderId: string): Promise<{
       discountCents: true,
       totalCents: true,
       tipCents: true,
+      discountBps: true,
       discountPct: true,
       simpleInvoice: { select: { id: true } },
       items: {
@@ -355,7 +357,7 @@ export async function readLiveOrderTotals(orderId: string): Promise<{
   }
   return {
     ...liveOrderTotals(order.items, {
-      discountPct: order.discountPct,
+      discountPct: orderDiscountPct(order),
       tipCents: order.tipCents,
     }),
     frozen: false,
@@ -376,6 +378,7 @@ export async function syncOrderSubtotalFromLiveItems(
       taxCents: true,
       tipCents: true,
       totalCents: true,
+      discountBps: true,
       discountPct: true,
       discountCents: true,
       // Cuenta facturada (factura antes de cobrar): lo cobrable quedó
@@ -411,7 +414,7 @@ export async function syncOrderSubtotalFromLiveItems(
     },
   });
   const live = liveOrderTotals(items, {
-    discountPct: order.discountPct,
+    discountPct: orderDiscountPct(order),
     tipCents: order.tipCents,
   });
   const { subtotalCents: liveSubtotal, taxCents: liveTax } = live;

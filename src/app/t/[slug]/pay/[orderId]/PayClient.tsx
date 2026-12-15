@@ -43,7 +43,6 @@ import {
 import {
   billingDocument,
   creditAvailableCents,
-  discountBpsToPctText,
   type BillingCustomerRecord,
 } from "@/components/billingCustomers/types";
 import {
@@ -1336,7 +1335,7 @@ export function PayClient({
       if (d?.applied) {
         setCustomerNotice(
           t("customerDiscountApplied", {
-            pct: discountBpsToPctText(linked.discountBps),
+            pct: linked.discountBps / 100,
             amount: fmtCOP(d.discountCents),
             total: fmtCOP(Math.max(0, d.subtotalCents - d.discountCents)),
           }),
@@ -4107,7 +4106,7 @@ function CustomerCard({
             <div className="text-xs text-muted">
               {customer.docType} {billingDocument(customer)}
               {customer.discountEnabled && customer.discountBps > 0
-                ? ` · ${t("customerDiscountBadge", { pct: discountBpsToPctText(customer.discountBps) })}`
+                ? ` · ${t("customerDiscountBadge", { pct: customer.discountBps / 100 })}`
                 : ""}
             </div>
             {customer.creditEnabled && <CustomerCreditLine customer={customer} />}

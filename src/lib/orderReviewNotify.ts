@@ -1,3 +1,4 @@
+import { orderDiscountPct } from "@/lib/discountMath";
 import { getTranslations } from "next-intl/server";
 import { db } from "./db";
 import { formatDate } from "./format";
@@ -33,7 +34,7 @@ export async function notifyMeserosIfReviewNeeded(args: {
       {
         flags: fresh.map((f) => f.kind),
         customerName: row.discountBillingCustomer?.customerName ?? null,
-        discountPct: row.discountPct,
+        discountPct: orderDiscountPct(row),
         discountAppliedAt: row.discountAppliedAt?.toISOString() ?? null,
         openedAt: row.createdAt.toISOString(),
       },

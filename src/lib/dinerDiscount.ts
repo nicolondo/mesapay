@@ -1,3 +1,4 @@
+import { orderDiscountPct } from "@/lib/discountMath";
 /**
  * Descuento por comensal identificado en la cuenta.
  *
@@ -82,7 +83,7 @@ export async function applyDinerToOrder(args: {
       totalCents: Math.max(0, order.subtotalCents - discountCents) + order.taxCents + order.tipCents,
       // El descuento de la cuenta pasa a ser el del comensal: deja de ser el
       // de un cliente de facturación (y ya no se revierte con el cobro).
-      discountBillingCustomerId: null, discountAppliedAt: null,
+      discountBps: null, discountBillingCustomerId: null, discountAppliedAt: null,
     } });
     return { dinerId: diner.id, name: diner.name, discountPct: pct, discountCents };
   });
@@ -106,7 +107,7 @@ export async function removeOrderDiscount(args: {
     if (await tx.simpleInvoice.count({ where: { orderId: order.id } })) return false;
     await tx.order.update({ where: { id: order.id }, data: {
       discountPct: null, discountCents: 0,
-      discountBillingCustomerId: null, discountAppliedAt: null,
+      discountBps: null, discountBillingCustomerId: null, discountAppliedAt: null,
       totalCents: order.subtotalCents + order.taxCents + order.tipCents,
     } });
     return true;
@@ -120,10 +121,10 @@ export async function removeOrderDiscount(args: {
  * cuenta.
  */
 export function recalcDiscountForSubtotal(
-  order: { discountPct: number | null },
+  order: { discountPct: number | null; discountBps?: number | null },
   subtotalCents: number,
 ): number {
-  return computeDiscountCents(subtotalCents, order.discountPct);
+  return computeDiscountCents(subtotalCents, orderDiscountPct(order));
 }
 
 /**

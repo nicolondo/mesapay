@@ -1,3 +1,4 @@
+import { orderDiscountPct } from "@/lib/discountMath";
 import { displayOrderCode } from "@/lib/orderCode";
 import { canAccessOrder } from "@/lib/guestAccess";
 import { db } from "@/lib/db";
@@ -440,7 +441,7 @@ export default async function OrderView({
           locale={locale}
           grossSubtotalCents={order.subtotalCents + order.taxCents}
           discountCents={order.discountCents}
-          discountPct={order.discountPct}
+          discountPct={orderDiscountPct(order)}
           paidFoodCents={paidFood}
           baseCents={outstandingCents}
           tipBase={tipBase}
@@ -461,8 +462,8 @@ export default async function OrderView({
             <div className="font-display text-3xl">{fmtCOP(netSubtotalCents)}</div>
             {order.discountCents > 0 && (
               <div className="font-mono text-[10px] text-terracotta mt-1">
-                {order.discountPct
-                  ? t("discountRowPct", { pct: order.discountPct })
+                {orderDiscountPct(order)
+                  ? t("discountRowPct", { pct: orderDiscountPct(order) ?? 0 })
                   : t("discountRow")}{" "}
                 {"− " + fmtCOP(order.discountCents)}
               </div>

@@ -1,3 +1,4 @@
+import { orderDiscountPct } from "@/lib/discountMath";
 import { db } from "@/lib/db";
 import { notFound } from "next/navigation";
 import { getTranslations } from "next-intl/server";
@@ -376,7 +377,7 @@ export async function PayFlow({
       subtotalCents={Math.max(0, order.subtotalCents + order.taxCents - order.discountCents)}
       grossSubtotalCents={order.subtotalCents}
       discountCents={order.discountCents}
-      discountPct={order.discountPct}
+      discountPct={orderDiscountPct(order)}
       discountOrigin={operatorMode ? discountOriginOf(order) : null}
       review={review}
       revertedCustomerName={revertedCustomerName}

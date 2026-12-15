@@ -118,6 +118,7 @@ async function DELETEHandler(
     where: { id: order.id },
     data: {
       dinerId: null,
+      discountBps: null,
       discountPct: null,
       discountCents: 0,
       discountBillingCustomerId: null,

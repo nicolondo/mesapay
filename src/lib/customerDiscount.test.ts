@@ -1,3 +1,5 @@
+import { liveOrderTotals } from "./orderTotals";
+import { recalcDiscountForSubtotal } from "./dinerDiscount";
 // Descuento del cliente de facturación sobre la cuenta: usa las mismas dos
 // columnas del descuento por comensal, es idempotente y no pisa un
 // descuento mayor que ya tuviera la cuenta.
@@ -71,6 +73,7 @@ describe("applyCustomerDiscount", () => {
     expect(tx.order.update).toHaveBeenCalledWith({
       where: { id: "o1" },
       data: {
+        discountBps: 1000,
         discountPct: 10,
         discountCents: 10_000,
         totalCents: 90_000,
@@ -155,6 +158,7 @@ describe("revertCustomerDiscountInTx", () => {
     expect(tx.order.update).toHaveBeenCalledWith({
       where: { id: "o1" },
       data: {
+        discountBps: null,
         discountPct: null,
         discountCents: 0,
         discountBillingCustomerId: null,
@@ -266,5 +270,38 @@ describe("revertCustomerDiscountInTx — factura pedida a nombre del cliente", (
     tx.invoiceRequest.findMany.mockResolvedValue([]);
     expect((await revertCustomerDiscountInTx(tx as unknown as Tx, "o1", { reason: "checkout_abandoned" })).reverted).toBe(true);
     expect(tx.billingCustomer.findUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe("tasa exacta de la cuenta al recalcular el checkout", () => {
+  const items = [{ qty: 1, priceCentsSnapshot: 100_003, taxKind: null, taxPct: null }];
+  it.each([1000, 1250, 2000, 3333, 0, 10000])("mantiene %i bps al abrir y al cobrar", async (discountBps) => {
+    const customer = { id: "cust", discountEnabled: true, discountBps };
+    const subtotalCents = items[0].priceCentsSnapshot;
+    const initial = { ...baseOrder, subtotalCents, tipCents: 250 };
+    tx.order.findUnique.mockResolvedValue(initial);
+    await applyCustomerDiscount(tx as unknown as Tx, "o1", "r1", customer);
+    const account = { ...initial, ...tx.order.update.mock.calls[0]?.[0].data };
+    const expected = customerDiscountCents(subtotalCents, customer);
+    expect(account.discountCents).toBe(expected);
+    expect(liveOrderTotals(items, account)).toMatchObject({
+      discountCents: expected, totalCents: subtotalCents - expected + 250,
+    });
+    expect(recalcDiscountForSubtotal(account, subtotalCents)).toBe(expected);
+    if (discountBps) expect(account.discountPct).toBe(Math.round(discountBps / 100));
+  });
+
+  it("distingue dos tasas que redondean al mismo importe y al mismo entero", async () => {
+    tx.order.findUnique.mockResolvedValue({
+      ...baseOrder, subtotalCents: 100, discountPct: 13, discountBps: 1250, discountCents: 13,
+    });
+    await applyCustomerDiscount(tx as unknown as Tx, "o1", "r1", { id: "cust", discountEnabled: true, discountBps: 1275 });
+    expect(tx.order.update.mock.calls[0][0].data.discountBps).toBe(1275);
+  });
+
+  it("conserva el 13 % de una cuenta histórica sin puntos base", () => {
+    const old = { discountPct: 13, tipCents: 0 };
+    expect(liveOrderTotals(items, { ...old, discountBps: null })).toEqual(liveOrderTotals(items, old));
+    expect(liveOrderTotals(items, old).discountCents).toBe(13_000);
   });
 });

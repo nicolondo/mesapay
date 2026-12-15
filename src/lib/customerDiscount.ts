@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { computeDiscountCents } from "./dinerDiscount";
+import { computeDiscountCents, orderDiscountPct } from "./discountMath";
 import { lockOrder } from "./orderLock";
 import { compactDocumentNumber, normalizeCustomerDocument, type CustomerDocType } from "./customerDocument";
 
@@ -19,10 +19,8 @@ import { compactDocumentNumber, normalizeCustomerDocument, type CustomerDocType 
  * descuento pertenece a ESE cobro — si no se completa (pago rechazado,
  * pantalla abandonada) se deshace con `revertCustomerDiscountInTx`.
  *
- * Límite heredado: `Order.discountPct` es ENTERO. El valor en pesos se
- * calcula exacto con los puntos base; el porcentaje guardado es el
- * redondeado (12,5 % → 13) y es el que usaría un recalc posterior si el
- * subtotal cambiara después de aplicar el descuento.
+ * Order.discountPct sigue siendo entero por compatibilidad. Los recálculos
+ * usan la tasa exacta de Order.discountBps si existe.
  */
 export type DiscountCustomer = {
   /** El cliente de facturación: queda como ORIGEN del descuento en la cuenta. */
@@ -84,6 +82,7 @@ export async function applyCustomerDiscount(
       taxCents: true,
       tipCents: true,
       discountPct: true,
+      discountBps: true,
       discountCents: true,
     },
   });
@@ -91,14 +90,15 @@ export async function applyCustomerDiscount(
     return { applied: false, reason: "not_applicable", discountPct: null, discountCents: 0, subtotalCents: 0 };
   }
   const current = {
-    discountPct: order.discountPct,
+    discountPct: orderDiscountPct(order),
     discountCents: order.discountCents,
     subtotalCents: order.subtotalCents,
   };
   const wanted = customerDiscountCents(order.subtotalCents, customer);
   if (wanted <= 0) return { applied: false, reason: "no_discount", ...current };
   const pct = Math.round(bpsToPct(customer.discountBps));
-  if (order.discountCents === wanted && order.discountPct === pct) {
+  // Dos tasas distintas pueden redondear al mismo entero y al mismo centavo.
+  if (order.discountCents === wanted && current.discountPct === bpsToPct(customer.discountBps)) {
     return { applied: true, changed: false, discountPct: pct, discountCents: wanted, subtotalCents: order.subtotalCents };
   }
   if (order.discountCents > wanted) return { applied: false, reason: "existing_greater", ...current };
@@ -118,6 +118,7 @@ export async function applyCustomerDiscount(
   await tx.order.update({
     where: { id: orderId },
     data: {
+      discountBps: customer.discountBps,
       discountPct: pct,
       discountCents: wanted,
       totalCents: Math.max(0, order.subtotalCents - wanted) + order.taxCents + order.tipCents,
@@ -218,6 +219,7 @@ export async function revertCustomerDiscountInTx(
   await tx.order.update({
     where: { id: orderId },
     data: {
+      discountBps: null,
       discountPct: null,
       discountCents: 0,
       discountBillingCustomerId: null,

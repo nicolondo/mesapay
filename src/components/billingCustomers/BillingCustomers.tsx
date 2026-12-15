@@ -32,7 +32,7 @@ import {
   Th,
   useListNavigation,
 } from "./ListControls";
-import { billingDocument, creditAvailableCents, discountBpsToPctText } from "./types";
+import { billingDocument, creditAvailableCents } from "./types";
 
 /**
  * Clientes de facturación de /operator/clientes.
@@ -374,7 +374,7 @@ function Badges({ customer }: { customer: BillingCustomerListRow }) {
       )}
       {discount && (
         <span className="inline-flex items-center rounded-full border border-ok/25 bg-ok/10 px-2 py-0.5 text-[11px] text-[color-mix(in_srgb,var(--ok)_80%,var(--op-text))]">
-          {t("discountBadge", { pct: discountBpsToPctText(customer.discountBps) })}
+          {t("discountBadge", { pct: customer.discountBps / 100 })}
         </span>
       )}
     </span>

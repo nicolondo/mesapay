@@ -7742,6 +7742,8 @@
     "invReviewHint": "Revisa lo que leyó la IA contra la imagen y ajusta lo que haga falta. Nada se crea hasta que confirmes.",
     "invReviewImageAlt": "Factura de compra",
     "invReviewViewPdf": "Ver PDF de la factura",
+    "invReviewPreviewExpand": "Ampliar previsualización",
+    "invReviewPreviewCollapse": "Contraer previsualización",
     "invReviewSupplierSection": "Proveedor",
     "invReviewSupplierMatched": "Proveedor emparejado",
     "invReviewCreateSupplier": "Crear proveedor nuevo",

@@ -7742,6 +7742,8 @@
     "invReviewHint": "Check what the AI read against the image and fix anything needed. Nothing is created until you confirm.",
     "invReviewImageAlt": "Purchase invoice",
     "invReviewViewPdf": "View invoice PDF",
+    "invReviewPreviewExpand": "Expand preview",
+    "invReviewPreviewCollapse": "Collapse preview",
     "invReviewSupplierSection": "Supplier",
     "invReviewSupplierMatched": "Matched supplier",
     "invReviewCreateSupplier": "Create new supplier",

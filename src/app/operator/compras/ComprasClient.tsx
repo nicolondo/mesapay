@@ -1317,6 +1317,11 @@ function InvoiceReviewSheet({
 
   const { uploadId, fileUrl, extraction, match } = result;
   const isPdf = /\.pdf(\?|$)/i.test(fileUrl);
+  /** En móvil: contraer la evidencia para llegar antes a los campos. */
+  const [previewCompact, setPreviewCompact] = useState(false);
+  const previewMediaClass = previewCompact
+    ? "w-full h-36 md:h-[calc(92dvh-11.5rem)]"
+    : "w-full h-[65dvh] md:h-[calc(92dvh-11.5rem)]";
 
   // Proveedor: emparejado o crear nuevo (toggle entre existente/nuevo).
   const [supplier, setSupplier] = useState<SupplierRef | null>(
@@ -1935,15 +1940,22 @@ function InvoiceReviewSheet({
         </div>
         <p className="text-[11px] text-op-muted mb-4">{t("invReviewHint")}</p>
 
-        <div className="grid md:grid-cols-2 gap-4">
+        <div className="grid md:grid-cols-2 gap-4 items-start">
           {/* Evidencia: imagen o PDF original */}
-          <div className="order-1 md:order-2">
+          <div className="order-1 md:order-2 md:sticky md:top-[4.75rem] md:self-start z-[1] min-w-0">
+            <button
+              type="button"
+              className="md:hidden mb-2 text-xs font-medium text-terracotta min-h-[44px]"
+              onClick={() => setPreviewCompact((c) => !c)}
+            >
+              {previewCompact ? t("invReviewPreviewExpand") : t("invReviewPreviewCollapse")}
+            </button>
             {isPdf ? (
               <div className="rounded-2xl border border-op-border overflow-hidden bg-op-bg">
                 <iframe
                   src={fileUrl}
                   title={t("invReviewImageAlt")}
-                  className="w-full h-56 md:h-[min(56dvh,440px)]"
+                  className={previewMediaClass}
                 />
                 <a
                   href={fileUrl}
@@ -1965,7 +1977,7 @@ function InvoiceReviewSheet({
                 <img
                   src={fileUrl}
                   alt={t("invReviewImageAlt")}
-                  className="w-full max-h-[70dvh] object-contain"
+                  className={`${previewMediaClass} object-contain`}
                 />
               </a>
             )}

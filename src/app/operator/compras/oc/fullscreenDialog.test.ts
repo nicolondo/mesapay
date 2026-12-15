@@ -131,6 +131,15 @@ describe("diálogos a pantalla completa en el celular", () => {
     expect(leer("src/app/workspace.css")).toMatch(/\.mp-sheet\s*\{[^}]*padding-bottom:\s*env\(safe-area-inset-bottom/);
   });
 
+  it("el visor de evidencia en revisión de factura es más alto y queda fijo al desplazar en escritorio", () => {
+    const compras = leer("src/app/operator/compras/ComprasClient.tsx");
+    expect(compras).not.toMatch(/h-56 md:h-\[min\(56dvh,440px\)\]/);
+    expect(compras).toMatch(/h-\[65dvh\]/);
+    expect(compras).toMatch(/calc\(92dvh-11\.5rem\)/);
+    expect(compras).toMatch(/md:sticky md:top-\[4\.75rem\]/);
+    expect(compras).toMatch(/invReviewPreviewExpand/);
+  });
+
   it("las hojas de Compras reservan el área segura sólo mientras tocan el borde", () => {
     // Terminan en el borde inferior del viewport fijo; desde md: quedan
     // centradas y ahí el relleno extra sería espacio muerto. La de

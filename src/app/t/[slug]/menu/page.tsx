@@ -1,3 +1,4 @@
+import { orderDiscountPct } from "@/lib/discountMath";
 import { canAccessTable } from "@/lib/guestAccess";
 import { db } from "@/lib/db";
 import { loadOrderReview } from "@/lib/orderReview";
@@ -294,7 +295,7 @@ export default async function MenuPage({
                 activeOrder.subtotalCents - activeOrder.discountCents,
               ),
               discountCents: activeOrder.discountCents,
-              discountPct: activeOrder.discountPct,
+              discountPct: orderDiscountPct(activeOrder),
               status: activeOrder.status,
               itemCount: activeOrder.items.reduce((s, i) => s + i.qty, 0),
               roundCount: activeOrder.rounds.length,

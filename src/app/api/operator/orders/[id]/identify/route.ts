@@ -1,11 +1,10 @@
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { db } from "@/lib/db";
 import { publishOrderEvent } from "@/lib/events";
 import { requireOperatorScope, isScopeError } from "@/lib/operatorScope";
 import { resolveLoginIdentifier } from "@/lib/customerIdentity";
-import { applyDinerToOrder, findDinerByIdentifier } from "@/lib/dinerDiscount";
+import { applyDinerToOrder, findDinerByIdentifier, removeOrderDiscount } from "@/lib/dinerDiscount";
 
 const schema = z.object({
   identifier: z.string().trim().min(1).max(120),
@@ -100,32 +99,10 @@ async function DELETEHandler(
   }
   const { id: orderId } = await params;
 
-  const order = await db.order.findFirst({
-    where: {
-      id: orderId,
-      restaurantId: scope.restaurantId,
-      status: { not: "paid" },
-      // Cuenta facturada: el descuento quedó en la factura.
-      simpleInvoice: { is: null },
-    },
-    select: { id: true, subtotalCents: true },
-  });
-  if (!order) {
+  const removed = await removeOrderDiscount({ orderId, restaurantId: scope.restaurantId, forgetDiner: true });
+  if (!removed) {
     return NextResponse.json({ error: "not_applicable" }, { status: 409 });
   }
-
-  await db.order.update({
-    where: { id: order.id },
-    data: {
-      dinerId: null,
-      discountBps: null,
-      discountPct: null,
-      discountCents: 0,
-      discountBillingCustomerId: null,
-      discountAppliedAt: null,
-      totalCents: order.subtotalCents,
-    },
-  });
 
   publishOrderEvent(scope.restaurantId, { type: "order.updated", orderId });
   return NextResponse.json({ ok: true });

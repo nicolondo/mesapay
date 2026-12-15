@@ -88,9 +88,10 @@ export async function applyDinerToOrder(args: {
       // El descuento de la cuenta pasa a ser el del comensal: deja de ser el
       // de un cliente de facturación (y ya no se revierte con el cobro).
       discountBps: null, discountBillingCustomerId: null, discountAppliedAt: null,
+      checkoutDiscountKey: null, priorDinerDiscountBps: null, priorDinerCustomerId: null,
     } });
     if (customer) {
-      const applied = await applyCustomerDiscount(tx, order.id, order.restaurantId, customer);
+      const applied = await applyCustomerDiscount(tx, order.id, order.restaurantId, customer, "diner");
       if (applied.applied) {
         return { dinerId: diner.id, name: diner.name, discountPct: bpsToPct(customer.discountBps), discountCents: applied.discountCents };
       }
@@ -106,6 +107,7 @@ export async function applyDinerToOrder(args: {
  * mismo que borrar quién es.
  */
 export async function removeOrderDiscount(args: {
+  forgetDiner?: boolean;
   orderId: string;
   restaurantId: string;
 }): Promise<boolean> {
@@ -116,8 +118,10 @@ export async function removeOrderDiscount(args: {
     if (await tx.payment.count({ where: { orderId: order.id, status: { in: ["approved", "pending"] } } })) return false;
     if (await tx.simpleInvoice.count({ where: { orderId: order.id } })) return false;
     await tx.order.update({ where: { id: order.id }, data: {
+      ...(args.forgetDiner && { dinerId: null }),
       discountPct: null, discountCents: 0,
       discountBps: null, discountBillingCustomerId: null, discountAppliedAt: null,
+      checkoutDiscountKey: null, priorDinerDiscountBps: null, priorDinerCustomerId: null,
       totalCents: order.subtotalCents + order.taxCents + order.tipCents,
     } });
     return true;

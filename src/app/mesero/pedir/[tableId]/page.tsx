@@ -1,3 +1,4 @@
+import { orderDiscountPct } from "@/lib/discountMath";
 import { notFound, redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { auth } from "@/auth";
@@ -207,7 +208,7 @@ export default async function MeseroPedirPage({
                 activeOrder.subtotalCents - activeOrder.discountCents,
               ),
               discountCents: activeOrder.discountCents,
-              discountPct: activeOrder.discountPct,
+              discountPct: orderDiscountPct(activeOrder),
               status: activeOrder.status,
               itemCount: activeOrder.items.reduce((s, i) => s + i.qty, 0),
               roundCount: activeOrder.rounds.length,

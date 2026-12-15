@@ -439,7 +439,7 @@ async function POSTHandler(
     });
     let recalculated = await recomputeOrderLinesInTx(tx, updated.id);
     if (benefit?.customer) {
-      await applyCustomerDiscount(tx, updated.id, tenant.id, benefit.customer);
+      await applyCustomerDiscount(tx, updated.id, tenant.id, benefit.customer, "diner");
       recalculated = await tx.order.findUniqueOrThrow({ where: { id: updated.id } });
     }
     return { order: recalculated, round, roundItems, fired, replayed: false };

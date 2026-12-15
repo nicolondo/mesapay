@@ -231,3 +231,9 @@ describe("carta pública sin pedidos", () => {
     expect(h.orderRead).toHaveBeenCalled();
   });
 });
+
+it("pasa a la carta el porcentaje exacto de la cuenta activa", async () => {
+  h.orderRead.mockResolvedValue({ items: [], rounds: [], subtotalCents: 10000, discountCents: 1250,
+    discountBps: 1250, discountPct: 13 });
+  expect((await render()).activeOrder).toMatchObject({ discountPct: 12.5, subtotalCents: 8750 });
+});

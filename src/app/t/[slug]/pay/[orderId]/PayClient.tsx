@@ -118,6 +118,7 @@ export type PayCustomer = Pick<
 type DiscountOutcome = {
   applied: boolean;
   changed?: boolean;
+  checkoutDiscountKey?: string;
   reason?: string;
   discountPct: number | null;
   discountCents: number;
@@ -477,7 +478,7 @@ export function PayClient({
   // que salir HACIA el datáfono, el efectivo o «listo» no lo toca). Un
   // rechazo del pago lo deshace el servidor por su cuenta. No en la
   // recarga: ahí no hay desmontaje y la cuenta conserva el cliente.
-  const customerDiscountAppliedHere = useRef(false);
+  const customerDiscountAppliedHere = useRef<string | null>(null);
   useEffect(() => {
     if (!operatorMode) return;
     return () => {
@@ -485,6 +486,7 @@ export function PayClient({
       try {
         void fetch(`/api/operator/orders/${orderId}/customer`, {
           method: "DELETE",
+          headers: { "x-checkout-discount-key": customerDiscountAppliedHere.current },
           keepalive: true,
         }).catch(() => {});
       } catch {
@@ -1333,7 +1335,7 @@ export function PayClient({
       const linked = j.customer as PayCustomer;
       const d = j.discount as DiscountOutcome | undefined;
       setCustomer(linked);
-      if (d?.applied && d.changed) customerDiscountAppliedHere.current = true;
+      if (d?.applied && d.changed) customerDiscountAppliedHere.current = d.checkoutDiscountKey ?? null;
       if (d?.applied) {
         setCustomerNotice(
           t("customerDiscountApplied", {

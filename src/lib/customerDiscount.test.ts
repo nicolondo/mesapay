@@ -69,7 +69,7 @@ describe("applyCustomerDiscount", () => {
   it("aplica el descuento escribiendo discountPct/discountCents, el total y su ORIGEN (cliente + hora)", async () => {
     const before = Date.now();
     const r = await applyCustomerDiscount(tx as unknown as Tx, "o1", "r1", { id: "cust-1", discountEnabled: true, discountBps: 1000 });
-    expect(r).toEqual({ applied: true, changed: true, discountPct: 10, discountCents: 10_000, subtotalCents: 100_000 });
+    expect(r).toEqual({ applied: true, changed: true, checkoutDiscountKey: expect.any(String), discountPct: 10, discountCents: 10_000, subtotalCents: 100_000 });
     expect(tx.order.update).toHaveBeenCalledWith({
       where: { id: "o1" },
       data: {
@@ -79,6 +79,7 @@ describe("applyCustomerDiscount", () => {
         totalCents: 90_000,
         discountBillingCustomerId: "cust-1",
         discountAppliedAt: expect.any(Date),
+        checkoutDiscountKey: expect.any(String),
       },
     });
     const data = tx.order.update.mock.calls[0][0].data as { discountAppliedAt: Date };
@@ -87,7 +88,7 @@ describe("applyCustomerDiscount", () => {
 
   it("con porcentaje fraccional el valor es exacto y el % guardado, redondeado", async () => {
     const r = await applyCustomerDiscount(tx as unknown as Tx, "o1", "r1", { id: "cust-1", discountEnabled: true, discountBps: 1250 });
-    expect(r).toMatchObject({ applied: true, discountPct: 13, discountCents: 12_500 });
+    expect(r).toMatchObject({ applied: true, discountPct: 12.5, discountCents: 12_500 });
     expect(tx.order.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ discountPct: 13, discountCents: 12_500, totalCents: 87_500 }),
@@ -303,5 +304,26 @@ describe("tasa exacta de la cuenta al recalcular el checkout", () => {
     const old = { discountPct: 13, tipCents: 0 };
     expect(liveOrderTotals(items, { ...old, discountBps: null })).toEqual(liveOrderTotals(items, old));
     expect(liveOrderTotals(items, old).discountCents).toBe(13_000);
+  });
+});
+
+it("la cortesía fija la tasa sin asignarle un intento de cobro", async () => {
+  tx.order.findUnique.mockResolvedValue({ ...baseOrder, subtotalCents: 0 });
+  const customer = { id: "c", discountEnabled: true, discountBps: 1250 };
+  expect(await applyCustomerDiscount(tx as unknown as Tx, "o", "r1", customer, "diner"))
+    .toMatchObject({ applied: true, discountPct: 12.5, discountCents: 0 });
+  expect(tx.order.update.mock.calls[0][0].data).toMatchObject({
+    discountBps: 1250, discountPct: 13, discountAppliedAt: null, checkoutDiscountKey: null,
+  });
+});
+
+it("la reversión devuelve y audita la tasa exacta y recupera el beneficio sobre el subtotal actual", async () => {
+  tx.order.findUnique.mockResolvedValue({ ...discounted, checkoutDiscountKey: "key", discountPct: 33,
+    discountBps: 3333, discountCents: 33330, priorDinerDiscountBps: 1250, priorDinerCustomerId: "c" });
+  const result = await revertCustomerDiscountInTx(tx as unknown as Tx, "o", { reason: "charge_failed" });
+  expect(result).toMatchObject({ reverted: true, discountPct: 33.33 });
+  expect(tx.auditEvent.create.mock.calls[0][0].data.diff.discountPct).toBe(33.33);
+  expect(tx.order.update.mock.calls[0][0].data).toMatchObject({
+    discountBps: 1250, discountPct: 13, discountCents: 12500, totalCents: 87500, discountBillingCustomerId: "c",
   });
 });

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { computeDiscountCents, orderDiscountPct } from "./discountMath";
 import { lockOrder } from "./orderLock";
@@ -14,10 +15,9 @@ import { compactDocumentNumber, normalizeCustomerDocument, type CustomerDocType 
  * cambiar el subtotal, la tirilla y la factura. Acá no se duplica nada: se
  * decide el valor y se escribe en esas dos columnas.
  *
- * Guarda además el ORIGEN (`Order.discountBillingCustomerId` y
- * `discountAppliedAt`): la ficha dice «Descuento del cliente X», y el
- * descuento pertenece a ESE cobro — si no se completa (pago rechazado,
- * pantalla abandonada) se deshace con `revertCustomerDiscountInTx`.
+ * El origen fiscal siempre es el cliente. Solo la selección en caja o
+ * facturación lleva el sello temporal de cobro. El beneficio automático
+ * del titular acompaña a la cuenta incluso tras un intento rechazado.
  *
  * Order.discountPct sigue siendo entero por compatibilidad. Los recálculos
  * usan la tasa exacta de Order.discountBps si existe.
@@ -31,7 +31,7 @@ export type DiscountCustomer = {
 
 export type ApplyCustomerDiscountResult =
   /** Se aplicó (o ya estaba aplicado el mismo: `changed: false`). */
-  | { applied: true; changed: boolean; discountPct: number; discountCents: number; subtotalCents: number }
+  | { applied: true; changed: boolean; checkoutDiscountKey?: string; discountPct: number; discountCents: number; subtotalCents: number }
   | {
       applied: false;
       reason:
@@ -71,6 +71,7 @@ export async function applyCustomerDiscount(
   orderId: string,
   restaurantId: string,
   customer: DiscountCustomer,
+  source: "checkout" | "diner" = "checkout",
 ): Promise<ApplyCustomerDiscountResult> {
   await lockOrder(tx, orderId);
   const order = await tx.order.findUnique({
@@ -83,6 +84,9 @@ export async function applyCustomerDiscount(
       tipCents: true,
       discountPct: true,
       discountBps: true,
+      discountBillingCustomerId: true,
+      discountAppliedAt: true,
+      dinerId: true,
       discountCents: true,
     },
   });
@@ -95,13 +99,16 @@ export async function applyCustomerDiscount(
     subtotalCents: order.subtotalCents,
   };
   const wanted = customerDiscountCents(order.subtotalCents, customer);
-  if (wanted <= 0) return { applied: false, reason: "no_discount", ...current };
-  const pct = Math.round(bpsToPct(customer.discountBps));
+  // Una ronda de cortesía también fija la tasa de las rondas siguientes.
+  if (!customer.discountEnabled || customer.discountBps <= 0) return { applied: false, reason: "no_discount", ...current };
+  const pct = bpsToPct(customer.discountBps);
   // Dos tasas distintas pueden redondear al mismo entero y al mismo centavo.
-  if (order.discountCents === wanted && current.discountPct === bpsToPct(customer.discountBps)) {
+  if (order.discountCents === wanted && current.discountPct === pct) {
     return { applied: true, changed: false, discountPct: pct, discountCents: wanted, subtotalCents: order.subtotalCents };
   }
-  if (order.discountCents > wanted) return { applied: false, reason: "existing_greater", ...current };
+  if (order.discountCents > wanted || (order.discountCents === wanted && (current.discountPct ?? 0) > pct)) {
+    return { applied: false, reason: "existing_greater", ...current };
+  }
   // Misma regla que el descuento por comensal: sobre una cuenta ya cobrada
   // (aunque sea en parte) o con un cobro en vuelo no se cambia lo cobrable.
   if (["paid", "cancelled", "paying"].includes(order.status)) {
@@ -115,20 +122,32 @@ export async function applyCustomerDiscount(
   if (await tx.simpleInvoice.count({ where: { orderId } })) {
     return { applied: false, reason: "not_applicable", ...current };
   }
+  const checkoutDiscountKey = source === "checkout" ? randomUUID() : null;
+  // Solo la primera sustitución guarda la tasa del titular. Cambiar de
+  // cliente en caja no debe convertir otra selección temporal en permanente.
+  const replacingDiner = checkoutDiscountKey && order.dinerId && !order.discountAppliedAt &&
+    (order.discountBps != null || (!order.discountBillingCustomerId && order.discountPct));
   await tx.order.update({
     where: { id: orderId },
     data: {
       discountBps: customer.discountBps,
-      discountPct: pct,
+      discountPct: Math.round(pct),
       discountCents: wanted,
       totalCents: Math.max(0, order.subtotalCents - wanted) + order.taxCents + order.tipCents,
-      // Origen: la ficha dice «Descuento del cliente X» y, si el cobro no se
-      // completa, se sabe que este descuento es del cobro y se revierte.
       discountBillingCustomerId: customer.id,
-      discountAppliedAt: new Date(),
+      // Sin sello de caja, las rondas del titular no son una alerta de cobro abandonado.
+      discountAppliedAt: checkoutDiscountKey ? new Date() : null,
+      checkoutDiscountKey,
+      ...(replacingDiner && {
+        priorDinerDiscountBps: order.discountBps ?? order.discountPct! * 100,
+        priorDinerCustomerId: order.discountBillingCustomerId,
+      }),
     },
   });
-  return { applied: true, changed: true, discountPct: pct, discountCents: wanted, subtotalCents: order.subtotalCents };
+  return {
+    applied: true, changed: true, discountPct: pct, discountCents: wanted, subtotalCents: order.subtotalCents,
+    ...(checkoutDiscountKey && { checkoutDiscountKey }),
+  };
 }
 
 export type RevertCustomerDiscountReason =
@@ -178,6 +197,7 @@ export async function revertCustomerDiscountInTx(
   orderId: string,
   opts: {
     reason: RevertCustomerDiscountReason;
+    checkoutDiscountKey?: string | null;
     /** Sólo para acotar al comercio de la sesión (abandono desde el cliente). */
     restaurantId?: string;
     actor?: { userId: string; email: string; role: string } | null;
@@ -193,6 +213,10 @@ export async function revertCustomerDiscountInTx(
       taxCents: true,
       tipCents: true,
       discountPct: true,
+      discountBps: true,
+      checkoutDiscountKey: true,
+      priorDinerDiscountBps: true,
+      priorDinerCustomerId: true,
       discountCents: true,
       discountBillingCustomerId: true,
       table: { select: { kind: true } },
@@ -203,6 +227,15 @@ export async function revertCustomerDiscountInTx(
   }
   const billingCustomerId = order.discountBillingCustomerId;
   if (!billingCustomerId) return { reverted: false, reason: "no_customer_discount" };
+  // Las cuentas históricas sin bps conservan las reglas anteriores. En las
+  // nuevas solo se revierte una selección temporal, nunca la tasa automática.
+  // Los pagos se resuelven bajo lockOrder y mientras haya pagos vivos
+  // applyCustomerDiscount no permite sustituir la selección. El abandono
+  // de pantalla puede llegar tarde: debe acreditar la misma selección.
+  if (order.discountBps != null && (!order.checkoutDiscountKey ||
+    (opts.reason === "checkout_abandoned" && opts.checkoutDiscountKey !== order.checkoutDiscountKey))) {
+    return { reverted: false, reason: "not_applicable" };
+  }
   if (order.table?.kind === "manual") return { reverted: false, reason: "not_applicable" };
   if (["paid", "cancelled", "paying"].includes(order.status)) {
     return { reverted: false, reason: "not_applicable" };
@@ -216,15 +249,21 @@ export async function revertCustomerDiscountInTx(
   if (await invoiceRequestedForCustomer(tx, orderId, billingCustomerId)) {
     return { reverted: false, reason: "invoice_requested" };
   }
+  const priorBps = order.priorDinerDiscountBps ?? null;
+  const priorPct = priorBps == null ? null : bpsToPct(priorBps);
+  const priorCents = computeDiscountCents(order.subtotalCents, priorPct);
   await tx.order.update({
     where: { id: orderId },
     data: {
-      discountBps: null,
-      discountPct: null,
-      discountCents: 0,
-      discountBillingCustomerId: null,
+      discountBps: order.priorDinerCustomerId || (priorPct != null && !Number.isInteger(priorPct)) ? priorBps : null,
+      discountPct: priorPct == null ? null : Math.round(priorPct),
+      discountCents: priorCents,
+      discountBillingCustomerId: order.priorDinerCustomerId ?? null,
       discountAppliedAt: null,
-      totalCents: order.subtotalCents + order.taxCents + order.tipCents,
+      ...(order.checkoutDiscountKey && {
+        checkoutDiscountKey: null, priorDinerDiscountBps: null, priorDinerCustomerId: null,
+      }),
+      totalCents: order.subtotalCents - priorCents + order.taxCents + order.tipCents,
     },
   });
   await tx.auditEvent.create({
@@ -240,7 +279,7 @@ export async function revertCustomerDiscountInTx(
       diff: {
         reason: opts.reason,
         billingCustomerId,
-        discountPct: order.discountPct,
+        discountPct: orderDiscountPct(order),
         discountCents: order.discountCents,
       },
     },
@@ -248,7 +287,7 @@ export async function revertCustomerDiscountInTx(
   return {
     reverted: true,
     billingCustomerId,
-    discountPct: order.discountPct,
+    discountPct: orderDiscountPct(order),
     discountCents: order.discountCents,
   };
 }

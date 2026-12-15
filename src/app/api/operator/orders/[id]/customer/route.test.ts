@@ -109,6 +109,7 @@ it("al salir del cobro sin completarlo, revierte el descuento del cliente (acota
   expect(await res.json()).toEqual({ ok: true, reverted: true });
   expect(m.revert).toHaveBeenCalledWith({ tx: true }, "order-1", {
     reason: "checkout_abandoned",
+    checkoutDiscountKey: null,
     restaurantId: "r1",
     actor: { userId: "user-1", email: "mesero@example.com", role: "mesero" },
   });

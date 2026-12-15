@@ -482,6 +482,29 @@
   margin: 12dvh auto auto;
   border-radius: 16px;
 }
+.mp-command-search {
+  display: flex;
+  min-width: 0;
+  border-radius: 12px;
+  border: 1px solid var(--op-border);
+  background: var(--op-bg);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.mp-command-search:focus-within {
+  border-color: color-mix(in srgb, var(--op-text) 30%, var(--op-border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--op-text) 12%, transparent);
+}
+.mp-command-search__input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  font-size: 16px;
+  color: var(--op-text);
+  outline: none;
+}
 .mp-command-result {
   display: flex;
   align-items: center;

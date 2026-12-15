@@ -11,8 +11,9 @@ import { WORKSPACE_RAIL_THEME } from "@/components/ui/workspaceRailTheme";
 import { ScrollerNavigationReset } from "@/components/ScrollerNavigationReset";
 import { NavigationSearch } from "../operator/NavigationSearch";
 
-export function AdminShell({ userEmail, showWhatsapp, localeSwitcher, signOut, children }: {
+export function AdminShell({ userEmail, searchRecentScope, showWhatsapp, localeSwitcher, signOut, children }: {
   userEmail: string;
+  searchRecentScope?: string;
   /** El buzón de WhatsApp sólo aparece para su dueño. */
   showWhatsapp: boolean;
   localeSwitcher: ReactNode;
@@ -112,7 +113,7 @@ export function AdminShell({ userEmail, showWhatsapp, localeSwitcher, signOut, c
             </> : <span aria-current="page">{location ? t(location.item.labelKey) : ux("portalName")}</span>}
           </nav>
           <div className="mp-admin-topbar-actions">
-            <NavigationSearch items={searchItems} />
+            <NavigationSearch items={searchItems} recentScope={searchRecentScope} />
             {pathname !== "/admin/restaurants/new" && pathname !== "/admin/restaurants" && <Link href="/admin/restaurants/new" prefetch={false} className="mp-btn mp-btn--primary mp-admin-create" aria-label={ux("newRestaurant")}>
               <Icon name="plus" width="18" height="18" /><span>{ux("newRestaurant")}</span>
             </Link>}

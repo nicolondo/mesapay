@@ -13154,7 +13154,7 @@
         "help": "O agente pode perguntar de vez em quando se está tudo bem nas conversas em modo suporte que estão há alguns dias em silêncio. Nunca escreve para quem não escreveu para você antes, só faz isso dentro do horário de resposta e envia no máximo 20 acompanhamentos por dia. Passar uma conversa para suporte não envia nada na hora: o primeiro acompanhamento chega depois da primeira espera.",
         "toggle": "Fazer acompanhamento nas conversas em modo suporte",
         "daysLabel": "Quando perguntar",
-        "daysHelp": "Dias sem mensagens antes de cada acompanhamento (até 3, de 1 a 365). Contam desde a última mensagem ou desde que a conversa passou para suporte (ou foi retomada), o que for mais recente. Se o cliente responder, começa de novo.",
+        "daysHelp": "Dias sem mensagens antes de cada acompanhamento (até 3, de 1 a 365). Contam desde a última mensagem ou desde que a conversa passou para suporte (ou foi retomada), o que for mais recente. Se o cliente responder, começa de novo. Mudar as esperas reinicia a contagem em todas as conversas em suporte: o primeiro acompanhamento chega depois da nova espera.",
         "remove": "Remover",
         "removeLabel": "Remover o acompanhamento {n}",
         "add": "Adicionar outro acompanhamento",
@@ -13169,7 +13169,8 @@
         "dayLabel": "Acompanhamento {n}: dias sem mensagens antes de perguntar",
         "stopped": "Os acompanhamentos pararam por um erro do serviço de IA em {date}. Quando o serviço voltar a funcionar, retome-os.",
         "resume": "Retomar acompanhamentos",
-        "resumed": "Acompanhamentos retomados."
+        "resumed": "Acompanhamentos retomados.",
+        "installIssue": "Os acompanhamentos estão desativados por um problema de instalação. Fale com o suporte técnico."
       },
       "save": "Salvar ajustes",
       "saved": "Ajustes salvos.",

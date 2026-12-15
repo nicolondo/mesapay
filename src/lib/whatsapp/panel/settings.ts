@@ -42,6 +42,8 @@ export const businessHoursSchema = z.object({
 export type BusinessHours = z.infer<typeof businessHoursSchema>;
 export const DEFAULT_BUSINESS_HOURS: BusinessHours = { start: "07:00", end: "22:00", timeZone: "America/Bogota" };
 
+export type FollowUpApiStatus = ReturnType<typeof followUpApiStatus>;
+
 /** Seguimiento en soporte: de 0 a 3 intervalos de 1 a 365 días ([] = apagado). */
 export const FOLLOW_UP_MAX = 3;
 export const followUpDaysSchema = z.array(z.number().int().min(1).max(365)).max(FOLLOW_UP_MAX);
@@ -77,8 +79,8 @@ export type SettingsInput = Omit<ParsedSettings, "followUpDays" | "followUpNeeds
   followUpNeedsApproval: boolean;
 };
 export type AgentSettings = SettingsInput & {
-  /** «api_4xx»: el agente dejó de generar seguimientos tras errores permanentes del servicio de IA. */
-  followUpApi: "ok" | "api_4xx";
+  /** Estado del agente para seguimientos (p. ej. «api_4xx»: detenidos por errores del servicio de IA). */
+  followUpApi: FollowUpApiStatus;
   followUpBlockedAt: string | null;
   approvedFactsVersion: number;
   agentEnabled: boolean;
@@ -121,18 +123,30 @@ export async function readSettings(): Promise<AgentSettings> {
   };
 }
 
-/** Cancela las propuestas de seguimiento pendientes (no las respuestas del agente). */
+/**
+ * ADAPTADOR TEMPORAL (T6) — misma firma que `updateFollowUpSettings(tx, …)`
+ * que Codex añade en agent/followUpPolicy.ts. Al rebasar sobre ese commit:
+ * borrar esta función y su auxiliar e importarla de allí (la prueba estática
+ * del almacén prohíbe que panel/** escriba estos campos por su cuenta).
+ * Aquí sólo escribe y, si cambia la lista, cancela las propuestas de
+ * seguimiento pendientes; el reanclaje de los chats lo hará la real.
+ */
+async function updateFollowUpSettings(tx: Prisma.TransactionClient, input: { followUpDays?: number[]; followUpNeedsApproval?: boolean }) {
+  if (input.followUpDays) await cancelFollowUpProposals(tx);
+  await tx.waAgentSettings.update({ where: { id: "platform" }, data: input });
+}
+
+/** Parte del adaptador: cancela las propuestas de seguimiento pendientes (no las respuestas del agente). */
 async function cancelFollowUpProposals(tx: Prisma.TransactionClient) {
   await lockFollowUps(tx);
   const pending = Prisma.sql`o.status = 'proposed' AND EXISTS (
     SELECT 1 FROM "WaAgentRun" r WHERE r.id = o."agentRunId" AND r.trigger = 'followup')`;
   const chatIds = await lockChatIds(tx, Prisma.sql`EXISTS (SELECT 1 FROM "WaOutbox" o WHERE o."chatId" = c.id AND ${pending})`);
-  if (!chatIds.length) return 0;
-  const { count } = await tx.waOutbox.updateMany({
+  if (!chatIds.length) return;
+  await tx.waOutbox.updateMany({
     where: { chatId: { in: chatIds }, status: "proposed", agentRun: { trigger: "followup" } },
     data: { status: "cancelled", cancelReason: "manual" },
   });
-  return count;
 }
 
 /**
@@ -168,12 +182,15 @@ export async function updateSettings(input: unknown) {
   const changed = (Object.keys(next) as (keyof SettingsInput)[])
     .filter(key => JSON.stringify(next[key]) !== JSON.stringify(current[key]));
   if (!changed.length) return { changed, settings: current };
-  const { businessHours: hours, approvedFacts, ...rest } = next;
+  const { businessHours: hours, approvedFacts, followUpDays, followUpNeedsApproval, ...rest } = next;
+  // Los campos de seguimiento sólo los escribe updateFollowUpSettings del
+  // agente: valida, reancla los chats de soporte y cancela lo pendiente.
+  const followUpChange = {
+    ...(changed.includes("followUpDays") ? { followUpDays } : {}),
+    ...(changed.includes("followUpNeedsApproval") ? { followUpNeedsApproval } : {}),
+  };
   await storeTransaction(async tx => {
-    // Apagado (o sin intervalos): las propuestas de seguimiento pendientes
-    // no deben quedarse en la bandeja. Orden canónico: aviso de seguimientos,
-    // chats por id, sus envíos y por último la fila de ajustes (como el agente).
-    if (!next.followUpDays.length) await cancelFollowUpProposals(tx);
+    if (Object.keys(followUpChange).length) await updateFollowUpSettings(tx, followUpChange);
     await tx.waAgentSettings.update({
       where: { id: "platform" },
       data: {

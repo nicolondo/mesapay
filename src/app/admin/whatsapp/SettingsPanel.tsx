@@ -29,6 +29,23 @@ const inputId = (field: SettingsField) => `wa-${field}`;
 
 type Loaded = AgentSettings & { usage: AgentUsage };
 
+/**
+ * Aviso de la sección de seguimiento según el estado que da el agente.
+ * Exhaustivo a propósito: un estado nuevo hace fallar tsc hasta decidir
+ * qué ve el dueño. «install» (problema de instalación, sin botón) queda
+ * listo para el estado que añade el almacén.
+ */
+function followUpNotice(status: AgentSettings["followUpApi"]): "stopped" | "install" | null {
+  switch (status) {
+    case "ok": return null;
+    case "api_4xx": return "stopped";
+    default: {
+      const unhandled: never = status;
+      return unhandled;
+    }
+  }
+}
+
 function toForm(s: AgentSettings): SettingsForm {
   return {
     agentName: s.agentName ?? "",
@@ -305,13 +322,18 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
           <h3 id="wa-followup-title" className="font-medium">{t("settings.followUp.title")}</h3>
           <p className="mt-1 text-sm text-op-muted" id="wa-followup-help">{t("settings.followUp.help")}</p>
         </div>
-        {settings.followUpApi !== "ok" && (
+        {followUpNotice(settings.followUpApi) === "stopped" && (
           <div className="wa-banner wa-banner--warn wa-followup-stopped" role="status">
             <p>{t("settings.followUp.stopped", {
               date: settings.followUpBlockedAt ? formatDate(settings.followUpBlockedAt, { locale: locale as Locale, dateStyle: "medium", timeStyle: "short" }) : "—",
             })}</p>
             <button type="button" className="mp-btn mp-btn--sm mp-btn--secondary" disabled={resuming} aria-busy={resuming}
               onClick={() => void resumeFollowUps()}>{resuming ? t("working") : t("settings.followUp.resume")}</button>
+          </div>
+        )}
+        {followUpNotice(settings.followUpApi) === "install" && (
+          <div className="wa-banner wa-banner--warn wa-followup-stopped" role="status">
+            <p>{t("settings.followUp.installIssue")}</p>
           </div>
         )}
         {resumeNotice && <p role="status" className="text-sm text-op-muted">{resumeNotice}</p>}

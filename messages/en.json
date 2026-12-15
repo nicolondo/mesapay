@@ -13154,7 +13154,7 @@
         "help": "The agent can check in now and then on support-mode chats that have been quiet for a few days. It never writes to anyone who hasn’t written to you first, only does so during reply hours and sends at most 20 follow-ups a day. Moving a chat to support doesn’t message it right away: the first follow-up comes after the first wait.",
         "toggle": "Follow up on support-mode chats",
         "daysLabel": "When to check in",
-        "daysHelp": "Days without messages before each follow-up (up to 3, from 1 to 365). They’re counted from the last message or from when the chat moved to support (or was resumed), whichever is later. If the customer replies, it starts over.",
+        "daysHelp": "Days without messages before each follow-up (up to 3, from 1 to 365). They’re counted from the last message or from when the chat moved to support (or was resumed), whichever is later. If the customer replies, it starts over. Changing the waits restarts the count in every support chat: the first follow-up comes after the new wait.",
         "remove": "Remove",
         "removeLabel": "Remove follow-up {n}",
         "add": "Add another follow-up",
@@ -13169,7 +13169,8 @@
         "dayLabel": "Follow-up {n}: days without messages before checking in",
         "stopped": "Follow-ups stopped because of an error in the AI service on {date}. Once the service works again, resume them.",
         "resume": "Resume follow-ups",
-        "resumed": "Follow-ups resumed."
+        "resumed": "Follow-ups resumed.",
+        "installIssue": "Follow-ups are turned off because of an installation problem. Contact technical support."
       },
       "save": "Save settings",
       "saved": "Settings saved.",

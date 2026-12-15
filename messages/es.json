@@ -13154,7 +13154,7 @@
         "help": "El agente puede preguntar de vez en cuando si todo anda bien en los chats en modo soporte que llevan unos días en silencio. Nunca escribe a quien no te ha escrito antes, solo lo hace dentro del horario de respuesta y envía como mucho 20 seguimientos al día. Pasar un chat a soporte no le escribe de inmediato: el primer seguimiento llega tras la primera espera.",
         "toggle": "Hacer seguimiento en los chats en modo soporte",
         "daysLabel": "Cuándo preguntar",
-        "daysHelp": "Días sin mensajes antes de cada seguimiento (hasta 3, de 1 a 365). Se cuentan desde el último mensaje o desde que el chat pasó a soporte (o se reanudó), lo más reciente. Si el cliente responde, se empieza de nuevo.",
+        "daysHelp": "Días sin mensajes antes de cada seguimiento (hasta 3, de 1 a 365). Se cuentan desde el último mensaje o desde que el chat pasó a soporte (o se reanudó), lo más reciente. Si el cliente responde, se empieza de nuevo. Cambiar las esperas reinicia la cuenta en todos los chats en soporte: el primer seguimiento llega tras la nueva espera.",
         "remove": "Quitar",
         "removeLabel": "Quitar el seguimiento {n}",
         "add": "Añadir otro seguimiento",
@@ -13169,7 +13169,8 @@
         "dayLabel": "Seguimiento {n}: días sin mensajes antes de preguntar",
         "stopped": "Los seguimientos se detuvieron por un error del servicio de IA el {date}. Cuando el servicio funcione de nuevo, reanúdalos.",
         "resume": "Reanudar seguimientos",
-        "resumed": "Seguimientos reanudados."
+        "resumed": "Seguimientos reanudados.",
+        "installIssue": "Los seguimientos están desactivados por un problema de instalación. Contacta a soporte técnico."
       },
       "save": "Guardar ajustes",
       "saved": "Ajustes guardados.",

@@ -1,0 +1,80 @@
+import type { Prisma, WaConnection } from "@prisma/client";
+import { decrypt, encrypt } from "@/lib/crypto";
+import { db } from "@/lib/db";
+
+const id = "platform";
+
+async function ensureConnection() {
+  // Dos procesos pueden arrancar a la vez, incluso antes de la primera vinculación.
+  await db.waConnection.createMany({ data: [{ id }], skipDuplicates: true });
+}
+
+export async function readConnection() {
+  await ensureConnection();
+  const { qrEnc, ...state } = await db.waConnection.findUniqueOrThrow({ where: { id } });
+  const valid = state.status === "pairing" && state.qrExpiresAt && state.qrExpiresAt > new Date();
+  return { ...state, qr: valid && qrEnc ? decrypt(qrEnc) : null };
+}
+
+type ConnectionChange = Partial<Pick<WaConnection,
+  "status" | "desiredState" | "phoneE164" | "displayName" | "ownerUserId" | "agentEnabled"
+  | "lastHeartbeatAt" | "lastError" | "connectedAt" | "historyRequestedAt"
+>> & { qr?: { value: string; expiresAt: Date } | null };
+
+// Los errores son códigos de diagnóstico, nunca el contenido del evento.
+export async function writeConnection({ qr, ...data }: ConnectionChange) {
+  const clear = qr === null || (data.status !== undefined && data.status !== "pairing");
+  const change = {
+    ...data,
+    ...(clear ? { qrEnc: null, qrExpiresAt: null }
+      : qr ? { status: "pairing" as const, qrEnc: encrypt(qr.value), qrExpiresAt: qr.expiresAt } : {}),
+  };
+  return db.waConnection.upsert({ where: { id }, create: { id, ...change }, update: change });
+}
+
+function checkTtl(ttlMs: number) {
+  if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0) throw new RangeError("WA_LEASE_TTL");
+}
+
+// Usar el reloj de PostgreSQL incluso cuando los procesos discrepan en la hora.
+// Renovar no cambia de época. Una nueva adquisición siempre la incrementa.
+export async function acquire(owner: string, ttlMs = 30_000): Promise<number | null> {
+  checkTtl(ttlMs);
+  await ensureConnection();
+  const [lease] = await db.$queryRaw<{ leaseEpoch: number }[]>`
+    UPDATE "WaConnection"
+       SET "leaseOwner" = ${owner}, "leaseEpoch" = "leaseEpoch" + 1,
+           "leaseExpiresAt" = (clock_timestamp() AT TIME ZONE 'UTC') + ${ttlMs} * interval '1 millisecond',
+           "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
+     WHERE id = ${id} AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= clock_timestamp() AT TIME ZONE 'UTC')
+     RETURNING "leaseEpoch"`;
+  return lease?.leaseEpoch ?? null;
+}
+
+export async function renew(owner: string, epoch: number, ttlMs = 30_000) {
+  checkTtl(ttlMs);
+  return await db.$executeRaw`
+    UPDATE "WaConnection"
+       SET "leaseExpiresAt" = (clock_timestamp() AT TIME ZONE 'UTC') + ${ttlMs} * interval '1 millisecond',
+           "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
+     WHERE id = ${id} AND "leaseOwner" = ${owner} AND "leaseEpoch" = ${epoch}
+       AND "leaseExpiresAt" > clock_timestamp() AT TIME ZONE 'UTC'` === 1;
+}
+
+export async function release(owner: string, epoch: number) {
+  const result = await db.waConnection.updateMany({
+    where: { id, leaseOwner: owner, leaseEpoch: epoch },
+    data: { leaseOwner: null, leaseExpiresAt: null },
+  });
+  return result.count === 1;
+}
+
+// Mantener el bloqueo hasta el commit de la operación de cola. Las lecturas
+// concurrentes son compatibles, pero un relevo no puede adelantar al reclamo.
+export async function lockActiveLease(tx: Prisma.TransactionClient, epoch: number) {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "WaConnection"
+     WHERE id = ${id} AND "leaseEpoch" = ${epoch} AND "leaseOwner" IS NOT NULL
+       AND "leaseExpiresAt" > clock_timestamp() AT TIME ZONE 'UTC' FOR SHARE`;
+  return rows.length === 1;
+}

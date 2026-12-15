@@ -2,26 +2,35 @@
 
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
-import { api, errorCode, type AgentSettings } from "./client";
+import { ApiError, api, errorCode, type AgentSettings } from "./client";
+import { validateSettingsForm, type SettingsField, type SettingsForm } from "./settingsForm";
 
-const DAYS = [1, 2, 3, 4, 5, 6, 0] as const;
-type Form = Omit<AgentSettings, "approvedFactsVersion" | "agentAvailable" | "followUpDays" | "pauseHoursAfterHuman"> & {
-  followUpDays: string;
-  pauseHoursAfterHuman: string;
-};
+// Zonas horarias ofrecidas (el servidor acepta cualquier zona IANA válida).
+const ZONES = [
+  "America/Bogota", "America/Mexico_City", "America/Lima", "America/Guayaquil", "America/Panama",
+  "America/Santiago", "America/Argentina/Buenos_Aires", "America/Sao_Paulo", "America/New_York", "Europe/Madrid", "UTC",
+];
 
-function toForm(settings: AgentSettings): Form {
+function toForm(settings: AgentSettings): SettingsForm {
   return {
-    ...settings,
-    followUpDays: settings.followUpDays.join(", "),
+    approvedFacts: settings.approvedFacts,
+    debounceSeconds: String(settings.debounceSeconds),
+    maxDebounceSeconds: String(settings.maxDebounceSeconds),
     pauseHoursAfterHuman: settings.pauseHoursAfterHuman?.toString() ?? "",
+    dailyBudgetRuns: String(settings.dailyBudgetRuns),
+    start: settings.businessHours.start,
+    end: settings.businessHours.end,
+    timeZone: settings.businessHours.timeZone,
+    followUpDays: settings.followUpDays.join(", "),
+    followUpNeedsApproval: settings.followUpNeedsApproval,
   };
 }
 
 export function SettingsPanel() {
   const t = useTranslations("adminWhatsapp");
   const [settings, setSettings] = useState<AgentSettings | null>(null);
-  const [form, setForm] = useState<Form | null>(null);
+  const [form, setForm] = useState<SettingsForm | null>(null);
+  const [errors, setErrors] = useState<Partial<Record<SettingsField, string>>>({});
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -37,34 +46,39 @@ export function SettingsPanel() {
   if (!form || !settings) {
     return error ? <p role="alert" className="wa-inline-error">{error}</p> : <p className="wa-empty" role="status">{t("loading")}</p>;
   }
-  const set = <K extends keyof Form>(key: K, value: Form[K]) => { setForm(current => current && { ...current, [key]: value }); setSaved(false); };
-  const hours = form.businessHours;
+  const set = <K extends keyof SettingsForm>(key: K, value: SettingsForm[K]) => {
+    setForm(current => current && { ...current, [key]: value });
+    setErrors(current => ({ ...current, [key]: undefined }));
+    setSaved(false);
+  };
+  const fieldError = (field: SettingsField) => errors[field] ? `wa-err-${field}` : undefined;
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
     if (!form) return;
-    const followUpDays = form.followUpDays.split(/[,\s]+/).filter(Boolean).map(Number);
-    if (followUpDays.some(n => !Number.isInteger(n))) { setError(t("settings.followUpInvalid")); return; }
-    setSaving(true); setError(null); setSaved(false);
+    const result = validateSettingsForm(form);
+    if (!result.ok) {
+      setErrors(Object.fromEntries(Object.entries(result.errors).map(([k, code]) => [k, t(`settings.errors.${code}`)])));
+      setError(t("settings.fixErrors"));
+      return;
+    }
+    setSaving(true); setError(null); setSaved(false); setErrors({});
     try {
-      const value = await api<AgentSettings>("settings", { method: "PUT", body: {
-        approvedFacts: form.approvedFacts,
-        debounceSeconds: form.debounceSeconds,
-        maxDebounceSeconds: form.maxDebounceSeconds,
-        pauseHoursAfterHuman: form.pauseHoursAfterHuman.trim() ? Number(form.pauseHoursAfterHuman) : null,
-        businessHours: form.businessHours,
-        followUpDays,
-        dailyBudgetRuns: form.dailyBudgetRuns,
-        followUpNeedsApproval: form.followUpNeedsApproval,
-        agentEnabled: false,
-      } });
+      const value = await api<AgentSettings>("settings", { method: "PUT", body: { ...result.value, agentEnabled: false } });
       setSettings(value); setForm(toForm(value)); setSaved(true);
     } catch (e) {
       setError(t(`errors.${errorCode(e)}`));
+      // El servidor también marca qué campos rechazó.
+      if (e instanceof ApiError && e.fields?.length) {
+        setErrors(Object.fromEntries(e.fields.map(f => [f === "businessHours" ? "start" : f, t("settings.errors.rejected")])));
+      }
     } finally {
       setSaving(false);
     }
   }
+
+  const errorText = (field: SettingsField) =>
+    errors[field] ? <p id={`wa-err-${field}`} className="wa-field-error" role="alert">{errors[field]}</p> : null;
 
   return (
     <form className="wa-settings" onSubmit={save} noValidate>
@@ -87,59 +101,50 @@ export function SettingsPanel() {
       <section className="wa-card space-y-2">
         <label htmlFor="wa-facts" className="font-medium">{t("settings.facts")}</label>
         <p className="text-sm text-op-muted" id="wa-facts-help">{t("settings.factsHelp")}</p>
-        <textarea id="wa-facts" className="wa-input w-full" rows={7} maxLength={8000} aria-describedby="wa-facts-help"
-          value={form.approvedFacts} onChange={e => set("approvedFacts", e.target.value)} />
+        <textarea id="wa-facts" className="wa-input w-full" rows={7} maxLength={8000} aria-describedby={`wa-facts-help ${fieldError("approvedFacts") ?? ""}`}
+          aria-invalid={!!errors.approvedFacts} value={form.approvedFacts} onChange={e => set("approvedFacts", e.target.value)} />
+        {errorText("approvedFacts")}
         <p className="text-xs text-op-muted">{t("settings.factsVersion", { version: settings.approvedFactsVersion })}</p>
       </section>
 
       <section className="wa-card wa-grid">
-        <NumberField id="wa-debounce" label={t("settings.debounce")} help={t("settings.debounceHelp")} min={5} max={120}
-          value={form.debounceSeconds} onChange={v => set("debounceSeconds", v)} />
-        <NumberField id="wa-max-debounce" label={t("settings.maxDebounce")} help={t("settings.maxDebounceHelp")} min={5} max={600}
-          value={form.maxDebounceSeconds} onChange={v => set("maxDebounceSeconds", v)} />
-        <div className="wa-field">
-          <label htmlFor="wa-pause">{t("settings.pause")}</label>
-          <input id="wa-pause" className="wa-input" inputMode="numeric" value={form.pauseHoursAfterHuman}
-            placeholder={t("settings.pausePlaceholder")} aria-describedby="wa-pause-help"
-            onChange={e => set("pauseHoursAfterHuman", e.target.value.replace(/\D/g, ""))} />
-          <p id="wa-pause-help">{t("settings.pauseHelp")}</p>
-        </div>
-        <NumberField id="wa-budget" label={t("settings.budget")} help={t("settings.budgetHelp")} min={0} max={10000}
-          value={form.dailyBudgetRuns} onChange={v => set("dailyBudgetRuns", v)} />
+        <NumberField id="debounceSeconds" label={t("settings.debounce")} help={t("settings.debounceHelp")} value={form.debounceSeconds}
+          error={errors.debounceSeconds} onChange={v => set("debounceSeconds", v)} />
+        <NumberField id="maxDebounceSeconds" label={t("settings.maxDebounce")} help={t("settings.maxDebounceHelp")} value={form.maxDebounceSeconds}
+          error={errors.maxDebounceSeconds} onChange={v => set("maxDebounceSeconds", v)} />
+        <NumberField id="pauseHoursAfterHuman" label={t("settings.pause")} help={t("settings.pauseHelp")} value={form.pauseHoursAfterHuman}
+          placeholder={t("settings.pausePlaceholder")} error={errors.pauseHoursAfterHuman} onChange={v => set("pauseHoursAfterHuman", v)} />
+        <NumberField id="dailyBudgetRuns" label={t("settings.budget")} help={t("settings.budgetHelp")} value={form.dailyBudgetRuns}
+          error={errors.dailyBudgetRuns} onChange={v => set("dailyBudgetRuns", v)} />
       </section>
 
       <section className="wa-card space-y-3" aria-labelledby="wa-hours-title">
-        <h3 id="wa-hours-title" className="font-medium">{t("settings.hours")}</h3>
-        <label className="wa-check-label">
-          <input type="checkbox" className="wa-check" checked={hours === null}
-            onChange={e => set("businessHours", e.target.checked ? null : { days: [1, 2, 3, 4, 5], from: "08:00", to: "18:00" })} />
-          <span>{t("settings.hoursAlways")}</span>
-        </label>
-        {hours && (
-          <>
-            <fieldset className="wa-days">
-              <legend className="sr-only">{t("settings.hoursDays")}</legend>
-              {DAYS.map(day => (
-                <label key={day} className={hours.days.includes(day) ? "is-active" : undefined}>
-                  <input type="checkbox" checked={hours.days.includes(day)}
-                    onChange={e => set("businessHours", { ...hours, days: e.target.checked ? [...hours.days, day].sort() : hours.days.filter(d => d !== day) })} />
-                  <span>{t(`days.${day}`)}</span>
-                </label>
-              ))}
-            </fieldset>
-            <div className="flex flex-wrap gap-3">
-              <div className="wa-field">
-                <label htmlFor="wa-from">{t("settings.from")}</label>
-                <input id="wa-from" type="time" className="wa-input" value={hours.from} onChange={e => set("businessHours", { ...hours, from: e.target.value })} />
-              </div>
-              <div className="wa-field">
-                <label htmlFor="wa-to">{t("settings.to")}</label>
-                <input id="wa-to" type="time" className="wa-input" value={hours.to} onChange={e => set("businessHours", { ...hours, to: e.target.value })} />
-              </div>
-            </div>
-            <p className="text-xs text-op-muted">{t("settings.hoursZone")}</p>
-          </>
-        )}
+        <div>
+          <h3 id="wa-hours-title" className="font-medium">{t("settings.hours")}</h3>
+          <p className="mt-1 text-sm text-op-muted">{t("settings.hoursHelp")}</p>
+        </div>
+        <div className="wa-grid">
+          <div className="wa-field">
+            <label htmlFor="wa-start">{t("settings.from")}</label>
+            <input id="wa-start" type="time" className="wa-input" value={form.start} aria-invalid={!!errors.start}
+              aria-describedby={fieldError("start")} onChange={e => set("start", e.target.value)} />
+            {errorText("start")}
+          </div>
+          <div className="wa-field">
+            <label htmlFor="wa-end">{t("settings.to")}</label>
+            <input id="wa-end" type="time" className="wa-input" value={form.end} aria-invalid={!!errors.end}
+              aria-describedby={fieldError("end")} onChange={e => set("end", e.target.value)} />
+            {errorText("end")}
+          </div>
+          <div className="wa-field">
+            <label htmlFor="wa-zone">{t("settings.timeZone")}</label>
+            <select id="wa-zone" className="wa-input" value={form.timeZone} aria-invalid={!!errors.timeZone}
+              aria-describedby={fieldError("timeZone")} onChange={e => set("timeZone", e.target.value)}>
+              {(ZONES.includes(form.timeZone) ? ZONES : [form.timeZone, ...ZONES]).map(zone => <option key={zone} value={zone}>{zone}</option>)}
+            </select>
+            {errorText("timeZone")}
+          </div>
+        </div>
       </section>
 
       <section className="wa-card space-y-3" aria-labelledby="wa-followup-title">
@@ -147,9 +152,11 @@ export function SettingsPanel() {
         <div className="wa-field">
           <label htmlFor="wa-followup-days">{t("settings.followUpDays")}</label>
           <input id="wa-followup-days" className="wa-input" inputMode="numeric" value={form.followUpDays}
-            placeholder={t("settings.followUpPlaceholder")} aria-describedby="wa-followup-help"
+            placeholder={t("settings.followUpPlaceholder")} aria-invalid={!!errors.followUpDays}
+            aria-describedby={`wa-followup-help ${fieldError("followUpDays") ?? ""}`}
             onChange={e => set("followUpDays", e.target.value)} />
           <p id="wa-followup-help">{t("settings.followUpHelp")}</p>
+          {errorText("followUpDays")}
         </div>
         <label className="wa-check-label">
           <input type="checkbox" className="wa-check" checked={form.followUpNeedsApproval} onChange={e => set("followUpNeedsApproval", e.target.checked)} />
@@ -166,15 +173,17 @@ export function SettingsPanel() {
   );
 }
 
-function NumberField({ id, label, help, min, max, value, onChange }: {
-  id: string; label: string; help: string; min: number; max: number; value: number; onChange: (value: number) => void;
+function NumberField({ id, label, help, value, placeholder, error, onChange }: {
+  id: SettingsField; label: string; help: string; value: string; placeholder?: string; error?: string; onChange: (value: string) => void;
 }) {
   return (
     <div className="wa-field">
-      <label htmlFor={id}>{label}</label>
-      <input id={id} type="number" className="wa-input" min={min} max={max} step={1} value={value} aria-describedby={`${id}-help`}
-        onChange={e => onChange(Number(e.target.value))} />
-      <p id={`${id}-help`}>{help}</p>
+      <label htmlFor={`wa-${id}`}>{label}</label>
+      <input id={`wa-${id}`} className="wa-input" inputMode="numeric" value={value} placeholder={placeholder}
+        aria-invalid={!!error} aria-describedby={`wa-${id}-help${error ? ` wa-err-${id}` : ""}`}
+        onChange={e => onChange(e.target.value.replace(/[^\d]/g, ""))} />
+      <p id={`wa-${id}-help`}>{help}</p>
+      {error && <p id={`wa-err-${id}`} className="wa-field-error" role="alert">{error}</p>}
     </div>
   );
 }

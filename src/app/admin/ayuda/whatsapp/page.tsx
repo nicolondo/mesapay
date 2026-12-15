@@ -1,8 +1,14 @@
+import { notFound } from "next/navigation";
 import { getLocale } from "next-intl/server";
+import { auth } from "@/auth";
 import { helpArticle } from "@/lib/help/content";
 import { isLocale } from "@/i18n/config";
+import { hasPanelAccess } from "@/lib/whatsapp/panel/access";
 
 export default async function WhatsappHelp() {
+  // Sólo quien puede abrir el buzón ve su guía.
+  const session = await auth();
+  if (!await hasPanelAccess(session?.user?.role, session?.user?.id)) notFound();
   const locale = await getLocale();
   const { article } = helpArticle(
     isLocale(locale) ? locale : "es",

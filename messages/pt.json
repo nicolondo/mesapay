@@ -11654,7 +11654,10 @@
     "deletedRestaurants": "Restaurantes excluídos",
     "restaurantDetail": "Detalhes do restaurante",
     "restaurantPayments": "Pagamentos do restaurante",
-    "groupDetail": "Detalhes do grupo"
+    "groupDetail": "Detalhes do grupo",
+    "notFoundTitle": "Não encontramos esta página",
+    "notFoundBody": "O endereço não existe ou você não tem acesso.",
+    "notFoundBack": "Ir para o resumo"
   },
   "adminWorkspacePage": {
     "listEyebrow": "Diretório de estabelecimentos",
@@ -12843,7 +12846,9 @@
       "agent_unavailable": "O agente ainda não está disponível.",
       "rate_limited": "Muitas ações seguidas. Aguarde um minuto.",
       "network": "Não há conexão com o servidor. Verifique sua internet.",
-      "unknown": "Algo deu errado. Tente de novo."
+      "unknown": "Algo deu errado. Tente de novo.",
+      "identity_conflict": "Este número mudou de identidade no WhatsApp: revise-o antes de ligar o agente.",
+      "disconnect_pending": "Aguarde o fim da desvinculação para vincular de novo."
     },
     "connection": {
       "eyebrow": "Dispositivo conectado",
@@ -12855,16 +12860,18 @@
         "open": "Conectado",
         "logged_out": "Sessão encerrada",
         "error": "Com erro",
-        "service_down": "Serviço parado"
+        "service_down": "Serviço parado",
+        "disconnecting": "Desvinculando…"
       },
       "describe": {
-        "disconnected": "O MESAPAY não está conectado a nenhum WhatsApp. Vincule seu número para ver suas conversas aqui.",
+        "disconnected": "O WhatsApp não está vinculado. Vincule o número para ver suas conversas aqui.",
         "pairing": "Leia o código com o celular que tem o WhatsApp que você quer vincular.",
         "connecting": "Estamos conectando ao WhatsApp. Pode levar alguns segundos.",
         "open": "O WhatsApp está conectado. As mensagens novas chegam sozinhas à lista de conversas.",
         "logged_out": "A sessão foi encerrada. Para reconectar é preciso ler um código novo.",
-        "error": "A conexão falhou. Você pode tentar vincular de novo.",
-        "service_down": "O serviço que mantém a conexão não responde. As mensagens não são recebidas nem enviadas até ele voltar."
+        "error": "A conexão parou por um problema que precisa da sua ação.",
+        "service_down": "O serviço que mantém a conexão não responde: nenhuma mensagem chega nem sai. Você pode tentar de novo ou desvincular.",
+        "disconnecting": "Estamos encerrando a sessão no WhatsApp. Quando terminar, você poderá vincular de novo."
       },
       "name": "Nome",
       "number": "Número",
@@ -12884,15 +12891,54 @@
       "riskBody": "A conexão por código QR usa o mesmo caminho do WhatsApp Web. O WhatsApp pode bloquear o número se detectar mensagens automáticas. Recomendamos usar uma linha dedicada ao MESAPAY e não o seu número pessoal.",
       "unlinkTitle": "Desvincular o WhatsApp?",
       "unlinkBody": "A sessão salva é apagada e o MESAPAY deixa de receber e enviar mensagens. As conversas salvas são mantidas. Para reconectar, você terá de ler um código novo.",
-      "unlinkConfirm": "Sim, desvincular"
+      "unlinkConfirm": "Sim, desvincular",
+      "retry": "Tentar conectar de novo"
     },
     "connectionError": {
-      "logged_out": "O WhatsApp encerrou a sessão pelo celular.",
-      "connection_replaced": "Esta sessão foi aberta em outro lugar e o WhatsApp encerrou esta.",
-      "wa_web_version_rejected": "O WhatsApp recusou a versão da conexão. É preciso atualizar o serviço.",
-      "network_retry": "Houve um problema de rede. O serviço está tentando de novo.",
-      "auth_failed": "O WhatsApp não aceitou a sessão salva. Vincule de novo.",
-      "logout_failed": "Não foi possível encerrar a sessão no WhatsApp. Verifique Dispositivos conectados no celular."
+      "logged_out": {
+        "title": "A sessão foi encerrada pelo celular.",
+        "next": "Vincule de novo lendo um código novo."
+      },
+      "connection_replaced": {
+        "title": "Esta sessão foi aberta em outro lugar.",
+        "next": "Feche a outra sessão do WhatsApp Web ou do computador e toque em “Tentar conectar de novo”."
+      },
+      "wa_web_version_rejected": {
+        "title": "O WhatsApp recusou a versão da conexão.",
+        "next": "É preciso atualizar o serviço. Avise a equipe técnica e depois toque em “Tentar conectar de novo”."
+      },
+      "network_retry": {
+        "title": "Houve um problema de rede.",
+        "next": "O serviço está tentando de novo sozinho; não é preciso fazer nada."
+      },
+      "auth_failed": {
+        "title": "Não foi possível ler a sessão salva.",
+        "next": "Toque em “Tentar conectar de novo”. Se acontecer de novo, desvincule e vincule outra vez."
+      },
+      "auth_error": {
+        "title": "O WhatsApp não aceitou a sessão salva.",
+        "next": "Desvincule e vincule de novo com um código novo."
+      },
+      "worker_failed": {
+        "title": "O serviço do WhatsApp parou por um erro.",
+        "next": "Toque em “Tentar conectar de novo”. Se acontecer de novo, avise a equipe técnica."
+      },
+      "forbidden": {
+        "title": "O WhatsApp bloqueou este número.",
+        "next": "Verifique o número no aplicativo do WhatsApp. Não tente de novo até ele ser desbloqueado."
+      },
+      "multidevice_mismatch": {
+        "title": "O WhatsApp bloqueou o acesso por dispositivos conectados.",
+        "next": "Verifique a conta no celular antes de tentar de novo."
+      },
+      "pairing_expired": {
+        "title": "O código expirou antes de ser lido.",
+        "next": "Toque em “Vincular WhatsApp” para gerar um novo."
+      },
+      "logout_failed": {
+        "title": "Não foi possível encerrar a sessão no WhatsApp.",
+        "next": "No celular, abra Dispositivos conectados e desconecte o MESAPAY manualmente."
+      }
     },
     "list": {
       "label": "Conversas",
@@ -12925,7 +12971,8 @@
       "paused": "Pausada por você",
       "escalated": "Escalada",
       "opted_out": "Não contatar",
-      "excluded": "Excluída"
+      "excluded": "Excluída",
+      "identity": "Revisar identidade"
     },
     "bulk": {
       "label": "Ações com as conversas selecionadas",
@@ -12958,7 +13005,9 @@
       "empty": "Ainda não há mensagens nesta conversa.",
       "excludedEmpty": "Esta conversa está excluída: o conteúdo não é salvo.",
       "history": "Histórico importado",
-      "liveFromHere": "Daqui em diante, mensagens ao vivo"
+      "liveFromHere": "Daqui em diante, mensagens ao vivo",
+      "goneTitle": "Esta conversa não existe mais",
+      "goneBody": "Ela pode ter sido unida a outra conversa do mesmo contato. Volte à lista para encontrá-la."
     },
     "author": {
       "contact": "Contato",
@@ -12993,7 +13042,8 @@
       "resend": "Enviar de novo",
       "uncertainHelp": "Não sabemos se chegou. Não reenviamos sozinhos para não duplicar: confira a conversa no celular antes de enviar de novo.",
       "resendTitle": "Enviar de novo?",
-      "resendBody": "Se a mensagem chegou, o contato vai recebê-la duas vezes. Confira primeiro a conversa no celular."
+      "resendBody": "Se a mensagem chegou, o contato vai recebê-la duas vezes. Confira primeiro a conversa no celular.",
+      "sent": "Enviada"
     },
     "outboxError": {
       "offline": "O WhatsApp não estava conectado.",
@@ -13004,7 +13054,9 @@
       "state_changed": "A conversa mudou antes do envio.",
       "ack_timeout": "A confirmação do WhatsApp não chegou a tempo.",
       "send_interrupted": "O envio foi interrompido.",
-      "presence_failed": "Não foi possível preparar o envio."
+      "presence_failed": "Não foi possível preparar o envio.",
+      "server_463": "O WhatsApp recusou a mensagem (código 463).",
+      "server_479": "O WhatsApp recusou a mensagem (código 479)."
     },
     "composer": {
       "label": "Mensagem",
@@ -13025,7 +13077,8 @@
       "optedOut": "Este contato pediu para não ser contatado. O agente não escreve para ele.",
       "paused": "O agente está pausado: {reason}.",
       "escalated": "O agente passou esta conversa para você: {reason}.",
-      "resume": "Retomar agente"
+      "resume": "Retomar agente",
+      "identity": "Este número agora corresponde a outra identidade do WhatsApp. O agente não responde até você revisar."
     },
     "pause": {
       "owner_phone": "você escreveu pelo celular",
@@ -13053,7 +13106,8 @@
       "edit": "Editar",
       "reject": "Descartar",
       "approved": "Mensagem aprovada: está na fila para envio.",
-      "rejected": "Proposta descartada."
+      "rejected": "Proposta descartada.",
+      "showing": "Mostrando as {shown} mais antigas de {total}."
     },
     "settings": {
       "title": "Ajustes do agente",
@@ -13074,28 +13128,28 @@
       "budget": "Respostas do agente por dia",
       "budgetHelp": "Limite diário para controlar o custo. Com 0 o agente não responde.",
       "hours": "Horário de resposta",
-      "hoursAlways": "Responder a qualquer hora",
-      "hoursDays": "Dias",
       "from": "De",
       "to": "Até",
-      "hoursZone": "Horário da Colômbia.",
       "followUp": "Acompanhamentos no modo suporte",
       "followUpDays": "Dias sem conversa para propor um acompanhamento",
       "followUpPlaceholder": "Por exemplo: 7, 30",
       "followUpHelp": "Até cinco valores, em ordem crescente, separados por vírgulas. Vazio: sem acompanhamentos.",
       "followUpApproval": "Pedir minha aprovação antes de enviar cada acompanhamento",
-      "followUpInvalid": "Escreva os dias como números separados por vírgulas.",
       "save": "Salvar ajustes",
-      "saved": "Ajustes salvos."
-    },
-    "days": {
-      "0": "Dom",
-      "1": "Seg",
-      "2": "Ter",
-      "3": "Qua",
-      "4": "Qui",
-      "5": "Sex",
-      "6": "Sáb"
+      "saved": "Ajustes salvos.",
+      "hoursHelp": "O agente só responde dentro deste horário. Se o horário de fim for menor que o de início, o horário passa da meia-noite.",
+      "timeZone": "Fuso horário",
+      "fixErrors": "Revise os campos marcados.",
+      "errors": {
+        "required": "Este campo é obrigatório.",
+        "range": "Digite um número dentro do intervalo permitido.",
+        "tooLong": "O texto é longo demais.",
+        "maxBelowMin": "Deve ser maior ou igual à espera para agrupar.",
+        "time": "Digite um horário válido.",
+        "sameTimes": "O início e o fim não podem ser iguais.",
+        "days": "Até cinco números, em ordem crescente, separados por vírgulas.",
+        "rejected": "O servidor recusou este valor."
+      }
     },
     "help": "Como funciona",
     "modeShort": {

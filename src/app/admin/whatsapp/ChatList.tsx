@@ -5,27 +5,31 @@ import { useLocale, useTranslations } from "next-intl";
 import { formatDate } from "@/lib/format";
 import type { Locale } from "@/i18n/config";
 import { applyRangeSelection, selectedOutsideCount } from "@/lib/rangeSelection";
+import { CHAT_PAGE_SIZE, CHAT_REFRESH_MAX } from "@/lib/whatsapp/panel/chatFilters";
 import { api, displayPhone, errorCode, usePolling, type ChatPage, type ChatSummary } from "./client";
+import { refreshedList } from "./clientState";
 import { ConfirmDialog } from "./ConfirmDialog";
 
-export type ChatFiltersState = { q: string; mode: "" | "off" | "sales" | "support"; status: "" | "paused" | "escalated" | "opted_out" | "excluded" | "linked" | "unlinked" };
+export type ChatFiltersState = {
+  q: string;
+  mode: "" | "off" | "sales" | "support";
+  status: "" | "paused" | "escalated" | "opted_out" | "excluded" | "linked" | "unlinked" | "identity";
+};
 type BulkAction = "sales" | "support" | "off" | "exclude";
+type BulkResult = { requested: number; updated: number; skipped: number };
 
-function query(filters: ChatFiltersState, cursor?: string | null) {
+function query(filters: ChatFiltersState, extra: { cursor?: string | null; limit?: number } = {}) {
   const params = new URLSearchParams();
   if (filters.q.trim()) params.set("q", filters.q.trim());
   if (filters.mode) params.set("mode", filters.mode);
   if (filters.status) params.set("status", filters.status);
-  if (cursor) params.set("cursor", cursor);
+  if (extra.cursor) params.set("cursor", extra.cursor);
+  if (extra.limit) params.set("limit", String(extra.limit));
   const value = params.toString();
   return value ? `chats?${value}` : "chats";
 }
 
-/** Une la primera página fresca con lo que ya se había cargado más abajo. */
-function mergeFresh(current: ChatSummary[], fresh: ChatSummary[]): ChatSummary[] {
-  const freshIds = new Set(fresh.map(c => c.id));
-  return [...fresh, ...current.filter(c => !freshIds.has(c.id))];
-}
+const aborted = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
 
 export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
   activeId: string | null;
@@ -46,7 +50,12 @@ export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkResult, setBulkResult] = useState<string | null>(null);
   const [confirmExclude, setConfirmExclude] = useState(false);
-  const request = useRef(0);
+  const [excludeError, setExcludeError] = useState<string | null>(null);
+  // Cada consulta (filtros) tiene su generación: una respuesta de otra
+  // generación se descarta y la petición anterior se cancela.
+  const generation = useRef(0);
+  const inflight = useRef<AbortController | null>(null);
+  const loaded = useRef(0);
 
   // La búsqueda espera a que se deje de escribir; los filtros aplican al instante.
   useEffect(() => {
@@ -54,47 +63,88 @@ export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
     return () => clearTimeout(timer);
   }, [filters, applied.q]);
 
-  const loadFirst = useCallback(async (reset: boolean) => {
-    const id = ++request.current;
+  const fetchPage = useCallback(async (opts: { cursor?: string | null; limit?: number }) => {
+    inflight.current?.abort();
+    const controller = new AbortController();
+    inflight.current = controller;
+    const gen = generation.current;
+    const page = await api<ChatPage>(query(applied, opts), { signal: controller.signal });
+    return gen === generation.current ? page : null;
+  }, [applied]);
+
+  /** Primera carga de una consulta: empieza de cero. */
+  const loadFirst = useCallback(async () => {
     try {
-      const page = await api<ChatPage>(query(applied));
-      if (id !== request.current) return;
+      const page = await fetchPage({});
+      if (!page) return;
       setError(null);
       onProposals(page.proposals);
-      setChats(current => reset || !current ? page.chats : mergeFresh(current, page.chats));
-      if (reset) setCursor(page.nextCursor);
+      setChats(page.chats);
+      loaded.current = page.chats.length;
+      setCursor(page.nextCursor);
     } catch (e) {
-      if (id === request.current) setError(t(`errors.${errorCode(e)}`));
+      if (!aborted(e)) setError(t(`errors.${errorCode(e)}`));
     }
-  }, [applied, onProposals, t]);
+  }, [fetchPage, onProposals, t]);
+
+  /** Refresco: vuelve a pedir lo ya cargado (hasta un tope) y lo reemplaza. */
+  const refresh = useCallback(async () => {
+    const requested = Math.min(Math.max(loaded.current, CHAT_PAGE_SIZE), CHAT_REFRESH_MAX);
+    const covered = loaded.current <= requested;
+    try {
+      const page = await fetchPage({ limit: requested });
+      if (!page) return;
+      setError(null);
+      onProposals(page.proposals);
+      setChats(current => {
+        const next = refreshedList(current ?? [], page.chats, requested);
+        loaded.current = next.length;
+        return next;
+      });
+      // El cursor sólo se toma del refresco si éste cubrió todo lo cargado.
+      if (covered) setCursor(page.nextCursor);
+    } catch (e) {
+      if (!aborted(e)) setError(t(`errors.${errorCode(e)}`));
+    }
+  }, [fetchPage, onProposals, t]);
 
   useEffect(() => {
     // Cambiar filtros vuelve a empezar desde arriba.
     let active = true;
-    queueMicrotask(() => { if (active) { setChats(null); void loadFirst(true); } });
+    queueMicrotask(() => {
+      if (!active) return;
+      generation.current += 1;
+      setChats(null); setCursor(null); loaded.current = 0;
+      void loadFirst();
+    });
     return () => { active = false; };
   }, [loadFirst]);
   // Un cambio hecho en el hilo (modo, exclusión, envío) refresca la lista.
   useEffect(() => {
     if (!refreshKey) return;
     let active = true;
-    queueMicrotask(() => { if (active) void loadFirst(false); });
+    queueMicrotask(() => { if (active) void refresh(); });
     return () => { active = false; };
-  }, [refreshKey, loadFirst]);
-  usePolling(() => loadFirst(false), 10_000);
+  }, [refreshKey, refresh]);
+  usePolling(refresh, 10_000);
+  useEffect(() => () => inflight.current?.abort(), []);
 
   async function loadMore() {
     if (!cursor) return;
+    const gen = generation.current;
     setLoadingMore(true);
     try {
-      const page = await api<ChatPage>(query(applied, cursor));
+      const page = await api<ChatPage>(query(applied, { cursor }));
+      if (gen !== generation.current) return; // los filtros cambiaron mientras tanto
       setChats(current => {
         const known = new Set((current ?? []).map(c => c.id));
-        return [...(current ?? []), ...page.chats.filter(c => !known.has(c.id))];
+        const next = [...(current ?? []), ...page.chats.filter(c => !known.has(c.id))];
+        loaded.current = next.length;
+        return next;
       });
       setCursor(page.nextCursor);
     } catch (e) {
-      setError(t(`errors.${errorCode(e)}`));
+      if (gen === generation.current) setError(t(`errors.${errorCode(e)}`));
     } finally {
       setLoadingMore(false);
     }
@@ -118,19 +168,25 @@ export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
   }
 
   async function runBulk(action: BulkAction) {
-    setBulkBusy(true); setBulkResult(null);
+    setBulkBusy(true); setBulkResult(null); setExcludeError(null);
     try {
-      const result = await api<{ updated: number; skipped: number }>("chats", { method: "POST", body: { ids: [...selected], action } });
+      const result = await api<BulkResult>("chats", { method: "POST", body: { ids: [...selected], action } });
       setBulkResult(t("bulk.result", { updated: result.updated, skipped: result.skipped }));
       setSelected(new Set());
+      setAnchor(null);
       setConfirmExclude(false);
-      await loadFirst(true);
+      await refresh();
     } catch (e) {
-      setBulkResult(t(`errors.${errorCode(e)}`));
+      const message = t(`errors.${errorCode(e)}`);
+      // Con el diálogo abierto, el error se muestra dentro del diálogo.
+      if (action === "exclude") setExcludeError(message);
+      else setBulkResult(message);
     } finally {
       setBulkBusy(false);
     }
   }
+
+  const filtered = !!(applied.q || applied.mode || applied.status);
 
   return (
     <div className="wa-list">
@@ -152,6 +208,7 @@ export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
             <option value="paused">{t("badge.paused")}</option>
             <option value="escalated">{t("badge.escalated")}</option>
             <option value="opted_out">{t("badge.opted_out")}</option>
+            <option value="identity">{t("badge.identity")}</option>
             <option value="linked">{t("list.linked")}</option>
             <option value="unlinked">{t("list.unlinked")}</option>
             <option value="excluded">{t("badge.excluded")}</option>
@@ -171,53 +228,52 @@ export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
 
       {error && <p role="alert" className="wa-inline-error">{error}</p>}
       <div className="wa-rows-scroll">
-      {chats === null && !error && (
-        <ul className="wa-rows" aria-busy="true" aria-label={t("loading")}>
-          {Array.from({ length: 6 }, (_, i) => <li key={i} className="wa-row wa-row--skeleton" />)}
-        </ul>
-      )}
-      {chats?.length === 0 && (
-        <div className="wa-empty">
-          <p className="font-medium">{applied.q || applied.mode || applied.status ? t("list.noMatches") : t("list.emptyTitle")}</p>
-          {!(applied.q || applied.mode || applied.status) && <p className="mt-1 text-sm text-op-muted">{t("list.emptyBody")}</p>}
-        </div>
-      )}
-
-      {chats && chats.length > 0 && (
-        <ul className="wa-rows" aria-label={t("list.label")}>
-          {chats.map(chat => {
-            const checked = selected.has(chat.id);
-            const title = chat.name ?? displayPhone(chat.phoneE164) ?? t("list.unknownContact");
-            return (
-              <li key={chat.id} className={`wa-row${chat.id === activeId ? " wa-row--active" : ""}${checked ? " wa-row--checked" : ""}`}>
-                <input type="checkbox" className="wa-check" checked={checked}
-                  aria-label={t("list.selectChat", { name: title })}
-                  onClick={e => toggle(chat.id, e.shiftKey)} onChange={() => {}} />
-                <button type="button" className="wa-row-main" onClick={() => onOpen(chat.id)} aria-current={chat.id === activeId ? "true" : undefined}>
-                  <span className="wa-row-top">
-                    <span className="wa-row-name">{title}</span>
-                    {chat.lastMessageAt && <time className="wa-row-time" dateTime={chat.lastMessageAt}>{shortDate(chat.lastMessageAt, locale)}</time>}
-                  </span>
-                  {chat.name && chat.phoneE164 && <span className="wa-row-phone">{displayPhone(chat.phoneE164)}</span>}
-                  <span className="wa-row-preview">{chat.storage === "excluded" ? t("list.excludedPreview") : chat.preview ?? t("list.noPreview")}</span>
-                  <span className="wa-row-tags">
-                    <span className={`wa-chip wa-chip--${chat.mode}`}>{t(`mode.${chat.mode}`)}</span>
-                    {chat.badges.filter(b => b !== "pending").map(b => <span key={b} className={`wa-chip wa-chip--${b}`}>{t(`badge.${b}`)}</span>)}
-                    {chat.lead && <span className="wa-chip wa-chip--lead">{t("list.leadTag")}</span>}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {cursor && chats && (
-        <div className="p-3">
-          <button type="button" className="mp-btn mp-btn--secondary mp-btn--block" onClick={loadMore} disabled={loadingMore} aria-busy={loadingMore}>
-            {loadingMore ? t("loading") : t("list.loadMore")}
-          </button>
-        </div>
-      )}
+        {chats === null && !error && (
+          <ul className="wa-rows" aria-busy="true" aria-label={t("loading")}>
+            {Array.from({ length: 6 }, (_, i) => <li key={i} className="wa-row wa-row--skeleton" />)}
+          </ul>
+        )}
+        {chats?.length === 0 && (
+          <div className="wa-empty">
+            <p className="font-medium">{filtered ? t("list.noMatches") : t("list.emptyTitle")}</p>
+            {!filtered && <p className="mt-1 text-sm text-op-muted">{t("list.emptyBody")}</p>}
+          </div>
+        )}
+        {chats && chats.length > 0 && (
+          <ul className="wa-rows" aria-label={t("list.label")}>
+            {chats.map(chat => {
+              const checked = selected.has(chat.id);
+              const title = chat.name ?? displayPhone(chat.phoneE164) ?? t("list.unknownContact");
+              return (
+                <li key={chat.id} className={`wa-row${chat.id === activeId ? " wa-row--active" : ""}${checked ? " wa-row--checked" : ""}`}>
+                  <input type="checkbox" className="wa-check" checked={checked}
+                    aria-label={t("list.selectChat", { name: title })}
+                    onClick={e => toggle(chat.id, e.shiftKey)} onChange={() => {}} />
+                  <button type="button" className="wa-row-main" onClick={() => onOpen(chat.id)} aria-current={chat.id === activeId ? "true" : undefined}>
+                    <span className="wa-row-top">
+                      <span className="wa-row-name">{title}</span>
+                      {chat.lastMessageAt && <time className="wa-row-time" dateTime={chat.lastMessageAt}>{shortDate(chat.lastMessageAt, locale)}</time>}
+                    </span>
+                    {chat.name && chat.phoneE164 && <span className="wa-row-phone">{displayPhone(chat.phoneE164)}</span>}
+                    <span className="wa-row-preview">{chat.storage === "excluded" ? t("list.excludedPreview") : chat.preview ?? t("list.noPreview")}</span>
+                    <span className="wa-row-tags">
+                      <span className={`wa-chip wa-chip--${chat.mode}`}>{t(`mode.${chat.mode}`)}</span>
+                      {chat.badges.filter(b => b !== "pending").map(b => <span key={b} className={`wa-chip wa-chip--${b}`}>{t(`badge.${b}`)}</span>)}
+                      {chat.lead && <span className="wa-chip wa-chip--lead">{t("list.leadTag")}</span>}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {cursor && chats && (
+          <div className="p-3">
+            <button type="button" className="mp-btn mp-btn--secondary mp-btn--block" onClick={loadMore} disabled={loadingMore} aria-busy={loadingMore}>
+              {loadingMore ? t("loading") : t("list.loadMore")}
+            </button>
+          </div>
+        )}
       </div>
 
       {(selected.size > 0 || bulkResult) && (
@@ -232,7 +288,7 @@ export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
                 <button type="button" className="mp-btn mp-btn--sm mp-btn--primary" disabled={bulkBusy} onClick={() => runBulk("sales")}>{t("bulk.sales")}</button>
                 <button type="button" className="mp-btn mp-btn--sm mp-btn--primary" disabled={bulkBusy} onClick={() => runBulk("support")}>{t("bulk.support")}</button>
                 <button type="button" className="mp-btn mp-btn--sm mp-btn--secondary" disabled={bulkBusy} onClick={() => runBulk("off")}>{t("bulk.off")}</button>
-                <button type="button" className="mp-btn mp-btn--sm mp-btn--danger" disabled={bulkBusy} onClick={() => setConfirmExclude(true)}>{t("bulk.exclude")}</button>
+                <button type="button" className="mp-btn mp-btn--sm mp-btn--danger" disabled={bulkBusy} onClick={() => { setExcludeError(null); setConfirmExclude(true); }}>{t("bulk.exclude")}</button>
                 <button type="button" className="mp-btn mp-btn--sm mp-btn--ghost" disabled={bulkBusy} onClick={() => { setSelected(new Set()); setAnchor(null); }}>{t("bulk.clear")}</button>
               </div>
               {bulkResult && <p className="wa-bulk-note" role="status">{bulkResult}</p>}
@@ -251,7 +307,7 @@ export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
           title={t("bulk.excludeTitle", { count: selected.size })}
           body={t("exclude.body")}
           confirmLabel={t("bulk.excludeConfirm", { count: selected.size })}
-          danger busy={bulkBusy}
+          danger busy={bulkBusy} error={excludeError}
           onConfirm={() => runBulk("exclude")}
           onClose={() => setConfirmExclude(false)}
         />

@@ -11,6 +11,7 @@ export function ProposalsPanel({ onOpenChat, onCount }: { onOpenChat: (id: strin
   const t = useTranslations("adminWhatsapp");
   const locale = useLocale() as Locale;
   const [items, setItems] = useState<Proposal[] | null>(null);
+  const [total, setTotal] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -18,9 +19,10 @@ export function ProposalsPanel({ onOpenChat, onCount }: { onOpenChat: (id: strin
 
   const load = useCallback(async () => {
     try {
-      const { proposals } = await api<{ proposals: Proposal[] }>("proposals");
+      const { proposals, total } = await api<{ proposals: Proposal[]; total: number }>("proposals");
       setItems(proposals);
-      onCount(proposals.length);
+      setTotal(total);
+      onCount(total);
       setError(null);
     } catch (e) {
       setError(t(`errors.${errorCode(e)}`));
@@ -53,6 +55,7 @@ export function ProposalsPanel({ onOpenChat, onCount }: { onOpenChat: (id: strin
         <p className="mt-1 text-sm text-op-muted">{t("proposals.lead")}</p>
       </div>
       {notice && <p role="status" className="wa-notice-ok">{notice}</p>}
+      {items && total > items.length && <p className="mb-3 text-sm text-op-muted">{t("proposals.showing", { shown: items.length, total })}</p>}
       {error && <p role="alert" className="wa-inline-error">{error}</p>}
       {items === null && !error && <p className="wa-empty" role="status">{t("loading")}</p>}
       {items?.length === 0 && (

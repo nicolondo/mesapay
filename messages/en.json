@@ -11654,7 +11654,10 @@
     "deletedRestaurants": "Deleted restaurants",
     "restaurantDetail": "Restaurant details",
     "restaurantPayments": "Restaurant payments",
-    "groupDetail": "Group details"
+    "groupDetail": "Group details",
+    "notFoundTitle": "We couldn't find this page",
+    "notFoundBody": "The address doesn't exist or you don't have access.",
+    "notFoundBack": "Go to the summary"
   },
   "adminWorkspacePage": {
     "listEyebrow": "Merchant directory",
@@ -12843,7 +12846,9 @@
       "agent_unavailable": "The agent isn't available yet.",
       "rate_limited": "Too many actions in a row. Wait a minute.",
       "network": "Can't reach the server. Check your internet connection.",
-      "unknown": "Something went wrong. Please try again."
+      "unknown": "Something went wrong. Please try again.",
+      "identity_conflict": "This number changed identity on WhatsApp: review it before turning the agent on.",
+      "disconnect_pending": "Wait for the unlinking to finish before linking again."
     },
     "connection": {
       "eyebrow": "Linked device",
@@ -12855,16 +12860,18 @@
         "open": "Connected",
         "logged_out": "Logged out",
         "error": "Error",
-        "service_down": "Service stopped"
+        "service_down": "Service stopped",
+        "disconnecting": "Unlinking…"
       },
       "describe": {
-        "disconnected": "MESAPAY isn't connected to any WhatsApp. Link your number to see your chats here.",
+        "disconnected": "WhatsApp isn't linked. Link the number to see your chats here.",
         "pairing": "Scan the code with the phone that has the WhatsApp you want to link.",
         "connecting": "We're connecting to WhatsApp. This can take a few seconds.",
         "open": "WhatsApp is connected. New messages arrive in the chat list automatically.",
         "logged_out": "The session ended. To reconnect you need to scan a new code.",
-        "error": "The connection failed. You can try linking again.",
-        "service_down": "The service that keeps the connection isn't responding. Messages aren't received or sent until it's back."
+        "error": "The connection stopped because of a problem that needs your action.",
+        "service_down": "The service that keeps the connection isn't responding: no messages come in or go out. You can retry or unlink.",
+        "disconnecting": "We're closing the session on WhatsApp. Once it's done you can link again."
       },
       "name": "Name",
       "number": "Number",
@@ -12884,15 +12891,54 @@
       "riskBody": "Linking with a QR code works the same way as WhatsApp Web. WhatsApp may block the number if it detects automated messages. We recommend a line dedicated to MESAPAY rather than your personal number.",
       "unlinkTitle": "Unlink WhatsApp?",
       "unlinkBody": "The saved session is deleted and MESAPAY stops receiving and sending messages. Saved chats are kept. To reconnect you'll have to scan a new code.",
-      "unlinkConfirm": "Yes, unlink"
+      "unlinkConfirm": "Yes, unlink",
+      "retry": "Retry the connection"
     },
     "connectionError": {
-      "logged_out": "WhatsApp ended the session from the phone.",
-      "connection_replaced": "This session was opened somewhere else and WhatsApp closed this one.",
-      "wa_web_version_rejected": "WhatsApp rejected the connection version. The service needs an update.",
-      "network_retry": "There was a network problem. The service is retrying.",
-      "auth_failed": "WhatsApp didn't accept the saved session. Link again.",
-      "logout_failed": "The session couldn't be closed in WhatsApp. Check Linked devices on the phone."
+      "logged_out": {
+        "title": "The session was closed from the phone.",
+        "next": "Link again by scanning a new code."
+      },
+      "connection_replaced": {
+        "title": "This session was opened somewhere else.",
+        "next": "Close the other WhatsApp Web or desktop session and tap “Retry the connection”."
+      },
+      "wa_web_version_rejected": {
+        "title": "WhatsApp rejected the connection version.",
+        "next": "The service needs an update. Tell the technical team, then tap “Retry the connection”."
+      },
+      "network_retry": {
+        "title": "There was a network problem.",
+        "next": "The service is retrying on its own; nothing to do."
+      },
+      "auth_failed": {
+        "title": "The saved session couldn't be read.",
+        "next": "Tap “Retry the connection”. If it happens again, unlink and link again."
+      },
+      "auth_error": {
+        "title": "WhatsApp didn't accept the saved session.",
+        "next": "Unlink and link again with a new code."
+      },
+      "worker_failed": {
+        "title": "The WhatsApp service stopped because of an error.",
+        "next": "Tap “Retry the connection”. If it happens again, tell the technical team."
+      },
+      "forbidden": {
+        "title": "WhatsApp blocked this number.",
+        "next": "Check the number in the WhatsApp app. Don't retry until it's unblocked."
+      },
+      "multidevice_mismatch": {
+        "title": "WhatsApp blocked access from linked devices.",
+        "next": "Check the account on the phone before retrying."
+      },
+      "pairing_expired": {
+        "title": "The code expired before it was scanned.",
+        "next": "Tap “Link WhatsApp” to get a new one."
+      },
+      "logout_failed": {
+        "title": "The session couldn't be closed in WhatsApp.",
+        "next": "On the phone, open Linked devices and log MESAPAY out manually."
+      }
     },
     "list": {
       "label": "Chats",
@@ -12925,7 +12971,8 @@
       "paused": "Paused by you",
       "escalated": "Escalated",
       "opted_out": "Do not contact",
-      "excluded": "Excluded"
+      "excluded": "Excluded",
+      "identity": "Check identity"
     },
     "bulk": {
       "label": "Actions for selected chats",
@@ -12958,7 +13005,9 @@
       "empty": "No messages in this chat yet.",
       "excludedEmpty": "This chat is excluded: its content isn't saved.",
       "history": "Imported history",
-      "liveFromHere": "Live messages from here"
+      "liveFromHere": "Live messages from here",
+      "goneTitle": "This chat no longer exists",
+      "goneBody": "It may have been merged with another chat from the same contact. Go back to the list to find it."
     },
     "author": {
       "contact": "Contact",
@@ -12993,7 +13042,8 @@
       "resend": "Send again",
       "uncertainHelp": "We don't know if it arrived. We don't resend it automatically to avoid duplicates: check the chat on the phone before sending it again.",
       "resendTitle": "Send again?",
-      "resendBody": "If the message did arrive, the contact will receive it twice. Check the chat on the phone first."
+      "resendBody": "If the message did arrive, the contact will receive it twice. Check the chat on the phone first.",
+      "sent": "Sent"
     },
     "outboxError": {
       "offline": "WhatsApp wasn't connected.",
@@ -13004,7 +13054,9 @@
       "state_changed": "The chat changed before sending.",
       "ack_timeout": "WhatsApp's confirmation didn't arrive in time.",
       "send_interrupted": "The send was interrupted.",
-      "presence_failed": "The send couldn't be prepared."
+      "presence_failed": "The send couldn't be prepared.",
+      "server_463": "WhatsApp rejected the message (code 463).",
+      "server_479": "WhatsApp rejected the message (code 479)."
     },
     "composer": {
       "label": "Message",
@@ -13025,7 +13077,8 @@
       "optedOut": "This contact asked not to be contacted. The agent doesn't write to them.",
       "paused": "The agent is paused: {reason}.",
       "escalated": "The agent handed this chat to you: {reason}.",
-      "resume": "Resume agent"
+      "resume": "Resume agent",
+      "identity": "This number now belongs to a different WhatsApp identity. The agent won't reply until you review it."
     },
     "pause": {
       "owner_phone": "you wrote from the phone",
@@ -13053,7 +13106,8 @@
       "edit": "Edit",
       "reject": "Discard",
       "approved": "Message approved: it's queued to be sent.",
-      "rejected": "Proposal discarded."
+      "rejected": "Proposal discarded.",
+      "showing": "Showing the {shown} oldest of {total}."
     },
     "settings": {
       "title": "Agent settings",
@@ -13074,28 +13128,28 @@
       "budget": "Agent replies per day",
       "budgetHelp": "Daily cap to control cost. With 0 the agent doesn't reply.",
       "hours": "Reply hours",
-      "hoursAlways": "Reply at any time",
-      "hoursDays": "Days",
       "from": "From",
       "to": "To",
-      "hoursZone": "Colombia time.",
       "followUp": "Follow-ups in support mode",
       "followUpDays": "Days without conversation before proposing a follow-up",
       "followUpPlaceholder": "For example: 7, 30",
       "followUpHelp": "Up to five values, ascending, separated by commas. Empty: no follow-ups.",
       "followUpApproval": "Ask for my approval before sending each follow-up",
-      "followUpInvalid": "Write the days as numbers separated by commas.",
       "save": "Save settings",
-      "saved": "Settings saved."
-    },
-    "days": {
-      "0": "Sun",
-      "1": "Mon",
-      "2": "Tue",
-      "3": "Wed",
-      "4": "Thu",
-      "5": "Fri",
-      "6": "Sat"
+      "saved": "Settings saved.",
+      "hoursHelp": "The agent only replies within these hours. If the end time is earlier than the start time, the hours run past midnight.",
+      "timeZone": "Time zone",
+      "fixErrors": "Check the highlighted fields.",
+      "errors": {
+        "required": "This field is required.",
+        "range": "Enter a number within the allowed range.",
+        "tooLong": "The text is too long.",
+        "maxBelowMin": "Must be greater than or equal to the grouping wait.",
+        "time": "Enter a valid time.",
+        "sameTimes": "Start and end can't be the same.",
+        "days": "Up to five numbers, ascending, separated by commas.",
+        "rejected": "The server rejected this value."
+      }
     },
     "help": "How it works",
     "modeShort": {

@@ -6,7 +6,8 @@ import { useLocale, useTranslations } from "next-intl";
 import { formatDate } from "@/lib/format";
 import type { Locale } from "@/i18n/config";
 import { messageLabelKind } from "@/lib/whatsapp/panel/chatFilters";
-import { api, displayPhone, errorCode, newKey, usePolling, type ChatSummary, type PendingSend, type ThreadMessage, type ThreadPage } from "./client";
+import { ApiError, api, displayPhone, errorCode, newKey, usePolling, type ChatSummary, type PendingSend, type ThreadMessage, type ThreadPage } from "./client";
+import { attemptFor, type Attempt } from "./clientState";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 type Detail = { chat: ChatSummary; thread: ThreadPage };
@@ -32,9 +33,13 @@ export function ChatThread({ chatId, onBack, onChanged }: {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
-  // Una clave por borrador: se conserva hasta que el servidor confirma, así
-  // un reintento tras un corte de red no duplica el mensaje.
-  const draftKey = useRef<string | null>(null);
+  // Clave del último intento: sólo vale para ese mismo texto. Se reutiliza si
+  // se reintenta tras un corte de red (el servidor lo cuenta una vez); si el
+  // texto cambia, o tras éxito o key_conflict, la siguiente es nueva.
+  const attempt = useRef<Attempt | null>(null);
+  // Una clave estable por envío a reintentar, no una nueva en cada clic.
+  const retryKeys = useRef(new Map<string, string>());
+  const [gone, setGone] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
 
@@ -45,21 +50,24 @@ export function ChatThread({ chatId, onBack, onChanged }: {
       setLatest(detail.thread);
       setLoadError(null);
     } catch (e) {
+      // El chat dejó de existir (p. ej. se unió con otro al resolver su identidad).
+      if (e instanceof ApiError && e.code === "not_found") { setGone(true); onChanged(); return; }
       setLoadError(t(`errors.${errorCode(e)}`));
     }
-  }, [chatId, t]);
+  }, [chatId, t, onChanged]);
 
   useEffect(() => {
     let active = true;
     queueMicrotask(() => {
       if (!active) return;
       setChat(null); setLatest(null); setOlder([]); setHasOlder(false); setLoadError(null);
-      setActionError(null); setDraft(""); setSendError(null); draftKey.current = null; stickToBottom.current = true;
+      setActionError(null); setDraft(""); setSendError(null); attempt.current = null; retryKeys.current.clear();
+      setGone(false); stickToBottom.current = true;
       void load();
     });
     return () => { active = false; };
   }, [load]);
-  usePolling(load, 5_000);
+  usePolling(load, gone ? null : 5_000);
 
   // Sin páginas viejas cargadas, lo dice la página más reciente.
   const canLoadOlder = older.length ? hasOlder : latest?.hasMore ?? false;
@@ -116,33 +124,54 @@ export function ChatThread({ chatId, onBack, onChanged }: {
   async function send() {
     const text = draft.trim();
     if (!text || sending) return;
-    draftKey.current ??= newKey();
+    const current = attemptFor(attempt.current, text, newKey);
+    attempt.current = current;
     setSending(true); setSendError(null);
     try {
-      await api(`chats/${chatId}/messages`, { method: "POST", body: { idempotencyKey: draftKey.current, text } });
-      setDraft(""); draftKey.current = null; stickToBottom.current = true;
+      await api(`chats/${chatId}/messages`, { method: "POST", body: { idempotencyKey: current.key, text } });
+      setDraft(""); attempt.current = null; stickToBottom.current = true;
       await load();
       onChanged();
     } catch (e) {
-      setSendError(t(`errors.${errorCode(e)}`));
+      const code = errorCode(e);
+      // La clave ya quedó usada por otro texto: el siguiente intento lleva otra.
+      if (code === "key_conflict") attempt.current = null;
+      setSendError(t(`errors.${code}`));
     } finally {
       setSending(false);
     }
   }
 
   async function retry(item: PendingSend) {
+    const key = retryKeys.current.get(item.id) ?? newKey();
+    retryKeys.current.set(item.id, key);
     setBusy(true); setActionError(null);
     try {
-      await api(`chats/${chatId}/messages`, { method: "POST", body: { idempotencyKey: newKey(), retryOf: item.id } });
+      await api(`chats/${chatId}/messages`, { method: "POST", body: { idempotencyKey: key, retryOf: item.id } });
+      retryKeys.current.delete(item.id);
       setConfirm(null);
       await load();
     } catch (e) {
-      setActionError(t(`errors.${errorCode(e)}`));
+      const code = errorCode(e);
+      if (code === "key_conflict" || code === "not_retryable") retryKeys.current.delete(item.id);
+      setActionError(t(`errors.${code}`));
     } finally {
       setBusy(false);
     }
   }
 
+  if (gone) {
+    return (
+      <div className="wa-thread">
+        <ThreadBack onBack={onBack} />
+        <div className="wa-empty" role="alert">
+          <p className="font-medium">{t("thread.goneTitle")}</p>
+          <p className="mt-1 text-sm">{t("thread.goneBody")}</p>
+          <button type="button" className="mp-btn mp-btn--secondary mt-3" onClick={onBack}>{t("thread.back")}</button>
+        </div>
+      </div>
+    );
+  }
   if (loadError && !chat) {
     return (
       <div className="wa-thread">
@@ -197,6 +226,7 @@ export function ChatThread({ chatId, onBack, onChanged }: {
         </div>
       )}
 
+      {chat.identityConflictAt && !excluded && <div className="wa-banner wa-banner--warn" role="status"><p>{t("banner.identity")}</p></div>}
       <StateBanner chat={chat} busy={busy}
         onResume={() => void patch({ action: "resume", version: chat.version })}
         onAllowContact={() => { setActionError(null); setConfirm("allow_contact"); }}
@@ -229,7 +259,7 @@ export function ChatThread({ chatId, onBack, onChanged }: {
             );
           })}
           {latest.pending.map(item => (
-            <li key={item.id} className={`wa-bubble wa-bubble--out wa-bubble--pending wa-bubble--${item.status}`}>
+            <li key={item.id} className={`wa-bubble wa-bubble--out wa-bubble--${item.author} wa-bubble--pending wa-bubble--${item.status}`}>
               <span className="wa-bubble-author">{t(`author.${item.author}`)}</span>
               {item.text && <p className="wa-bubble-text">{item.text}</p>}
               <span className="wa-bubble-meta">

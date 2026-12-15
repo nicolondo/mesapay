@@ -4,13 +4,12 @@ import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { formatDate } from "@/lib/format";
 import type { Locale } from "@/i18n/config";
+import { connectionActions } from "@/lib/whatsapp/panel/connectionState";
 import { api, displayPhone, errorCode, type ConnectionView } from "./client";
 import { ConfirmDialog } from "./ConfirmDialog";
 
-const LINKABLE = new Set(["disconnected", "logged_out", "error"]);
-const UNLINKABLE = new Set(["open", "pairing", "connecting", "service_down", "error"]);
-const TONE: Record<string, string> = {
-  open: "wa-state--ok", pairing: "wa-state--info", connecting: "wa-state--info",
+const TONE: Record<ConnectionView["state"], string> = {
+  open: "wa-state--ok", pairing: "wa-state--info", connecting: "wa-state--info", disconnecting: "wa-state--info",
   disconnected: "wa-state--muted", logged_out: "wa-state--muted", error: "wa-state--bad", service_down: "wa-state--bad",
 };
 
@@ -26,7 +25,7 @@ export function ConnectionPanel({ connection, onChange }: {
   const [now, setNow] = useState(() => Date.now());
 
   // Cuenta regresiva del QR; el estado lo refresca el contenedor.
-  const expiresAt = connection?.qrExpiresAt ?? null;
+  const expiresAt = connection.qrExpiresAt;
   useEffect(() => {
     if (!expiresAt) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -46,7 +45,10 @@ export function ConnectionPanel({ connection, onChange }: {
   }
 
   const { state } = connection;
+  const actions = connectionActions(state);
   const secondsLeft = connection.qrExpiresAt ? Math.max(0, Math.round((Date.parse(connection.qrExpiresAt) - now) / 1000)) : null;
+  // El diagnóstico importa en los estados que explican por qué no hay conexión.
+  const showCode = connection.errorCode && state !== "open" && state !== "pairing" && state !== "disconnecting";
 
   return (
     <div className="wa-connection">
@@ -60,15 +62,19 @@ export function ConnectionPanel({ connection, onChange }: {
         </div>
         <p className="mt-3 text-sm leading-relaxed text-op-muted">{t(`connection.describe.${state}`)}</p>
 
+        {showCode && (
+          <div className="wa-diagnosis" role="note">
+            <p className="font-medium">{t(`connectionError.${connection.errorCode}.title`)}</p>
+            <p className="mt-1 text-sm">{t(`connectionError.${connection.errorCode}.next`)}</p>
+          </div>
+        )}
+
         {state === "open" && (
           <dl className="wa-facts">
             {connection.displayName && <div><dt>{t("connection.name")}</dt><dd>{connection.displayName}</dd></div>}
             {connection.phoneE164 && <div><dt>{t("connection.number")}</dt><dd className="tabular-nums">{displayPhone(connection.phoneE164)}</dd></div>}
             {connection.connectedAt && <div><dt>{t("connection.since")}</dt><dd>{formatDate(connection.connectedAt, { locale })}</dd></div>}
           </dl>
-        )}
-        {state === "error" && connection.errorCode && (
-          <p className="mt-3 text-sm">{t(`connectionError.${connection.errorCode}`)}</p>
         )}
         {state === "service_down" && connection.lastHeartbeatAt && (
           <p className="mt-3 text-sm text-op-muted">{t("connection.lastSignal", { date: formatDate(connection.lastHeartbeatAt, { locale }) })}</p>
@@ -99,12 +105,12 @@ export function ConnectionPanel({ connection, onChange }: {
 
         {error && <p role="alert" className="mt-4 text-sm text-red-700">{error}</p>}
         <div className="mt-5 flex flex-wrap gap-2">
-          {LINKABLE.has(state) && (
+          {actions.link && (
             <button type="button" className="mp-btn mp-btn--primary" onClick={() => act("link")} disabled={busy} aria-busy={busy}>
-              {busy ? t("working") : t("connection.link")}
+              {busy ? t("working") : t(actions.link === "retry" ? "connection.retry" : "connection.link")}
             </button>
           )}
-          {UNLINKABLE.has(state) && (
+          {actions.unlink && (
             <button type="button" className="mp-btn mp-btn--danger" onClick={() => { setError(null); setConfirmUnlink(true); }} disabled={busy}>
               {t("connection.unlink")}
             </button>

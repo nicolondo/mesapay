@@ -37,6 +37,7 @@ const MIGRATED = [
   "src/app/admin/ayuda/**/*.tsx",
   // Panel de WhatsApp de la plataforma: nació trilingüe.
   "src/app/admin/whatsapp/**/*.{ts,tsx}",
+  "src/app/admin/not-found.tsx",
   "src/app/api/admin/whatsapp/**/*.ts",
   "src/lib/whatsapp/panel/**/*.ts",
   "src/components/WalletPendingBalance.tsx",

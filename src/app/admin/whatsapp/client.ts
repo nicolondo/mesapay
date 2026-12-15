@@ -13,12 +13,12 @@ export type ChatPage = { chats: ChatSummary[]; nextCursor: string | null; propos
 
 /** Error de la API: sólo el código, que la pantalla traduce. */
 export class ApiError extends Error {
-  constructor(readonly code: string) { super(code); this.name = "ApiError"; }
+  constructor(readonly code: string, readonly fields?: string[]) { super(code); this.name = "ApiError"; }
 }
 
 const KNOWN = new Set([
-  "forbidden", "invalid", "not_found", "version_conflict", "chat_unavailable", "opted_out",
-  "key_conflict", "not_retryable", "owner_taken", "agent_unavailable", "rate_limited", "network",
+  "forbidden", "invalid", "not_found", "version_conflict", "chat_unavailable", "opted_out", "identity_conflict",
+  "key_conflict", "not_retryable", "owner_taken", "disconnect_pending", "agent_unavailable", "rate_limited", "network",
 ]);
 
 export function errorCode(error: unknown): string {
@@ -40,8 +40,11 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
     if (error instanceof DOMException && error.name === "AbortError") throw error;
     throw new ApiError("network");
   }
-  const data = await response.json().catch(() => null) as { error?: unknown } | null;
-  if (!response.ok) throw new ApiError(typeof data?.error === "string" ? data.error : "unknown");
+  const data = await response.json().catch(() => null) as { error?: unknown; fields?: unknown } | null;
+  if (!response.ok) {
+    const fields = Array.isArray(data?.fields) ? data.fields.filter((f): f is string => typeof f === "string") : undefined;
+    throw new ApiError(typeof data?.error === "string" ? data.error : "unknown", fields);
+  }
   return data as T;
 }
 

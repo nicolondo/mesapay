@@ -38,7 +38,7 @@ export function WhatsappWorkspace({ initialView, initialConnection }: { initialV
   const onChanged = useCallback(() => setRefreshKey(k => k + 1), []);
 
   return (
-    <div className={`mp-page wa-page${chatId ? " wa-page--thread" : ""}`}>
+    <div className={`mp-page wa-page${view === "chats" ? " wa-page--chats" : ""}${chatId ? " wa-page--thread" : ""}`}>
       <header className="wa-header">
         <div className="min-w-0">
           <p className="mp-eyebrow">{t("eyebrow")}</p>

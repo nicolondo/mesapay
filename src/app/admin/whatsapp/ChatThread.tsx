@@ -189,7 +189,7 @@ export function ChatThread({ chatId, onBack, onChanged }: {
               <label key={mode} className={chat.mode === mode ? "is-active" : undefined}>
                 <input type="radio" name={`wa-mode-${chat.id}`} value={mode} checked={chat.mode === mode}
                   onChange={() => void patch({ action: "mode", version: chat.version, mode })} />
-                <span>{t(`mode.${mode}`)}</span>
+                <span>{t(`modeShort.${mode}`)}</span>
               </label>
             ))}
           </fieldset>

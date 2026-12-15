@@ -170,6 +170,7 @@ export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
       )}
 
       {error && <p role="alert" className="wa-inline-error">{error}</p>}
+      <div className="wa-rows-scroll">
       {chats === null && !error && (
         <ul className="wa-rows" aria-busy="true" aria-label={t("loading")}>
           {Array.from({ length: 6 }, (_, i) => <li key={i} className="wa-row wa-row--skeleton" />)}
@@ -217,6 +218,7 @@ export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
           </button>
         </div>
       )}
+      </div>
 
       {(selected.size > 0 || bulkResult) && (
         <div className="wa-bulk" role="region" aria-label={t("bulk.label")}>

@@ -12869,7 +12869,7 @@
       "name": "Name",
       "number": "Number",
       "since": "Connected since",
-      "lastSignal": "Last signal from the service: {date}.",
+      "lastSignal": "Last signal from the service: {date}",
       "qrAlt": "QR code to link WhatsApp",
       "scanTitle": "How to scan it",
       "step1": "Open WhatsApp on the phone.",
@@ -13097,6 +13097,11 @@
       "5": "Fri",
       "6": "Sat"
     },
-    "help": "How it works"
+    "help": "How it works",
+    "modeShort": {
+      "off": "Off",
+      "sales": "Sales",
+      "support": "Support"
+    }
   }
 }

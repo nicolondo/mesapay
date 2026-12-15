@@ -12869,7 +12869,7 @@
       "name": "Nombre",
       "number": "Número",
       "since": "Conectado desde",
-      "lastSignal": "Última señal del servicio: {date}.",
+      "lastSignal": "Última señal del servicio: {date}",
       "qrAlt": "Código QR para vincular WhatsApp",
       "scanTitle": "Cómo escanearlo",
       "step1": "Abre WhatsApp en el teléfono.",
@@ -13097,6 +13097,11 @@
       "5": "Vie",
       "6": "Sáb"
     },
-    "help": "Cómo funciona"
+    "help": "Cómo funciona",
+    "modeShort": {
+      "off": "Apagado",
+      "sales": "Venta",
+      "support": "Soporte"
+    }
   }
 }

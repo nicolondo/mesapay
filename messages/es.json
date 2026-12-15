@@ -9941,6 +9941,7 @@
   "workspaceUi": {
     "workspace": "Espacio de trabajo",
     "findSection": "Ir a una sección",
+    "searchRecentSections": "Abiertos recientemente",
     "close": "Cerrar",
     "noSections": "No encontramos coincidencias.",
     "skipContent": "Saltar al contenido",

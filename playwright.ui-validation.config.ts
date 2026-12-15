@@ -9,7 +9,10 @@ process.env.PLAYWRIGHT_BASE_URL = baseURL;
 
 export default defineConfig({
   testDir: "./e2e",
-  testMatch: ["pnl-category-totals-layout.spec.ts"],
+  testMatch: [
+    "pnl-category-totals-layout.spec.ts",
+    "navigation-search-recent.spec.ts",
+  ],
   fullyParallel: false,
   workers: 1,
   retries: 0,

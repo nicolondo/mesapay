@@ -1,3 +1,4 @@
+import { databaseNow } from "./clock";
 import { ensureLeadForChat } from "../crm";
 import { Prisma, type WaChat } from "@prisma/client";
 import { db } from "@/lib/db";
@@ -41,17 +42,31 @@ const excluded = {
   escalatedAt: null, escalationCode: null, escalationNoteEnc: null,
 } as const;
 
-export async function excludeChat(chatId: string) {
-  return db.$transaction(async tx => {
-    const chat = await lockChat(tx, chatId);
-    await purgeContent(tx, chat);
-    return tx.waChat.update({
-      where: { id: chatId },
-      data: {
-        ...excluded, version: { increment: 1 },
-        agentState: chat.optedOutAt || chat.agentState === "opted_out" ? "opted_out" : "idle",
-      },
-    });
+export async function clearIdentityConflict(chatId: string, expectedVersion: number): Promise<boolean> {
+  const { count } = await db.waChat.updateMany({
+    where: { id: chatId, version: expectedVersion, identityConflictAt: { not: null } },
+    data: { identityConflictAt: null, version: { increment: 1 } },
+  });
+  return count === 1;
+}
+
+export async function cancelForOptOut(tx: Tx, chatId: string) {
+  await tx.waOutbox.updateMany({
+    where: { chatId, OR: [{ status: "proposed" }, { status: "queued", author: "agent" }] },
+    data: { status: "cancelled", cancelReason: "opted_out" },
+  });
+}
+
+export async function excludeChat(chatId: string, tx?: Tx): Promise<WaChat> {
+  if (!tx) return db.$transaction(client => excludeChat(chatId, client));
+  const chat = await lockChat(tx, chatId);
+  await purgeContent(tx, chat);
+  return tx.waChat.update({
+    where: { id: chatId },
+    data: {
+      ...excluded, version: { increment: 1 },
+      agentState: chat.optedOutAt || chat.agentState === "opted_out" ? "opted_out" : "idle",
+    },
   });
 }
 
@@ -94,15 +109,16 @@ export async function transitionChat(chatId: string, version: number, changes: T
       where: { id: chatId, version, storage: "full", kind: "individual", leadId: chat.leadId, contactId: chat.contactId },
       data: {
         ...fields, version: { increment: 1 },
-        ...(state === "opted_out" ? { optedOutAt: changes.optedOutAt ?? chat.optedOutAt ?? new Date() } : {}),
+        ...(state === "opted_out" ? { optedOutAt: changes.optedOutAt ?? chat.optedOutAt ?? await databaseNow(tx) } : {}),
         escalationNoteEnc: escalationNote === undefined ? undefined : escalationNote === null ? null : encrypt(escalationNote),
       },
     });
     if (count && changes.agentMode && changes.agentMode !== "off") await ensureLeadForChat(chatId, tx);
     if (count && (changes.agentMode === "off" || state === "opted_out" || state === "paused_human")) {
-      await tx.waOutbox.updateMany({
+      if (state === "opted_out") await cancelForOptOut(tx, chatId);
+      else await tx.waOutbox.updateMany({
         where: { chatId, author: "agent", status: { in: ["proposed", "queued"] } },
-        data: { status: "cancelled", cancelReason: state === "opted_out" ? "opted_out" : "manual" },
+        data: { status: "cancelled", cancelReason: "manual" },
       });
       await tx.waChat.update({ where: { id: chatId }, data: {
         pendingSince: null, replyDueAt: null, nextFollowUpAt: null,
@@ -210,7 +226,8 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
     await purgeContent(tx, pn, lid);
   } else {
     await mergeMessages(tx, pn.id, lid.id);
-    if (!active) {
+    if (optedOut) await cancelForOptOut(tx, pn.id);
+    else if (!active) {
       await tx.waOutbox.updateMany({
         where: { chatId: pn.id, author: "agent", status: { in: ["proposed", "queued"] } },
         data: { status: "cancelled", cancelReason: "merged_inactive" },

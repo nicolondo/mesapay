@@ -12,6 +12,11 @@ export async function recoverSending(epoch: number) {
   await db.$transaction(async tx => {
     if (!await lockActiveLease(tx, epoch)) throw new Error("WA_LEASE_LOST");
     await tx.$executeRaw`
+      UPDATE "WaMessage" m SET "outboxId" = o.id, author = o.author, "agentRunId" = coalesce(o."agentRunId", m."agentRunId")
+        FROM "WaOutbox" o
+       WHERE o.status = 'sending' AND m."fromMe" AND m."chatId" = o."chatId"
+         AND m."waMessageId" = o."waMessageId" AND m."outboxId" IS NULL`;
+    await tx.$executeRaw`
       UPDATE "WaOutbox" o SET status = 'sent', "sentAt" = m."sentAt", "lastError" = NULL
         FROM "WaMessage" m
        WHERE o.status = 'sending' AND m."fromMe" AND m."chatId" = o."chatId"

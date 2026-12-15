@@ -4,7 +4,7 @@ import { db } from "../src/lib/db";
 import { decrypt, encrypt } from "../src/lib/crypto";
 import * as auth from "../src/lib/whatsapp/store/authKeys";
 import { acquire, readConnection, release, renew, writeConnection } from "../src/lib/whatsapp/store/connection";
-import { excludeChat, includeChat, resolveChat, transitionChat } from "../src/lib/whatsapp/store/chats";
+import { clearIdentityConflict, excludeChat, includeChat, resolveChat, transitionChat } from "../src/lib/whatsapp/store/chats";
 import { readThread, recordMessage } from "../src/lib/whatsapp/store/messages";
 import {
   approve, cancelQueuedForChat, claimNext, enqueue, markAbandonedUncertain,
@@ -304,6 +304,8 @@ it("reconciles an echo recorded under the other alias before the pair became kno
   const claim = (await claimNext(epoch))!;
   await markUncertain(claim, "timeout");
   await recordMessage({ ...incoming(pn.id, row.waMessageId), fromMe: true });
+  expect(await readThread(opaque.id)).toMatchObject([{ outboxId: row.id, author: "agent", text: outgoing(opaque.id).text }]);
+  expect(await readThread(pn.id)).toHaveLength(0);
   await chat(opaque.jid, pn.jid);
   expect(await readThread(pn.id)).toMatchObject([{ outboxId: row.id, author: "agent" }]);
   expect(await db.waOutbox.findUnique({ where: { id: row.id } })).toMatchObject({ status: "sent" });
@@ -438,4 +440,43 @@ it("T2.11 invalidates a summary when the other alias adds an earlier message", a
   await db.waChat.update({ where: { id: a.id }, data: { summaryEnc: encrypt("old"), summaryUpToMessageId: cutoff.id } });
   await recordMessage({ ...incoming(b.id), sentAt: relative(-60_000) });
   expect(await chat(a.jid, b.jid)).toMatchObject({ summaryEnc: null, summaryUpToMessageId: null });
+});
+
+it("acknowledges an identity warning once with the current version without remapping", async () => {
+  const c = await chat(number(), lid());
+  const marked = await resolveChat({ jid: c.jid, altJid: lid() }, "mark");
+  expect(marked.identityConflictAt).not.toBeNull();
+  expect(await clearIdentityConflict(c.id, c.version)).toBe(false);
+  expect((await Promise.all([1, 2].map(() => clearIdentityConflict(c.id, marked.version)))).sort()).toEqual([false, true]);
+  expect(await chat(c.jid)).toMatchObject({ lidJid: c.lidJid, pnJid: c.pnJid, identityConflictAt: null, version: marked.version + 1 });
+});
+
+it("rolls back a whole panel exclusion transaction including message deletion", async () => {
+  const a = await chat(), b = await chat();
+  for (const c of [a, b]) await recordMessage(incoming(c.id));
+  await expect(db.$transaction(async tx => {
+    for (const c of [a, b]) await excludeChat(c.id, tx);
+    expect(await tx.waMessage.count({ where: { chatId: { in: [a.id, b.id] } } })).toBe(0);
+    throw new Error("rollback");
+  })).rejects.toThrow("rollback");
+  for (const c of [a, b]) expect(await readThread(c.id)).toHaveLength(1);
+});
+
+it.each(["panel", "merge"])("cancels all proposals and queued automation when opting out by %s", async path => {
+  const c = await chat(), other = await chat(lid());
+  const items = await Promise.all([enqueue(outgoing(c.id)), enqueue({ ...outgoing(c.id), status: "proposed" }),
+    enqueue({ ...outgoing(c.id), author: "owner_panel", status: "proposed" })]);
+  const target = path === "panel" ? c : other;
+  expect(await transitionChat(target.id, target.version, { agentState: "opted_out" })).toBe(true);
+  if (path === "merge") await chat(c.jid, other.jid);
+  expect(await db.waOutbox.count({ where: { id: { in: items.map(r => r.id) },
+    chatId: c.id, status: "cancelled", cancelReason: "opted_out" } })).toBe(items.length);
+});
+
+it("commits an outbox acknowledgment and its thread message together", async () => {
+  const c = await chat();
+  const row = await enqueue(outgoing(c.id));
+  const claim = (await claimNext(await lease()))!;
+  expect(await markSent(claim)).toBe(true);
+  expect(await readThread(c.id)).toMatchObject([{ outboxId: row.id, author: "agent", text: outgoing(c.id).text }]);
 });

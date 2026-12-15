@@ -127,13 +127,15 @@ it.each(["phone", "panel"])("aborts on human intervention by %s and only resumes
 it("honors no_contactar and never schedules another reply", async () => {
   const c = await chat();
   await incoming(c.id);
+  const proposal = await enqueue({ chatId: c.id, author: "agent", text: "seguimiento",
+    status: "proposed", idempotencyKey: randomUUID() });
   send.mockResolvedValueOnce(call("no_contactar", {}));
   await run();
   await incoming(c.id);
   await run();
   expect(send).toHaveBeenCalledOnce();
   expect((await current(c.id)).agentState).toBe("opted_out");
-  expect(await queue(c.id)).toHaveLength(0);
+  expect(await queue(c.id)).toMatchObject([{ id: proposal.id, status: "cancelled", cancelReason: "opted_out" }]);
 });
 
 it("encrypts escalation notes, alerts only the owner without content, and sends the holding message", async () => {

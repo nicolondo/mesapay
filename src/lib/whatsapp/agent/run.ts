@@ -5,7 +5,7 @@ import { sendPushToUser, type PushPayload } from "@/lib/push";
 import { rateLimit } from "@/lib/rateLimit";
 import { ensureLeadForChat } from "../crm";
 import { ownerText } from "../ownerText";
-import { lockChat } from "../store/chats";
+import { cancelForOptOut, lockChat } from "../store/chats";
 import { databaseNow } from "../store/clock";
 import { activeConnection, lockActiveLease } from "../store/connection";
 import { readThread } from "../store/messages";
@@ -235,8 +235,7 @@ export async function runNext(epoch: number, client: ClaudeClient, notify: Notif
       await tx.waChat.update({ where: { id: c.id }, data: {
         ...idle, agentState: "opted_out", optedOutAt: now, nextFollowUpAt: null, version,
       } });
-      await tx.waOutbox.updateMany({ where: { chatId: c.id, status: { in: ["queued", "proposed"] } },
-        data: { status: "cancelled", cancelReason: "opted_out" } });
+      await cancelForOptOut(tx, c.id);
       return finish("no_reply");
     }
     if (failed || signal?.aborted || state.status !== "open" || job.budget && job.failures) {

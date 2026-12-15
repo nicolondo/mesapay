@@ -1,7 +1,7 @@
 import { onInbound } from "../agent/schedule";
 import { databaseNow } from "./clock";
 import { recordCrmActivity } from "../crm";
-import type { WaMessage } from "@prisma/client";
+import type { Prisma, WaMessage } from "@prisma/client";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { lockChat } from "./chats";
@@ -12,76 +12,91 @@ type IncomingMessage = Pick<WaMessage, "chatId" | "waMessageId" | "fromMe" | "se
   & { text?: string | null };
 
 // null: chat filtrado. inserted=false: repetición, no activar al agente.
-export async function recordMessage(input: IncomingMessage, options: { epoch?: number; historyBatchId?: string; pauseOnOwner?: boolean } = {}) {
-  const { chatId, waMessageId, fromMe, text, sentAt, ...fields } = input;
-  return db.$transaction(async tx => {
-    if (options.epoch !== undefined && !await lockActiveLease(tx, options.epoch)) throw new Error("WA_LEASE_LOST");
-    const chat = await lockChat(tx, chatId);
-    if (options.historyBatchId && !await tx.waHistoryBatch.findUnique({
-      where: { id: options.historyBatchId }, select: { id: true },
-    })) return null;
-    if (chat.kind !== "individual" || chat.storage === "excluded") return null;
+type RecordOptions = { epoch?: number; historyBatchId?: string; pauseOnOwner?: boolean };
+export function recordMessage(input: IncomingMessage, options: RecordOptions = {}) {
+  return db.$transaction(tx => recordInTransaction(tx, input, options));
+}
 
-    const key = { chatId, waMessageId, fromMe };
-    const existing = await tx.waMessage.findUnique({ where: { chatId_fromMe_waMessageId: key } });
-    if (existing) return { inserted: false, message: existing };
-
-    // El eco identifica un envío propio por el id fijado ANTES de enviar.
-    // El teléfono puede usar el otro alias antes de que llegue el mapeo.
-    // Confirmar por el id único sin inferir una identidad por la coincidencia.
-    const echo = fromMe ? await tx.waOutbox.findUnique({ where: { waMessageId } }) : null;
-    const linked = echo?.chatId === chatId ? echo : null;
-    const author = echo?.author ?? input.author ?? (fromMe ? "owner_phone" : "contact");
-    const message = await tx.waMessage.create({ data: {
-      ...key, ...fields, sentAt, author, kind: fields.kind ?? "text",
-      textEnc: text == null ? null : encrypt(text),
-      outboxId: linked?.id, agentRunId: linked?.agentRunId ?? fields.agentRunId,
-    } });
-    if (echo) {
-      await tx.waOutbox.updateMany({
-        where: { id: echo.id, status: { in: ["sending", "uncertain", "queued", "failed"] } },
-        data: { status: "sent", sentAt, lastError: null },
-      });
-    }
-
-    const contact = input.source === "live" && !fromMe && author === "contact" &&
-      message.kind !== "sticker" && message.kind !== "reaction";
-    // El panel ya registró la intervención al encolar. Ni el ACK ni una
-    // importación antigua deben invalidar otro turno en curso.
-    const owner = input.source === "live" && (author === "owner_phone" || author === "owner_panel" && !echo) &&
-      (!chat.lastAgentOutAt || sentAt > chat.lastAgentOutAt);
-    const human = options.pauseOnOwner && owner && author === "owner_phone";
-    if (human) {
-      await tx.waOutbox.updateMany({
-        where: { chatId, status: { in: ["queued", "proposed"] } },
-        data: { status: "cancelled", cancelReason: "owner_phone" },
-      });
-    }
-    const newer = (date: Date | null) => !date || date <= sentAt;
-    await tx.waChat.update({
-      where: { id: chatId },
-      data: {
-        ...(human && !chat.optedOutAt && chat.agentState !== "opted_out" ? {
-          agentState: "paused_human", pausedAt: new Date(Math.min(+sentAt, +await databaseNow(tx))), pausedReason: "owner_phone",
-          pendingSince: null, replyDueAt: null, nextFollowUpAt: null,
-        } : {}),
-        ...(newer(chat.lastMessageAt) ? {
-          lastMessageAt: sentAt,
-          lastMessagePreviewEnc: text == null ? null : encrypt(Array.from(text).slice(0, 160).join("")),
-        } : {}),
-        ...(!fromMe && newer(chat.lastInboundAt) ? { lastInboundAt: sentAt } : {}),
-        ...(author === "agent" && newer(chat.lastAgentOutAt) ? { lastAgentOutAt: sentAt } : {}),
-        ...(owner && newer(chat.lastHumanOutAt)
-          ? { lastHumanOutAt: sentAt } : {}),
-        ...(contact || owner ? { version: { increment: 1 } } : {}),
-      },
-    });
-    if (input.source === "live") {
-      await recordCrmActivity(tx, chat, sentAt, fromMe);
-      if (contact) await onInbound(tx, chat);
-    }
-    return { inserted: true, message };
+export async function recordInTransaction(tx: Prisma.TransactionClient, input: IncomingMessage, options: RecordOptions = {}) {
+  if (options.epoch !== undefined && !await lockActiveLease(tx, options.epoch)) throw new Error("WA_LEASE_LOST");
+  const { chatId: receivedId, waMessageId, fromMe, text: receivedText, sentAt, ...fields } = input;
+  // La fila del envío identifica el hilo y el texto originales incluso si el
+  // teléfono confirma por otro alias. No inferir por ello un vínculo de JID.
+  const echo = fromMe ? await tx.waOutbox.findUnique({ where: { waMessageId } }) : null;
+  const chat = await lockChat(tx, echo?.chatId ?? receivedId).catch(async error => {
+    // Una fusión pudo mover el envío mientras esperábamos el bloqueo.
+    if (!echo || !(error instanceof Error) || error.message !== "WA_CHAT_NOT_FOUND") throw error;
+    const moved = await tx.waOutbox.findUniqueOrThrow({ where: { id: echo.id }, select: { chatId: true } });
+    return lockChat(tx, moved.chatId);
   });
+  const chatId = chat.id;
+  const text = echo?.textEnc ? decrypt(echo.textEnc) : receivedText;
+  if (options.historyBatchId && !await tx.waHistoryBatch.findUnique({
+    where: { id: options.historyBatchId }, select: { id: true },
+  })) return null;
+  if (chat.kind !== "individual" || chat.storage === "excluded") return null;
+
+  const key = { chatId, waMessageId, fromMe };
+  const existing = await tx.waMessage.findUnique({ where: { chatId_fromMe_waMessageId: key } });
+  if (echo) {
+    await tx.waOutbox.updateMany({
+      where: { id: echo.id, chatId, status: { in: ["sending", "uncertain", "queued", "failed"] } },
+      data: { status: "sent", sentAt, lastError: null },
+    });
+  }
+  if (existing) {
+    if (!echo) return { inserted: false, message: existing };
+    const rank = ["failed", "sent", "delivered", "read"];
+    const status = fields.status ?? "sent";
+    const message = await tx.waMessage.update({ where: { id: existing.id }, data: {
+      author: echo.author, outboxId: echo.id, agentRunId: echo.agentRunId ?? existing.agentRunId ?? fields.agentRunId,
+      status: rank.indexOf(status) > rank.indexOf(existing.status) ? status : existing.status,
+    } });
+    return { inserted: false, message };
+  }
+  const author = echo?.author ?? input.author ?? (fromMe ? "owner_phone" : "contact");
+  const message = await tx.waMessage.create({ data: {
+    ...key, ...fields, sentAt, author, kind: fields.kind ?? "text",
+    textEnc: text == null ? null : encrypt(text),
+    outboxId: echo?.id, agentRunId: echo?.agentRunId ?? fields.agentRunId,
+  } });
+  const contact = input.source === "live" && !fromMe && author === "contact" &&
+    message.kind !== "sticker" && message.kind !== "reaction";
+  // El panel ya registró la intervención al encolar. Ni el ACK ni una
+  // importación antigua deben invalidar otro turno en curso.
+  const owner = input.source === "live" && (author === "owner_phone" || author === "owner_panel" && !echo) &&
+    (!chat.lastAgentOutAt || sentAt > chat.lastAgentOutAt);
+  const human = options.pauseOnOwner && owner && author === "owner_phone";
+  if (human) {
+    await tx.waOutbox.updateMany({
+      where: { chatId, status: { in: ["queued", "proposed"] } },
+      data: { status: "cancelled", cancelReason: "owner_phone" },
+    });
+  }
+  const newer = (date: Date | null) => !date || date <= sentAt;
+  await tx.waChat.update({
+    where: { id: chatId },
+    data: {
+      ...(human && !chat.optedOutAt && chat.agentState !== "opted_out" ? {
+        agentState: "paused_human", pausedAt: new Date(Math.min(+sentAt, +await databaseNow(tx))), pausedReason: "owner_phone",
+        pendingSince: null, replyDueAt: null, nextFollowUpAt: null,
+      } : {}),
+      ...(newer(chat.lastMessageAt) ? {
+        lastMessageAt: sentAt,
+        lastMessagePreviewEnc: text == null ? null : encrypt(Array.from(text).slice(0, 160).join("")),
+      } : {}),
+      ...(!fromMe && newer(chat.lastInboundAt) ? { lastInboundAt: sentAt } : {}),
+      ...(author === "agent" && newer(chat.lastAgentOutAt) ? { lastAgentOutAt: sentAt } : {}),
+      ...(owner && newer(chat.lastHumanOutAt)
+        ? { lastHumanOutAt: sentAt } : {}),
+      ...(contact || owner ? { version: { increment: 1 } } : {}),
+    },
+  });
+  if (input.source === "live") {
+    await recordCrmActivity(tx, chat, sentAt, fromMe);
+    if (contact) await onInbound(tx, chat);
+  }
+  return { inserted: true, message };
 }
 
 export async function readThread(chatId: string, limit = 100, beforeId?: string, throughId?: string) {

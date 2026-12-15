@@ -1,3 +1,4 @@
+import { recordInTransaction } from "./messages";
 import { databaseNow } from "./clock";
 import { createHash, randomBytes } from "node:crypto";
 import type { Prisma, WaOutbox, WaOutboxError, WaCancelReason } from "@prisma/client";
@@ -89,8 +90,17 @@ async function finish({ id, leaseEpoch, attempts }: Claim, data: Prisma.WaOutbox
   });
 }
 
-export function markSent(claim: Claim, sentAt = new Date()) {
-  return finish(claim, { status: "sent", sentAt, lastError: null });
+export function markSent(claim: Claim, sentAt?: Date) {
+  return db.$transaction(async tx => {
+    if (!await lockActiveLease(tx, claim.leaseEpoch)) return false;
+    const row = await tx.waOutbox.findUnique({ where: { id: claim.id } });
+    if (!row?.textEnc) return false;
+    await lockChat(tx, row.chatId);
+    if (!await tx.waOutbox.findFirst({ where: { id: claim.id, status: "sending",
+      attempts: claim.attempts, leaseEpoch: claim.leaseEpoch }, select: { id: true } })) return false;
+    return !!await recordInTransaction(tx, { chatId: row.chatId, waMessageId: row.waMessageId,
+      sentAt: sentAt ?? await databaseNow(tx), fromMe: true, source: "live" });
+  });
 }
 
 // Sólo para fallos inequívocos anteriores al envío. Nunca reintentar una

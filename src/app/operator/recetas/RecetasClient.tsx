@@ -1669,7 +1669,7 @@ function SubRecipeSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pb-5 pt-0 max-h-[92dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderOp}>
@@ -1692,6 +1692,7 @@ function SubRecipeSheet({
             {"✕"}
           </button>
         </div>
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
 
         <div className="space-y-3">
           {/* Insumo output (solo al crear; al editar es el título) */}
@@ -1908,6 +1909,7 @@ function SubRecipeSheet({
             </button>
           </div>
         </div>
+</div>
       </div>
     </div>
   );

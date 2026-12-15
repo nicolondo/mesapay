@@ -2364,7 +2364,7 @@ function RepresentacionSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline px-5 pb-5 pt-0 space-y-4 max-h-[90dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline max-h-[90dvh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderPaperSpaceY}>
@@ -2384,6 +2384,7 @@ function RepresentacionSheet({
             {"✕"}
           </button>
         </div>
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
 
         <div>
           <label
@@ -2411,6 +2412,7 @@ function RepresentacionSheet({
         >
           {busy ? t("representacionConfirming") : t("representacionConfirm")}
         </button>
+</div>
       </div>
     </div>
   );
@@ -2467,10 +2469,10 @@ function CashTenderSheet({
       onClick={onClose}
     >
       <div
-        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline px-5 pb-5 pt-0 space-y-4 max-h-[90dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline max-h-[90dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className={scrollDialogStickyHeaderPaperSpaceY}>
           <div>
             <div className="font-mono text-[10px] tracking-[0.16em] uppercase text-muted">
               {t("cashTitle", { amount: fmtCOP(amountCents) })}
@@ -2489,6 +2491,7 @@ function CashTenderSheet({
             {"✕"}
           </button>
         </div>
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
 
         <div className="space-y-2">
           <PresetBill
@@ -2561,6 +2564,7 @@ function CashTenderSheet({
         <p className="text-[11px] text-muted-2 text-center">
           {t("cashFootnote")}
         </p>
+</div>
       </div>
     </div>
   );
@@ -3060,10 +3064,10 @@ function OperatorCashSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline px-5 pb-5 pt-0 space-y-4 max-h-[90dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline max-h-[90dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className={scrollDialogStickyHeaderPaperSpaceY}>
           <div>
             <div className="font-mono text-[10px] tracking-[0.16em] uppercase text-muted">
               {t("cashChargeTitle", { amount: fmtCOP(dueCents) })}
@@ -3080,6 +3084,7 @@ function OperatorCashSheet({
             {"✕"}
           </button>
         </div>
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
 
         <div>
           <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-muted mb-2">
@@ -3269,6 +3274,7 @@ function OperatorCashSheet({
                 amount: fmtCOP(netReceived),
               })}
         </button>
+</div>
       </div>
     </div>
   );
@@ -4186,10 +4192,10 @@ function CreditSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline px-5 pb-5 pt-0 space-y-4 max-h-[90dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline max-h-[90dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className={scrollDialogStickyHeaderPaperSpaceY}>
           <div>
             <div className="font-mono text-[10px] tracking-[0.16em] uppercase text-muted">
               {t("creditKicker", { amount: fmtCOP(total) })}
@@ -4206,6 +4212,7 @@ function CreditSheet({
             {"✕"}
           </button>
         </div>
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
 
         {picked && !picked.creditEnabled && (
           <p className="text-sm text-danger">{t("creditCustomerNoCredit", { name: picked.customerName })}</p>
@@ -4262,6 +4269,7 @@ function CreditSheet({
         >
           {busy ? t("creditConfirming") : t("creditConfirm", { amount: fmtCOP(total) })}
         </button>
+</div>
       </div>
     </div>
   );

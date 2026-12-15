@@ -1035,7 +1035,7 @@ export function TableDetailSheet({
             aria-label={tableLabel}
             tabIndex={-1}
             onKeyDown={trapTabWithin}
-            className="w-full md:max-w-lg bg-paper rounded-t-3xl md:rounded-3xl border border-hairline px-5 pb-5 pt-0 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
+            className="flex flex-col overflow-hidden w-full md:max-w-lg bg-paper rounded-t-3xl md:rounded-3xl border border-hairline max-h-[90dvh] outline-none"
             onClick={(e) => e.stopPropagation()}
           >
             <div className={scrollDialogStickyHeaderPaperSpaceY}>
@@ -1058,6 +1058,7 @@ export function TableDetailSheet({
                 {"✕"}
               </button>
             </div>
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
 
             {!selectMode && <>
             {/* Lo que el comensal ya pidió para pagar va primero: es lo
@@ -2007,6 +2008,7 @@ export function TableDetailSheet({
             <p className="text-[10px] text-op-muted">
               {tr("autoRefreshNote")}
             </p>
+</div>
           </div>
         </div>
       )}
@@ -2128,7 +2130,7 @@ function MoveTableSheet({
         aria-label={tr("movePickTitle")}
         tabIndex={-1}
         onKeyDown={trapTabWithin}
-        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline px-5 pb-5 pt-0 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
+        className="flex flex-col overflow-hidden w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline max-h-[90dvh] outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderPaperSpaceY}>
@@ -2150,6 +2152,7 @@ function MoveTableSheet({
             {"✕"}
           </button>
         </div>
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
 
         <p className="text-xs text-muted">{tr("moveHint")}</p>
 
@@ -2176,6 +2179,7 @@ function MoveTableSheet({
         </div>
 
         {err && <div className="text-xs text-danger">{err}</div>}
+</div>
       </div>
     </div>
   );
@@ -2232,7 +2236,7 @@ function MoveItemSheet({
         aria-label={eyebrow ?? tr("moveItemFromDish")}
         tabIndex={-1}
         onKeyDown={trapTabWithin}
-        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline px-5 pb-5 pt-0 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
+        className="flex flex-col overflow-hidden w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline max-h-[90dvh] outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderPaperSpaceY}>
@@ -2252,6 +2256,7 @@ function MoveItemSheet({
             {"✕"}
           </button>
         </div>
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
 
         <p className="text-xs text-muted">{tr(eyebrow ? "moveItemsHint" : "moveItemHint")}</p>
         {allTables.some(hasDifferentDiscount) && (
@@ -2300,6 +2305,7 @@ function MoveItemSheet({
         )}
 
         {err && <div role="alert" className="text-xs text-danger">{err}</div>}
+</div>
       </div>
     </div>
   );
@@ -2434,7 +2440,7 @@ function FreeLineSheet({
         aria-label={tr("addFreeLine")}
         tabIndex={-1}
         onKeyDown={trapTabWithin}
-        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline px-5 pb-5 pt-0 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
+        className="flex flex-col overflow-hidden w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline max-h-[90dvh] outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderPaperSpaceY}>
@@ -2454,6 +2460,7 @@ function FreeLineSheet({
             {"✕"}
           </button>
         </div>
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
 
         <p className="text-xs text-muted">{tr("freeLineHint")}</p>
 
@@ -2603,6 +2610,7 @@ function FreeLineSheet({
         >
           {busy ? tr("freeLineSubmitBusy") : tr("freeLineSubmit")}
         </button>
+</div>
       </div>
     </div>
   );
@@ -2681,7 +2689,7 @@ function CancelItemSheet({
         aria-label={title}
         tabIndex={-1}
         onKeyDown={trapTabWithin}
-        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline px-5 pb-5 pt-0 space-y-4 max-h-[90dvh] overflow-y-auto outline-none"
+        className="flex flex-col overflow-hidden w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline max-h-[90dvh] outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderPaperSpaceY}>
@@ -2701,6 +2709,7 @@ function CancelItemSheet({
             {"✕"}
           </button>
         </div>
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
 
         <p className="text-xs text-muted">{subtitle}</p>
 
@@ -2742,6 +2751,7 @@ function CancelItemSheet({
         >
           {busy ? ctaBusy : ctaIdle}
         </button>
+</div>
       </div>
     </div>
   );

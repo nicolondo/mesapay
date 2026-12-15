@@ -579,16 +579,10 @@ export function ActivosTab({ currency }: { currency: string }) {
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="w-full md:max-w-2xl max-h-[92dvh] overflow-y-auto rounded-t-2xl md:rounded-2xl bg-op-surface border border-op-border px-4 pb-4 pt-0 space-y-4"
-            // Hoja pegada al borde inferior: reserva la franja del indicador
-            // de inicio en la PWA de iOS (env() = 0 en escritorio).
-            style={{ paddingBottom: "calc(1rem + env(safe-area-inset-bottom, 0px))" }}
+            className="flex flex-col overflow-hidden w-full md:max-w-2xl max-h-[92dvh] rounded-t-2xl md:rounded-2xl bg-op-surface border border-op-border"
           >
-            {detail === null ? (
-              <div className="text-sm text-op-muted">{err ? errText(err) : t("loadingEllipsis")}</div>
-            ) : (
-              <>
-                <div className={scrollDialogStickyHeaderOpP4Wrap}>
+            {detail !== null && (
+<div className={scrollDialogStickyHeaderOpP4Wrap}>
                   <div className="min-w-0">
                     <div className="font-display text-2xl truncate">{detail.asset.name}</div>
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-op-muted">
@@ -629,6 +623,13 @@ export function ActivosTab({ currency }: { currency: string }) {
                     </button>
                   </div>
                 </div>
+)}
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-4 space-y-4" style={{ paddingBottom: "calc(1rem + env(safe-area-inset-bottom, 0px))" }}>
+{detail === null ? (
+              <div className="text-sm text-op-muted">{err ? errText(err) : t("loadingEllipsis")}</div>
+            ) : (
+              <>
+                
 
                 {editing ? (
                   <div className="rounded-2xl border border-op-border bg-op-bg/40 p-4 space-y-3">
@@ -728,6 +729,7 @@ export function ActivosTab({ currency }: { currency: string }) {
                 </div>
               </>
             )}
+</div>
           </div>
         </div>
       )}

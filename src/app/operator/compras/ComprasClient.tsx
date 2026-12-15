@@ -755,7 +755,7 @@ function SuggestedSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pt-0 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderOpMb1}>
@@ -769,6 +769,7 @@ function SuggestedSheet({
             {"✕"}
           </button>
         </div>
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5">
         <p className="text-[11px] text-op-muted mb-4">{t("suggestedHint")}</p>
 
         {loadErr === "module" ? (
@@ -951,6 +952,7 @@ function SuggestedSheet({
             </button>
           )}
         </div>
+</div>
       </div>
     </div>
   );
@@ -1946,7 +1948,7 @@ function InvoiceReviewSheet({
 
         <div className="grid md:grid-cols-2 gap-4 items-start">
           {/* Evidencia: imagen o PDF original */}
-          <div className="order-1 md:order-2 md:sticky md:top-[4.75rem] md:self-start z-[1] min-w-0">
+          <div className="order-1 md:order-2 md:sticky md:top-0 md:self-start z-[1] min-w-0">
             <button
               type="button"
               className="md:hidden mb-2 text-xs font-medium text-terracotta min-h-[44px]"
@@ -2691,7 +2693,7 @@ function OrderDetailSheet({
       }}
     >
       <div
-        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pt-0 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Recorrido de la lista: «3 de 28» + flechas (también para quien no
@@ -2700,7 +2702,7 @@ function OrderDetailSheet({
             compra. En los extremos la flecha se deshabilita: sin dar la
             vuelta ni saltar de página. */}
         {(position || onPrev || onNext) && (
-          <div className="-mt-2 -mr-2 mb-1 flex items-center justify-end gap-0.5">
+          <div className="shrink-0 flex items-center justify-end gap-0.5 px-3 pt-2">
             <button
               type="button"
               onClick={onPrev ?? undefined}
@@ -2728,15 +2730,8 @@ function OrderDetailSheet({
             </button>
           </div>
         )}
-        {loadErr ? (
-          <div className="text-xs text-danger">{t("errLoadFailed")}</div>
-        ) : order === null ? (
-          <div className="py-6 text-center text-sm text-op-muted">
-            {t("loading")}
-          </div>
-        ) : (
-          <>
-            <div className={scrollDialogStickyHeaderOpMb1Gap2}>
+        {!loadErr && order !== null && (
+<div className={scrollDialogStickyHeaderOpMb1Gap2}>
               <div className="flex items-center gap-2 min-w-0">
                 <h2 className="font-display text-2xl shrink-0">
                   {t("poNumber", { number: padNumber(order.number) })}
@@ -2763,6 +2758,17 @@ function OrderDetailSheet({
                 </button>
               </div>
             </div>
+)}
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pt-4 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5">
+{loadErr ? (
+          <div className="text-xs text-danger">{t("errLoadFailed")}</div>
+        ) : order === null ? (
+          <div className="py-6 text-center text-sm text-op-muted">
+            {t("loading")}
+          </div>
+        ) : (
+          <>
+            
 
             <div className="text-sm font-medium mb-0.5 truncate">
               {order.supplier.name}
@@ -3270,6 +3276,7 @@ function OrderDetailSheet({
             )}
           </>
         )}
+</div>
       </div>
     </div>
   );
@@ -3577,7 +3584,7 @@ function ReceiveSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pt-0 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderOpMb1}>
@@ -3591,6 +3598,7 @@ function ReceiveSheet({
             {"✕"}
           </button>
         </div>
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5">
         <p className="text-[11px] text-op-muted mb-4">{t("receiveHint")}</p>
 
         {pending.length === 0 ? (
@@ -3812,6 +3820,7 @@ function ReceiveSheet({
             {busy ? t("receiving") : t("receiveSubmit")}
           </button>
         </div>
+</div>
       </div>
     </div>
   );
@@ -4062,7 +4071,7 @@ function RegisterPaymentSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pt-0 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderOpMb1}>
@@ -4076,6 +4085,7 @@ function RegisterPaymentSheet({
             {"✕"}
           </button>
         </div>
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5">
         <div className="text-[11px] text-op-muted mb-4 truncate">
           {[
             t("poNumber", { number: padNumber(order.number) }),
@@ -4090,6 +4100,7 @@ function RegisterPaymentSheet({
           currency={currency}
           onDone={onDone}
         />
+</div>
       </div>
     </div>
   );
@@ -4157,7 +4168,7 @@ function InvoiceSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pt-0 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderOpMb1}>
@@ -4171,6 +4182,7 @@ function InvoiceSheet({
             {"✕"}
           </button>
         </div>
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5">
         <div className="text-[11px] text-op-muted mb-4 truncate">
           {[
             t("poNumber", { number: padNumber(order.number) }),
@@ -4222,6 +4234,7 @@ function InvoiceSheet({
             {busy ? t("saving") : t("save")}
           </button>
         </div>
+</div>
       </div>
     </div>
   );

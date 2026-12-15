@@ -220,7 +220,7 @@ export function PayToSupplierSheet({
         role="dialog"
         aria-modal="true"
         aria-labelledby="pay-supplier-title"
-        className="w-full md:max-w-3xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pb-5 pt-0 max-h-[94dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-3xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[94dvh]"
       >
         <div className={scrollDialogStickyHeaderOpMb1}>
           <h2 id="pay-supplier-title" className="font-display text-2xl">
@@ -230,6 +230,7 @@ export function PayToSupplierSheet({
             {"✕"}
           </button>
         </div>
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
         <p className="text-[12px] text-op-muted mb-4">{t("sheetHint")}</p>
 
         <span className={label}>{t("fieldSupplier")}</span>
@@ -442,6 +443,7 @@ export function PayToSupplierSheet({
             {busy === "save" ? t("saving") : t("save", { amount: money(amountCents) })}
           </button>
         </div>
+</div>
       </div>
     </div>
   );

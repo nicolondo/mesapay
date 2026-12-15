@@ -271,7 +271,7 @@ export function PreInvoiceAction({
             role="dialog"
             aria-modal="true"
             aria-label={t("sheetTitle")}
-            className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline px-5 pb-5 pt-0 space-y-4 max-h-[90dvh] overflow-y-auto"
+            className="flex flex-col overflow-hidden w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline max-h-[90dvh]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className={scrollDialogStickyHeaderPaperSpaceY}>
@@ -293,6 +293,7 @@ export function PreInvoiceAction({
                 {"✕"}
               </button>
             </div>
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
 
             {!result ? (
               <>
@@ -420,6 +421,7 @@ export function PreInvoiceAction({
                 </div>
               </>
             )}
+</div>
           </div>
         </div>
       )}

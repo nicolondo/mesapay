@@ -49,7 +49,7 @@ export function CustomerFormSheet({
         aria-modal="true"
         aria-label={t(initial ? "editTitle" : "createTitle")}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full md:max-w-2xl max-h-[92dvh] overflow-y-auto rounded-t-3xl md:rounded-3xl border border-hairline bg-paper shadow-[var(--shadow-3)]"
+        className="flex flex-col overflow-hidden relative w-full md:max-w-2xl max-h-[92dvh] rounded-t-3xl md:rounded-3xl border border-hairline bg-paper shadow-[var(--shadow-3)]"
       >
         <div className={scrollDialogStickyCloseRailPaper}>
         <button
@@ -63,6 +63,7 @@ export function CustomerFormSheet({
           </svg>
         </button>
         </div>
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
         <CustomerForm
           key={initial?.id ?? "new"}
           initial={initial}
@@ -70,6 +71,7 @@ export function CustomerFormSheet({
           onSaved={onSaved}
           className="p-5 sm:p-6"
         />
+</div>
       </div>
     </div>
   );

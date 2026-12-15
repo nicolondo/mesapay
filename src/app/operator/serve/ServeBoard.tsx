@@ -670,7 +670,7 @@ export function ServeBoard({
           onClick={() => setInvoiceAfterSettle(null)}
         >
           <div
-            className="w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pb-5 pt-0 space-y-3 max-h-[92dvh] overflow-y-auto"
+            className="flex flex-col overflow-hidden w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className={scrollDialogStickyHeaderOpSpaceYCenter}>
@@ -684,6 +684,7 @@ export function ServeBoard({
                 {"✕"}
               </button>
             </div>
+<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-3">
             <InvoiceRequestPanel
               tenantSlug={tenantSlug}
               orderId={invoiceAfterSettle.orderId}
@@ -693,6 +694,7 @@ export function ServeBoard({
               operatorMode
               staffPrint={staffPrint}
             />
+</div>
           </div>
         </div>
       )}

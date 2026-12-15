@@ -46,6 +46,7 @@ function recentlyPaid(number: number, paidAgoMin: number, paidFromPhone: boolean
     label: null,
     qrToken: `qr${number}`,
     state: "recently_paid",
+    orderId: `order-t${number}`,
     paidAt: new Date(T0 - min(paidAgoMin)).toISOString(),
     paidFromPhone,
   };

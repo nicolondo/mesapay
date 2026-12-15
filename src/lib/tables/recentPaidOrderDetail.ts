@@ -55,7 +55,7 @@ type PaymentInput = {
   createdAt: Date;
   splitOfCount: number | null;
   collectedByUserId: string | null;
-  collectedBy: { name: string | null; email: string } | null;
+  collectedBy: { name: string | null } | null;
   kushkiTransactions: { cardHolderName: string | null }[];
 };
 
@@ -92,8 +92,8 @@ function payerLabel(
   p: PaymentInput,
   guestPayerFallback: string,
 ): string | null {
-  if (p.collectedBy) {
-    return p.collectedBy.name?.trim() || p.collectedBy.email;
+  if (p.collectedBy?.name?.trim()) {
+    return p.collectedBy.name.trim();
   }
   const holder = p.kushkiTransactions.find((k) => k.cardHolderName?.trim())
     ?.cardHolderName;
@@ -137,14 +137,20 @@ function mapLine(i: ItemInput): RecentPaidLine {
   };
 }
 
+export type SerializeRecentPaidLabels = {
+  guestPayer: string;
+  anonGuest: string;
+  /** Sólo administración: titular de tarjeta / nombre del staff que cobró. */
+  includePayer: boolean;
+};
+
 export function serializeRecentPaidOrderDetail(
   order: OrderInput,
-  guestPayerFallback: string,
-  anonGuestLabel: string,
+  labels: SerializeRecentPaidLabels,
 ): RecentPaidOrderDetail {
   const aliveItems = order.items;
   const lines = aliveItems.map(mapLine);
-  const guestGroups = buildGuestGroups(aliveItems, anonGuestLabel);
+  const guestGroups = buildGuestGroups(aliveItems, labels.anonGuest);
   const approved = order.payments.filter((p) => p.status === "approved");
   const payments: RecentPaidPaymentRow[] = approved.map((p) => ({
     id: p.id,
@@ -155,7 +161,9 @@ export function serializeRecentPaidOrderDetail(
     createdAt: p.createdAt.toISOString(),
     splitOfCount: p.splitOfCount,
     fromPhone: isPaymentFromPhone(p),
-    paidByLabel: payerLabel(p, guestPayerFallback),
+    paidByLabel: labels.includePayer
+      ? payerLabel(p, labels.guestPayer)
+      : null,
   }));
 
   const invoiceNumber = order.simpleInvoice

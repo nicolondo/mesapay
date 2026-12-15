@@ -90,7 +90,7 @@ describe("serializeRecentPaidOrderDetail", () => {
         createdAt: new Date("2026-01-01T12:01:00Z"),
         splitOfCount: null,
         collectedByUserId: "staff1",
-        collectedBy: { name: "Cajero", email: "c@c.com" },
+        collectedBy: { name: "Cajero" },
         kushkiTransactions: [],
       },
     ],
@@ -99,7 +99,11 @@ describe("serializeRecentPaidOrderDetail", () => {
   };
 
   it("expone pagos divididos y marca los del celular", () => {
-    const d = serializeRecentPaidOrderDetail(baseOrder, "Comensal", "Sin nombre");
+    const d = serializeRecentPaidOrderDetail(baseOrder, {
+      guestPayer: "Comensal",
+      anonGuest: "Sin nombre",
+      includePayer: true,
+    });
     expect(d.payments).toHaveLength(2);
     expect(d.payments[0]?.fromPhone).toBe(true);
     expect(d.payments[0]?.splitOfCount).toBe(2);
@@ -107,5 +111,14 @@ describe("serializeRecentPaidOrderDetail", () => {
     expect(d.payments[1]?.fromPhone).toBe(false);
     expect(d.payments[1]?.paidByLabel).toBe("Cajero");
     expect(d.invoiceNumber).toBe("POS-42");
+  });
+
+  it("sin includePayer no incluye quién pagó", () => {
+    const d = serializeRecentPaidOrderDetail(baseOrder, {
+      guestPayer: "Comensal",
+      anonGuest: "Sin nombre",
+      includePayer: false,
+    });
+    expect(d.payments.every((p) => p.paidByLabel == null)).toBe(true);
   });
 });

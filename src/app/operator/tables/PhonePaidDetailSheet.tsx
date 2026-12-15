@@ -1,10 +1,10 @@
 "use client";
 
 import { displayOrderCode } from "@/lib/orderCode";
-import { formatDate, formatMoney } from "@/lib/format";
+import { fmtCOPauto, formatDate } from "@/lib/format";
 import { isLocale, type Locale } from "@/i18n/config";
 import { useLocale, useTranslations } from "next-intl";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   scrollDialogBodyScroll,
   scrollDialogScrollPadOp,
@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/scrollDialogStickyHeader";
 import type { RecentPaidOrderDetail } from "@/lib/tables/recentPaidOrderDetail";
 import { trapTabWithin, useDialogFocus } from "@/components/ui/focusTrap";
+import { Icon } from "@/components/ui/Icon";
 
 function paymentMethodLabel(m: string, t: (key: string) => string): string {
   switch (m) {
@@ -52,47 +53,56 @@ function paymentMethodLabel(m: string, t: (key: string) => string): string {
   }
 }
 
+type SheetError = "load" | "gone" | null;
+
 export function PhonePaidDetailSheet({
   tableId,
+  orderId,
   onClose,
   tableLabel,
 }: {
   tableId: string;
+  orderId: string;
   onClose: () => void;
-  /** Para la cabecera (p. ej. «Mesa 5»). */
   tableLabel: string;
 }) {
   const tTables = useTranslations("opTables");
   const tOrders = useTranslations("opOrders");
   const rawLocale = useLocale();
   const locale: Locale = isLocale(rawLocale) ? rawLocale : "es";
+  const titleId = useId();
   const [detail, setDetail] = useState<RecentPaidOrderDetail | null>(null);
-  const [error, setError] = useState<"load" | null>(null);
+  const [error, setError] = useState<SheetError>(null);
   const [loading, setLoading] = useState(true);
 
   const panelRef = useDialogFocus<HTMLDivElement>(true);
 
-  const money = useCallback(
-    (cents: number, currency: string) =>
-      formatMoney(cents, { currency, locale }),
-    [locale],
-  );
+  const fmtWhen = (iso: string) =>
+    formatDate(iso, { locale, dateStyle: "short", timeStyle: "short" });
 
-  const fmtWhen = useCallback(
-    (iso: string) =>
-      formatDate(iso, { locale, dateStyle: "short", timeStyle: "short" }),
-    [locale],
-  );
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       setLoading(true);
       setError(null);
+      setDetail(null);
       try {
+        const qs = new URLSearchParams({ orderId });
         const res = await fetch(
-          `/api/operator/tables/${encodeURIComponent(tableId)}/recent-payment`,
+          `/api/operator/tables/${encodeURIComponent(tableId)}/recent-payment?${qs}`,
         );
+        if (res.status === 404) {
+          if (!cancelled) setError("gone");
+          return;
+        }
         if (!res.ok) {
           if (!cancelled) setError("load");
           return;
@@ -108,7 +118,7 @@ export function PhonePaidDetailSheet({
     return () => {
       cancelled = true;
     };
-  }, [tableId]);
+  }, [tableId, orderId]);
 
   const showGuestGroups =
     detail != null && detail.guestGroups.length > 1;
@@ -122,7 +132,7 @@ export function PhonePaidDetailSheet({
         ref={panelRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="phone-paid-detail-title"
+        aria-labelledby={titleId}
         className={
           scrollDialogShell +
           " w-full max-h-[92dvh] rounded-t-3xl border border-op-border bg-op-surface md:max-w-md md:rounded-3xl"
@@ -135,10 +145,7 @@ export function PhonePaidDetailSheet({
             <div className="font-mono text-[10px] uppercase tracking-[0.15em] text-op-muted">
               {tableLabel}
             </div>
-            <h2
-              id="phone-paid-detail-title"
-              className="mt-1 font-display text-2xl"
-            >
+            <h2 id={titleId} className="mt-1 font-display text-2xl">
               {tTables("phonePaidDetailTitle")}
             </h2>
             {detail && (
@@ -162,10 +169,19 @@ export function PhonePaidDetailSheet({
 
         <div className={scrollDialogBodyScroll + " " + scrollDialogScrollPadOp}>
           {loading && (
-            <p className="text-sm text-op-muted">{tTables("phonePaidDetailLoading")}</p>
+            <p className="text-sm text-op-muted" role="status">
+              {tTables("phonePaidDetailLoading")}
+            </p>
           )}
-          {error === "load" && (
-            <p className="text-sm text-danger">{tTables("phonePaidDetailError")}</p>
+          {!loading && error === "load" && (
+            <p className="text-sm text-danger" role="alert">
+              {tTables("phonePaidDetailError")}
+            </p>
+          )}
+          {!loading && error === "gone" && (
+            <p className="text-sm text-op-muted" role="status">
+              {tTables("phonePaidDetailGone")}
+            </p>
           )}
           {detail && (
             <div className="space-y-5">
@@ -187,7 +203,7 @@ export function PhonePaidDetailSheet({
                         <div className="flex justify-between gap-2 text-sm font-medium">
                           <span>{g.name}</span>
                           <span className="font-mono tabular text-op-muted">
-                            {money(g.subtotalCents, detail.currency)}
+                            {fmtCOPauto(g.subtotalCents)}
                           </span>
                         </div>
                         <ul className="mt-2 divide-y divide-op-border">
@@ -202,7 +218,7 @@ export function PhonePaidDetailSheet({
                                 {li.name}
                               </span>
                               <span className="font-mono tabular text-op-muted shrink-0">
-                                {money(li.priceCents * li.qty, detail.currency)}
+                                {fmtCOPauto(li.priceCents * li.qty)}
                               </span>
                             </li>
                           ))}
@@ -223,7 +239,7 @@ export function PhonePaidDetailSheet({
                           {li.name}
                         </span>
                         <span className="font-mono tabular text-op-muted shrink-0">
-                          {money(li.priceCents * li.qty, detail.currency)}
+                          {fmtCOPauto(li.priceCents * li.qty)}
                         </span>
                       </li>
                     ))}
@@ -237,7 +253,7 @@ export function PhonePaidDetailSheet({
                     <span className="text-op-muted">{tTables("phonePaidDetailDiscount")}</span>
                     <span className="font-mono tabular text-[#1E5339]">
                       {"−"}
-                      {money(detail.discountCents, detail.currency)}
+                      {fmtCOPauto(detail.discountCents)}
                     </span>
                   </div>
                 )}
@@ -245,7 +261,7 @@ export function PhonePaidDetailSheet({
                   <div className="flex justify-between px-3 py-2">
                     <span className="text-op-muted">{tTables("phonePaidDetailTax")}</span>
                     <span className="font-mono tabular">
-                      {money(detail.taxCents, detail.currency)}
+                      {fmtCOPauto(detail.taxCents)}
                     </span>
                   </div>
                 )}
@@ -253,14 +269,14 @@ export function PhonePaidDetailSheet({
                   <div className="flex justify-between px-3 py-2">
                     <span className="text-op-muted">{tTables("phonePaidDetailTip")}</span>
                     <span className="font-mono tabular">
-                      {money(detail.tipCents, detail.currency)}
+                      {fmtCOPauto(detail.tipCents)}
                     </span>
                   </div>
                 )}
                 <div className="flex justify-between px-3 py-2 font-medium">
                   <span>{tTables("phonePaidDetailTotal")}</span>
                   <span className="font-mono tabular">
-                    {money(detail.totalCents, detail.currency)}
+                    {fmtCOPauto(detail.totalCents)}
                   </span>
                 </div>
                 {detail.invoiceNumber && (
@@ -297,7 +313,7 @@ export function PhonePaidDetailSheet({
                           )}
                         </div>
                         <span className="font-mono tabular">
-                          {money(p.amountCents, detail.currency)}
+                          {fmtCOPauto(p.amountCents)}
                         </span>
                       </div>
                       <div className="text-[11px] text-op-muted mt-1">
@@ -306,7 +322,7 @@ export function PhonePaidDetailSheet({
                           <>
                             <span aria-hidden>{" · "}</span>
                             {tTables("phonePaidDetailTipInline", {
-                              amount: money(p.tipCents, detail.currency),
+                              amount: fmtCOPauto(p.tipCents),
                             })}
                           </>
                         )}
@@ -330,46 +346,55 @@ export function PhonePaidDetailSheet({
 
 export function PhonePaidDetailTrigger({
   tableId,
+  orderId,
   tableLabel,
   className,
   variant = "op",
 }: {
   tableId: string;
+  orderId: string;
   tableLabel: string;
   className?: string;
-  /** Paleta del datáfono (fondo oscuro) vs operador. */
   variant?: "op" | "terminal";
 }) {
   const t = useTranslations("opTables");
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const hint = t("viewPhonePaidDetail");
 
   const baseBtn =
-    "z-10 inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border transition-colors " +
+    "z-10 inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border transition-colors " +
     (variant === "terminal"
-      ? "border-bone/30 bg-ink/80 text-bone hover:bg-ink hover:border-bone/50"
+      ? "border-bone/30 bg-ink/90 text-bone hover:bg-ink hover:border-bone/50"
       : "border-op-border/80 bg-op-surface/95 text-op-text shadow-sm hover:border-op-text/30");
+
+  const close = () => {
+    setOpen(false);
+    requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
+  };
 
   return (
     <>
       <button
+        ref={triggerRef}
         type="button"
         className={(className ? className + " " : "") + baseBtn}
-        aria-label={t("viewPhonePaidDetail")}
+        aria-label={hint}
+        title={hint}
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
           setOpen(true);
         }}
       >
-        <span aria-hidden className="text-sm leading-none">
-          {"◎"}
-        </span>
+        <Icon name="orders" width={18} height={18} />
       </button>
       {open && (
         <PhonePaidDetailSheet
           tableId={tableId}
+          orderId={orderId}
           tableLabel={tableLabel}
-          onClose={() => setOpen(false)}
+          onClose={close}
         />
       )}
     </>

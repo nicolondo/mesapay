@@ -15,18 +15,33 @@ const STAFF_ROLES = new Set([
   "terminal",
 ]);
 
+/** Quién puede ver titular de tarjeta / nombre del staff en el detalle. */
+function canSeePayerLabels(role: string): boolean {
+  return (
+    role === "operator" ||
+    role === "platform_admin" ||
+    role === "group_admin"
+  );
+}
+
 /**
- * Detalle de la última cuenta pagada de una mesa — sólo al abrir el icono
- * «ver pago desde el celular» en Mesas / datáfono. No va en la carga inicial.
+ * Detalle de la cuenta pagada de una mesa — al abrir «ver qué pagó» en Mesas
+ * o datáfono. Requiere `orderId` (el de la tarjeta), validado contra mesa y
+ * restaurante activo.
  */
 async function GETHandler(
-  _req: Request,
+  req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const session = await auth();
   const role = session?.user?.role;
   if (!session?.user || !role || !STAFF_ROLES.has(role)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  const orderId = new URL(req.url).searchParams.get("orderId")?.trim();
+  if (!orderId) {
+    return NextResponse.json({ error: "missing_order" }, { status: 400 });
   }
 
   const { id: tableId } = await params;
@@ -48,11 +63,11 @@ async function GETHandler(
 
   const order = await db.order.findFirst({
     where: {
+      id: orderId,
       tableId,
       restaurantId: activeId,
       status: "paid",
     },
-    orderBy: { paidAt: "desc" },
     include: {
       restaurant: { select: { country: true, invoicePrefix: true } },
       simpleInvoice: { select: { invoiceNumber: true } },
@@ -70,7 +85,7 @@ async function GETHandler(
         where: { status: "approved" },
         orderBy: { createdAt: "asc" },
         include: {
-          collectedBy: { select: { name: true, email: true } },
+          collectedBy: { select: { name: true } },
           kushkiTransactions: {
             select: { cardHolderName: true },
             take: 1,
@@ -101,8 +116,11 @@ async function GETHandler(
       simpleInvoice: order.simpleInvoice,
       restaurant: { currency, invoicePrefix: order.restaurant.invoicePrefix },
     },
-    t("phonePaidDetailGuestPayer"),
-    t("phonePaidDetailAnonGuest"),
+    {
+      guestPayer: t("phonePaidDetailGuestPayer"),
+      anonGuest: t("phonePaidDetailAnonGuest"),
+      includePayer: canSeePayerLabels(role),
+    },
   );
 
   return NextResponse.json(detail);

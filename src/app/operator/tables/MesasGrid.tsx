@@ -120,6 +120,8 @@ export type TileData =
       label: string | null;
       qrToken: string;
       state: "recently_paid";
+      /** Cuenta pagada que dibuja esta tarjeta (detalle al abrir el icono). */
+      orderId: string;
       paidAt: string; // ISO
       // La cuenta la cerró el comensal desde su celular (tarjeta, Apple/Google
       // Pay, PSE) sin que nadie del equipo cobrara: durante los minutos del
@@ -1068,8 +1070,9 @@ function RecentlyPaidTile({
     {tile.paidFromPhone && (
       <PhonePaidDetailTrigger
         tableId={tile.id}
+        orderId={tile.orderId}
         tableLabel={tableLabel}
-        className="absolute top-1 right-1"
+        className="absolute bottom-2 left-2"
         variant="op"
       />
     )}

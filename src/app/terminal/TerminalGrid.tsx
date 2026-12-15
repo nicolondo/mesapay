@@ -507,11 +507,12 @@ function TableTile({
         </div>
       )}
     </button>
-    {t.state === "paid" && t.paidFromPhone && (
+    {t.state === "paid" && t.paidFromPhone && t.orderId && (
       <PhonePaidDetailTrigger
         tableId={t.tableId}
+        orderId={t.orderId}
         tableLabel={tableLabel}
-        className="absolute top-2 right-2"
+        className="absolute bottom-2 left-2"
         variant="terminal"
       />
     )}

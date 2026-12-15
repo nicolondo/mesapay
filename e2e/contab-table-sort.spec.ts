@@ -1,466 +1,443 @@
-import { test, expect, type Locator, type Page } from "@playwright/test";
+// Contabilidad: ordenar las 8 listas tocando sus encabezados (escritorio) o
+// con «Ordenar por» (celular).
+//
+// Corre con la configuración normal del proyecto (`npx playwright test`):
+//   PLAYWRIGHT_BASE_URL=http://127.0.0.1:<puerto> DATABASE_URL=<base local
+//   mesapay_*_test|validation> npx playwright test e2e/contab-table-sort.spec.ts
+// Sin app y base locales aisladas, se salta. Capturas: en la carpeta de
+// resultados de cada prueba, o en CONTAB_SHOTS_DIR si se define.
+import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
-import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import fs from "node:fs";
 
+const application = new URL(process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3300");
 const database = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
 test.skip(
-  !["127.0.0.1", "localhost"].includes(database.hostname) ||
-    database.pathname !== "/mesapay_contaborden_validation" ||
-    !/^http:\/\/localhost:/.test(process.env.PLAYWRIGHT_BASE_URL ?? ""),
-  "Isolated local app and mesapay_contaborden_validation required",
+  !["localhost", "127.0.0.1"].includes(application.hostname) ||
+    !["localhost", "127.0.0.1"].includes(database.hostname) ||
+    !/^\/mesapay_.*(?:test|validation)$/.test(database.pathname),
+  "Requiere app y base locales aisladas",
 );
+test.setTimeout(180_000);
+test.use({ actionTimeout: 20_000, navigationTimeout: 90_000 });
+
+const es = JSON.parse(readFileSync("messages/es.json", "utf8")) as Record<string, Record<string, string>>;
+const L = { ...es.opErp!, dif: es.opDiferidos!, comp: es.opComprobantes! } as Record<string, string> & {
+  dif: Record<string, string>;
+  comp: Record<string, string>;
+};
+const MONTH = "2026-10";
+const ENTRIES = 60; // más de una tanda de 50: «Cargar más» con orden activo
 
 const db = new PrismaClient();
-const SHOT_DIR =
-  "/private/tmp/claude-501/-Users-nicolas-Documents-APPS-MESAPAY/cfb00752-6d82-4c78-aa03-d048f1179049/scratchpad/contab-orden/v2";
+const tenants: string[] = [];
 
-async function loginOperator(page: Page, email: string, password: string) {
-  await page.route(/^https?:\/\//, (route) =>
-    ["localhost", "127.0.0.1"].includes(new URL(route.request().url()).hostname) ? route.continue() : route.abort(),
-  );
-  await page.goto("/signin");
-  await page.getByLabel("Correo", { exact: true }).fill(email);
-  await page.getByLabel("Contraseña", { exact: true }).fill(password);
-  await page.locator('button[type="submit"]').click();
-  await page.waitForURL((url) => url.pathname === "/operator");
+function shotPath(info: TestInfo, name: string) {
+  const file = `${name}-${info.project.name === "desktop" ? "1280x800" : "390x844"}.png`;
+  const dir = process.env.CONTAB_SHOTS_DIR;
+  if (!dir) return info.outputPath(file);
+  mkdirSync(dir, { recursive: true });
+  return path.join(dir, file);
 }
 
-function shot(testInfo: { project: { name: string } }, name: string) {
-  const vp = testInfo.project.name === "mobile" ? "390" : "1280";
-  fs.mkdirSync(SHOT_DIR, { recursive: true });
-  return path.join(SHOT_DIR, `${name}-${vp}.png`);
-}
-
-async function seedJournalEntry(
-  restaurantId: string,
-  accounts: { cajaId: string; gastoId: string },
-  date: string,
-  memo: string,
-  voucher: number,
-  thirdParty: string,
-) {
-  await db.journalEntry.create({
+/** Comercio con datos realistas para las 8 listas; devuelve credenciales. */
+async function seed() {
+  const token = randomUUID();
+  const restaurant = await db.restaurant.create({
     data: {
-      restaurantId,
-      date: new Date(`${date}T12:00:00.000Z`),
-      voucherNumber: voucher,
-      source: "manual",
-      memo,
-      thirdPartyName: thirdParty,
-      status: "posted",
-      lines: {
-        create: [
-          {
-            accountId: accounts.gastoId,
-            accountCode: "519505",
-            debitCents: 10_000,
-            creditCents: 0,
-          },
-          {
-            accountId: accounts.cajaId,
-            accountCode: "110505",
-            debitCents: 0,
-            creditCents: 10_000,
-          },
-        ],
-      },
+      name: "Contabilidad orden QA",
+      slug: `contab-sort-${token}`,
+      country: "CO",
+      enabledModules: ["accounting"],
+      businessDayCutoffHour: 0,
+      kitchenPrintEnabled: false,
+      barPrintEnabled: false,
+      invoiceAutoPrint: false,
     },
   });
-}
+  tenants.push(restaurant.id);
+  const restaurantId = restaurant.id;
+  const password = `Contab-${token}`;
+  const user = await db.user.create({
+    data: {
+      restaurantId,
+      role: "operator",
+      name: "Contadora QA",
+      email: `contab-sort-${token}@example.test`,
+      passwordHash: await bcrypt.hash(password, 4),
+    },
+  });
 
-test.describe("ordenar columnas contabilidad", () => {
-  const token = randomUUID();
-  const email = `contab-sort-${token}@example.test`;
-  const password = `Sort-${token}`;
-  let restaurantId = "";
+  // Gastos: proveedores con tildes, totales en decenas de miles con empates.
+  const sup = async (name: string) => (await db.supplier.create({ data: { restaurantId, name } })).id;
+  const optica = await sup("Óptica del Norte");
+  const obras = await sup("obras Civiles SAS");
+  const zeta = await sup("Zeta Distribuciones");
+  const expenses: Array<[number, string, string, string | null, number]> = [
+    [1, "2026-10-01", "Arriendo del local", optica, 3_850_000],
+    [2, "2026-10-02", "Energía eléctrica", obras, 45_000],
+    [3, "2026-10-03", "Mantenimiento de cocina", zeta, 45_000],
+    [4, "2026-10-04", "Útiles de aseo", null, 12_500],
+    [5, "2026-10-05", "Publicidad en redes", obras, 245_900],
+    [6, "2026-10-06", "Gas natural", zeta, 98_300],
+  ];
+  await db.expense.createMany({
+    data: expenses.map(([number, date, category, supplierId, pesos]) => ({
+      restaurantId, recurring: false, number, date: new Date(`${date}T15:00:00Z`), category, supplierId,
+      amountCents: pesos * 100, payableCents: pesos * 100, paidCents: pesos * 100,
+    })),
+  });
 
-  test.beforeAll(async () => {
-    const restaurant = await db.restaurant.create({
-      data: {
-        name: "Contab sort QA",
-        slug: `contab-sort-${token}`,
-        country: "CO",
-        enabledModules: ["accounting"],
-        businessDayCutoffHour: 0,
-      },
-    });
-    restaurantId = restaurant.id;
-    const hash = await bcrypt.hash(password, 10);
-    await db.user.create({
-      data: { email, passwordHash: hash, role: "operator", restaurantId },
-    });
-    const sup = await db.supplier.create({ data: { restaurantId, name: "Proveedor QA" } });
-    await db.expense.createMany({
-      data: [
-        {
-          restaurantId,
-          recurring: false,
-          number: 2,
-          date: new Date("2026-10-02"),
-          category: "Beta",
-          supplierId: sup.id,
-          amountCents: 20_000,
-          payableCents: 20_000,
-          paidCents: 20_000,
-        },
-        {
-          restaurantId,
-          recurring: false,
-          number: 1,
-          date: new Date("2026-10-01"),
-          category: "Alpha",
-          supplierId: sup.id,
-          amountCents: 10_000,
-          payableCents: 10_000,
-          paidCents: 10_000,
-        },
-      ],
-    });
-    await db.ledgerAccount.createMany({
-      data: [
-        {
-          restaurantId,
-          code: "110505",
-          name: "Caja general",
-          type: "activo",
-          nature: "debito",
-          level: 4,
-          parentCode: "1105",
-          postable: true,
-          active: true,
-        },
-        {
-          restaurantId,
-          code: "513505",
-          name: "Gasto QA",
-          type: "gasto",
-          nature: "debito",
-          level: 4,
-          parentCode: "5135",
-          postable: true,
-          active: true,
-        },
-        {
-          restaurantId,
-          code: "413505",
-          name: "Ingresos ventas",
-          type: "ingreso",
-          nature: "credito",
-          level: 4,
-          parentCode: "4135",
-          postable: true,
-          active: true,
-        },
-      ],
-    });
-    await db.ledgerAccount.create({
-      data: {
-        restaurantId,
-        code: "519505",
-        name: "Gasto operativo",
-        type: "gasto",
-        nature: "debito",
-        level: 4,
-        parentCode: "5195",
-        postable: true,
-        active: true,
-      },
-    });
-    const caja = await db.ledgerAccount.findFirstOrThrow({
-      where: { restaurantId, code: "110505" },
-      select: { id: true },
-    });
-    const gasto519 = await db.ledgerAccount.findFirstOrThrow({
-      where: { restaurantId, code: "519505" },
-      select: { id: true },
-    });
-    const accounts = { cajaId: caja.id, gastoId: gasto519.id };
-    await seedJournalEntry(restaurantId, accounts, "2026-10-03", "Glosa Charlie", 3, "Zeta SA");
-    await seedJournalEntry(restaurantId, accounts, "2026-10-01", "Glosa Alpha", 1, "Alfa SA");
-    await seedJournalEntry(restaurantId, accounts, "2026-10-02", "Glosa Bravo", 2, "Beta SA");
+  // Plan: el PUC lo completa la app; una cuenta HUÉRFANA (su madre «5999» no existe).
+  await db.ledgerAccount.create({
+    data: { restaurantId, code: "599905", name: "Ajustes huérfanos de prueba", type: "gasto", nature: "debito", level: 6, parentCode: "5999", postable: true, active: true },
+  });
+  const caja = await db.ledgerAccount.create({
+    data: { restaurantId, code: "110505", name: "Caja general", type: "activo", nature: "debito", level: 6, parentCode: "1105", postable: true, active: true },
+  });
+  const gasto = await db.ledgerAccount.create({
+    data: { restaurantId, code: "519595", name: "Otros gastos diversos", type: "gasto", nature: "debito", level: 6, parentCode: "5195", postable: true, active: true },
+  });
 
-    await db.budget.create({
+  // Comprobantes: 60 en el mes, totales con empates, terceros con tildes, varios orígenes.
+  const thirds = ["Óptica del Norte", "obras Civiles SAS", "Ñame del Caribe", null];
+  const sources = ["manual", "sale", "expense"];
+  for (let i = 0; i < ENTRIES; i++) {
+    const amount = (25_000 + (i % 6) * 12_500) * 100;
+    await db.journalEntry.create({
       data: {
         restaurantId,
-        year: 2026,
-        month: 10,
-        accountCode: "513505",
-        monthlyCents: 100_000,
-      },
-    });
-    await db.bankStatementLine.create({
-      data: {
-        restaurantId,
-        date: new Date("2026-10-05"),
-        description: "Transferencia QA",
-        amountCents: -50_000,
-        status: "pending",
-        importBatch: "e2e",
-      },
-    });
-    await db.fixedAsset.createMany({
-      data: [
-        {
-          restaurantId,
-          name: "Equipo B",
-          code: "AF-002",
-          purchaseDate: new Date("2025-01-01"),
-          purchaseCents: 500_000,
-          salvageCents: 0,
-          usefulLifeMonths: 60,
-          assetAccountCode: "152405",
-          depreciationAccountCode: "159205",
-          expenseAccountCode: "516005",
-          active: true,
+        date: new Date(Date.UTC(2026, 9, 1 + (i % 28), 14)),
+        voucherNumber: i % 7 === 0 ? null : i + 1,
+        source: sources[i % 3]!,
+        memo: `${i % 2 ? "Pago de café" : "Operación diaria"} nº ${i + 1}`,
+        thirdPartyName: thirds[i % 4],
+        status: "posted",
+        lines: {
+          create: [
+            { accountId: gasto.id, accountCode: "519595", debitCents: amount, creditCents: 0 },
+            { accountId: caja.id, accountCode: "110505", debitCents: 0, creditCents: amount },
+          ],
         },
-        {
-          restaurantId,
-          name: "Equipo A",
-          code: "AF-001",
-          purchaseDate: new Date("2025-02-01"),
-          purchaseCents: 300_000,
-          salvageCents: 0,
-          usefulLifeMonths: 48,
-          assetAccountCode: "152405",
-          depreciationAccountCode: "159205",
-          expenseAccountCode: "516005",
-          active: true,
-        },
-      ],
-    });
-    await db.deferredItem.create({
-      data: {
-        restaurantId,
-        name: "Póliza anual",
-        kind: "expense",
-        totalCents: 1_200_000,
-        startDate: new Date("2026-01-01"),
-        months: 12,
-        sourceAccountCode: "110505",
-        deferralAccountCode: "170505",
-        targetAccountCode: "519505",
       },
     });
-    await db.deferredItem.create({
-      data: {
-        restaurantId,
-        name: "Anticipo cliente",
-        kind: "income",
-        totalCents: 600_000,
-        startDate: new Date("2026-02-01"),
-        months: 6,
-        sourceAccountCode: "110505",
-        deferralAccountCode: "270505",
-        targetAccountCode: "413505",
-      },
-    });
+  }
 
-    const table = await db.table.create({
-      data: { restaurantId, number: 7, qrToken: `contab-${token}` },
-    });
-    const bebidas = await db.category.create({
-      data: { restaurantId, slug: "bebidas", label: "Bebidas", sortOrder: 1 },
-    });
-    const platos = await db.category.create({
-      data: { restaurantId, slug: "platos", label: "Platos", sortOrder: 2 },
-    });
-    const itemCola = await db.menuItem.create({
-      data: {
-        restaurantId,
-        categoryId: bebidas.id,
-        name: "Cola",
-        priceCents: 5_000,
-        sortOrder: 1,
-      },
-    });
-    const itemPasta = await db.menuItem.create({
-      data: {
-        restaurantId,
-        categoryId: platos.id,
-        name: "Pasta",
-        priceCents: 8_000,
-        sortOrder: 2,
-      },
-    });
+  // Presupuesto del mes (montos distintos y un centro de costos).
+  const cocina = await db.costCenter.create({ data: { restaurantId, name: "Cocina" } });
+  await db.budget.createMany({
+    data: [
+      { restaurantId, year: 2026, month: 10, accountCode: "513505", monthlyCents: 1_250_000_00 },
+      { restaurantId, year: 2026, month: 10, accountCode: "519595", monthlyCents: 380_000_00, costCenterId: cocina.id },
+      { restaurantId, year: 2026, month: 10, accountCode: "513535", monthlyCents: 95_000_00 },
+    ],
+  });
+
+  // Bancos: movimientos pendientes con importes positivos y negativos.
+  await db.bankStatementLine.createMany({
+    data: [
+      { restaurantId, date: new Date("2026-10-05T00:00:00Z"), description: "Transferencia de Óptica del Norte", amountCents: 1_450_000_00, status: "pending", importBatch: "qa" },
+      { restaurantId, date: new Date("2026-10-07T00:00:00Z"), description: "Pago de nómina quincenal", amountCents: -3_820_500_00, status: "pending", importBatch: "qa" },
+      { restaurantId, date: new Date("2026-10-07T00:00:00Z"), description: "Comisión bancaria", amountCents: -12_900_00, status: "pending", importBatch: "qa" },
+      { restaurantId, date: new Date("2026-10-09T00:00:00Z"), description: "Abono datáfono", amountCents: 845_300_00, status: "pending", importBatch: "qa" },
+    ],
+  });
+
+  // Activos fijos.
+  const asset = (name: string, code: string, pesos: number, months: number, date: string) => ({
+    restaurantId, name, code, purchaseDate: new Date(date), purchaseCents: pesos * 100, salvageCents: 0,
+    usefulLifeMonths: months, assetAccountCode: "152405", depreciationAccountCode: "159205", expenseAccountCode: "516005", active: true,
+  });
+  await db.fixedAsset.createMany({
+    data: [
+      asset("Horno de convección", "AF-001", 18_500_000, 120, "2025-01-15"),
+      asset("Nevera industrial", "AF-002", 9_850_000, 96, "2025-06-01"),
+      asset("Datáfono y caja", "AF-003", 1_250_000, 36, "2026-02-01"),
+    ],
+  });
+
+  // Diferidos (gasto e ingreso).
+  const deferred = (name: string, kind: "expense" | "income", pesos: number, months: number, start: string) => ({
+    restaurantId, name, kind, totalCents: pesos * 100, startDate: new Date(start), months,
+    sourceAccountCode: "110505", deferralAccountCode: kind === "expense" ? "170505" : "270505",
+    targetAccountCode: kind === "expense" ? "519595" : "413505",
+  });
+  await db.deferredItem.createMany({
+    data: [
+      deferred("Póliza todo riesgo anual", "expense", 4_800_000, 12, "2026-01-01"),
+      deferred("Anticipo evento de diciembre", "income", 2_350_000, 3, "2026-09-01"),
+      deferred("Licencia de software", "expense", 1_200_000, 24, "2026-03-01"),
+    ],
+  });
+
+  // PYG por categoría: ventas pagadas del mes en categorías con tildes.
+  const table = await db.table.create({ data: { restaurantId, number: 7, qrToken: `contab-${token}` } });
+  const cats = [
+    ["bebidas", "Bebidas", 18_500],
+    ["ordenes", "Órdenes especiales", 64_900],
+    ["platos", "Platos fuertes", 42_000],
+    ["postres", "postres", 18_500],
+  ] as const;
+  for (const [slug, label, price] of cats) {
+    const category = await db.category.create({ data: { restaurantId, slug, label, sortOrder: 1 } });
+    const item = await db.menuItem.create({ data: { restaurantId, categoryId: category.id, name: label, priceCents: price * 100, sortOrder: 1 } });
     const order = await db.order.create({
       data: {
-        restaurantId,
-        tableId: table.id,
-        shortCode: `PNL-${token}`,
-        status: "paid",
-        subtotalCents: 13_000,
-        totalCents: 13_000,
-        paidAt: new Date("2026-10-15T20:00:00.000Z"),
+        restaurantId, tableId: table.id, shortCode: `PNL-${slug}-${token.slice(0, 6)}`, status: "paid",
+        subtotalCents: price * 300, totalCents: price * 300, paidAt: new Date("2026-10-15T20:00:00Z"),
       },
     });
-    await db.orderItem.createMany({
-      data: [
-        {
-          orderId: order.id,
-          menuItemId: itemCola.id,
-          qty: 1,
-          nameSnapshot: "Cola",
-          priceCentsSnapshot: 5_000,
-        },
-        {
-          orderId: order.id,
-          menuItemId: itemPasta.id,
-          qty: 1,
-          nameSnapshot: "Pasta",
-          priceCentsSnapshot: 8_000,
-        },
-      ],
+    await db.orderItem.create({
+      data: { orderId: order.id, menuItemId: item.id, qty: 3, nameSnapshot: label, priceCentsSnapshot: price * 100 },
     });
+  }
+  return { email: user.email!, password };
+}
+
+async function login(page: Page, email: string, password: string) {
+  await page.route(/^https?:\/\//, (route) =>
+    ["localhost", "127.0.0.1"].includes(new URL(route.request().url()).hostname) ? route.fallback() : route.abort(),
+  );
+  await page.context().addCookies([{ name: "MESAPAY_LOCALE", value: "es", domain: application.hostname, path: "/" }]);
+  const ip = `127.21.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
+  await page.setExtraHTTPHeaders({ "x-real-ip": ip });
+  const csrf = await (await page.request.get("/api/auth/csrf")).json();
+  const res = await page.request.post("/api/auth/callback/credentials", {
+    headers: { "x-real-ip": ip, "X-Auth-Return-Redirect": "1" },
+    form: { csrfToken: csrf.csrfToken, email, password, callbackUrl: `${application.origin}/operator/contabilidad` },
+  });
+  expect(res.ok()).toBe(true);
+}
+
+/** Borde derecho del TEXTO de un elemento (no de su caja). */
+async function textRight(el: Locator) {
+  return el.evaluate((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getBoundingClientRect().right;
+  });
+}
+
+/**
+ * Ordena por una columna numérica (dos toques: descendente) y comprueba que
+ * el texto del encabezado termina donde terminan los valores de la columna.
+ */
+async function sortNumericColumn(page: Page, scope: Locator, label: string, info: TestInfo, name: string) {
+  const th = scope.locator("th").filter({ has: page.locator(`button span:text-is("${label}")`) }).first();
+  await expect(th).toBeVisible();
+  const button = th.getByRole("button");
+  await button.click();
+  await expect(th).toHaveAttribute("aria-sort", "ascending");
+  await button.click();
+  await expect(th).toHaveAttribute("aria-sort", "descending");
+  const col = await th.evaluate((cell) => (cell as HTMLTableCellElement).cellIndex);
+  // Por índice de celda (algunas filas empiezan con un <th scope="row">).
+  const cell = scope.locator("tbody tr").first().locator(":scope > th, :scope > td").nth(col);
+  const headerRight = await textRight(th.locator(`button span:text-is("${label}")`));
+  const valueRight = await textRight(cell);
+  expect(Math.abs(headerRight - valueRight)).toBeLessThanOrEqual(6);
+  // Encabezado arriba y valores debajo, a la vista en la captura.
+  await th.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await page.evaluate(() => window.scrollBy(0, -120));
+  await page.screenshot({ path: shotPath(info, name) });
+}
+
+/**
+ * Selector del celular: visible, sin texto cortado, solo con las columnas
+ * dadas y (si hay) debajo del título de su tabla. Elige `pick` y captura.
+ */
+async function mobileSelector(page: Page, info: TestInfo, name: string, opts: { columns: string[]; pick: string; below?: Locator }) {
+  const group = page.getByRole("group", { name: /^Ordenar por/ }).first();
+  await expect(group).toBeVisible();
+  const select = group.getByRole("combobox");
+  const options = await select.locator("option").allTextContents();
+  expect(options).toEqual([L.sortColumnDefault, ...opts.columns]);
+  if (opts.below) {
+    const [g, title] = [await group.boundingBox(), await opts.below.boundingBox()];
+    expect(g!.y).toBeGreaterThan(title!.y);
+  }
+  // Sin cortes: el texto más largo cabe en el ancho útil del selector.
+  const fits = await select.evaluate((el) => {
+    const sel = el as HTMLSelectElement;
+    const style = getComputedStyle(sel);
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const widest = Math.max(...Array.from(sel.options).map((o) => ctx.measureText(o.text).width));
+    const room = sel.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    return { widest, room };
+  });
+  expect(fits.widest).toBeLessThanOrEqual(fits.room);
+  await select.selectOption({ label: opts.pick });
+  await expect(group).toContainText("Ascendente");
+  await group.getByRole("button").click();
+  await expect(group).toContainText("Descendente");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  // Selector arriba (bajo la cabecera fija de la app) y las filas ordenadas debajo.
+  await group.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await page.evaluate(() => window.scrollBy(0, -140));
+  await page.screenshot({ path: shotPath(info, name) });
+}
+
+test.afterAll(async () => {
+  if (tenants.length) {
+    await db.journalEntry.deleteMany({ where: { restaurantId: { in: tenants } } });
+    await db.platformEvent.deleteMany({ where: { restaurantId: { in: tenants } } });
+    await db.restaurant.deleteMany({ where: { id: { in: tenants } } });
+  }
+  tenants.splice(0);
+  await db.$disconnect();
+});
+
+test("escritorio: las 8 listas ordenan y cada encabezado numérico queda sobre sus valores", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "Encabezados de escritorio");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const { email, password } = await seed();
+  await login(page, email, password);
+
+  // 1. Gastos (lista en grid): «Total a pagar» a la derecha, sobre los importes.
+  await page.goto("/operator/contabilidad?tab=expenses&fechas=todas");
+  const header = page.locator('#gastos-lista li[role="group"]');
+  const total = header.getByRole("button", { name: `Ordenar por ${L.expColTotal}` });
+  await total.click();
+  await expect(page).toHaveURL(/sort=total&dir=asc/);
+  await header.getByRole("button", { name: new RegExp(`^${L.expColTotal}: orden ascendente`) }).click();
+  await expect(page).toHaveURL(/sort=total&dir=desc/);
+  const firstRowTotal = page.locator("#gastos-lista li .mp-exp-row").first().locator("> span").nth(4);
+  await expect(firstRowTotal).toContainText(/3[.,]850[.,]000/);
+  const hRight = await textRight(header.getByRole("button", { name: new RegExp(`^${L.expColTotal}:`) }).locator(`span:text-is("${L.expColTotal}")`));
+  expect(Math.abs(hRight - (await textRight(firstRowTotal)))).toBeLessThanOrEqual(6);
+  const exportHref = await page.getByRole("link", { name: L.exportCsv ?? "Exportar CSV" }).first().getAttribute("href").catch(() => null);
+  if (exportHref) expect(exportHref).toContain("sort=total");
+  await page.screenshot({ path: shotPath(info, "1-gastos-total-desc") });
+
+  // 2. PYG por categoría (tabla de #693 con colgroup/tfoot).
+  await page.goto(`/operator/contabilidad?tab=pnl&month=${MONTH}`);
+  const pnl = page.locator(`section:has(> div > span:text-is("${L.pnlSalesByCategory}"))`);
+  await expect(pnl.locator("tfoot")).toBeVisible();
+  await sortNumericColumn(page, pnl, L.catColSales, info, "2-pyg-ventas-desc");
+  await expect(pnl.locator("tbody tr").first()).toContainText("Órdenes especiales");
+
+  // 3. Plan de cuentas (árbol): barra «Ordenar por»; la huérfana no desaparece.
+  await page.goto("/operator/contabilidad?tab=chart");
+  const chartBar = page.locator('[role="group"][aria-labelledby="chart-sort-label"]');
+  await expect(page.getByText("Ajustes huérfanos de prueba")).toBeVisible();
+  await chartBar.getByRole("button", { name: `Ordenar por ${L.chartNameLabel}` }).click();
+  await expect(page.getByText("Ajustes huérfanos de prueba")).toBeVisible();
+  await page.screenshot({ path: shotPath(info, "3-plan-cuentas-nombre") });
+
+  // 4. Comprobantes: total desc, «Cargar más» sin repetidos, filtro y CSV conservan el orden.
+  await page.goto(`/operator/contabilidad/comprobantes?desde=${MONTH}-01&hasta=${MONTH}-31`);
+  const book = page.locator(".report-table");
+  await sortNumericColumn(page, book, L.comp.colTotal!, info, "4-comprobantes-total-desc");
+  await expect(page).toHaveURL(/sort=total&dir=desc/);
+  await page.getByRole("button", { name: L.comp.loadMore! }).click();
+  await expect(book.locator("tbody tr")).toHaveCount(ENTRIES);
+  const vouchers = await book.locator("tbody tr td:first-child").allTextContents();
+  const numbered = vouchers.filter((v) => /\d/.test(v));
+  expect(new Set(numbered).size).toBe(numbered.length);
+  expect(await page.getByRole("link", { name: L.comp.exportCsv! }).getAttribute("href")).toContain("sort=total&dir=desc");
+  await page.getByPlaceholder(L.comp.searchPlaceholder!).fill("café");
+  await page.getByRole("button", { name: L.comp.filter!, exact: true }).click();
+  await expect(page).toHaveURL(/q=caf.*sort=total&dir=desc|sort=total&dir=desc.*q=caf/);
+  await expect(book.locator("th[aria-sort=descending]")).toHaveCount(1);
+
+  // 5. Bancos.
+  await page.goto("/operator/contabilidad?tab=bancos");
+  await sortNumericColumn(page, page.locator("table").first(), L.bankColAmount, info, "5-bancos-importe-desc");
+
+  // 6. Diferidos.
+  await page.goto("/operator/contabilidad/diferidos");
+  await sortNumericColumn(page, page.locator(".report-table"), L.dif.colBalance!, info, "6-diferidos-saldo-desc");
+
+  // 7. Activos.
+  await page.goto("/operator/contabilidad?tab=activos");
+  await sortNumericColumn(page, page.locator(".report-table"), L.assetColBook, info, "7-activos-libros-desc");
+  await expect(page.locator(".report-table tbody tr").first()).toContainText("Horno de convección");
+
+  // 8. Presupuesto.
+  await page.goto(`/operator/contabilidad?tab=presupuesto&month=${MONTH}`);
+  await sortNumericColumn(page, page.locator("table").first(), L.budgetColBudget, info, "8-presupuesto-desc");
+});
+
+test("B1: una URL con `dir` inválido carga la lista en vez de romperse", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "Una vez basta");
+  const { email, password } = await seed();
+  await login(page, email, password);
+  for (const url of [
+    `/operator/contabilidad/comprobantes?desde=${MONTH}-01&hasta=${MONTH}-31&sort=total&dir=invalid`,
+    `/operator/contabilidad/comprobantes?desde=${MONTH}-01&hasta=${MONTH}-31&sort=&dir=`,
+    "/operator/contabilidad?tab=expenses&fechas=todas&sort=date&dir=UP",
+  ]) {
+    const res = await page.goto(url);
+    expect(res?.status()).toBe(200);
+    await expect(page.getByText(/Ocurrió un error|Something went wrong|Application error/i)).toHaveCount(0);
+  }
+  const api = await page.request.get(`/api/operator/accounting/entries?desde=${MONTH}-01&hasta=${MONTH}-31&sort=date&dir=`);
+  expect(api.status()).toBe(200);
+  const exp = await page.request.get("/api/operator/expenses?fechas=todas&sort=total&dir=invalid");
+  expect(exp.status()).toBe(200);
+});
+
+test("celular: «Ordenar por» bajo el título, sin cortes y solo con columnas visibles, en las 8 listas", async ({ page }, info) => {
+  test.skip(info.project.name !== "mobile", "Selector del celular");
+  const { email, password } = await seed();
+  await login(page, email, password);
+
+  await page.goto("/operator/contabilidad?tab=expenses&fechas=todas");
+  await mobileSelector(page, info, "1-gastos-selector", {
+    columns: [L.expColNumber, L.expColDate, L.expColSupplier, L.expColCategory, L.expColTotal, L.expColStatus],
+    pick: L.expColTotal,
+  });
+  await expect(page).toHaveURL(/sort=total&dir=desc/);
+
+  await page.goto(`/operator/contabilidad?tab=pnl&month=${MONTH}`);
+  await mobileSelector(page, info, "2-pyg-selector", {
+    // Sin CMV atribuido no hay columnas de costo ni margen: no se ofrecen.
+    columns: [L.catColCategory, L.catColSales],
+    pick: L.catColSales,
+    below: page.getByText(L.pnlSalesByCategory, { exact: true }),
   });
 
-  test.afterAll(async () => {
-    if (restaurantId) {
-      await db.journalEntry.deleteMany({ where: { restaurantId } });
-      await db.restaurant.delete({ where: { id: restaurantId } });
-    }
-    await db.$disconnect();
+  await page.goto("/operator/contabilidad?tab=chart");
+  await mobileSelector(page, info, "3-plan-cuentas-selector", {
+    // «Tipo» no se ve en el celular.
+    columns: [L.chartCodeLabel, L.chartNameLabel],
+    pick: L.chartNameLabel,
+  });
+  await expect(page.getByText("Ajustes huérfanos de prueba")).toBeVisible();
+
+  await page.goto(`/operator/contabilidad/comprobantes?desde=${MONTH}-01&hasta=${MONTH}-31`);
+  await mobileSelector(page, info, "4-comprobantes-selector", {
+    columns: [L.comp.colDate!, L.comp.colNumber!, L.comp.colThirdParty!, L.comp.colMemo!, L.comp.colSource!, L.comp.colTotal!],
+    pick: L.comp.colTotal!,
   });
 
-  test("gastos: tres estados en encabezado fecha", async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name === "mobile", "Encabezados de gastos solo en escritorio ancho (@3xl)");
-    await loginOperator(page, email, password);
-    await page.goto("/operator/contabilidad?tab=expenses&fechas=todas");
-    const dateHdr = page.getByRole("columnheader", { name: /Ordenar por Fecha/i });
-    await expect(dateHdr).toBeVisible({ timeout: 60_000 });
-    await dateHdr.getByRole("button").click();
-    await expect(dateHdr).toHaveAttribute("aria-sort", "ascending");
-    await expect(page.getByRole("button", { name: /Alpha/i }).first()).toBeVisible();
-    await page.screenshot({ path: shot(testInfo, "gastos-sort-asc") });
-    await dateHdr.getByRole("button").click();
-    await expect(dateHdr).toHaveAttribute("aria-sort", "descending");
-    await dateHdr.getByRole("button").click();
-    await expect(dateHdr).toHaveAttribute("aria-sort", "none");
-    await page.screenshot({ path: shot(testInfo, "gastos-sort-default") });
+  await page.goto("/operator/contabilidad?tab=bancos");
+  await mobileSelector(page, info, "5-bancos-selector", {
+    columns: [L.bankColDate, L.bankColDescription, L.bankColAmount],
+    pick: L.bankColAmount,
+    below: page.getByText(/movimientos pendientes/),
   });
 
-  test("activos: flecha en nombre", async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name === "mobile", "Tabla de activos oculta en móvil");
-    await loginOperator(page, email, password);
-    await page.goto("/operator/contabilidad?tab=activos");
-    const nameHdr = page.getByRole("columnheader", { name: /Ordenar por.*Nombre/i });
-    await expect(nameHdr).toBeVisible({ timeout: 60_000 });
-    await nameHdr.getByRole("button").click();
-    await expect(nameHdr).toHaveAttribute("aria-sort", "ascending");
-    await expect(page.getByText("Equipo A").first()).toBeVisible();
-    await page.screenshot({ path: shot(testInfo, "activos-sort-nombre") });
+  await page.goto("/operator/contabilidad/diferidos");
+  await mobileSelector(page, info, "6-diferidos-selector", {
+    columns: [L.dif.colName!, L.dif.colKind!, L.dif.colTotal!, L.dif.colAmortized!, L.dif.colBalance!, L.dif.colMonths!, L.dif.colStatus!],
+    pick: L.dif.colBalance!,
   });
 
-  test("capturas de las demás tablas del alcance", async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name === "mobile", "Capturas de tablas densas en escritorio");
-    const month = "2026-10";
-    await loginOperator(page, email, password);
-    await page.goto(`/operator/contabilidad?tab=presupuesto&month=${month}`);
-    const presHdr = page.getByRole("columnheader", { name: /Ordenar por Cuenta/i });
-    await presHdr.waitFor({ timeout: 60_000 });
-    await presHdr.getByRole("button").click();
-    await expect(presHdr).toHaveAttribute("aria-sort", "ascending");
-    await page.screenshot({ path: shot(testInfo, "presupuesto-tabla") });
-
-    await page.goto(`/operator/contabilidad?tab=chart`);
-    const codeHdr = page.getByRole("columnheader", { name: /Código/i }).first();
-    await codeHdr.waitFor();
-    await codeHdr.getByRole("button").click();
-    await page.screenshot({ path: shot(testInfo, "plan-cuentas") });
-
-    await page.goto(`/operator/contabilidad?tab=bancos`);
-    const bankHdr = page.getByRole("columnheader", { name: /Fecha/i }).first();
-    await bankHdr.waitFor();
-    await bankHdr.getByRole("button").click();
-    await page.screenshot({ path: shot(testInfo, "bancos-tabla") });
-
-    await page.goto(`/operator/contabilidad?tab=pnl&month=${month}`);
-    await page.getByRole("tab", { name: "PYG" }).click();
-    const catHdr = page.getByRole("columnheader", { name: /Categoría/i }).first();
-    await expect(catHdr).toBeVisible({ timeout: 60_000 });
-    await catHdr.getByRole("button").click();
-    await expect(page.getByText("Bebidas").first()).toBeVisible();
-    await page.screenshot({ path: shot(testInfo, "pnl-pyg-categoria") });
-
-    await page.goto("/operator/contabilidad/diferidos");
-    const defHdr = page.getByRole("columnheader", { name: /Ordenar por.*Nombre/i });
-    await defHdr.waitFor({ timeout: 60_000 });
-    await defHdr.getByRole("button").click();
-    await page.screenshot({ path: shot(testInfo, "diferidos-tabla") });
-
-    await page.goto("/operator/contabilidad/comprobantes?desde=2026-10-01&hasta=2026-10-31");
-    await page.waitForURL(/\/comprobantes/);
-    const voucherHdr = page.getByRole("columnheader", { name: /Ordenar por/i }).first();
-    await expect(voucherHdr).toBeVisible({ timeout: 60_000 });
-    await voucherHdr.getByRole("button").click();
-    await expect(voucherHdr).toHaveAttribute("aria-sort", "ascending");
-    await expect(page.getByRole("table").getByText("Glosa Alpha")).toBeVisible();
-    await page.screenshot({ path: shot(testInfo, "comprobantes-tabla") });
+  await page.goto("/operator/contabilidad?tab=activos");
+  await mobileSelector(page, info, "7-activos-selector", {
+    columns: [L.assetColCode, L.assetColName, L.assetColPurchase, L.assetColDepreciated, L.assetColBook, L.assetColLife, L.assetColStatus],
+    pick: L.assetColBook,
   });
 
-  const dirBtn = (sortBar: Locator) => sortBar.getByRole("button", { name: /Cambiar dirección/i });
-
-  test("móvil 390: gastos ordenar por fecha y primer ítem", async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== "mobile", "Solo viewport 390");
-    await loginOperator(page, email, password);
-    await page.goto("/operator/contabilidad?tab=expenses&fechas=todas");
-    const sortBar = page.getByRole("group", { name: "Ordenar por" });
-    await expect(sortBar).toBeVisible({ timeout: 60_000 });
-    await sortBar.getByLabel("Ordenar por").selectOption({ label: "Fecha" });
-    await page.waitForURL(/sort=date.*dir=asc/, { timeout: 60_000 });
-    const expenseRows = page.locator('li:has(button[aria-label*="Abrir el gasto"])');
-    await expect(expenseRows.first()).toContainText("Alpha");
-    await page.screenshot({ path: shot(testInfo, "gastos-movil-orden") });
-    await dirBtn(sortBar).click();
-    await page.waitForURL(/sort=date.*dir=desc/);
-    await expect(expenseRows.first()).toContainText("Beta");
-  });
-
-  test("móvil 390: comprobantes ordenar por glosa", async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== "mobile", "Solo viewport 390");
-    await loginOperator(page, email, password);
-    await page.goto("/operator/contabilidad/comprobantes?desde=2026-10-01&hasta=2026-10-31");
-    const sortBar = page.getByRole("group", { name: "Ordenar por" });
-    await expect(sortBar).toBeVisible({ timeout: 60_000 });
-    await sortBar.getByLabel("Ordenar por").selectOption({ label: "Descripción" });
-    await page.waitForURL(/sort=memo.*dir=asc/);
-    const cards = page.locator(".report-cards");
-    await expect(cards.getByText("Glosa Alpha")).toBeVisible();
-    await page.screenshot({ path: shot(testInfo, "comprobantes-movil-orden") });
-  });
-
-  test("móvil 390: activos ordenar por nombre", async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== "mobile", "Solo viewport 390");
-    await loginOperator(page, email, password);
-    await page.goto("/operator/contabilidad?tab=activos");
-    const sortBar = page.getByRole("group", { name: "Ordenar por" });
-    await expect(sortBar).toBeVisible({ timeout: 60_000 });
-    await sortBar.getByLabel("Ordenar por").selectOption({ label: "Nombre" });
-    const cards = page.locator(".report-cards");
-    await expect(cards.getByText("Equipo A")).toBeVisible();
-    await page.screenshot({ path: shot(testInfo, "activos-movil-orden") });
-  });
-
-  test("móvil 390: capturas con control Ordenar por en el resto del alcance", async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== "mobile", "Solo viewport 390");
-    const month = "2026-10";
-    await loginOperator(page, email, password);
-    for (const [pathSuffix, shotName] of [
-      [`/operator/contabilidad?tab=presupuesto&month=${month}`, "presupuesto-movil-orden"],
-      [`/operator/contabilidad?tab=bancos`, "bancos-movil-orden"],
-      [`/operator/contabilidad?tab=pnl&month=${month}`, "pnl-movil-orden"],
-      [`/operator/contabilidad?tab=chart`, "plan-cuentas-movil-orden"],
-      [`/operator/contabilidad/diferidos`, "diferidos-movil-orden"],
-    ] as const) {
-      await page.goto(pathSuffix);
-      if (pathSuffix.includes("pnl")) {
-        await page.getByRole("tab", { name: "PYG" }).click();
-        await page.getByText(/Ventas por categoría/i).scrollIntoViewIfNeeded();
-      }
-      await expect(page.getByRole("group", { name: "Ordenar por" })).toBeVisible({ timeout: 60_000 });
-      await page.screenshot({ path: shot(testInfo, shotName) });
-    }
+  await page.goto(`/operator/contabilidad?tab=presupuesto&month=${MONTH}`);
+  await mobileSelector(page, info, "8-presupuesto-selector", {
+    columns: [L.budgetColAccount, L.budgetColCenter, L.budgetColBudget, L.budgetColActual, L.budgetColVariance, L.budgetColPct],
+    pick: L.budgetColBudget,
+    below: page.getByText(/^Ejecución de /),
   });
 });

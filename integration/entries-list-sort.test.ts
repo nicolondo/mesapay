@@ -1,106 +1,114 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+// Libro de comprobantes ordenado por columna, contra PostgreSQL real:
+// URL con basura (B1), paginación completa sin repetidos ni huecos con
+// empates (I2), conjunto por encima del tope (sin bucles), «Origen» por
+// etiqueta (I4) y CSV en el mismo orden que la lista (I3).
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import type { LedgerAccountNature, LedgerAccountType } from "@prisma/client";
 import { db } from "../src/lib/db";
-import { GET as listEntries } from "../src/app/api/operator/accounting/entries/route";
-import { listEntries as listEntriesLib } from "../src/lib/erp/journalQuery";
+import { GET as listEntriesRoute } from "../src/app/api/operator/accounting/entries/route";
+import { GET as exportEntriesRoute } from "../src/app/api/operator/accounting/entries/export/route";
 
-const scope = vi.hoisted(() => ({ restaurantId: "" }));
+const url = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
+if (!["127.0.0.1", "localhost"].includes(url.hostname) || !/^\/mesapay_.*(?:validation|test)$/.test(url.pathname)) {
+  throw new Error("Isolated local database required");
+}
+
+const scope = vi.hoisted(() => ({ restaurantId: "", sortMax: 20_000 }));
 vi.mock("../src/lib/secureApi", () => ({ secureApi: (handler: unknown) => handler }));
 vi.mock("../src/auth", () => ({ auth: async () => ({ user: { role: "operator" } }) }));
 vi.mock("../src/lib/erp/access", () => ({
   getErpContext: async () => ({ restaurantId: scope.restaurantId, country: "CO", userId: "u1" }),
   isDenied: () => false,
 }));
+// Traducciones reales del catálogo en español (fuera de una petición de Next).
+vi.mock("next-intl/server", () => {
+  const messages = JSON.parse(readFileSync("messages/es.json", "utf8")) as Record<string, Record<string, string>>;
+  return {
+    getLocale: async () => "es",
+    getTranslations: async (ns: string) => {
+      const m = messages[ns] ?? {};
+      const fn = (key: string) => m[key] ?? key;
+      return Object.assign(fn, { has: (key: string) => key in m });
+    },
+  };
+});
+// Tope ajustable para probar el caso «demasiados comprobantes» sin sembrar 20 000.
+vi.mock("../src/lib/erp/entriesSort", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/lib/erp/entriesSort")>();
+  return {
+    ...real,
+    get ENTRIES_SORT_MAX() {
+      return scope.sortMax;
+    },
+  };
+});
 
-const database = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
-if (
-  !["localhost", "127.0.0.1"].includes(database.hostname) ||
-  database.pathname !== "/mesapay_contaborden_validation"
-) {
-  throw new Error("DATABASE_URL must be mesapay_contaborden_validation on localhost");
-}
-
+const N = 130;
 let restaurantId = "";
 
-async function seedEntry(
-  date: string,
-  memo: string,
-  voucher: number,
-  thirdParty: string,
-  accountIds: { gasto: string; caja: string },
-): Promise<string> {
-  const entry = await db.journalEntry.create({
-    data: {
-      restaurantId,
-      date: new Date(`${date}T12:00:00.000Z`),
-      voucherNumber: voucher,
-      source: "manual",
-      memo,
-      thirdPartyName: thirdParty,
-      status: "posted",
-      lines: {
-        create: [
-          {
-            accountId: accountIds.gasto,
-            accountCode: "519505",
-            debitCents: 10_000,
-            creditCents: 0,
-          },
-          {
-            accountId: accountIds.caja,
-            accountCode: "110505",
-            debitCents: 0,
-            creditCents: 10_000,
-          },
-        ],
-      },
-    },
-  });
-  return entry.id;
+type Page = { entries: { id: string; totalCents: number; source: string; memo: string | null }[]; nextCursor: string | null; total: number; sortApplied: boolean };
+
+async function page(qs: string): Promise<Page> {
+  const res = await listEntriesRoute(new Request(`http://localhost/api/operator/accounting/entries?${qs}`));
+  expect(res.status).toBe(200);
+  return (await res.json()) as Page;
+}
+
+/** Recorre «Cargar más» devolviendo el cursor TAL CUAL, como la pantalla. */
+async function walk(qs: string) {
+  const ids: string[] = [];
+  const pages: Page[] = [];
+  let cursor: string | null = null;
+  for (let i = 0; i < 20; i++) {
+    const p: Page = await page(cursor ? `${qs}&cursor=${encodeURIComponent(cursor)}` : qs);
+    pages.push(p);
+    ids.push(...p.entries.map((e) => e.id));
+    if (!p.nextCursor) return { ids, pages };
+    cursor = p.nextCursor;
+  }
+  throw new Error("pagination_loop");
 }
 
 beforeAll(async () => {
   const tenant = await db.restaurant.create({
-    data: {
-      name: "Sort comprobantes",
-      slug: `sort-entries-${randomUUID()}`,
-      enabledModules: ["accounting"],
-      businessDayCutoffHour: 0,
-    },
+    data: { name: "Orden comprobantes", slug: `sort-entries-${randomUUID()}`, enabledModules: ["accounting"], businessDayCutoffHour: 0 },
   });
   restaurantId = scope.restaurantId = tenant.id;
-  const caja = await db.ledgerAccount.create({
-    data: {
-      restaurantId,
-      code: "110505",
-      name: "Caja",
-      type: "activo",
-      nature: "debito",
-      level: 4,
-      parentCode: "1105",
-      postable: true,
-      active: true,
-    },
-  });
-  const gasto = await db.ledgerAccount.create({
-    data: {
-      restaurantId,
-      code: "519505",
-      name: "Gasto",
-      type: "gasto",
-      nature: "debito",
-      level: 4,
-      parentCode: "5195",
-      postable: true,
-      active: true,
-    },
-  });
-  const ids = { caja: caja.id, gasto: gasto.id };
-  await Promise.all([
-    seedEntry("2026-10-03", "Charlie", 3, "Zeta SA", ids),
-    seedEntry("2026-10-01", "Alpha", 1, "Alfa SA", ids),
-    seedEntry("2026-10-02", "Bravo", 2, "Beta SA", ids),
-  ]);
+  const account = (code: string, name: string, type: LedgerAccountType, nature: LedgerAccountNature) =>
+    db.ledgerAccount.create({
+      data: { restaurantId, code, name, type, nature, level: 4, parentCode: code.slice(0, 4), postable: true, active: true },
+    });
+  const caja = await account("110505", "Caja general", "activo", "debito");
+  const gasto = await account("519505", "Gastos diversos", "gasto", "debito");
+  const sources = ["manual", "sale", "expense"];
+  const thirds = ["Ópticas Andinas", "obras y Montajes", "Ñame del Caribe", null];
+  // Totales en decenas de miles con muchos empates (7 valores para 130 asientos).
+  for (let i = 0; i < N; i++) {
+    const amount = (25_000 + (i % 7) * 10_000) * 100;
+    await db.journalEntry.create({
+      data: {
+        restaurantId,
+        date: new Date(Date.UTC(2026, 9, 1 + (i % 28), 12)),
+        voucherNumber: i % 5 === 0 ? null : i + 1,
+        source: sources[i % 3]!,
+        memo: `Asiento ${i % 3 === 0 ? "café" : "operación"} ${i}`,
+        thirdPartyName: thirds[i % 4],
+        status: "posted",
+        lines: {
+          create: [
+            { accountId: gasto.id, accountCode: "519505", debitCents: amount, creditCents: 0 },
+            { accountId: caja.id, accountCode: "110505", debitCents: 0, creditCents: amount },
+          ],
+        },
+      },
+    });
+  }
+});
+
+beforeEach(() => {
+  scope.sortMax = 20_000;
 });
 
 afterAll(async () => {
@@ -111,25 +119,63 @@ afterAll(async () => {
   await db.$disconnect();
 });
 
-describe("libro de comprobantes — orden en servidor", () => {
-  it("fecha asc por Prisma sin repetir entre páginas", async () => {
-    const base = { desde: "2026-10-01", hasta: "2026-10-31", limit: 2, sort: { column: "date" as const, dir: "asc" as const } };
-    const p1 = await listEntriesLib(restaurantId, { ...base, offset: 0 });
-    const p2 = await listEntriesLib(restaurantId, { ...base, offset: 2 });
-    expect(p1.entries.map((e) => e.memo)).toEqual(["Alpha", "Bravo"]);
-    expect(p2.entries.map((e) => e.memo)).toEqual(["Charlie"]);
-    const ids = [...p1.entries, ...p2.entries].map((e) => e.id);
-    expect(new Set(ids).size).toBe(3);
+const RANGE = "desde=2026-10-01&hasta=2026-10-31&limit=50";
+
+describe("GET /api/operator/accounting/entries con orden", () => {
+  it("B1: `dir` inválido o vacío y `sort` desconocido → 200, sin error", async () => {
+    const book = await page(RANGE);
+    for (const qs of ["sort=date&dir=invalid", "sort=total&dir=UP", "sort=memo&dir=", "sort=nope&dir=desc", "sort=&dir="]) {
+      const p = await page(`${RANGE}&${qs}`);
+      expect(p.total).toBe(N);
+      if (qs.startsWith("sort=nope") || qs.startsWith("sort=&")) {
+        // Columna desconocida → orden del libro.
+        expect(p.entries.map((e) => e.id)).toEqual(book.entries.map((e) => e.id));
+      }
+    }
   });
 
-  it("API: memo desc respeta filtros de fecha", async () => {
-    const res = await listEntries(
-      new Request(
-        "http://localhost/api/operator/accounting/entries?desde=2026-10-01&hasta=2026-10-31&sort=memo&dir=desc&limit=10&offset=0",
-      ),
+  it("I2: total desc con empates recorre las 130 filas, en orden, sin repetidos ni huecos", async () => {
+    for (const dir of ["desc", "asc"] as const) {
+      const { ids, pages } = await walk(`${RANGE}&sort=total&dir=${dir}`);
+      expect(pages.length).toBe(Math.ceil(N / 50));
+      expect(new Set(ids).size).toBe(N);
+      const totals = pages.flatMap((p) => p.entries.map((e) => e.totalCents));
+      const sorted = [...totals].sort((a, b) => (dir === "desc" ? b - a : a - b));
+      expect(totals).toEqual(sorted);
+      expect(pages.every((p) => p.sortApplied)).toBe(true);
+    }
+  });
+
+  it("I2: con más comprobantes que el tope, va en el orden del libro, lo dice y pagina sin bucle", async () => {
+    scope.sortMax = 40;
+    const { ids, pages } = await walk(`${RANGE}&sort=total&dir=desc`);
+    expect(new Set(ids).size).toBe(N);
+    expect(pages[0]!.sortApplied).toBe(false);
+    const book = await walk(RANGE);
+    expect(ids).toEqual(book.ids);
+  });
+
+  it("I4: «Origen» por la etiqueta en español, no por la clave interna", async () => {
+    const { pages } = await walk(`${RANGE}&sort=source&dir=asc`);
+    const labels = JSON.parse(readFileSync("messages/es.json", "utf8")) as Record<string, Record<string, string>>;
+    const label = (s: string) => (s === "manual" ? labels.opComprobantes!.jSource_manual! : labels.opErp![`jSource_${s}`] ?? s);
+    const seen = pages.flatMap((p) => p.entries.map((e) => label(e.source)));
+    const collator = new Intl.Collator("es", { sensitivity: "base" });
+    expect(seen).toEqual([...seen].sort(collator.compare));
+  });
+
+  it("I3: el CSV sale en el mismo orden que la lista", async () => {
+    const list = await walk(`${RANGE}&sort=total&dir=desc`);
+    const res = await exportEntriesRoute(
+      new Request("http://localhost/api/operator/accounting/entries/export?desde=2026-10-01&hasta=2026-10-31&sort=total&dir=desc"),
     );
     expect(res.status).toBe(200);
-    const j = (await res.json()) as { entries: { memo: string | null }[] };
-    expect(j.entries.map((e) => e.memo)).toEqual(["Charlie", "Bravo", "Alpha"]);
+    const csv = (await res.text()).replace(/^﻿/, "");
+    const rows = csv.trim().split(/\r?\n/).slice(1).map((l) => l.split(";"));
+    // Cada comprobante ocupa dos filas (una por línea); la glosa identifica al asiento.
+    const memoCol = rows[0]!.findIndex((c) => /^"?Asiento /.test(c));
+    const memos = rows.map((r) => r[memoCol]!.replace(/^"|"$/g, "")).filter((m, i, all) => i === 0 || m !== all[i - 1]);
+    const byId = new Map(list.pages.flatMap((p) => p.entries).map((e) => [e.id, e.memo]));
+    expect(memos).toEqual(list.ids.map((id) => byId.get(id)));
   });
 });

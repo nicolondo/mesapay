@@ -11,6 +11,7 @@ import { acquire, activeConnection, authFailure, confirmStableAuth, releaseClose
 import type { Transport, TransportEvent, WireMessage } from "@/lib/whatsapp/transport";
 import { drainHistory, inbound, revoke, stageHistory } from "./inbound";
 import { ContactHints, identity, pair, reconcilePage, type IdentitySession } from "./identities";
+import { downloadNextMedia, recoverMedia } from "./media";
 import { acknowledge, recoverSending, rejected, sendNext } from "./outbound";
 
 type Factory = (epoch: number) => Promise<Transport>;
@@ -60,6 +61,7 @@ export class WhatsAppWorker {
     if (!await hasFollowUpTrigger()) console.warn("wa:followup", "missing_trigger");
     this.replaying = await this.hasLiveBacklog();
     await recoverSending(epoch);
+    await recoverMedia(epoch);
     this.recoverAgent = !!this.ai;
     await this.publish({ lastHeartbeatAt: await databaseNow(), qr: null });
     return true;
@@ -309,6 +311,14 @@ export class WhatsAppWorker {
     if (session?.open && !this.stopping && !this.replaying) await sendNext(this.epoch, session.socket, session.abort.signal);
   }
 
+  // Descargas de adjuntos en su propio bucle, nunca en la cola de eventos.
+  async media() {
+    const session = this.current;
+    if (session?.open && !this.stopping) await downloadNextMedia(this.epoch, session.socket, session.abort.signal);
+    // Siempre espaciar: como mucho una descarga por intervalo.
+    return false;
+  }
+
   async drain() {
     if (this.replaying) {
       if (this.persisting.size || this.queued) return false;
@@ -365,6 +375,7 @@ export class WhatsAppWorker {
           if (this.ai && !this.replaying && session?.open) return runNext(this.epoch, this.ai.agent, this.ai.judge, undefined, session.abort.signal);
         }, 1000),
         loop(() => this.drain(), 1000),
+        loop(() => this.media(), 1500),
       ]);
       return this.failed ? 1 : 0;
     } finally {

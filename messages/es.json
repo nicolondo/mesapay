@@ -12850,7 +12850,8 @@
       "identity_conflict": "Este número cambió de identidad en WhatsApp: revísalo antes de encender el agente.",
       "disconnect_pending": "Espera a que termine la desvinculación para volver a vincular.",
       "not_connected": "Para encender el agente, WhatsApp tiene que estar conectado. Revisa la pestaña Conexión.",
-      "settings_conflict": "Estos ajustes cambiaron en otra pestaña o dispositivo. Recarga la página para ver los actuales; no se guardó nada."
+      "settings_conflict": "Estos ajustes cambiaron en otra pestaña o dispositivo. Recarga la página para ver los actuales; no se guardó nada.",
+      "unsupported_media": "Este archivo es de un tipo que no se puede mostrar aquí."
     },
     "connection": {
       "eyebrow": "Dispositivo vinculado",
@@ -13310,6 +13311,25 @@
       "activity": "Actividad",
       "loopLimit": "Límite de respuestas seguidas alcanzado: si el contacto vuelve a escribir, el agente te pasará el chat.",
       "loopLimitUntil": "Límite de respuestas seguidas alcanzado: si el contacto escribe antes de las {time}, el agente te pasará el chat"
+    },
+    "media": {
+      "voiceNote": "Nota de voz",
+      "audio": "Audio",
+      "playLabelDuration": "{label}, {duration}",
+      "downloadingAudio": "Descargando el audio…",
+      "downloadingImage": "Descargando la imagen…",
+      "cannotPlay": "Tu navegador no reproduce este formato.",
+      "download": "Descargar",
+      "openImage": "Ver la imagen en grande",
+      "imageAlt": "Imagen del chat",
+      "imageDialog": "Imagen del chat",
+      "unavailable": {
+        "expired": "No disponible: WhatsApp ya no lo conserva.",
+        "too_large": "No disponible: el archivo es demasiado grande para guardarlo.",
+        "unsupported": "No disponible: este formato no se puede mostrar aquí.",
+        "download_failed": "No disponible: no se pudo descargar de WhatsApp.",
+        "legacy": "No disponible: se importó antes de que MESAPAY guardara audios e imágenes. Vuelve a vincular WhatsApp para recuperarlo si WhatsApp aún lo conserva."
+      }
     }
   }
 }

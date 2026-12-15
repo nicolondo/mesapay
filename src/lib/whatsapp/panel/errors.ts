@@ -15,6 +15,7 @@ export type PanelErrorCode =
   | "not_connected"
   | "agent_unavailable"
   | "settings_conflict"
+  | "unsupported_media"
   | "rate_limited";
 
 const STATUS: Record<PanelErrorCode, number> = {
@@ -33,6 +34,8 @@ const STATUS: Record<PanelErrorCode, number> = {
   agent_unavailable: 409,
   // Ajustes de seguimiento cambiados en otra pestaña: recargar antes de guardar.
   settings_conflict: 409,
+  // Adjunto de un tipo que el panel no sirve (ni se descarga).
+  unsupported_media: 415,
   rate_limited: 429,
 };
 

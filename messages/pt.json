@@ -12850,7 +12850,8 @@
       "identity_conflict": "Este número mudou de identidade no WhatsApp: revise-o antes de ligar o agente.",
       "disconnect_pending": "Aguarde o fim da desvinculação para vincular de novo.",
       "not_connected": "Para ligar o agente, o WhatsApp precisa estar conectado. Veja a aba Conexão.",
-      "settings_conflict": "Estes ajustes mudaram em outra aba ou dispositivo. Recarregue a página para ver os atuais; nada foi salvo."
+      "settings_conflict": "Estes ajustes mudaram em outra aba ou dispositivo. Recarregue a página para ver os atuais; nada foi salvo.",
+      "unsupported_media": "Este arquivo é de um tipo que não pode ser exibido aqui."
     },
     "connection": {
       "eyebrow": "Dispositivo conectado",
@@ -13310,6 +13311,25 @@
       "activity": "Atividade",
       "loopLimit": "Limite de respostas seguidas atingido: se o contato escrever de novo, o agente vai passar a conversa para você.",
       "loopLimitUntil": "Limite de respostas seguidas atingido: se o contato escrever antes de {time}, o agente vai passar a conversa para você"
+    },
+    "media": {
+      "voiceNote": "Mensagem de voz",
+      "audio": "Áudio",
+      "playLabelDuration": "{label}, {duration}",
+      "downloadingAudio": "Baixando o áudio…",
+      "downloadingImage": "Baixando a imagem…",
+      "cannotPlay": "Seu navegador não reproduz este formato.",
+      "download": "Baixar",
+      "openImage": "Ver a imagem em tamanho grande",
+      "imageAlt": "Imagem da conversa",
+      "imageDialog": "Imagem da conversa",
+      "unavailable": {
+        "expired": "Indisponível: o WhatsApp não o guarda mais.",
+        "too_large": "Indisponível: o arquivo é grande demais para ser guardado.",
+        "unsupported": "Indisponível: este formato não pode ser exibido aqui.",
+        "download_failed": "Indisponível: não foi possível baixá-lo do WhatsApp.",
+        "legacy": "Indisponível: foi importado antes de o MESAPAY guardar áudios e imagens. Vincule o WhatsApp de novo para recuperá-lo, se o WhatsApp ainda o guardar."
+      }
     }
   }
 }

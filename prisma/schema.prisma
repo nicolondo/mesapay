@@ -5903,9 +5903,47 @@ model WaMessage {
   outbox      WaOutbox?        @relation(fields: [outboxId], references: [id], onDelete: SetNull)
   agentRunId  String?
   agentRun    WaAgentRun?      @relation(fields: [agentRunId], references: [id], onDelete: SetNull)
+  media       WaMedia?
 
   @@unique([chatId, fromMe, waMessageId])
   @@index([chatId, sentAt, id])
+}
+
+enum WaMediaStatus {
+  pending
+  ready
+  failed
+}
+
+enum WaMediaError {
+  expired
+  too_large
+  unsupported
+  download_failed
+}
+
+/// Nota de voz, audio o imagen de un mensaje, descargada por el worker.
+/// refEnc (claves de descarga de WhatsApp) se borra al terminar; dataEnc es
+/// el archivo cifrado (AES-256-GCM). Nunca seleccionar dataEnc en listados.
+model WaMedia {
+  messageId       String        @id
+  message         WaMessage     @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  status          WaMediaStatus @default(pending)
+  error           WaMediaError?
+  mime            String
+  ptt             Boolean       @default(false)
+  bytes           Int?
+  durationSeconds Int?
+  refEnc          String?
+  dataEnc         Bytes?
+  attempts        Int           @default(0)
+  reuploaded      Boolean       @default(false)
+  nextAttemptAt   DateTime      @default(now())
+  claimedAt       DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([status, nextAttemptAt])
 }
 
 enum WaOutboxStatus {

@@ -11,6 +11,7 @@ import { AgentPanel } from "./AgentPanel";
 import { attemptFor, type Attempt } from "./clientState";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Hint } from "./Hint";
+import { MessageMedia } from "./MessageMedia";
 
 type Detail = { chat: ChatSummary; thread: ThreadPage; agent: AgentSummary };
 type Confirm = "exclude" | "allow_contact" | "clear_identity" | { retry: PendingSend } | null;
@@ -339,7 +340,9 @@ export function ChatThread({ chatId, onBack, onChanged }: {
     return (
       <li className={`wa-bubble ${system ? "wa-bubble--system" : inbound ? "wa-bubble--in" : `wa-bubble--out wa-bubble--${message.author}`}`}>
         {!inbound && !system && <span className="wa-bubble-author">{t(`author.${message.author}`)}</span>}
-        {label && !message.revoked && <span className="wa-bubble-kind">{t(`kind.${label}`)}</span>}
+        {label && !message.revoked && !message.media && <span className="wa-bubble-kind">{t(`kind.${label}`)}</span>}
+        {message.media && (message.kind === "audio" || message.kind === "image") &&
+          <MessageMedia chatId={chatId} messageId={message.id} kind={message.kind} media={message.media} />}
         {message.revoked
           ? <p className="wa-bubble-text wa-bubble-revoked">{t("thread.revoked")}</p>
           : message.text && <p className="wa-bubble-text">{message.text}</p>}

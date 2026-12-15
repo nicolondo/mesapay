@@ -1,5 +1,6 @@
 import type { Identity, WireMessage } from "./transport";
 import { individualJid } from "./store/jid";
+import { safeMediaRef } from "./media";
 
 export const nameRank = { push: 0, verified: 1, saved: 2 } as const;
 
@@ -37,5 +38,6 @@ export function safeMessage(msg: WireMessage): WireMessage | undefined {
     ...msg, jid, pushName: msg.pushName?.slice(0, 200),
     quotedWaId: messageId(msg.quotedWaId) ? msg.quotedWaId : undefined,
     mediaMime: mime && /^(?:audio|video|image|application|text)\/[a-z0-9][a-z0-9.+-]{0,63}$/i.test(mime) ? mime : undefined,
+    media: safeMediaRef(msg.media, msg.kind),
   };
 }

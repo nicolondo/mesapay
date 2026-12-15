@@ -167,6 +167,13 @@ async function mergeMessages(tx: Tx, keep: string, remove: string) {
       status = CASE WHEN a.status = 'failed' THEN b.status WHEN b.status = 'failed' THEN a.status
                     ELSE greatest(a.status, b.status) END
     FROM (${pairs}) p JOIN "WaMessage" b ON b.id = p.duplicate WHERE a.id = p.survivor`;
+  // El archivo sigue al mensaje que sobrevive, salvo que quede eliminado.
+  await tx.$executeRaw`
+    DELETE FROM "WaMedia" d USING (${pairs}) p JOIN "WaMessage" a ON a.id = p.survivor
+     WHERE d."messageId" IN (p.survivor, p.duplicate) AND a."revokedAt" IS NOT NULL`;
+  await tx.$executeRaw`
+    UPDATE "WaMedia" d SET "messageId" = p.survivor FROM (${pairs}) p
+     WHERE d."messageId" = p.duplicate AND NOT EXISTS (SELECT 1 FROM "WaMedia" s WHERE s."messageId" = p.survivor)`;
   await tx.$executeRaw`DELETE FROM "WaMessage" m USING (${pairs}) p WHERE m.id = p.duplicate`;
   await tx.waMessage.updateMany({ where: { chatId: remove }, data: { chatId: keep } });
 

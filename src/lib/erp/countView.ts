@@ -3,7 +3,7 @@
 // cantidades parciales de una fila y la resolución de un código escaneado.
 // Sin React ni Prisma: la usan la hoja y la API, y se prueba aislada.
 
-import { ingredientBarcodeValues, type IngredientBarcodeFields } from "./barcode";
+import { ingredientBarcodeValues, normalizeBarcode, type IngredientBarcodeFields } from "./barcode";
 import { ingredientMatchesSearch, type SearchableIngredient } from "./ingredientSearch";
 import { parseCountEntry, type CountEntry } from "./stockCountInput";
 import type { MeasureKind } from "./units";
@@ -179,6 +179,79 @@ export function countRowState(value: number | null | "invalid", baseline: number
 }
 
 export type CountStats = { counted: number; diffs: number; shortages: number; surpluses: number; equal: number; pending: number };
+
+export type CountUncountedItem = {
+  id: string;
+  ingredient: { trackInventory: boolean };
+  preliminaryQty: number | null;
+};
+
+/**
+ * Insumos inventariables sin contar antes de pasar de etapa. En el conteo
+ * inicial usa la misma regla que el chip «Pendientes» (`value == null`); en
+ * preliminar mira `preliminaryQty` congelado en el servidor.
+ */
+export function summarizeUncountedBeforeAdvance<T extends CountUncountedItem>(
+  items: readonly T[],
+  mode: "initial" | "preliminary",
+  quantity: (item: T) => number | null | "invalid",
+): { uncounted: number; total: number; firstId: string | null } {
+  let uncounted = 0;
+  let total = 0;
+  let firstId: string | null = null;
+  for (const item of items) {
+    if (!item.ingredient.trackInventory) continue;
+    total++;
+    const missing = mode === "initial" ? quantity(item) == null : item.preliminaryQty === null;
+    if (missing) {
+      uncounted++;
+      if (!firstId) firstId = item.id;
+    }
+  }
+  return { uncounted, total, firstId };
+}
+
+/** Orden en pantalla de las filas visibles (recientes, grupos del definitivo…). */
+export function visibleCountItemOrder<T extends { id: string }>(parts: {
+  recent: readonly T[];
+  toRecount: readonly T[];
+  recounted: readonly T[];
+  others: readonly T[];
+  grouped: boolean;
+}): string[] {
+  const { recent, toRecount, recounted, others, grouped } = parts;
+  const list = grouped ? [...recent, ...toRecount, ...recounted, ...others] : [...recent, ...others];
+  return list.map((item) => item.id);
+}
+
+export type CountSearchEnterAction =
+  | { type: "none" }
+  | { type: "barcode"; itemId: string }
+  | { type: "firstResult"; itemId: string };
+
+/**
+ * Enter en el buscador: un código de barras exacto del conteo va al mismo
+ * insumo que el escáner; si no, enfoca el primer resultado visible.
+ */
+export function resolveCountSearchEnter(
+  query: string,
+  options: {
+    canEdit: boolean;
+    barcodeIndex: ReadonlyMap<string, string>;
+    visibleItemIds: readonly string[];
+  },
+): CountSearchEnterAction {
+  if (!options.canEdit) return { type: "none" };
+  const trimmed = query.trim();
+  if (!trimmed) return { type: "none" };
+  const code = normalizeBarcode(trimmed);
+  if (code) {
+    const itemId = options.barcodeIndex.get(code);
+    if (itemId) return { type: "barcode", itemId };
+  }
+  if (!options.visibleItemIds.length) return { type: "none" };
+  return { type: "firstResult", itemId: options.visibleItemIds[0] };
+}
 
 /** Contadores de la tira de filtros (los no inventariables no cuentan). */
 export function countStats(states: Iterable<CountRowState>): CountStats {

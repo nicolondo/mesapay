@@ -7,7 +7,8 @@ import { formatDate } from "@/lib/format";
 import { BARCODE_MAX_LENGTH, ingredientBarcodeValues, mergeIngredientBarcodes, normalizeBarcode, type IngredientBarcodeUpdate } from "@/lib/erp/barcode";
 import {
   buildCountBarcodeIndex, countCategoryOptions, countOrderReducer, countRowState, countScopeCategories, countStats, EMPTY_COUNT_ORDER,
-  filterCountItems, orderCountItems, pruneBlankCountParts, restoreCountOrder, serializeCountOrder,
+  filterCountItems, orderCountItems, pruneBlankCountParts, resolveCountSearchEnter, restoreCountOrder, serializeCountOrder,
+  summarizeUncountedBeforeAdvance, visibleCountItemOrder,
   type CountOrderState, type DifferenceFilter,
 } from "@/lib/erp/countView";
 import { parseRecountPlan, RECOUNT_REASONS, recountStatus, recountSummary, type RecountReason } from "@/lib/erp/recountPlan";
@@ -19,6 +20,7 @@ import { BarcodeSheet, type BarcodeMoveTarget } from "./BarcodeSheet";
 import { appendCountCategories, appendCountItem, lookupCountScan, restoreIngredient, type ScanMatch } from "./countApi";
 import { CountAddCategoriesDialog, CountItemPicker, CountNewIngredientDialog } from "./CountDialogs";
 import { CountRow, type CountRowHandlers } from "./CountRow";
+import { CountUncountedDialog } from "./CountUncountedDialog";
 import { InvIcon } from "./InventoryIcons";
 import type { CountDetail, CountItemRow, StockRow } from "./types";
 
@@ -169,6 +171,12 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
   const [codesFor, setCodesFor] = useState<string | null>(null);
   const [picker, setPicker] = useState<{ code: string; from: Named | null } | null>(null);
   const [creating, setCreating] = useState<{ name?: string; barcode?: string } | null>(null);
+  const [uncountedPrompt, setUncountedPrompt] = useState<{
+    action: "preliminary" | "recount";
+    uncounted: number;
+    total: number;
+    firstId: string | null;
+  } | null>(null);
 
   const seqRef = useRef(0);
   const lookupRef = useRef(0);
@@ -181,6 +189,8 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
   const anchorRef = useRef<{ el: Element; top: number } | null>(null);
   /** Insumo al que se le vinculó el código pendiente desde su hoja de códigos. */
   const countAfterCodes = useRef<string | null>(null);
+  const scrollToItemId = useRef<string | null>(null);
+  const advanceTriggerRef = useRef<HTMLElement | null>(null);
 
   const stage: Stage = closedResult !== null ? "closed" : stageOf(count);
   const readOnly = stage === "closed";
@@ -311,6 +321,10 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
   const others = grouped ? rest.filter((item) => statusOf(item) === null) : rest;
   const showConfirmed = confirmedOpen || reasonFilter === "confirmed" || q.trim() !== "";
   const pendingRecount = plan ? count.items.filter((item) => statusOf(item) === "recount" && isPending(item)).length : 0;
+  const visibleItemIds = useMemo(
+    () => visibleCountItemOrder({ recent, toRecount, recounted, others, grouped }),
+    [recent, toRecount, recounted, others, grouped],
+  );
 
   // Desviación en vivo: contados y con diferencia (borrador usa lo
   // digitado; cerrado usa lo persistido). SIEMPRE sobre el conteo completo:
@@ -368,7 +382,7 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
    * arriba de todo, se abre un campo —o se reutiliza el que quedó vacío— y
    * queda con el foco.
    */
-  function focusItem(item: CountItemRow, current: readonly CountEntry[]): boolean {
+  function focusItem(item: CountItemRow, current: readonly CountEntry[], opts?: { keepFilters?: boolean }): boolean {
     if (!item.ingredient.trackInventory) return false;
     // Un insumo confirmado del preliminar se RECUENTA: queda seleccionada la
     // cantidad arrastrada para escribir encima (Enter la deja como está), en
@@ -382,8 +396,10 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
     setQuantityError(null);
     // El buscador puede estar escondiendo justo la fila escaneada.
     setQ("");
-    setDifferenceFilter("all");
-    setReasonFilter("all");
+    if (!opts?.keepFilters) {
+      setDifferenceFilter("all");
+      setReasonFilter("all");
+    }
     setHintOpen(false);
     dispatchOrder({ type: "scan", itemId: item.id });
     setExpandedId(next.entries.length > 1 ? item.id : null);
@@ -555,6 +571,14 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
     el.focus({ preventScroll: true });
     el.select();
   }, [hit]);
+
+  useEffect(() => {
+    if (!scrollToItemId.current || !regionRef.current) return;
+    const id = scrollToItemId.current;
+    scrollToItemId.current = null;
+    const row = regionRef.current.querySelector(`[data-count-row="${id}"]`);
+    row?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [differenceFilter, uncountedPrompt, byReason.length]);
 
   // Cuando una fila sube a «recientes» por perder el foco, lo que el usuario
   // tiene delante no debe moverse: se compensa el scroll (salvo estando
@@ -730,6 +754,53 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
     } finally { setBusy(false); }
   }
 
+  function requestAdvance(action: "preliminary" | "recount") {
+    const mode = action === "preliminary" ? "initial" : "preliminary";
+    const summary = summarizeUncountedBeforeAdvance(count.items, mode, quantity);
+    if (summary.uncounted === 0) {
+      void advance(action);
+      return;
+    }
+    advanceTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setUncountedPrompt({ action, uncounted: summary.uncounted, total: summary.total, firstId: summary.firstId });
+  }
+
+  function dismissUncountedPrompt() {
+    setUncountedPrompt(null);
+    queueMicrotask(() => advanceTriggerRef.current?.focus({ preventScroll: true }));
+  }
+
+  function revealUncounted(firstId: string | null) {
+    setUncountedPrompt(null);
+    setQ("");
+    setReasonFilter("all");
+    setCategoryFilter(new Set());
+    setDifferenceFilter("pending");
+    setHit(null);
+    setExpandedId(null);
+    if (!firstId) return;
+    if (stage === "initial" && canEdit) {
+      const item = count.items.find((candidate) => candidate.id === firstId);
+      if (item) focusItem(item, entries[item.id] ?? [], { keepFilters: true });
+      return;
+    }
+    scrollToItemId.current = firstId;
+  }
+
+  function handleSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== "Enter") return;
+    const action = resolveCountSearchEnter(q, { canEdit, barcodeIndex: byBarcode, visibleItemIds });
+    if (action.type === "none") return;
+    event.preventDefault();
+    const item = count.items.find((candidate) => candidate.id === action.itemId);
+    if (!item) return;
+    if (action.type === "barcode") {
+      lookupRef.current++;
+      setPanel(null);
+    }
+    focusItem(item, entries[item.id] ?? []);
+  }
+
   /**
    * Borra la sesión — la API solo lo permite en BORRADOR. Un conteo
    * cerrado ya generó ajustes y movió saldos: borrarlo dejaría el stock
@@ -896,6 +967,7 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
                     value={q}
                     autoComplete="off"
                     onChange={(event) => { setQ(event.target.value); setHit(null); setExpandedId(null); }}
+                    onKeyDown={handleSearchKeyDown}
                     placeholder={t("countSearchPlaceholder")}
                     aria-label={t("searchCountPlaceholder")}
                   />
@@ -1130,8 +1202,8 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
                       <span className="hidden sm:inline">{t("deleteCount")}</span>
                     </button>
                     {canEdit && <button type="button" onClick={saveDraft} disabled={busy || !!conflict} className="mp-btn mp-btn--secondary">{busy ? t("saving") : t("saveDraft")}</button>}
-                    {stage === "initial" && <button type="button" onClick={() => advance("preliminary")} disabled={busy || !!conflict || stats.counted === 0} className="mp-btn mp-btn--primary">{t("countViewPreliminary")}</button>}
-                    {stage === "preliminary" && <button type="button" onClick={() => advance("recount")} disabled={busy || !!conflict} className="mp-btn mp-btn--primary">{t("countStartRecount")}</button>}
+                    {stage === "initial" && <button type="button" onClick={() => requestAdvance("preliminary")} disabled={busy || !!conflict || stats.counted === 0} className="mp-btn mp-btn--primary">{t("countViewPreliminary")}</button>}
+                    {stage === "preliminary" && <button type="button" onClick={() => requestAdvance("recount")} disabled={busy || !!conflict} className="mp-btn mp-btn--primary">{t("countStartRecount")}</button>}
                     {stage === "recount" && <button type="button" onClick={() => advance("review")} disabled={busy || !!conflict || stats.pending > 0 || stats.counted === 0} className="mp-btn mp-btn--primary">{t("countReviewFinal")}</button>}
                     {stage === "review" && (
                       <>
@@ -1184,6 +1256,21 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
           busy={busy}
           onConfirm={(selection) => void addCategories(selection)}
           onClose={() => setAddingCategories(false)}
+        />
+      )}
+      {uncountedPrompt && (
+        <CountUncountedDialog
+          context={uncountedPrompt.action === "preliminary" ? "initial" : "preliminary"}
+          uncounted={uncountedPrompt.uncounted}
+          total={uncountedPrompt.total}
+          busy={busy}
+          onPrimary={() => revealUncounted(uncountedPrompt.firstId)}
+          onProceed={() => {
+            const next = uncountedPrompt.action;
+            setUncountedPrompt(null);
+            void advance(next);
+          }}
+          onDismiss={dismissUncountedPrompt}
         />
       )}
     </div>

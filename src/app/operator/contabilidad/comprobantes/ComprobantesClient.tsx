@@ -10,6 +10,7 @@ import { LIST_PATH, voucherLabel, type EntryRow } from "./shared";
 import { ENTRY_SORT_COLUMNS, type EntrySortColumn } from "@/lib/erp/entriesSort";
 import { MobileTableSort } from "@/components/table/MobileTableSort";
 import { cycleTableSort, writeSortParams, type TableSort } from "@/lib/tableSort";
+import { entrySourceLabeler } from "@/lib/erp/entrySourceLabel";
 import { SortableTh } from "@/components/table/SortableTh";
 
 const PAGE = 50;
@@ -22,7 +23,10 @@ const inputCls =
  * props desde la URL y el padre remonta el componente (key) cuando cambian,
  * así que el estado arranca limpio y el efecto SÓLO hace fetch (mismo patrón
  * que DiarioTab). "Cargar más" pide la siguiente tanda con el cursor del
- * servidor: cada tanda recorre exactamente el mismo conjunto filtrado.
+ * servidor, que se devuelve TAL CUAL (es opaco: con orden por columna es un
+ * desplazamiento, sin orden una llave): cada tanda recorre exactamente el
+ * mismo conjunto filtrado y en el mismo orden. El orden (`sort`/`dir`) viaja
+ * en la URL y se conserva al filtrar, limpiar los filtros y exportar.
  */
 export function ComprobantesClient({
   currency,
@@ -48,19 +52,26 @@ export function ComprobantesClient({
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState(false);
+  // false = se pidió un orden pero hay demasiados comprobantes: van en el orden del libro.
+  const [sortApplied, setSortApplied] = useState(true);
 
   const buildUrl = useCallback(
-    (cursor: string | null, offset = 0) => {
+    (cursor: string | null) => {
       const p = new URLSearchParams({ desde, hasta, limit: String(PAGE) });
       if (q) p.set("q", q);
-      if (sort) {
-        writeSortParams(p, sort);
-        if (offset > 0) p.set("offset", String(offset));
-      } else if (cursor) p.set("cursor", cursor);
+      writeSortParams(p, sort);
+      if (cursor) p.set("cursor", cursor);
       return `/api/operator/accounting/entries?${p.toString()}`;
     },
     [q, desde, hasta, sort],
   );
+  // Limpiar los filtros no quita el orden elegido.
+  const clearHref = useMemo(() => {
+    const p = new URLSearchParams();
+    writeSortParams(p, sort);
+    const qs = p.toString();
+    return qs ? `${LIST_PATH}?${qs}` : LIST_PATH;
+  }, [sort]);
 
   function applySort(next: typeof sort) {
     const p = new URLSearchParams(searchParams.toString());
@@ -97,6 +108,7 @@ export function ComprobantesClient({
         setRows(j.entries as EntryRow[]);
         setNextCursor((j.nextCursor as string | null) ?? null);
         setTotal(Number(j.total) || 0);
+        setSortApplied(j.sortApplied !== false);
       })
       .catch(() => {
         if (alive) setErr(true);
@@ -110,8 +122,7 @@ export function ComprobantesClient({
     if (!nextCursor || loading) return;
     setLoading(true);
     try {
-      const offset = sort && nextCursor ? Number(nextCursor) : 0;
-      const r = await fetch(sort && nextCursor ? buildUrl(null, offset) : buildUrl(nextCursor));
+      const r = await fetch(buildUrl(nextCursor));
       if (!r.ok) throw new Error("more");
       const j = await r.json();
       setRows((prev) => {
@@ -129,12 +140,10 @@ export function ComprobantesClient({
   const money = (c: number) => formatMoney(c, { currency, locale });
   const day = (iso: string) =>
     formatDate(iso, { locale, timeZone: "UTC", dateStyle: "medium", timeStyle: undefined });
-  const sourceLabel = (source: string) =>
-    source === "manual"
-      ? t("jSource_manual")
-      : tErp.has(`jSource_${source}`)
-        ? tErp(`jSource_${source}`)
-        : source;
+  const sourceLabel = entrySourceLabeler(
+    t as unknown as Parameters<typeof entrySourceLabeler>[0],
+    tErp as unknown as Parameters<typeof entrySourceLabeler>[1],
+  );
 
   return (
     <div className="space-y-4">
@@ -161,10 +170,13 @@ export function ComprobantesClient({
           {t("to")}
           <input type="date" name="hasta" defaultValue={hasta} className={`${inputCls} w-full min-w-0`} />
         </label>
+        {/* El orden activo sigue al filtrar. */}
+        {sort && <input type="hidden" name="sort" value={sort.column} />}
+        {sort && <input type="hidden" name="dir" value={sort.dir} />}
         <button type="submit" className="mp-btn mp-btn--secondary px-4">
           {t("filter")}
         </button>
-        <Link href={LIST_PATH} className="mp-btn mp-btn--ghost px-3">
+        <Link href={clearHref} className="mp-btn mp-btn--ghost px-3">
           {t("clearFilters")}
         </Link>
       </form>
@@ -179,6 +191,11 @@ export function ComprobantesClient({
         </div>
       ) : (
         <div className="rounded-2xl border border-op-border bg-op-surface overflow-hidden">
+          {!sortApplied && (
+            <p role="status" className="border-b border-op-border px-4 py-2 text-xs text-op-muted">
+              {tErp("tableSortTooMany")}
+            </p>
+          )}
           <MobileTableSort sort={sort} columns={entrySortCols} onSortChange={applySort} />
           {/* Tabla (md+): el scroll, si hace falta, queda dentro de la tarjeta. */}
           <div className="report-table">

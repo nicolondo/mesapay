@@ -11,12 +11,12 @@ import { getAccountingConfig, isMonthClosed } from "./cierre";
 import { canMutateManual, canReverse, monthOf } from "./journalManual";
 import { centsToNumber, lineCentsToNumbers } from "./ledgerCents";
 import {
-  ENTRIES_IN_MEMORY_SORT_MAX,
-  entriesPrismaOrderBy,
-  entrySortUsesInMemory,
-  parseEntrySort,
+  ENTRIES_SORT_MAX,
+  decodeOffsetCursor,
+  encodeOffsetCursor,
   sortEntryRows,
   type EntrySortColumn,
+  type EntrySortOptions,
 } from "./entriesSort";
 import type { TableSort } from "@/lib/tableSort";
 
@@ -144,10 +144,20 @@ export type EntryListItem = {
 };
 
 export type ListEntriesParams = EntriesParams & {
+  /** Opaco: el `nextCursor` de la tanda anterior, tal cual. */
   cursor?: string | null;
-  offset?: number | null;
   limit?: number | null;
   sort?: TableSort<EntrySortColumn> | null;
+  /** Idioma y etiquetas de origen del operador (orden de texto y de «Origen»). */
+  sortOptions?: EntrySortOptions;
+};
+
+export type ListEntriesResult = {
+  entries: EntryListItem[];
+  nextCursor: string | null;
+  total: number;
+  /** false = se pidió un orden pero el conjunto supera `ENTRIES_SORT_MAX`: va en el orden del libro. */
+  sortApplied: boolean;
 };
 
 function mapEntryRow(e: {
@@ -180,11 +190,15 @@ function mapEntryRow(e: {
   };
 }
 
-/** Una tanda del libro + cursor/offset de la siguiente + total del conjunto filtrado. */
+/**
+ * Una tanda del libro + cursor de la siguiente + total del conjunto filtrado.
+ * Con orden por columna: ordena el conjunto filtrado completo y pagina sobre
+ * ese orden fijo (ver entriesSort.ts); sin orden, el cursor por llave.
+ */
 export async function listEntries(
   restaurantId: string,
   params: ListEntriesParams,
-): Promise<{ entries: EntryListItem[]; nextCursor: string | null; total: number }> {
+): Promise<ListEntriesResult> {
   const base = buildEntriesWhere(restaurantId, params);
   const limit = Math.min(
     Math.max(1, Math.floor(params.limit ?? ENTRIES_PAGE_SIZE)),
@@ -192,60 +206,56 @@ export async function listEntries(
   );
   const sort = params.sort ?? null;
 
-  if (sort && entrySortUsesInMemory(sort)) {
-    const offset = Math.max(0, Math.floor(params.offset ?? 0));
-    const total = await db.journalEntry.count({ where: base });
-    const effective = total > ENTRIES_IN_MEMORY_SORT_MAX ? null : sort;
-    if (!effective) {
-      return listEntries(restaurantId, { ...params, sort: null, offset: null, cursor: null });
-    }
-    const rows = await db.journalEntry.findMany({
-      where: base,
-      orderBy: ENTRIES_ORDER,
-      take: ENTRIES_IN_MEMORY_SORT_MAX,
-      include: { lines: { select: { debitCents: true } } },
-    });
-    const sortable = rows.map((e) => ({
-      id: e.id,
-      date: e.date.toISOString(),
-      voucherNumber: e.voucherNumber,
-      thirdPartyName: e.thirdPartyName,
-      memo: e.memo,
-      source: e.source,
-      totalCents: e.lines.reduce((s, l) => s + centsToNumber(l.debitCents), 0),
-      createdAt: e.createdAt.toISOString(),
-    }));
-    const sorted = sortEntryRows(sortable, effective);
-    const slice = sorted.slice(offset, offset + limit + 1);
-    const hasMore = slice.length > limit;
-    const pageIds = (hasMore ? slice.slice(0, limit) : slice).map((r) => r.id);
-    const byId = new Map(rows.map((e) => [e.id, e]));
-    return {
-      entries: pageIds.map((id) => mapEntryRow(byId.get(id)!)),
-      nextCursor: hasMore ? String(offset + limit) : null,
-      total,
-    };
-  }
-
   if (sort) {
-    const offset = Math.max(0, Math.floor(params.offset ?? 0));
-    const [rows, total] = await Promise.all([
-      db.journalEntry.findMany({
-        where: base,
-        orderBy: entriesPrismaOrderBy(sort),
-        skip: offset,
-        take: limit + 1,
-        include: { lines: { select: { debitCents: true } } },
-      }),
-      db.journalEntry.count({ where: base }),
-    ]);
-    const hasMore = rows.length > limit;
-    const page = hasMore ? rows.slice(0, limit) : rows;
-    return {
-      entries: page.map(mapEntryRow),
-      nextCursor: hasMore ? String(offset + limit) : null,
-      total,
-    };
+    const total = await db.journalEntry.count({ where: base });
+    if (total <= ENTRIES_SORT_MAX) {
+      const offset = decodeOffsetCursor(params.cursor) ?? 0;
+      const [light, sums] = await Promise.all([
+        db.journalEntry.findMany({
+          where: base,
+          select: {
+            id: true,
+            date: true,
+            voucherNumber: true,
+            thirdPartyName: true,
+            memo: true,
+            source: true,
+            createdAt: true,
+          },
+        }),
+        sort.column === "total"
+          ? db.journalLine.groupBy({
+              by: ["entryId"],
+              where: { entry: base },
+              _sum: { debitCents: true },
+            })
+          : Promise.resolve([] as { entryId: string; _sum: { debitCents: bigint | null } }[]),
+      ]);
+      const totals = new Map(sums.map((x) => [x.entryId, centsToNumber(x._sum.debitCents ?? BigInt(0))]));
+      const sorted = sortEntryRows(
+        light.map((e) => ({ ...e, totalCents: totals.get(e.id) ?? 0 })),
+        sort,
+        params.sortOptions,
+      );
+      const pageIds = sorted.slice(offset, offset + limit).map((r) => r.id);
+      const details = pageIds.length
+        ? await db.journalEntry.findMany({
+            where: { id: { in: pageIds } },
+            include: { lines: { select: { debitCents: true } } },
+          })
+        : [];
+      const byId = new Map(details.map((e) => [e.id, e]));
+      const next = offset + pageIds.length;
+      return {
+        entries: pageIds.flatMap((id) => {
+          const e = byId.get(id);
+          return e ? [mapEntryRow(e)] : [];
+        }),
+        nextCursor: pageIds.length > 0 && next < sorted.length ? encodeOffsetCursor(next) : null,
+        total: sorted.length,
+        sortApplied: true,
+      };
+    }
   }
 
   const cursor = decodeCursor(params.cursor);
@@ -276,15 +286,9 @@ export async function listEntries(
           })
         : null,
     total,
+    sortApplied: sort === null,
   };
 }
-
-/** Parsea sort/dir del request del API de comprobantes. */
-export function entriesSortFromSearchParams(sp: URLSearchParams): TableSort<EntrySortColumn> {
-  return parseEntrySort(sp);
-}
-
-export { ENTRIES_IN_MEMORY_SORT_MAX, ENTRY_SORT_IN_MEMORY_COLUMN } from "./entriesSort";
 
 // ── Detalle ─────────────────────────────────────────────────────────────────
 

@@ -70,8 +70,13 @@ export function DiferidosClient({ currency }: { currency: string }) {
   );
   const sortedItems = useMemo(() => {
     if (!data) return [];
-    return sortDeferredRows(data.items, sort);
-  }, [data, sort]);
+    // Tipo y estado se ordenan por la etiqueta que se lee (la de la tabla).
+    return sortDeferredRows(data.items, sort, {
+      locale,
+      kindLabel: (k) => (k === "expense" ? t("kindExpense") : t("kindIncome")),
+      statusLabel: (st) => (st === "closed" ? t("statusClosed") : t("statusActive")),
+    });
+  }, [data, sort, locale, t]);
 
   useEffect(() => {
     let alive = true;

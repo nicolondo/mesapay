@@ -317,8 +317,8 @@ export function ActivosTab({ currency }: { currency: string }) {
   const [editing, setEditing] = useState(false);
   const { sort, setSort, toggle: toggleSort } = useClientTableSort<AssetSortColumn>();
   const sortedAssets = useMemo(
-    () => (data ? sortAssetRows(data.assets, sort) : []),
-    [data, sort],
+    () => (data ? sortAssetRows(data.assets, sort, { locale }) : []),
+    [data, sort, locale],
   );
   const assetSortCols = useMemo(
     () =>

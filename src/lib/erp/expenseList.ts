@@ -218,6 +218,8 @@ export async function loadExpenseList(
   filters: ExpenseListFilters,
   today: string,
   pageSize = EXPENSE_PAGE_SIZE,
+  /** Idioma del operador: orden de proveedor y categoría. */
+  locale?: string,
 ): Promise<ExpenseListResult> {
   const where = await expenseListWhere(restaurantId, filters);
   const rows = await db.expense.findMany({
@@ -251,6 +253,7 @@ export async function loadExpenseList(
     sortable.filter((r) => matchesStatus(r, filters.status, today)),
     filters.sort,
     today,
+    { locale },
   );
   const pageCount = Math.max(1, Math.ceil(matching.length / pageSize));
   const page = Math.min(filters.page, pageCount);

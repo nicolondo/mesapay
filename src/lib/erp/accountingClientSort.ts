@@ -1,13 +1,19 @@
 // Orden en cliente de listas de contabilidad que cargan el conjunto completo.
-import { compareDateIso, compareText, stableSortRows, type TableSort } from "@/lib/tableSort";
+// Todas aceptan `options.locale` (orden de texto del idioma activo); las
+// fechas se comparan como fechas y los tipos/estados por su etiqueta visible.
+import { compareText, dateKey, stableSortRows, type SortOptions, type TableSort } from "@/lib/tableSort";
 import type { AssetDto } from "./activosQuery";
 import type { BudgetExecutionRow } from "./budgets";
 
 export const ASSET_SORT_COLUMNS = ["code", "name", "purchase", "depreciated", "book", "life", "status"] as const;
 export type AssetSortColumn = (typeof ASSET_SORT_COLUMNS)[number];
 
-export function sortAssetRows(assets: readonly AssetDto[], sort: TableSort<AssetSortColumn>): AssetDto[] {
-  const def = (a: AssetDto, b: AssetDto) => compareText(a.name, b.name);
+export function sortAssetRows(
+  assets: readonly AssetDto[],
+  sort: TableSort<AssetSortColumn>,
+  options: SortOptions = {},
+): AssetDto[] {
+  const def = (a: AssetDto, b: AssetDto) => compareText(a.name, b.name, options.locale) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   return stableSortRows(
     assets,
     sort,
@@ -26,6 +32,7 @@ export function sortAssetRows(assets: readonly AssetDto[], sort: TableSort<Asset
         case "life":
           return a.postedMonths / Math.max(1, a.usefulLifeMonths);
         case "status":
+          // Rango semántico (activo antes que dado de baja), igual en todo idioma.
           return a.active ? 0 : 1;
         default:
           return null;
@@ -33,15 +40,21 @@ export function sortAssetRows(assets: readonly AssetDto[], sort: TableSort<Asset
     },
     def,
     def,
+    options,
   );
 }
 
 export const BUDGET_SORT_COLUMNS = ["account", "center", "budget", "actual", "variance", "pct"] as const;
 export type BudgetSortColumn = (typeof BUDGET_SORT_COLUMNS)[number];
 
-export function sortBudgetRows(rows: readonly BudgetExecutionRow[], sort: TableSort<BudgetSortColumn>): BudgetExecutionRow[] {
+export function sortBudgetRows(
+  rows: readonly BudgetExecutionRow[],
+  sort: TableSort<BudgetSortColumn>,
+  options: SortOptions = {},
+): BudgetExecutionRow[] {
   const def = (a: BudgetExecutionRow, b: BudgetExecutionRow) =>
-    a.accountCode.localeCompare(b.accountCode) || compareText(a.costCenterName ?? "", b.costCenterName ?? "");
+    (a.accountCode < b.accountCode ? -1 : a.accountCode > b.accountCode ? 1 : 0) ||
+    compareText(a.costCenterName ?? "", b.costCenterName ?? "", options.locale);
   return stableSortRows(
     rows,
     sort,
@@ -65,6 +78,7 @@ export function sortBudgetRows(rows: readonly BudgetExecutionRow[], sort: TableS
     },
     def,
     def,
+    options,
   );
 }
 
@@ -72,15 +86,20 @@ export type BankLineSortRow = { id: string; date: string; description: string; a
 export const BANK_SORT_COLUMNS = ["date", "description", "amount"] as const;
 export type BankSortColumn = (typeof BANK_SORT_COLUMNS)[number];
 
-export function sortBankLines(lines: readonly BankLineSortRow[], sort: TableSort<BankSortColumn>): BankLineSortRow[] {
-  const def = (a: BankLineSortRow, b: BankLineSortRow) => compareDateIso(b.date, a.date);
+export function sortBankLines<T extends BankLineSortRow>(
+  lines: readonly T[],
+  sort: TableSort<BankSortColumn>,
+  options: SortOptions = {},
+): T[] {
+  const def = (a: BankLineSortRow, b: BankLineSortRow) =>
+    (dateKey(b.date) ?? 0) - (dateKey(a.date) ?? 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   return stableSortRows(
     lines,
     sort,
     (l, col) => {
       switch (col as BankSortColumn) {
         case "date":
-          return l.date;
+          return dateKey(l.date);
         case "description":
           return l.description;
         case "amount":
@@ -91,6 +110,7 @@ export function sortBankLines(lines: readonly BankLineSortRow[], sort: TableSort
     },
     def,
     def,
+    options,
   );
 }
 
@@ -109,11 +129,20 @@ export type DeferredSortRow = {
 export const DEFERRED_SORT_COLUMNS = ["name", "kind", "total", "amortized", "balance", "months", "status"] as const;
 export type DeferredSortColumn = (typeof DEFERRED_SORT_COLUMNS)[number];
 
+export type DeferredSortOptions = SortOptions & {
+  /** Etiquetas visibles de tipo y estado: se ordena por lo que se lee. */
+  kindLabel?: (kind: string) => string;
+  statusLabel?: (status: string) => string;
+};
+
 export function sortDeferredRows<T extends DeferredSortRow>(
   items: readonly T[],
   sort: TableSort<DeferredSortColumn>,
+  options: DeferredSortOptions = {},
 ): T[] {
-  const def = (a: T, b: T) => compareText(a.name, b.name);
+  const def = (a: T, b: T) => compareText(a.name, b.name, options.locale) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const kindLabel = options.kindLabel ?? ((k: string) => k);
+  const statusLabel = options.statusLabel ?? ((x: string) => x);
   return stableSortRows(
     items,
     sort,
@@ -122,7 +151,7 @@ export function sortDeferredRows<T extends DeferredSortRow>(
         case "name":
           return it.name;
         case "kind":
-          return it.kind;
+          return kindLabel(it.kind);
         case "total":
           return it.totalCents;
         case "amortized":
@@ -130,15 +159,17 @@ export function sortDeferredRows<T extends DeferredSortRow>(
         case "balance":
           return it.balanceCents;
         case "months":
-          return it.postedMonths;
+          // Avance (meses amortizados / plazo), como la vida útil en activos.
+          return it.postedMonths / Math.max(1, it.months);
         case "status":
-          return it.status;
+          return statusLabel(it.status);
         default:
           return null;
       }
     },
     def,
     def,
+    options,
   );
 }
 
@@ -151,12 +182,14 @@ export type PnlCategorySortRow = {
 export const PNL_CATEGORY_SORT_COLUMNS = ["category", "sales", "cmv", "margin"] as const;
 export type PnlCategorySortColumn = (typeof PNL_CATEGORY_SORT_COLUMNS)[number];
 
-export function sortPnlCategoryRows(
-  rows: readonly PnlCategorySortRow[],
+export function sortPnlCategoryRows<T extends PnlCategorySortRow>(
+  rows: readonly T[],
   sort: TableSort<PnlCategorySortColumn>,
-): PnlCategorySortRow[] {
+  options: SortOptions = {},
+): T[] {
   const margin = (r: PnlCategorySortRow) => r.salesCents - r.cmvCents;
-  const def = (a: PnlCategorySortRow, b: PnlCategorySortRow) => b.salesCents - a.salesCents;
+  const def = (a: PnlCategorySortRow, b: PnlCategorySortRow) =>
+    b.salesCents - a.salesCents || compareText(a.category, b.category, options.locale);
   return stableSortRows(
     rows,
     sort,
@@ -174,7 +207,8 @@ export function sortPnlCategoryRows(
           return null;
       }
     },
-    (a, b) => def(a, b),
-    (a, b) => def(a, b),
+    def,
+    def,
+    options,
   );
 }

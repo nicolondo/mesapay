@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useTranslations } from "next-intl";
-import { SortableHeaderCell } from "@/components/table/SortableTh";
+import { useLocale, useTranslations } from "next-intl";
+import { SortHeaderButton } from "@/components/table/SortableTh";
 import { useClientTableSort } from "@/hooks/useClientTableSort";
 import { CHART_SORT_COLUMNS, sortChartHierarchy, type ChartSortColumn } from "@/lib/erp/chartHierarchySort";
 import { MobileTableSort } from "@/components/table/MobileTableSort";
@@ -54,6 +54,7 @@ const EMPTY_FORM: NewAccountForm = { parentCode: "", code: "", name: "" };
  */
 export function PlanCuentasTab() {
   const t = useTranslations("opErp");
+  const locale = useLocale();
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [err, setErr] = useState(false);
   const [q, setQ] = useState("");
@@ -317,6 +318,7 @@ export function PlanCuentasTab() {
       })),
     [t],
   );
+  const chartSortColsMobile = useMemo(() => chartSortCols.filter((c) => c.key !== "type"), [chartSortCols]);
   const filtered = useMemo(() => {
     if (!accounts) return [];
     const term = q.trim().toLowerCase();
@@ -335,8 +337,12 @@ export function PlanCuentasTab() {
       }
       base = accounts.filter((a) => keep.has(a.code));
     }
-    return sortChartHierarchy(base, sort);
-  }, [accounts, q, byCode, sort]);
+    // «Tipo» se ordena por la etiqueta que se lee, en el idioma activo.
+    return sortChartHierarchy(base, sort, {
+      locale,
+      typeLabel: (type) => t(TYPE_KEY[type] ?? "ctypeOther"),
+    });
+  }, [accounts, q, byCode, sort, locale, t]);
 
   if (err) {
     return <div className="text-sm text-danger">{t("cuentasError")}</div>;
@@ -596,14 +602,28 @@ export function PlanCuentasTab() {
         className="w-full min-h-[44px] px-4 rounded-full border border-op-border bg-op-surface text-sm focus:outline-none focus:border-op-text/40"
       />
       <div className="rounded-2xl border border-op-border bg-op-surface overflow-hidden">
-        <MobileTableSort sort={sort} columns={chartSortCols} hideAbove="sm" onSortChange={setSort} className="m-3 mb-0" />
+        {/* El plan es un árbol con sangría, no una tabla: no hay columnas que
+            alinear. En sm+ una barra «Ordenar por» con los tres criterios; en
+            el celular el selector, sin «Tipo» (ahí la etiqueta no se ve). */}
+        <MobileTableSort sort={sort} columns={chartSortColsMobile} hideAbove="sm" onSortChange={setSort} />
         <div
-          role="row"
-          className="hidden sm:grid grid-cols-[minmax(5rem,auto)_1fr_auto] gap-x-2.5 px-3 py-2 border-b border-op-border bg-op-bg/80 font-mono text-[9px] uppercase tracking-wider text-op-muted"
+          role="group"
+          aria-labelledby="chart-sort-label"
+          className="hidden sm:flex flex-wrap items-center gap-2 px-3 py-2 border-b border-op-border bg-op-bg/80"
         >
-          <SortableHeaderCell column="code" label={t("chartCodeLabel")} sort={sort} onSort={toggleSort} />
-          <SortableHeaderCell column="name" label={t("chartNameLabel")} sort={sort} onSort={toggleSort} />
-          <SortableHeaderCell column="type" label={t("chartColType")} sort={sort} onSort={toggleSort} className="text-right" />
+          <span id="chart-sort-label" className="font-mono text-[10px] uppercase tracking-wider text-op-muted">
+            {t("tableSortMobileLabel")}
+          </span>
+          {chartSortCols.map((c) => (
+            <SortHeaderButton
+              key={c.key}
+              variant="chip"
+              column={c.key}
+              label={c.label}
+              sort={sort}
+              onSort={toggleSort}
+            />
+          ))}
         </div>
         <ul className="divide-y divide-op-border/50">
           {filtered.map((a) => {

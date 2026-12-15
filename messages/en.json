@@ -9626,8 +9626,8 @@
     "insColActions": "Actions",
     "insSortBy": "Sort by {column}",
     "tableSortBy": "Sort by {column}",
-    "tableSortByAsc": "Sort by {column}, ascending",
-    "tableSortByDesc": "Sort by {column}, descending",
+    "tableSortByAsc": "{column}: ascending. Press for descending",
+    "tableSortByDesc": "{column}: descending. Press to clear the sort",
     "tableSortMobileLabel": "Sort by",
     "sortColumnDefault": "Default order",
     "sortDirAsc": "Ascending",
@@ -9652,7 +9652,9 @@
     "bulkTaxChoose": "Choose a tax…",
     "bulkTaxClear": "Remove the set tax",
     "bulkTaxApplyConfirmOutside": "Apply to {count} ingredients · {outside} outside the filter",
-    "bulkPartialFailed": "{count, plural, one {It was applied to # ingredient and then failed. Try again with the rest.} other {It was applied to # ingredients and then failed. Try again with the rest.}}"
+    "bulkPartialFailed": "{count, plural, one {It was applied to # ingredient and then failed. Try again with the rest.} other {It was applied to # ingredients and then failed. Try again with the rest.}}",
+    "colActions": "Actions",
+    "tableSortTooMany": "There are too many vouchers to sort by that column, so they're shown in ledger order. Narrow the dates to sort them."
   },
   "opDian": {
     "title": "DIAN electronic invoicing",

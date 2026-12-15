@@ -257,8 +257,8 @@ export function PresupuestoTab({ month, currency }: { month: string; currency: s
     [t],
   );
   const execRows = useMemo(
-    () => (exec ? sortBudgetRows(exec.rows, sort) : []),
-    [exec, sort],
+    () => (exec ? sortBudgetRows(exec.rows, sort, { locale }) : []),
+    [exec, sort, locale],
   );
   const errText = (code: string) =>
     t.has(`budgetErr_${code}`) ? t(`budgetErr_${code}`) : t("budgetErr_invalid");
@@ -426,7 +426,7 @@ export function PresupuestoTab({ month, currency }: { month: string; currency: s
           <div className="p-6 text-center text-sm text-op-muted">{t("budgetEmpty")}</div>
         ) : (
           <>
-          <MobileTableSort sort={sort} columns={budgetSortCols} onSortChange={setSort} className="mx-4 mt-3" />
+          <MobileTableSort sort={sort} columns={budgetSortCols} onSortChange={setSort} />
           {/* Tabla (md+): el scroll, si hace falta, queda dentro de la tarjeta. */}
           <div className="report-table">
             <table className="w-full text-sm">
@@ -477,7 +477,9 @@ export function PresupuestoTab({ month, currency }: { month: string; currency: s
                     onSort={toggleSort}
                     className={thCls + " min-w-[140px]"}
                   />
-                  <th className={thCls + " pr-4"} scope="col" />
+                  <th className={thCls + " pr-4"} scope="col">
+                    <span className="sr-only">{t("colActions")}</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>

@@ -3,7 +3,9 @@ import {
   compareDateIso,
   compareText,
   cycleTableSort,
-  sortParamsSchema,
+  dateKey,
+  parseSortParams,
+  sortFromSearchParams,
   stableSortRows,
   type TableSort,
 } from "./tableSort";
@@ -38,14 +40,49 @@ describe("cycleTableSort", () => {
   });
 });
 
-describe("sortParamsSchema", () => {
+describe("parseSortParams (B1: nunca lanza)", () => {
   const cols = ["date", "supplier"] as const;
-  const schema = sortParamsSchema(cols, null);
-  it("columna desconocida → default sin lanzar", () => {
-    expect(schema.parse({ sort: "hack", dir: "asc" })).toBeNull();
+  const parse = (raw: { sort?: unknown; dir?: unknown }) => parseSortParams(cols, null, raw);
+  it("columna desconocida, vacía o de otro tipo → orden por defecto", () => {
+    expect(parse({ sort: "hack", dir: "asc" })).toBeNull();
+    expect(parse({ sort: "", dir: "desc" })).toBeNull();
+    expect(parse({ sort: ["date"], dir: "desc" })).toBeNull();
+    expect(parse({})).toBeNull();
   });
-  it("columna válida sin dir → asc", () => {
-    expect(schema.parse({ sort: "date" })).toEqual({ column: "date", dir: "asc" });
+  it("dir inválida, vacía o ausente → asc; «desc» sin importar mayúsculas", () => {
+    for (const dir of ["invalid", "UP", "", undefined, null, 5]) {
+      expect(parse({ sort: "date", dir })).toEqual({ column: "date", dir: "asc" });
+    }
+    expect(parse({ sort: "date", dir: "DESC" })).toEqual({ column: "date", dir: "desc" });
+  });
+  it("desde URLSearchParams, con basura incluida", () => {
+    expect(sortFromSearchParams(cols, null, new URLSearchParams("sort=date&dir="))).toEqual({ column: "date", dir: "asc" });
+    expect(sortFromSearchParams(cols, null, new URLSearchParams("sort=%00&dir=%%"))).toBeNull();
+  });
+});
+
+describe("compareText con el idioma activo (I4)", () => {
+  it("usa el idioma pedido: en sueco «ä» va después de «z», en español no", () => {
+    expect(compareText("ärm", "zeta", "sv")).toBeGreaterThan(0);
+    expect(compareText("ärm", "zeta", "es")).toBeLessThan(0);
+  });
+  it("stableSortRows pasa el idioma al comparar texto", () => {
+    const rows = [{ id: "1", s: "zeta" }, { id: "2", s: "ärm" }];
+    const by = (locale: string) =>
+      stableSortRows(rows, { column: "s", dir: "asc" }, (r) => r.s, () => 0, () => 0, { locale }).map((r) => r.id);
+    expect(by("es")).toEqual(["2", "1"]);
+    expect(by("sv")).toEqual(["1", "2"]);
+  });
+});
+
+describe("dateKey (I4: fechas como fechas)", () => {
+  it("compara instantes, no texto", () => {
+    // Como texto «…T05:00:00-05:00» va ANTES que «…T09:00:00Z», pero es después (10:00 UTC).
+    const a = dateKey("2026-12-01T05:00:00-05:00")!;
+    const b = dateKey("2026-12-01T09:00:00Z")!;
+    expect(a).toBeGreaterThan(b);
+    expect(dateKey("no-es-fecha")).toBeNull();
+    expect(dateKey(new Date("2026-01-02T00:00:00Z"))).toBe(Date.UTC(2026, 0, 2));
   });
 });
 

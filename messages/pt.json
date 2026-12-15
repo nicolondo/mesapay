@@ -9626,8 +9626,8 @@
     "insColActions": "Ações",
     "insSortBy": "Ordenar por {column}",
     "tableSortBy": "Ordenar por {column}",
-    "tableSortByAsc": "Ordenar por {column}, ascendente",
-    "tableSortByDesc": "Ordenar por {column}, descendente",
+    "tableSortByAsc": "{column}: ordem ascendente. Toque para descendente",
+    "tableSortByDesc": "{column}: ordem descendente. Toque para remover a ordenação",
     "tableSortMobileLabel": "Ordenar por",
     "sortColumnDefault": "Ordem padrão",
     "sortDirAsc": "Ascendente",
@@ -9652,7 +9652,9 @@
     "bulkTaxChoose": "Escolha um imposto…",
     "bulkTaxClear": "Remover o imposto definido",
     "bulkTaxApplyConfirmOutside": "Aplicar a {count} insumos · {outside} fora do filtro",
-    "bulkPartialFailed": "{count, plural, one {Foi aplicado a # insumo e depois falhou. Tente de novo com o resto.} other {Foi aplicado a # insumos e depois falhou. Tente de novo com o resto.}}"
+    "bulkPartialFailed": "{count, plural, one {Foi aplicado a # insumo e depois falhou. Tente de novo com o resto.} other {Foi aplicado a # insumos e depois falhou. Tente de novo com o resto.}}",
+    "colActions": "Ações",
+    "tableSortTooMany": "Há comprovantes demais para ordená-los por essa coluna: eles aparecem na ordem do livro. Restrinja as datas para ordená-los."
   },
   "opDian": {
     "title": "Faturação eletrónica DIAN",

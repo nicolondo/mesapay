@@ -2,7 +2,7 @@
 // interpolar el nombre recibido en Prisma.
 import { expensePayableCents } from "./expenseTax";
 import { outstandingOf, isOverdue, type ExpenseMoneyRow } from "./expenseList";
-import { compareDateIso, sortParamsSchema, stableSortRows, type TableSort } from "@/lib/tableSort";
+import { dateKey, sortFromSearchParams, stableSortRows, type SortOptions, type TableSort } from "@/lib/tableSort";
 
 export const EXPENSE_SORT_COLUMNS = [
   "number",
@@ -17,10 +17,9 @@ export type ExpenseSortColumn = (typeof EXPENSE_SORT_COLUMNS)[number];
 
 export const DEFAULT_EXPENSE_SORT: TableSort<ExpenseSortColumn> = null;
 
-const expenseSortSchema = sortParamsSchema(EXPENSE_SORT_COLUMNS, DEFAULT_EXPENSE_SORT);
-
+/** Nunca lanza: un `sort`/`dir` desconocido o vacío vuelve al orden por defecto. */
 export function parseExpenseSort(sp: URLSearchParams): TableSort<ExpenseSortColumn> {
-  return expenseSortSchema.parse({ sort: sp.get("sort") ?? undefined, dir: sp.get("dir") ?? undefined });
+  return sortFromSearchParams(EXPENSE_SORT_COLUMNS, DEFAULT_EXPENSE_SORT, sp);
 }
 
 export type ExpenseSortRow = ExpenseMoneyRow & {
@@ -31,6 +30,10 @@ export type ExpenseSortRow = ExpenseMoneyRow & {
   supplierName: string | null;
 };
 
+/**
+ * Estado por su RANGO semántico (pagado < pendiente < vencido), igual en
+ * todos los idiomas: es la gravedad, no el orden alfabético de la etiqueta.
+ */
 function statusRank(e: ExpenseMoneyRow, today: string): number {
   const out = outstandingOf(e);
   if (out === 0) return 0;
@@ -39,7 +42,7 @@ function statusRank(e: ExpenseMoneyRow, today: string): number {
 }
 
 function defaultExpenseCompare(a: ExpenseSortRow, b: ExpenseSortRow): number {
-  const byDate = compareDateIso(b.date.toISOString(), a.date.toISOString());
+  const byDate = b.date.getTime() - a.date.getTime();
   if (byDate !== 0) return byDate;
   const an = a.number ?? -1;
   const bn = b.number ?? -1;
@@ -52,7 +55,7 @@ function keyOf(row: ExpenseSortRow, column: string, today: string) {
     case "number":
       return row.number;
     case "date":
-      return row.date.toISOString();
+      return dateKey(row.date);
     case "supplier":
       return row.supplierName;
     case "category":
@@ -67,17 +70,12 @@ function keyOf(row: ExpenseSortRow, column: string, today: string) {
 }
 
 /** Ordena el conjunto filtrado antes de paginar (estable; default = fecha desc). */
-export function sortExpenseRows(
-  rows: readonly ExpenseSortRow[],
+export function sortExpenseRows<T extends ExpenseSortRow>(
+  rows: readonly T[],
   sort: TableSort<ExpenseSortColumn>,
   today: string,
-): ExpenseSortRow[] {
+  options: SortOptions = {},
+): T[] {
   const tie = (a: ExpenseSortRow, b: ExpenseSortRow) => defaultExpenseCompare(a, b);
-  return stableSortRows(
-    rows,
-    sort,
-    (r, col) => keyOf(r, col, today),
-    tie,
-    tie,
-  );
+  return stableSortRows(rows, sort, (r, col) => keyOf(r, col, today), tie, tie, options);
 }

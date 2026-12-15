@@ -34,7 +34,7 @@ import {
   type ExpenseStatusFilter,
 } from "@/lib/erp/expenseListParams";
 import { cycleTableSort } from "@/lib/tableSort";
-import { SortableHeaderCell } from "@/components/table/SortableTh";
+import { SortHeaderButton } from "@/components/table/SortableTh";
 import { SupplierCombobox } from "@/components/suppliers/SupplierCombobox";
 import { AccountCombobox } from "@/components/accounts/AccountCombobox";
 import { Icon } from "@/components/ui/Icon";
@@ -447,10 +447,13 @@ export function ExpensesTab({
 
       {/* ── Lista ── */}
       <section id={LIST_ID} aria-label={t("tabExpenses")} aria-busy={stale} className="scroll-mt-4">
+        {/* Celular: la lista no tiene tarjeta con título, el selector va en caja propia. */}
         <MobileTableSort
           sort={filters.sort}
           columns={mobileSortCols}
           hideAbove="3xl"
+          variant="box"
+          className="mb-3"
           onSortChange={(sort) => navigate({ sort, page: 1 })}
         />
         {loadErr && !data ? (
@@ -495,22 +498,25 @@ export function ExpensesTab({
               (stale ? "opacity-60" : "")
             }
           >
+            {/* Encabezados: botones de orden en un grupo (la lista no es una
+                tabla; un `columnheader` aquí sería un rol huérfano). */}
             <li
+              role="group"
+              aria-label={t("tableSortMobileLabel")}
               className="hidden px-4 py-2 font-mono text-[10px] tracking-[0.14em] text-op-muted @3xl:grid @3xl:rounded-t-2xl @3xl:bg-op-bg mp-exp-row"
-              role="row"
             >
-              <SortableHeaderCell column="number" label={t("expColNumber")} sort={filters.sort} onSort={toggleSort} />
-              <SortableHeaderCell column="date" label={t("expColDate")} sort={filters.sort} onSort={toggleSort} />
-              <SortableHeaderCell column="supplier" label={t("expColSupplier")} sort={filters.sort} onSort={toggleSort} />
-              <SortableHeaderCell column="category" label={t("expColCategory")} sort={filters.sort} onSort={toggleSort} />
-              <SortableHeaderCell
+              <SortHeaderButton column="number" label={t("expColNumber")} sort={filters.sort} onSort={toggleSort} />
+              <SortHeaderButton column="date" label={t("expColDate")} sort={filters.sort} onSort={toggleSort} />
+              <SortHeaderButton column="supplier" label={t("expColSupplier")} sort={filters.sort} onSort={toggleSort} />
+              <SortHeaderButton column="category" label={t("expColCategory")} sort={filters.sort} onSort={toggleSort} />
+              <SortHeaderButton
                 column="total"
                 label={t("expColTotal")}
                 sort={filters.sort}
                 onSort={toggleSort}
-                className="text-right"
+                align="right"
               />
-              <SortableHeaderCell column="status" label={t("expColStatus")} sort={filters.sort} onSort={toggleSort} />
+              <SortHeaderButton column="status" label={t("expColStatus")} sort={filters.sort} onSort={toggleSort} />
             </li>
             {data.expenses.map((e) => (
               <ExpenseRow key={e.id} e={e} currency={currency} onOpen={onOpen} />

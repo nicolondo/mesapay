@@ -3,7 +3,10 @@ import { NextResponse } from "next/server";
 import { getErpContext, isDenied } from "@/lib/erp/access";
 import { createManualEntry } from "@/lib/erp/journalManual";
 import { manualEntryBodySchema } from "@/lib/erp/journalManualSchema";
-import { entriesSortFromSearchParams, listEntries } from "@/lib/erp/journalQuery";
+import { getLocale, getTranslations } from "next-intl/server";
+import { listEntries } from "@/lib/erp/journalQuery";
+import { parseEntrySort } from "@/lib/erp/entriesSort";
+import { entrySourceLabeler } from "@/lib/erp/entrySourceLabel";
 import type { ModuleSlug } from "@/lib/modules";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +16,10 @@ const GATE: ModuleSlug[] = ["accounting"];
 /**
  * Libro de comprobantes: todos los orígenes, con filtros de fecha y búsqueda
  * (`q` numérico → número de comprobante exacto; texto → descripción) y
- * paginación por cursor. `limit` ≤ 200.
+ * paginación por cursor OPACO (se devuelve el `nextCursor` tal cual).
+ * `sort`/`dir` opcionales (columna desconocida → orden del libro, nunca
+ * error); el texto y el «Origen» se ordenan en el idioma del operador.
+ * `limit` ≤ 200.
  */
 async function GETHandler(req: Request) {
   const ctx = await getErpContext(GATE);
@@ -22,16 +28,27 @@ async function GETHandler(req: Request) {
   }
   const { searchParams } = new URL(req.url);
   const limitRaw = Number(searchParams.get("limit"));
-  const sort = entriesSortFromSearchParams(searchParams);
-  const offsetRaw = Number(searchParams.get("offset"));
+  const sort = parseEntrySort(searchParams);
+  const [locale, t, tErp] = sort
+    ? await Promise.all([getLocale(), getTranslations("opComprobantes"), getTranslations("opErp")])
+    : [undefined, null, null];
   const result = await listEntries(ctx.restaurantId, {
     desde: searchParams.get("desde"),
     hasta: searchParams.get("hasta"),
     q: searchParams.get("q"),
-    cursor: sort ? null : searchParams.get("cursor"),
-    offset: sort && Number.isFinite(offsetRaw) && offsetRaw >= 0 ? offsetRaw : sort ? 0 : null,
+    cursor: searchParams.get("cursor"),
     limit: Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : null,
     sort,
+    sortOptions:
+      t && tErp
+        ? {
+            locale,
+            sourceLabel: entrySourceLabeler(
+              t as unknown as Parameters<typeof entrySourceLabeler>[0],
+              tErp as unknown as Parameters<typeof entrySourceLabeler>[1],
+            ),
+          }
+        : undefined,
   });
   return NextResponse.json(result);
 }

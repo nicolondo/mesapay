@@ -4,6 +4,7 @@ import { ComprobantesClient } from "./ComprobantesClient";
 import { loadComprobantesContext } from "./gate";
 import { firstOfMonth, LIST_PATH, todayYmd } from "./shared";
 import { parseEntrySort } from "@/lib/erp/entriesSort";
+import { writeSortParams } from "@/lib/tableSort";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +37,10 @@ export default async function ComprobantesPage({
   if (sp.sort) sortParams.set("sort", sp.sort);
   if (sp.dir) sortParams.set("dir", sp.dir);
   const sort = parseEntrySort(sortParams);
-  const exportHref = `/api/operator/accounting/entries/export?desde=${desde}&hasta=${hasta}`;
+  // El archivo sale en el orden elegido en la lista (si lo hay).
+  const exportParams = new URLSearchParams({ desde, hasta });
+  writeSortParams(exportParams, sort);
+  const exportHref = `/api/operator/accounting/entries/export?${exportParams.toString()}`;
 
   return (
     <div className="op-contabilidad p-4 sm:p-6 max-w-5xl mx-auto w-full">

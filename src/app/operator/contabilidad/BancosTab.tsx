@@ -113,7 +113,7 @@ export function BancosTab({ currency }: { currency: string }) {
       })),
     [t],
   );
-  const sortedLines = useMemo(() => (lines ? sortBankLines(lines, sort) : []), [lines, sort]);
+  const sortedLines = useMemo(() => (lines ? sortBankLines(lines, sort, { locale }) : []), [lines, sort, locale]);
   const thCls =
     "px-3 py-1.5 text-left font-mono text-[9px] uppercase tracking-wider font-normal text-op-muted";
 
@@ -340,8 +340,12 @@ export function BancosTab({ currency }: { currency: string }) {
           <div className="border-b border-op-border bg-op-bg px-4 py-2 font-mono text-[10px] tracking-wider uppercase text-op-muted">
             {t("bankPendingCount", { count: lines.length })}
           </div>
-          <MobileTableSort sort={sort} columns={bankSortCols} onSortChange={setSort} className="mx-4 mt-3" />
-          <table className="hidden md:table w-full text-sm">
+          <MobileTableSort sort={sort} columns={bankSortCols} onSortChange={setSort} />
+          {/* Escritorio: tabla con encabezados ordenables. La celda de acciones
+              tiene ancho fijo (cuenta arriba, dos botones abajo) para no
+              desbordar la tarjeta. */}
+          <div className="hidden md:block overflow-x-auto">
+          <table className="w-full text-sm">
             <thead>
               <tr>
                 <SortableTh column="date" label={t("bankColDate")} sort={sort} onSort={toggleSort} className={thCls + " pl-4"} />
@@ -354,7 +358,9 @@ export function BancosTab({ currency }: { currency: string }) {
                   align="right"
                   className={thCls + " pr-4"}
                 />
-                <th className={thCls + " pr-4"} scope="col" />
+                <th className={thCls + " pr-4"} scope="col">
+                  <span className="sr-only">{t("colActions")}</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -370,15 +376,15 @@ export function BancosTab({ currency }: { currency: string }) {
                   >
                     {money(l.amountCents)}
                   </td>
-                  <td className="px-3 py-2 pr-4">
-                    <div className="grid grid-cols-2 gap-2 sm:flex min-w-[16rem]">
+                  <td className="px-3 py-2 pr-4 w-[15rem]">
+                    <div className="grid grid-cols-2 gap-2">
                       <select
                         value={lineAccount[l.id] ?? ""}
                         onChange={(e) =>
                           setLineAccount((p) => ({ ...p, [l.id]: e.target.value }))
                         }
                         aria-label={t("bankChooseAccount")}
-                        className="col-span-2 sm:col-span-1 sm:flex-1 min-h-[44px] px-2 rounded-lg border border-op-border bg-op-bg text-sm min-w-0"
+                        className="col-span-2 min-h-[44px] px-2 rounded-lg border border-op-border bg-op-bg text-sm min-w-0"
                       >
                         <option value="">{t("bankChooseAccount")}</option>
                         {options.map((a) => (
@@ -401,7 +407,7 @@ export function BancosTab({ currency }: { currency: string }) {
                           )
                         }
                         disabled={busyId === l.id || !lineAccount[l.id]}
-                        className="mp-btn mp-btn--secondary mp-btn--sm sm:px-3 sm:shrink-0"
+                        className="mp-btn mp-btn--secondary mp-btn--sm"
                       >
                         {t("bankJournalize")}
                       </button>
@@ -409,7 +415,7 @@ export function BancosTab({ currency }: { currency: string }) {
                         type="button"
                         onClick={() => patch({ action: "ignore", lineId: l.id }, l.id)}
                         disabled={busyId === l.id}
-                        className="mp-btn mp-btn--ghost mp-btn--sm sm:px-3 sm:shrink-0"
+                        className="mp-btn mp-btn--ghost mp-btn--sm"
                       >
                         {t("bankIgnore")}
                       </button>
@@ -419,6 +425,7 @@ export function BancosTab({ currency }: { currency: string }) {
               ))}
             </tbody>
           </table>
+          </div>
           {sortedLines.map((l) => (
             <div
               key={l.id}

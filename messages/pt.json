@@ -13167,7 +13167,7 @@
         "after": "Após",
         "daysShort": "dias",
         "dayLabel": "Acompanhamento {n}: dias sem mensagens antes de perguntar",
-        "stopped": "Os acompanhamentos pararam por um erro do serviço de IA em {date}. Quando o serviço voltar a funcionar, retome-os.",
+        "stopped": "Em {date}, os acompanhamentos pararam por um erro do serviço de IA. Quando o serviço voltar a funcionar, retome-os.",
         "resume": "Retomar acompanhamentos",
         "resumed": "Acompanhamentos retomados.",
         "installIssue": "Os acompanhamentos estão desativados por um problema de instalação. Fale com o suporte técnico."

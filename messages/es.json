@@ -13167,7 +13167,7 @@
         "after": "Tras",
         "daysShort": "días",
         "dayLabel": "Seguimiento {n}: días sin mensajes antes de preguntar",
-        "stopped": "Los seguimientos se detuvieron por un error del servicio de IA el {date}. Cuando el servicio funcione de nuevo, reanúdalos.",
+        "stopped": "El {date} los seguimientos se detuvieron por un error del servicio de IA. Cuando el servicio funcione de nuevo, reanúdalos.",
         "resume": "Reanudar seguimientos",
         "resumed": "Seguimientos reanudados.",
         "installIssue": "Los seguimientos están desactivados por un problema de instalación. Contacta a soporte técnico."

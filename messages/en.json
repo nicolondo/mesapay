@@ -13167,7 +13167,7 @@
         "after": "After",
         "daysShort": "days",
         "dayLabel": "Follow-up {n}: days without messages before checking in",
-        "stopped": "Follow-ups stopped because of an error in the AI service on {date}. Once the service works again, resume them.",
+        "stopped": "On {date}, follow-ups stopped because of an error in the AI service. Once the service works again, resume them.",
         "resume": "Resume follow-ups",
         "resumed": "Follow-ups resumed.",
         "installIssue": "Follow-ups are turned off because of an installation problem. Contact technical support."

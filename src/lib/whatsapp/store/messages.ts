@@ -1,3 +1,4 @@
+import { recordCrmActivity } from "../crm";
 import type { WaMessage } from "@prisma/client";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
@@ -67,6 +68,7 @@ export async function recordMessage(input: IncomingMessage, options: { epoch?: n
         ...(input.source === "live" ? { version: { increment: 1 } } : {}),
       },
     });
+    if (input.source === "live") await recordCrmActivity(tx, chat, sentAt, fromMe);
     return { inserted: true, message };
   });
 }

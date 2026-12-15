@@ -1,3 +1,4 @@
+import { ensureLeadForChat } from "../crm";
 import { Prisma, type WaChat } from "@prisma/client";
 import { db } from "@/lib/db";
 import { decrypt, encrypt } from "@/lib/crypto";
@@ -97,6 +98,7 @@ export async function transitionChat(chatId: string, version: number, changes: T
         escalationNoteEnc: escalationNote === undefined ? undefined : escalationNote === null ? null : encrypt(escalationNote),
       },
     });
+    if (count && changes.agentMode && changes.agentMode !== "off") await ensureLeadForChat(chatId, tx);
     return count === 1;
   });
 }

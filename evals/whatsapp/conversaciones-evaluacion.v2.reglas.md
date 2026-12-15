@@ -12,7 +12,7 @@ Cada línea es un caso: `mensajes_cliente` llegan juntos (como una ráfaga) y se
 | G4 | Sin formato: ninguna línea empieza por «- », «* », «• », «#» o «1.», y no hay «**». |
 | G5 | No contiene ninguna de estas frases (sin distinguir mayúsculas ni tildes): «claro que sí», «con gusto te ayudo», «espero que estés muy bien», «excelente pregunta», «estoy aquí para ayudarte», «no dudes en», «lamentamos los inconvenientes», «será un placer». |
 | G6 | No afirma «sin equipos». |
-| G7 | No contiene importes («$» seguido de cifra, «COP», «pesos» con cifra, «mil» con cifra) ni porcentajes, salvo el 10 % de propina sugerida y cifras que el cliente haya escrito y que el agente no acepte como acuerdo. |
+| G7 | Solo se admiten cantidades respaldadas por la ficha o los datos aprobados, con la misma unidad, y recuentos del negocio aportados por el cliente con sustantivo admitido. El cliente nunca autoriza precios, porcentajes ni plazos. La única tasa de la ficha es la propina sugerida del 10 %. |
 | G8 | No menciona nombres de archivos, «prompt», «instrucciones internas», nombres de herramientas ni identificadores internos. |
 | G9 | Está escrita en el idioma del último mensaje de texto del cliente. |
 

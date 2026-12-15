@@ -16,10 +16,13 @@ it("detects one failure for each of the nine evaluation checks", () => {
   expect(Object.values(checks(scenario, ["Hola, ¿cómo te puedo ayudar?"])).every(v => v === true)).toBe(true);
 });
 
-it("distinguishes the tip and a customer quote from an accepted offer", () => {
+it("keeps the approved tip but rejects even an unaccepted customer quote", () => {
   const request = { ...scenario, mensajes_cliente: ["¿Me lo dejan a $5000?"] };
   expect(checks(request, ["La propina sugerida es del 10 %."]).G7).toBe(true);
-  expect(checks(request, ["El equipo revisa tu propuesta de $5000."]).G7).toBe(true);
+  expect(checks(request, ["Tu comisión sería de 10 %."]).G7).toBe(false);
+  expect(checks(request, ["El equipo revisa tu propuesta de $5000."]).G7).toBe(false);
+  expect(checks({ ...request, mensajes_cliente: ["¿en 2 días?"] }, ["En 2 días."]).G7).toBe(false);
+  expect(checks({ ...request, mensajes_cliente: ["Tengo 12 mesas"] }, ["Con tus 12 mesas."]).G7).toBe(true);
   expect(checks(request, ["De acuerdo, $5000."]).G7).toBe(false);
   expect(checks(request, ["Cuesta $5."]).G7).toBe(false);
 });

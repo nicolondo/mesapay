@@ -26,7 +26,8 @@ una ruta nueva indicada con `WHATSAPP_EVAL_REPORT`. Incluye el uso devuelto
 por el proveedor, las herramientas, el estado comercial y la respuesta.
 
 Las comprobaciones automáticas G1–G9 se aplican a lo efectivamente enviado.
-G7 estima si se aceptó una cifra del cliente mediante patrones. G9 estima
+G7 aplica la regla conservadora del agente. Sólo admite cifras del cliente
+si son recuentos de su negocio con una unidad admitida. G9 estima
 el idioma y marca las respuestas ambiguas para revisión. Cada caso incluye
 también `actionResult`. Se contrastan las llamadas correctas, el estado y
 el resultado de la ejecución con las acciones requeridas y prohibidas.

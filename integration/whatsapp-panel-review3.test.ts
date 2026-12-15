@@ -115,11 +115,13 @@ describe("1 · un abrazo mortal dentro de la transacción no se convierte en 404
   }, 15_000);
 });
 
+const ROUNDS = Number(process.env.WA_CRM_RACE_ROUNDS ?? 40);
+
 describe("2 · borrar del CRM frente a un chat aún sin enlazar con el mismo teléfono", () => {
   for (const target of ["lead", "contact"] as const) {
-    it(`borrar el ${target} y encender el agente a la vez: nunca un 500 ni un enlace al borrado (20 rondas)`, async () => {
+    it(`borrar el ${target} y encender el agente a la vez: nunca un 500 ni un enlace al borrado (40 rondas)`, async () => {
       const failures: string[] = [];
-      for (let round = 0; round < 20; round++) {
+      for (let round = 0; round < ROUNDS; round++) {
         const phone = "+573" + randomInt(100_000_000, 999_999_999);
         const c = await resolveChat({ jid: `${phone.slice(1)}@s.whatsapp.net`, pushName: `Sin enlazar ${round}` });
         chats.add(c.id);

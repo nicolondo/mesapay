@@ -102,6 +102,9 @@
 .wa-segmented:disabled { opacity: .55; }
 .wa-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 14px; font-size: 13px; border-bottom: 1px solid var(--op-border); background: rgba(26, 22, 19, .04); }
 .wa-banner--warn { background: rgba(212, 150, 30, .12); }
+/* El texto se ajusta junto al botón: en escritorio el aviso ocupa una fila. */
+.wa-banner > div, .wa-banner > p { flex: 1 1 240px; min-width: 0; }
+.wa-banner > button { flex-shrink: 0; }
 .wa-messages { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px; }
 .wa-messages:focus-visible { outline: 2px solid var(--op-accent); outline-offset: -2px; }
 .wa-load-older { display: flex; justify-content: center; margin-bottom: 10px; }

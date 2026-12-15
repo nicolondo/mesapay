@@ -37,6 +37,15 @@ describe("response gate", () => {
 const scope = { name: "Test", role: null, email: null,
   lead: { name: "Example", businessType: null, city: null, countryCode: "CO", stage: "nuevo" as const, unitsCount: null } };
 
+it.each(["stale_inbound", "failed_reply", "reply_limit", "invalid_response"])(
+  "keeps system code %s out of the model tool", codigo => {
+    const session = new ToolSession(scope);
+    const tool = tools.find(t => t.name === "escalar_al_dueno")!;
+    expect(JSON.stringify(tool.input_schema)).not.toContain(codigo);
+    expect(session.execute(tool.name, { codigo, nota: "fake" }).is_error).toBe(true);
+    expect(session.escalation).toBeUndefined();
+  });
+
 it("sends beta fallbacks, format and strict tools together through the installed SDK with identical cached prefixes", async () => {
   const bodies: Record<string, unknown>[] = [];
   const sdk = new Anthropic({ apiKey: "fake", fetch: async (_url, init) => {

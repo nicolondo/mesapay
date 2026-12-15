@@ -50,7 +50,7 @@ async function retryTurn(tx: Tx, target: Target, now: Date, hours: Prisma.JsonVa
   failures: number): Promise<"error" | "escalated"> {
   const wait = backoff[failures];
   if (wait === undefined) {
-    await escalate(tx, target, { codigo: "other", nota: ownerText("failedReply") }, now);
+    await escalate(tx, target, "failed_reply", now);
     return "escalated";
   }
   await tx.waChat.update({ where: { id: target.chat.id }, data: {
@@ -210,15 +210,21 @@ function allowed(c: WaChat, job: Job) {
     c.contactId === job.link.contactId && c.phoneE164 === job.chat.phoneE164;
 }
 
-async function escalate(tx: Tx, job: Target, reason: Escalation, now: Date, optedOut = false) {
+// Sólo la herramienta del modelo aporta una nota. El panel traduce los
+// motivos automáticos por código, con independencia del idioma del proceso.
+type EscalationReason = Escalation | "stale_inbound" | "failed_reply" | "reply_limit" | "invalid_response" | "pricing";
+
+async function escalate(tx: Tx, job: Target, reason: EscalationReason, now: Date, optedOut = false) {
   const { leadId, userId } = job.link;
+  const code = typeof reason === "string" ? reason : reason.codigo;
   await tx.waChat.update({ where: { id: job.chat.id }, data: {
-    ...idle, agentState: "escalated", escalationCode: reason.codigo, escalationNoteEnc: encrypt(reason.nota),
+    ...idle, agentState: "escalated", escalationCode: code,
+    escalationNoteEnc: typeof reason === "string" ? null : encrypt(reason.nota),
     escalatedAt: now, nextFollowUpAt: null, version,
   } });
   // El detalle cifrado sólo está disponible al dueño en el buzón.
   await tx.crmActivity.create({ data: { leadId, userId, type: "note", content: ownerText("escalation"),
-    meta: { chatId: job.chat.id, code: reason.codigo }, createdAt: now } });
+    meta: { chatId: job.chat.id, code }, createdAt: now } });
   await tx.crmLead.update({ where: { id: leadId }, data: { nextActionAt: now, lastActivityAt: now } });
   if (optedOut) await cancelForOptOut(tx, job.chat.id);
   else await tx.waOutbox.updateMany({ where: { chatId: job.chat.id, author: "agent", status: { in: ["queued", "proposed"] } },
@@ -314,7 +320,7 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
       return finish("no_reply");
     }
     if (expired) {
-      await escalate(tx, job, { codigo: "other", nota: ownerText("staleInbound") }, now);
+      await escalate(tx, job, "stale_inbound", now);
       return finish("escalated");
     }
     if (failed) {
@@ -336,8 +342,8 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
         return finish("superseded");
       }
     }
-    const reason = job.handoff ? { codigo: "other" as const, nota: "reply_limit" }
-      : result.code ? { codigo: result.code, nota: "invalid_or_incomplete_response" } : session.escalation;
+    const reason: EscalationReason | undefined = job.handoff ? "reply_limit"
+      : result.code === "other" ? "invalid_response" : result.code ?? session.escalation;
     if (!reason && !result.messages) return finish(await retryTurn(tx, job, now, config.businessHours, job.failures));
     if (!reason || session.escalation && !result.code) await session.commit(tx, c.id, link.leadId, link.contactId, link.userId, now);
     if (reason) await escalate(tx, job, reason, now);

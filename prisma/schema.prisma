@@ -5703,6 +5703,10 @@ enum WaEscalationCode {
   billing
   unknown_answer
   other
+  stale_inbound
+  failed_reply
+  reply_limit
+  invalid_response
 }
 
 enum WaOutboxError {

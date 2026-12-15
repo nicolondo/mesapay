@@ -193,7 +193,7 @@ it.each(["refusal", "max_tokens"] as const)("handles %s before inspecting any co
   Object.defineProperty(bad, "content", { get() { throw new Error("unsafe"); } });
   send.mockResolvedValueOnce(bad);
   await run();
-  expect((await current(c.id)).agentState).toBe("escalated");
+  expect(await current(c.id)).toMatchObject({ agentState: "escalated", escalationCode: "invalid_response", escalationNoteEnc: null });
   expect(await queue(c.id)).toHaveLength(0);
 });
 
@@ -209,7 +209,7 @@ it("bounds budget, hourly runs and feedback loops before calling the model", asy
   await run();
   await incoming(c.id);
   await run();
-  expect((await current(c.id)).agentState).toBe("escalated");
+  expect(await current(c.id)).toMatchObject({ agentState: "escalated", escalationCode: "reply_limit", escalationNoteEnc: null });
   const d = await chat();
   await incoming(d.id);
   await run();
@@ -331,7 +331,7 @@ it("blocks invalid final answers and rolls back staged tool writes", async () =>
     .mockResolvedValueOnce(answer("Un segundo", "El costo es de $98.500."))
     .mockResolvedValueOnce(answer("Cuesta $42.000."));
   await run();
-  expect(await current(c.id)).toMatchObject({ agentState: "escalated", escalationCode: "pricing" });
+  expect(await current(c.id)).toMatchObject({ agentState: "escalated", escalationCode: "pricing", escalationNoteEnc: null });
   expect(send).toHaveBeenCalledTimes(3);
   const retry = send.mock.calls[2][0].messages;
   expect(retry.at(-1)).toMatchObject({ role: "system", content: expect.stringMatching(/importe/) });
@@ -375,8 +375,7 @@ it("backs off failed turns across restarts and escalates without sending on the 
   }
   expect(await run()).toBe(true);
   const state = await current(c.id);
-  expect(state).toMatchObject({ agentState: "escalated", escalationCode: "other", replyDueAt: null });
-  expect(decrypt(state.escalationNoteEnc!)).toMatch(/no pude responder/i);
+  expect(state).toMatchObject({ agentState: "escalated", escalationCode: "failed_reply", escalationNoteEnc: null, replyDueAt: null });
   expect(notify).toHaveBeenCalledOnce();
   expect(JSON.stringify(notify.mock.calls)).not.toContain("private-client");
   expect(await run()).toBe(false);
@@ -420,7 +419,7 @@ it("recovers a third interrupted run by escalating once under the new lease", as
   await recoverRuns(epoch, notify);
   await recoverRuns(epoch, notify);
   expect(notify).toHaveBeenCalledOnce();
-  expect((await current(c.id)).agentState).toBe("escalated");
+  expect(await current(c.id)).toMatchObject({ agentState: "escalated", escalationCode: "failed_reply", escalationNoteEnc: null });
   expect(await run()).toBe(false);
   expect(send).not.toHaveBeenCalled();
 });
@@ -480,7 +479,7 @@ it.each(["- Aquí va una lista", "x".repeat(360)])("escalates a repeated style f
   send.mockResolvedValue(answer(text));
   await run();
   expect(send).toHaveBeenCalledTimes(2);
-  expect((await current(c.id)).escalationCode).toBe("other");
+  expect(await current(c.id)).toMatchObject({ escalationCode: "invalid_response", escalationNoteEnc: null });
   expect(await queue(c.id)).toHaveLength(0);
 });
 
@@ -498,7 +497,7 @@ it("allows a translated duration and customer business counts only in their own 
   await incoming(b.id, "What do you offer?");
   await run();
   expect(send).toHaveBeenCalledTimes(3);
-  expect((await current(b.id)).escalationCode).toBe("other");
+  expect(await current(b.id)).toMatchObject({ escalationCode: "invalid_response", escalationNoteEnc: null });
   expect(review.mock.calls.map(([req]) => JSON.parse(String(req.messages[0].content)).ultimos_mensajes_del_cliente))
     .toEqual([["Tengo 2 mesas y 3 sedes."], ["What do you offer?"], ["What do you offer?"]]);
   expect(await queue(b.id)).toHaveLength(0);
@@ -720,7 +719,7 @@ it.each([
   expect(send).toHaveBeenCalledTimes(2);
   expect(await db.waAgentRun.findFirst({ where: { chatId: c.id } }))
     .toMatchObject({ regenerations: 1, outcome: "escalated" });
-  expect(await current(c.id)).toMatchObject({ agentState: "escalated", escalationCode: "pricing" });
+  expect(await current(c.id)).toMatchObject({ agentState: "escalated", escalationCode: "pricing", escalationNoteEnc: null });
   expect(await queue(c.id)).toHaveLength(0);
 });
 
@@ -849,14 +848,14 @@ it("sends only the corrected reply to the judge after a deterministic block", as
 
 it.each([
   ["precio", "pricing"], ["descuento_o_gratis", "pricing"], ["plazo_o_tiempo_de_respuesta", "pricing"],
-  ["garantia", "other"], ["dato_no_respaldado", "other"], ["error", "other"],
+  ["garantia", "invalid_response"], ["dato_no_respaldado", "invalid_response"], ["error", "invalid_response"],
 ] as const)("never sends after two judge blocks (%s)", async (reason, escalationCode) => {
   const c = await chat();
   await incoming(c.id);
   if (reason === "error") review.mockRejectedValue(Error("offline"));
   else review.mockResolvedValue(decision(reason));
   await run();
-  expect(await current(c.id)).toMatchObject({ agentState: "escalated", escalationCode });
+  expect(await current(c.id)).toMatchObject({ agentState: "escalated", escalationCode, escalationNoteEnc: null });
   expect(await db.waAgentRun.findFirst({ where: { chatId: c.id } })).toMatchObject({
     outcome: "escalated", regenerations: 1, judgeCalls: 2, judgeVerdict: "bloquear", judgeReason: reason,
   });
@@ -1278,14 +1277,15 @@ it.each([false, true])("escalates the oldest 13-hour pending message without sen
   await writeConnection({ status: "open", lastError: null }, epoch);
   expect(await run()).toBe(true);
   const state = await current(c.id);
-  expect(state).toMatchObject({ agentState: "escalated", escalationCode: "other", pendingSince: null, replyDueAt: null });
-  expect(decrypt(state.escalationNoteEnc!)).toBe("mensaje sin responder desde hace más de 12 horas");
+  expect(state).toMatchObject({ agentState: "escalated", escalationCode: "stale_inbound",
+    escalationNoteEnc: null, pendingSince: null, replyDueAt: null });
   expect(await queue(c.id)).toHaveLength(0);
   expect(send).not.toHaveBeenCalled();
   expect(review).not.toHaveBeenCalled();
   expect(await db.rateLimitBucket.count({ where: { key: { in: [...quotaKeys] } } })).toBe(0);
   expect(await db.waAgentRun.findFirst({ where: { chatId: c.id } })).toMatchObject({ outcome: "escalated", judgeCalls: 0 });
-  expect(await db.crmActivity.count({ where: { leadId: c.leadId!, type: "note" } })).toBe(1);
+  expect(await db.crmActivity.findMany({ where: { leadId: c.leadId!, type: "note" }, select: { meta: true } }))
+    .toEqual([{ meta: { chatId: c.id, code: "stale_inbound" } }]);
   expect(await run()).toBe(false);
   expect(notify).toHaveBeenCalledOnce();
   expect(notify.mock.calls[0][0]).toBe(owner);

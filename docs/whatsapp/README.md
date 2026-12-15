@@ -180,8 +180,14 @@ compartir con el proveedor los últimos 60 mensajes y la ficha comercial.
 La activación con número disponible vincula o crea un prospecto. El CRM
 recibe recuentos por sesión de seis horas de inactividad, sin copiar la
 conversación. Las notas solicitadas por herramienta se guardan como notas
-de CRM. El detalle de un escalado se cifra en el buzón. La notificación
-push al dueño requiere una suscripción y VAPID configurado.
+de CRM. La notificación push al dueño requiere una suscripción y VAPID
+configurado.
+
+El panel traduce los escalados automáticos por `WaChat.escalationCode`.
+Sólo una nota del modelo se cifra en `escalationNoteEnc`. En escalados
+automáticos ese campo queda nulo. Una respuesta no válida, rechazada o
+incompleta usa `invalid_response`, salvo que el bloqueo sea por importes
+o plazos (`pricing`).
 
 `WHATSAPP_AGENT_MODEL` por defecto usa `claude-opus-5-5`. El esfuerzo sale
 de `WaAgentSettings.effort` y empieza en `medium`. `WHATSAPP_OWNER_LOCALE`
@@ -191,7 +197,7 @@ controles. El idioma del cliente se deduce de su conversación. El horario usa
 `businessHours` con `{"start":"07:00","end":"22:00","timeZone":"America/Bogota"}`
 por defecto. La cuota se renueva a medianoche de Bogotá. El límite horario
 por chat cuenta las ejecuciones de la última hora. La sexta respuesta en
-diez minutos, con los ajustes por defecto, se sustituye por un escalado.
+diez minutos, con los ajustes por defecto, se sustituye por un escalado (`reply_limit`).
 
 Para las escrituras en bloque, seguir el orden de `store/locks.ts`. En una
 exclusión masiva reservar `lockHistoryPurge(tx)` antes de los chats. Para
@@ -227,7 +233,7 @@ A partir de treinta minutos de espera, el contexto del operador incluye
 la antigüedad real y la hora local del último mensaje del cliente. El plazo
 para escalar empieza cuando se podía responder al primer mensaje pendiente,
 tras la agrupación y la siguiente apertura si correspondía. Si desde entonces
-pasan más de doce horas, se escala al dueño con código `other` sin enviar
+pasan más de doce horas, se escala al dueño con código `stale_inbound` sin enviar
 nada al cliente. Los reintentos y los reinicios conservan ese plazo.
 Los mensajes de antes de activar el agente quedan fuera del turno pendiente.
 
@@ -250,7 +256,7 @@ Dentro de una ejecución se reintentan hasta dos veces los fallos de red,
 El planificador de PostgreSQL espera 10 y 30 segundos, respetando el
 horario, antes del segundo y tercer intento del mismo turno. Los reinicios
 conservan este límite por mensaje entrante. Tres fallos de ejecución
-escalan al dueño con código `other`, sin enviar al cliente. Si el presupuesto
+escalan al dueño con código `failed_reply`, sin enviar al cliente. Si el presupuesto
 o el límite por hora impiden reintentar, el resultado es `budget` y el
 chat queda inactivo sin escalado. Al agotar el presupuesto diario global,
 el dueño recibe como máximo un aviso por día de Bogotá. Cada mensaje nuevo

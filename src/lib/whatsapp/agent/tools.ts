@@ -8,7 +8,8 @@ import { HELP_CONTENT } from "@/content/help/registry";
 import { prepareHelpIndex, searchHelp } from "@/lib/help/search";
 import { helpPlainText, parseHelpMarkdown } from "@/lib/help/markdown";
 
-const codes = ["asks_human", "pricing", "complaint", "billing", "unknown_answer", "other"] as const;
+// La herramienta no puede atribuir al sistema un escalado decidido por el modelo.
+const codes = ["asks_human", "pricing", "complaint", "billing", "unknown_answer", "other"] as const satisfies readonly WaEscalationCode[];
 const string = { type: "string" };
 const nullable = { anyOf: [string, { type: "null" }] };
 function tool(name: string, description: string, properties: Record<string, unknown> = {}): Anthropic.Beta.BetaTool {
@@ -61,7 +62,7 @@ export async function loadScope(tx: Tx, leadId: string, contactId: string, phone
   } });
 }
 export type Scope = NonNullable<Awaited<ReturnType<typeof loadScope>>>;
-export type Escalation = { codigo: WaEscalationCode; nota: string };
+export type Escalation = { codigo: typeof codes[number]; nota: string };
 
 // Preparar efectos, sin escribir hasta validar la respuesta, el dueño, la
 // versión y el vínculo CRM en una única transacción. Ningún argumento es id.

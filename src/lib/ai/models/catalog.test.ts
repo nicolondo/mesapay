@@ -25,7 +25,7 @@ it("informa la novedad sin mover el preferido ni un reemplazo vivo", () => {
 it("elige por fecha, desempata numéricamente y descarta previews y otras familias", () => {
   expect(selectModel("chart", "claude-haiku-3", models).effective).toEqual(latest);
   expect(candidates("chart", old.id, [model("claude-haiku-10"), model("claude-haiku-9")])[0].id).toBe("claude-haiku-10");
-  expect(selectModel("insights", "claude-sonnet-4-5", models).effective).toBeNull();
+  expect(selectModel("insights", "claude-sonnet-4-5", models).effective?.id).toBe("claude-sonnet-4-5");
   expect(selectModel("insights", "claude-haiku-3", models).effective).toEqual(latest);
 });
 it("exige imágenes y PDF para documentos, salida estructurada para WhatsApp", () => {
@@ -38,6 +38,13 @@ it("exige imágenes y PDF para documentos, salida estructurada para WhatsApp", (
 it("un alias no anuncia su propia versión fechada ni sube una preferencia de familia desconocida", () => {
   const dated = model("claude-haiku-4-5-20251001");
   expect(selectModel("menu", old.id, [dated, { ...old, canonical: dated.id }]).newer).toBeNull();
-  expect(selectModel("whatsapp", "private-model", models).effective).toBeNull();
+  expect(selectModel("whatsapp", "private-model", models).effective?.id).toBe("private-model");
   expect(selectModel("insights", "claude-3-5-haiku-latest", models).effective).toEqual(latest);
+});
+
+it("sólo una negativa explícita descarta candidatos, nunca el preferido listado", () => {
+  const denied = { ...latest, image_input: false };
+  expect(selectModel("documents", latest.id, [old, denied]).effective).toEqual(denied);
+  expect(selectModel("documents", "claude-haiku-3", [old, { ...latest, image_input: null }]).effective?.id).toBe(latest.id);
+  expect(selectModel("documents", old.id, [])).toMatchObject({ confirmed: false, effective: { id: old.id } });
 });

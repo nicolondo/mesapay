@@ -15,7 +15,7 @@ function fakeClient(responses: unknown[]) {
   let i = 0;
   return {
     messages: {
-      create: vi.fn(async (_input: Anthropic.Messages.MessageCreateParams) => {
+      create: vi.fn<(input: Anthropic.Messages.MessageCreateParams) => Promise<Anthropic.Messages.Message>>(async () => {
         return responses[i++] as Anthropic.Messages.Message;
       }),
     },

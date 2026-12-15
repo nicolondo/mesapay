@@ -25,3 +25,10 @@ it.each([400, 401, 429, 529, 404])("no reintenta %i de otro recurso", async stat
   expect(send).toHaveBeenCalledOnce();
   expect(resolve).toHaveBeenCalledOnce();
 });
+
+it("R6 conserva el error 404 original si falla la consulta del reemplazo", async () => {
+  resolve.mockRejectedValueOnce(new Error("unavailable"));
+  const send = vi.fn().mockRejectedValueOnce(retired);
+  await expect(withModel(client, "insights", send)).rejects.toBe(retired);
+  expect(send).toHaveBeenCalledOnce();
+});

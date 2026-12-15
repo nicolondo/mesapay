@@ -22,8 +22,8 @@ export async function withModel<T>(
     return await send(first);
   } catch (error) {
     if (!isModel404(error, first.id)) throw error;
-    const replacement = await resolveModel(client, usage, [first.id]);
-    if (replacement.id === first.id) throw error;
+    const replacement = await resolveModel(client, usage, [first.id]).catch(() => null);
+    if (!replacement || replacement.id === first.id) throw error;
     try {
       return await send(replacement);
     } catch (second) {

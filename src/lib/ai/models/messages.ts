@@ -7,13 +7,13 @@ export function limits(model: Model, tokens: number, effort?: Effort | null) {
   const level = effort && efforts.slice(0, efforts.indexOf(effort) + 1).reverse().find(e => model.efforts.includes(e));
   return {
     model: model.id,
-    max_tokens: Math.min(tokens, model.maxTokens ?? 8192),
+    max_tokens: Math.min(tokens, model.maxTokens ?? tokens),
     ...(level ? { output_config: { effort: level } } : {}),
   };
 }
 
 export function invoiceBudget(model: Model, attempt: number) {
-  return (model.maxTokens ?? 0) >= 64_000 ? (attempt === 0 ? 32_000 : 64_000) : 8192;
+  return Math.min(attempt === 0 ? 32_000 : 64_000, model.maxTokens ?? Infinity);
 }
 
 type Params = Omit<Anthropic.Messages.MessageCreateParamsNonStreaming, "model" | "thinking" | "output_config">;
@@ -26,7 +26,11 @@ export function sendMessage(client: Anthropic, usage: Usage, params: Params) {
 
 export function readDocument(client: Anthropic, params: Omit<Params, "max_tokens">,
   invoice?: { attempt: number; signal: AbortSignal }) {
-  return withModel(client, "documents", model => client.messages.stream({
-    ...params, ...limits(model, invoice ? invoiceBudget(model, invoice.attempt) : 64_000),
-  }, invoice ? { signal: invoice.signal, timeout: 480_000, maxRetries: 0 } : undefined).finalMessage());
+  return withModel(client, "documents", model => {
+    const body = { ...params, ...limits(model, invoice ? invoiceBudget(model, invoice.attempt) : 64_000) };
+    const stream = invoice
+      ? client.messages.stream(body, { signal: invoice.signal, timeout: 480_000, maxRetries: 0 })
+      : client.messages.stream(body);
+    return stream.finalMessage();
+  });
 }

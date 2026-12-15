@@ -1,11 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { formatDate } from "@/lib/format";
 import type { Locale } from "@/i18n/config";
-import { connectionPollMs } from "@/lib/whatsapp/panel/connectionState";
-import { api, displayPhone, errorCode, usePolling, type ConnectionView } from "./client";
+import { api, displayPhone, errorCode, type ConnectionView } from "./client";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 const LINKABLE = new Set(["disconnected", "logged_out", "error"]);
@@ -16,7 +15,7 @@ const TONE: Record<string, string> = {
 };
 
 export function ConnectionPanel({ connection, onChange }: {
-  connection: ConnectionView | null;
+  connection: ConnectionView;
   onChange: (next: ConnectionView) => void;
 }) {
   const t = useTranslations("adminWhatsapp");
@@ -26,10 +25,13 @@ export function ConnectionPanel({ connection, onChange }: {
   const [confirmUnlink, setConfirmUnlink] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
-  usePolling(async () => {
-    onChange(await api<ConnectionView>("connection"));
-    setNow(Date.now());
-  }, connection ? connectionPollMs(connection.state) : 5_000);
+  // Cuenta regresiva del QR; el estado lo refresca el contenedor.
+  const expiresAt = connection?.qrExpiresAt ?? null;
+  useEffect(() => {
+    if (!expiresAt) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [expiresAt]);
 
   async function act(action: "link" | "unlink") {
     setBusy(true); setError(null);
@@ -43,7 +45,6 @@ export function ConnectionPanel({ connection, onChange }: {
     }
   }
 
-  if (!connection) return <p className="wa-empty" role="status">{t("loading")}</p>;
   const { state } = connection;
   const secondsLeft = connection.qrExpiresAt ? Math.max(0, Math.round((Date.parse(connection.qrExpiresAt) - now) / 1000)) : null;
 
@@ -67,7 +68,7 @@ export function ConnectionPanel({ connection, onChange }: {
           </dl>
         )}
         {state === "error" && connection.errorCode && (
-          <p className="mt-3 text-sm">{t("connection.errorCode")} <code className="font-mono text-xs">{connection.errorCode}</code></p>
+          <p className="mt-3 text-sm">{t(`connectionError.${connection.errorCode}`)}</p>
         )}
         {state === "service_down" && connection.lastHeartbeatAt && (
           <p className="mt-3 text-sm text-op-muted">{t("connection.lastSignal", { date: formatDate(connection.lastHeartbeatAt, { locale }) })}</p>

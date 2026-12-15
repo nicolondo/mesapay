@@ -35,6 +35,10 @@ const MIGRATED = [
   "src/app/admin/configuracion/CrmConnectors.tsx",
   "src/app/crm-connector/**/*.tsx",
   "src/app/admin/ayuda/**/*.tsx",
+  // Panel de WhatsApp de la plataforma: nació trilingüe.
+  "src/app/admin/whatsapp/**/*.{ts,tsx}",
+  "src/app/api/admin/whatsapp/**/*.ts",
+  "src/lib/whatsapp/panel/**/*.ts",
   "src/components/WalletPendingBalance.tsx",
   "src/components/WalletTrackingPanel.tsx",
   "src/components/walletTracking/**/*.{ts,tsx}",

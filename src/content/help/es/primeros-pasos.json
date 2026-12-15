@@ -19,6 +19,30 @@
       "updated": "2026-11-29"
     },
     {
+      "slug": "whatsapp-de-la-plataforma",
+      "title": "Conecta WhatsApp y asigna el agente a tus chats",
+      "summary": "Vincula el WhatsApp de MESAPAY con un código QR, revisa tus chats y elige en cuáles trabaja el agente, en modo venta o en modo soporte.",
+      "keywords": [
+        "WhatsApp",
+        "agente",
+        "QR",
+        "chats",
+        "venta",
+        "soporte"
+      ],
+      "audience": [
+        "admin"
+      ],
+      "body": "Solo el administrador que vinculó WhatsApp ve esta sección; mientras nadie la vincule, la ve cualquier administrador de la plataforma. Entra a WhatsApp, pestaña Conexión, y toca Vincular WhatsApp. En el teléfono abre Configuración (o el menú ⋮ en Android), toca Dispositivos vinculados y luego Vincular un dispositivo, y apunta la cámara al código. El código cambia cada pocos segundos.\n\nUsa una línea dedicada a MESAPAY. La conexión por código QR funciona como WhatsApp Web, y WhatsApp puede bloquear el número si detecta mensajes automáticos.\n\nEn Chats ves solo las conversaciones individuales, nunca grupos ni estados. Busca por nombre, número o prospecto y filtra por modo o estado. Cada chat empieza con el agente apagado. Para asignarlo a varios a la vez, márcalos con las casillas (Mayús y clic marca un rango) y elige Agente en venta, Agente en soporte, Apagar agente o Excluir.\n\nDentro de un chat puedes escribir como tú, cambiar el modo del agente, reanudarlo si quedó en pausa o escalado y abrir el prospecto del CRM. Si escribes desde el teléfono, el agente se pausa en ese chat. Un envío que queda Sin confirmar no se repite solo: revisa el chat en el teléfono antes de tocar Enviar de nuevo.\n\nExcluir un chat borra todo lo guardado de esa conversación y deja de guardar sus mensajes nuevos; lo borrado no se recupera. Si un contacto pidió no ser contactado, solo vuelve a recibir mensajes cuando tocas Permitir contactar de nuevo.\n\nEn Propuestas apruebas, editas o descartas los seguimientos que proponga el agente: nada sale sin tu aprobación. En Ajustes defines los datos aprobados que el agente puede citar, el horario, las pausas y el presupuesto diario. El interruptor del agente se habilita cuando el agente esté disponible.\n\nDesvincular borra la sesión guardada y MESAPAY deja de recibir y enviar mensajes. Los chats guardados se conservan.",
+      "links": [
+        {
+          "label": "Ir a WhatsApp",
+          "href": "/admin/whatsapp"
+        }
+      ],
+      "updated": "2026-12-15"
+    },
+    {
       "slug": "por-donde-empezar",
       "title": "Por dónde empezar con MESAPAY",
       "summary": "Lo que queda listo al registrar tu restaurante y el orden recomendado para dejarlo funcionando: identidad, impuestos, equipo, mesas, carta, impresión y pagos.",

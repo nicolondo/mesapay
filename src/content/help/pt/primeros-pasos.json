@@ -19,6 +19,30 @@
       "updated": "2026-11-29"
     },
     {
+      "slug": "whatsapp-de-la-plataforma",
+      "title": "Conecte o WhatsApp e atribua o agente às suas conversas",
+      "summary": "Vincule o WhatsApp do MESAPAY com um código QR, revise suas conversas e escolha em quais o agente trabalha, em modo venda ou modo suporte.",
+      "keywords": [
+        "WhatsApp",
+        "agente",
+        "QR",
+        "conversas",
+        "venda",
+        "suporte"
+      ],
+      "audience": [
+        "admin"
+      ],
+      "body": "Só o administrador que vinculou o WhatsApp vê esta seção; enquanto ninguém o vincular, qualquer administrador da plataforma pode vê-la. Entre em WhatsApp, aba Conexão, e toque em Vincular WhatsApp. No celular abra Configurações (ou o menu ⋮ no Android), toque em Dispositivos conectados e depois em Conectar um dispositivo, e aponte a câmera para o código. O código muda a cada poucos segundos.\n\nUse uma linha dedicada ao MESAPAY. A conexão por código QR funciona como o WhatsApp Web, e o WhatsApp pode bloquear o número se detectar mensagens automáticas.\n\nEm Conversas você vê só as conversas individuais, nunca grupos nem status. Busque por nome, número ou prospecto e filtre por modo ou estado. Cada conversa começa com o agente desligado. Para atribuí-lo a várias de uma vez, marque as caixas (Shift e clique marca um intervalo) e escolha Agente em venda, Agente em suporte, Desligar agente ou Excluir.\n\nDentro de uma conversa você pode escrever como você mesmo, mudar o modo do agente, retomá-lo se ficou pausado ou escalado e abrir o prospecto do CRM. Se você escrever pelo celular, o agente pausa naquela conversa. Um envio que fica Sem confirmação não se repete sozinho: confira a conversa no celular antes de tocar em Enviar de novo.\n\nExcluir uma conversa apaga tudo o que foi salvo dela e deixa de salvar as mensagens novas; o que foi apagado não volta. Se um contato pediu para não ser contatado, ele só volta a receber mensagens quando você toca em Permitir contatar de novo.\n\nEm Propostas você aprova, edita ou descarta os acompanhamentos que o agente propuser: nada sai sem a sua aprovação. Em Ajustes você define os dados aprovados que o agente pode citar, o horário, as pausas e o orçamento diário. O interruptor do agente é habilitado quando o agente estiver disponível.\n\nDesvincular apaga a sessão salva e o MESAPAY deixa de receber e enviar mensagens. As conversas salvas são mantidas.",
+      "links": [
+        {
+          "label": "Ir para o WhatsApp",
+          "href": "/admin/whatsapp"
+        }
+      ],
+      "updated": "2026-12-15"
+    },
+    {
       "slug": "por-donde-empezar",
       "title": "Por onde começar no MESAPAY",
       "summary": "O que fica pronto ao cadastrar seu restaurante e a ordem recomendada para deixá-lo funcionando: identidade, impostos, equipe, mesas, cardápio, impressão e pagamentos.",

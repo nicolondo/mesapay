@@ -1,6 +1,7 @@
 import type { IconName } from "@/components/ui/Icon";
 
 type AdminNavItem = { href: string; labelKey: string; icon: IconName };
+export const WHATSAPP_HREF = "/admin/whatsapp";
 type AdminNavGroup = { key: "overview" | "merchants" | "finance" | "platform"; items: readonly AdminNavItem[] };
 
 /** One destination list for the sidebar, mobile drawer and section search. */
@@ -10,6 +11,8 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
     { href: "/admin/restaurants", labelKey: "navRestaurants", icon: "store" },
     { href: "/admin/groups", labelKey: "navGroups", icon: "groups" },
     { href: "/comercial", labelKey: "navCrm", icon: "business" },
+    // Sólo la ve el dueño del buzón (o cualquier platform_admin si aún no hay dueño).
+    { href: WHATSAPP_HREF, labelKey: "navWhatsapp", icon: "chat" },
   ] },
   { key: "finance", items: [
     { href: "/admin/wallet", labelKey: "navWallet", icon: "wallet" },
@@ -21,6 +24,12 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
     { href: "/admin/audit", labelKey: "navAudit", icon: "audit" },
   ] },
 ];
+
+/** Destinos que ve este usuario: WhatsApp sólo si tiene acceso al buzón. */
+export function adminNavGroups(options: { whatsapp: boolean }): readonly AdminNavGroup[] {
+  if (options.whatsapp) return ADMIN_NAV_GROUPS;
+  return ADMIN_NAV_GROUPS.map(group => ({ ...group, items: group.items.filter(item => item.href !== WHATSAPP_HREF) }));
+}
 
 export const ADMIN_ACCOUNT: AdminNavItem = { href: "/admin/cuenta", labelKey: "navAccount", icon: "user" };
 type DetailKey = "newRestaurant" | "deletedRestaurants" | "restaurantDetail" | "restaurantPayments" | "groupDetail";

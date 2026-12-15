@@ -19,6 +19,30 @@
       "updated": "2026-11-29"
     },
     {
+      "slug": "whatsapp-de-la-plataforma",
+      "title": "Connect WhatsApp and assign the agent to your chats",
+      "summary": "Link the MESAPAY WhatsApp with a QR code, review your chats and choose where the agent works, in sales mode or support mode.",
+      "keywords": [
+        "WhatsApp",
+        "agent",
+        "QR",
+        "chats",
+        "sales",
+        "support"
+      ],
+      "audience": [
+        "admin"
+      ],
+      "body": "Only the administrator who linked WhatsApp sees this section; until someone links it, any platform administrator can see it. Go to WhatsApp, Connection tab, and tap Link WhatsApp. On the phone open Settings (or the ⋮ menu on Android), tap Linked devices, then Link a device, and point the camera at the code. The code changes every few seconds.\n\nUse a line dedicated to MESAPAY. Linking with a QR code works like WhatsApp Web, and WhatsApp may block the number if it detects automated messages.\n\nIn Chats you only see one-to-one conversations, never groups or statuses. Search by name, number or prospect and filter by mode or status. Every chat starts with the agent off. To assign it to several at once, tick their boxes (Shift and click selects a range) and choose Agent in sales, Agent in support, Turn agent off or Exclude.\n\nInside a chat you can write as yourself, change the agent mode, resume it if it was paused or escalated and open the CRM prospect. If you write from the phone, the agent pauses in that chat. A send left Unconfirmed is never repeated automatically: check the chat on the phone before tapping Send again.\n\nExcluding a chat deletes everything saved from that conversation and stops saving its new messages; deleted content can't be recovered. If a contact asked not to be contacted, they only receive messages again after you tap Allow contact again.\n\nIn Proposals you approve, edit or discard the follow-ups the agent proposes: nothing goes out without your approval. In Settings you set the approved facts the agent can quote, the hours, the pauses and the daily budget. The agent switch is enabled once the agent is available.\n\nUnlinking deletes the saved session and MESAPAY stops receiving and sending messages. Saved chats are kept.",
+      "links": [
+        {
+          "label": "Go to WhatsApp",
+          "href": "/admin/whatsapp"
+        }
+      ],
+      "updated": "2026-12-15"
+    },
+    {
       "slug": "por-donde-empezar",
       "title": "Getting started with MESAPAY",
       "summary": "What's ready as soon as you register your restaurant, and the recommended order to get it running: identity, taxes, team, tables, menu, printing and payments.",

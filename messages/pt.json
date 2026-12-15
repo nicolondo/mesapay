@@ -5818,7 +5818,8 @@
     "pm_kushki_bre_b_description": "O MESAPAY mostra um QR com o valor e o cliente paga pelo app do banco. Cobra pelo comércio Bre-B da Kushki (outras chaves).",
     "pmBetaBadge": "Beta",
     "pmBreBNeedsCredentials": "Para ativá-lo, primeiro cadastre as credenciais Bre-B do comércio.",
-    "pmBreBGoToCredentials": "Ir para credenciais"
+    "pmBreBGoToCredentials": "Ir para credenciais",
+    "navWhatsapp": "WhatsApp"
   },
   "myAccount": {
     "title": "Minha conta",
@@ -12812,5 +12813,290 @@
     "apply": "Aplicar alteração",
     "owner": "Usuário: {email}",
     "revokeAll": "Revogar todas as autorizações deste cliente para este usuário"
+  },
+  "adminWhatsapp": {
+    "eyebrow": "Plataforma · canal comercial",
+    "title": "WhatsApp",
+    "tabsLabel": "Seções do WhatsApp",
+    "loading": "Carregando…",
+    "working": "Um momento…",
+    "cancel": "Cancelar",
+    "close": "Fechar",
+    "retry": "Tentar de novo",
+    "tabs": {
+      "chats": "Conversas",
+      "propuestas": "Propostas",
+      "conexion": "Conexão",
+      "ajustes": "Ajustes",
+      "pendingCount": "{count, plural, one {# proposta pendente} other {# propostas pendentes}}"
+    },
+    "errors": {
+      "forbidden": "Você não tem acesso a esta caixa de entrada do WhatsApp.",
+      "invalid": "Revise os dados: há algo que não é válido.",
+      "not_found": "Não existe mais ou alguém resolveu antes. Recarregamos as informações.",
+      "version_conflict": "A conversa mudou enquanto você a via. Já carregamos o mais recente; tente de novo.",
+      "chat_unavailable": "Esta conversa está excluída: inclua-a de novo para escrever ou mudar o agente.",
+      "opted_out": "Este contato pediu para não ser contatado. Primeiro permita contatá-lo de novo.",
+      "key_conflict": "Esse envio já foi registrado com outro texto. Escreva a mensagem de novo.",
+      "not_retryable": "Esse envio não pode mais ser repetido.",
+      "owner_taken": "Outro administrador já vinculou este WhatsApp.",
+      "agent_unavailable": "O agente ainda não está disponível.",
+      "rate_limited": "Muitas ações seguidas. Aguarde um minuto.",
+      "network": "Não há conexão com o servidor. Verifique sua internet.",
+      "unknown": "Algo deu errado. Tente de novo."
+    },
+    "connection": {
+      "eyebrow": "Dispositivo conectado",
+      "title": "Conexão do WhatsApp",
+      "state": {
+        "disconnected": "Desconectado",
+        "pairing": "Aguardando leitura",
+        "connecting": "Conectando",
+        "open": "Conectado",
+        "logged_out": "Sessão encerrada",
+        "error": "Com erro",
+        "service_down": "Serviço parado"
+      },
+      "describe": {
+        "disconnected": "O MESAPAY não está conectado a nenhum WhatsApp. Vincule seu número para ver suas conversas aqui.",
+        "pairing": "Leia o código com o celular que tem o WhatsApp que você quer vincular.",
+        "connecting": "Estamos conectando ao WhatsApp. Pode levar alguns segundos.",
+        "open": "O WhatsApp está conectado. As mensagens novas chegam sozinhas à lista de conversas.",
+        "logged_out": "A sessão foi encerrada. Para reconectar é preciso ler um código novo.",
+        "error": "A conexão falhou. Você pode tentar vincular de novo.",
+        "service_down": "O serviço que mantém a conexão não responde. As mensagens não são recebidas nem enviadas até ele voltar."
+      },
+      "name": "Nome",
+      "number": "Número",
+      "since": "Conectado desde",
+      "lastSignal": "Último sinal do serviço: {date}.",
+      "qrAlt": "Código QR para vincular o WhatsApp",
+      "scanTitle": "Como ler o código",
+      "step1": "Abra o WhatsApp no celular.",
+      "step2": "Entre em Configurações (no iPhone) ou no menu ⋮ (no Android) e toque em Dispositivos conectados.",
+      "step3": "Toque em Conectar um dispositivo.",
+      "step4": "Aponte a câmera para este código.",
+      "expiresIn": "O código muda em {seconds, plural, one {# segundo} other {# segundos}}.",
+      "qrRefreshing": "Gerando um código novo…",
+      "link": "Vincular WhatsApp",
+      "unlink": "Desvincular",
+      "riskTitle": "Antes de vincular",
+      "riskBody": "A conexão por código QR usa o mesmo caminho do WhatsApp Web. O WhatsApp pode bloquear o número se detectar mensagens automáticas. Recomendamos usar uma linha dedicada ao MESAPAY e não o seu número pessoal.",
+      "unlinkTitle": "Desvincular o WhatsApp?",
+      "unlinkBody": "A sessão salva é apagada e o MESAPAY deixa de receber e enviar mensagens. As conversas salvas são mantidas. Para reconectar, você terá de ler um código novo.",
+      "unlinkConfirm": "Sim, desvincular"
+    },
+    "connectionError": {
+      "logged_out": "O WhatsApp encerrou a sessão pelo celular.",
+      "connection_replaced": "Esta sessão foi aberta em outro lugar e o WhatsApp encerrou esta.",
+      "wa_web_version_rejected": "O WhatsApp recusou a versão da conexão. É preciso atualizar o serviço.",
+      "network_retry": "Houve um problema de rede. O serviço está tentando de novo.",
+      "auth_failed": "O WhatsApp não aceitou a sessão salva. Vincule de novo.",
+      "logout_failed": "Não foi possível encerrar a sessão no WhatsApp. Verifique Dispositivos conectados no celular."
+    },
+    "list": {
+      "label": "Conversas",
+      "search": "Buscar conversas",
+      "searchPlaceholder": "Buscar por nome, número ou prospecto",
+      "modeFilter": "Filtrar por modo do agente",
+      "statusFilter": "Filtrar por estado",
+      "allModes": "Todos os modos",
+      "allStatuses": "Todos os estados",
+      "linked": "Com prospecto",
+      "unlinked": "Sem prospecto",
+      "selectVisible": "Selecionar as visíveis",
+      "hint": "Shift + clique marca um intervalo",
+      "noMatches": "Nenhuma conversa corresponde à busca.",
+      "emptyTitle": "Ainda não há conversas",
+      "emptyBody": "Quando o WhatsApp estiver conectado, suas conversas aparecerão aqui.",
+      "unknownContact": "Contato sem nome",
+      "selectChat": "Selecionar {name}",
+      "excludedPreview": "Excluída: o conteúdo não é salvo",
+      "noPreview": "Sem mensagens de texto",
+      "leadTag": "Prospecto",
+      "loadMore": "Carregar mais conversas"
+    },
+    "mode": {
+      "off": "Agente desligado",
+      "sales": "Modo venda",
+      "support": "Modo suporte"
+    },
+    "badge": {
+      "paused": "Pausada por você",
+      "escalated": "Escalada",
+      "opted_out": "Não contatar",
+      "excluded": "Excluída"
+    },
+    "bulk": {
+      "label": "Ações com as conversas selecionadas",
+      "count": "{count, plural, one {# conversa selecionada} other {# conversas selecionadas}}",
+      "outside": "{count, plural, one {# fora da vista} other {# fora da vista}}",
+      "sales": "Agente em venda",
+      "support": "Agente em suporte",
+      "off": "Desligar agente",
+      "exclude": "Excluir",
+      "clear": "Limpar seleção",
+      "result": "{updated, plural, one {# conversa atualizada} other {# conversas atualizadas}}{skipped, plural, =0 {.} one {; # ignorada (excluída, não contatar ou não existe mais).} other {; # ignoradas (excluídas, não contatar ou não existem mais).}}",
+      "excludeTitle": "{count, plural, one {Excluir # conversa?} other {Excluir # conversas?}}",
+      "excludeConfirm": "{count, plural, one {Excluir # conversa} other {Excluir # conversas}}"
+    },
+    "exclude": {
+      "title": "Excluir esta conversa?",
+      "body": "Tudo o que foi salvo da conversa (mensagens, prévia e resumo) é apagado e o MESAPAY deixa de salvar as mensagens novas. O agente fica desligado. Você pode incluí-la de novo, mas o que foi apagado não volta.",
+      "confirm": "Sim, excluir e apagar"
+    },
+    "thread": {
+      "pick": "Escolha uma conversa para ver as mensagens.",
+      "back": "Voltar à lista",
+      "lead": "Prospecto: {name}",
+      "noLead": "Sem prospecto no CRM",
+      "exclude": "Excluir",
+      "modeLabel": "Modo do agente nesta conversa",
+      "agentLater": "O agente começa a responder quando for ativado.",
+      "messagesLabel": "Mensagens",
+      "loadOlder": "Carregar mensagens anteriores",
+      "empty": "Ainda não há mensagens nesta conversa.",
+      "excludedEmpty": "Esta conversa está excluída: o conteúdo não é salvo.",
+      "history": "Histórico importado",
+      "liveFromHere": "Daqui em diante, mensagens ao vivo"
+    },
+    "author": {
+      "contact": "Contato",
+      "agent": "Agente",
+      "owner_phone": "Você, pelo celular",
+      "owner_panel": "Você, pelo painel",
+      "system": "Sistema"
+    },
+    "kind": {
+      "text": "Texto",
+      "image": "Imagem",
+      "video": "Vídeo",
+      "audio": "Áudio",
+      "document": "Documento",
+      "sticker": "Figurinha",
+      "location": "Localização",
+      "reaction": "Reação",
+      "other": "Outro tipo de mensagem"
+    },
+    "delivery": {
+      "sent": "Enviada",
+      "delivered": "Entregue",
+      "read": "Lida",
+      "failed": "Não entregue"
+    },
+    "send": {
+      "queued": "Na fila",
+      "sending": "Enviando…",
+      "failed": "Não enviada",
+      "uncertain": "Sem confirmação",
+      "retry": "Tentar de novo",
+      "resend": "Enviar de novo",
+      "uncertainHelp": "Não sabemos se chegou. Não reenviamos sozinhos para não duplicar: confira a conversa no celular antes de enviar de novo.",
+      "resendTitle": "Enviar de novo?",
+      "resendBody": "Se a mensagem chegou, o contato vai recebê-la duas vezes. Confira primeiro a conversa no celular."
+    },
+    "outboxError": {
+      "offline": "O WhatsApp não estava conectado.",
+      "timeout": "O WhatsApp demorou demais para responder.",
+      "lease_lost": "O serviço reiniciou durante o envio.",
+      "missing_ack": "O WhatsApp não confirmou o envio.",
+      "chat_or_socket_changed": "A conexão mudou durante o envio.",
+      "state_changed": "A conversa mudou antes do envio.",
+      "ack_timeout": "A confirmação do WhatsApp não chegou a tempo.",
+      "send_interrupted": "O envio foi interrompido.",
+      "presence_failed": "Não foi possível preparar o envio."
+    },
+    "composer": {
+      "label": "Mensagem",
+      "placeholder": "Escreva uma mensagem",
+      "send": "Enviar",
+      "sending": "Enviando…",
+      "help": "Enter envia; Shift + Enter quebra a linha. É enviada pelo seu WhatsApp vinculado."
+    },
+    "allowContact": {
+      "action": "Permitir contatar de novo",
+      "title": "Permitir contatar de novo?",
+      "body": "Este contato pediu para não receber mensagens. Faça isso só se ele pediu de novo. O agente continua desligado até você escolher um modo.",
+      "confirm": "Sim, permitir"
+    },
+    "banner": {
+      "excluded": "Esta conversa está excluída: as mensagens não são salvas e o agente não atua.",
+      "include": "Incluir de novo",
+      "optedOut": "Este contato pediu para não ser contatado. O agente não escreve para ele.",
+      "paused": "O agente está pausado: {reason}.",
+      "escalated": "O agente passou esta conversa para você: {reason}.",
+      "resume": "Retomar agente"
+    },
+    "pause": {
+      "owner_phone": "você escreveu pelo celular",
+      "owner_panel": "você escreveu pelo painel",
+      "manual": "você pausou",
+      "unknown": "motivo não informado"
+    },
+    "escalation": {
+      "asks_human": "pediu para falar com uma pessoa",
+      "pricing": "pergunta sobre preços",
+      "complaint": "tem uma reclamação",
+      "billing": "assunto de faturamento",
+      "unknown_answer": "não soube o que responder",
+      "other": "outro motivo"
+    },
+    "proposals": {
+      "title": "Mensagens propostas",
+      "lead": "Acompanhamentos que o agente propõe enviar. Nada sai até você aprovar.",
+      "emptyTitle": "Não há propostas pendentes",
+      "emptyBody": "Quando o agente propuser um acompanhamento, você o verá aqui para aprovar, editar ou descartar.",
+      "noText": "Sem texto",
+      "editLabel": "Texto da mensagem",
+      "approve": "Aprovar e enviar",
+      "approveEdited": "Aprovar com alterações",
+      "edit": "Editar",
+      "reject": "Descartar",
+      "approved": "Mensagem aprovada: está na fila para envio.",
+      "rejected": "Proposta descartada."
+    },
+    "settings": {
+      "title": "Ajustes do agente",
+      "lead": "Como o agente vai trabalhar quando for ativado. Você já pode deixá-lo pronto.",
+      "agentTitle": "Agente do WhatsApp",
+      "agentHelp": "Liga ou desliga o agente em todas as conversas.",
+      "agentUnavailable": "Disponível quando o agente for ativado.",
+      "facts": "Dados aprovados",
+      "factsHelp": "A única coisa que o agente poderá citar além da ficha do MESAPAY: preços quando existirem, horários, promoções. Se algo não estiver aqui, o agente passa para você.",
+      "factsVersion": "Versão {version}",
+      "debounce": "Espera para agrupar mensagens (segundos)",
+      "debounceHelp": "Se o contato mandar várias mensagens seguidas, o agente espera esse tempo para responder tudo junto.",
+      "maxDebounce": "Espera máxima (segundos)",
+      "maxDebounceHelp": "Mesmo que continuem chegando mensagens, responde no máximo nesse tempo.",
+      "pause": "Pausa depois de você escrever (horas)",
+      "pausePlaceholder": "Até você retomar",
+      "pauseHelp": "Se você escrever em uma conversa, o agente pausa nela. Vazio: até você retomar.",
+      "budget": "Respostas do agente por dia",
+      "budgetHelp": "Limite diário para controlar o custo. Com 0 o agente não responde.",
+      "hours": "Horário de resposta",
+      "hoursAlways": "Responder a qualquer hora",
+      "hoursDays": "Dias",
+      "from": "De",
+      "to": "Até",
+      "hoursZone": "Horário da Colômbia.",
+      "followUp": "Acompanhamentos no modo suporte",
+      "followUpDays": "Dias sem conversa para propor um acompanhamento",
+      "followUpPlaceholder": "Por exemplo: 7, 30",
+      "followUpHelp": "Até cinco valores, em ordem crescente, separados por vírgulas. Vazio: sem acompanhamentos.",
+      "followUpApproval": "Pedir minha aprovação antes de enviar cada acompanhamento",
+      "followUpInvalid": "Escreva os dias como números separados por vírgulas.",
+      "save": "Salvar ajustes",
+      "saved": "Ajustes salvos."
+    },
+    "days": {
+      "0": "Dom",
+      "1": "Seg",
+      "2": "Ter",
+      "3": "Qua",
+      "4": "Qui",
+      "5": "Sex",
+      "6": "Sáb"
+    },
+    "help": "Como funciona"
   }
 }

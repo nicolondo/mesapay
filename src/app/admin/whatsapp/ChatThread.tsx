@@ -61,9 +61,8 @@ export function ChatThread({ chatId, onBack, onChanged }: {
   }, [load]);
   usePolling(load, 5_000);
 
-  useEffect(() => {
-    if (latest && older.length === 0) setHasOlder(latest.hasMore);
-  }, [latest, older.length]);
+  // Sin páginas viejas cargadas, lo dice la página más reciente.
+  const canLoadOlder = older.length ? hasOlder : latest?.hasMore ?? false;
 
   const messages = (() => {
     const fresh = latest?.messages ?? [];
@@ -206,7 +205,7 @@ export function ChatThread({ chatId, onBack, onChanged }: {
 
       <div className="wa-messages" ref={scroller} tabIndex={0} aria-label={t("thread.messagesLabel")}
         onScroll={e => { const el = e.currentTarget; stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>
-        {hasOlder && !excluded && (
+        {canLoadOlder && !excluded && (
           <div className="wa-load-older">
             <button type="button" className="mp-btn mp-btn--xs mp-btn--ghost" onClick={loadOlder} disabled={loadingOlder} aria-busy={loadingOlder}>
               {loadingOlder ? t("loading") : t("thread.loadOlder")}
@@ -242,6 +241,9 @@ export function ChatThread({ chatId, onBack, onChanged }: {
                   </button>
                 )}
               </span>
+              {item.errorCode && (item.status === "failed" || item.status === "uncertain") && (
+                <span className="wa-bubble-help">{t(`outboxError.${item.errorCode}`)}</span>
+              )}
               {item.status === "uncertain" && <span className="wa-bubble-help">{t("send.uncertainHelp")}</span>}
             </li>
           ))}
@@ -331,7 +333,7 @@ function StateBanner({ chat, busy, onResume, onAllowContact, onInclude }: {
         <div className="min-w-0">
           <p>{escalated
             ? t("banner.escalated", { reason: t(`escalation.${chat.escalationCode ?? "other"}`) })
-            : t("banner.paused", { reason: t(`pause.${chat.pauseCode ?? "other"}`) })}</p>
+            : t("banner.paused", { reason: t(`pause.${chat.pauseCode ?? "unknown"}`) })}</p>
           {escalated && chat.escalationNote && <p className="mt-1 text-sm text-op-muted">{chat.escalationNote}</p>}
         </div>
         <button type="button" className="mp-btn mp-btn--sm mp-btn--secondary" onClick={onResume} disabled={busy}>{t("banner.resume")}</button>

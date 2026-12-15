@@ -74,7 +74,13 @@ export function ChatList({ activeId, onOpen, onProposals, refreshKey }: {
     queueMicrotask(() => { if (active) { setChats(null); void loadFirst(true); } });
     return () => { active = false; };
   }, [loadFirst]);
-  useEffect(() => { if (refreshKey) void loadFirst(false); }, [refreshKey, loadFirst]);
+  // Un cambio hecho en el hilo (modo, exclusión, envío) refresca la lista.
+  useEffect(() => {
+    if (!refreshKey) return;
+    let active = true;
+    queueMicrotask(() => { if (active) void loadFirst(false); });
+    return () => { active = false; };
+  }, [refreshKey, loadFirst]);
   usePolling(() => loadFirst(false), 10_000);
 
   async function loadMore() {

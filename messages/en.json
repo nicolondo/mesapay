@@ -5818,7 +5818,8 @@
     "pm_kushki_bre_b_description": "MESAPAY shows a QR with the amount and the customer pays it from their bank app. Charges through Kushki's Bre-B merchant (separate keys).",
     "pmBetaBadge": "Beta",
     "pmBreBNeedsCredentials": "To turn it on, first add the merchant's Bre-B credentials.",
-    "pmBreBGoToCredentials": "Go to credentials"
+    "pmBreBGoToCredentials": "Go to credentials",
+    "navWhatsapp": "WhatsApp"
   },
   "myAccount": {
     "title": "My account",
@@ -12812,5 +12813,290 @@
     "apply": "Apply change",
     "owner": "User: {email}",
     "revokeAll": "Revoke all grants for this client and user"
+  },
+  "adminWhatsapp": {
+    "eyebrow": "Platform · sales channel",
+    "title": "WhatsApp",
+    "tabsLabel": "WhatsApp sections",
+    "loading": "Loading…",
+    "working": "One moment…",
+    "cancel": "Cancel",
+    "close": "Close",
+    "retry": "Try again",
+    "tabs": {
+      "chats": "Chats",
+      "propuestas": "Proposals",
+      "conexion": "Connection",
+      "ajustes": "Settings",
+      "pendingCount": "{count, plural, one {# pending proposal} other {# pending proposals}}"
+    },
+    "errors": {
+      "forbidden": "You don't have access to this WhatsApp inbox.",
+      "invalid": "Check the details: something isn't valid.",
+      "not_found": "It no longer exists or someone resolved it first. We reloaded the information.",
+      "version_conflict": "The chat changed while you were viewing it. We loaded the latest; please try again.",
+      "chat_unavailable": "This chat is excluded: include it again to write or change the agent.",
+      "opted_out": "This contact asked not to be contacted. Allow contacting them again first.",
+      "key_conflict": "That send was already recorded with different text. Write the message again.",
+      "not_retryable": "That send can no longer be retried.",
+      "owner_taken": "Another administrator already linked this WhatsApp.",
+      "agent_unavailable": "The agent isn't available yet.",
+      "rate_limited": "Too many actions in a row. Wait a minute.",
+      "network": "Can't reach the server. Check your internet connection.",
+      "unknown": "Something went wrong. Please try again."
+    },
+    "connection": {
+      "eyebrow": "Linked device",
+      "title": "WhatsApp connection",
+      "state": {
+        "disconnected": "Disconnected",
+        "pairing": "Waiting for scan",
+        "connecting": "Connecting",
+        "open": "Connected",
+        "logged_out": "Logged out",
+        "error": "Error",
+        "service_down": "Service stopped"
+      },
+      "describe": {
+        "disconnected": "MESAPAY isn't connected to any WhatsApp. Link your number to see your chats here.",
+        "pairing": "Scan the code with the phone that has the WhatsApp you want to link.",
+        "connecting": "We're connecting to WhatsApp. This can take a few seconds.",
+        "open": "WhatsApp is connected. New messages arrive in the chat list automatically.",
+        "logged_out": "The session ended. To reconnect you need to scan a new code.",
+        "error": "The connection failed. You can try linking again.",
+        "service_down": "The service that keeps the connection isn't responding. Messages aren't received or sent until it's back."
+      },
+      "name": "Name",
+      "number": "Number",
+      "since": "Connected since",
+      "lastSignal": "Last signal from the service: {date}.",
+      "qrAlt": "QR code to link WhatsApp",
+      "scanTitle": "How to scan it",
+      "step1": "Open WhatsApp on the phone.",
+      "step2": "Go to Settings (on iPhone) or the ⋮ menu (on Android) and tap Linked devices.",
+      "step3": "Tap Link a device.",
+      "step4": "Point the camera at this code.",
+      "expiresIn": "The code changes in {seconds, plural, one {# second} other {# seconds}}.",
+      "qrRefreshing": "Generating a new code…",
+      "link": "Link WhatsApp",
+      "unlink": "Unlink",
+      "riskTitle": "Before linking",
+      "riskBody": "Linking with a QR code works the same way as WhatsApp Web. WhatsApp may block the number if it detects automated messages. We recommend a line dedicated to MESAPAY rather than your personal number.",
+      "unlinkTitle": "Unlink WhatsApp?",
+      "unlinkBody": "The saved session is deleted and MESAPAY stops receiving and sending messages. Saved chats are kept. To reconnect you'll have to scan a new code.",
+      "unlinkConfirm": "Yes, unlink"
+    },
+    "connectionError": {
+      "logged_out": "WhatsApp ended the session from the phone.",
+      "connection_replaced": "This session was opened somewhere else and WhatsApp closed this one.",
+      "wa_web_version_rejected": "WhatsApp rejected the connection version. The service needs an update.",
+      "network_retry": "There was a network problem. The service is retrying.",
+      "auth_failed": "WhatsApp didn't accept the saved session. Link again.",
+      "logout_failed": "The session couldn't be closed in WhatsApp. Check Linked devices on the phone."
+    },
+    "list": {
+      "label": "Chats",
+      "search": "Search chats",
+      "searchPlaceholder": "Search by name, number or prospect",
+      "modeFilter": "Filter by agent mode",
+      "statusFilter": "Filter by status",
+      "allModes": "All modes",
+      "allStatuses": "All statuses",
+      "linked": "With prospect",
+      "unlinked": "Without prospect",
+      "selectVisible": "Select visible",
+      "hint": "Shift + click selects a range",
+      "noMatches": "No chats match your search.",
+      "emptyTitle": "No chats yet",
+      "emptyBody": "Once WhatsApp is connected, your conversations will appear here.",
+      "unknownContact": "Unnamed contact",
+      "selectChat": "Select {name}",
+      "excludedPreview": "Excluded: its content isn't saved",
+      "noPreview": "No text messages",
+      "leadTag": "Prospect",
+      "loadMore": "Load more chats"
+    },
+    "mode": {
+      "off": "Agent off",
+      "sales": "Sales mode",
+      "support": "Support mode"
+    },
+    "badge": {
+      "paused": "Paused by you",
+      "escalated": "Escalated",
+      "opted_out": "Do not contact",
+      "excluded": "Excluded"
+    },
+    "bulk": {
+      "label": "Actions for selected chats",
+      "count": "{count, plural, one {# chat selected} other {# chats selected}}",
+      "outside": "{count, plural, one {# out of view} other {# out of view}}",
+      "sales": "Agent in sales",
+      "support": "Agent in support",
+      "off": "Turn agent off",
+      "exclude": "Exclude",
+      "clear": "Clear selection",
+      "result": "{updated, plural, one {# chat updated} other {# chats updated}}{skipped, plural, =0 {.} one {; # skipped (excluded, do not contact or no longer exists).} other {; # skipped (excluded, do not contact or no longer exist).}}",
+      "excludeTitle": "{count, plural, one {Exclude # chat?} other {Exclude # chats?}}",
+      "excludeConfirm": "{count, plural, one {Exclude # chat} other {Exclude # chats}}"
+    },
+    "exclude": {
+      "title": "Exclude this chat?",
+      "body": "Everything saved from the conversation (messages, preview and summary) is deleted and MESAPAY stops saving its new messages. The agent stays off. You can include it again, but deleted content can't be recovered.",
+      "confirm": "Yes, exclude and delete"
+    },
+    "thread": {
+      "pick": "Choose a chat to see the conversation.",
+      "back": "Back to the list",
+      "lead": "Prospect: {name}",
+      "noLead": "No prospect in the CRM",
+      "exclude": "Exclude",
+      "modeLabel": "Agent mode in this chat",
+      "agentLater": "The agent starts replying once it's activated.",
+      "messagesLabel": "Messages",
+      "loadOlder": "Load earlier messages",
+      "empty": "No messages in this chat yet.",
+      "excludedEmpty": "This chat is excluded: its content isn't saved.",
+      "history": "Imported history",
+      "liveFromHere": "Live messages from here"
+    },
+    "author": {
+      "contact": "Contact",
+      "agent": "Agent",
+      "owner_phone": "You, from the phone",
+      "owner_panel": "You, from the panel",
+      "system": "System"
+    },
+    "kind": {
+      "text": "Text",
+      "image": "Image",
+      "video": "Video",
+      "audio": "Audio",
+      "document": "Document",
+      "sticker": "Sticker",
+      "location": "Location",
+      "reaction": "Reaction",
+      "other": "Other message type"
+    },
+    "delivery": {
+      "sent": "Sent",
+      "delivered": "Delivered",
+      "read": "Read",
+      "failed": "Not delivered"
+    },
+    "send": {
+      "queued": "Queued",
+      "sending": "Sending…",
+      "failed": "Not sent",
+      "uncertain": "Unconfirmed",
+      "retry": "Try again",
+      "resend": "Send again",
+      "uncertainHelp": "We don't know if it arrived. We don't resend it automatically to avoid duplicates: check the chat on the phone before sending it again.",
+      "resendTitle": "Send again?",
+      "resendBody": "If the message did arrive, the contact will receive it twice. Check the chat on the phone first."
+    },
+    "outboxError": {
+      "offline": "WhatsApp wasn't connected.",
+      "timeout": "WhatsApp took too long to respond.",
+      "lease_lost": "The service restarted while sending.",
+      "missing_ack": "WhatsApp didn't confirm the send.",
+      "chat_or_socket_changed": "The connection changed while sending.",
+      "state_changed": "The chat changed before sending.",
+      "ack_timeout": "WhatsApp's confirmation didn't arrive in time.",
+      "send_interrupted": "The send was interrupted.",
+      "presence_failed": "The send couldn't be prepared."
+    },
+    "composer": {
+      "label": "Message",
+      "placeholder": "Write a message",
+      "send": "Send",
+      "sending": "Sending…",
+      "help": "Enter sends; Shift + Enter adds a line break. It's sent from your linked WhatsApp."
+    },
+    "allowContact": {
+      "action": "Allow contact again",
+      "title": "Allow contacting again?",
+      "body": "This contact asked not to receive messages. Only do this if they asked you again. The agent stays off until you choose a mode.",
+      "confirm": "Yes, allow"
+    },
+    "banner": {
+      "excluded": "This chat is excluded: its messages aren't saved and the agent doesn't act.",
+      "include": "Include again",
+      "optedOut": "This contact asked not to be contacted. The agent doesn't write to them.",
+      "paused": "The agent is paused: {reason}.",
+      "escalated": "The agent handed this chat to you: {reason}.",
+      "resume": "Resume agent"
+    },
+    "pause": {
+      "owner_phone": "you wrote from the phone",
+      "owner_panel": "you wrote from the panel",
+      "manual": "you paused it",
+      "unknown": "no reason given"
+    },
+    "escalation": {
+      "asks_human": "asked to talk to a person",
+      "pricing": "asks about pricing",
+      "complaint": "has a complaint",
+      "billing": "billing topic",
+      "unknown_answer": "didn't know how to answer",
+      "other": "other reason"
+    },
+    "proposals": {
+      "title": "Proposed messages",
+      "lead": "Follow-ups the agent proposes to send. Nothing goes out until you approve it.",
+      "emptyTitle": "No pending proposals",
+      "emptyBody": "When the agent proposes a follow-up, you'll see it here to approve, edit or discard.",
+      "noText": "No text",
+      "editLabel": "Message text",
+      "approve": "Approve and send",
+      "approveEdited": "Approve with changes",
+      "edit": "Edit",
+      "reject": "Discard",
+      "approved": "Message approved: it's queued to be sent.",
+      "rejected": "Proposal discarded."
+    },
+    "settings": {
+      "title": "Agent settings",
+      "lead": "How the agent will work once it's activated. You can set it up now.",
+      "agentTitle": "WhatsApp agent",
+      "agentHelp": "Turn the agent on or off in every chat.",
+      "agentUnavailable": "Available once the agent is activated.",
+      "facts": "Approved facts",
+      "factsHelp": "The only thing the agent can quote besides the MESAPAY product sheet: prices when they exist, hours, promotions. If something isn't here, the agent hands it to you.",
+      "factsVersion": "Version {version}",
+      "debounce": "Wait to group messages (seconds)",
+      "debounceHelp": "If the contact sends several messages in a row, the agent waits this long to answer them together.",
+      "maxDebounce": "Maximum wait (seconds)",
+      "maxDebounceHelp": "Even if messages keep arriving, it answers within this time.",
+      "pause": "Pause after you write (hours)",
+      "pausePlaceholder": "Until you resume",
+      "pauseHelp": "If you write in a chat, the agent pauses there. Empty: until you resume it.",
+      "budget": "Agent replies per day",
+      "budgetHelp": "Daily cap to control cost. With 0 the agent doesn't reply.",
+      "hours": "Reply hours",
+      "hoursAlways": "Reply at any time",
+      "hoursDays": "Days",
+      "from": "From",
+      "to": "To",
+      "hoursZone": "Colombia time.",
+      "followUp": "Follow-ups in support mode",
+      "followUpDays": "Days without conversation before proposing a follow-up",
+      "followUpPlaceholder": "For example: 7, 30",
+      "followUpHelp": "Up to five values, ascending, separated by commas. Empty: no follow-ups.",
+      "followUpApproval": "Ask for my approval before sending each follow-up",
+      "followUpInvalid": "Write the days as numbers separated by commas.",
+      "save": "Save settings",
+      "saved": "Settings saved."
+    },
+    "days": {
+      "0": "Sun",
+      "1": "Mon",
+      "2": "Tue",
+      "3": "Wed",
+      "4": "Thu",
+      "5": "Fri",
+      "6": "Sat"
+    },
+    "help": "How it works"
   }
 }

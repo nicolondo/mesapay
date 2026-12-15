@@ -882,7 +882,7 @@ it("revalidates human intervention while the judge decides", async () => {
   expect(await queue(c.id)).toHaveLength(0);
 });
 
-it.each(["closed", "pending logout"] as const)("blocks scheduling and claiming with a stale true flag (%s)", async kind => {
+it.each(["closed", "pending logout"] as const)("defers claiming even with a stale true flag (%s)", async kind => {
   const c = await chat();
   await incoming(c.id);
   await db.waConnection.update({ where: { id: "platform" },
@@ -890,7 +890,8 @@ it.each(["closed", "pending logout"] as const)("blocks scheduling and claiming w
   expect(await run()).toBe(false);
   const next = await chat();
   await incoming(next.id);
-  expect((await current(next.id)).agentState).toBe("idle");
+  expect((await current(next.id)).agentState).toBe("pending");
+  expect(await run()).toBe(false);
   expect(send).not.toHaveBeenCalled();
   expect(review).not.toHaveBeenCalled();
 });
@@ -1027,4 +1028,46 @@ it("waits for the new lease holder to open before recovering orphaned runs and b
     expect(await run()).toBe(true);
     expect(await queue(c.id)).toHaveLength(1);
   } finally { await worker.stop(); }
+});
+
+it("drains encrypted live traffic before reconnecting and answers it once when open", async () => {
+  const c = await chat();
+  await release(owner, epoch);
+  const first = new FakeTransport(), next = new FakeTransport();
+  const prior = new WhatsAppWorker(async () => first, { agent: send, judge: review });
+  const restarted = new WhatsAppWorker(async () => next, { agent: send, judge: review });
+  const text = "mensaje durante el despliegue";
+  try {
+    expect(await prior.start()).toBe(true);
+    await prior.control();
+    await first.emit({ type: "open" });
+    prior.requestStop();
+    await first.emit({ type: "message", message: { jid: c.jid, messageId: randomUUID(),
+      text, timestampMs: +await databaseNow(), fromMe: false, kind: "text" } });
+    await prior.stop();
+    const batch = await db.waHistoryBatch.findFirstOrThrow({ where: { jid: c.jid, live: true } });
+    expect(batch.payloadEnc).not.toContain(text);
+    expect(await restarted.start()).toBe(true);
+    const state = await readConnection();
+    epoch = state.leaseEpoch;
+    expect(state).toMatchObject({ status: "connecting", agentEnabled: true });
+    expect(await restarted.drain()).toBe(true);
+    expect(await restarted.drain()).toBe(false);
+    expect(await current(c.id)).toMatchObject({ agentState: "pending", replyDueAt: expect.any(Date) });
+    expect(await run()).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    expect(await queue(c.id)).toHaveLength(0);
+    await restarted.control();
+    await next.emit({ type: "open" });
+    expect(await run()).toBe(true);
+    expect(JSON.stringify(send.mock.calls[0][0].messages)).toContain(text);
+    await deliver(c.id, next);
+    expect(await run()).toBe(false);
+    expect(next.sent.map(m => m.text)).toEqual(["Hola"]);
+    expect(await db.waHistoryBatch.count({ where: { jid: c.jid } })).toBe(0);
+  } finally {
+    await prior.stop();
+    await restarted.stop();
+    await db.waHistoryBatch.deleteMany({ where: { jid: c.jid } });
+  }
 });

@@ -13,6 +13,13 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
+import {
+  scrollDialogBodyScroll,
+  scrollDialogScrollPadOp,
+  scrollDialogStickyFooterOp,
+  scrollDialogStickyHeaderOp,
+  scrollDialogStickyHeaderOpWide,
+} from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
 import { formatDate, formatMoney, formatNumber, pesosToCents } from "@/lib/format";
 import { conceptRateBps } from "@/lib/erp/retencionesCore";
@@ -737,13 +744,13 @@ export function ExpenseSheet({
         // Más ancha en escritorio: los campos van de a dos o tres por fila y
         // el formulario cabe casi sin desplazarse. Las acciones quedan fijas
         // abajo (ver el pie), así Guardar siempre está a la vista.
-        className="w-full md:max-w-2xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pt-5 sm:px-6 max-h-[92dvh] overflow-y-auto overscroll-contain"
+        className="w-full md:max-w-2xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh] flex flex-col overflow-hidden overscroll-contain"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label={title}
       >
-        <div className="flex items-start justify-between gap-3 mb-4">
+        <div className={scrollDialogStickyHeaderOpWide}>
           <div className="min-w-0">
             <h2 className="font-display text-2xl">{title}</h2>
             <p className="text-xs text-op-muted mt-0.5">{subtitle}</p>
@@ -760,6 +767,9 @@ export function ExpenseSheet({
           </button>
         </div>
 
+        {/* Sin relleno abajo: el pie fijo lleva el suyo (con área segura);
+            con relleno, el contenido asomaba por debajo del pie. */}
+        <div className={`${scrollDialogBodyScroll} px-5 pt-4 sm:px-6`}>
         <div className="space-y-3">
           {/* Lo esencial en una grilla: escritorio, Categoría | Fecha y
               Proveedor | Valor; celular, Categoría, Proveedor y Valor | Fecha. */}
@@ -1307,7 +1317,7 @@ export function ExpenseSheet({
               la franja del indicador de inicio en la PWA de iOS (env() = 0
               en escritorio). */}
           <div
-            className="sticky bottom-0 z-10 -mx-5 sm:-mx-6 px-5 sm:px-6 pt-3 mt-1 border-t border-op-border bg-op-surface flex flex-col gap-3 sm:flex-row sm:items-center"
+            className={scrollDialogStickyFooterOp + " flex flex-col gap-3 sm:flex-row sm:items-center"}
             style={{ paddingBottom: "calc(1rem + env(safe-area-inset-bottom, 0px))" }}
           >
             {expense && (
@@ -1348,6 +1358,7 @@ export function ExpenseSheet({
               </button>
             </div>
           </div>
+        </div>
         </div>
       </div>
 
@@ -1671,14 +1682,13 @@ export function SupplierQuickCreate({
       onClick={(e) => e.stopPropagation()}
     >
       <div
-        className="w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[88dvh] overflow-y-auto overscroll-contain"
-        style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))" }}
+        className="w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[88dvh] flex flex-col overflow-hidden overscroll-contain"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label={t("supplierNewTitle")}
       >
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOp}>
           <h3 className="font-display text-xl">{t("supplierNewTitle")}</h3>
           <button
             type="button"
@@ -1689,6 +1699,10 @@ export function SupplierQuickCreate({
             {"✕"}
           </button>
         </div>
+        <div
+          className={`${scrollDialogBodyScroll} ${scrollDialogScrollPadOp}`}
+          style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))" }}
+        >
         <p className="text-xs text-op-muted mb-4">{t("supplierNewIntro")}</p>
 
         <div className="space-y-3">
@@ -1808,6 +1822,7 @@ export function SupplierQuickCreate({
               {busy ? t("saving") : t("supplierCreateSubmit")}
             </button>
           </div>
+        </div>
         </div>
       </div>
     </div>

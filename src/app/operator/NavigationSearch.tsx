@@ -141,7 +141,7 @@ export function NavigationSearch({
           onClose={() => setOpen(false)}
           className="mp-command"
         >
-          <div className="flex items-center gap-3 border-b border-op-border p-4">
+          <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-op-border bg-op-surface p-4">
             <Icon name="search" className="shrink-0 text-op-muted" />
             <div className="mp-command-search min-w-0 flex-1">
               <input

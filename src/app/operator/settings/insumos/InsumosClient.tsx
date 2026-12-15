@@ -28,6 +28,11 @@ import { IngredientDeleteDialog } from "@/components/IngredientDeleteDialog";
 import { skippedIngredientsText, type BulkDeleteResult } from "@/lib/erp/ingredientDeletionText";
 import { BulkDeleteIngredientsDialog } from "./BulkDeleteIngredientsDialog";
 import { IngredientDeletePanel } from "./IngredientDeletePanel";
+import {
+  scrollDialogBodyScroll,
+  scrollDialogScrollPadOp,
+  scrollDialogStickyHeaderOp,
+} from "@/components/ui/scrollDialogStickyHeader";
 import { InsumosTable } from "./InsumosTable";
 import { InsumosCards } from "./InsumosCards";
 import { BulkTaxPicker, BULK_TAX_UNCHOSEN, IngredientTaxPicker, useLineTaxLabel, type BulkTaxChoice } from "./IngredientTaxPicker";
@@ -1353,10 +1358,10 @@ function IngredientSheet({
         role="dialog"
         aria-modal="true"
         aria-label={editing ? t("editIngredient") : t("newIngredient")}
-        className="w-full md:max-w-lg bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[90dvh] overflow-y-auto"
+        className="w-full md:max-w-lg bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[90dvh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-4">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">
             {editing ? t("editIngredient") : t("newIngredient")}
           </h2>
@@ -1370,6 +1375,7 @@ function IngredientSheet({
           </button>
         </div>
 
+        <div className={`${scrollDialogBodyScroll} ${scrollDialogScrollPadOp}`}>
         <form onSubmit={submit} className="space-y-3">
           <fieldset disabled={busy || !!stockReset} hidden={!!stockReset} className="space-y-3 min-w-0">
           <Field label={t("fieldName")} required>
@@ -1593,6 +1599,7 @@ function IngredientSheet({
           </div>
           )}
         </form>
+        </div>
       </div>
     </div>
   );

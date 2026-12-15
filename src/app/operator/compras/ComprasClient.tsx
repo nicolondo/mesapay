@@ -35,6 +35,11 @@ import { sanitizeDecimalInput } from "@/lib/decimalInput";
 import { parseDiscountInput, persistedOrderDiscounts, resolveOrderDiscounts } from "@/lib/erp/purchaseDiscount";
 import { retentionTotalCents } from "@/lib/erp/purchaseRetentions";
 import { useLocale, useTranslations } from "next-intl";
+import {
+  scrollDialogBodyScroll,
+  scrollDialogStickyHeaderOp,
+  scrollDialogStickyHeaderOpGap2,
+} from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
 import { formatDate, formatMoney, pesosToCents } from "@/lib/format";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -748,20 +753,21 @@ function SuggestedSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t("suggestedTitle")}</h2>
           <button
             type="button"
             onClick={onClose}
             className="text-op-muted text-sm shrink-0 min-h-[44px] min-w-[44px] -mt-2 -mr-2"
-            aria-label={t("cancel")}
+            aria-label={t("closeSheet")}
           >
             {"✕"}
           </button>
         </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5">
         <p className="text-[11px] text-op-muted mb-4">{t("suggestedHint")}</p>
 
         {loadErr === "module" ? (
@@ -943,6 +949,7 @@ function SuggestedSheet({
                 : t("suggestedCreate", { count: groups.length })}
             </button>
           )}
+        </div>
         </div>
       </div>
     </div>
@@ -1312,6 +1319,14 @@ function InvoiceReviewSheet({
 
   const { uploadId, fileUrl, extraction, match } = result;
   const isPdf = /\.pdf(\?|$)/i.test(fileUrl);
+  /** En móvil: contraer la evidencia para llegar antes a los campos. */
+  const [previewCompact, setPreviewCompact] = useState(false);
+  // Desde md la evidencia queda fija arriba del cuerpo: su alto (más el
+  // enlace «Ver PDF») cabe entre la cabecera y el pie fijo de totales, si no
+  // el final del recorrido le cortaba la parte de arriba.
+  const previewMediaClass = previewCompact
+    ? "w-full h-36 md:h-[calc(92dvh-18.5rem)]"
+    : "w-full h-[65dvh] md:h-[calc(92dvh-18.5rem)]";
 
   // Proveedor: emparejado o crear nuevo (toggle entre existente/nuevo).
   const [supplier, setSupplier] = useState<SupplierRef | null>(
@@ -1913,32 +1928,43 @@ function InvoiceReviewSheet({
         role="dialog"
         aria-modal="true"
         aria-label={t("invReviewTitle")}
-        className="w-full md:max-w-3xl xl:max-w-[1360px] bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border px-5 pt-5 max-h-[92dvh] overflow-y-auto"
+        className="w-full md:max-w-3xl xl:max-w-[1360px] bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <fieldset disabled={busy} className="min-w-0">
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t("invReviewTitle")}</h2>
           <button
             type="button"
             onClick={closeReview}
+            disabled={busy}
             className="text-op-muted text-sm shrink-0 min-h-[44px] min-w-[44px] -mt-2 -mr-2"
             aria-label={t("cancel")}
           >
             {"✕"}
           </button>
         </div>
+        {/* Sin relleno abajo: el pie fijo lleva el suyo; con relleno, el
+            contenido asomaba por debajo del pie al desplazar. */}
+        <div className={`${scrollDialogBodyScroll} px-5 pt-4`}>
+        <fieldset disabled={busy} className="min-w-0">
         <p className="text-[11px] text-op-muted mb-4">{t("invReviewHint")}</p>
 
-        <div className="grid md:grid-cols-2 gap-4">
+        <div className="grid md:grid-cols-2 gap-4 items-start">
           {/* Evidencia: imagen o PDF original */}
-          <div className="order-1 md:order-2">
+          <div className="order-1 md:order-2 md:sticky md:top-0 md:self-start z-[1] min-w-0">
+            <button
+              type="button"
+              className="md:hidden mb-2 text-xs font-medium text-terracotta min-h-[44px]"
+              onClick={() => setPreviewCompact((c) => !c)}
+            >
+              {previewCompact ? t("invReviewPreviewExpand") : t("invReviewPreviewCollapse")}
+            </button>
             {isPdf ? (
               <div className="rounded-2xl border border-op-border overflow-hidden bg-op-bg">
                 <iframe
                   src={fileUrl}
                   title={t("invReviewImageAlt")}
-                  className="w-full h-56 md:h-[min(56dvh,440px)]"
+                  className={previewMediaClass}
                 />
                 <a
                   href={fileUrl}
@@ -1960,7 +1986,7 @@ function InvoiceReviewSheet({
                 <img
                   src={fileUrl}
                   alt={t("invReviewImageAlt")}
-                  className="w-full max-h-[70dvh] object-contain"
+                  className={`${previewMediaClass} object-contain`}
                 />
               </a>
             )}
@@ -2363,6 +2389,7 @@ function InvoiceReviewSheet({
           </div>
         </div>
         </fieldset>
+        </div>
       </div>
     </div>
   );
@@ -2669,7 +2696,7 @@ function OrderDetailSheet({
       }}
     >
       <div
-        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Recorrido de la lista: «3 de 28» + flechas (también para quien no
@@ -2678,7 +2705,7 @@ function OrderDetailSheet({
             compra. En los extremos la flecha se deshabilita: sin dar la
             vuelta ni saltar de página. */}
         {(position || onPrev || onNext) && (
-          <div className="-mt-2 -mr-2 mb-1 flex items-center justify-end gap-0.5">
+          <div className="shrink-0 flex items-center justify-end gap-0.5 px-3 pt-2">
             <button
               type="button"
               onClick={onPrev ?? undefined}
@@ -2706,6 +2733,39 @@ function OrderDetailSheet({
             </button>
           </div>
         )}
+        {/* La cabecera (con la ✕) está también mientras carga o si falla. */}
+        <div className={scrollDialogStickyHeaderOpGap2}>
+          <div className="flex items-center gap-2 min-w-0">
+            {!loadErr && order !== null && (
+              <>
+                <h2 className="font-display text-2xl shrink-0">
+                  {t("poNumber", { number: padNumber(order.number) })}
+                </h2>
+                <StatusChip status={order.status} />
+              </>
+            )}
+          </div>
+          <div className="flex items-center shrink-0 -mt-1 -mr-2">
+            {!loadErr && order !== null && order.status === "draft" && !editing && (
+              <button
+                type="button"
+                onClick={startEdit}
+                className="min-h-[44px] px-3 rounded-full text-[11px] font-medium text-op-muted hover:text-ink"
+              >
+                {t("edit")}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-op-muted text-sm min-h-[44px] min-w-[44px]"
+              aria-label={t("closeSheet")}
+            >
+              {"✕"}
+            </button>
+          </div>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pt-4 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5">
         {loadErr ? (
           <div className="text-xs text-danger">{t("errLoadFailed")}</div>
         ) : order === null ? (
@@ -2714,33 +2774,7 @@ function OrderDetailSheet({
           </div>
         ) : (
           <>
-            <div className="flex items-start justify-between gap-2 mb-1">
-              <div className="flex items-center gap-2 min-w-0">
-                <h2 className="font-display text-2xl shrink-0">
-                  {t("poNumber", { number: padNumber(order.number) })}
-                </h2>
-                <StatusChip status={order.status} />
-              </div>
-              <div className="flex items-center shrink-0 -mt-1 -mr-2">
-                {order.status === "draft" && !editing && (
-                  <button
-                    type="button"
-                    onClick={startEdit}
-                    className="min-h-[44px] px-3 rounded-full text-[11px] font-medium text-op-muted hover:text-ink"
-                  >
-                    {t("edit")}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="text-op-muted text-sm min-h-[44px] min-w-[44px]"
-                  aria-label={t("cancel")}
-                >
-                  {"✕"}
-                </button>
-              </div>
-            </div>
+            
 
             <div className="text-sm font-medium mb-0.5 truncate">
               {order.supplier.name}
@@ -3248,6 +3282,7 @@ function OrderDetailSheet({
             )}
           </>
         )}
+        </div>
       </div>
     </div>
   );
@@ -3555,10 +3590,10 @@ function ReceiveSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t("receiveGoods")}</h2>
           <button
             type="button"
@@ -3569,6 +3604,7 @@ function ReceiveSheet({
             {"✕"}
           </button>
         </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5">
         <p className="text-[11px] text-op-muted mb-4">{t("receiveHint")}</p>
 
         {pending.length === 0 ? (
@@ -3789,6 +3825,7 @@ function ReceiveSheet({
           >
             {busy ? t("receiving") : t("receiveSubmit")}
           </button>
+        </div>
         </div>
       </div>
     </div>
@@ -4040,10 +4077,10 @@ function RegisterPaymentSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t("registerPaymentTitle")}</h2>
           <button
             type="button"
@@ -4054,6 +4091,7 @@ function RegisterPaymentSheet({
             {"✕"}
           </button>
         </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5">
         <div className="text-[11px] text-op-muted mb-4 truncate">
           {[
             t("poNumber", { number: padNumber(order.number) }),
@@ -4068,6 +4106,7 @@ function RegisterPaymentSheet({
           currency={currency}
           onDone={onDone}
         />
+        </div>
       </div>
     </div>
   );
@@ -4135,10 +4174,10 @@ function InvoiceSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 max-h-[92dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t("editInvoiceTitle")}</h2>
           <button
             type="button"
@@ -4149,6 +4188,7 @@ function InvoiceSheet({
             {"✕"}
           </button>
         </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5">
         <div className="text-[11px] text-op-muted mb-4 truncate">
           {[
             t("poNumber", { number: padNumber(order.number) }),
@@ -4199,6 +4239,7 @@ function InvoiceSheet({
           >
             {busy ? t("saving") : t("save")}
           </button>
+        </div>
         </div>
       </div>
     </div>

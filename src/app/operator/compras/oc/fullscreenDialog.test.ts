@@ -131,14 +131,27 @@ describe("diálogos a pantalla completa en el celular", () => {
     expect(leer("src/app/workspace.css")).toMatch(/\.mp-sheet\s*\{[^}]*padding-bottom:\s*env\(safe-area-inset-bottom/);
   });
 
+  it("el visor de evidencia en revisión de factura es más alto, queda fijo al desplazar y cabe sobre el pie en escritorio", () => {
+    const compras = leer("src/app/operator/compras/ComprasClient.tsx");
+    expect(compras).not.toMatch(/h-56 md:h-\[min\(56dvh,440px\)\]/);
+    expect(compras).toMatch(/h-\[65dvh\]/);
+    expect(compras).toMatch(/calc\(92dvh-18\.5rem\)/);
+    // La cabecera ya no está dentro del scroll: el visor se fija arriba del cuerpo.
+    expect(compras).toMatch(/md:sticky md:top-0/);
+    expect(compras).toMatch(/invReviewPreviewExpand/);
+  });
+
   it("las hojas de Compras reservan el área segura sólo mientras tocan el borde", () => {
     // Terminan en el borde inferior del viewport fijo; desde md: quedan
-    // centradas y ahí el relleno extra sería espacio muerto. La de
-    // revisión de factura lo pone en el pie pegajoso que lleva dentro.
+    // centradas y ahí el relleno extra sería espacio muerto. El relleno va
+    // en el cuerpo que desplaza (la raíz es una columna con la cabecera
+    // fuera del scroll). La de revisión de factura lo pone en el pie
+    // pegajoso que lleva dentro.
     const compras = leer("src/app/operator/compras/ComprasClient.tsx");
     const hojas = [...compras.matchAll(/rounded-t-3xl[^"]*max-h-\[92dvh\][^"]*/g)].map((m) => m[0]);
     expect(hojas.length).toBeGreaterThanOrEqual(6);
-    const conRelleno = hojas.filter((h) => /\bp-5\b/.test(h));
+    const cuerpos = [...compras.matchAll(/flex-1 min-h-0 overflow-y-auto[^"]*/g)].map((m) => m[0]);
+    const conRelleno = cuerpos.filter((h) => /env\(safe-area-inset-bottom/.test(h));
     expect(conRelleno.length).toBe(5);
     for (const hoja of conRelleno) {
       expect(hoja, `hoja sin área segura: ${hoja.slice(0, 60)}…`).toMatch(/env\(safe-area-inset-bottom/);

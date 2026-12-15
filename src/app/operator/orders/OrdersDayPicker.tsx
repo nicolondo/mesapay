@@ -85,14 +85,16 @@ export function OrdersDayPicker({ selectedDate, today, onSelect, onClose }: {
   }
 
   return (
-    <AppDialog label={t("dayPickerTitle")} onClose={onClose} placement="center" className="rounded-2xl border border-op-border bg-op-surface text-op-text shadow-xl">
-      <div className="p-4 sm:p-5">
-      <div className="mb-3 flex items-center justify-between gap-3">
+    <AppDialog label={t("dayPickerTitle")} onClose={onClose} placement="center" className="rounded-2xl border border-op-border bg-op-surface text-op-text shadow-xl overflow-hidden open:flex open:flex-col" style={{ overflowY: "hidden" }}>
+      {/* El <dialog> es la columna: la cabecera con la ✕ queda fuera del scroll del calendario. */}
+      <div className="flex min-h-0 flex-1 flex-col">
+      <div className="shrink-0 flex items-center justify-between gap-3 px-4 pt-4 pb-3 sm:px-5 sm:pt-5">
         <h2 className="font-display text-2xl">{t("dayPickerTitle")}</h2>
         <button type="button" onClick={onClose} aria-label={t("dayPickerClose")} className="mp-icobtn shrink-0">
           {"×"}
         </button>
       </div>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 sm:px-5 sm:pb-5">
       <div className="mb-3 grid grid-cols-[auto_1fr_auto] items-center gap-2">
         <button type="button" onClick={event => { event.currentTarget.focus({ preventScroll: true }); changeMonth(-1); }} aria-label={t("prevMonth")} className="mp-icobtn">
           {"←"}
@@ -152,6 +154,7 @@ export function OrdersDayPicker({ selectedDate, today, onSelect, onClose }: {
         </label>
         <button type="submit" className="mp-btn mp-btn--primary mp-btn--sm h-11">{t("dayPickerApply")}</button>
       </form>
+      </div>
       </div>
     </AppDialog>
   );

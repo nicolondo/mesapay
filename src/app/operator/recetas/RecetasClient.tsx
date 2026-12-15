@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
+import { scrollDialogStickyHeaderOp } from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
 import { formatDate, formatMoney, numberFormatter } from "@/lib/format";
 import { MAX_WASTE_PCT } from "@/lib/erp/recipes";
@@ -1668,10 +1669,10 @@ function SubRecipeSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[92dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-4">
+        <div className={scrollDialogStickyHeaderOp}>
           <div className="flex items-center gap-2 min-w-0">
             <h2 className="font-display text-2xl truncate">
               {sub ? sub.ingredientName : t("newSubRecipe")}
@@ -1691,6 +1692,7 @@ function SubRecipeSheet({
             {"✕"}
           </button>
         </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
 
         <div className="space-y-3">
           {/* Insumo output (solo al crear; al editar es el título) */}
@@ -1906,6 +1908,7 @@ function SubRecipeSheet({
               {busy ? t("saving") : t("save")}
             </button>
           </div>
+        </div>
         </div>
       </div>
     </div>

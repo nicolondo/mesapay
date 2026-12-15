@@ -851,7 +851,7 @@ function ManageTableSheet({
           <button
             type="button"
             onClick={onClose}
-            className="text-muted text-sm shrink-0"
+            className="text-muted text-sm shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center"
             aria-label={tr("close")}
           >
             {"✕"}

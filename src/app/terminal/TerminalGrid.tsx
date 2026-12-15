@@ -1,5 +1,6 @@
 "use client";
 
+import { scrollDialogStickyHeaderNestedBoneCenter } from "@/components/ui/scrollDialogStickyHeader";
 import { displayOrderCode } from "@/lib/orderCode";
 import { MoneyInput } from "@/components/MoneyInput";
 
@@ -613,7 +614,7 @@ function DetailSheet({
         className="w-full md:max-w-lg bg-bone text-ink rounded-t-3xl md:rounded-3xl max-h-[90dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="p-5 border-b border-hairline flex items-center justify-between">
+        <div className={scrollDialogStickyHeaderNestedBoneCenter}>
           <div>
             <div className="font-mono text-[10px] tracking-wider uppercase text-muted">
               {stateLabel}

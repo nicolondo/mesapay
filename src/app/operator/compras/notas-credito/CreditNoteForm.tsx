@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
+import { scrollDialogStickyHeaderOp } from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
 import { formatDate, formatMoney, formatNumber } from "@/lib/format";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -377,9 +378,9 @@ export function CreditNoteForm({
         role="dialog"
         aria-modal="true"
         aria-labelledby="credit-note-form-title"
-        className="w-full md:max-w-2xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[94dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-2xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[94dvh]"
       >
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 id="credit-note-form-title" className="font-display text-2xl">
             {t("formTitle")}
           </h2>
@@ -387,6 +388,7 @@ export function CreditNoteForm({
             {"✕"}
           </button>
         </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5">
         <p className="text-[12px] text-op-muted mb-4">{t("formHint")}</p>
 
         {/* Soporte + lectura con IA */}
@@ -744,13 +746,14 @@ export function CreditNoteForm({
           </p>
         )}
 
-        <div className="mt-5 flex gap-2 justify-end sticky bottom-0 bg-op-surface pt-2">
+        <div className="mt-5 flex gap-2 justify-end sticky bottom-0 bg-op-surface pt-2 pb-5">
           <button type="button" onClick={onClose} className="mp-btn mp-btn--ghost">
             {t("cancel")}
           </button>
           <button type="button" onClick={() => void save()} disabled={!canSave} className="mp-btn mp-btn--primary">
             {busy === "save" ? t("saving") : t("save")}
           </button>
+        </div>
         </div>
       </div>
     </div>

@@ -6,6 +6,7 @@ import { groupsPerOrder, orderPlace, orderPlaceLabel } from "@/lib/orders/orderP
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { scrollDialogStickyHeaderOpSpaceYCenter } from "@/components/ui/scrollDialogStickyHeader";
 import { fmtCOP } from "@/lib/format";
 import { terminalChargeOutcomeText } from "@/components/payments/TerminalAmountNote";
 import { useVisibleEventSource } from "@/lib/useVisibleEventSource";
@@ -669,10 +670,10 @@ export function ServeBoard({
           onClick={() => setInvoiceAfterSettle(null)}
         >
           <div
-            className="w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 space-y-3 max-h-[92dvh] overflow-y-auto"
+            className="flex flex-col overflow-hidden w-full md:max-w-md bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between gap-3">
+            <div className={scrollDialogStickyHeaderOpSpaceYCenter}>
               <span className="font-medium">{tr("invoiceAfterSettle")}</span>
               <button
                 type="button"
@@ -683,6 +684,7 @@ export function ServeBoard({
                 {"✕"}
               </button>
             </div>
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-3">
             <InvoiceRequestPanel
               tenantSlug={tenantSlug}
               orderId={invoiceAfterSettle.orderId}
@@ -692,6 +694,7 @@ export function ServeBoard({
               operatorMode
               staffPrint={staffPrint}
             />
+            </div>
           </div>
         </div>
       )}

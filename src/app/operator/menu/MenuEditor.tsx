@@ -2461,20 +2461,20 @@ function ItemSheet({
       <div
         ref={cardRef}
         tabIndex={-1}
-        className="bg-op-surface text-op-text w-full sm:max-w-xl max-h-[92dvh] rounded-2xl overflow-auto outline-none"
+        className="flex flex-col overflow-hidden bg-op-surface text-op-text w-full sm:max-w-xl max-h-[92dvh] rounded-2xl outline-none"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="p-4 sm:p-6 space-y-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="font-display text-2xl">{tr("editDish")}</div>
-            <button
-              onClick={onClose}
-              aria-label={tr("close")}
-              className="w-9 h-9 rounded-full border border-op-border"
-            >
-              <span aria-hidden>{"×"}</span>
-            </button>
-          </div>
+        <div className="shrink-0 flex items-start justify-between gap-3 border-b border-op-border px-4 pt-4 pb-3 sm:px-6 sm:pt-6">
+          <div className="font-display text-2xl">{tr("editDish")}</div>
+          <button
+            onClick={onClose}
+            aria-label={tr("close")}
+            className="w-9 h-9 rounded-full border border-op-border"
+          >
+            <span aria-hidden>{"×"}</span>
+          </button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4">
 
           {/* Móvil: nombre en su propia fila; precio y tiempo comparten una
               fila debajo. Desktop: los tres en línea. */}

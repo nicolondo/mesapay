@@ -507,9 +507,9 @@ Reglas:
 - Si el documento no parece un RUT, devuelve todos los campos en null con confidence 0.`;
 
 // Default model for the Pulso insights assistant. Override with the
-// ANTHROPIC_INSIGHTS_MODEL env var (e.g. claude-sonnet-4-5-20251101).
+// ANTHROPIC_INSIGHTS_MODEL env var (e.g. claude-sonnet-5-5).
 export const INSIGHTS_MODEL =
-  process.env.ANTHROPIC_INSIGHTS_MODEL ?? "claude-sonnet-4-5";
+  process.env.ANTHROPIC_INSIGHTS_MODEL ?? "claude-sonnet-5-5";
 
 export async function extractRutData(source: DocumentSource): Promise<RutExtraction> {
   const c = getClient();

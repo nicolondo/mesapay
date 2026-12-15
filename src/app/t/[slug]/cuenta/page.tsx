@@ -92,7 +92,7 @@ export default async function TenantDinerAccountPage({
       },
     }),
     listActiveDinerSessions(diner.id),
-    dinerBenefit(db, tenant.id, diner.id, true),
+    dinerBenefit(db, tenant.id, diner.id, diner.sessionId),
   ]);
 
   if (!profile) {

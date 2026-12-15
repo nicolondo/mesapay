@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Prisma, type BillingCustomer } from "@prisma/client";
 import { db } from "./db";
 import { normalizeCedula } from "./customerIdentity";
+import { createMagicOnlyPassword } from "./dinerPassword";
 import { hashMagicLinkToken } from "./magicLink";
 
 type Identity = Pick<BillingCustomer, "id" | "restaurantId" | "email" | "docType" | "docNumber">;
@@ -25,9 +26,10 @@ export async function consumeDinerLink(restaurantId: string, token: string) {
   return db.$transaction(async (tx) => {
     // Mismo orden de bloqueos que al emitir: comensal antes que enlace.
     const [diner] = await tx.$queryRaw<{
+      emailVerifiedAt: Date | null; passwordHash: string;
       id: string; email: string; cedula: string | null; recipientHash: string | null;
     }[]>`
-      SELECT d.id, d.email, d.cedula, l."recipientHash"
+      SELECT d.id, d.email, d.cedula, d."emailVerifiedAt", d."passwordHash", l."recipientHash"
       FROM "Diner" d JOIN "DinerMagicLink" l ON l."dinerId" = d.id
       WHERE d."restaurantId" = ${restaurantId} AND d."disabledAt" IS NULL
         AND l."tokenHash" = ${tokenHash} FOR UPDATE OF d`;
@@ -40,7 +42,16 @@ export async function consumeDinerLink(restaurantId: string, token: string) {
     });
     if (!claimed.count) return null;
     // Enlaces previos a la migración: permiten entrar, nunca acreditar un correo.
+    let passwordHash = diner.passwordHash;
     if (diner.recipientHash) {
+      // Un registro anterior al primer canje pudo hacerlo otra persona.
+      // Una ficha añadida después no cambia el titular del buzón ya probado.
+      if (!diner.emailVerifiedAt) {
+        passwordHash = await createMagicOnlyPassword();
+        await tx.dinerSession.updateMany({
+          where: { dinerId: diner.id, revokedAt: null }, data: { revokedAt: now },
+        });
+      }
       const matches = await tx.$queryRaw<Identity[]>`
         SELECT id, "restaurantId", email, "docType", "docNumber" FROM "BillingCustomer"
         WHERE "restaurantId" = ${restaurantId} AND NOT "selfService"
@@ -51,13 +62,13 @@ export async function consumeDinerLink(restaurantId: string, token: string) {
       await tx.diner.update({
         where: { id: diner.id, restaurantId },
         data: {
-          emailVerifiedAt: now,
+          passwordHash, emailVerifiedAt: now,
           billingCustomerId: customer?.id ?? null,
           verifiedCustomerHash: customer ? customerIdentityHash(customer) : null,
         },
       });
     }
-    return { id: diner.id, restaurantId };
+    return { id: diner.id, restaurantId, passwordHash };
   });
 }
 
@@ -71,17 +82,22 @@ type Link = Identity & Pick<BillingCustomer, "discountEnabled" | "discountBps"> 
 export async function verifiedCustomers(
   tx: Prisma.TransactionClient,
   restaurantId: string,
-  scope: { dinerId: string } | { customerIds: string[] },
+  scope: { dinerId: string; sessionId?: string } | { customerIds: string[] },
 ) {
   if ("customerIds" in scope && !scope.customerIds.length) return [];
   const filter = "dinerId" in scope
     ? Prisma.sql`d.id = ${scope.dinerId}`
     : Prisma.sql`c.id IN (${Prisma.join(scope.customerIds)})`;
+  // La sesión pudo revocarse entre leer la cookie y abrir la cuenta.
+  const liveSession = "sessionId" in scope && scope.sessionId
+    ? Prisma.sql`AND EXISTS (SELECT 1 FROM "DinerSession" s WHERE s.id = ${scope.sessionId}
+        AND s."dinerId" = d.id AND s."revokedAt" IS NULL)`
+    : Prisma.empty;
   const rows = await tx.$queryRaw<Link[]>`
     SELECT c.id, c."restaurantId", c.email, c."docType", c."docNumber",
            c."discountEnabled", c."discountBps", d.cedula, d."verifiedCustomerHash"
     FROM "Diner" d JOIN "BillingCustomer" c ON c.id = d."billingCustomerId"
-    WHERE ${filter} AND d."restaurantId" = ${restaurantId} AND c."restaurantId" = ${restaurantId}
+    WHERE ${filter} ${liveSession} AND d."restaurantId" = ${restaurantId} AND c."restaurantId" = ${restaurantId}
       AND d."disabledAt" IS NULL AND d."emailVerifiedAt" IS NOT NULL AND NOT c."selfService"
       AND lower(trim(c.email)) = lower(trim(d.email))
       AND NOT EXISTS (

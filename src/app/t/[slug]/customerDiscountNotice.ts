@@ -12,7 +12,7 @@ export async function customerDiscountNotice(order: Order, restaurant: string) {
     order.orderType === "pickup" || ["cancelled", "paid"].includes(order.status)) return null;
   const diner = await getDiner(order.restaurantId);
   if (diner?.id !== order.dinerId) return null;
-  const [customer] = await verifiedCustomers(db, order.restaurantId, { dinerId: diner.id });
+  const [customer] = await verifiedCustomers(db, order.restaurantId, { dinerId: diner.id, sessionId: diner.sessionId });
   if (customer?.id !== order.discountBillingCustomerId) return null;
   const t = await getTranslations("me");
   return t("customerDiscountOrder", { pct: orderDiscountPct(order) ?? 0, restaurant });

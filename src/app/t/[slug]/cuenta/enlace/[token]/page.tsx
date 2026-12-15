@@ -94,7 +94,9 @@ export default async function MagicLinkPage({
     if (!diner) redirect(dinerAuthHref(slug, "entrar", menu));
 
     const h = await headers();
-    await createDinerSession(diner, h.get("user-agent"));
+    if (!await createDinerSession(diner, h.get("user-agent"))) {
+      redirect(dinerAuthHref(slug, "entrar", menu));
+    }
     redirect(`/t/${slug}/cuenta`);
   }
 

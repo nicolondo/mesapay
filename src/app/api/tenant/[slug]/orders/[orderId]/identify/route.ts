@@ -27,7 +27,7 @@ async function POSTHandler(
     orderId,
     restaurantId: ctx.restaurantId,
     dinerId: ctx.diner.id,
-    viaSession: true,
+    sessionId: ctx.diner.sessionId,
   });
   if (!result) {
     return NextResponse.json({ error: "not_applicable" }, { status: 409 });

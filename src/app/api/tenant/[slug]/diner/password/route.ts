@@ -4,10 +4,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { db } from "@/lib/db";
-import {
-  createDinerSession,
-  revokeAllDinerSessions,
-} from "@/lib/dinerSession";
+import { createDinerSession } from "@/lib/dinerSession";
 import { requireTenantDiner } from "@/lib/dinerTenant";
 
 const schema = z.object({
@@ -57,18 +54,27 @@ async function POSTHandler(
   // Mismo mecanismo de hashing que el resto del repo.
   const passwordHash = await bcrypt.hash(parsed.data.newPassword, 10);
   // Dos sesiones no pueden definir la primera clave a la vez.
-  const updated = await db.diner.updateMany({
-    where: { id: diner.id, restaurantId: ctx.restaurantId, disabledAt: null, passwordHash: diner.passwordHash },
-    data: { passwordHash },
+  const updated = await db.$transaction(async tx => {
+    const result = await tx.diner.updateMany({
+      where: {
+        id: diner.id, restaurantId: ctx.restaurantId, disabledAt: null, passwordHash: diner.passwordHash,
+        sessions: { some: { id: ctx.diner.sessionId, revokedAt: null } },
+      },
+      data: { passwordHash },
+    });
+    if (!result.count) return false;
+    await tx.dinerSession.updateMany({
+      where: { dinerId: diner.id, revokedAt: null }, data: { revokedAt: new Date() },
+    });
+    return true;
   });
-  if (!updated.count) {
+  if (!updated) {
     return NextResponse.json({ error: "wrong_password" }, { status: 400 });
   }
 
-  // Primero mata todo (incluida la de este dispositivo), después abre una
-  // limpia acá. En ese orden no queda ninguna sesión vieja viva.
-  await revokeAllDinerSessions(diner.id);
-  await createDinerSession(diner, req.headers.get("user-agent"));
+  if (!await createDinerSession({ ...diner, passwordHash }, req.headers.get("user-agent"))) {
+    return NextResponse.json({ error: "invalid_credentials" }, { status: 401 });
+  }
 
   return NextResponse.json({ ok: true });
 }

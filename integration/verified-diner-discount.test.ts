@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { db } from "@/lib/db";
 import { POST as requestLink } from "@/app/api/tenant/[slug]/diner/magic-link/route";
+import { POST as login } from "@/app/api/tenant/[slug]/diner/login/route";
+import { POST as password } from "@/app/api/tenant/[slug]/diner/password/route";
 import { POST as register } from "@/app/api/tenant/[slug]/diner/register/route";
 import { POST as newOrder } from "@/app/api/tenant/[slug]/orders/route";
 import { POST as identify } from "@/app/api/tenant/[slug]/orders/[orderId]/identify/route";
 import { POST as selectCustomer } from "@/app/api/operator/orders/[id]/customer/route";
 import { DELETE as remove } from "@/app/api/operator/orders/[id]/discount/route";
-import { createDinerSession } from "@/lib/dinerSession";
+import { createDinerSession, getDiner } from "@/lib/dinerSession";
 import { consumeDinerLink, verifiedCustomers } from "@/lib/verifiedDinerCustomer";
 import { grantGuestAccess } from "@/lib/guestAccess";
 import { loadBillingCustomerPage } from "@/lib/billingCustomerListQueries";
@@ -146,6 +148,47 @@ it("registro y emisión no acreditan el buzón; el canje es único, del comercio
   });
   expect(res.status).toBe(200);
   expect(await res.json()).toMatchObject({ discountPct: 12.5 });
+});
+
+it("D: el primer canje revoca el prerregistro, su contraseña y un login todavía en curso", async () => {
+  const c = await fixture(2000);
+  await manual(c);
+  const before = await db.diner.findFirstOrThrow({ where: { restaurantId: scope.restaurantId, email: c.email } });
+  const attacker = new Map(jar);
+  const credentials = { identifier: c.email, password: "clave-prueba" };
+  expect((await login(req("login", credentials), params)).status).toBe(200);
+  jar.clear();
+  await grantGuestAccess({ restaurantId: scope.restaurantId, tableId });
+  const diner = await redeem(await issue(c.email));
+  const bill = await order();
+  expect(bill.discountBps).toBe(2000);
+  expect(await db.dinerSession.count({ where: { dinerId: diner.id, revokedAt: null } })).toBe(1);
+  expect(await createDinerSession(before)).toBeNull();
+  jar.clear();
+  for (const [name, value] of attacker) jar.set(name, value);
+  expect(await getDiner(scope.restaurantId)).toBeNull();
+  expect((await identify(req("identify", {}), { params: Promise.resolve({ slug, orderId: bill.id }) })).status).toBe(401);
+  expect((await password(req("password", { newPassword: "clave-ajena" }), params)).status).toBe(401);
+  expect(await order()).toMatchObject({ dinerId: null, discountCents: 0 });
+  jar.clear();
+  expect((await login(req("login", credentials), params)).status).toBe(401);
+  expect(await getDiner(scope.restaurantId)).toBeNull();
+});
+
+it("conserva la clave posterior al canje al vincular una ficha nueva, pero rompe la prueba al cambiar el correo", async () => {
+  const c = await fixture(1250, true);
+  await manual(c);
+  const first = await redeem(await issue(c.email));
+  expect(first.billingCustomerId).toBeNull();
+  const newPassword = "clave-del-titular";
+  expect((await password(req("password", { newPassword }), params)).status).toBe(200);
+  await db.billingCustomer.update({ where: { id: c.id }, data: { selfService: false } });
+  expect((await redeem(await issue(c.email))).billingCustomerId).toBe(c.id);
+  expect((await login(req("login", { identifier: c.email, password: newPassword }), params)).status).toBe(200);
+  const changed = await db.diner.update({ where: { id: first.id }, data: { email: "cambio@example.test" } });
+  expect(changed).toMatchObject({ emailVerifiedAt: null, billingCustomerId: null, verifiedCustomerHash: null });
+  expect(await getDiner(scope.restaurantId)).toBeNull();
+  expect((await order()).discountCents).toBe(0);
 });
 
 it("el canje excluye autoservicio, ambigüedad y documentos incompatibles", async () => {

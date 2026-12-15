@@ -39,10 +39,10 @@ export function chooseDinerBenefit(percent: number | null, customer?: DiscountCu
 }
 
 export async function dinerBenefit(
-  tx: Prisma.TransactionClient, restaurantId: string, dinerId: string, viaSession: boolean,
+  tx: Prisma.TransactionClient, restaurantId: string, dinerId: string, sessionId?: string,
 ) {
   const own = await tx.dinerDiscount.findUnique({ where: { dinerId } });
-  const [customer] = viaSession ? await verifiedCustomers(tx, restaurantId, { dinerId }) : [];
+  const [customer] = sessionId ? await verifiedCustomers(tx, restaurantId, { dinerId, sessionId }) : [];
   return chooseDinerBenefit(own?.active ? own.percent : null, customer);
 }
 
@@ -65,7 +65,7 @@ export async function applyDinerToOrder(args: {
   orderId: string;
   restaurantId: string;
   dinerId: string;
-  viaSession?: boolean;
+  sessionId?: string;
 }): Promise<IdentifyResult | null> {
   return db.$transaction(async tx => {
     await lockOrder(tx, args.orderId);
@@ -79,7 +79,7 @@ export async function applyDinerToOrder(args: {
     const diner = await tx.diner.findUnique({ where: { id: args.dinerId }, select: { id: true, name: true, restaurantId: true, disabledAt: true } });
     if (!diner || diner.disabledAt || diner.restaurantId !== args.restaurantId) return null;
     const { discountPct: pct, customer } = await dinerBenefit(
-      tx, order.restaurantId, diner.id, !!args.viaSession && order.orderType === "dineIn" && order.table.kind === "standard",
+      tx, order.restaurantId, diner.id, order.orderType === "dineIn" && order.table.kind === "standard" ? args.sessionId : undefined,
     );
     const discountCents = computeDiscountCents(order.subtotalCents, pct);
     await tx.order.update({ where: { id: order.id }, data: {

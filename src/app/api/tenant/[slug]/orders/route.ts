@@ -284,7 +284,7 @@ async function POSTHandler(
     // Se pacta una sola vez, al abrir. Otra ronda no sustituye al titular,
     // no relee la tasa ni reinstala un descuento retirado por el personal.
     const benefit = !order && diner
-      ? await dinerBenefit(tx, tenant.id, diner.id, !placedBy && table.kind === "standard")
+      ? await dinerBenefit(tx, tenant.id, diner.id, !placedBy && table.kind === "standard" ? diner.sessionId : undefined)
       : null;
     if (!order) {
       // Counter-mode tenants (food trucks, mostrador) have no

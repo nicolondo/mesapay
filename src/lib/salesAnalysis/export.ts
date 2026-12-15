@@ -6,7 +6,7 @@
 import ExcelJS from "exceljs";
 import type { Locale } from "@/i18n/config";
 import { CSV_BOM, centsToCsv, csvText } from "@/lib/erp/reports/csv";
-import { NO_WAITER, type Dimension } from "./filters";
+import { NO_WAITER } from "./filters";
 import { buildHeatmap } from "./heatmap";
 import { buildTrend, pointTicket } from "./trend";
 import { share, variation, type KpiKey } from "./metrics";
@@ -40,7 +40,6 @@ export type ExportContext = {
 export function buildExportSections(a: SalesAnalysis, ctx: ExportContext): ExportSection[] {
   const { t, locale, counterMode } = ctx;
   const hasCompare = a.compare !== null;
-  const labelCtx = { t, locale, options: a.options, counterMode };
   const filtersText = buildAppliedFiltersText(a, ctx);
 
   const kpiRows: [KpiKey, string, "money" | "int" | "dec"][] = [

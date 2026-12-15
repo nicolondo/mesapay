@@ -11119,13 +11119,21 @@
       "placedAtCol": "Hora del pedido",
       "paidAtCol": "Hora del pago",
       "filtersMore": "+ {count} más",
-      "pdfGenerated": "Generado el {at}",
       "pdfPage": "Página {page} de {total}",
       "pdfBrandFooter": "{name} · MESAPAY",
       "rowLimitNote": "Se muestran las primeras {count} filas; usa Excel para el detalle completo.",
       "kpiSection": "Indicadores clave",
       "appliedFiltersTitle": "Filtros aplicados",
-      "trendChart": "Tendencia de venta neta"
+      "trendChart": "Tendencia de venta neta",
+      "pdfComparedWith": "Comparado con",
+      "pdfNoFilters": "Ninguno: todas las ventas del período",
+      "pdfGeneratedLabel": "Generado",
+      "pdfDeltaNote": "Variación frente a {range}.",
+      "pdfVsValue": "vs. {value}",
+      "pdfContinued": "{title} (continuación)",
+      "pdfActiveOnly": "Solo se listan los tramos con ventas; los demás están en cero.",
+      "pdfMoreColumns": "{title}: más columnas",
+      "pdfOrderAmounts": "{title}: importes y pago"
     },
     "def": {
       "title": "¿Cómo se calcula cada cifra?",

@@ -11119,13 +11119,21 @@
       "placedAtCol": "Order time",
       "paidAtCol": "Payment time",
       "filtersMore": "+ {count} more",
-      "pdfGenerated": "Generated on {at}",
       "pdfPage": "Page {page} of {total}",
       "pdfBrandFooter": "{name} · MESAPAY",
       "rowLimitNote": "Showing the first {count} rows; use Excel for the full detail.",
       "kpiSection": "Key indicators",
       "appliedFiltersTitle": "Applied filters",
-      "trendChart": "Net sales trend"
+      "trendChart": "Net sales trend",
+      "pdfComparedWith": "Compared with",
+      "pdfNoFilters": "None: all sales in the period",
+      "pdfGeneratedLabel": "Generated",
+      "pdfDeltaNote": "Change versus {range}.",
+      "pdfVsValue": "vs. {value}",
+      "pdfContinued": "{title} (continued)",
+      "pdfActiveOnly": "Only periods with sales are listed; the rest are zero.",
+      "pdfMoreColumns": "{title}: more columns",
+      "pdfOrderAmounts": "{title}: amounts and payment"
     },
     "def": {
       "title": "How is each figure calculated?",

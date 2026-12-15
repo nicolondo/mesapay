@@ -1,5 +1,3 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import { createTranslator } from "next-intl";
@@ -7,7 +5,9 @@ import { extractText, getDocumentProxy } from "unpdf";
 import es from "../../../messages/es.json";
 import type { Tr } from "./dimLabels";
 import { buildExportSections } from "./export";
-import { renderSalesAnalysisPdf } from "./exportPdf";
+import { appliedFilterLines, renderSalesAnalysisPdf } from "./exportPdf";
+import { niceTicks } from "@/lib/pdf/report";
+import { formatMoney } from "@/lib/format";
 import { parseSalesFilters } from "./filters";
 import { deriveKpis, EMPTY_TOTALS } from "./metrics";
 import type { SalesAnalysis } from "./types";
@@ -142,21 +142,59 @@ describe("PDF del análisis de ventas", () => {
     expect(await pdfText(pdf)).toContain(translate("emptyPeriod"));
   });
 
-  it("escribe ejemplos cuando WRITE_VENTAS_PDF_SAMPLES está definido", async () => {
-    if (!process.env.WRITE_VENTAS_PDF_SAMPLES) return;
-    const out = process.env.VENTAS_PDF_OUT ?? "/private/tmp/claude-501/-Users-nicolas-Documents-APPS-MESAPAY/cfb00752-6d82-4c78-aa03-d048f1179049/scratchpad/ventas-pdf";
-    await mkdir(out, { recursive: true });
-    const cases: [string, SalesAnalysis][] = [
-      ["sin-filtros", analysis()],
-      ["productos-y-categoria", analysis({
-        filters: parseSalesFilters(new URLSearchParams("producto=m0&producto=m1&categoria=c1")),
-        itemFilter: true,
-      })],
-      ["con-comparacion", analysis()],
-    ];
-    for (const [name, a] of cases) {
-      const bytes = await renderSalesAnalysisPdf(a, buildExportSections(a, ctx), { ...ctx, currency: "COP" });
-      await writeFile(path.join(out, `${name}.pdf`), bytes);
-    }
-  }, 60_000);
+  it("cabecera limpia en la primera página, encabezado corrido desde la 2 y «Página X de Y» en todas", async () => {
+    const rows = Array.from({ length: 90 }, (_, i) => ({
+      key: `x${i}`, menuItemId: `x${i}`, name: `Plato ${i}`, categoryId: "c1", units: 1, netCents: 100_000, grossCents: 100_000, orders: 1,
+    }));
+    const a = analysis({ current: { ...analysis().current, products: rows } });
+    const pdf = new Uint8Array(await renderSalesAnalysisPdf(a, buildExportSections(a, ctx), { ...ctx, currency: "COP" }));
+    const doc = await getDocumentProxy(new Uint8Array(pdf));
+    const { text: pages } = await extractText(doc, { mergePages: false });
+    const list = pages as string[];
+    expect(list.length).toBeGreaterThan(1);
+    const running = `Café Niño · ${translate("title")}`;
+    expect(list[0]).not.toContain(running);
+    list.slice(1).forEach((p) => expect(p).toContain(running));
+    list.forEach((p, i) => expect(p).toContain(translate("export.pdfPage", { page: i + 1, total: list.length })));
+    // La tabla que sigue en otra página repite su título y encabezados.
+    expect(list.slice(1).join("\n")).toContain(translate("export.pdfContinued", { title: translate("products.title") }));
+  });
+
+  it("filtros legibles con nombres, variaciones sin glifos ausentes y emoji descartados", async () => {
+    const a = analysis({
+      filters: parseSalesFilters(new URLSearchParams("periodo=30d&producto=m0&producto=m1&categoria=c1")),
+      itemFilter: true,
+      options: {
+        ...analysis().options,
+        products: [{ id: "m0", name: "Café especial", categoryId: "c1" }, { id: "m1", name: "Limonada 🥥", categoryId: "c1" }],
+      },
+    });
+    expect(appliedFilterLines(a, ctx)).toEqual([
+      `${translate("dim.producto")}: Café especial, Limonada 🥥`,
+      `${translate("dim.categoria")}: Bebidas`,
+    ]);
+    const text = await pdfText(new Uint8Array(await renderSalesAnalysisPdf(a, buildExportSections(a, ctx), { ...ctx, currency: "COP" })));
+    expect(text).toContain("Café especial, Limonada");
+    expect(text).not.toContain("🥥");
+    // Las flechas son vectores: ni ▲/▼ ni cuadros vacíos en el texto.
+    expect(text).not.toMatch(/[▲▼\uFFFD]/);
+    expect(text).toContain("+20%");
+  });
+
+  it("mismos importes que la pantalla: formatMoney con la moneda del comercio", async () => {
+    const a = analysis();
+    // pdf.js devuelve el espacio duro del importe como espacio normal.
+    const plain = (v: string) => v.replace(/\u00a0/g, " ");
+    const text = plain(await pdfText(new Uint8Array(await renderSalesAnalysisPdf(a, buildExportSections(a, ctx), { ...ctx, currency: "COP" }))));
+    expect(text).toContain(plain(formatMoney(a.kpis.netCents, { currency: "COP", locale: "es" })));
+    expect(text).toContain(plain(formatMoney(2_000_000, { currency: "COP", locale: "es" })));
+  });
+
+  it("marcas del eje redondas que cubren el máximo", () => {
+    expect(niceTicks(9_600_000)).toEqual([0, 2_500_000, 5_000_000, 7_500_000, 10_000_000]);
+    expect(niceTicks(1)).toEqual([0, 1]);
+    const ticks = niceTicks(793_000_000);
+    expect(ticks[ticks.length - 1]).toBeGreaterThanOrEqual(793_000_000);
+    expect(ticks.length).toBeLessThanOrEqual(6);
+  });
 });

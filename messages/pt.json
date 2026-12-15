@@ -11119,13 +11119,21 @@
       "placedAtCol": "Hora do pedido",
       "paidAtCol": "Hora do pagamento",
       "filtersMore": "+ {count} a mais",
-      "pdfGenerated": "Gerado em {at}",
       "pdfPage": "Página {page} de {total}",
       "pdfBrandFooter": "{name} · MESAPAY",
       "rowLimitNote": "Mostrando as primeiras {count} linhas; use o Excel para o detalhe completo.",
       "kpiSection": "Indicadores-chave",
       "appliedFiltersTitle": "Filtros aplicados",
-      "trendChart": "Tendência de venda líquida"
+      "trendChart": "Tendência de venda líquida",
+      "pdfComparedWith": "Comparado com",
+      "pdfNoFilters": "Nenhum: todas as vendas do período",
+      "pdfGeneratedLabel": "Gerado",
+      "pdfDeltaNote": "Variação em relação a {range}.",
+      "pdfVsValue": "vs. {value}",
+      "pdfContinued": "{title} (continuação)",
+      "pdfActiveOnly": "Só são listados os intervalos com vendas; os demais estão em zero.",
+      "pdfMoreColumns": "{title}: mais colunas",
+      "pdfOrderAmounts": "{title}: valores e pagamento"
     },
     "def": {
       "title": "Como cada valor é calculado?",

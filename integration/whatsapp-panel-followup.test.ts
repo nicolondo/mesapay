@@ -8,6 +8,8 @@ import { installPanelErrorReport, panelErrors } from "./whatsapp-panel-harness";
 import { db } from "../src/lib/db";
 import { resolveChat } from "../src/lib/whatsapp/store/chats";
 import { enqueue } from "../src/lib/whatsapp/store/outbox";
+import { storeTransaction } from "../src/lib/whatsapp/store/retry";
+import { updateFollowUpSettings } from "../src/lib/whatsapp/agent/followUpPolicy";
 
 const h = vi.hoisted(() => ({ session: null as null | { user: { id: string; role: Role; email: string } } }));
 vi.mock("@/auth", () => ({ auth: async () => h.session }));
@@ -299,7 +301,9 @@ describe("revisión T6 · 1: reencender nunca reactiva el envío automático sin
 
   it("toda transición hacia «encendido y sin aprobación» exige confirmAutoSend", async () => {
     // Estado antiguo «apagado sin aprobación» (anterior a la regla): reencender exige confirmar.
-    await db.waAgentSettings.upsert({ where: { id: "platform" }, create: { id: "platform", followUpNeedsApproval: false }, update: { followUpDays: [], followUpNeedsApproval: false } });
+    // (Por la única vía que escribe estos campos, como haría una versión anterior del panel.)
+    await settingsGet(req("/settings"));
+    await storeTransaction(tx => updateFollowUpSettings(tx, { followUpDays: [], followUpNeedsApproval: false }));
     const res = await put({ ...base, followUpDays: [5] });
     expect(res.status).toBe(400);
     expect((await res.json()).fields).toEqual(["followUpNeedsApproval"]);

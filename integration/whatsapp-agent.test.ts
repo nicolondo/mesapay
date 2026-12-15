@@ -8,6 +8,7 @@ import { databaseNow } from "../src/lib/whatsapp/store/clock";
 import { enqueue } from "../src/lib/whatsapp/store/outbox";
 import { recordMessage } from "../src/lib/whatsapp/store/messages";
 import { FakeTransport } from "../src/lib/whatsapp/fakeTransport";
+import { agentAvailability } from "../src/lib/whatsapp/agent/availability";
 import { recoverRuns, runNext } from "../src/lib/whatsapp/agent/run";
 import type { JudgeClient, Decision } from "../src/lib/whatsapp/agent/judge";
 import type { ClaudeClient } from "../src/lib/whatsapp/agent/client";
@@ -1103,4 +1104,72 @@ it("judges only three confirmed replies of this chat as unverified user data acr
     expect(data.ultimos_mensajes_del_cliente).toEqual(["¿Se mantiene lo anterior?"]);
     expect(data.respuestas_previas_no_verificadas).toEqual(["phone-private", "panel-private", "agent-private"]);
   }
+});
+
+it("reports availability from the scheduler's Bogotá bucket without consuming budget or sending notices", async () => {
+  const a = await chat(), b = await chat();
+  await configure({ dailyBudgetRuns: 0 });
+  expect(await agentAvailability(a.id)).toMatchObject({ dailyBudget: "zero", sessionOpen: true, agentEnabled: true });
+  await configure({ dailyBudgetRuns: 1, businessHours: { start: 0, end: 24, timeZone: "Asia/Tokyo" } });
+  const now = await databaseNow();
+  const status = await agentAvailability(a.id);
+  expect(status).toMatchObject({ dailyBudget: "ok", hourly: { blocked: false, blockedUntil: null }, outsideHoursUntil: null });
+  expect(status.dailyResetAt.getUTCHours()).toBe(5);
+  expect(status.dailyResetAt.getUTCMinutes()).toBe(0);
+  expect(+status.dailyResetAt).toBeGreaterThan(+now);
+  expect(+status.dailyResetAt).toBeLessThanOrEqual(+(await databaseNow()) + day);
+  expect(await db.rateLimitBucket.count({ where: { key: { in: [...quotaKeys] } } })).toBe(0);
+  await incoming(a.id);
+  await run();
+  expect(send).toHaveBeenCalledOnce();
+  expect((await agentAvailability(b.id)).dailyBudget).toBe("exhausted");
+  expect((await agentAvailability(a.id)).dailyBudget).toBe("exhausted");
+  const buckets = await db.rateLimitBucket.findMany({ where: { key: { in: [...quotaKeys] } } });
+  expect(buckets.map(r => r.hits)).toEqual([1]);
+  await incoming(b.id);
+  await run();
+  expect(send).toHaveBeenCalledOnce();
+  expect(notify).toHaveBeenCalledOnce();
+});
+
+it("reports availability for each rolling window and the scheduler enforces the same chat limits", async () => {
+  const a = await chat(), b = await chat();
+  const now = await databaseNow();
+  const minute = 60000;
+  await configure({ maxRunsPerHour: 2, maxRepliesPerWindow: 2, loopWindowMinutes: 10 });
+  await db.waAgentRun.createMany({ data: [70, 40, 9, 5, 1].map((age, i) => ({
+    chatId: a.id, chatVersionAtStart: 0, mode: "sales" as const, trigger: "inbound" as const,
+    model: "test", outcome: i === 3 ? "error" as const : "replied" as const,
+    startedAt: new Date(+now - age * minute),
+  })) });
+  expect(await agentAvailability(a.id)).toMatchObject({
+    hourly: { blocked: true, blockedUntil: new Date(+now + 55 * minute) },
+    loop: { blocked: true, blockedUntil: new Date(+now + minute) },
+  });
+  expect(await agentAvailability(b.id)).toMatchObject({ hourly: { blocked: false }, loop: { blocked: false } });
+  await incoming(a.id);
+  await run();
+  expect((await current(a.id)).agentState).toBe("escalated");
+  await configure({ maxRunsPerHour: 0 });
+  expect((await agentAvailability(b.id)).hourly).toEqual({ blocked: true, blockedUntil: null });
+  await incoming(b.id);
+  await run();
+  expect(await db.waAgentRun.findFirst({ where: { chatId: b.id } })).toMatchObject({ outcome: "budget" });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("reports availability in the caller transaction with current hours, pause and socket state", async () => {
+  const a = await chat();
+  const hour = ((await databaseNow()).getUTCHours() + 2) % 24;
+  await configure({ businessHours: { start: hour, end: (hour + 1) % 24, timeZone: "UTC" } });
+  await incoming(a.id);
+  expect((await agentAvailability(a.id)).outsideHoursUntil).toEqual((await current(a.id)).replyDueAt);
+  await incoming(a.id, "owner", true);
+  await db.$transaction(async tx => {
+    await writeConnection({ status: "connecting" }, tx);
+    await tx.waAgentSettings.update({ where: { id: settings! }, data: { dailyBudgetRuns: 0 } });
+    expect(await agentAvailability(a.id, tx)).toMatchObject({
+      sessionOpen: false, agentEnabled: true, paused: true, dailyBudget: "zero",
+    });
+  });
 });

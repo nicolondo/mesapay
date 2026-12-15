@@ -2,7 +2,6 @@ import type { Prisma, WaChat, WaRunOutcome } from "@prisma/client";
 import { db } from "@/lib/db";
 import { encrypt } from "@/lib/crypto";
 import { sendPushToUser, type PushPayload } from "@/lib/push";
-import { rateLimit } from "@/lib/rateLimit";
 import { ensureLeadForChat } from "../crm";
 import { ownerText } from "../ownerText";
 import { cancelForOptOut, lockChat } from "../store/chats";
@@ -10,6 +9,7 @@ import { databaseNow } from "../store/clock";
 import { activeConnection, lockActiveLease, sessionCanResume, sessionOpen } from "../store/connection";
 import { readPreviousReplies, readThread } from "../store/messages";
 import { enqueue } from "../store/outbox";
+import { chatLimits, dailyQuota } from "./availability";
 import { type ClaudeClient, modelName, respond, usage } from "./client";
 import type { JudgeClient } from "./judge";
 import { conversation, factsOf, messageText } from "./prompt";
@@ -141,23 +141,18 @@ async function claim(epoch: number) {
       await tx.waChat.update({ where: { id: chat.id }, data: { ...idle, version } });
       return;
     }
-    const count = (ms: number, outcome?: WaRunOutcome) => tx.waAgentRun.count({
-      where: { chatId: chat.id, startedAt: { gt: new Date(+now - ms) }, outcome },
-    });
     const failures = await previousErrors(tx, chat.id, last.id);
     if (config.dailyBudgetRuns <= 0 && !failures) {
       await tx.waChat.update({ where: { id: chat.id }, data: { ...idle, version } });
       return;
     }
-    const loop = await count(config.loopWindowMinutes * 60000, "replied") >= config.maxRepliesPerWindow;
-    // Un día civil de Bogotá empieza a las 05:00 UTC. rateLimit recibe
-    // el reloj de la misma transacción y reserva presupuesto antes de la API.
-    const bucket = { tx, now: new Date(+now - 5 * hour) };
-    const blocked = !loop && (failures > backoff.length || config.dailyBudgetRuns <= 0 ||
-      await count(hour) >= config.maxRunsPerHour);
-    const exhausted = !blocked && !loop && !await rateLimit("wa:daily:" + link.userId, config.dailyBudgetRuns, 86400, bucket);
+    const limits = await chatLimits(tx, chat.id, now, config);
+    const loop = limits.loop.blocked;
+    const daily = dailyQuota(tx, now, link.userId, config.dailyBudgetRuns);
+    const blocked = !loop && (failures > backoff.length || config.dailyBudgetRuns <= 0 || limits.hourly.blocked);
+    const exhausted = !blocked && !loop && !await daily.reserve();
     const budget = blocked || exhausted;
-    const warn = exhausted && await rateLimit("wa:budget-notice:" + link.userId, 1, 86400, bucket);
+    const warn = exhausted && await daily.notice();
     const run = await tx.waAgentRun.create({ data: {
       chatId: chat.id, chatVersionAtStart: chat.version, mode: chat.agentMode, trigger: "inbound",
       lastInboundMessageId: last.id, startedAt: now, model: modelName(),

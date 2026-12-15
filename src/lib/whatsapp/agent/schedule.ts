@@ -36,7 +36,7 @@ export async function settings(tx: Tx) {
     tx.waAgentSettings.upsert({ where: { id: "platform" }, create: { id: "platform" }, update: {} });
 }
 
-function paused(chat: WaChat, config: WaAgentSettings, now: Date) {
+export function paused(chat: Pick<WaChat, "agentState" | "pausedReason" | "pausedAt">, config: WaAgentSettings, now: Date) {
   const hours = config.pauseHoursAfterHuman ?? 0;
   return chat.agentState === "paused_human" &&
     (hours <= 0 || chat.pausedReason === "manual" || !chat.pausedAt || +chat.pausedAt + hours * 3600_000 > +now);

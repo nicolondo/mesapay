@@ -193,6 +193,19 @@ por defecto. La cuota se renueva a medianoche de Bogotá. El límite horario
 por chat cuenta las ejecuciones de la última hora. La sexta respuesta en
 diez minutos, con los ajustes por defecto, se sustituye por un escalado.
 
+El panel consulta `agentAvailability(chatId, tx?)` en
+`src/lib/whatsapp/agent/availability.ts`. Devuelve `dailyBudget` (`ok`,
+`zero` o `exhausted`), `dailyResetAt`, `hourly` y `loop`. Ambas ventanas
+incluyen `blocked` y `blockedUntil`. Si el límite vale cero, el bloqueo
+no vence. También devuelve `outsideHoursUntil`, `paused`, `sessionOpen`,
+`agentEnabled` y `ownerReady`. Se inicializan los ajustes predeterminados
+si faltan, sin reservar presupuesto. La disponibilidad es informativa y
+se combina con el modo, la identidad y el estado del chat. Los límites
+se vuelven a comprobar al reclamar cada turno.
+
+En `src/lib/whatsapp/store/connection.ts`, `writeConnection(data, tx?)`
+incluye el cambio y sus cancelaciones en la transacción del panel.
+El worker usa `writeConnection(data, epoch)` para exigir el arriendo.
 El interruptor global sólo admite activación sobre una sesión abierta
 sin orden de baja. `writeConnection({ agentEnabled: true })` devuelve un
 error `WA_DISCONNECT_PENDING` durante la desvinculación o

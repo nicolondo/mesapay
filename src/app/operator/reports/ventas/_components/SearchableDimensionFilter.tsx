@@ -39,6 +39,7 @@ export function SearchableDimensionFilter({
   const trigger = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const uid = useId().replace(/:/g, "");
   const labelId = `sales-${mode}-label-${uid}`;
   const summaryId = `sales-${mode}-summary-${uid}`;
@@ -88,9 +89,48 @@ export function SearchableDimensionFilter({
     [choices, draft, hierarchical, query, t, allLabelKey],
   );
 
-  const optionRows = rows.filter((r): r is Extract<typeof rows[number], { kind: "all" | "option" }> => r.kind === "all" || r.kind === "option");
   const hiddenCount = rows.filter((r) => r.kind === "selected-hidden").length;
   const resultsCount = countFilterResults(rows);
+
+  // Teclado: ↓/↑ recorren buscador y filas; Espacio o Enter marcan la fila
+  // enfocada; Enter en el buscador aplica; Escape cierra sin aplicar.
+  function focusables() {
+    return Array.from(listRef.current?.querySelectorAll<HTMLElement>("[data-filter-row]:not([aria-disabled='true'])") ?? []);
+  }
+
+  function apply() {
+    close();
+    onApply(draft);
+  }
+
+
+  function toggleRow(index: number) {
+    const row = rows[index];
+    if (!row) return;
+    if (row.kind === "all") setDraft([]);
+    else if (row.kind === "selected-hidden") {
+      // Al quitarlo, la fila desaparece: el foco pasa a la vecina (o al
+      // buscador) para que el teclado y Escape sigan funcionando.
+      const items = focusables();
+      const at = items.findIndex((el) => Number(el.dataset.rowIndex) === index);
+      setDraft((ids) => ids.filter((id) => id !== row.choice.value));
+      requestAnimationFrame(() => {
+        const after = focusables();
+        (after[Math.min(Math.max(at, 0), after.length - 1)] ?? searchRef.current)?.focus();
+      });
+    }
+    else if (!row.contextOnly && !row.inherited) toggle(row.choice);
+  }
+
+  function onSearchKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      focusables()[0]?.focus();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      apply();
+    }
+  }
 
   function onListKeyDown(e: React.KeyboardEvent) {
     if (!open) return;
@@ -99,25 +139,24 @@ export function SearchableDimensionFilter({
       close();
       return;
     }
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== " ") return;
-    const focusable = listRef.current?.querySelectorAll<HTMLElement>("[data-filter-row]");
-    if (!focusable?.length) return;
-    const idx = Array.from(focusable).findIndex((el) => el === document.activeElement);
-    if (e.key === " ") {
+    const items = focusables();
+    const idx = items.findIndex((el) => el === document.activeElement);
+    if (e.key === " " || e.key === "Enter") {
       if (idx < 0) return;
       e.preventDefault();
-      const row = optionRows[idx];
-      if (!row || row.kind === "all") {
-        if (row?.kind === "all") setDraft([]);
-        return;
-      }
-      if (row.contextOnly || row.inherited) return;
-      toggle(row.choice);
+      // La fila sabe su posición en `rows`: con seleccionados ocultos por la
+      // búsqueda, el orden de los elementos enfocables no es el de las opciones.
+      toggleRow(Number(items[idx]!.dataset.rowIndex));
       return;
     }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     e.preventDefault();
-    const next = e.key === "ArrowDown" ? (idx + 1) % focusable.length : (idx <= 0 ? focusable.length : idx) - 1;
-    focusable[next]?.focus();
+    if (e.key === "ArrowUp" && idx <= 0) {
+      searchRef.current?.focus();
+      return;
+    }
+    const next = e.key === "ArrowDown" ? Math.min(idx + 1, items.length - 1) : idx - 1;
+    items[next]?.focus();
   }
 
   return (
@@ -141,13 +180,19 @@ export function SearchableDimensionFilter({
         aria-expanded={open}
         aria-controls={optionsId}
         aria-labelledby={`${labelId} ${summaryId}`}
-        className="flex h-10 min-h-[2.5rem] w-full items-center justify-between gap-2 rounded-xl border border-op-border bg-op-surface px-3 text-sm text-op-text"
+        className="flex h-10 min-h-[2.5rem] w-full items-center justify-between gap-2 rounded-xl border border-op-border bg-op-surface px-3 text-base"
+        // Igual que los <select> vecinos: las reglas del shell dejan los
+        // botones con radio 10 px y los selects heredan el color atenuado.
+        style={{ borderRadius: "var(--r-xl)", color: "inherit" }}
         onClick={() => {
           if (!open) {
             setDraft(selected);
             setQuery("");
             setOpen(true);
             queueMicrotask(() => searchRef.current?.focus());
+            // En el celular el panel puede quedar por debajo del borde:
+            // traerlo a la vista con «Limpiar» y «Aplicar».
+            requestAnimationFrame(() => panelRef.current?.scrollIntoView({ block: "nearest" }));
             return;
           }
           setOpen(false);
@@ -161,6 +206,7 @@ export function SearchableDimensionFilter({
       {open && (
         <div
           id={optionsId}
+          ref={panelRef}
           role="dialog"
           aria-modal="false"
           aria-labelledby={labelId}
@@ -178,6 +224,7 @@ export function SearchableDimensionFilter({
             className="mb-2 h-10 min-h-[2.5rem] w-full rounded-lg border border-op-border bg-op-bg px-3 text-sm text-op-text focus:outline-none focus:ring-2 focus:ring-op-accent"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={onSearchKeyDown}
           />
           <p className="sr-only" role="status" aria-live="polite">
             {query.trim()
@@ -206,8 +253,10 @@ export function SearchableDimensionFilter({
                     role="option"
                     aria-selected
                     data-filter-row
+                    data-row-index={i}
                     tabIndex={0}
-                    className="flex min-h-10 items-center gap-2 px-2 text-op-muted"
+                    className="flex min-h-10 cursor-pointer items-center gap-2 px-2 text-op-muted"
+                    onClick={() => toggleRow(i)}
                   >
                     <input type="checkbox" readOnly checked tabIndex={-1} aria-hidden />
                     {row.choice.label}
@@ -218,11 +267,14 @@ export function SearchableDimensionFilter({
                 return (
                   <label
                     key="all"
+                    role="option"
+                    aria-selected={!draft.length}
                     data-filter-row
+                    data-row-index={i}
                     tabIndex={0}
                     className="flex min-h-10 cursor-pointer items-center gap-2 px-2"
                   >
-                    <input type="checkbox" checked={!draft.length} onChange={() => setDraft([])} />
+                    <input type="checkbox" checked={!draft.length} onChange={() => setDraft([])} tabIndex={-1} />
                     {t(allLabelKey)}
                   </label>
                 );
@@ -233,7 +285,11 @@ export function SearchableDimensionFilter({
               return (
                 <label
                   key={`${row.choice.value}-${i}`}
+                  role="option"
+                  aria-selected={checked}
+                  aria-disabled={inherited || contextOnly || undefined}
                   data-filter-row
+                  data-row-index={i}
                   tabIndex={contextOnly ? -1 : 0}
                   className={`flex min-h-10 items-center gap-2 px-2 ${inherited || contextOnly ? "text-op-muted" : "cursor-pointer"}`}
                 >
@@ -261,10 +317,7 @@ export function SearchableDimensionFilter({
             <button
               type="button"
               className="mp-btn mp-btn--primary min-h-10"
-              onClick={() => {
-                close();
-                onApply(draft);
-              }}
+              onClick={apply}
             >
               {t("apply")}
             </button>

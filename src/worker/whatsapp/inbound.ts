@@ -11,19 +11,7 @@ import { lockActiveLease } from "@/lib/whatsapp/store/connection";
 import { individualJid as individual } from "@/lib/whatsapp/store/jid";
 import { recordMessage } from "@/lib/whatsapp/store/messages";
 import type { Identity, WireMessage } from "@/lib/whatsapp/transport";
-
-function pair(input: Identity) {
-  const jid = individual(input.jid);
-  if (!jid) return;
-  const alt = input.altJid && individual(input.altJid);
-  const altJid = alt && alt.endsWith("@lid") !== jid.endsWith("@lid") ? alt : undefined;
-  return { jid, altJid, pushName: input.pushName };
-}
-
-export async function identity(input: Identity) {
-  const ids = pair(input);
-  if (ids) return resolveChat(ids, "existing");
-}
+import { ContactHints, identity, linkWhenReady, pair, type IdentitySession } from "./identities";
 
 export async function inbound(message: WireMessage, epoch: number, historyBatchId?: string, live = false) {
   const safe = safeMessage(message);
@@ -31,9 +19,10 @@ export async function inbound(message: WireMessage, epoch: number, historyBatchI
   const { messageId, fromMe, timestampMs, kind, text, mediaMime, quotedWaId } = safe;
   const ids = pair(safe)!;
   for (let attempt = 0; ; attempt++) {
-    const chat = await resolveChat(ids, "mark");
+    const chat = await resolveChat(ids, "mark", epoch);
     if (!chat) return;
     try {
+      if (historyBatchId && !live) await linkWhenReady(chat);
       return await recordMessage({
         chatId: chat.id, waMessageId: messageId, fromMe, kind, text, mediaMime, quotedWaId,
         sentAt: new Date(timestampMs), source: historyBatchId && !live ? "history" : "live",
@@ -47,15 +36,17 @@ export async function inbound(message: WireMessage, epoch: number, historyBatchI
 
 // Una transacción por evento de la biblioteca, antes de empezar a importarlo.
 // Cada bloque contiene un único par de alias: excluir borra también lo pendiente.
-export async function stageHistory(epoch: number, messages: WireMessage[], identities: Identity[] = [], live = false) {
+export async function stageHistory(epoch: number, messages: WireMessage[], identities: Identity[] = [], live = false, hints = new ContactHints()) {
   const aliases = new Map<string, string>();
   const groups = new Map<string, { ids: Identity; messages: WireMessage[] }>();
+  const named = new Set<string>();
   for (const info of identities) {
     const ids = pair(info);
+    if (ids?.pushName) named.add(ids.jid);
+    if (ids) hints.remember(ids);
     if (!ids?.altJid) continue;
     aliases.set(ids.jid, ids.altJid);
     aliases.set(ids.altJid, ids.jid);
-
   }
   // También puede venir el único mapeo en remoteJidAlt de un mensaje.
   // Aplicarlo a los demás del mismo lote sólo si no es contradictorio.
@@ -73,23 +64,28 @@ export async function stageHistory(epoch: number, messages: WireMessage[], ident
   for (const raw of messages) {
     const msg = safeMessage(raw);
     if (!msg) continue;
-    const ids = pair(msg);
-    if (!ids) continue;
-    ids.altJid ??= aliases.get(ids.jid);
+    const primary = pair(msg);
+    if (!primary) continue;
+    primary.altJid ??= aliases.get(primary.jid);
+    const ids = hints.enrich(primary);
+    if (ambiguous.has(ids.jid) && !primary.altJid) ids.altJid = undefined;
     const key = ids.jid + "|" + (ids.altJid ?? "");
     const group = groups.get(key) ?? { ids, messages: [] };
     group.messages.push({ ...msg, ...ids });
     groups.set(key, group);
   }
   // Descartar la agenda ajena al buzón antes de persistir datos personales.
-  if (!live && aliases.size) {
-    const keys = [...aliases.keys()];
-    const known = await db.waChat.findMany({ where: { OR: [
-      { jid: { in: keys } }, { lidJid: { in: keys } }, { pnJid: { in: keys } },
-    ] }, select: { jid: true, lidJid: true, pnJid: true } });
-    for (const c of known) {
-      const jid = [c.jid, c.lidJid, c.pnJid].find(j => j && aliases.has(j));
-      if (jid) groups.set(jid, { ids: { jid, altJid: aliases.get(jid) }, messages: [] });
+  if (!live && (aliases.size || named.size)) {
+    const keys = [...new Set([...aliases.keys(), ...named])];
+    // Incluir los alias pendientes si PUSH_NAME llega antes de drenar.
+    // Un solo parámetro para toda la lista, incluso en agendas grandes.
+    const known = await db.$queryRaw<{ jid: string }[]>`
+      SELECT k.jid FROM unnest(${keys}::text[]) AS k(jid)
+      WHERE EXISTS (SELECT 1 FROM "WaChat" c WHERE k.jid IN (c.jid, c."lidJid", c."pnJid"))
+         OR EXISTS (SELECT 1 FROM "WaHistoryBatch" b WHERE b."failedAt" IS NULL AND k.jid IN (b.jid, b."altJid"))`;
+    for (const { jid } of known) {
+      const ids = hints.enrich({ jid, altJid: aliases.get(jid) });
+      if (!groups.has(jid + "|" + (ids.altJid ?? ""))) groups.set(jid, { ids, messages: [] });
     }
   }
   const batches: Prisma.WaHistoryBatchCreateManyInput[] = [];
@@ -140,7 +136,7 @@ export async function stageHistory(epoch: number, messages: WireMessage[], ident
 
 // El cursor es la fila pendiente: tras un corte el siguiente proceso repite
 // como máximo este bloque, y recordMessage deduplica las filas ya confirmadas.
-export async function drainHistory(epoch: number, interrupted: () => boolean) {
+export async function drainHistory(epoch: number, interrupted: () => boolean, session?: IdentitySession) {
   const batch = await db.waHistoryBatch.findFirst({
     where: { failedAt: null },
     orderBy: [{ live: "desc" }, { firstSentAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
@@ -149,7 +145,7 @@ export async function drainHistory(epoch: number, interrupted: () => boolean) {
   let payload: { ids: Identity; messages: WireMessage[] };
   try {
     payload = JSON.parse(decrypt(batch.payloadEnc));
-    if (payload.ids?.jid !== batch.jid || !Array.isArray(payload.messages) ||
+    if (payload.ids?.jid !== batch.jid || !individual(batch.jid) || !Array.isArray(payload.messages) ||
         payload.messages.some(m => m?.jid !== batch.jid || !safeMessage(m))) throw new Error("WA_INVALID_BATCH");
   } catch {
     // Sólo aislar datos ilegibles. Un fallo de PostgreSQL debe conservar el
@@ -167,10 +163,18 @@ export async function drainHistory(epoch: number, interrupted: () => boolean) {
     console.warn("wa:batch_unreadable");
     return true;
   }
-  if (!payload.messages.length) await identity(payload.ids);
+  // El índice local de Signal puede estar listo aunque el evento de
+  // historial no llevara lidPnMappings. Una consulta por bloque, no por mensaje.
+  const altJid = payload.ids.altJid ?? (session && batch.jid.endsWith("@lid")
+    ? await session.socket.getPNForLID(batch.jid) ?? undefined : undefined);
+  const enrich = (input: Identity) => {
+    const ids = pair({ ...input, altJid: input.altJid ?? altJid })!;
+    return session?.hints.enrich(ids) ?? ids;
+  };
+  if (!payload.messages.length) await identity(enrich(payload.ids), epoch);
   for (const message of payload.messages) {
     if (interrupted()) return false;
-    await inbound(message, epoch, batch.id, batch.live);
+    await inbound({ ...message, ...enrich(message) }, epoch, batch.id, batch.live);
   }
   await db.waHistoryBatch.deleteMany({ where: { id: batch.id } });
   return true;

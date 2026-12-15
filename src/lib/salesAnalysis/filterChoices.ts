@@ -5,7 +5,7 @@ import { categoryName, channelLabel, methodLabel, tableName, type Tr } from "./d
 import { CHANNELS, NO_WAITER, REPORTING_METHODS } from "./filters";
 import type { FilterOptions } from "./types";
 
-type Choice = { value: string; label: string };
+type Choice = { value: string; label: string; outside?: boolean };
 
 // Dos etiquetas pueden ser equivalentes para el idioma. El id único desempata.
 function compareId(a: string, b: string): number {
@@ -18,6 +18,7 @@ export function buildFilterChoices(
   locale: Locale,
   counterMode: boolean,
   categoryIds?: string[],
+  productIds: string[] = [],
 ) {
   const { compare } = new Intl.Collator(locale, { sensitivity: "base", numeric: true });
   const all = { value: "", label: t("all") };
@@ -32,8 +33,12 @@ export function buildFilterChoices(
     compareId(a.id, b.id),
   );
   const { included } = categorySelection(categories, categoryIds);
+  // Con categoría, sólo sus productos. Pero un producto ya seleccionado de
+  // otra categoría se sigue ofreciendo (marcado `outside`): sin él, el botón
+  // diría «Todos» con un filtro activo y no habría cómo quitarlo.
+  const selected = new Set(productIds);
   const products = included.size
-    ? options.products.filter((p) => included.has(p.categoryId))
+    ? options.products.filter((p) => included.has(p.categoryId) || selected.has(p.id))
     : options.products;
 
   return {
@@ -53,7 +58,10 @@ export function buildFilterChoices(
       })),
       { value: NO_WAITER, label: t("noWaiter") },
     ]),
-    producto: alphabetical(products.map((p) => ({ value: p.id, label: p.name }))),
+    producto: alphabetical(products.map((p) => ({
+      value: p.id, label: p.name,
+      ...(included.size && !included.has(p.categoryId) ? { outside: true } : {}),
+    }))),
     pago: alphabetical(REPORTING_METHODS.map((m) => ({ value: m, label: methodLabel(m, t) }))),
     mesa: [all, ...[...options.tables].sort(compareTableIdentity).map((x) => ({
       value: x.id, label: tableName(x, t),

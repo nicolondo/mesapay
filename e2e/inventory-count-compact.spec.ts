@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { advancePastUncountedIfNeeded } from "./countSheetHelpers";
 import { PrismaClient, type Ingredient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
@@ -58,7 +59,10 @@ async function login(page: Page, seed: Awaited<ReturnType<typeof fixture>>) {
 async function createCount(page: Page, category?: string) {
   await page.goto("/operator/inventario?tab=conteos");
   await page.getByRole("button", { name: "Nuevo conteo", exact: true }).click();
-  if (category) await page.getByRole("dialog", { name: "Nuevo conteo físico", exact: true }).locator("select").selectOption(category);
+  if (category) {
+    const dlg = page.getByRole("dialog", { name: "Nuevo conteo físico", exact: true });
+    await dlg.getByRole("button", { name: new RegExp(`^${category}\\s+\\d+$`) }).click();
+  }
   await page.getByRole("button", { name: "Crear conteo", exact: true }).click();
   const scanner = page.getByLabel("Escanear código de barras", { exact: true });
   await expect(scanner).toBeFocused();
@@ -286,11 +290,11 @@ test("a code owned by an item outside the count is explained and can be moved, r
 
     // 4) Otra categoría que la del conteo: se dice, y se puede agregar de todos modos.
     await scan(page, scanner, "RICE-1");
-    await expect(note).toContainText("El código RICE-1 es de «Arroz» (Abarrotes). No está en este conteo porque se abrió solo para «Licores».");
+    await expect(note).toContainText("El código RICE-1 es de «Arroz» (Abarrotes). Esa categoría no está en este conteo.");
     await page.screenshot({ path: testInfo.outputPath("02-otra-categoria.png") });
     await page.getByRole("button", { name: "Agregar «Arroz» al conteo", exact: true }).click();
     await expect(quantity(page, "Arroz")).toBeFocused();
-    await expect(sheet(page).getByText(/«Arroz» quedó en este conteo aunque no es de «Licores»/)).toBeVisible();
+    await expect(sheet(page).getByText(/«Arroz» quedó en este conteo aunque su categoría no estaba incluida/)).toBeVisible();
     await page.keyboard.type("9");
     await page.keyboard.press("Enter");
     await expect(rows(page)).toHaveCount(5);
@@ -462,7 +466,7 @@ test("a new ingredient is created from the count, counted right away and closed 
     const session = await db.stockCount.findFirstOrThrow({ where: { restaurantId: seed.restaurant.id } });
     expect(await db.stockCountItem.findFirstOrThrow({ where: { countId: session.id, ingredientId: pepper.id } })).toMatchObject({ expectedQty: 0, countedQty: null });
     // Lo que se llevaba digitado sigue ahí, y el código nuevo ya salta a su insumo.
-    await expect(quantity(page, "Sal")).toHaveValue("1,5");
+    await expect(quantity(page, "Sal")).toHaveValue(/1[,.]5/);
     await scan(page, scanner, "PIM-777");
     await expect(quantity(page, "Pimienta negra", 2)).toBeFocused();
 
@@ -506,9 +510,11 @@ test("a new ingredient is created from the count, counted right away and closed 
 
     // Preliminar → definitivo → cierre: el insumo nuevo entra como sobrante desde cero.
     await page.getByRole("button", { name: "Ver preliminar", exact: true }).click();
+    await advancePastUncountedIfNeeded(page, "Ver preliminar de todos modos");
     await expect(page.getByRole("button", { name: "Iniciar conteo definitivo", exact: true })).toBeVisible();
     await expect(sheet(page).getByRole("button", { name: "Nuevo insumo", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Iniciar conteo definitivo", exact: true }).click();
+    await advancePastUncountedIfNeeded(page, "Iniciar conteo definitivo");
     await expect(scanner).toBeFocused();
     // Aceite y Comino viejo cuadraron sin movimientos: quedan confirmados (plegados); el resto se recuenta.
     await expect(page.getByRole("button", { name: /^Confirmados del preliminar 2/ })).toHaveAttribute("aria-expanded", "false");

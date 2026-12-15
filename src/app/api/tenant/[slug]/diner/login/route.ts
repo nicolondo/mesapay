@@ -1,3 +1,4 @@
+import { needsFirstPassword } from "@/lib/dinerPassword";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -21,7 +22,7 @@ import { resolveLoginIdentifier } from "@/lib/customerIdentity";
  * compartida.
  */
 const schema = z.object({
-  identifier: z.string().trim().min(1).max(120),
+  identifier: z.string().trim().min(1).max(160),
   password: z.string().min(1).max(200),
 });
 
@@ -61,7 +62,7 @@ async function POSTHandler(
 
   // Respuesta idéntica exista o no la cuenta — no regalamos un oráculo de
   // "esta cédula está registrada acá".
-  if (!diner || diner.disabledAt) {
+  if (!diner || diner.disabledAt || needsFirstPassword(diner.passwordHash)) {
     // Se compara igual contra un hash falso para no filtrar por tiempo si
     // el correo existe o no.
     await bcrypt.compare(

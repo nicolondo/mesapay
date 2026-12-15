@@ -24,7 +24,7 @@ import {
 import { COMPARE_MODES, PERIOD_PRESETS, type DayRange, type Granularity } from "@/lib/salesAnalysis/period";
 import type { FilterOptions } from "@/lib/salesAnalysis/types";
 import { dimName, dimValueLabel } from "@/lib/salesAnalysis/dimLabels";
-import { CategoryFilter } from "./CategoryFilter";
+import { SearchableDimensionFilter } from "./SearchableDimensionFilter";
 import { buildFilterChoices } from "@/lib/salesAnalysis/filterChoices";
 import { hourLabel, weekdayName } from "@/lib/salesAnalysis/labels";
 
@@ -66,8 +66,14 @@ export function FilterBar({
   };
 
   const choices = useMemo(
-    () => buildFilterChoices(options, t, locale, counterMode, filters.dims.categoria),
-    [options, t, locale, counterMode, filters.dims.categoria],
+    () => buildFilterChoices(options, t, locale, counterMode, filters.dims.categoria, filters.dims.producto),
+    [options, t, locale, counterMode, filters.dims.categoria, filters.dims.producto],
+  );
+  const productChoices = useMemo(
+    () => choices.producto.filter((c) => c.value !== "").map((c) => ({
+      value: c.value, label: c.label, parentId: null, outside: "outside" in c && c.outside === true,
+    })),
+    [choices.producto],
   );
   const labelCtx = { t, locale, options, counterMode };
 
@@ -170,19 +176,48 @@ export function FilterBar({
       <div className="mp-sales-dims" data-open={open || undefined}>
         {(["canal", "mesero", "categoria", "producto", "pago", "mesa"] as const)
           .filter((dim) => dim !== "mesa" || (!counterMode && options.tables.length > 0))
-          .map((dim) => dim === "categoria" ? (
-            <CategoryFilter key={dim} choices={choices.categoria} selected={filters.dims.categoria ?? []}
-              onApply={(ids) => go(ids.length ? withDimension(filters, dim, ids) : withoutDimension(filters, dim))} />
-          ) : (
-            <label key={dim} className="mp-sales-field">
-              <span>{dimName(dim, t)}</span>
-              <select className={inputClass} value={filters.dims[dim] ?? ""} onChange={(e) => setDim(dim, e.target.value)}>
-                {choices[dim].map(({ value, label }) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
-              </select>
-            </label>
-          ))}
+          .map((dim) => {
+            if (dim === "categoria") {
+              return (
+                <SearchableDimensionFilter
+                  key={dim}
+                  mode="category"
+                  choices={choices.categoria}
+                  selected={filters.dims.categoria ?? []}
+                  onApply={(ids) => go(ids.length ? withDimension(filters, dim, ids) : withoutDimension(filters, dim))}
+                  labelKey="dim.categoria"
+                  allLabelKey="allCategories"
+                  countLabelKey="categoryCount"
+                  clearLabelKey="clearCategories"
+                />
+              );
+            }
+            if (dim === "producto") {
+              return (
+                <SearchableDimensionFilter
+                  key={dim}
+                  mode="product"
+                  choices={productChoices}
+                  selected={filters.dims.producto ?? []}
+                  onApply={(ids) => go(ids.length ? withDimension(filters, dim, ids) : withoutDimension(filters, dim))}
+                  labelKey="dim.producto"
+                  allLabelKey="allProducts"
+                  countLabelKey="productCount"
+                  clearLabelKey="clearProducts"
+                />
+              );
+            }
+            return (
+              <label key={dim} className="mp-sales-field">
+                <span>{dimName(dim, t)}</span>
+                <select className={inputClass} value={filters.dims[dim] ?? ""} onChange={(e) => setDim(dim, e.target.value)}>
+                  {choices[dim].map(({ value, label }) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
+                </select>
+              </label>
+            );
+          })}
         <label className="mp-sales-field">
           <span>{dimName("dia", t)}</span>
           <select className={inputClass} value={filters.dims.dia ?? ""} onChange={(e) => setDim("dia", e.target.value)}>

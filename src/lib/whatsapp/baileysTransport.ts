@@ -2,15 +2,16 @@ import { db } from "@/lib/db";
 import { decrypt } from "@/lib/crypto";
 import { contactIdentity, messageId, safeMessage } from "./wire";
 import {
-  Browsers, BufferJSON, DEFAULT_CONNECTION_CONFIG, fetchLatestWaWebVersion, initAuthCreds,
+  Browsers, BufferJSON, DEFAULT_CONNECTION_CONFIG, decryptMediaRetryData, downloadContentFromMessage, encryptMediaRetryRequest,
+  fetchLatestWaWebVersion, getUrlFromDirectPath, initAuthCreds,
   makeCacheableSignalKeyStore, makeWASocket, normalizeMessageContent, proto, toNumber,
-  type AuthenticationCreds, type BinaryNode, type Contact, type SignalKeyStore,
+  type AuthenticationCreds, type BaileysEventMap, type BinaryNode, type Contact, type SignalKeyStore,
   type WAMessage, type WASocket, type WAVersion,
 } from "baileys";
 import * as auth from "./store/authKeys";
 import { activeConnection } from "./store/connection";
 import { individualJid, phoneFromJid } from "./store/jid";
-import type { Receive, Transport, TransportEvent, WireMessage } from "./transport";
+import { MediaDownloadError, type MediaRef, type MediaTarget, type Receive, type Transport, type TransportEvent, type WireMessage } from "./transport";
 
 // Pino recibe JIDs, claves y tramas enteras. Ni siquiera los errores se reenvían.
 const silent = {
@@ -130,7 +131,38 @@ export function projectMessage(msg: WAMessage): WireMessage | undefined {
       body.videoMessage?.caption ?? body.documentMessage?.caption ?? undefined,
     mediaMime: media?.mimetype ?? undefined,
     quotedWaId: (body.extendedTextMessage ?? media)?.contextInfo?.stanzaId ?? undefined,
+    media: mediaRef(kind, body, remoteJid),
   });
+}
+
+// Lo necesario para descargar después una nota de voz, un audio o una imagen.
+// Vídeo, documentos y stickers siguen siendo sólo una etiqueta.
+const base64 = (value?: Uint8Array | null) => value?.length ? Buffer.from(value).toString("base64") : undefined;
+export function mediaRef(kind: string, body: proto.IMessage, remoteJid?: string | null): MediaRef | undefined {
+  const content = kind === "audio" ? body.audioMessage : kind === "image" ? body.imageMessage : undefined;
+  if (!content || !remoteJid) return;
+  const length = content.fileLength == null ? undefined : toNumber(content.fileLength);
+  return {
+    kind: kind as MediaRef["kind"], remoteJid, mediaKey: base64(content.mediaKey) ?? "",
+    directPath: content.directPath ?? undefined, url: content.url ?? undefined,
+    fileSha256: base64(content.fileSha256), fileEncSha256: base64(content.fileEncSha256),
+    mimetype: content.mimetype ?? "", fileLength: length,
+    seconds: "seconds" in content && content.seconds != null ? content.seconds : undefined,
+    ptt: "ptt" in content && content.ptt ? true : undefined,
+  };
+}
+
+const mediaContent = (ref: MediaRef) => ({
+  mediaKey: Buffer.from(ref.mediaKey, "base64"), directPath: ref.directPath, url: ref.url, mimetype: ref.mimetype,
+  fileSha256: ref.fileSha256 ? Buffer.from(ref.fileSha256, "base64") : undefined,
+  fileEncSha256: ref.fileEncSha256 ? Buffer.from(ref.fileEncSha256, "base64") : undefined,
+});
+
+// Boom de getHttpStream lleva el estado HTTP. 404/410: ya no está en el servidor.
+function mediaError(error: unknown) {
+  if (error instanceof MediaDownloadError) return error;
+  const status = (error as { output?: { statusCode?: number } })?.output?.statusCode;
+  return new MediaDownloadError(status === 404 || status === 410 ? "gone" : "failed");
 }
 
 // Reintento de descifrado solicitado por WhatsApp. Impedir que un id conocido
@@ -293,6 +325,76 @@ export class BaileysTransport implements Transport {
     }
     if (!await activeConnection(this.epoch)) throw new Error("WA_LEASE_LOST");
     await this.socket.logout();
+  }
+
+  // Sólo HTTP contra los servidores de WhatsApp: no necesita el socket abierto.
+  // El MAC se comprueba al terminar el flujo; un tope corta la descarga.
+  async downloadMedia(ref: MediaRef, { maxBytes, signal }: { maxBytes: number; signal: AbortSignal }) {
+    if (ref.fileLength && ref.fileLength > maxBytes) throw new MediaDownloadError("too_large");
+    const options = { options: { signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]) } };
+    const chunks: Buffer[] = [];
+    let size = 0;
+    try {
+      const download = this.socket?.downloadContentFromMessage ?? downloadContentFromMessage;
+      const stream = await download(mediaContent(ref), ref.kind, options);
+      try {
+        for await (const chunk of stream as AsyncIterable<Buffer>) {
+          size += chunk.length;
+          if (size > maxBytes) throw new MediaDownloadError("too_large");
+          chunks.push(chunk);
+        }
+      } finally { stream.destroy(); }
+    } catch (error) {
+      throw mediaError(error);
+    }
+    return Buffer.concat(chunks);
+  }
+
+  // Equivale a updateMediaMessage de Baileys 7.2.2, pero con plazo propio:
+  // la versión de la biblioteca espera messages.media-update sin timeout y
+  // deja el listener puesto hasta cerrar el socket. Aquí se retira siempre.
+  async reuploadMedia(target: MediaTarget, ref: MediaRef, signal: AbortSignal) {
+    const socket = this.socket;
+    const me = this.session?.state.creds.me?.id;
+    if (signal.aborted || this.closed || !socket || !this.open || !me) throw new MediaDownloadError("failed");
+    const mediaKey = Buffer.from(ref.mediaKey, "base64");
+    const key = { remoteJid: ref.remoteJid, id: target.messageId, fromMe: target.fromMe };
+    const limit = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+    if (limit.aborted) throw new MediaDownloadError("failed");
+    let listener!: (updates: BaileysEventMap["messages.media-update"]) => void;
+    let stop!: () => void;
+    const answer = new Promise<string>((resolve, reject) => {
+      stop = () => reject(new MediaDownloadError("failed"));
+      if (limit.aborted) {
+        stop();
+        return;
+      }
+      limit.addEventListener("abort", stop, { once: true });
+      listener = updates => {
+        const update = updates.find(item => item.key.id === target.messageId);
+        if (!update) return;
+        try {
+          if (update.error || !update.media) throw new MediaDownloadError("gone");
+          const media = decryptMediaRetryData(update.media, mediaKey, target.messageId);
+          if (media.result !== proto.MediaRetryNotification.ResultType.SUCCESS || !media.directPath) throw new MediaDownloadError("gone");
+          resolve(media.directPath);
+        } catch {
+          reject(new MediaDownloadError("gone"));
+        }
+      };
+      socket.ev.on("messages.media-update", listener);
+    });
+    answer.catch(() => {});
+    try {
+      await socket.sendNode(encryptMediaRetryRequest(key, mediaKey, me));
+      const directPath = await answer;
+      return { ...ref, directPath, url: getUrlFromDirectPath(directPath, socket.getMediaHost()) };
+    } catch (error) {
+      throw error instanceof MediaDownloadError ? error : new MediaDownloadError("failed");
+    } finally {
+      socket.ev.off("messages.media-update", listener);
+      limit.removeEventListener("abort", stop);
+    }
   }
 
   async close() {

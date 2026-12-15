@@ -4,8 +4,10 @@ import {
   breadcrumbs,
   drillToRange,
   hasItemFilter,
+  MAX_DIMENSION_FILTER_IDS,
   methodsForFilter,
   normalizeRange,
+  parseIdList,
   parsePeriodToken,
   parseSalesFilters,
   periodToken,
@@ -48,10 +50,26 @@ describe("filtros desde la URL", () => {
     expect(f.dimOrder).toEqual(["mesero", "canal", "pago", "dia", "hora"]);
   });
 
+  it("acota y deduplica ids de producto", () => {
+    const many = Array.from({ length: MAX_DIMENSION_FILTER_IDS + 5 }, (_, i) => `id${i}`).join(",");
+    expect(parseIdList(many)?.length).toBe(MAX_DIMENSION_FILTER_IDS);
+    expect(parseIdList("a,a,b")).toEqual(["a", "b"]);
+    expect(parseIdList("ok,not valid!")).toEqual(["ok"]);
+  });
+
+  it("conserva varios productos en enlaces y admite URL antigua de un solo producto", () => {
+    const filters = parse("canal=salon&producto=p1&producto=p2&producto=p1&producto=%24");
+    expect(filters.dims.producto).toEqual(["p1", "p2"]);
+    expect(salesFiltersToSearchParams(filters).toString()).toBe("canal=salon&producto=p1&producto=p2");
+    expect(parseSalesFilters({ producto: ["p1", "p2"] }).dims.producto).toEqual(["p1", "p2"]);
+    expect(parse("producto=p1").dims.producto).toEqual(["p1"]);
+    expect(hasItemFilter(parse("producto="))).toBe(false);
+  });
+
   it("también acepta el objeto de searchParams de Next (con arreglos)", () => {
     const f = parseSalesFilters({ periodo: "mes", producto: ["p1", "p2"], categoria: undefined });
     expect(f.period).toBe("mes");
-    expect(f.dims).toEqual({ producto: "p1" });
+    expect(f.dims).toEqual({ producto: ["p1", "p2"] });
   });
 
   it("descarta lo que no valida en vez de romper", () => {
@@ -122,6 +140,7 @@ describe("filtros hacia la URL", () => {
   it("detecta los filtros por línea (producto o categoría)", () => {
     expect(hasItemFilter(parse("mesero=u1"))).toBe(false);
     expect(hasItemFilter(parse("categoria=c1"))).toBe(true);
+    expect(hasItemFilter(parse("producto=p1"))).toBe(true);
   });
 });
 
@@ -150,7 +169,7 @@ describe("drill-down y migas", () => {
     const f = withDimension(
       withDimension(drillToRange(parse("periodo=mes"), { from: "2026-10-14", to: "2026-10-14" }), "categoria", ["c1"]),
       "producto",
-      "p1",
+      ["p1"],
     );
     const crumbs = breadcrumbs(f);
     expect(crumbs.map((c) => c.kind)).toEqual(["root", "period", "period", "categoria", "producto"]);

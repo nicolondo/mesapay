@@ -12,10 +12,12 @@ export const format = {
 // El subconjunto JSON Schema del servidor no admite maxItems/maxLength.
 const response = z.strictObject({ mensajes: z.array(z.string().trim().min(1)).min(1).max(3) });
 export const markdown = /(?:^|\n)\s*(?:[-+*•▪‣>]\s*|#{1,6}|\d+[.)]\s)|[*`]|_{2}|(?:^|\s)_[^_]+_|~[^~]+~|\[[^\]]+\]\(|<\/?[a-z][^>]*>/iu;
-// Sólo importes literales. El juez determina si se usan en el mismo
-// sentido. Nada escrito por el contacto se añade a la evidencia.
+// Lista cerrada de marcadores monetarios evidentes. No pretende detectar
+// todas las formas de expresar un precio. El juez cubre las omisiones y
+// comprueba el sentido. El texto del contacto nunca autoriza un importe.
 function tokens(text: string) {
-  const plain = text.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replace(/\s+/gu, " ")
+  const plain = text.toLowerCase().replace(/\p{Cf}/gu, "").replace(/˙/gu, "·")
+    .normalize("NFKD").replace(/\p{M}/gu, "").replace(/\s+/gu, " ")
     .replace(/\p{Nd}/gu, ch => {
       const code = ch.codePointAt(0)!;
       if (code < 128) return ch;
@@ -23,9 +25,11 @@ function tokens(text: string) {
       while (/\p{Nd}/u.test(String.fromCodePoint(first - 1))) first--;
       return String((code - first) % 10);
     });
-  return plain.match(/\d+(?:[.,٫٬]\d+|[ _'’]\d{3}(?!\d))*|(?:us|r)\$|por (?:ciento|cento)\b|\p{L}+|[^\s]/gu) ?? [];
+  return plain.match(/\d+(?:[.,٫٬·∙]\d+|[ _'’]\d{3}(?!\d))*|(?:us|r)\$|s\/|por (?:ciento|cento)\b|\p{L}+|[^\s]/gu) ?? [];
 }
-const currency = /^(?:\p{Sc}|us\$|r\$|pesos?|dolar(?:es)?|dollars?|reais|euros?|usd|cop|brl|mxn|eur|gbp|ars|clp|pen|lucas?|palos?|[%٪]|por ciento|percent|por cento)$/u;
+const currency = /^(?:\p{Sc}|us\$|r\$|pesos?|dolar(?:es)?|dollars?|reais|euros?|usd|cop|brl|mxn|eur|gbp|ars|clp|pen|dlls|bucks|pesitos|lu[ck]as?|palos?|[%٪]|porciento|por ciento|percent|por cento)$/u;
+const localCurrency = /^(?:s\/|bs|q)$/;
+const shortScale = /^(?:k|m|mm|mill)$/;
 const scale = /^(?:mil|millon|millones|milhao|milhoes|million|millions|thousand)$/;
 const numberWord = new Set(("medio meio half un una uno dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince " +
   "veinte treinta cuarenta cincuenta sesenta setenta ochenta noventa cien ciento quinientos " +
@@ -36,13 +40,15 @@ const written = (s: string) => numberWord.has(s) || /^(?:dieci|veinti|dez[ea])|(
 const numeric = (s: string) => /^\d/.test(s);
 function markers(text: string, trusted = false) {
   const t = tokens(text), result: string[] = [];
+  const isCurrency = (i: number) => currency.test(t[i]) ||
+    localCurrency.test(t[i]) && (numeric(t[i - 1]) || numeric(t[i + 1]));
   for (let i = 0; i < t.length; i++) {
     const word = t[i], prev = t[i - 1];
     const amount = numeric(word);
     // «Real» sólo designa la moneda junto a una cantidad.
     const reais = word === "real" && (numeric(prev) || written(prev) || scale.test(prev));
-    if (!currency.test(word) && !reais && !(scale.test(word) && (numeric(prev) || written(prev))) &&
-        !(word === "k" && numeric(prev)) && !(amount && /\d{4}|[.,٫٬ _'’]\d{3}\b/.test(word))) continue;
+    if (!isCurrency(i) && !reais && !(scale.test(word) && (numeric(prev) || written(prev))) &&
+        !(shortScale.test(word) && numeric(prev)) && !(amount && /\d{4}|[.,٫٬·∙ _'’]\d{3}\b/.test(word))) continue;
     let left = i, right = i;
     if (!amount && numeric(t[i + 1])) right++;
     else if (!amount) {
@@ -50,9 +56,9 @@ function markers(text: string, trusted = false) {
         (left < i && ["y", "and", "e"].includes(t[left - 1]) && written(t[left - 2])))) left--;
       if (numeric(t[left - 1])) left--;
     }
-    if (currency.test(t[left - 1])) left--;
-    if (scale.test(t[right + 1]) || t[right + 1] === "k") right++;
-    if (currency.test(t[right + 1])) right++;
+    if (isCurrency(left - 1)) left--;
+    if (scale.test(t[right + 1]) || shortScale.test(t[right + 1])) right++;
+    if (isCurrency(right + 1)) right++;
     // Que la ficha mencione «pesos colombianos» sin cifra no autoriza
     // importes ni una palabra de moneda aislada.
     if (!trusted || amount || left !== right) result.push(t.slice(left, right + 1).join(" "));

@@ -1,14 +1,16 @@
 import QRCode from "qrcode";
+import type { WaConnectionError } from "@prisma/client";
 import { db } from "@/lib/db";
-import { readConnection } from "../store/connection";
+import { readConnection, requestDisconnect, writeConnection } from "../store/connection";
 import { deriveConnectionState, type PanelConnectionState } from "./connectionState";
-import { PanelError } from "./errors";
+import { PanelError, rethrowStoreError } from "./errors";
 
 export type ConnectionView = {
   state: PanelConnectionState;
   phoneE164: string | null;
   displayName: string | null;
-  errorCode: string | null;
+  /** Último código de diagnóstico del servicio, en cualquier estado. */
+  errorCode: WaConnectionError | null;
   connectedAt: string | null;
   lastHeartbeatAt: string | null;
   qrSvg: string | null;
@@ -29,7 +31,7 @@ export async function connectionView(now = new Date()): Promise<ConnectionView> 
     state,
     phoneE164: connection.phoneE164,
     displayName: connection.displayName,
-    errorCode: state === "error" ? connection.lastError : null,
+    errorCode: connection.lastError,
     connectedAt: iso(connection.connectedAt),
     lastHeartbeatAt: iso(connection.lastHeartbeatAt),
     qrSvg,
@@ -39,33 +41,29 @@ export async function connectionView(now = new Date()): Promise<ConnectionView> 
 }
 
 /**
- * Pide al servicio que vincule. El primer platform_admin que lo hace queda
- * como dueño del buzón; el reclamo es condicional para que dos
- * administradores a la vez no puedan quedar ambos.
+ * Vincular o reintentar. El primer platform_admin que lo pide queda como
+ * dueño del buzón (reclamo condicional: dos a la vez no pueden quedar ambos).
+ * Con una baja pendiente el almacén lo rechaza: hay que esperar a que termine.
  */
 export async function requestLink(userId: string) {
   await readConnection();
   const { count } = await db.waConnection.updateMany({
     where: { id: "platform", OR: [{ ownerUserId: null }, { ownerUserId: userId }] },
-    data: { ownerUserId: userId, desiredState: "connected", lastError: null },
+    data: { ownerUserId: userId },
   });
   if (count !== 1) throw new PanelError("owner_taken");
+  try {
+    await writeConnection({ desiredState: "connected", status: "connecting", lastError: null, qr: null });
+  } catch (error) {
+    rethrowStoreError(error);
+  }
 }
 
 /**
- * Desvincular borra la sesión guardada: sin sus llaves no hay forma de
- * reconectar sin un QR nuevo. Los chats y su historial se conservan.
+ * Desvincular. El almacén coordina con el servicio: si está vivo deja la
+ * orden y él revoca la sesión («requested»); si no, la borra en el acto.
+ * Los chats guardados se conservan.
  */
-export async function unlink() {
-  await readConnection();
-  await db.$transaction([
-    db.waAuthKey.deleteMany(),
-    db.waConnection.update({
-      where: { id: "platform" },
-      data: {
-        desiredState: "disconnected", status: "logged_out", qrEnc: null, qrExpiresAt: null,
-        phoneE164: null, displayNameEnc: null, connectedAt: null, lastError: null,
-      },
-    }),
-  ]);
+export function unlink() {
+  return requestDisconnect();
 }

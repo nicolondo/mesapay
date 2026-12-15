@@ -1,13 +1,17 @@
-import { randomBytes } from "node:crypto";
-import type { Prisma, WaAgentMode, WaChat } from "@prisma/client";
+import { Prisma, type WaAgentMode, type WaChat } from "@prisma/client";
+import { decrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
-import { excludeChat, includeChat, lockChat, transitionChat } from "../store/chats";
+import { ensureLeadForChat } from "../crm";
+import { excludeChat, includeChat, lockChat } from "../store/chats";
+import { enqueue } from "../store/outbox";
 import { canResume } from "./chatFilters";
-import { PanelError, storeErrorCode } from "./errors";
+import { PanelError, rethrowStoreError } from "./errors";
 import { allowContactTransition, enqueueOwnerText, resumeTransition } from "./storeCompat";
 
 export const BULK_LIMIT = 500;
 export const MAX_TEXT = 4096;
+
+type Tx = Prisma.TransactionClient;
 
 const optedOut = (chat: Pick<WaChat, "agentState" | "optedOutAt">) => chat.agentState === "opted_out" || chat.optedOutAt !== null;
 
@@ -17,30 +21,40 @@ async function findChat(chatId: string) {
   return chat;
 }
 
-// Apagar el agente también corta lo que tuviera en curso: espera de respuesta
-// y mensajes suyos sin enviar. Lo que escribió el dueño no se toca.
-function offChanges(chat: Pick<WaChat, "agentState">) {
-  return {
-    agentMode: "off" as const, pendingSince: null, replyDueAt: null, nextFollowUpAt: null,
-    ...(chat.agentState === "pending" || chat.agentState === "running" ? { agentState: "idle" as const } : {}),
-  };
-}
-
-async function cancelAgentOutbox(chatIds: string[]) {
-  await db.waOutbox.updateMany({
+// Lo que el agente tenía sin enviar en esos chats. Lo que escribió el dueño no se toca.
+function cancelAgentOutbox(tx: Tx, chatIds: string[]) {
+  return tx.waOutbox.updateMany({
     where: { chatId: { in: chatIds }, author: "agent", status: { in: ["proposed", "queued"] } },
     data: { status: "cancelled", cancelReason: "owner_panel" },
   });
 }
 
+/**
+ * Cambia el modo de un chat bajo bloqueo de fila: versión, exclusión y
+ * «no contactar» se comprueban sobre el estado bloqueado, y apagar el agente
+ * cancela lo suyo en la MISMA transacción.
+ */
 export async function setChatMode(chatId: string, version: number, mode: WaAgentMode) {
-  const chat = await findChat(chatId);
-  if (chat.storage === "excluded") throw new PanelError("chat_unavailable");
-  if (mode !== "off" && optedOut(chat)) throw new PanelError("opted_out");
-  const ok = await transitionChat(chatId, version, mode === "off" ? offChanges(chat) : { agentMode: mode });
-  if (!ok) throw new PanelError("version_conflict");
-  if (mode === "off") await cancelAgentOutbox([chatId]);
-  return { from: chat.agentMode, to: mode };
+  return db.$transaction(async tx => {
+    const chat = await lockChat(tx, chatId).catch(() => { throw new PanelError("not_found"); });
+    if (chat.kind !== "individual") throw new PanelError("not_found");
+    if (chat.version !== version) throw new PanelError("version_conflict");
+    if (chat.storage === "excluded") throw new PanelError("chat_unavailable");
+    if (mode !== "off" && optedOut(chat)) throw new PanelError("opted_out");
+    await tx.waChat.update({
+      where: { id: chatId },
+      data: mode === "off"
+        ? {
+          agentMode: "off", pendingSince: null, replyDueAt: null, nextFollowUpAt: null, version: { increment: 1 },
+          ...(chat.agentState === "pending" || chat.agentState === "running" ? { agentState: "idle" } : {}),
+        }
+        : { agentMode: mode, version: { increment: 1 } },
+    });
+    if (mode === "off") await cancelAgentOutbox(tx, [chatId]);
+    // Como transitionChat del almacén: con el agente encendido, el chat tiene prospecto.
+    else await ensureLeadForChat(chatId, tx);
+    return { from: chat.agentMode, to: mode };
+  });
 }
 
 export async function resumeChat(chatId: string, version: number) {
@@ -51,11 +65,13 @@ export async function resumeChat(chatId: string, version: number) {
   return { from: chat.agentState };
 }
 
-/** «Permitir contactar de nuevo»: el dueño levanta un «no contactar». */
+/** «Permitir contactar de nuevo»: levanta el «no contactar» con el agente APAGADO. */
 export async function allowContact(chatId: string, version: number) {
   const chat = await findChat(chatId);
   if (chat.storage === "excluded" || !optedOut(chat)) throw new PanelError("invalid");
   if (!await allowContactTransition(chatId, version)) throw new PanelError("version_conflict");
+  // Si el almacén dejó propuestas del agente de antes del opt-out, no deben reaparecer.
+  await cancelAgentOutbox(db, [chatId]);
 }
 
 export async function excludeOne(chatId: string) {
@@ -70,90 +86,119 @@ export async function includeOne(chatId: string) {
 }
 
 export type BulkAction = "sales" | "support" | "off" | "exclude";
+export type BulkResult = { requested: number; updated: number; skipped: number };
 
 /**
- * Acción masiva. Devuelve cuántos chats cambiaron y cuántos se saltaron
- * (excluidos, «no contactar», grupos o ids que no existen). Cada cambio
- * incrementa la versión del chat, así una edición abierta en otra pestaña
- * no pisa lo que se hizo aquí.
+ * Acción masiva. La elegibilidad (individual, incluido y, para encender el
+ * agente, sin «no contactar») va en el WHERE de la propia escritura, con las
+ * filas bloqueadas en orden: una exclusión o un opt-out concurrentes ganan
+ * siempre. Los recuentos son los de la escritura. Cada cambio incrementa la
+ * versión del chat.
  */
-export async function bulkChats(ids: string[], action: BulkAction) {
+export async function bulkChats(ids: string[], action: BulkAction): Promise<BulkResult> {
   const unique = [...new Set(ids)];
   if (!unique.length || unique.length > BULK_LIMIT) throw new PanelError("invalid");
 
   if (action === "exclude") {
+    // Cada exclusión es atómica en el almacén (bloquea, purga y marca). El
+    // almacén no ofrece hacerlo dentro de una transacción común, así que
+    // un fallo a mitad deja excluidos los anteriores: se informa lo hecho.
     const rows = await db.waChat.findMany({
-      where: { id: { in: unique }, kind: "individual", storage: "full" }, select: { id: true },
+      where: { id: { in: unique }, kind: "individual", storage: "full" }, orderBy: { id: "asc" }, select: { id: true },
     });
-    for (const row of rows) await excludeChat(row.id);
-    return { updated: rows.length, skipped: unique.length - rows.length };
+    let updated = 0;
+    for (const row of rows) {
+      await excludeChat(row.id);
+      updated += 1;
+    }
+    return { requested: unique.length, updated, skipped: unique.length - updated };
   }
 
-  const eligible: Prisma.WaChatWhereInput = {
-    id: { in: unique }, kind: "individual", storage: "full",
-    ...(action === "off" ? {} : { agentState: { not: "opted_out" }, optedOutAt: null }),
-  };
-  const updated = await db.$transaction(async tx => {
-    const rows = await tx.waChat.findMany({ where: eligible, select: { id: true } });
-    const target = rows.map(row => row.id);
-    if (!target.length) return [];
-    if (action === "off") {
-      await tx.waChat.updateMany({
-        where: { id: { in: target }, agentState: { in: ["pending", "running"] } },
-        data: { agentState: "idle" },
-      });
-    }
-    await tx.waChat.updateMany({
-      where: { id: { in: target } },
-      data: action === "off"
-        ? { agentMode: "off", pendingSince: null, replyDueAt: null, nextFollowUpAt: null, version: { increment: 1 } }
-        : { agentMode: action, version: { increment: 1 } },
-    });
-    return target;
-  });
-  if (action === "off" && updated.length) await cancelAgentOutbox(updated);
-  return { updated: updated.length, skipped: unique.length - updated.length };
+  const changed = await db.$transaction(async tx => {
+    // Bloquear en orden de id evita interbloqueos entre dos acciones masivas.
+    await tx.$queryRaw`SELECT id FROM "WaChat" WHERE id = ANY(${unique}::text[]) ORDER BY id FOR UPDATE`;
+    const rows = action === "off"
+      ? await tx.$queryRaw<{ id: string }[]>`
+          UPDATE "WaChat" SET "agentMode" = 'off', "pendingSince" = NULL, "replyDueAt" = NULL, "nextFollowUpAt" = NULL,
+            "agentState" = CASE WHEN "agentState" IN ('pending', 'running') THEN 'idle'::"WaAgentState" ELSE "agentState" END,
+            version = version + 1, "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
+          WHERE id = ANY(${unique}::text[]) AND kind = 'individual' AND storage = 'full'
+          RETURNING id`
+      : await tx.$queryRaw<{ id: string }[]>`
+          UPDATE "WaChat" SET "agentMode" = ${action}::"WaAgentMode",
+            version = version + 1, "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
+          WHERE id = ANY(${unique}::text[]) AND kind = 'individual' AND storage = 'full'
+            AND "agentState" <> 'opted_out' AND "optedOutAt" IS NULL
+          RETURNING id`;
+    const updated = rows.map(row => row.id);
+    if (updated.length && action === "off") await cancelAgentOutbox(tx, updated);
+    if (action !== "off") for (const id of updated) await ensureLeadForChat(id, tx);
+    return updated.length;
+  }, { timeout: 30_000 });
+  return { requested: unique.length, updated: changed, skipped: unique.length - changed };
 }
 
 /** Envío del dueño desde el panel. Idempotente por la clave del cliente. */
 export async function sendFromPanel(chatId: string, idempotencyKey: string, text: string) {
+  await findChat(chatId);
   try {
     const { row, conflict } = await enqueueOwnerText(chatId, idempotencyKey, text);
     if (conflict) throw new PanelError("key_conflict");
     return { id: row.id, status: row.status, createdAt: row.createdAt.toISOString() };
   } catch (error) {
-    const code = storeErrorCode(error);
-    if (code) throw new PanelError(code);
-    throw error;
+    if (error instanceof PanelError) throw error;
+    rethrowStoreError(error);
   }
 }
 
+const RETRYABLE = ["failed", "uncertain"] as const;
+
 /**
- * Reintento explícito de un envío fallido o incierto: el original queda
- * cancelado y se crea uno nuevo (otro id de WhatsApp) con el mismo texto.
- * Nunca se reenvía solo. Repetir la petición con la misma clave devuelve
- * el mismo reintento.
+ * Reintento explícito de un envío fallido o incierto. Pasa por `enqueue`
+ * del almacén (id de WhatsApp, pausa del agente, invariantes) con la clave
+ * del cliente; el original queda cancelado como reemplazado. Repetir la
+ * petición con la misma clave devuelve el mismo reintento; la clave de
+ * OTRO mensaje es un conflicto. Nunca se reenvía solo.
  */
 export async function retrySend(chatId: string, outboxId: string, idempotencyKey: string) {
-  return db.$transaction(async tx => {
-    const chat = await lockChat(tx, chatId).catch(() => { throw new PanelError("not_found"); });
-    if (chat.kind !== "individual" || chat.storage === "excluded") throw new PanelError("chat_unavailable");
-    const existing = await tx.waOutbox.findUnique({ where: { idempotencyKey } });
-    if (existing) {
-      if (existing.chatId !== chatId) throw new PanelError("key_conflict");
-      return { id: existing.id, status: existing.status, createdAt: existing.createdAt.toISOString() };
+  const chat = await findChat(chatId);
+  if (chat.storage === "excluded") throw new PanelError("chat_unavailable");
+  const original = await db.waOutbox.findFirst({ where: { id: outboxId, chatId, textEnc: { not: null } } });
+  if (!original?.textEnc) throw new PanelError("not_retryable");
+  const text = decrypt(original.textEnc);
+
+  const existing = await db.waOutbox.findUnique({ where: { idempotencyKey } });
+  if (existing) {
+    if (existing.chatId !== chatId || existing.id === original.id || !existing.textEnc || decrypt(existing.textEnc) !== text) {
+      throw new PanelError("key_conflict");
     }
-    const original = await tx.waOutbox.findFirst({
-      where: { id: outboxId, chatId, status: { in: ["failed", "uncertain"] }, textEnc: { not: null }, message: null },
-    });
-    if (!original) throw new PanelError("not_retryable");
-    await tx.waOutbox.update({ where: { id: original.id }, data: { status: "cancelled", cancelReason: "superseded" } });
-    const row = await tx.waOutbox.create({
-      data: {
-        chatId, idempotencyKey, author: "owner_panel", textEnc: original.textEnc,
-        waMessageId: randomBytes(16).toString("hex").toUpperCase(), status: "queued",
-      },
-    });
-    return { id: row.id, status: row.status, createdAt: row.createdAt.toISOString() };
+    return { id: existing.id, status: existing.status, createdAt: existing.createdAt.toISOString() };
+  }
+  if (!(RETRYABLE as readonly string[]).includes(original.status)) throw new PanelError("not_retryable");
+
+  const { count } = await db.waOutbox.updateMany({
+    where: { id: original.id, status: { in: [...RETRYABLE] } },
+    data: { status: "cancelled", cancelReason: "superseded" },
   });
+  if (!count) {
+    // Otra petición con la misma clave pudo ganar la carrera.
+    const again = await db.waOutbox.findUnique({ where: { idempotencyKey } });
+    if (again?.chatId === chatId && again.textEnc && decrypt(again.textEnc) === text) {
+      return { id: again.id, status: again.status, createdAt: again.createdAt.toISOString() };
+    }
+    throw new PanelError("not_retryable");
+  }
+  try {
+    const row = await enqueue({ chatId, idempotencyKey, author: "owner_panel", text });
+    if (row.conflict) throw new PanelError("key_conflict");
+    return { id: row.id, status: row.status, createdAt: row.createdAt.toISOString() };
+  } catch (error) {
+    // Sin reemplazo, el original vuelve a quedar disponible para reintentar.
+    await db.waOutbox.updateMany({
+      where: { id: original.id, status: "cancelled", cancelReason: "superseded" },
+      data: { status: original.status, cancelReason: null },
+    });
+    if (error instanceof PanelError) throw error;
+    rethrowStoreError(error);
+  }
 }

@@ -4,7 +4,7 @@ import {
   canResume, chatBadges, decodeChatCursor, encodeChatCursor, messageLabelKind, nameMatches, normalizeName,
   parseChatFilters, previewLine, searchDigits,
 } from "./chatFilters";
-import { connectionPollMs, deriveConnectionState, HEARTBEAT_STALE_MS } from "./connectionState";
+import { connectionActions, connectionPollMs, deriveConnectionState, HEARTBEAT_STALE_MS } from "./connectionState";
 import { businessHoursSchema, settingsSchema } from "./settings";
 
 const now = new Date(Date.UTC(2030, 0, 1, 12));
@@ -25,22 +25,31 @@ describe("acceso al panel", () => {
 describe("estado de la conexión", () => {
   const fresh = ago(5_000);
   it("da el servicio por detenido si se pidió conectar y no hay latido reciente", () => {
-    expect(deriveConnectionState({ status: "open", desiredState: "connected", lastHeartbeatAt: ago(HEARTBEAT_STALE_MS + 1) }, now)).toBe("service_down");
-    expect(deriveConnectionState({ status: "pairing", desiredState: "connected", lastHeartbeatAt: null }, now)).toBe("service_down");
+    expect(deriveConnectionState({ status: "open", desiredState: "connected", lastHeartbeatAt: ago(HEARTBEAT_STALE_MS + 1), disconnectRequestedAt: null }, now)).toBe("service_down");
+    expect(deriveConnectionState({ status: "pairing", desiredState: "connected", lastHeartbeatAt: null, disconnectRequestedAt: null }, now)).toBe("service_down");
   });
   it("respeta el estado del servicio cuando está vivo", () => {
-    expect(deriveConnectionState({ status: "open", desiredState: "connected", lastHeartbeatAt: fresh }, now)).toBe("open");
-    expect(deriveConnectionState({ status: "pairing", desiredState: "connected", lastHeartbeatAt: fresh }, now)).toBe("pairing");
-    expect(deriveConnectionState({ status: "error", desiredState: "connected", lastHeartbeatAt: fresh }, now)).toBe("error");
+    expect(deriveConnectionState({ status: "open", desiredState: "connected", lastHeartbeatAt: fresh, disconnectRequestedAt: null }, now)).toBe("open");
+    expect(deriveConnectionState({ status: "pairing", desiredState: "connected", lastHeartbeatAt: fresh, disconnectRequestedAt: null }, now)).toBe("pairing");
+    expect(deriveConnectionState({ status: "error", desiredState: "connected", lastHeartbeatAt: fresh, disconnectRequestedAt: null }, now)).toBe("error");
   });
   it("tras pedir la conexión, lo anterior se muestra como «conectando»", () => {
-    expect(deriveConnectionState({ status: "logged_out", desiredState: "connected", lastHeartbeatAt: fresh }, now)).toBe("connecting");
-    expect(deriveConnectionState({ status: "disconnected", desiredState: "connected", lastHeartbeatAt: fresh }, now)).toBe("connecting");
+    expect(deriveConnectionState({ status: "logged_out", desiredState: "connected", lastHeartbeatAt: fresh, disconnectRequestedAt: null }, now)).toBe("connecting");
+    expect(deriveConnectionState({ status: "disconnected", desiredState: "connected", lastHeartbeatAt: fresh, disconnectRequestedAt: null }, now)).toBe("connecting");
   });
   it("sin pedir conexión sólo muestra desconectado, sesión cerrada o error", () => {
-    expect(deriveConnectionState({ status: "open", desiredState: "disconnected", lastHeartbeatAt: fresh }, now)).toBe("disconnected");
-    expect(deriveConnectionState({ status: "logged_out", desiredState: "disconnected", lastHeartbeatAt: null }, now)).toBe("logged_out");
-    expect(deriveConnectionState({ status: "error", desiredState: "disconnected", lastHeartbeatAt: null }, now)).toBe("error");
+    expect(deriveConnectionState({ status: "open", desiredState: "disconnected", lastHeartbeatAt: fresh, disconnectRequestedAt: null }, now)).toBe("disconnected");
+    expect(deriveConnectionState({ status: "logged_out", desiredState: "disconnected", lastHeartbeatAt: null, disconnectRequestedAt: null }, now)).toBe("logged_out");
+    expect(deriveConnectionState({ status: "error", desiredState: "disconnected", lastHeartbeatAt: null, disconnectRequestedAt: null }, now)).toBe("error");
+  });
+  it("una baja pendiente se muestra como «desvinculando», sin acciones", () => {
+    expect(deriveConnectionState({ status: "open", desiredState: "disconnected", lastHeartbeatAt: fresh, disconnectRequestedAt: now }, now)).toBe("disconnecting");
+    expect(connectionActions("disconnecting")).toEqual({ link: null, unlink: false });
+  });
+  it("nunca deja al dueño sin salida en un estado terminal o con el servicio detenido", () => {
+    for (const state of ["error", "service_down"] as const) expect(connectionActions(state)).toEqual({ link: "retry", unlink: true });
+    for (const state of ["disconnected", "logged_out"] as const) expect(connectionActions(state).link).toBe("link");
+    for (const state of ["pairing", "connecting", "open"] as const) expect(connectionActions(state).unlink).toBe(true);
   });
   it("pregunta más seguido mientras se vincula", () => {
     expect(connectionPollMs("pairing")).toBeLessThan(connectionPollMs("open"));
@@ -56,10 +65,14 @@ describe("filtros y cursor de la lista", () => {
   });
   it("el cursor va y vuelve, también sin fecha, y rechaza basura", () => {
     for (const cursor of [{ at: now.toISOString(), id: "c1" }, { at: null, id: "c2" }]) {
-      expect(decodeChatCursor(encodeChatCursor(cursor))).toEqual(cursor);
+      expect(decodeChatCursor(encodeChatCursor(cursor), now.getTime())).toEqual(cursor);
     }
-    expect(decodeChatCursor("no-es-un-cursor")).toBeNull();
-    expect(decodeChatCursor(Buffer.from(JSON.stringify(["ayer", "x"])).toString("base64url"))).toBeNull();
+    expect(decodeChatCursor("no es un cursor")).toBeNull();
+    const enc = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    for (const at of ["ayer", "+275760-01-01T00:00:00.000Z", "2001-01-01T00:00:00.000Z", "2030-01-01", "2030-02-30T00:00:00.000Z"]) {
+      expect(decodeChatCursor(enc([at, "x"]), now.getTime()), at).toBeNull();
+    }
+    expect(decodeChatCursor(enc([null, "con espacio"]))).toBeNull();
     expect(decodeChatCursor(undefined)).toBeNull();
   });
   it("compara nombres sin tildes ni mayúsculas", () => {
@@ -84,6 +97,7 @@ describe("presentación de chats y mensajes", () => {
     expect(chatBadges({ ...chat, agentState: "escalated" })).toEqual(["escalated"]);
     expect(chatBadges({ ...chat, agentState: "paused_human", optedOutAt: now })).toEqual(["opted_out"]);
     expect(chatBadges({ ...chat, storage: "excluded", agentState: "opted_out" })).toEqual(["excluded", "opted_out"]);
+    expect(chatBadges({ ...chat, agentState: "paused_human", identityConflictAt: now })).toEqual(["identity", "paused"]);
   });
   it("sólo se reanuda lo pausado o escalado de un chat incluido", () => {
     expect(canResume({ storage: "full", agentState: "paused_human" })).toBe(true);
@@ -107,7 +121,7 @@ describe("presentación de chats y mensajes", () => {
 describe("ajustes del agente", () => {
   const base = {
     approvedFacts: "", debounceSeconds: 20, maxDebounceSeconds: 90, pauseHoursAfterHuman: null,
-    businessHours: null, followUpDays: [7, 30], dailyBudgetRuns: 0, followUpNeedsApproval: true, agentEnabled: false,
+    businessHours: { start: "07:00", end: "22:00", timeZone: "America/Bogota" }, followUpDays: [7, 30], dailyBudgetRuns: 0, followUpNeedsApproval: true, agentEnabled: false,
   };
   it("valida rangos y coherencia", () => {
     expect(settingsSchema.safeParse(base).success).toBe(true);
@@ -115,10 +129,12 @@ describe("ajustes del agente", () => {
     expect(settingsSchema.safeParse({ ...base, followUpDays: [30, 7] }).success).toBe(false);
     expect(settingsSchema.safeParse({ ...base, extra: 1 }).success).toBe(false);
   });
-  it("el horario necesita días distintos y dos horas válidas diferentes", () => {
-    expect(businessHoursSchema.safeParse({ days: [1, 2, 3], from: "08:00", to: "18:30" }).success).toBe(true);
-    expect(businessHoursSchema.safeParse({ days: [1, 1], from: "08:00", to: "18:00" }).success).toBe(false);
-    expect(businessHoursSchema.safeParse({ days: [1], from: "8:00", to: "18:00" }).success).toBe(false);
-    expect(businessHoursSchema.safeParse({ days: [1], from: "08:00", to: "08:00" }).success).toBe(false);
+  it("el horario necesita dos horas válidas diferentes y una zona horaria real", () => {
+    expect(businessHoursSchema.safeParse({ start: "08:00", end: "18:30", timeZone: "America/Bogota" }).success).toBe(true);
+    expect(businessHoursSchema.safeParse({ start: "22:00", end: "06:00", timeZone: "UTC" }).success).toBe(true);
+    expect(businessHoursSchema.safeParse({ start: "8:00", end: "18:00", timeZone: "America/Bogota" }).success).toBe(false);
+    expect(businessHoursSchema.safeParse({ start: "08:00", end: "08:00", timeZone: "America/Bogota" }).success).toBe(false);
+    expect(businessHoursSchema.safeParse({ start: "08:00", end: "18:00", timeZone: "Marte/Olimpo" }).success).toBe(false);
+    expect(businessHoursSchema.safeParse({ start: "08:00", end: "18:00", timeZone: "America/Bogota", days: [1] }).success).toBe(false);
   });
 });

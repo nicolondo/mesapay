@@ -6,8 +6,8 @@ import { audit, fail, json, panelRoute, readJson } from "../../guard";
 type Params = { id: string };
 
 const schema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("approve"), text: z.string().max(MAX_TEXT).optional() }),
-  z.object({ action: z.literal("reject") }),
+  z.object({ action: z.literal("approve"), text: z.string().max(MAX_TEXT).optional() }).strict(),
+  z.object({ action: z.literal("reject") }).strict(),
 ]);
 
 export const POST = panelRoute<Params>(async (actor, req, { id }) => {

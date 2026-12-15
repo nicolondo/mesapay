@@ -21,12 +21,14 @@ export type PendingSend = {
   id: string;
   author: WaAuthor;
   text: string | null;
-  status: Exclude<WaOutboxStatus, "sent" | "cancelled" | "proposed">;
+  status: Exclude<WaOutboxStatus, "cancelled" | "proposed">;
   errorCode: WaOutboxError | null;
   createdAt: string;
 };
 
-const PENDING: PendingSend["status"][] = ["queued", "sending", "failed", "uncertain"];
+// «sent» sin mensaje enlazado: el acuse lo registró bajo el otro alias del
+// contacto (o aún no se une). Se sigue mostrando para que nunca desaparezca.
+const PENDING: PendingSend["status"][] = ["queued", "sending", "failed", "uncertain", "sent"];
 
 export async function threadPage(chatId: string, beforeId?: string) {
   const chat = await db.waChat.findFirst({ where: { id: chatId, kind: "individual" }, select: { storage: true } });

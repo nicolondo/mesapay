@@ -22,8 +22,6 @@ export const POST = panelRoute(async (actor, req) => {
   await limit(actor, "bulk");
   const result = await bulkChats(parsed.data.ids, parsed.data.action);
   // Un solo evento con el recuento; ni nombres ni números de los chats.
-  await audit(actor, "whatsapp.chat.bulk", { type: "whatsapp_chat" }, {
-    action: parsed.data.action, requested: parsed.data.ids.length, ...result,
-  });
+  await audit(actor, "whatsapp.chat.bulk", { type: "whatsapp_chat" }, { action: parsed.data.action, ...result });
   return json(result);
 });

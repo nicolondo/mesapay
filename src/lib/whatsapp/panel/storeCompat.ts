@@ -32,9 +32,14 @@ export function resumeTransition(chatId: string, version: number) {
   });
 }
 
-/** «Permitir contactar de nuevo»: acción explícita y distinta de reanudar. */
+/**
+ * «Permitir contactar de nuevo»: acción explícita y distinta de reanudar.
+ * El agente queda APAGADO y sin nada programado: el dueño elige el modo.
+ */
 export function allowContactTransition(chatId: string, version: number) {
-  return transitionChat(chatId, version, { agentState: "idle", optedOutAt: null });
+  return transitionChat(chatId, version, {
+    agentState: "idle", optedOutAt: null, agentMode: "off", pendingSince: null, replyDueAt: null, nextFollowUpAt: null,
+  });
 }
 
 /** Encola un envío del dueño; la misma clave con otro texto es un conflicto visible. */

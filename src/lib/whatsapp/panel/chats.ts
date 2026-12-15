@@ -2,8 +2,8 @@ import type { Prisma, WaAgentMode, WaAgentState, WaStorage } from "@prisma/clien
 import { tryDecrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import {
-  CHAT_PAGE_SIZE, chatBadges, decodeChatCursor, encodeChatCursor, nameMatches, previewLine, searchDigits,
-  type ChatBadge, type ChatFilters,
+  CHAT_PAGE_SIZE, chatBadges, decodeChatCursor, encodeChatCursor, nameMatches, normalizeName, previewLine, searchDigits,
+  type ChatBadge, type ChatCursor, type ChatFilters,
 } from "./chatFilters";
 import { PanelError } from "./errors";
 import { chatReasons, reasonSelect, type EscalationCode, type PauseCode } from "./storeCompat";
@@ -20,6 +20,7 @@ export type ChatSummary = {
   badges: ChatBadge[];
   version: number;
   lead: { id: string; name: string } | null;
+  identityConflictAt: string | null;
   pauseCode: PauseCode | null;
   escalationCode: EscalationCode | null;
   /** Sólo en el detalle del chat; en la lista siempre null. */
@@ -28,7 +29,7 @@ export type ChatSummary = {
 
 const select = {
   id: true, pushNameEnc: true, phoneE164: true, lastMessageAt: true, lastMessagePreviewEnc: true,
-  agentMode: true, agentState: true, storage: true, optedOutAt: true, version: true,
+  agentMode: true, agentState: true, storage: true, optedOutAt: true, version: true, identityConflictAt: true,
   lead: { select: { id: true, name: true } },
   ...reasonSelect,
 } satisfies Prisma.WaChatSelect;
@@ -50,6 +51,7 @@ function summary(row: Row, detail = false): ChatSummary {
     badges: chatBadges(row),
     version: row.version,
     lead: row.lead,
+    identityConflictAt: row.identityConflictAt?.toISOString() ?? null,
     pauseCode: row.agentState === "paused_human" ? reasons.pauseCode : null,
     escalationCode: row.agentState === "escalated" ? reasons.escalationCode : null,
     escalationNote: reasons.escalationNote,
@@ -66,36 +68,22 @@ function filterWhere(filters: ChatFilters): Prisma.WaChatWhereInput {
   if (filters.status === "opted_out") and.push({ OR: [{ agentState: "opted_out" }, { optedOutAt: { not: null } }] });
   if (filters.status === "linked") and.push({ leadId: { not: null } });
   if (filters.status === "unlinked") and.push({ leadId: null });
+  if (filters.status === "identity") and.push({ identityConflictAt: { not: null } });
   return { AND: and };
 }
 
-/**
- * Búsqueda. Los nombres están cifrados, así que no se pueden buscar en SQL:
- * se descifran en el servidor los de los chats que ya cumplen los filtros
- * (individuales; unos pocos miles) y se comparan sin tildes ni mayúsculas.
- * El número y el nombre del prospecto del CRM sí se buscan en SQL. Nada en
- * claro se guarda para acelerarlo.
- */
-async function searchWhere(base: Prisma.WaChatWhereInput, q: string): Promise<Prisma.WaChatWhereInput> {
-  const candidates = await db.waChat.findMany({
-    where: { AND: [base, { pushNameEnc: { not: null } }] },
-    select: { id: true, pushNameEnc: true },
-  });
-  const byName = candidates.filter(row => nameMatches(tryDecrypt(row.pushNameEnc), q)).map(row => row.id);
-  const digits = searchDigits(q);
-  return { OR: [
-    ...(byName.length ? [{ id: { in: byName } }] : []),
-    { lead: { name: { contains: q, mode: "insensitive" } } },
-    ...(digits ? [{ phoneE164: { contains: digits } }] : []),
-  ] };
+const order = [{ lastMessageAt: { sort: "desc" as const, nulls: "last" as const } }, { id: "desc" as const }];
+
+// Orden de la lista: más reciente primero, sin mensajes al final, id para desempatar.
+function before(a: { lastMessageAt: Date | null; id: string }, cursor: ChatCursor) {
+  if (cursor.at === null) return a.lastMessageAt === null && a.id < cursor.id;
+  if (a.lastMessageAt === null) return true;
+  const at = Date.parse(cursor.at);
+  return a.lastMessageAt.getTime() < at || (a.lastMessageAt.getTime() === at && a.id < cursor.id);
 }
 
-// Paginación por llave (lastMessageAt DESC NULLS LAST, id DESC): estable
-// aunque lleguen mensajes nuevos o haya miles de chats importados.
-function afterCursor(value: string | undefined): Prisma.WaChatWhereInput | null {
-  if (!value) return null;
-  const cursor = decodeChatCursor(value);
-  if (!cursor) throw new PanelError("invalid");
+function afterCursor(cursor: ChatCursor | null): Prisma.WaChatWhereInput | null {
+  if (!cursor) return null;
   if (cursor.at === null) return { lastMessageAt: null, id: { lt: cursor.id } };
   const at = new Date(cursor.at);
   return { OR: [
@@ -105,23 +93,58 @@ function afterCursor(value: string | undefined): Prisma.WaChatWhereInput | null 
   ] };
 }
 
-export async function listChats(filters: ChatFilters, limit = CHAT_PAGE_SIZE) {
-  const base = filterWhere(filters);
-  const where = filters.q ? { AND: [base, await searchWhere(base, filters.q)] } : base;
-  const after = afterCursor(filters.cursor);
-  const rows = await db.waChat.findMany({
-    where: after ? { AND: [where, after] } : where,
-    orderBy: [{ lastMessageAt: { sort: "desc", nulls: "last" } }, { id: "desc" }],
-    take: limit + 1,
-    select,
+function cursorOf(row: { lastMessageAt: Date | null; id: string }) {
+  return encodeChatCursor({ at: row.lastMessageAt?.toISOString() ?? null, id: row.id });
+}
+
+/**
+ * Búsqueda. Los nombres están cifrados, así que no se pueden buscar en SQL:
+ * se descifran en el servidor los de los chats que ya cumplen los filtros
+ * (individuales; unos pocos miles), y el número y el prospecto se comparan
+ * en el mismo recorrido. La paginación sigue el mismo orden y cursor, en
+ * memoria, sin enviar miles de ids a la base. Nada en claro se guarda.
+ */
+async function searchPage(base: Prisma.WaChatWhereInput, q: string, cursor: ChatCursor | null, take: number) {
+  const candidates = await db.waChat.findMany({
+    where: base,
+    orderBy: order,
+    select: { id: true, lastMessageAt: true, pushNameEnc: true, phoneE164: true, lead: { select: { name: true } } },
   });
+  const digits = searchDigits(q);
+  const needle = normalizeName(q);
+  const matches: typeof candidates = [];
+  for (const row of candidates) {
+    if (cursor && !before(row, cursor)) continue;
+    const hit = nameMatches(tryDecrypt(row.pushNameEnc), q) ||
+      (!!row.lead && normalizeName(row.lead.name).includes(needle)) ||
+      (!!digits && !!row.phoneE164 && row.phoneE164.includes(digits));
+    if (hit) matches.push(row);
+    if (matches.length === take) break;
+  }
+  return matches;
+}
+
+export async function listChats(filters: ChatFilters) {
+  const limit = filters.limit ?? CHAT_PAGE_SIZE;
+  const cursor = filters.cursor ? decodeChatCursor(filters.cursor) : null;
+  if (filters.cursor && !cursor) throw new PanelError("invalid");
+  const base = filterWhere(filters);
+  let rows: Row[];
+  if (filters.q) {
+    // Como mucho limit + 1 ids por consulta.
+    const page = await searchPage(base, filters.q, cursor, limit + 1);
+    const found = await db.waChat.findMany({ where: { id: { in: page.map(row => row.id) } }, select });
+    const byId = new Map(found.map(row => [row.id, row]));
+    rows = page.flatMap(row => byId.get(row.id) ?? []);
+  } else {
+    const after = afterCursor(cursor);
+    rows = await db.waChat.findMany({ where: after ? { AND: [base, after] } : base, orderBy: order, take: limit + 1, select });
+  }
   const page = rows.slice(0, limit);
   const last = page.at(-1);
   return {
     chats: page.map(row => summary(row)),
-    nextCursor: rows.length > limit && last
-      ? encodeChatCursor({ at: last.lastMessageAt?.toISOString() ?? null, id: last.id })
-      : null,
+    nextCursor: rows.length > limit && last ? cursorOf(last) : null,
   };
 }
 
@@ -131,7 +154,17 @@ export async function chatSummary(chatId: string) {
   return summary(row, true);
 }
 
-/** Recuentos para las pestañas: propuestas pendientes de aprobación. */
+/**
+ * Propuestas que el dueño puede resolver: chat incluido, sin «no contactar»,
+ * sin conflicto de identidad y con texto. La bandeja, el recuento y la
+ * aprobación usan exactamente este mismo filtro.
+ */
+export const proposalWhere = {
+  status: "proposed",
+  textEnc: { not: null },
+  chat: { kind: "individual", storage: "full", optedOutAt: null, agentState: { not: "opted_out" }, identityConflictAt: null },
+} satisfies Prisma.WaOutboxWhereInput;
+
 export async function pendingProposalCount() {
-  return db.waOutbox.count({ where: { status: "proposed", chat: { kind: "individual", storage: "full" } } });
+  return db.waOutbox.count({ where: proposalWhere });
 }

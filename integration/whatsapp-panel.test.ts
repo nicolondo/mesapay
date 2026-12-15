@@ -141,7 +141,8 @@ describe("conexión", () => {
     expect((await connectionPost(req("/connection", "POST", { action: "unlink" }))).status).toBe(400);
     expect(await db.waAuthKey.count()).toBeGreaterThan(0);
     const unlinked = await connectionPost(req("/connection", "POST", { action: "unlink", confirm: true }));
-    expect((await unlinked.json()).state).toBe("logged_out");
+    // Sin servicio vivo el almacén borra la sesión en el acto (requestDisconnect).
+    expect((await unlinked.json()).state).toBe("disconnected");
     expect(await db.waAuthKey.count()).toBe(0);
     const audit = await db.auditEvent.findMany({ where: { actorUserId: users.owner } });
     expect(audit.map(a => a.kind)).toEqual(["whatsapp.unlink"]);
@@ -196,7 +197,8 @@ describe("acciones sobre chats", () => {
     const before = Object.fromEntries(await Promise.all(ids.map(async id => [id, await version(id)])));
 
     const response = await chatsPost(req("/chats", "POST", { ids: [...ids, ids[0], "no-existe"], action: "sales" }));
-    expect(await response.json()).toEqual({ updated: 3, skipped: 3 });
+    // 6 ids únicos (uno se repite y otro no existe): 3 cambian y 3 se omiten.
+    expect(await response.json()).toEqual({ requested: 6, updated: 3, skipped: 3 });
     for (const c of active) {
       const row = await db.waChat.findUniqueOrThrow({ where: { id: c.id } });
       expect(row.agentMode).toBe("sales");
@@ -205,7 +207,7 @@ describe("acciones sobre chats", () => {
     for (const id of [optedOut.id, excluded.id]) expect(await version(id)).toBe(before[id]);
 
     const [event] = await db.auditEvent.findMany({ where: { actorUserId: users.owner, kind: "whatsapp.chat.bulk" } });
-    expect(event.diff).toEqual({ after: { action: "sales", requested: 7, updated: 3, skipped: 3 } });
+    expect(event.diff).toEqual({ after: { action: "sales", requested: 6, updated: 3, skipped: 3 } });
     const serialized = JSON.stringify(event);
     for (const value of [PRIVATE, "Ana", ...ids]) expect(serialized).not.toContain(value);
   });
@@ -273,7 +275,7 @@ describe("propuestas del agente", () => {
 describe("ajustes", () => {
   const base = {
     approvedFacts: "Horario: lunes a viernes", debounceSeconds: 25, maxDebounceSeconds: 90, pauseHoursAfterHuman: 12,
-    businessHours: { days: [1, 2, 3, 4, 5], from: "08:00", to: "18:00" }, followUpDays: [7, 30],
+    businessHours: { start: "08:00", end: "18:00", timeZone: "America/Bogota" }, followUpDays: [7, 30],
     dailyBudgetRuns: 100, followUpNeedsApproval: true, agentEnabled: false,
   };
   it("no deja encender el agente y audita sólo los nombres de lo que cambió", async () => {
@@ -287,9 +289,11 @@ describe("ajustes", () => {
     expect(JSON.stringify(event)).not.toContain("lunes a viernes");
     expect((event.diff as { after: { fields: string[] } }).after.fields).toContain("approvedFacts");
 
-    const cleared = await (await settingsPut(req("/settings", "PUT", { ...base, businessHours: null }), undefined as never)).json();
-    expect(cleared.businessHours).toBeNull();
-    expect(cleared.approvedFactsVersion).toBe(1);
+    // El horario es obligatorio (sin él, el agente no sabría cuándo responder).
+    expect((await settingsPut(req("/settings", "PUT", { ...base, businessHours: null }), undefined as never)).status).toBe(400);
+    const moved = await (await settingsPut(req("/settings", "PUT", { ...base, businessHours: { start: "22:00", end: "06:00", timeZone: "America/Mexico_City" } }), undefined as never)).json();
+    expect(moved.businessHours).toEqual({ start: "22:00", end: "06:00", timeZone: "America/Mexico_City" });
+    expect(moved.approvedFactsVersion).toBe(1);
   });
 });
 

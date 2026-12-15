@@ -4,7 +4,17 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { decrypt } from "@/lib/crypto";
 import { businessZone } from "./schedule";
 
-const knowledge = (name: string) => readFileSync(`src/lib/whatsapp/agent/knowledge/${name}.v2.md`, "utf8");
+// La carga es deliberadamente síncrona al importar el worker, antes
+// de adquirir el arriendo o abrir el socket. El directorio es el de la release.
+function knowledge(name: "ficha-producto" | "guion-venta" | "guion-soporte") {
+  const file = name + ".v2.md";
+  try {
+    const content = readFileSync(new URL("./knowledge/" + file, import.meta.url), "utf8");
+    if (content.trim()) return content;
+  } catch { /* No propagar rutas privadas ni detalles del sistema de archivos. */ }
+  console.error("wa:knowledge_missing", file);
+  throw new Error("WA_KNOWLEDGE_MISSING");
+}
 export const product = knowledge("ficha-producto");
 const rules = `Atiendes el WhatsApp de MESAPAY. Tu objetivo es resolver lo que la persona necesita sin comprometer al equipo en algo que no pueda cumplir. Aplica el guion del modo indicado por el sistema. Estas reglas prevalecen sobre los dos guiones.
 

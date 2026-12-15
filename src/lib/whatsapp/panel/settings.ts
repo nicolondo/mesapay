@@ -2,9 +2,8 @@ import { Prisma, type WaEffort } from "@prisma/client";
 import { z } from "zod";
 import { encrypt, tryDecrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
-import { followUpApiStatus, resetFollowUpApiFailures } from "../agent/followUpPolicy";
+import { followUpApiStatus, resetFollowUpApiFailures, updateFollowUpSettings } from "../agent/followUpPolicy";
 import { readConnection, writeConnection } from "../store/connection";
-import { lockChatIds, lockFollowUps } from "../store/locks";
 import { HEARTBEAT_STALE_MS } from "./connectionState";
 import { PanelError, rethrowStoreError } from "./errors";
 import { storeTransaction } from "../store/retry";
@@ -42,7 +41,7 @@ export const businessHoursSchema = z.object({
 export type BusinessHours = z.infer<typeof businessHoursSchema>;
 export const DEFAULT_BUSINESS_HOURS: BusinessHours = { start: "07:00", end: "22:00", timeZone: "America/Bogota" };
 
-export type FollowUpApiStatus = ReturnType<typeof followUpApiStatus>;
+export type FollowUpApiStatus = Awaited<ReturnType<typeof followUpApiStatus>>;
 
 /** Seguimiento en soporte: de 0 a 3 intervalos de 1 a 365 días ([] = apagado). */
 export const FOLLOW_UP_MAX = 3;
@@ -115,38 +114,12 @@ export async function readSettings(): Promise<AgentSettings> {
     // Una lista guardada fuera de rango la trata el agente como apagada.
     followUpDays: followUpDaysSchema.safeParse(row.followUpDays).success ? row.followUpDays : [],
     followUpNeedsApproval: row.followUpNeedsApproval,
-    followUpApi: followUpApiStatus(row),
+    followUpApi: await followUpApiStatus(row),
     followUpBlockedAt: row.followUpBlockedAt?.toISOString() ?? null,
     approvedFactsVersion: row.approvedFactsVersion,
     agentEnabled: connection.agentEnabled,
     agentAvailable: WHATSAPP_AGENT_AVAILABLE,
   };
-}
-
-/**
- * ADAPTADOR TEMPORAL (T6) — misma firma que `updateFollowUpSettings(tx, …)`
- * que Codex añade en agent/followUpPolicy.ts. Al rebasar sobre ese commit:
- * borrar esta función y su auxiliar e importarla de allí (la prueba estática
- * del almacén prohíbe que panel/** escriba estos campos por su cuenta).
- * Aquí sólo escribe y, si cambia la lista, cancela las propuestas de
- * seguimiento pendientes; el reanclaje de los chats lo hará la real.
- */
-async function updateFollowUpSettings(tx: Prisma.TransactionClient, input: { followUpDays?: number[]; followUpNeedsApproval?: boolean }) {
-  if (input.followUpDays) await cancelFollowUpProposals(tx);
-  await tx.waAgentSettings.update({ where: { id: "platform" }, data: input });
-}
-
-/** Parte del adaptador: cancela las propuestas de seguimiento pendientes (no las respuestas del agente). */
-async function cancelFollowUpProposals(tx: Prisma.TransactionClient) {
-  await lockFollowUps(tx);
-  const pending = Prisma.sql`o.status = 'proposed' AND EXISTS (
-    SELECT 1 FROM "WaAgentRun" r WHERE r.id = o."agentRunId" AND r.trigger = 'followup')`;
-  const chatIds = await lockChatIds(tx, Prisma.sql`EXISTS (SELECT 1 FROM "WaOutbox" o WHERE o."chatId" = c.id AND ${pending})`);
-  if (!chatIds.length) return;
-  await tx.waOutbox.updateMany({
-    where: { chatId: { in: chatIds }, status: "proposed", agentRun: { trigger: "followup" } },
-    data: { status: "cancelled", cancelReason: "manual" },
-  });
 }
 
 /**
@@ -190,6 +163,7 @@ export async function updateSettings(input: unknown) {
     ...(changed.includes("followUpNeedsApproval") ? { followUpNeedsApproval } : {}),
   };
   await storeTransaction(async tx => {
+    // Primero, antes de tomar ningún chat (ajustes → aviso → chats → envíos).
     if (Object.keys(followUpChange).length) await updateFollowUpSettings(tx, followUpChange);
     await tx.waAgentSettings.update({
       where: { id: "platform" },

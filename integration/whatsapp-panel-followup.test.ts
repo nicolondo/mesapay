@@ -216,6 +216,25 @@ describe("seguimientos detenidos por el servicio de IA", () => {
   });
 });
 
+describe("seguimientos sin el disparador de seguridad", () => {
+  it("missing_trigger se ve como problema de instalación y reanudar no lo cambia", async () => {
+    await put({ ...base, followUpDays: [3] });
+    // Sólo en la base de pruebas aislada: simular una instalación sin el disparador.
+    await db.$executeRawUnsafe(`ALTER TABLE "WaChat" DISABLE TRIGGER wa_anchor_follow_up`);
+    try {
+      expect((await (await settingsGet(req("/settings"))).json()).followUpApi).toBe("missing_trigger");
+      const c = await chat();
+      await db.waChat.update({ where: { id: c.id }, data: { agentMode: "support" } });
+      expect((await (await chatGet(req(`/chats/${c.id}`), params({ id: c.id }))).json()).agent.followUp.stopped).toBe(true);
+      const res = await followUpPost(req("/settings/follow-up", "POST", { action: "resume" }));
+      expect((await res.json()).followUpApi).toBe("missing_trigger");
+    } finally {
+      await db.$executeRawUnsafe(`ALTER TABLE "WaChat" ENABLE TRIGGER wa_anchor_follow_up`);
+    }
+    expect((await (await settingsGet(req("/settings"))).json()).followUpApi).toBe("ok");
+  });
+});
+
 describe("apagar el seguimiento", () => {
   it("cancela las propuestas de seguimiento pendientes y deja las demás", async () => {
     await put({ ...base, followUpDays: [3, 7] });
@@ -226,7 +245,8 @@ describe("apagar el seguimiento", () => {
     const reply = await proposal(b.id, "inbound", "Respuesta normal pendiente");
     expect((await put({ ...base, followUpDays: [] })).status).toBe(200);
     for (const id of [followA.id, followB.id]) {
-      expect(await db.waOutbox.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "cancelled", cancelReason: "manual" });
+      // Lo cancela updateFollowUpSettings del agente (el panel no lo duplica).
+      expect(await db.waOutbox.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "cancelled", cancelReason: "superseded" });
     }
     expect((await db.waOutbox.findUniqueOrThrow({ where: { id: reply.id } })).status).toBe("proposed");
     const { proposals } = await (await proposalsGet(req("/proposals"))).json();

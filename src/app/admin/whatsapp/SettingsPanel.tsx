@@ -32,13 +32,13 @@ type Loaded = AgentSettings & { usage: AgentUsage };
 /**
  * Aviso de la sección de seguimiento según el estado que da el agente.
  * Exhaustivo a propósito: un estado nuevo hace fallar tsc hasta decidir
- * qué ve el dueño. «install» (problema de instalación, sin botón) queda
- * listo para el estado que añade el almacén.
+ * qué ve el dueño. «install» (problema de instalación) no ofrece reanudar.
  */
 function followUpNotice(status: AgentSettings["followUpApi"]): "stopped" | "install" | null {
   switch (status) {
     case "ok": return null;
     case "api_4xx": return "stopped";
+    case "missing_trigger": return "install";
     default: {
       const unhandled: never = status;
       return unhandled;

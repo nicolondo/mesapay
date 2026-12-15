@@ -337,6 +337,6 @@ export async function sectionsToXlsx(sections: ExportSection[], currency: string
 }
 
 /** Nombre de archivo de la exportación. */
-export function exportFilename(a: Pick<SalesAnalysis, "range">, ext: "csv" | "xlsx"): string {
+export function exportFilename(a: Pick<SalesAnalysis, "range">, ext: "xlsx" | "pdf"): string {
   return `ventas-${a.range.from}-a-${a.range.to}.${ext}`;
 }

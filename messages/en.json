@@ -10821,7 +10821,6 @@
     "noAccess": "This screen is only for the restaurant's management.",
     "exportLabel": "Export the current view",
     "exportExcel": "Export to Excel",
-    "exportCsv": "Export CSV",
     "breadcrumbs": "Analysis path",
     "filtersLabel": "Analysis filters",
     "periodLabel": "Period",

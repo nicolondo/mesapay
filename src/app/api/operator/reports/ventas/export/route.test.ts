@@ -35,7 +35,7 @@ beforeEach(() => {
 describe("exportación del análisis de ventas — permisos", () => {
   it.each(["mesero", "kitchen", "bar", "terminal", "customer"])("%s no exporta (401) y no se consulta nada", async (role) => {
     m.session = { user: { role, id: "u1" } };
-    const res = await GET(req("formato=csv"));
+    const res = await GET(req("formato=xlsx"));
     expect(res.status).toBe(401);
     expect(m.load).not.toHaveBeenCalled();
   });
@@ -47,6 +47,7 @@ describe("exportación del análisis de ventas — permisos", () => {
 
   it("formato inválido = 400", async () => {
     m.session = { user: { role: "operator", id: "u1" } };
+    expect((await GET(req("formato=csv"))).status).toBe(400);
     expect((await GET(req("formato=pdf"))).status).toBe(400);
     expect(m.load).not.toHaveBeenCalled();
   });
@@ -60,9 +61,9 @@ describe("exportación del análisis de ventas — permisos", () => {
       modifiers: [], tables: [], heat: [], orders: null, engineering: null,
       options: { waiters: [], categories: [], products: [], tables: [] },
     });
-    const res = await GET(req("formato=csv&periodo=mes&canal=llevar"));
+    const res = await GET(req("formato=xlsx&periodo=mes&canal=llevar"));
     expect(res.status).toBe(200);
-    expect(res.headers.get("content-disposition")).toContain("ventas-2026-10-01-a-2026-10-31.csv");
+    expect(res.headers.get("content-disposition")).toContain("ventas-2026-10-01-a-2026-10-31.xlsx");
     const input = m.load.mock.calls[0]![1];
     expect(input.restaurantId).toBe("restaurant-1");
     expect(input.filters).toMatchObject({ period: "mes", dims: { canal: "llevar" } });

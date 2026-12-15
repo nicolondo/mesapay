@@ -10821,7 +10821,6 @@
     "noAccess": "Esta pantalla es sólo para la administración del comercio.",
     "exportLabel": "Exportar la vista actual",
     "exportExcel": "Exportar a Excel",
-    "exportCsv": "Exportar CSV",
     "breadcrumbs": "Ruta del análisis",
     "filtersLabel": "Filtros del análisis",
     "periodLabel": "Período",

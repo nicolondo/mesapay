@@ -3,7 +3,7 @@ import { createTranslator } from "next-intl";
 import es from "../../../messages/es.json";
 import type { Tr } from "./dimLabels";
 import ExcelJS from "exceljs";
-import { buildExportSections, exportFilename, sectionsToCsv, sectionsToXlsx } from "./export";
+import { buildExportSections, exportFilename, sectionsToXlsx } from "./export";
 import { parseSalesFilters } from "./filters";
 import { deriveKpis, EMPTY_TOTALS } from "./metrics";
 import type { SalesAnalysis } from "./types";
@@ -128,24 +128,6 @@ describe("secciones de la vista actual", () => {
     a.current.waiters = [{ ...a.current.waiters[0]!, netCents: 400, accountNetCents: 1_000, orders: 2 }];
     const team = buildExportSections(a, ctx).find((s) => s.key === "team")!;
     expect(team.rows[0]![3]).toEqual({ kind: "money", cents: 500 });
-  });
-});
-
-describe("CSV", () => {
-  const csv = sectionsToCsv(buildExportSections(analysis(), ctx));
-
-  it("BOM, punto y coma, coma decimal y secciones separadas por una línea en blanco", () => {
-    expect(csv.startsWith("﻿")).toBe(true);
-    const lines = csv.slice(1).split("\r\n");
-    expect(lines[0]).toBe("export.summary");
-    expect(lines[1]).toBe("export.indicator;export.current;export.comparison;variation");
-    expect(lines).toContain("kpi.net;96000,00;80000,00;20,0");
-    expect(lines.filter((l) => l === "").length).toBeGreaterThanOrEqual(10);
-  });
-
-  it("un nombre que empieza como fórmula se escapa", () => {
-    expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
-    expect(csv).not.toMatch(/(^|;)=HYPERLINK/m);
   });
 });
 

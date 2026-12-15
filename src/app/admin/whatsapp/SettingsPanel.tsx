@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
+import { formatDate } from "@/lib/format";
+import type { Locale } from "@/i18n/config";
 import type { WaEffort } from "@prisma/client";
 import { ApiError, api, errorCode, type AgentSettings, type AgentUsage } from "./client";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -67,6 +69,8 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
   const [switching, setSwitching] = useState(false);
   const [switchError, setSwitchError] = useState<string | null>(null);
   const [confirmAutoSend, setConfirmAutoSend] = useState(false);
+  const [resuming, setResuming] = useState(false);
+  const [resumeNotice, setResumeNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -119,6 +123,20 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
       }
     } finally {
       setSaving(false);
+    }
+  }
+
+  // Reanudar los seguimientos detenidos por el servicio de IA (acción aparte de Guardar).
+  async function resumeFollowUps() {
+    setResuming(true); setResumeNotice(null);
+    try {
+      const value = await api<AgentSettings>("settings/follow-up", { method: "POST", body: { action: "resume" } });
+      setSettings(current => current && { ...current, followUpApi: value.followUpApi, followUpBlockedAt: value.followUpBlockedAt });
+      setResumeNotice(t("settings.followUp.resumed"));
+    } catch (e) {
+      setResumeNotice(t(`errors.${errorCode(e)}`));
+    } finally {
+      setResuming(false);
     }
   }
 
@@ -287,6 +305,16 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
           <h3 id="wa-followup-title" className="font-medium">{t("settings.followUp.title")}</h3>
           <p className="mt-1 text-sm text-op-muted" id="wa-followup-help">{t("settings.followUp.help")}</p>
         </div>
+        {settings.followUpApi !== "ok" && (
+          <div className="wa-banner wa-banner--warn wa-followup-stopped" role="status">
+            <p>{t("settings.followUp.stopped", {
+              date: settings.followUpBlockedAt ? formatDate(settings.followUpBlockedAt, { locale: locale as Locale, dateStyle: "medium", timeStyle: "short" }) : "—",
+            })}</p>
+            <button type="button" className="mp-btn mp-btn--sm mp-btn--secondary" disabled={resuming} aria-busy={resuming}
+              onClick={() => void resumeFollowUps()}>{resuming ? t("working") : t("settings.followUp.resume")}</button>
+          </div>
+        )}
+        {resumeNotice && <p role="status" className="text-sm text-op-muted">{resumeNotice}</p>}
         <label className="wa-check-label">
           <input type="checkbox" className="wa-check" checked={form.followUpOn} aria-describedby="wa-followup-help"
             onChange={e => set("followUpOn", e.target.checked)} />
@@ -302,13 +330,15 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
                   const id = index === 0 ? inputId("followUpDays") : `${inputId("followUpDays")}-${index}`;
                   return (
                     <li key={index} className="wa-followup-day">
-                      <label htmlFor={id}>{t("settings.followUp.nth", { n: index + 1 })}</label>
+                      {/* Una línea legible en móvil: «Tras [3] días» y «Quitar» a la derecha. */}
+                      <label htmlFor={id} className="wa-followup-after">{t("settings.followUp.after")}</label>
                       <input id={id} className="wa-input" inputMode="numeric" value={value}
+                        aria-label={t("settings.followUp.dayLabel", { n: index + 1 })}
                         aria-invalid={!!errors.followUpDays && !validFollowUpDay(value)}
                         onChange={e => set("followUpDays", form.followUpDays.map((d, i) => i === index ? e.target.value.replace(/[^\d]/g, "") : d))} />
-                      <span className="text-sm text-op-muted">{t("settings.followUp.daysUnit")}</span>
+                      <span className="text-sm text-op-muted" aria-hidden="true">{t("settings.followUp.daysShort")}</span>
                       {form.followUpDays.length > 1 && (
-                        <button type="button" className="mp-btn mp-btn--sm mp-btn--ghost"
+                        <button type="button" className="mp-btn mp-btn--sm mp-btn--ghost wa-followup-remove"
                           aria-label={t("settings.followUp.removeLabel", { n: index + 1 })}
                           onClick={() => set("followUpDays", form.followUpDays.filter((_, i) => i !== index))}>
                           {t("settings.followUp.remove")}

@@ -13020,7 +13020,8 @@
       "followUpNext": "Próximo acompanhamento: {date}",
       "followUpNone": "Nenhum acompanhamento programado",
       "followUpPending": "Acompanhamento esperando sua aprovação em Propostas",
-      "followUpOff": "Acompanhamento desligado em Ajustes"
+      "followUpOff": "Acompanhamento desligado em Ajustes",
+      "followUpStopped": "Acompanhamentos parados: veja em Ajustes"
     },
     "author": {
       "contact": "Contato",
@@ -13150,12 +13151,10 @@
       "to": "Até",
       "followUp": {
         "title": "Acompanhamento no suporte",
-        "help": "O agente pode perguntar de vez em quando se está tudo bem nas conversas em modo suporte que estão há alguns dias em silêncio. Nunca escreve para quem não escreveu para você antes, só faz isso dentro do horário de resposta e envia no máximo 20 acompanhamentos por dia.",
+        "help": "O agente pode perguntar de vez em quando se está tudo bem nas conversas em modo suporte que estão há alguns dias em silêncio. Nunca escreve para quem não escreveu para você antes, só faz isso dentro do horário de resposta e envia no máximo 20 acompanhamentos por dia. Passar uma conversa para suporte não envia nada na hora: o primeiro acompanhamento chega depois da primeira espera.",
         "toggle": "Fazer acompanhamento nas conversas em modo suporte",
         "daysLabel": "Quando perguntar",
-        "daysHelp": "Dias sem mensagens antes de cada acompanhamento (até 3, de 1 a 365). Se o cliente responder, começa de novo.",
-        "nth": "Acompanhamento {n}: após",
-        "daysUnit": "dias sem mensagens",
+        "daysHelp": "Dias sem mensagens antes de cada acompanhamento (até 3, de 1 a 365). Contam desde a última mensagem ou desde que a conversa passou para suporte (ou foi retomada), o que for mais recente. Se o cliente responder, começa de novo.",
         "remove": "Remover",
         "removeLabel": "Remover o acompanhamento {n}",
         "add": "Adicionar outro acompanhamento",
@@ -13164,7 +13163,13 @@
         "approvalOffHelp": "Os acompanhamentos são enviados sozinhos, sem passar por Propostas.",
         "autoSendTitle": "Enviar acompanhamentos sem sua aprovação?",
         "autoSendBody": "As mensagens serão enviadas sozinhas aos clientes do suporte que estão há dias sem escrever. Se o WhatsApp as considerar mensagens automáticas indesejadas, pode bloquear o número. Você pode voltar a pedir sua aprovação quando quiser.",
-        "autoSendConfirm": "Sim, enviar sem aprovação"
+        "autoSendConfirm": "Sim, enviar sem aprovação",
+        "after": "Após",
+        "daysShort": "dias",
+        "dayLabel": "Acompanhamento {n}: dias sem mensagens antes de perguntar",
+        "stopped": "Os acompanhamentos pararam por um erro do serviço de IA em {date}. Quando o serviço voltar a funcionar, retome-os.",
+        "resume": "Retomar acompanhamentos",
+        "resumed": "Acompanhamentos retomados."
       },
       "save": "Salvar ajustes",
       "saved": "Ajustes salvos.",

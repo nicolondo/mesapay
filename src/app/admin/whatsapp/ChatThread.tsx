@@ -401,6 +401,7 @@ function FollowUpLine({ followUp }: { followUp: NonNullable<AgentSummary["follow
   const t = useTranslations("adminWhatsapp");
   const locale = useLocale() as Locale;
   const text = !followUp.enabled ? t("thread.followUpOff")
+    : followUp.stopped ? t("thread.followUpStopped")
     : followUp.pending ? t("thread.followUpPending")
     : followUp.next ? t("thread.followUpNext", { date: formatDate(followUp.next, { locale, dateStyle: undefined, timeStyle: undefined, day: "numeric", month: "short" }) })
     : t("thread.followUpNone");

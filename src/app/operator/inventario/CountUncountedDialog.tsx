@@ -76,7 +76,7 @@ export function CountUncountedDialog({
         aria-modal="true"
         aria-labelledby="count-uncounted-title"
         aria-describedby="count-uncounted-body"
-        className="w-full max-w-md rounded-2xl border border-op-border bg-op-surface p-4 shadow-xl"
+        className="box-border w-full max-w-md overflow-hidden rounded-2xl border border-op-border bg-op-surface p-4 shadow-xl"
         onClick={(event) => event.stopPropagation()}
       >
         <h3 id="count-uncounted-title" className="font-display text-lg leading-snug">
@@ -85,18 +85,23 @@ export function CountUncountedDialog({
         <p id="count-uncounted-body" className="mt-2 text-sm leading-relaxed text-op-muted">
           {body}
         </p>
-        <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <button type="button" disabled={busy} onClick={onProceed} className="mp-btn mp-btn--ghost min-h-[44px]">
-            {proceedLabel}
-          </button>
+        <div className="mt-4 flex min-w-0 flex-col gap-2">
           <button
             ref={primaryRef}
             type="button"
             disabled={busy}
             onClick={onPrimary}
-            className="mp-btn mp-btn--primary min-h-[44px]"
+            className="mp-btn mp-btn--primary !h-auto min-h-[44px] w-full max-w-full min-w-0 whitespace-normal px-4 py-3 leading-snug"
           >
             {primaryLabel}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onProceed}
+            className="mp-btn mp-btn--ghost !h-auto min-h-[44px] w-full max-w-full min-w-0 whitespace-normal px-4 py-3 leading-snug"
+          >
+            {proceedLabel}
           </button>
         </div>
       </div>

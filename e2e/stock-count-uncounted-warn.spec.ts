@@ -11,6 +11,7 @@ import {
   countSheet,
   countUncountedDialog,
   expectUncountedWarning,
+  expectUncountedDialogButtonsWithin,
   focusTrapCycles,
   quantityField,
 } from "./countSheetHelpers";
@@ -96,6 +97,8 @@ test("sin contar en el primer conteo: aviso, seguir contando y continuar", async
     await quantityField(page, "Arroz").fill("10");
     await page.getByRole("button", { name: "Ver preliminar", exact: true }).click();
     await expectUncountedWarning(page, 2, 3);
+    const dialogInitial = countUncountedDialog(page);
+    await expectUncountedDialogButtonsWithin(dialogInitial);
     await shot(page, `${SCRATCH}/aviso-inicial-preliminar-${suffix}.png`);
     await clickUncountedPrimary(page, "Seguir contando");
     await expect(page.getByRole("button", { name: /^Pendientes 2$/, exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -128,7 +131,11 @@ test("preliminar con sin contar: aviso al iniciar el definitivo", async ({ page 
     await advancePastUncountedIfNeeded(page, "Ver preliminar de todos modos");
     await page.getByRole("button", { name: "Iniciar conteo definitivo", exact: true }).click();
     await expectUncountedWarning(page, 1, 2);
+    const dialogRecount = countUncountedDialog(page);
+    await expect(dialogRecount).toContainText(/quedó 1 insumo sin contar/i);
+    await expectUncountedDialogButtonsWithin(dialogRecount);
     await shot(page, `${SCRATCH}/aviso-preliminar-definitivo-${suffix}.png`);
+    await shot(page, `${SCRATCH}/aviso-preliminar-definitivo-1-pendiente-${suffix}.png`);
     await clickUncountedProceed(page, "Iniciar conteo definitivo");
     await expect(page.getByLabel("Escanear código de barras", { exact: true })).toBeFocused();
   } finally {
@@ -180,6 +187,27 @@ test("Enter en el buscador enfoca la cantidad o el código de barras", async ({ 
     await search.fill("zzz-sin-resultados");
     await search.press("Enter");
     await expect(search).toBeFocused();
+  } finally {
+    await seed.cleanup();
+  }
+});
+
+test("aviso en singular al pasar a preliminar con un insumo sin contar", async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
+  const width = testInfo.project.use.viewport?.width ?? 390;
+  const suffix = width <= 400 ? "390" : "1280";
+  const seed = await seedCount([{ name: "Arroz", qty: 10_000 }, { name: "Harina", qty: 6000 }]);
+  try {
+    await loginOperator(page, seed.email, seed.password);
+    await openNewCount(page);
+    await quantityField(page, "Arroz").fill("10");
+    await page.getByRole("button", { name: "Ver preliminar", exact: true }).click();
+    const dialog = countUncountedDialog(page);
+    await expect(dialog).toContainText(/Falta 1 insumo por contar/i);
+    await expect(dialog).toContainText(/de 2 inventariables/i);
+    await expect(dialog).toContainText(/contar ese insumo/i);
+    await expectUncountedDialogButtonsWithin(dialog);
+    await shot(page, `${SCRATCH}/aviso-inicial-1-pendiente-${suffix}.png`);
   } finally {
     await seed.cleanup();
   }

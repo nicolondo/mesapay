@@ -12,6 +12,23 @@ export async function expectUncountedWarning(page: Page, uncounted: number, tota
   await expect(dialog).toContainText(String(total));
 }
 
+/** Ningún botón del aviso puede salirse del cuadro del alertdialog. */
+export async function expectUncountedDialogButtonsWithin(dialog: Locator) {
+  const panel = await dialog.boundingBox();
+  expect(panel).not.toBeNull();
+  const buttons = dialog.getByRole("button");
+  const count = await buttons.count();
+  expect(count).toBeGreaterThan(0);
+  for (let index = 0; index < count; index++) {
+    const box = await buttons.nth(index).boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(panel!.x - 1);
+    expect(box!.y).toBeGreaterThanOrEqual(panel!.y - 1);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(panel!.x + panel!.width + 1);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(panel!.y + panel!.height + 1);
+  }
+}
+
 export async function clickUncountedPrimary(page: Page, label: string) {
   const dialog = countUncountedDialog(page);
   await dialog.getByRole("button", { name: label, exact: true }).click();
@@ -42,9 +59,9 @@ export async function expectSelectionCovers(value: string) {
 export async function focusTrapCycles(dialog: Locator, primaryName: string, proceedName: string) {
   const primary = dialog.getByRole("button", { name: primaryName, exact: true });
   const proceed = dialog.getByRole("button", { name: proceedName, exact: true });
-  await proceed.focus();
-  await proceed.press("Tab");
-  await expect(primary).toBeFocused();
-  await primary.press("Shift+Tab");
+  await primary.focus();
+  await primary.press("Tab");
   await expect(proceed).toBeFocused();
+  await proceed.press("Shift+Tab");
+  await expect(primary).toBeFocused();
 }

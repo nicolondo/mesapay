@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { BackToMenu } from "../../BackToMenu";
-import { dinerAuthHref, dinerMenuReturn } from "@/lib/dinerMenuReturn";
+import { dinerAuthHref, dinerMenuReturn, dinerPostAuthReturn } from "@/lib/dinerMenuReturn";
+import { pathWithSignedInQuery } from "@/lib/dinerAuthFlow";
 import { notFound, redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { getTranslations } from "next-intl/server";
@@ -38,7 +39,9 @@ export default async function MagicLinkPage({
 }) {
   const { slug, token } = await params;
   const { from } = await searchParams;
-  const menu = dinerMenuReturn(slug, typeof from === "string" ? from : null);
+  const rawFrom = typeof from === "string" ? from : null;
+  const menu = dinerMenuReturn(slug, rawFrom);
+  const postAuth = dinerPostAuthReturn(slug, rawFrom);
   const t = await getTranslations("customerAuth");
 
   const tenant = await db.restaurant.findUnique({
@@ -97,7 +100,7 @@ export default async function MagicLinkPage({
     if (!await createDinerSession(diner, h.get("user-agent"))) {
       redirect(dinerAuthHref(slug, "entrar", menu));
     }
-    redirect(`/t/${slug}/cuenta`);
+    redirect(pathWithSignedInQuery(postAuth));
   }
 
   return (

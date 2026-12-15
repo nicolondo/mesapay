@@ -22,3 +22,13 @@ export function dinerLoginReturn(slug: string, callback: string | null) {
   if (!/^[/a-zA-Z0-9_.~-]+$/.test(path) || path.split("/").includes("..")) return fallback;
   return callback;
 }
+
+/** Tras iniciar sesión: destino validado o la carta del comercio (no «Mi cuenta»). */
+export function dinerPostAuthReturn(slug: string, raw?: string | null) {
+  const menu = `/t/${slug}/menu`;
+  const cuenta = `/t/${slug}/cuenta`;
+  if (!raw?.trim()) return menu;
+  const dest = dinerLoginReturn(slug, raw.trim());
+  if (dest === cuenta || dest.startsWith(`${cuenta}/`)) return menu;
+  return dest;
+}

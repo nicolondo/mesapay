@@ -192,6 +192,9 @@
     "identifyAs": "I'm {name} · use my account",
     "identifying": "Identifying…",
     "identifiedAs": "Signed in as {name}. Your discount is applied.",
+    "sessionSignedIn": "Signed in as {name}",
+    "discountAppliedToAccount": "Your {pct, number}% discount was applied to this bill",
+    "identifiedOnAccount": "Signed in as {name}",
     "haveAccount": "Have a MESAPAY account? Sign in to use your discount",
     "orderInvoicedDiner": "This bill already has its invoice. To order something else, let your waiter know.",
     "orderInvoicedStaff": "This bill is already invoiced: no dishes can be added. Charge it and open a new bill for the extra items."

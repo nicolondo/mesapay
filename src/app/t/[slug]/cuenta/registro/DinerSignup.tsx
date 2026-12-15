@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { BackToMenu } from "../BackToMenu";
 import { dinerAuthHref } from "@/lib/dinerMenuReturn";
+import { withSignedInQuery } from "@/lib/dinerAuthFlow";
 import { useTranslations } from "next-intl";
 
 /**
@@ -25,8 +26,10 @@ export function DinerSignup({
   slug,
   restaurantName,
   menu,
+  returnTo,
 }: {
   menu: string;
+  returnTo: string;
   slug: string;
   restaurantName: string;
 }) {
@@ -93,8 +96,7 @@ export function DinerSignup({
         setErr(messageFor(j.error));
         return;
       }
-      router.push(`/t/${slug}/cuenta`);
-      router.refresh();
+      window.location.assign(withSignedInQuery(returnTo));
     } catch {
       setErr(t("errGeneric"));
     } finally {

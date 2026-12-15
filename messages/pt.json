@@ -192,6 +192,9 @@
     "identifyAs": "Sou {name} · usar minha conta",
     "identifying": "Identificando…",
     "identifiedAs": "Identificado como {name}. Seu desconto já está aplicado.",
+    "sessionSignedIn": "Sessão iniciada como {name}",
+    "discountAppliedToAccount": "Seu desconto de {pct, number}% foi aplicado a esta conta",
+    "identifiedOnAccount": "Identificado como {name}",
     "haveAccount": "Tem conta MESAPAY? Entre para usar seu desconto",
     "orderInvoicedDiner": "Esta conta já tem a fatura. Para pedir mais alguma coisa, avise o garçom.",
     "orderInvoicedStaff": "Esta conta já está faturada: não dá para adicionar pratos. Cobre e abra uma conta nova para o adicional."

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { dinerAuthHref, dinerLoginReturn, dinerMenuReturn } from "./dinerMenuReturn";
+import {
+  dinerAuthHref,
+  dinerLoginReturn,
+  dinerMenuReturn,
+  dinerPostAuthReturn,
+} from "./dinerMenuReturn";
 
 describe("volver a la carta", () => {
   it.each([null, "", "//evil.com", "https://evil.com", "javascript:alert(1)",
@@ -15,6 +20,15 @@ describe("volver a la carta", () => {
       "/t/otra/menu", "/t/casa/../otra", "/t/casa/%2e%2e/otra", "/t/casa/..\\otra"]) {
       expect(dinerLoginReturn("casa", target)).toBe("/t/casa/cuenta");
     }
+  });
+
+  it("post-auth cae en la carta ante destinos maliciosos o Mi cuenta", () => {
+    expect(dinerPostAuthReturn("casa", "//evil.com")).toBe("/t/casa/menu");
+    expect(dinerPostAuthReturn("casa", "/t/otro/menu")).toBe("/t/casa/menu");
+    expect(dinerPostAuthReturn("casa", "/t/casa/cuenta")).toBe("/t/casa/menu");
+    expect(dinerPostAuthReturn("casa", null)).toBe("/t/casa/menu");
+    const order = "/t/casa/order/abc?x=1";
+    expect(dinerPostAuthReturn("casa", order)).toBe(order);
   });
 
   it("mantiene el QR, la cuenta, el modo y el idioma al pasar por el registro", () => {

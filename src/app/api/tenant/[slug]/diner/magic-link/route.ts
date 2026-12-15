@@ -16,10 +16,14 @@ import {
   hashMagicLinkToken,
   MAGIC_LINK_TTL_MS,
 } from "@/lib/magicLink";
+import { dinerPostAuthReturn } from "@/lib/dinerMenuReturn";
 
 const BASE_URL = process.env.NEXTAUTH_URL ?? "https://mesapay.co";
 const WINDOW_SECONDS = 15 * 60;
-const schema = z.object({ identifier: z.string().trim().min(1).max(160) });
+const schema = z.object({
+  identifier: z.string().trim().min(1).max(160),
+  returnTo: z.string().trim().max(2048).optional(),
+});
 type Identifier = Exclude<LoginIdentifier, { kind: "invalid" }>;
 type Account = Pick<Diner, "id" | "email" | "name" | "cedula" | "disabledAt">;
 type Customer = Pick<BillingCustomer, "customerName" | "email" | "docNumber" | "docType">;
@@ -148,9 +152,19 @@ async function POSTHandler(
   if (diner === CONFLICT) return NextResponse.json({ error: CONFLICT }, { status: 409 });
   if (diner.disabledAt) return NextResponse.json({ error: "account_disabled" }, { status: 403 });
 
+  const returnPath = dinerPostAuthReturn(slug, parsed.data?.returnTo ?? null);
+  const linkParams = new URLSearchParams();
+  if (returnPath !== `/t/${slug}/menu`) {
+    linkParams.set("from", returnPath);
+  }
+  const linkQuery = linkParams.toString();
+  const linkUrl = `${BASE_URL}/t/${slug}/cuenta/enlace/${token}${
+    linkQuery ? `?${linkQuery}` : ""
+  }`;
+
   const sent = await sendMagicLinkEmail(
     { email: diner.email, name: diner.name },
-    `${BASE_URL}/t/${slug}/cuenta/enlace/${token}`,
+    linkUrl,
     locale,
   ).catch(() => false);
   if (!sent) {

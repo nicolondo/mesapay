@@ -361,8 +361,9 @@ export async function chooseExpenseAccountWithAi(args: {
 
   let input: { code?: unknown; reason?: unknown };
   try {
-    const response = await getClient().messages.create({
-      model: env.ANTHROPIC_MODEL,
+    // Modelo del registro central (uso `chart`, como `suggestAccountWithAi`);
+    // `withModel` reintenta una vez solo si el modelo fue retirado (404).
+    const response = await sendMessage(getClient(), "chart", {
       max_tokens: 1024,
       system: CHOOSE_EXPENSE_SYSTEM,
       tools: [

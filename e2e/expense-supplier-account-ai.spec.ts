@@ -29,7 +29,9 @@ const db = new PrismaClient();
 const tenants: string[] = [];
 
 /** Peticiones que recibió el imitador de Anthropic. */
-const aiCalls: Array<{ model: string; tool_choice: unknown; prompt: string }> = [];
+const aiCalls: Array<{ model: string; tool_choice: unknown; max_tokens: number; prompt: string }> = [];
+/** Lo que el registro debería resolver para el uso `chart` sin preferencia guardada. */
+const CHART_MODEL = "claude-haiku-4-5";
 let mock: http.Server | null = null;
 
 test.beforeAll(async () => {
@@ -38,9 +40,19 @@ test.beforeAll(async () => {
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
+      // Catálogo de modelos (Models API) que consulta el registro central.
+      if (req.method === "GET" && req.url?.startsWith("/v1/models")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          data: [{ type: "model", id: CHART_MODEL, display_name: "Claude Haiku 4.5",
+            created_at: "2025-10-01T00:00:00Z", max_tokens: 64000, capabilities: null }],
+          has_more: false, first_id: CHART_MODEL, last_id: CHART_MODEL,
+        }));
+        return;
+      }
       const j = JSON.parse(body || "{}");
       const prompt = JSON.stringify(j.messages ?? []);
-      aiCalls.push({ model: j.model, tool_choice: j.tool_choice, prompt });
+      aiCalls.push({ model: j.model, tool_choice: j.tool_choice, max_tokens: j.max_tokens, prompt });
       if (prompt.includes("FALLA")) {
         // 400: el SDK no reintenta; la app lo trata como servicio caído.
         res.writeHead(400, { "content-type": "application/json" });
@@ -210,6 +222,14 @@ test("«Sugerir con IA» elige una cuenta existente, dice por qué y maneja erro
   await expect(account).toHaveValue(/Servicios públicos/);
   await expect(line).toHaveText("Sugerida por IA: El recibo de energía es un servicio público del local.");
   const call = aiCalls.at(-1)!;
+  // Modelo resuelto por el registro (uso `chart`), con su catálogo en el imitador.
+  expect(call.model).toBe(CHART_MODEL);
+  expect(call.max_tokens).toBe(1024);
+  // El catálogo salió del imitador (no hay otra base URL) y el registro eligió ese modelo
+  // para `chart`. En caché tras la primera vez: el contador solo cuenta en este proceso.
+  const catalog = await db.aiModelCatalog.findFirstOrThrow({ where: { checkedAt: { not: null } } });
+  expect((catalog.models as Array<{ id: string }>).map((x) => x.id)).toEqual([CHART_MODEL]);
+  expect((catalog.selections as Record<string, { effective: string }>).chart?.effective).toBe(CHART_MODEL);
   expect(call.tool_choice).toEqual({ type: "tool", name: "elegir_cuenta_gasto" });
   expect(call.prompt).toContain("Recibo de luz de noviembre");
   await account.scrollIntoViewIfNeeded();

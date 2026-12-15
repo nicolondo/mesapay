@@ -1,3 +1,10 @@
+vi.mock("@/lib/ai/models/store", () => ({
+  // Registro central: uso `chart`; con `rejected` (tras un 404) da el reemplazo.
+  resolveModel: async (_client: unknown, usage: string, rejected?: string[]) => {
+    m.usages.push(usage);
+    return { id: rejected ? "claude-next" : "claude-registry", maxTokens: 8192, efforts: [] };
+  },
+}));
 // «Sugerir con IA» de la cuenta del gasto: la IA ELIGE entre las cuentas
 // existentes de gasto/costo; el código devuelto se valida en código y el
 // texto del operador viaja como dato inerte.
@@ -5,8 +12,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
   create: vi.fn(),
-  env: { ANTHROPIC_API_KEY: "test-key" as string | undefined, ANTHROPIC_MODEL: "claude-test" },
+  env: { ANTHROPIC_API_KEY: "test-key" as string | undefined },
   chart: [] as Array<Record<string, unknown>>,
+  usages: [] as string[],
 }));
 vi.mock("@/lib/anthropic", () => ({
   getClient: () => ({ messages: { create: m.create } }),
@@ -45,6 +53,7 @@ const run = (input: Record<string, unknown> = { description: "Recibo de luz de n
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.usages.length = 0;
   m.env.ANTHROPIC_API_KEY = "test-key";
   m.chart = CHART;
 });
@@ -57,7 +66,10 @@ describe("chooseExpenseAccountWithAi", () => {
       choice: { code: "513530", name: "Energía eléctrica", type: "gasto", reason: "Es el pago del servicio de energía." },
     });
     const req = m.create.mock.calls[0]![0];
-    expect(req.model).toBe("claude-test");
+    // Modelo del registro central (uso `chart`), nunca env.ANTHROPIC_MODEL.
+    expect(m.usages).toEqual(["chart"]);
+    expect(req.model).toBe("claude-registry");
+    expect(req.max_tokens).toBe(1024);
     // I1: tope corto y sin reintentos en ESTA llamada (el SDK trae 10 min y 2 reintentos).
     expect(m.create.mock.calls[0]![1]).toEqual({ timeout: 15_000, maxRetries: 0 });
     expect(req.tool_choice).toEqual({ type: "tool", name: "elegir_cuenta_gasto" });
@@ -91,6 +103,24 @@ describe("chooseExpenseAccountWithAi", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await expect(run()).resolves.toEqual({ ok: false, error: "ai_unavailable" });
     expect(m.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("modelo retirado (404): withModel reintenta UNA vez con el reemplazo y las mismas opciones", async () => {
+    m.create
+      .mockRejectedValueOnce({ status: 404, error: { type: "not_found_error", message: "model: claude-registry" } })
+      .mockResolvedValueOnce(toolReply({ code: "513530", reason: "Luz." }));
+    await expect(run()).resolves.toMatchObject({ ok: true, choice: { code: "513530" } });
+    expect(m.create.mock.calls.map(([body]) => body.model)).toEqual(["claude-registry", "claude-next"]);
+    for (const call of m.create.mock.calls) expect(call[1]).toEqual({ timeout: 15_000, maxRetries: 0 });
+  });
+
+  it("otros errores (429, 529) no se reintentan", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    for (const status of [429, 529]) {
+      m.create.mockReset().mockRejectedValue({ status, error: { type: "rate_limit_error", message: "x" } });
+      await expect(run()).resolves.toEqual({ ok: false, error: "ai_unavailable" });
+      expect(m.create).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("servicio caído → ai_unavailable", async () => {

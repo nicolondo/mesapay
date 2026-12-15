@@ -18,10 +18,13 @@ export function invoiceBudget(model: Model, attempt: number) {
 
 type Params = Omit<Anthropic.Messages.MessageCreateParamsNonStreaming, "model" | "thinking" | "output_config">;
 
-export function sendMessage(client: Anthropic, usage: Usage, params: Params) {
-  return withModel(client, usage, model => client.messages.create({
-    ...params, ...limits(model, params.max_tokens, usage === "insights" ? "medium" : null),
-  }));
+/** `options` (opcional): opciones del SDK para ESTA petición (tope, reintentos,
+ * señal). Sin ellas, la llamada al SDK queda exactamente como antes. */
+export function sendMessage(client: Anthropic, usage: Usage, params: Params, options?: Anthropic.RequestOptions) {
+  return withModel(client, usage, model => {
+    const body = { ...params, ...limits(model, params.max_tokens, usage === "insights" ? "medium" : null) };
+    return options ? client.messages.create(body, options) : client.messages.create(body);
+  });
 }
 
 export function readDocument(client: Anthropic, params: Omit<Params, "max_tokens">,

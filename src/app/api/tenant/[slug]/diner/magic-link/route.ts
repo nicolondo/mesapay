@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { sendMagicLinkEmail } from "@/lib/mailer";
 import { resolveTenantId } from "@/lib/dinerTenant";
 import { createMagicOnlyPassword } from "@/lib/dinerPassword";
+import { recipientHash } from "@/lib/verifiedDinerCustomer";
 import { maskEmail } from "@/lib/invoiceCustomerMemory";
 import { rateLimit } from "@/lib/rateLimit";
 import { isValidCedula, normalizeCedula, resolveLoginIdentifier, type LoginIdentifier } from "@/lib/customerIdentity";
@@ -136,6 +137,7 @@ async function POSTHandler(
     await tx.dinerMagicLink.create({
       data: {
         tokenHash,
+        recipientHash: recipientHash(account.email),
         dinerId: account.id,
         expiresAt: new Date(Date.now() + MAGIC_LINK_TTL_MS),
       },

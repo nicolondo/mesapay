@@ -12,6 +12,11 @@ import { ingredientMatchesSearch } from "@/lib/erp/ingredientSearch";
 import { applyArchive } from "@/lib/erp/inventoryView";
 import { MoneyInput } from "@/components/MoneyInput";
 import {
+  scrollDialogBodyScroll,
+  scrollDialogScrollPadOp,
+  scrollDialogStickyHeaderOp,
+} from "@/components/ui/scrollDialogStickyHeader";
+import {
   DEFAULT_INPUT_UNIT,
   DISPLAY_UNITS,
   formatBaseQty,
@@ -496,13 +501,13 @@ function InventorySettingsSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-lg bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[90dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-lg bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[90dvh]"
         role="dialog"
         aria-modal="true"
         aria-label={t("invSettingsTitle")}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t("invSettingsTitle")}</h2>
           <button
             type="button"
@@ -513,6 +518,7 @@ function InventorySettingsSheet({
             {"✕"}
           </button>
         </div>
+        <div className={`${scrollDialogBodyScroll} ${scrollDialogScrollPadOp}`}>
         <p className="text-xs text-op-muted mb-4">{t("invSettingsHint")}</p>
 
         {loadErr ? (
@@ -572,6 +578,7 @@ function InventorySettingsSheet({
           >
             {busy ? t("saving") : t("save")}
           </button>
+        </div>
         </div>
       </div>
     </div>
@@ -685,13 +692,13 @@ function MovementSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-lg bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[90dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-lg bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[90dvh]"
         role="dialog"
         aria-modal="true"
         aria-label={t(SHEET_TITLE_KEYS[mode])}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-4">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t(SHEET_TITLE_KEYS[mode])}</h2>
           <button
             type="button"
@@ -702,6 +709,7 @@ function MovementSheet({
             {"✕"}
           </button>
         </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
 
         <form onSubmit={submit} className="space-y-3">
           <Field label={t("fieldIngredient")} required>
@@ -891,6 +899,7 @@ function MovementSheet({
             </button>
           </div>
         </form>
+        </div>
       </div>
     </div>
   );
@@ -971,13 +980,13 @@ function NewCountSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-lg bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[90dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-lg bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[90dvh]"
         role="dialog"
         aria-modal="true"
         aria-label={t("newCountTitle")}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">{t("newCountTitle")}</h2>
           <button
             type="button"
@@ -988,6 +997,7 @@ function NewCountSheet({
             {"✕"}
           </button>
         </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
         <p className="text-xs text-op-muted mb-4">{t("newCountHint")}</p>
 
         <form onSubmit={submit} className="space-y-3">
@@ -1049,6 +1059,7 @@ function NewCountSheet({
             </button>
           </div>
         </form>
+        </div>
       </div>
     </div>
   );

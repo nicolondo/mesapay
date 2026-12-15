@@ -1,6 +1,12 @@
 "use client";
 
 import { MoneyInput } from "@/components/MoneyInput";
+import { trapTabWithin, useDialogFocus } from "@/components/ui/focusTrap";
+import {
+  scrollDialogBodyScroll,
+  scrollDialogShell,
+  scrollDialogStickyHeaderOp,
+} from "@/components/ui/scrollDialogStickyHeader";
 
 import { useEffect, useState } from "react";
 import { parseDecimalInput, sanitizeDecimalInput } from "@/lib/decimalInput";
@@ -306,6 +312,7 @@ function ParamsSheet({
   onSaved: (p: Record<string, number>) => void;
 }) {
   const t = useTranslations("opErp");
+  const dialogRef = useDialogFocus<HTMLDivElement>();
   const [values, setValues] = useState<Record<string, string>>(() => {
     const out: Record<string, string> = {};
     for (const c of catalog) out[c.key] = String(params[c.key] ?? c.value);
@@ -344,13 +351,42 @@ function ParamsSheet({
       // Sin cierre al tocar afuera: es un formulario, y un clic perdido borraba lo digitado.
       className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 p-0 md:items-center md:p-6"
     >
+      {/* Cabecera con ✕ y pie de acciones fuera del scroll: con un catálogo
+          largo de conceptos, cerrar, cancelar y guardar siguen a la vista. */}
       <div
-        className="max-h-[90dvh] w-full overflow-y-auto rounded-t-3xl border border-op-border bg-op-surface p-5 md:max-w-md md:rounded-3xl"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="payroll-params-title"
+        tabIndex={-1}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && !busy) {
+            e.preventDefault();
+            onClose();
+            return;
+          }
+          trapTabWithin(e);
+        }}
+        className={`${scrollDialogShell} max-h-[90dvh] w-full rounded-t-3xl border border-op-border bg-op-surface outline-none md:max-w-md md:rounded-3xl`}
         onClick={(e) => e.stopPropagation()}
       >
-        <h2 className="font-display text-2xl">{t("payrollParams")}</h2>
-        <p className="mt-1 text-xs text-op-muted">{t("payrollParamsIntro")}</p>
-        <div className="mt-3 space-y-2">
+        <div className={scrollDialogStickyHeaderOp}>
+          <div className="min-w-0">
+            <h2 id="payroll-params-title" className="font-display text-2xl">{t("payrollParams")}</h2>
+            <p className="mt-1 text-xs text-op-muted">{t("payrollParamsIntro")}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            aria-label={t("payrollCancel")}
+            className="text-op-muted hover:text-ink text-xl leading-none shrink-0 min-h-[44px] min-w-[44px] -mr-2 -mt-2"
+          >
+            {"✕"}
+          </button>
+        </div>
+        <div className={`${scrollDialogBodyScroll} overscroll-contain px-5 pt-4 pb-2`}>
+        <div className="space-y-2">
           {catalog.map((c) => (
             <label key={c.key} className="flex items-center gap-3">
               <span className="min-w-0 flex-1 truncate text-sm">{c.label}</span>
@@ -384,8 +420,12 @@ function ParamsSheet({
             </label>
           ))}
         </div>
-        {err && <div className="mt-2 text-sm text-danger">{t("payrollError")}</div>}
-        <div className="mt-4 flex gap-2">
+        {err && <div role="alert" className="mt-2 text-sm text-danger">{t("payrollError")}</div>}
+        </div>
+        <div
+          className="shrink-0 flex gap-2 border-t border-op-border px-5 pt-3"
+          style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))" }}
+        >
           <button
             type="button"
             onClick={onClose}

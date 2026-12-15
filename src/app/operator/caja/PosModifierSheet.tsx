@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { isTypingTarget } from "./posKeyboard";
+import { scrollDialogStickyHeaderNestedOp } from "@/components/ui/scrollDialogStickyHeader";
 import {
   clampQty,
   defaultSelections,
@@ -145,7 +146,7 @@ export function PosModifierSheet({
         onClick={(e) => e.stopPropagation()}
         className="w-full md:max-w-xl bg-op-surface border border-op-border rounded-t-3xl md:rounded-3xl max-h-[92dvh] overflow-y-auto outline-none"
       >
-        <div className="px-5 pt-5 pb-4 border-b border-op-border flex items-start justify-between gap-4">
+        <div className={scrollDialogStickyHeaderNestedOp + " gap-4"}>
           <div className="min-w-0">
             <div className="font-mono text-[10px] tracking-[0.16em] uppercase text-op-muted">
               {t("sheetEyebrow")}

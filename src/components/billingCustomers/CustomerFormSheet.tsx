@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useRef } from "react";
 import { useTranslations } from "next-intl";
 import { CustomerForm } from "./CustomerForm";
 import type { BillingCustomerRecord } from "./types";
+import { scrollDialogStickyCloseRailPaper } from "@/components/ui/scrollDialogStickyHeader";
 
 /**
  * Alta / edición de un cliente en una hoja: abajo en el celular, centrada
@@ -48,25 +49,30 @@ export function CustomerFormSheet({
         aria-modal="true"
         aria-label={t(initial ? "editTitle" : "createTitle")}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full md:max-w-2xl max-h-[92dvh] overflow-y-auto rounded-t-3xl md:rounded-3xl border border-hairline bg-paper shadow-[var(--shadow-3)]"
+        className="flex flex-col overflow-hidden relative w-full md:max-w-2xl max-h-[92dvh] rounded-t-3xl md:rounded-3xl border border-hairline bg-paper shadow-[var(--shadow-3)]"
       >
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label={t("close")}
-          className="mp-icobtn absolute right-3 top-3 z-10 border-transparent! bg-transparent!"
-        >
-          <svg aria-hidden viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <path d="M6 6l12 12M18 6 6 18" />
-          </svg>
-        </button>
-        <CustomerForm
-          key={initial?.id ?? "new"}
-          initial={initial}
-          onCancel={onClose}
-          onSaved={onSaved}
-          className="p-5 sm:p-6"
-        />
+        <div className={scrollDialogStickyCloseRailPaper}>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t("close")}
+            className="mp-icobtn border-transparent! bg-transparent!"
+          >
+            <svg aria-hidden viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
+        {/* El formulario trae su propio relleno (p-5 sm:p-6). */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
+          <CustomerForm
+            key={initial?.id ?? "new"}
+            initial={initial}
+            onCancel={onClose}
+            onSaved={onSaved}
+            className="p-5 sm:p-6"
+          />
+        </div>
       </div>
     </div>
   );

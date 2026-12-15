@@ -58,8 +58,9 @@ export function MerchantPayoutSheet({ payout, maxCents, currency, bankLabel, own
   }
   const title = t(bankLabel ? "toBank" : "toOther");
   const locked = payout.busy || Boolean(payout.pending && !payout.canRebuild) || Boolean(payout.result);
-  return <AppDialog label={title} placement="center" onClose={() => { if (!payout.busy) onClose(); }} dismissOnBackdrop={false} className="rounded-2xl bg-op-surface text-op-text"><div className="p-5 md:p-6">
-    <header className="mb-4 flex items-start justify-between gap-4"><h2 className="font-display text-2xl">{title}</h2><button type="button" onClick={onClose} disabled={payout.busy} className="min-h-11 px-2 text-sm text-op-muted">{t("close")}</button></header>
+  return <AppDialog label={title} placement="center" onClose={() => { if (!payout.busy) onClose(); }} dismissOnBackdrop={false} className="rounded-2xl bg-op-surface text-op-text overflow-hidden open:flex open:flex-col" style={{ overflowY: "hidden" }}><div className="flex min-h-0 flex-1 flex-col">
+    <header className="shrink-0 flex items-start justify-between gap-4 border-b border-op-border px-5 pt-5 pb-3 md:px-6 md:pt-6"><h2 className="font-display text-2xl">{title}</h2><button type="button" onClick={onClose} disabled={payout.busy} className="min-h-11 px-2 text-sm text-op-muted">{t("close")}</button></header>
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-4 pb-5 md:px-6 md:pb-6">
     <MerchantPayoutNotice payout={payout} />
     {review ? <div className="space-y-4">
       <h3 className="font-medium">{t("payoutReview")}</h3>
@@ -78,5 +79,6 @@ export function MerchantPayoutSheet({ payout, maxCents, currency, bankLabel, own
       {error && <p role="alert" className="text-sm text-danger">{t("invalidAmount")}</p>}
       <button type="submit" disabled={locked} className="min-h-11 w-full rounded-full bg-ink px-5 py-2 text-sm text-bone disabled:opacity-50">{t("payoutReview")}</button>
     </fieldset></form>}
+    </div>
   </div></AppDialog>;
 }

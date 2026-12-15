@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
+import { scrollDialogStickyHeaderOp } from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
 import { formatDate, formatMoney } from "@/lib/format";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -159,10 +160,10 @@ export function CreditNoteDetail({
         role="dialog"
         aria-modal="true"
         aria-labelledby="credit-note-detail-title"
-        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[94dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[94dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-1">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 id="credit-note-detail-title" className="font-display text-2xl min-w-0 truncate">
             {note ? t("detailTitle_note", { number: note.number }) : t("loading")}
           </h2>
@@ -170,6 +171,7 @@ export function CreditNoteDetail({
             {"✕"}
           </button>
         </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
         {loadErr ? (
           <p className="text-xs text-danger">{t("errContext")}</p>
         ) : !note ? null : (
@@ -436,6 +438,7 @@ export function CreditNoteDetail({
             )}
           </>
         )}
+        </div>
       </div>
     </div>
   );

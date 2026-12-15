@@ -28,6 +28,7 @@
 // únicas piezas fijas de SQL son constantes de este archivo.
 import "server-only";
 import { Prisma } from "@prisma/client";
+import { verifiedCustomers } from "./verifiedDinerCustomer";
 import { db } from "@/lib/db";
 import { todayIso } from "@/lib/erp/reports/period";
 import type { BillingCustomerRecord } from "@/components/billingCustomers/types";
@@ -73,6 +74,8 @@ export type BillingCustomerListOptions = {
   pageSize?: number;
   /** Sólo clientes con crédito habilitado (selector del cobro a crédito). */
   creditOnly?: boolean;
+  /** Solo la pantalla de Clientes necesita el vínculo, no los selectores. */
+  includeDinerLink?: boolean;
   /** Día del comercio (YYYY-MM-DD) para la deuda vencida. Hoy por defecto. */
   today?: string;
 };
@@ -216,6 +219,10 @@ export async function loadBillingCustomerPage(
         where: { restaurantId, id: { in: ids.map((r) => r.id) } },
       })
     : [];
+  const linked = options.includeDinerLink
+    ? await verifiedCustomers(db, restaurantId, { customerIds: records.map(r => r.id) })
+    : [];
+  const linkedIds = new Set(linked.map(customer => customer.id));
   const byId = new Map(records.map((r) => [r.id, r]));
   const rows: BillingCustomerListRow[] = [];
   for (const r of ids) {
@@ -223,6 +230,7 @@ export async function loadBillingCustomerPage(
     if (!record) continue;
     rows.push({
       id: record.id,
+      ...(options.includeDinerLink && { dinerLinked: linkedIds.has(record.id) }),
       customerName: record.customerName,
       docType: record.docType,
       docNumber: record.docNumber,

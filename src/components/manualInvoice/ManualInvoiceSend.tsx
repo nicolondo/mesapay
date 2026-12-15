@@ -499,17 +499,18 @@ export function ManualInvoiceSendDialog({
   }
 
   return (
-    <AppDialog label={title} onClose={close} dismissOnBackdrop={false} placement="center" className="rounded-2xl">
-      <div className="p-5 space-y-4 w-full max-w-md">
-        <div className="flex items-start justify-between gap-3">
+    <AppDialog label={title} onClose={close} dismissOnBackdrop={false} placement="center" className="rounded-2xl overflow-hidden open:flex open:flex-col" style={{ overflowY: "hidden" }}>
+      <div className="flex min-h-0 w-full max-w-md flex-1 flex-col">
+        <div className="shrink-0 flex items-start justify-between gap-3 px-5 pt-5 pb-3">
           <div className="min-w-0">
             <h2 className="font-display text-xl">{title}</h2>
             <p className="text-xs text-op-muted mt-1">{summary}</p>
           </div>
-          <button type="button" onClick={close} disabled={busy} className="text-op-muted text-sm shrink-0" aria-label={t("close")}>
+          <button type="button" onClick={close} disabled={busy} className="text-op-muted text-sm shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center" aria-label={t("close")}>
             {"✕"}
           </button>
         </div>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5 space-y-4">
 
         {done ? (
           <div className="space-y-3">
@@ -575,6 +576,7 @@ export function ManualInvoiceSendDialog({
             </button>
           </form>
         )}
+      </div>
       </div>
     </AppDialog>
   );

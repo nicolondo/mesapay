@@ -1,8 +1,10 @@
 "use client";
 
+import { scrollDialogStickyHeaderPaperSpaceY } from "@/components/ui/scrollDialogStickyHeader";
 import { MoneyInput } from "@/components/MoneyInput";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { useTranslations } from "next-intl";
 import { fmtCOP } from "@/lib/format";
 import { fmtBogotaDateTime } from "@/lib/bogota";
 import type { TipPolicy, ShiftPolicy } from "@/lib/staffPolicies";
@@ -242,6 +244,7 @@ function CloseSummarySheet({
   tipPolicy: TipPolicy;
   onClose: () => void;
 }) {
+  const tu = useTranslations("workspaceUi");
   const durationMinutes = Math.floor(summary.durationMs / 60_000);
   const hours = Math.floor(durationMinutes / 60);
   const mins = durationMinutes % 60;
@@ -254,10 +257,10 @@ function CloseSummarySheet({
       onClick={onClose}
     >
       <div
-        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline max-h-[90dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className={scrollDialogStickyHeaderPaperSpaceY}>
           <div>
             <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-muted">
               Turno cerrado
@@ -267,12 +270,13 @@ function CloseSummarySheet({
           <button
             type="button"
             onClick={onClose}
-            className="text-muted text-sm shrink-0"
-            aria-label="Cerrar"
+            className="text-muted text-sm shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center"
+            aria-label={tu("close")}
           >
             ✕
           </button>
         </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
 
         <div className="space-y-1.5">
           <Row label="Duración" value={durStr} />
@@ -323,6 +327,7 @@ function CloseSummarySheet({
         >
           Listo
         </button>
+        </div>
       </div>
     </div>
   );
@@ -418,16 +423,17 @@ function SheetShell({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const tu = useTranslations("workspaceUi");
   return (
     <div
       // Sin cierre al tocar afuera: un clic perdido borraba el arqueo digitado.
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline max-h-[90dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className={scrollDialogStickyHeaderPaperSpaceY}>
           <div>
             <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-muted">
               {eyebrow}
@@ -437,13 +443,15 @@ function SheetShell({
           <button
             type="button"
             onClick={onClose}
-            className="text-muted text-sm shrink-0"
-            aria-label="Cerrar"
+            className="text-muted text-sm shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center"
+            aria-label={tu("close")}
           >
             ✕
           </button>
         </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
         {children}
+        </div>
       </div>
     </div>
   );

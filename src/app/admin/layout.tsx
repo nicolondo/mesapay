@@ -44,6 +44,7 @@ async function AdminLayoutContent({
   return (
     <AdminShell
       userEmail={session.user.email ?? ""}
+      searchRecentScope={`admin:${session.user.id}`}
       showWhatsapp={showWhatsapp}
       localeSwitcher={<LocaleSwitcher />}
       signOut={

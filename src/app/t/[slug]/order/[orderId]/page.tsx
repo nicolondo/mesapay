@@ -1,3 +1,5 @@
+import { customerDiscountNotice } from "../../customerDiscountNotice";
+import { orderDiscountPct } from "@/lib/discountMath";
 import { displayOrderCode } from "@/lib/orderCode";
 import { canAccessOrder } from "@/lib/guestAccess";
 import { db } from "@/lib/db";
@@ -99,6 +101,7 @@ export default async function OrderView({
     itemPrepMinutes: r.items.map((i) => i.menuItem?.prepMinutes ?? 0),
   }));
   const etas = computeRoundEtas(etaInputs);
+  const notice = await customerDiscountNotice(order, tenant.name);
   const t = await getTranslations("order");
   const tCommon = await getTranslations("common");
 
@@ -166,6 +169,7 @@ export default async function OrderView({
         <span className="font-mono text-base text-muted" title={order.shortCode}>· {displayOrderCode(order.shortCode)}</span>
       </h1>
 
+      {notice && <p className="mt-3 text-sm font-medium text-[#1E5339]">{notice}</p>}
       <OrderLive orderId={order.id} tenantSlug={slug} initialStatus={order.status} />
 
       {cancelledLines.length > 0 && (
@@ -440,7 +444,7 @@ export default async function OrderView({
           locale={locale}
           grossSubtotalCents={order.subtotalCents + order.taxCents}
           discountCents={order.discountCents}
-          discountPct={order.discountPct}
+          discountPct={orderDiscountPct(order)}
           paidFoodCents={paidFood}
           baseCents={outstandingCents}
           tipBase={tipBase}
@@ -461,8 +465,8 @@ export default async function OrderView({
             <div className="font-display text-3xl">{fmtCOP(netSubtotalCents)}</div>
             {order.discountCents > 0 && (
               <div className="font-mono text-[10px] text-terracotta mt-1">
-                {order.discountPct
-                  ? t("discountRowPct", { pct: order.discountPct })
+                {orderDiscountPct(order)
+                  ? t("discountRowPct", { pct: orderDiscountPct(order) ?? 0 })
                   : t("discountRow")}{" "}
                 {"− " + fmtCOP(order.discountCents)}
               </div>

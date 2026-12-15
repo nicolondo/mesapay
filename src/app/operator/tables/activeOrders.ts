@@ -1,3 +1,4 @@
+import { orderDiscountPct } from "@/lib/discountMath";
 import { canReleaseEmptyTable } from "@/lib/orders/emptyTable";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
@@ -165,7 +166,7 @@ export function summarizeActiveOrder(order: ActiveOrderRow, ctx: ActiveOrderCont
     subtotalCents: chargeableCents,
     grossSubtotalCents: order.subtotalCents,
     discountCents: order.discountCents,
-    discountPct: order.discountPct,
+    discountPct: orderDiscountPct(order),
     // «Descuento del cliente X» / «del comensal Y»; null = cuenta vieja.
     discountOrigin: discountOriginOf(order),
     // Aviso «Revisar»: descuento de un cliente con rondas después, cobro

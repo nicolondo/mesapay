@@ -806,7 +806,7 @@ function Backdrop({ children }: { children: React.ReactNode }) {
       className="fixed inset-0 bg-black/40 z-50 flex items-end md:items-center justify-center p-4"
     >
       <div
-        className="bg-bone rounded-2xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain p-5 shadow-xl"
+        className="bg-bone rounded-2xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain px-5 pb-5 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         {children}
@@ -817,7 +817,9 @@ function Backdrop({ children }: { children: React.ReactNode }) {
 
 function SheetTitle({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
-    <div className="mb-4">
+    // Fijo arriba: el área que desplaza no tiene relleno superior (si no,
+    // el contenido asomaría por encima) y el título ocupa todo el ancho.
+    <div className="sticky top-0 z-10 -mx-5 mb-4 border-b border-op-border/30 bg-bone px-5 pt-5 pb-3 rounded-t-2xl">
       <div className="font-display text-2xl">{title}</div>
       {subtitle && <div className="text-sm text-op-muted">{subtitle}</div>}
     </div>

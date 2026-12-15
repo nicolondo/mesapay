@@ -3,6 +3,11 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
+import {
+  scrollDialogBodyScroll,
+  scrollDialogScrollPadOp,
+  scrollDialogStickyHeaderOp,
+} from "@/components/ui/scrollDialogStickyHeader";
 import { formatMoney, localeTag, numberFormatter } from "@/lib/format";
 import type { Locale } from "@/i18n/config";
 import type { BlockerCode, DeletionCounts, WarningCode } from "@/lib/restaurantDeletion";
@@ -273,10 +278,10 @@ function DeleteDialog({
         role="dialog"
         aria-modal="true"
         aria-label={t("dialogTitle", { name })}
-        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border-2 border-danger/60 p-5 max-h-[90dvh] overflow-y-auto"
+        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border-2 border-danger/60 max-h-[90dvh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-3">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl text-danger min-w-0 break-words">{t("dialogTitle", { name })}</h2>
           <button
             type="button"
@@ -289,6 +294,7 @@ function DeleteDialog({
           </button>
         </div>
 
+        <div className={`${scrollDialogBodyScroll} ${scrollDialogScrollPadOp}`}>
         {loadState === "loading" && <p className="text-sm text-op-muted">{t("loading")}</p>}
         {loadState === "failed" && (
           <div className="flex items-center justify-between gap-3">
@@ -466,6 +472,7 @@ function DeleteDialog({
             </div>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

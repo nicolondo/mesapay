@@ -1,3 +1,5 @@
+import { customerDiscountNotice } from "../../customerDiscountNotice";
+import { orderDiscountPct } from "@/lib/discountMath";
 import { db } from "@/lib/db";
 import { notFound } from "next/navigation";
 import { getTranslations } from "next-intl/server";
@@ -376,7 +378,8 @@ export async function PayFlow({
       subtotalCents={Math.max(0, order.subtotalCents + order.taxCents - order.discountCents)}
       grossSubtotalCents={order.subtotalCents}
       discountCents={order.discountCents}
-      discountPct={order.discountPct}
+      discountPct={orderDiscountPct(order)}
+      customerNoticeText={operatorMode ? null : await customerDiscountNotice(order, tenant.name)}
       discountOrigin={operatorMode ? discountOriginOf(order) : null}
       review={review}
       revertedCustomerName={revertedCustomerName}

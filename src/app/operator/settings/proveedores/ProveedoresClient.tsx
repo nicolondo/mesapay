@@ -19,6 +19,10 @@ import {
   type MeasureKind,
 } from "@/lib/erp/units";
 import { SupplierCreditSummary } from "@/components/suppliers/SupplierCreditSummary";
+import {
+  scrollDialogStickyHeaderOp,
+  scrollDialogStickyHeaderOpGap2,
+} from "@/components/ui/scrollDialogStickyHeader";
 
 type Supplier = {
   id: string;
@@ -442,10 +446,10 @@ function SupplierSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
     >
       <div
-        className="w-full md:max-w-lg bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[90dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-lg bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[90dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 mb-4">
+        <div className={scrollDialogStickyHeaderOp}>
           <h2 className="font-display text-2xl">
             {editing ? t("editSupplier") : t("newSupplier")}
           </h2>
@@ -458,6 +462,7 @@ function SupplierSheet({
             {"✕"}
           </button>
         </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
 
         <form onSubmit={submit} className="space-y-3">
           <Field label={t("fieldName")} required>
@@ -567,6 +572,7 @@ function SupplierSheet({
             </button>
           </div>
         </form>
+        </div>
       </div>
     </div>
   );
@@ -702,10 +708,10 @@ function SupplierDetailSheet({
       }}
     >
       <div
-        className="w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border p-5 max-h-[92dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-xl bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-2 mb-1">
+        <div className={scrollDialogStickyHeaderOpGap2}>
           <h2 className="font-display text-2xl min-w-0 truncate">
             {supplier.name}
           </h2>
@@ -721,12 +727,13 @@ function SupplierDetailSheet({
               type="button"
               onClick={onClose}
               className="text-op-muted text-sm min-h-[44px] min-w-[44px]"
-              aria-label={t("cancel")}
+              aria-label={t("closeSheet")}
             >
               {"✕"}
             </button>
           </div>
         </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5">
         <div className="text-[11px] text-op-muted mb-4">{headerLine}</div>
 
         {/* Notas crédito y saldo a favor del proveedor. */}
@@ -848,6 +855,7 @@ function SupplierDetailSheet({
             )}
           </>
         )}
+        </div>
       </div>
     </div>
   );

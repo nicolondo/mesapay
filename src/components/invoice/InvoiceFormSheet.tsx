@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { scrollDialogStickyHeaderNestedPaper } from "@/components/ui/scrollDialogStickyHeader";
 import {
   loadProfiles,
   saveProfile,
@@ -398,7 +399,7 @@ export function InvoiceFormSheet({
             <button
               type="button"
               onClick={onClose}
-              className="text-muted text-sm shrink-0"
+              className="text-muted text-sm shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center"
               aria-label={t("close")}
             >
               {"✕"}
@@ -502,7 +503,7 @@ export function InvoiceFormSheet({
         className="w-full md:max-w-lg bg-paper rounded-t-3xl md:rounded-3xl border border-hairline max-h-[92dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="p-5 border-b border-hairline flex items-start justify-between gap-3">
+        <div className={scrollDialogStickyHeaderNestedPaper}>
           <div>
             <div className="font-mono text-[10px] tracking-[0.16em] uppercase text-muted">
               {t("invFormLabel")}
@@ -516,7 +517,7 @@ export function InvoiceFormSheet({
           <button
             onClick={onClose}
             disabled={busy}
-            className="text-muted text-sm shrink-0"
+            className="text-muted text-sm shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center"
             aria-label={t("close")}
           >
             {"✕"}

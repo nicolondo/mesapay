@@ -77,7 +77,9 @@ async function POSTHandler(
     return NextResponse.json({ error: "invalid_credentials" }, { status: 401 });
   }
 
-  await createDinerSession(diner, req.headers.get("user-agent"));
+  if (!await createDinerSession(diner, req.headers.get("user-agent"))) {
+    return NextResponse.json({ error: "invalid_credentials" }, { status: 401 });
+  }
   return NextResponse.json({ ok: true });
 }
 

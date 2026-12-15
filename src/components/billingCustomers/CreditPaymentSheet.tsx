@@ -6,6 +6,7 @@ import { MoneyInput } from "@/components/MoneyInput";
 import { formatMoney, pesosToCents } from "@/lib/format";
 import type { Locale } from "@/i18n/config";
 import type { BillingCustomerRecord } from "./types";
+import { scrollDialogStickyHeaderPaperSpaceY } from "@/components/ui/scrollDialogStickyHeader";
 
 type MoneyAccount = { code: string; name: string };
 
@@ -86,14 +87,15 @@ export function CreditPaymentSheet({ customer, currency, creditChargeId, onClose
   const inputClass = "w-full min-w-0 rounded-xl border border-hairline bg-ivory px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-terracotta/40";
   // Sin cierre al tocar afuera: es un formulario, y un clic perdido borraba lo digitado.
   return <div className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6">
-    <form onSubmit={submit} onClick={e => e.stopPropagation()} aria-label={t("abonoTitle", { name: customer.customerName })} className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto">
-      <div className="flex items-start justify-between gap-3">
+    <form onSubmit={submit} onClick={e => e.stopPropagation()} aria-label={t("abonoTitle", { name: customer.customerName })} className="flex flex-col overflow-hidden w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline max-h-[90dvh]">
+      <div className={scrollDialogStickyHeaderPaperSpaceY}>
         <div>
           <div className="font-mono text-[10px] tracking-[0.16em] uppercase text-muted">{t("debtValue", { amount: money(debt) })}</div>
           <h2 className="font-display text-2xl mt-1">{t("abonoTitle", { name: customer.customerName })}</h2>
         </div>
-        <button type="button" onClick={onClose} disabled={busy} className="text-muted text-sm shrink-0" aria-label={t("close")}>{"✕"}</button>
+        <button type="button" onClick={onClose} disabled={busy} className="text-muted text-sm shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center" aria-label={t("close")}>{"✕"}</button>
       </div>
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
       <fieldset disabled={busy} className="space-y-4">
         <div>
           <label htmlFor={`${id}-amount`} className="block text-sm text-muted mb-1.5">{t("abonoAmount")}</label>
@@ -118,6 +120,7 @@ export function CreditPaymentSheet({ customer, currency, creditChargeId, onClose
       </fieldset>
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       <button type="submit" disabled={!canSubmit} className="w-full min-h-[48px] rounded-full bg-ink text-bone text-sm font-medium disabled:opacity-40">{busy ? t("abonoSaving") : t("abonoSave")}</button>
+      </div>
     </form>
   </div>;
 }

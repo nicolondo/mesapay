@@ -10,11 +10,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 // el body. Compartido con los menús móviles del operador y del admin.
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
 import { useRouter } from "next/navigation";
+import { dinerAuthHref } from "@/lib/dinerMenuReturn";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { fmtCOP } from "@/lib/format";
 import { searchMenuItems, searchTokens } from "@/lib/menuSearch";
 import { AppDialog } from "@/components/ui/AppDialog";
+import { scrollDialogStickyHeaderNestedBoneCenter } from "@/components/ui/scrollDialogStickyHeader";
 import { OrderReviewConfirm, type OrderReviewChoice } from "@/components/orderReview/OrderReviewConfirm";
 import { ackOrderReviewRequest, removeOrderDiscountRequest } from "@/components/orderReview/OrderReviewBanner";
 import type { OrderReviewView } from "@/lib/orderReview";
@@ -171,6 +173,7 @@ export function MenuClient({
   tenant,
   tableId,
   tableQrToken,
+  menuHref,
   resumeOrderId,
   initialWaiterCalled = false,
   locationLabel,
@@ -199,6 +202,7 @@ export function MenuClient({
   // pickup, mesero/pedir cuando todavía no se ha resuelto la mesa);
   // si falta, el FAB no se renderea.
   tableQrToken?: string;
+  menuHref?: string;
   resumeOrderId?: string;
   // Estado inicial del FAB — true si ya hay llamada pendiente (sea
   // a nivel de orden o de mesa) cuando se cargó la página.
@@ -1694,7 +1698,7 @@ export function MenuClient({
           initial={guestName}
           canCancel={true}
           browseInstead={!guestName}
-          loginHref={`/t/${tenant.slug}/cuenta/entrar`}
+          loginHref={dinerAuthHref(tenant.slug, "entrar", menuHref ?? `/t/${tenant.slug}/menu`)}
           diner={diner}
           identified={identifiedName}
           onIdentify={identifyDiner}
@@ -1849,25 +1853,26 @@ export function CartBar({
             className="bg-paper text-ink w-full max-w-xl max-h-[88dvh] rounded-t-3xl md:rounded-3xl overflow-hidden slide-up flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-6 pt-6 pb-4 flex-1 overflow-auto">
-              <div className="flex items-start justify-between">
-                <div>
-                  <h3 className="font-display text-3xl tracking-[-0.015em]">
-                    {t("yourOrder")}
-                  </h3>
-                  {appendingTo && (
-                    <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-muted mt-1">
-                      {t("willAddToOrder", { code: appendingTo })}
-                    </div>
-                  )}
-                </div>
-                <button
-                  onClick={() => setOpen(false)}
-                  className="w-9 h-9 rounded-full border border-hairline"
-                >
-                  ×
-                </button>
+            <div className="shrink-0 flex items-start justify-between gap-3 px-6 pt-6 pb-3">
+              <div>
+                <h3 className="font-display text-3xl tracking-[-0.015em]">
+                  {t("yourOrder")}
+                </h3>
+                {appendingTo && (
+                  <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-muted mt-1">
+                    {t("willAddToOrder", { code: appendingTo })}
+                  </div>
+                )}
               </div>
+              <button
+                onClick={() => setOpen(false)}
+                aria-label={t("close")}
+                className="w-9 h-9 rounded-full border border-hairline"
+              >
+                ×
+              </button>
+            </div>
+            <div className="px-6 pb-4 flex-1 min-h-0 overflow-y-auto overscroll-contain">
               <ul className="mt-5 divide-y divide-hairline border-t border-hairline">
                 {lines.map((l) => {
                   const item = itemById.get(l.menuItemId);
@@ -2037,26 +2042,27 @@ function ActiveOrderSheet({
       onClick={onClose}
     >
       <div
-        className="bg-paper text-ink w-full max-w-xl max-h-[88dvh] rounded-t-3xl md:rounded-3xl overflow-auto slide-up"
+        className="bg-paper text-ink w-full max-w-xl max-h-[88dvh] rounded-t-3xl md:rounded-3xl overflow-hidden slide-up flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="p-6">
-          <div className="flex items-start justify-between">
-            <div>
-              <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-muted">
-                {t("tableOrder")}
-              </div>
-              <h3 className="font-display text-3xl tracking-[-0.015em]" title={order.shortCode}>
-                {displayOrderCode(order.shortCode)}
-              </h3>
+        <div className="shrink-0 flex items-start justify-between gap-3 px-6 pt-6 pb-3">
+          <div>
+            <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-muted">
+              {t("tableOrder")}
             </div>
-            <button
-              onClick={onClose}
-              className="w-9 h-9 rounded-full border border-hairline"
-            >
-              ×
-            </button>
+            <h3 className="font-display text-3xl tracking-[-0.015em]" title={order.shortCode}>
+              {displayOrderCode(order.shortCode)}
+            </h3>
           </div>
+          <button
+            onClick={onClose}
+            aria-label={t("close")}
+            className="w-9 h-9 rounded-full border border-hairline"
+          >
+            ×
+          </button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 pb-6">
           <ul className="mt-5 divide-y divide-hairline border-t border-hairline">
             {order.items.map((i) => (
               <li key={i.id} className="py-3 flex justify-between gap-3">
@@ -2760,7 +2766,8 @@ function ItemSheet({
           />
         )}
         <div className="p-6">
-          <div className="flex items-start justify-between gap-3">
+          {/* Fila fija: al desplazar la ficha, ‹ › y ✕ siguen a la vista. */}
+          <div className="sticky top-0 z-10 -mx-6 -mt-2 px-6 py-2 bg-paper flex items-start justify-between gap-3">
             <div className="flex items-center gap-1 -ml-2">
               {/* Prev / next chevrons. On mobile the diner mainly uses
                   swipe; the buttons are kept for desktop and as a hint
@@ -3308,8 +3315,8 @@ function PickupCheckoutSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center"
       style={{ paddingBottom: "var(--menu-modal-bottom-reserve, 0px)" }}
     >
-      <div className="w-full md:max-w-md bg-bone rounded-t-3xl md:rounded-3xl border border-hairline shadow-xl max-h-[92dvh] overflow-y-auto">
-        <div className="p-5 border-b border-hairline flex items-center justify-between">
+      <div className="w-full md:max-w-md bg-bone rounded-t-3xl md:rounded-3xl border border-hairline shadow-xl max-h-[92dvh] overflow-y-auto overscroll-contain">
+        <div className={scrollDialogStickyHeaderNestedBoneCenter}>
           <div className="font-display text-xl">{t("pickupTitle")}</div>
           <button
             onClick={onClose}

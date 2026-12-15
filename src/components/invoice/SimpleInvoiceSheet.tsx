@@ -8,6 +8,7 @@ import {
   invoicePrintHref,
   type StaffPrintAccess,
 } from "@/lib/print/staffPrint";
+import { scrollDialogStickyHeaderPaperSpaceY } from "@/components/ui/scrollDialogStickyHeader";
 
 /**
  * "Factura genérica" (tirilla a consumidor final): a lo sumo un correo, sin
@@ -126,10 +127,10 @@ export function SimpleInvoiceSheet({
       onClick={operatorMode && !done ? undefined : onClose}
     >
       <div
-        className="w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline p-5 space-y-4 max-h-[90dvh] overflow-y-auto"
+        className="flex flex-col overflow-hidden w-full md:max-w-md bg-paper rounded-t-3xl md:rounded-3xl border border-hairline max-h-[90dvh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className={scrollDialogStickyHeaderPaperSpaceY}>
           <div>
             <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-muted">
               {t("invSimpleLabel")}
@@ -149,12 +150,13 @@ export function SimpleInvoiceSheet({
           <button
             type="button"
             onClick={onClose}
-            className="text-muted text-sm shrink-0"
+            className="text-muted text-sm shrink-0 -my-3 -mr-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center"
             aria-label={t("close")}
           >
             {"✕"}
           </button>
         </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-4 px-5 pb-5 space-y-4">
 
         {done ? (
           <>
@@ -265,6 +267,7 @@ export function SimpleInvoiceSheet({
             </button>
           </form>
         )}
+        </div>
       </div>
     </div>
   );

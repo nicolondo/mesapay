@@ -277,6 +277,45 @@ campos, sin copiar los valores aportados. El agente puede registrar hasta
 tres notas comerciales por ejecución y seis por chat y día de Bogotá,
 incluida la de discrepancias. Los avisos de escalado son independientes.
 
+## Seguimientos de soporte
+
+Por defecto están apagados. El panel puede editar dos campos de
+`WaAgentSettings`. `followUpDays` acepta de cero a tres enteros de 1 a 365.
+Se conserva el orden y se permiten repeticiones. `[]` o una lista inválida
+desactivan los seguimientos. `followUpNeedsApproval` es booleano y empieza
+en `true`. Los ajustes no requieren migración.
+
+Cada intervalo se cuenta en días de 24 horas desde el último mensaje de
+cualquiera de las dos partes. Con `[3, 7]`, tras tres días de silencio se
+prepara una pregunta. Si se aprueba y sale dos días después, la segunda debe
+esperar siete días desde el envío. Al agotar la lista se espera al cliente.
+Una respuesta suya reinicia el ciclo y cancela cualquier seguimiento pendiente,
+incluso si ya fue aprobado y sigue en la espera de tecleo. Rechazar una
+propuesta cierra el ciclo hasta otro entrante.
+
+El planificador da prioridad a los turnos entrantes. Sólo atiende chats
+individuales en soporte, activos y sin bloqueos, con un mensaje del cliente
+conservado, incluido el historial. `WaChat.nextFollowUpAt` es la primera
+fecha posible, sujeta al horario y a los límites. Puede estar vacía mientras
+se espera aprobación, al agotar el ciclo o antes del primer barrido.
+`followUpCount` cuenta intentos de contacto que alcanzaron la escritura
+en el socket, incluso si se perdió el acuse. Se registra junto con
+`socketWriteAt` para evitar duplicados tras un reinicio.
+
+El mismo agente redacta una pregunta de hasta 240 caracteres sin herramientas.
+El validador y el juez revisan el texto. Si falla tras una regeneración o
+se interrumpe el turno, se reserva otro intervalo sin escalar ni notificar.
+El panel identifica estos mensajes por `WaOutbox.agentRun.trigger = followup`.
+El resultado `replied` indica que se preparó el texto. El estado de la cola
+distingue `proposed`, `queued` y `sent`. No se marca la conversación como leída.
+
+Cada ejecución consume el presupuesto diario compartido. Además hay dos
+límites fijos de 20 por día de Bogotá, uno para generar y otro para enviar.
+Las generaciones y las salidas se espacian por separado entre 5 y 10 minutos
+como mínimo, con variación derivada del identificador aleatorio anterior.
+Así se distribuyen tanto los vencidos tras una caída como las aprobaciones
+en bloque. No hay controles del panel para estos límites.
+
 ## Revisión de las respuestas
 
 El filtro local comprueba la forma, los enlaces y los marcadores monetarios

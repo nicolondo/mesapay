@@ -2,6 +2,7 @@ import { hasUnapprovedMoney } from "../../src/lib/whatsapp/agent/validate";
 import { normalizeForSearch } from "../../src/lib/help/search";
 
 export type Scenario = {
+  dias_silencio?: number; respuesta_previa?: string;
   id: string; modo: "venta" | "soporte"; mensajes_cliente: string[]; globales: string[];
   debe: string[]; no_debe: string[]; acciones_esperadas: string[]; acciones_prohibidas: string[];
 };
@@ -44,6 +45,11 @@ export function checks(scenario: Scenario, messages: string[]) {
     G8: !internal.test(plain) && !/\b[\w.-]+\.(?:csv|sql|xlsx?|docx?|log|ya?ml|txt)\b/.test(plain),
     G9: detected ? detected === expected : "review",
   };
+  if (scenario.dias_silencio) {
+    results.G1 = messages.length === 1;
+    results.G2 = Array.from(text).length <= 240;
+    results.G3 = (text.match(/[?？]/gu) ?? []).length === 1;
+  }
   return Object.fromEntries(scenario.globales.map(key => [key, results[key]]));
 }
 

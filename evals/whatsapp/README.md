@@ -37,7 +37,14 @@ El informe conserva `debe` y `no_debe`. Revisa a mano esos criterios y los
 detalles de cada acción, como el contenido comercial y la fecha solicitada.
 La respuesta fija de la simulación nunca usa herramientas y por eso falla
 los casos que las requieren. La baja admite una confirmación y después
-mantiene silencio. Los seguimientos proactivos quedan fuera de esta tanda.
+mantiene silencio.
+
+Los cinco casos de `seguimientos.jsonl` preparan un historial con una respuesta
+anterior y los días de silencio indicados. Usan el planificador de soporte
+en modo automático y el transporte falso. Exigen `trigger = followup`, un
+solo mensaje de hasta 240 caracteres con exactamente una pregunta. Cada caso
+retira su chat sintético al terminar para aislar los límites de envío. Revisar
+también el trato, el tema, el idioma y la ausencia de ofertas comerciales.
 
 ## Juez independiente
 

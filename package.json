@@ -46,6 +46,7 @@
     "@types/web-push": "^3.6.4",
     "@vladmandic/face-api": "^1.7.15",
     "@xmldom/xmldom": "^0.9.10",
+    "baileys": "7.2.2",
     "bcryptjs": "^3.0.3",
     "exceljs": "^4.4.0",
     "jszip": "^3.10.1",

@@ -20,6 +20,7 @@ export type Effort = typeof efforts[number];
 export type Model = {
   id: string;
   released: number;
+  canonical?: string;
   maxTokens: number | null;
   efforts: Effort[];
   image_input: boolean;
@@ -50,7 +51,8 @@ export function preferredFor(usage: Usage, saved?: string | null) {
 // Sólo IDs estables. No confundir un sufijo de fecha con una versión menor.
 // Los metadatos del proveedor, nunca el nombre, deciden capacidades y límites.
 function family(id: string) {
-  return /^claude-(opus|sonnet|haiku)-\d+(?:-\d{1,2})?(?:-\d{8})?$/.exec(id)?.[1];
+  return /^claude-(opus|sonnet|haiku)-\d+(?:-\d{1,2})?(?:-\d{8})?$/.exec(id)?.[1]
+    ?? /^claude-\d+(?:-\d{1,2})?-(opus|sonnet|haiku)(?:-\d{8})?$/.exec(id)?.[1];
 }
 
 export type Selection = { preferred: string; effective: string | null; changedAt: string };
@@ -58,7 +60,9 @@ export type Selections = Partial<Record<Usage, Selection>>;
 
 export function candidates(usage: Usage, preferred: string, models: Model[]) {
   // Un override explícito de otra familia tampoco autoriza subir de gama.
-  const target = family(preferred) ?? registry[usage].family;
+  const target = preferred === registry[usage].model ? registry[usage].family
+    : family(preferred) ?? /(?:^|-)(haiku|sonnet|opus)(?:-|$)/.exec(preferred)?.[1];
+  if (!target) return [];
   return models.filter(m => family(m.id) === target && registry[usage].needs.every(cap => m[cap]))
     // created_at del SDK, luego versión numérica e ID para desempatar fechas iguales o desconocidas.
     .sort((a, b) => b.released - a.released || b.id.localeCompare(a.id, "en", { numeric: true }) || b.id.localeCompare(a.id, "en"));
@@ -72,7 +76,9 @@ export function selectModel(usage: Usage, preferred: string, models: Model[], pr
   const effective = requested
     ? (registry[usage].needs.every(cap => requested[cap]) ? requested : null)
     : (previous?.preferred === preferred && available.find(m => m.id === previous.effective)) || available[0] || null;
-  const newer = effective && available[0] && available.findIndex(m => m.id === effective.id) > 0
+  const newer = effective && available[0] &&
+    (available[0].canonical ?? available[0].id) !== (effective.canonical ?? effective.id) &&
+    available.findIndex(m => m.id === effective.id) > 0
     ? available[0].id : null;
   return { effective, newer, available };
 }

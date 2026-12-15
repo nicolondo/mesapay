@@ -34,3 +34,10 @@ it("exige imágenes y PDF para documentos, salida estructurada para WhatsApp", (
   }
   expect(selectModel("judge", latest.id, [{ ...old, structured_outputs: false }]).effective).toBeNull();
 });
+
+it("un alias no anuncia su propia versión fechada ni sube una preferencia de familia desconocida", () => {
+  const dated = model("claude-haiku-4-5-20251001");
+  expect(selectModel("menu", old.id, [dated, { ...old, canonical: dated.id }]).newer).toBeNull();
+  expect(selectModel("whatsapp", "private-model", models).effective).toBeNull();
+  expect(selectModel("insights", "claude-3-5-haiku-latest", models).effective).toEqual(latest);
+});

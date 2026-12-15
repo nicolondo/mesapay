@@ -10,6 +10,7 @@ export const REFRESH_MS = 6 * 60 * 60 * 1000;
 type Snapshot = { models: Model[]; selections: Selections; checkedAt: Date };
 type Options = {
   force?: boolean;
+  allowStale?: boolean;
   rejected?: string[];
   save?: { usage: Usage; model: string | null };
 };
@@ -36,7 +37,7 @@ export async function fetchModels(client: Anthropic, preferred: string[], reject
         !models.some(m => m.id.startsWith(id + "-") && /^\d{8}$/.test(m.id.slice(id.length + 1)))) continue;
     try {
       const info = await client.models.retrieve(id, {}, options);
-      if (!rejected?.includes(info.id)) models.push({ ...describeModel(info), id });
+      if (!rejected?.includes(info.id)) models.push({ ...describeModel(info), id, canonical: info.id });
     } catch (error) {
       if (!(error instanceof Error && "status" in error && error.status === 404)) throw error;
     }
@@ -61,7 +62,8 @@ export async function resolveUses(client: Anthropic, uses: Usage[], options: Opt
   if (!options.save && !options.force && !options.rejected && cached && fresh(cached.checkedAt) &&
       uses.every(u => {
         const last = cached.selections[u];
-        if (!last) return false;
+        const fixed = override(u);
+        if (!last || (fixed && fixed !== last.preferred)) return false;
         const current = selectModel(u, last.preferred, cached.models, last);
         return (current.effective?.id ?? null) === last.effective;
       })) {
@@ -85,7 +87,7 @@ export async function resolveUses(client: Anthropic, uses: Usage[], options: Opt
         checkedAt = new Date();
       } catch (error) {
         // Una interrupción de la API de catálogo no equivale a una retirada.
-        if (!previous || options.force || options.rejected || options.save) throw error;
+        if (!previous || !options.allowStale || options.rejected) throw error;
         // Conservamos la última comprobación exitosa y resolvemos también usos nuevos.
       }
     }
@@ -130,7 +132,7 @@ export async function resolveUses(client: Anthropic, uses: Usage[], options: Opt
 }
 
 export async function resolveModel(client: Anthropic, usage: Usage, rejected?: string[]) {
-  const { models, selections } = await resolveUses(client, [usage], { rejected });
+  const { models, selections } = await resolveUses(client, [usage], { rejected, allowStale: true });
   const model = models.find(m => m.id === selections[usage]?.effective);
   if (!model) throw new Error("no_compatible_model");
   return model;

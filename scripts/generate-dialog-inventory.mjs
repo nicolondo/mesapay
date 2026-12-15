@@ -34,7 +34,7 @@ function rowFor(fullRel, text) {
   if (!hasMarker) return null;
 
   const hasClose =
-    /✕|mp-icon-button|closeSheet|closeMenu|soldOutClose|scrollDialogStickyCloseRail|aria-label=\{t\("close/.test(
+    /✕|mp-icon-button|mp-icobtn|closeSheet|closeMenu|soldOutClose|scrollDialogStickyCloseRail|aria-label=\{t\("close|onClick=\{onClose\}[^>]{0,120}shrink-0/.test(
       text,
     ) || /aria-label=\{tr\("close/.test(text);
   const scrollOuter = /max-h-\[[^\]]+\][^"'\n]{0,80}overflow-y-auto/.test(text);
@@ -83,7 +83,7 @@ function rowFor(fullRel, text) {
     nota = "Scroll sin ✕ en cabecera (cancelar en pie o flujo dedicado).";
     cabeceraFija = flexCol || stickyManual ? "sí (sin ✕)" : "n/a";
   }
-  if (/TemplatesClient|WhatsappTemplatesClient|CrmCalendario|CrmNewLeadSheet|CrmTeamClient/.test(fullRel) && hasClose && flexCol) {
+  if (/TemplatesClient|WhatsappTemplatesClient|CrmCalendario|CrmNewLeadSheet|CrmTeamClient/.test(fullRel) && flexCol) {
     estado = "ya estaba bien";
     nota = "Flex-col: ✕ en cabecera shrink-0 fuera del overflow; cierre siempre visible.";
     cabeceraFija = "sí";

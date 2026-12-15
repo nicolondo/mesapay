@@ -29,7 +29,7 @@ function offChanges(chat: Pick<WaChat, "agentState">) {
 async function cancelAgentOutbox(chatIds: string[]) {
   await db.waOutbox.updateMany({
     where: { chatId: { in: chatIds }, author: "agent", status: { in: ["proposed", "queued"] } },
-    data: { status: "cancelled", cancelReason: "agent_off" },
+    data: { status: "cancelled", cancelReason: "owner_panel" },
   });
 }
 
@@ -147,7 +147,7 @@ export async function retrySend(chatId: string, outboxId: string, idempotencyKey
       where: { id: outboxId, chatId, status: { in: ["failed", "uncertain"] }, textEnc: { not: null }, message: null },
     });
     if (!original) throw new PanelError("not_retryable");
-    await tx.waOutbox.update({ where: { id: original.id }, data: { status: "cancelled", cancelReason: "retried_by_owner" } });
+    await tx.waOutbox.update({ where: { id: original.id }, data: { status: "cancelled", cancelReason: "superseded" } });
     const row = await tx.waOutbox.create({
       data: {
         chatId, idempotencyKey, author: "owner_panel", textEnc: original.textEnc,

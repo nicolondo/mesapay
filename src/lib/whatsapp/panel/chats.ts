@@ -2,7 +2,7 @@ import type { Prisma, WaAgentMode, WaAgentState, WaStorage } from "@prisma/clien
 import { tryDecrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import {
-  CHAT_PAGE_SIZE, chatBadges, decodeChatCursor, encodeChatCursor, previewLine, searchDigits,
+  CHAT_PAGE_SIZE, chatBadges, decodeChatCursor, encodeChatCursor, nameMatches, previewLine, searchDigits,
   type ChatBadge, type ChatFilters,
 } from "./chatFilters";
 import { PanelError } from "./errors";
@@ -27,7 +27,7 @@ export type ChatSummary = {
 };
 
 const select = {
-  id: true, pushName: true, phoneE164: true, lastMessageAt: true, lastMessagePreviewEnc: true,
+  id: true, pushNameEnc: true, phoneE164: true, lastMessageAt: true, lastMessagePreviewEnc: true,
   agentMode: true, agentState: true, storage: true, optedOutAt: true, version: true,
   lead: { select: { id: true, name: true } },
   ...reasonSelect,
@@ -36,10 +36,10 @@ const select = {
 type Row = Prisma.WaChatGetPayload<{ select: typeof select }>;
 
 function summary(row: Row, detail = false): ChatSummary {
-  const reasons = chatReasons(row);
+  const reasons = chatReasons(row, detail && row.agentState === "escalated");
   return {
     id: row.id,
-    name: row.pushName,
+    name: tryDecrypt(row.pushNameEnc),
     phoneE164: row.phoneE164,
     // Un chat excluido no conserva vista previa; si quedara alguna, no se muestra.
     preview: row.storage === "full" ? previewLine(tryDecrypt(row.lastMessagePreviewEnc)) : null,
@@ -52,7 +52,7 @@ function summary(row: Row, detail = false): ChatSummary {
     lead: row.lead,
     pauseCode: row.agentState === "paused_human" ? reasons.pauseCode : null,
     escalationCode: row.agentState === "escalated" ? reasons.escalationCode : null,
-    escalationNote: detail && row.agentState === "escalated" ? reasons.escalationNote : null,
+    escalationNote: reasons.escalationNote,
   };
 }
 
@@ -66,15 +66,28 @@ function filterWhere(filters: ChatFilters): Prisma.WaChatWhereInput {
   if (filters.status === "opted_out") and.push({ OR: [{ agentState: "opted_out" }, { optedOutAt: { not: null } }] });
   if (filters.status === "linked") and.push({ leadId: { not: null } });
   if (filters.status === "unlinked") and.push({ leadId: null });
-  if (filters.q) {
-    const digits = searchDigits(filters.q);
-    and.push({ OR: [
-      { pushName: { contains: filters.q, mode: "insensitive" } },
-      { lead: { name: { contains: filters.q, mode: "insensitive" } } },
-      ...(digits ? [{ phoneE164: { contains: digits } }] : []),
-    ] });
-  }
   return { AND: and };
+}
+
+/**
+ * Búsqueda. Los nombres están cifrados, así que no se pueden buscar en SQL:
+ * se descifran en el servidor los de los chats que ya cumplen los filtros
+ * (individuales; unos pocos miles) y se comparan sin tildes ni mayúsculas.
+ * El número y el nombre del prospecto del CRM sí se buscan en SQL. Nada en
+ * claro se guarda para acelerarlo.
+ */
+async function searchWhere(base: Prisma.WaChatWhereInput, q: string): Promise<Prisma.WaChatWhereInput> {
+  const candidates = await db.waChat.findMany({
+    where: { AND: [base, { pushNameEnc: { not: null } }] },
+    select: { id: true, pushNameEnc: true },
+  });
+  const byName = candidates.filter(row => nameMatches(tryDecrypt(row.pushNameEnc), q)).map(row => row.id);
+  const digits = searchDigits(q);
+  return { OR: [
+    ...(byName.length ? [{ id: { in: byName } }] : []),
+    { lead: { name: { contains: q, mode: "insensitive" } } },
+    ...(digits ? [{ phoneE164: { contains: digits } }] : []),
+  ] };
 }
 
 // Paginación por llave (lastMessageAt DESC NULLS LAST, id DESC): estable
@@ -93,7 +106,8 @@ function afterCursor(value: string | undefined): Prisma.WaChatWhereInput | null 
 }
 
 export async function listChats(filters: ChatFilters, limit = CHAT_PAGE_SIZE) {
-  const where = filterWhere(filters);
+  const base = filterWhere(filters);
+  const where = filters.q ? { AND: [base, await searchWhere(base, filters.q)] } : base;
   const after = afterCursor(filters.cursor);
   const rows = await db.waChat.findMany({
     where: after ? { AND: [where, after] } : where,

@@ -2,6 +2,7 @@ import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Role } from "@prisma/client";
 import { db } from "../src/lib/db";
+import { encrypt } from "../src/lib/crypto";
 import * as authKeys from "../src/lib/whatsapp/store/authKeys";
 import { resolveChat } from "../src/lib/whatsapp/store/chats";
 import { writeConnection } from "../src/lib/whatsapp/store/connection";
@@ -293,13 +294,13 @@ describe("ajustes", () => {
 });
 
 describe("lista de chats", () => {
-  it("pagina miles de chats por cursor sin repetir ni saltar, aunque lleguen chats nuevos", async () => {
+  it("pagina miles de chats por cursor sin repetir ni saltar, aunque lleguen chats nuevos", { timeout: 60_000 }, async () => {
     const base = Date.now() - 86_400_000;
-    const rows = Array.from({ length: 2400 }, (_, i) => ({
+    const rows = Array.from({ length: 5000 }, (_, i) => ({
       id: `wa-panel-${randomUUID()}`,
       jid: number(),
       kind: "individual" as const,
-      pushName: `Importado ${i}`,
+      pushNameEnc: encrypt(`Importado ${i}`),
       // Empates de fecha y chats sin mensajes: el cursor debe desempatar por id.
       lastMessageAt: i % 10 === 0 ? null : new Date(base + Math.floor(i / 3) * 1000),
     }));
@@ -327,9 +328,14 @@ describe("lista de chats", () => {
     const nulls = seen.map(id => rows.find(r => r.id === id)!.lastMessageAt === null);
     expect(nulls.indexOf(true)).toBe(nulls.length - nulls.filter(Boolean).length);
 
-    const filtered = await (await chatsGet(req("/chats?q=Importado%2012&mode=off"))).json();
+    // Los nombres van cifrados: la búsqueda los descifra en el servidor.
+    const started = performance.now();
+    const filtered = await (await chatsGet(req("/chats?q=importado%201234&mode=off"))).json();
+    const elapsed = performance.now() - started;
+    console.info("wa-panel name search over 5000 chats (ms):", Math.round(elapsed));
     expect(filtered.chats.length).toBeGreaterThan(0);
-    for (const c of filtered.chats) expect(c.name).toContain("Importado 12");
+    for (const c of filtered.chats) expect(c.name).toContain("Importado 1234");
+    expect(elapsed).toBeLessThan(2000);
     expect((await chatsGet(req("/chats?cursor=basura"))).status).toBe(400);
   });
 });

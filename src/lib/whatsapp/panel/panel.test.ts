@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canAccessPanel } from "./access";
 import {
-  canResume, chatBadges, decodeChatCursor, encodeChatCursor, messageLabelKind,
+  canResume, chatBadges, decodeChatCursor, encodeChatCursor, messageLabelKind, nameMatches, normalizeName,
   parseChatFilters, previewLine, searchDigits,
 } from "./chatFilters";
 import { connectionPollMs, deriveConnectionState, HEARTBEAT_STALE_MS } from "./connectionState";
@@ -61,6 +61,13 @@ describe("filtros y cursor de la lista", () => {
     expect(decodeChatCursor("no-es-un-cursor")).toBeNull();
     expect(decodeChatCursor(Buffer.from(JSON.stringify(["ayer", "x"])).toString("base64url"))).toBeNull();
     expect(decodeChatCursor(undefined)).toBeNull();
+  });
+  it("compara nombres sin tildes ni mayúsculas", () => {
+    expect(normalizeName("  José   ÁLVAREZ ")).toBe("jose alvarez");
+    expect(nameMatches("María Ñúñez", "nunez")).toBe(true);
+    expect(nameMatches("Ana", "ana maria")).toBe(false);
+    expect(nameMatches(null, "ana")).toBe(false);
+    expect(nameMatches("Ana", "   ")).toBe(false);
   });
   it("busca por los dígitos del número", () => {
     expect(searchDigits("+57 300 12")).toBe("5730012");

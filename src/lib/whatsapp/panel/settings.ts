@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { encrypt, tryDecrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { readConnection } from "../store/connection";
 import { PanelError } from "./errors";
@@ -47,7 +48,7 @@ function businessHours(value: unknown) {
 export async function readSettings(): Promise<AgentSettings> {
   const [row, connection] = await Promise.all([ensureSettings(), readConnection()]);
   return {
-    approvedFacts: row.approvedFacts,
+    approvedFacts: tryDecrypt(row.approvedFactsEnc) ?? "",
     approvedFactsVersion: row.approvedFactsVersion,
     debounceSeconds: row.debounceSeconds,
     maxDebounceSeconds: row.maxDebounceSeconds,
@@ -71,12 +72,13 @@ export async function updateSettings(input: unknown) {
   const changed = (Object.keys(next) as (keyof typeof next)[])
     .filter(key => JSON.stringify(next[key]) !== JSON.stringify(current[key]));
   if (!changed.length) return { changed, settings: current };
-  const { agentEnabled, businessHours: hours, ...rest } = next;
+  const { agentEnabled, businessHours: hours, approvedFacts, ...rest } = next;
   await db.$transaction([
     db.waAgentSettings.update({
       where: { id: "platform" },
       data: {
         ...rest,
+        approvedFactsEnc: approvedFacts ? encrypt(approvedFacts) : null,
         businessHours: hours === null ? Prisma.DbNull : hours,
         ...(changed.includes("approvedFacts") ? { approvedFactsVersion: { increment: 1 } } : {}),
       },

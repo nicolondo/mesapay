@@ -20,10 +20,10 @@ export async function listProposals(limit = 100): Promise<Proposal[]> {
     where: { status: "proposed", chat: visible },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     take: limit,
-    select: { id: true, chatId: true, textEnc: true, createdAt: true, chat: { select: { pushName: true, phoneE164: true } } },
+    select: { id: true, chatId: true, textEnc: true, createdAt: true, chat: { select: { pushNameEnc: true, phoneE164: true } } },
   });
   return rows.map(row => ({
-    id: row.id, chatId: row.chatId, chatName: row.chat.pushName, phoneE164: row.chat.phoneE164,
+    id: row.id, chatId: row.chatId, chatName: tryDecrypt(row.chat.pushNameEnc), phoneE164: row.chat.phoneE164,
     text: tryDecrypt(row.textEnc), createdAt: row.createdAt.toISOString(),
   }));
 }

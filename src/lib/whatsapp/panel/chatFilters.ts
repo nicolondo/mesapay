@@ -50,6 +50,16 @@ export function searchDigits(q: string | undefined): string | null {
   return digits.length >= 3 ? digits : null;
 }
 
+/** Para comparar nombres: sin mayúsculas ni tildes («José» = «jose»). */
+export function normalizeName(value: string): string {
+  return value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+export function nameMatches(name: string | null, q: string): boolean {
+  const needle = normalizeName(q);
+  return !!name && !!needle && normalizeName(name).includes(needle);
+}
+
 export type ChatBadge = "paused" | "escalated" | "opted_out" | "excluded" | "pending";
 
 /** Distintivos de estado que importan al dueño (el modo va aparte). */

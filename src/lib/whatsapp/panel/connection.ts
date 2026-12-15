@@ -64,7 +64,7 @@ export async function unlink() {
       where: { id: "platform" },
       data: {
         desiredState: "disconnected", status: "logged_out", qrEnc: null, qrExpiresAt: null,
-        phoneE164: null, displayName: null, connectedAt: null, lastError: null,
+        phoneE164: null, displayNameEnc: null, connectedAt: null, lastError: null,
       },
     }),
   ]);

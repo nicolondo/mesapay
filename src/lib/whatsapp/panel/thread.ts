@@ -1,4 +1,4 @@
-import type { WaAuthor, WaDeliveryStatus, WaMessageKind, WaMessageSource, WaOutboxStatus } from "@prisma/client";
+import type { WaAuthor, WaDeliveryStatus, WaMessageKind, WaMessageSource, WaOutboxError, WaOutboxStatus } from "@prisma/client";
 import { tryDecrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { readThread } from "../store/messages";
@@ -22,6 +22,7 @@ export type PendingSend = {
   author: WaAuthor;
   text: string | null;
   status: Exclude<WaOutboxStatus, "sent" | "cancelled" | "proposed">;
+  errorCode: WaOutboxError | null;
   createdAt: string;
 };
 
@@ -51,10 +52,10 @@ async function pendingSends(chatId: string): Promise<PendingSend[]> {
     where: { chatId, status: { in: PENDING }, message: null },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     take: 50,
-    select: { id: true, author: true, textEnc: true, status: true, createdAt: true },
+    select: { id: true, author: true, textEnc: true, status: true, lastError: true, createdAt: true },
   });
   return rows.map(row => ({
     id: row.id, author: row.author, text: tryDecrypt(row.textEnc),
-    status: row.status as PendingSend["status"], createdAt: row.createdAt.toISOString(),
+    status: row.status as PendingSend["status"], errorCode: row.lastError, createdAt: row.createdAt.toISOString(),
   }));
 }

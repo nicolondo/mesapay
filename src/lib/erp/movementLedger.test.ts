@@ -11,6 +11,8 @@ describe("parámetros del historial de movimientos", () => {
       success: true, data: { ingredientId: ID, cursor: ID, kind: "waste", ledger: "1" },
     });
     expect(parse("")).toMatchObject({ success: true, data: {} });
+    // Un id viejo con forma de UUID (guiones) también vale.
+    expect(parse("ingredientId=123e4567-e89b-12d3-a456-426614174000&ledger=1").success).toBe(true);
     // Vacío = ausente (el filtro «Todos» manda kind vacío).
     expect(parse(`ingredientId=${ID}&kind=`)).toMatchObject({ success: true, data: { ingredientId: ID } });
   });

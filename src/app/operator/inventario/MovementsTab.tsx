@@ -14,12 +14,15 @@ import type { StockRow } from "./types";
 export function MovementsTab({
   ingredients,
   ingredientId,
+  ingredientName = null,
   onIngredientChange,
   version,
   currency,
 }: {
   ingredients: StockRow[];
   ingredientId: string | null;
+  /** Nombre del insumo filtrado si se conoce (llega por `?insumo=`). */
+  ingredientName?: string | null;
   onIngredientChange: (id: string | null) => void;
   /** Sube cuando se registra un movimiento: el historial cargado queda viejo. */
   version: number;
@@ -27,7 +30,7 @@ export function MovementsTab({
 }) {
   const t = useTranslations("opErp");
   // Nombre del insumo filtrado cuando ya no está en la lista (archivado sin saldo).
-  const [loadedName, setLoadedName] = useState<string | null>(null);
+  const [loadedName, setLoadedName] = useState<string | null>(ingredientName);
   const selected = ingredientId ? ingredients.find((i) => i.id === ingredientId) : null;
 
   return (
@@ -61,7 +64,7 @@ export function MovementsTab({
         version={version}
         currency={currency}
         emptyText={t(ingredientId ? "movementsEmptyFiltered" : "movementsEmpty")}
-        onRows={(rows) => setLoadedName(rows[0]?.ingredient.name ?? null)}
+        onRows={(rows) => setLoadedName(rows[0]?.ingredient.name ?? ingredientName)}
       />
     </div>
   );

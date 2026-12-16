@@ -217,7 +217,8 @@ export function InsumosTable({
                     className="accent-terracotta w-4 h-4 align-middle"
                   />
                 </td>
-                <td className={CELL + " max-w-[10rem] xl:max-w-[14rem] 2xl:max-w-[22rem]"}>
+                {/* 13rem: la tabla solo existe desde 1024 px y ahí «Costo» tenía hueco de sobra. */}
+                <td className={CELL + " max-w-[13rem] xl:max-w-[14rem] 2xl:max-w-[22rem]"}>
                   <button
                     type="button"
                     onClick={() => onEdit(i)}

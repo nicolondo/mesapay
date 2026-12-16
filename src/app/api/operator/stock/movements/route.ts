@@ -5,7 +5,7 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
 import { applyStockMovement, StockError } from "@/lib/erp/stock";
-import { balancesAfter, MOVEMENT_SOURCES_SELECT, movementDocument, parseMovementQuery } from "@/lib/erp/movementLedger";
+import { parseMovementQuery, readLedgerInSnapshot } from "@/lib/erp/movementLedger";
 import type { ModuleSlug } from "@/lib/modules";
 
 export const dynamic = "force-dynamic";
@@ -85,19 +85,25 @@ async function GETHandler(req: Request) {
   }
   const { ingredientId, cursor, kind, ledger } = parsed.data;
 
-  // Kardex de un insumo: el insumo tiene que ser de este comercio (si no,
-  // 404 y nada más: ni su nombre ni sus movimientos).
-  const ingredient = ledger && ingredientId
-    ? await db.ingredient.findFirst({
-        where: { id: ingredientId, restaurantId: ctx.restaurantId },
-        select: {
-          id: true, name: true, measureKind: true, trackInventory: true,
-          stockLevel: { select: { qtyBase: true, totalValueCents: true } },
-        },
-      })
-    : null;
-  if (ledger && !ingredient) {
-    return NextResponse.json({ error: "ingredient_not_found" }, { status: 404 });
+  // Kardex de un insumo: cabecera, página y saldos en una sola foto. El
+  // insumo tiene que ser de este comercio (si no, 404 y nada más: ni su
+  // nombre ni sus movimientos).
+  if (ledger && ingredientId) {
+    const result = await readLedgerInSnapshot(db, { restaurantId: ctx.restaurantId, ingredientId, cursor, kind });
+    if (result === null) return NextResponse.json({ error: "ingredient_not_found" }, { status: 404 });
+    if (result === "invalid_cursor") return NextResponse.json({ error: "invalid" }, { status: 400 });
+    return NextResponse.json(result);
+  }
+
+  // El cursor tiene que ser una fila de esta misma lista (comercio, insumo y
+  // tipo): un id ajeno no sirve para sondear fechas de otro comercio.
+  const where = {
+    restaurantId: ctx.restaurantId,
+    ...(ingredientId ? { ingredientId } : {}),
+    ...(kind ? { kind } : {}),
+  };
+  if (cursor && !(await db.stockMovement.findFirst({ where: { ...where, id: cursor }, select: { id: true } }))) {
+    return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
 
   // Una fila de más dice si queda otra página (sin un «Cargar más» que
@@ -105,45 +111,19 @@ async function GETHandler(req: Request) {
   // consumo por venta escribe varios a la vez) para que el cursor no
   // repita ni salte filas.
   const page = await db.stockMovement.findMany({
-    where: {
-      restaurantId: ctx.restaurantId,
-      ...(ingredientId ? { ingredientId } : {}),
-      ...(kind ? { kind } : {}),
-    },
+    where,
     take: MOVEMENTS_PAGE_SIZE + 1,
     ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     include: {
       ingredient: { select: { id: true, name: true, measureKind: true } },
       createdBy: { select: { id: true, name: true } },
-      ...(ledger ? MOVEMENT_SOURCES_SELECT : {}),
     },
   });
   const movements = page.slice(0, MOVEMENTS_PAGE_SIZE);
   const nextCursor =
     page.length > MOVEMENTS_PAGE_SIZE ? movements[movements.length - 1].id : undefined;
-  if (!ledger || !ingredient) return NextResponse.json({ movements, nextCursor });
-
-  const [balances, tenant] = await Promise.all([
-    balancesAfter(db, ctx.restaurantId, ingredient.id, movements),
-    db.restaurant.findUnique({ where: { id: ctx.restaurantId }, select: { enabledModules: true } }),
-  ]);
-  return NextResponse.json({
-    ingredient: {
-      id: ingredient.id,
-      name: ingredient.name,
-      measureKind: ingredient.measureKind,
-      trackInventory: ingredient.trackInventory,
-      qtyBase: ingredient.stockLevel?.qtyBase ?? 0,
-      totalValueCents: ingredient.stockLevel?.totalValueCents ?? 0,
-    },
-    movements: movements.map(({ purchaseOrder, supplierCreditNote, order, stockCount, productionBatch, ...movement }) => ({
-      ...movement,
-      balanceAfterBase: balances.get(movement.id) ?? null,
-      document: movementDocument({ purchaseOrder, supplierCreditNote, order, stockCount, productionBatch }, tenant?.enabledModules),
-    })),
-    nextCursor,
-  });
+  return NextResponse.json({ movements, nextCursor });
 }
 
 export const POST = secureApi(POSTHandler);

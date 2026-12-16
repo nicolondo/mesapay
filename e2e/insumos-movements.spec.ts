@@ -69,7 +69,7 @@ async function setup(page: Page, modules = ["inventory", "purchasing", "recipes"
     } });
   }
   await db.ingredient.create({ data: { restaurantId: restaurant.id, name: EMPTY_NAME, measureKind: "mass" } });
-  await db.ingredient.create({ data: { restaurantId: restaurant.id, name: UNTRACKED_NAME, measureKind: "count", trackInventory: false } });
+  const untracked = await db.ingredient.create({ data: { restaurantId: restaurant.id, name: UNTRACKED_NAME, measureKind: "count", trackInventory: false } });
 
   await Promise.all([page.waitForResponse((response) => response.url().endsWith("/api/auth/session") && response.ok()), page.goto("/signin")]);
   await page.getByLabel("Correo", { exact: true }).fill(user.email);
@@ -87,7 +87,7 @@ async function setup(page: Page, modules = ["inventory", "purchasing", "recipes"
     return { ...row, after };
   });
   return {
-    expected, flourId: flour.id, purchaseId: purchase.id, orderId: order.id, qty, value,
+    expected, flourId: flour.id, untrackedId: untracked.id, purchaseId: purchase.id, orderId: order.id, qty, value,
     cleanup: async () => {
       await db.restaurant.delete({ where: { id: restaurant.id } });
       await db.user.deleteMany({ where: { id: user.id } });
@@ -220,8 +220,18 @@ test("a click on «Movimientos» shows the item's kardex with balances, document
     await expectNoOverflow(panel);
     await shot(page, "02-panel-historial");
 
-    // «Cargar más»: el resto, hasta la compra con su orden de compra.
+    // Si «Cargar más» falla, lo cargado se queda y se puede reintentar ahí mismo.
+    let failNext = true;
+    await page.route(/\/api\/operator\/stock\/movements\?.*cursor=/, (route) => {
+      if (!failNext) return route.continue();
+      failNext = false;
+      return route.abort("failed");
+    });
     await panel.getByRole("button", { name: t.loadMore, exact: true }).click();
+    await expect(panel.getByRole("alert").filter({ hasText: t.errLoadFailed })).toBeVisible();
+    await expect(rowsOf(panel)).toHaveCount(30);
+    // «Cargar más» (al reintentar): el resto, hasta la compra con su orden de compra.
+    await panel.getByRole("button", { name: t.retry, exact: true }).click();
     await expect(rowsOf(panel)).toHaveCount(39);
     await expect(panel.getByText("39 movimientos en total")).toBeVisible();
     await checkRows(39);
@@ -295,6 +305,14 @@ test("a click on «Movimientos» shows the item's kardex with balances, document
     await expect(page.getByRole("tab", { name: /Movimientos/ })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("combobox", { name: t.movFilterIngredient, exact: true })).toHaveValue(seed.flourId);
     await expect(page.getByText("Mostrando los 30 más recientes; hay más").first()).toBeVisible();
+
+    // Un insumo que no está en la lista del selector (no inventariable, sin
+    // movimientos) se ve con su nombre, no con su identificador.
+    await page.goto(`/operator/inventario?tab=movimientos&insumo=${seed.untrackedId}`);
+    const select = page.getByRole("combobox", { name: t.movFilterIngredient, exact: true });
+    await expect(select).toHaveValue(seed.untrackedId);
+    await expect(select.locator("option:checked")).toHaveText(UNTRACKED_NAME);
+    await expect(page.getByText(t.movementsEmptyFiltered, { exact: true })).toBeVisible();
   } finally {
     await seed.cleanup();
   }

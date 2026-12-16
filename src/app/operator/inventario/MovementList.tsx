@@ -53,6 +53,8 @@ export function MovementList({
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [error, setError] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  // Falló «Cargar más»: lo ya cargado se queda y el reintento va junto al paginador.
+  const [moreError, setMoreError] = useState(false);
   const [retry, setRetry] = useState(0);
 
   const query = (cursor?: string) => {
@@ -92,6 +94,7 @@ export function MovementList({
   async function loadMore() {
     if (!nextCursor || loadingMore) return;
     setLoadingMore(true);
+    setMoreError(false);
     try {
       const r = await fetch(query(nextCursor));
       if (!r.ok) throw new Error("load_failed");
@@ -101,7 +104,7 @@ export function MovementList({
       setNextCursor(j.nextCursor ?? null);
       onRows?.(rows);
     } catch {
-      setError(true);
+      setMoreError(true);
     }
     setLoadingMore(false);
   }
@@ -259,9 +262,11 @@ export function MovementList({
 
           {nextCursor && (
             <div className="mp-pager">
-              <span className="mp-pager__info">{t("movLoadedSome", { count: movements.length })}</span>
+              {moreError
+                ? <span role="alert" className="mp-pager__info text-danger">{t("errLoadFailed")}</span>
+                : <span className="mp-pager__info">{t("movLoadedSome", { count: movements.length })}</span>}
               <button type="button" onClick={loadMore} disabled={loadingMore} className="mp-btn mp-btn--secondary mp-btn--sm">
-                {loadingMore ? t("loading") : t("loadMore")}
+                {loadingMore ? t("loading") : t(moreError ? "retry" : "loadMore")}
               </button>
             </div>
           )}

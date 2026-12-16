@@ -26,7 +26,9 @@ export const LEDGER_KINDS = [
 ] as const satisfies readonly StockMovementKind[];
 
 /** Ids de Prisma (cuid) y similares: letras y números, sin nada raro. */
-const idParam = z.string().regex(/^[a-z0-9]{10,40}$/i);
+// Guion y guion bajo por si algún registro viejo trae un UUID en vez de cuid.
+export const ID_PATTERN = /^[A-Za-z0-9_-]{10,40}$/;
+const idParam = z.string().regex(ID_PATTERN);
 
 export const movementQuerySchema = z.object({
   ingredientId: idParam.optional(),
@@ -54,7 +56,9 @@ type Moment = { id: string; createdAt: Date };
 /**
  * Saldo (en unidad base) después de cada movimiento de `page`, todos del
  * insumo `ingredientId`. Recorre solo lo posterior al más antiguo de la
- * página (índice ingredientId, createdAt): nunca el historial completo.
+ * página (índice ingredientId, createdAt): en la primera página, 30 filas;
+ * en una página lejana o con un tipo poco frecuente, todo lo posterior a esa
+ * página (con 50 000 movimientos, ~15–20 ms medidos).
  */
 export async function balancesAfter(
   db: { $queryRaw: <T>(query: Prisma.Sql) => Prisma.PrismaPromise<T> },
@@ -75,7 +79,11 @@ export async function balancesAfter(
         SUM(m."qtyBase") OVER (ORDER BY m."createdAt" DESC, m.id DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS after
       FROM "StockMovement" m
       WHERE m."ingredientId" = ${ingredientId} AND m."restaurantId" = ${restaurantId}
-        -- La hora del más antiguo sale de la propia fila: sin conversiones de zona horaria.
+        -- La hora del más antiguo sale de la propia fila: sin conversiones de zona
+        -- horaria. El corte explícito por "createdAt" deja el recorrido en el
+        -- índice (ingredientId, createdAt) aunque el planificador no derive el
+        -- de la tupla (Postgres 16 ya lo hace: medido igual, ver informe).
+        AND m."createdAt" >= (SELECT o."createdAt" FROM "StockMovement" o WHERE o.id = ${oldest.id})
         AND (m."createdAt", m.id) >= (SELECT o."createdAt", o.id FROM "StockMovement" o WHERE o.id = ${oldest.id})
     )
     SELECT w.id, (lvl.q - COALESCE(w.after, 0))::bigint AS balance
@@ -136,3 +144,82 @@ export const MOVEMENT_SOURCES_SELECT = {
   stockCount: { select: { id: true, createdAt: true } },
   productionBatch: { select: { id: true, createdAt: true } },
 } as const;
+
+export const LEDGER_PAGE_SIZE = 30;
+
+type LedgerClient = Pick<Prisma.TransactionClient, "ingredient" | "stockMovement" | "restaurant" | "$queryRaw">;
+type LedgerArgs = { restaurantId: string; ingredientId: string; cursor?: string; kind?: StockMovementKind };
+
+/**
+ * Una página del kardex: cabecera del insumo, movimientos, saldo después de
+ * cada uno y documento de origen. Leer SIEMPRE con `readLedgerInSnapshot`:
+ * cabecera, página y saldos tienen que salir de la misma foto (una venta que
+ * entra a mitad de la lectura no puede descuadrar la existencia con el saldo
+ * de la primera fila). `null` = el insumo no es de este comercio;
+ * "invalid_cursor" = el cursor no es una fila de esta misma lista.
+ */
+export async function loadLedgerPage(client: LedgerClient, args: LedgerArgs) {
+  const { restaurantId, ingredientId, cursor, kind } = args;
+  const ingredient = await client.ingredient.findFirst({
+    where: { id: ingredientId, restaurantId },
+    select: {
+      id: true, name: true, measureKind: true, trackInventory: true,
+      stockLevel: { select: { qtyBase: true, totalValueCents: true } },
+    },
+  });
+  if (!ingredient) return null;
+  if (cursor && !(await client.stockMovement.findFirst({
+    where: { id: cursor, restaurantId, ingredientId, ...(kind ? { kind } : {}) }, select: { id: true },
+  }))) return "invalid_cursor" as const;
+  // Una fila de más dice si queda otra página; `id` desempata movimientos del
+  // mismo instante para que el cursor no repita ni salte filas.
+  const page = await client.stockMovement.findMany({
+    where: { restaurantId, ingredientId, ...(kind ? { kind } : {}) },
+    take: LEDGER_PAGE_SIZE + 1,
+    ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    include: {
+      ingredient: { select: { id: true, name: true, measureKind: true } },
+      createdBy: { select: { id: true, name: true } },
+      ...MOVEMENT_SOURCES_SELECT,
+    },
+  });
+  const movements = page.slice(0, LEDGER_PAGE_SIZE);
+  const nextCursor = page.length > LEDGER_PAGE_SIZE ? movements[movements.length - 1].id : undefined;
+  const balances = await balancesAfter(client, restaurantId, ingredientId, movements);
+  const tenant = await client.restaurant.findUnique({ where: { id: restaurantId }, select: { enabledModules: true } });
+  return {
+    ingredient: {
+      id: ingredient.id,
+      name: ingredient.name,
+      measureKind: ingredient.measureKind,
+      trackInventory: ingredient.trackInventory,
+      qtyBase: ingredient.stockLevel?.qtyBase ?? 0,
+      totalValueCents: ingredient.stockLevel?.totalValueCents ?? 0,
+    },
+    movements: movements.map(({ purchaseOrder, supplierCreditNote, order, stockCount, productionBatch, ...movement }) => ({
+      ...movement,
+      balanceAfterBase: balances.get(movement.id) ?? null,
+      document: movementDocument({ purchaseOrder, supplierCreditNote, order, stockCount, productionBatch }, tenant?.enabledModules),
+    })),
+    nextCursor,
+  };
+}
+
+/** Transacción de solo lectura y `RepeatableRead`: todas las lecturas ven la misma foto. */
+export const LEDGER_SNAPSHOT = { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead } as const;
+
+/**
+ * `loadLedgerPage` dentro de una foto única. `wrap` solo existe para que la
+ * prueba de integración intercale una escritura entre las lecturas.
+ */
+export function readLedgerInSnapshot(
+  db: { $transaction: <R>(fn: (tx: Prisma.TransactionClient) => Promise<R>, options?: typeof LEDGER_SNAPSHOT) => Promise<R> },
+  args: LedgerArgs,
+  wrap: (tx: Prisma.TransactionClient) => LedgerClient = (tx) => tx,
+) {
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+    return loadLedgerPage(wrap(tx), args);
+  }, LEDGER_SNAPSHOT);
+}

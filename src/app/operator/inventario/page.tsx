@@ -5,6 +5,7 @@ import { getActiveRestaurantId } from "@/lib/activeRestaurant";
 import { getCurrencyForCountry } from "@/lib/billing/countries";
 import { loadInventoryStock } from "@/lib/erp/inventoryStock";
 import { isModuleEnabled } from "@/lib/modules";
+import { ID_PATTERN } from "@/lib/erp/movementLedger";
 import { InventarioClient } from "./InventarioClient";
 import { tabFromParam } from "./types";
 
@@ -52,8 +53,10 @@ export default async function InventarioPage({
   // `?insumo=<id>` («Ver en Inventario» desde los movimientos de un insumo):
   // la pestaña Movimientos abre filtrada por él, si es de este comercio.
   const insumo = typeof params.insumo === "string" ? params.insumo : null;
-  const movementIngredient = insumo && /^[a-z0-9]{10,40}$/i.test(insumo)
-    ? ((await db.ingredient.findFirst({ where: { id: insumo, restaurantId }, select: { id: true } }))?.id ?? null)
+  // Con su nombre: un insumo archivado o sin movimientos no está en la lista
+  // del selector y, sin nombre, se veía su identificador.
+  const movementIngredient = insumo && ID_PATTERN.test(insumo)
+    ? await db.ingredient.findFirst({ where: { id: insumo, restaurantId }, select: { id: true, name: true } })
     : null;
 
   return (

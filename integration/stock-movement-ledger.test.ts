@@ -9,6 +9,7 @@ import { db } from "../src/lib/db";
 import { GET as listMovements } from "../src/app/api/operator/stock/movements/route";
 import { applyStockMovement } from "../src/lib/erp/stock";
 import { disableInventoryTracking } from "../src/lib/erp/stockTracking";
+import { loadLedgerPage, readLedgerInSnapshot } from "../src/lib/erp/movementLedger";
 
 const scope = vi.hoisted(() => ({ restaurantId: "", denied: false }));
 vi.mock("../src/lib/secureApi", () => ({ secureApi: (handler: unknown) => handler }));
@@ -143,7 +144,74 @@ describe("kardex de un insumo", () => {
   });
 });
 
+describe("una sola foto", () => {
+  it("cabecera, página y saldos cuadran aunque entre una venta entre las lecturas", async () => {
+    const restaurantId = scope.restaurantId;
+    const ingredient = await db.ingredient.create({ data: { restaurantId, name: "Aceite", measureKind: "volume" } });
+    await move(restaurantId, ingredient.id, "purchase_in", 10_000);
+    await move(restaurantId, ingredient.id, "sale_consumption", 1000);
+    const args = { restaurantId, ingredientId: ingredient.id };
+    // Justo después de leer la cabecera, otra transacción registra una venta.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const interleaved = (client: any) => new Proxy(client, {
+      get(target, prop, receiver) {
+        const value = Reflect.get(target, prop, receiver);
+        if (prop !== "ingredient") return value;
+        return { findFirst: async (query: unknown) => {
+          const head = await value.findFirst(query);
+          await move(restaurantId, ingredient.id, "sale_consumption", 700);
+          return head;
+        } };
+      },
+    });
+
+    // Sin foto única la cabecera y el saldo de la primera fila no cuadran:
+    // así se ve que la venta de verdad entra entre las lecturas.
+    const loose = await loadLedgerPage(interleaved(db), args);
+    if (!loose || loose === "invalid_cursor") throw new Error("ledger");
+    expect(loose.ingredient.qtyBase).toBe(9000);
+    expect(loose.movements[0].balanceAfterBase).toBe(8300);
+
+    // Con la foto de la ruta (solo lectura, RepeatableRead) cuadran, y la
+    // venta nueva no aparece a medias: ni en la lista ni en los saldos.
+    const snapshot = await readLedgerInSnapshot(db, args, interleaved);
+    if (!snapshot || snapshot === "invalid_cursor") throw new Error("ledger");
+    expect(snapshot.ingredient.qtyBase).toBe(8300);
+    expect(snapshot.movements).toHaveLength(3);
+    expect(snapshot.movements[0].balanceAfterBase).toBe(snapshot.ingredient.qtyBase);
+    expect(snapshot.movements.map((row) => row.balanceAfterBase)).toEqual([8300, 9000, 10_000]);
+    // Y la ruta, ya sin escrituras en medio, ve las dos ventas nuevas.
+    const { body } = await get({ ingredientId: ingredient.id, ledger: "1" });
+    expect((body as Ledger).ingredient.qtyBase).toBe(7600);
+    expect((body as Ledger).movements[0].balanceAfterBase).toBe(7600);
+  });
+});
+
 describe("aislamiento y parámetros", () => {
+  it("el cursor tiene que ser una fila de la misma lista (comercio, insumo y tipo)", async () => {
+    const restaurantId = scope.restaurantId;
+    const mine = await db.ingredient.create({ data: { restaurantId, name: "Mío", measureKind: "mass" } });
+    const sibling = await db.ingredient.create({ data: { restaurantId, name: "Otro mío", measureKind: "mass" } });
+    const other = await makeTenant();
+    const foreign = await db.ingredient.create({ data: { restaurantId: other, name: "Ajeno", measureKind: "mass" } });
+    const own = (await move(restaurantId, mine.id, "purchase_in", 1000)).movement;
+    const siblingMove = (await move(restaurantId, sibling.id, "purchase_in", 1000)).movement;
+    const foreignMove = (await move(other, foreign.id, "purchase_in", 1000)).movement;
+    // Válido: un cursor de la misma lista.
+    expect((await get({ ingredientId: mine.id, ledger: "1", cursor: own.id })).status).toBe(200);
+    expect((await get({ cursor: own.id })).status).toBe(200);
+    // Ajeno al comercio: 400 en las dos vistas, sin datos.
+    const foreignCursors: Record<string, string>[] = [{ cursor: foreignMove.id }, { ingredientId: mine.id, cursor: foreignMove.id }, { ingredientId: mine.id, ledger: "1", cursor: foreignMove.id }];
+    for (const params of foreignCursors) {
+      const response = await get(params);
+      expect(response.status, JSON.stringify(params)).toBe(400);
+      expect(JSON.stringify(response.body)).not.toContain("Ajeno");
+    }
+    // De otro insumo del mismo comercio, o de otro tipo con el filtro puesto: tampoco.
+    expect((await get({ ingredientId: mine.id, ledger: "1", cursor: siblingMove.id })).status).toBe(400);
+    expect((await get({ ingredientId: mine.id, ledger: "1", kind: "waste", cursor: own.id })).status).toBe(400);
+  });
+
   it("un comercio no ve el kardex ni los movimientos de un insumo de otro", async () => {
     const other = await makeTenant();
     const foreign = await db.ingredient.create({ data: { restaurantId: other, name: "Secreto ajeno", measureKind: "mass" } });

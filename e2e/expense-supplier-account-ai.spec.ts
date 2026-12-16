@@ -29,7 +29,10 @@ const db = new PrismaClient();
 const tenants: string[] = [];
 
 /** Peticiones que recibió el imitador de Anthropic. */
-const aiCalls: Array<{ model: string; tool_choice: unknown; max_tokens: number; prompt: string }> = [];
+const aiCalls: Array<{
+  model: string; tools?: unknown; tool_choice?: unknown; max_tokens: number; prompt: string;
+  output_config?: { format?: { type: string; schema: Record<string, unknown> } };
+}> = [];
 /** Lo que el registro debería resolver para el uso `chart` sin preferencia guardada. */
 const CHART_MODEL = "claude-haiku-4-5";
 let mock: http.Server | null = null;
@@ -52,7 +55,7 @@ test.beforeAll(async () => {
       }
       const j = JSON.parse(body || "{}");
       const prompt = JSON.stringify(j.messages ?? []);
-      aiCalls.push({ model: j.model, tool_choice: j.tool_choice, max_tokens: j.max_tokens, prompt });
+      aiCalls.push({ model: j.model, tools: j.tools, tool_choice: j.tool_choice, output_config: j.output_config, max_tokens: j.max_tokens, prompt });
       if (prompt.includes("FALLA")) {
         // 400: el SDK no reintenta; la app lo trata como servicio caído.
         res.writeHead(400, { "content-type": "application/json" });
@@ -66,10 +69,11 @@ test.beforeAll(async () => {
       setTimeout(() => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({
-        id: "msg_local", type: "message", role: "assistant", model: j.model, stop_reason: "tool_use",
+        // Salida estructurada: el JSON pedido como texto, con el turno terminado.
+        id: "msg_local", type: "message", role: "assistant", model: j.model, stop_reason: "end_turn",
         stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 },
-        content: [{ type: "tool_use", id: "toolu_local", name: "elegir_cuenta_gasto",
-          input: { code, reason: "El recibo de energía es un servicio público del local." } }],
+        content: [{ type: "text",
+          text: JSON.stringify({ code, reason: "El recibo de energía es un servicio público del local." }) }],
       }));
       }, delay);
     });
@@ -224,13 +228,16 @@ test("«Sugerir con IA» elige una cuenta existente, dice por qué y maneja erro
   const call = aiCalls.at(-1)!;
   // Modelo resuelto por el registro (uso `chart`), con su catálogo en el imitador.
   expect(call.model).toBe(CHART_MODEL);
-  expect(call.max_tokens).toBe(1024);
+  expect(call.max_tokens).toBe(4096);
   // El catálogo salió del imitador (no hay otra base URL) y el registro eligió ese modelo
   // para `chart`. En caché tras la primera vez: el contador solo cuenta en este proceso.
   const catalog = await db.aiModelCatalog.findFirstOrThrow({ where: { checkedAt: { not: null } } });
   expect((catalog.models as Array<{ id: string }>).map((x) => x.id)).toEqual([CHART_MODEL]);
   expect((catalog.selections as Record<string, { effective: string }>).chart?.effective).toBe(CHART_MODEL);
-  expect(call.tool_choice).toEqual({ type: "tool", name: "elegir_cuenta_gasto" });
+  // JSON con esquema, sin tools ni tool_choice forzado.
+  expect(call.tools).toBeUndefined();
+  expect(call.tool_choice).toBeUndefined();
+  expect(call.output_config?.format).toMatchObject({ type: "json_schema", schema: { required: ["code", "reason"] } });
   expect(call.prompt).toContain("Recibo de luz de noviembre");
   await account.scrollIntoViewIfNeeded();
   await shot(page, info, "3-cuenta-sugerida");

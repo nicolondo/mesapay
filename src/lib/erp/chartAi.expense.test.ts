@@ -44,9 +44,10 @@ const CHART = [
   acc("613505", "Costo de alimentos", "costo"),
   acc("413505", "Ventas restaurante", "ingreso"),
 ];
-const toolReply = (input: Record<string, unknown>, stop_reason = "tool_use") => ({
+// Salida estructurada: el modelo devuelve el JSON como texto y termina su turno.
+const toolReply = (input: Record<string, unknown>, stop_reason = "end_turn") => ({
   stop_reason,
-  content: [{ type: "tool_use", id: "t1", name: "elegir_cuenta_gasto", input }],
+  content: [{ type: "text", text: JSON.stringify(input) }],
 });
 const run = (input: Record<string, unknown> = { description: "Recibo de luz de noviembre" }) =>
   chooseExpenseAccountWithAi({ restaurantId: "r1", country: "CO", input });
@@ -69,10 +70,29 @@ describe("chooseExpenseAccountWithAi", () => {
     // Modelo del registro central (uso `chart`), nunca env.ANTHROPIC_MODEL.
     expect(m.usages).toEqual(["chart"]);
     expect(req.model).toBe("claude-registry");
-    expect(req.max_tokens).toBe(1024);
+    expect(req.max_tokens).toBe(4096);
     // I1: tope corto y sin reintentos en ESTA llamada (el SDK trae 10 min y 2 reintentos).
     expect(m.create.mock.calls[0]![1]).toEqual({ timeout: 15_000, maxRetries: 0 });
-    expect(req.tool_choice).toEqual({ type: "tool", name: "elegir_cuenta_gasto" });
+    // JSON con esquema, sin tools ni tool_choice forzado (un reemplazo puede rechazarlo con 400).
+    expect(req.tools).toBeUndefined();
+    expect(req.tool_choice).toBeUndefined();
+    expect(req.output_config.format).toEqual({ type: "json_schema", schema: {
+      type: "object", additionalProperties: false, required: ["code", "reason"],
+      properties: {
+        code: { type: "string", description: 'Código de una cuenta de la lista, o "NINGUNA".' },
+        reason: { type: "string", description: "Una frase: por qué esa cuenta." },
+      },
+    } });
+  });
+
+  it.each([
+    ["corte por max_tokens", { stop_reason: "max_tokens", content: [{ type: "text", text: '{"code":"5135' }] }],
+    ["texto que no es JSON", { stop_reason: "end_turn", content: [{ type: "text", text: "Usaría la 513530" }] }],
+    ["un array en vez de un objeto", { stop_reason: "end_turn", content: [{ type: "text", text: '[{"code":"513530"}]' }] }],
+    ["sin contenido", { stop_reason: "end_turn", content: [] }],
+  ])("%s → ai_unavailable, como cuando antes faltaba la herramienta", async (_name, reply) => {
+    m.create.mockResolvedValue(reply);
+    await expect(run()).resolves.toEqual({ ok: false, error: "ai_unavailable", detail: "no_structured_output" });
   });
 
   it("acepta una cuenta de costo", async () => {

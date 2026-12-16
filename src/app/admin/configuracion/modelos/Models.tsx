@@ -12,6 +12,7 @@ const colors = {
   active: "bg-emerald-100 text-emerald-900",
   replaced: "bg-amber-100 text-amber-950",
   missing: "bg-red-100 text-red-900",
+  incompatible: "bg-red-100 text-red-900",
   unchecked: "bg-op-bg text-op-muted",
   unconfigured: "bg-op-bg text-op-muted",
 };
@@ -125,8 +126,9 @@ export function Models() {
                   </td>
                   <td className={cell}>
                     <span className={`inline-block rounded-lg px-2 py-1 text-xs font-medium ${colors[row.status]}`}>{t(row.status)}</span>
-                    {row.status === "replaced" && row.changedAt && <p className="mt-1 text-xs text-op-muted">{date(row.changedAt)}</p>}
-                    {(row.usage === "judge" || row.usage === "whatsapp") && row.status === "replaced" &&
+                    {(row.status === "replaced" || row.status === "incompatible") && row.changedAt && <p className="mt-1 text-xs text-op-muted">{date(row.changedAt)}</p>}
+                    {row.status === "incompatible" && <p className="mt-1 text-xs">{t("incompatibleHint")}</p>}
+                    {(row.usage === "judge" || row.usage === "whatsapp") && (row.status === "replaced" || row.status === "incompatible") &&
                       <p className="mt-1 text-xs">{t("waWarning")}</p>}
                   </td>
                   <td className={cell + " text-xs text-op-muted"}>
@@ -143,8 +145,11 @@ export function Models() {
         <ul className="divide-y divide-op-border text-sm">
           {data.events.map(e => (
             <li key={e.id} className="py-3 [overflow-wrap:anywhere]">
-              <p>{e.usage === "catalog" ? t("catalogOutage") : e.effective ? t("replacedEmail", { usage: t(e.usage), preferred: e.preferred, effective: e.effective })
+              <p>{e.usage === "catalog" ? t("catalogOutage")
+                : e.kind === "incompatible" && e.effective ? t("incompatibleEmail", { usage: t(e.usage), preferred: e.preferred, effective: e.effective })
+                : e.effective ? t("replacedEmail", { usage: t(e.usage), preferred: e.preferred, effective: e.effective })
                 : t("missingEmail", { usage: t(e.usage), preferred: e.preferred })}</p>
+              {e.kind === "incompatible" && e.detail && <p className="mt-1 text-xs text-op-muted">{t("incompatibleDetail", { detail: e.detail })}</p>}
               <p className="mt-1 text-xs text-op-muted">{date(e.createdAt)} · {t(e.sentAt ? "sent" : "pending")}</p>
             </li>
           ))}

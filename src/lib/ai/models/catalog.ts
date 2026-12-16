@@ -6,7 +6,8 @@ export const registry = {
   insights: { family: "sonnet", env: "ANTHROPIC_INSIGHTS_MODEL", model: defaults.insights, needs: [] },
   documents: { ...general, needs: ["image_input", "pdf_input"] },
   translation: general,
-  chart: general,
+  // Pide JSON con output_config.format: un reemplazo debe admitirlo.
+  chart: { ...general, needs: ["structured_outputs"] },
   menu: general,
   whatsapp: { family: "opus", env: "WHATSAPP_AGENT_MODEL", model: defaults.whatsapp, needs: ["structured_outputs"] },
   judge: { family: "haiku", env: "WHATSAPP_JUDGE_MODEL", model: defaults.judge, needs: ["structured_outputs"] },
@@ -61,7 +62,13 @@ function family(id: string) {
     ?? /^claude-\d+(?:-\d{1,2})?-(opus|sonnet|haiku)(?:-\d{8})?$/.exec(id)?.[1];
 }
 
-export type Selection = { preferred: string; effective: string | null; changedAt: string };
+export type Selection = {
+  preferred: string;
+  effective: string | null;
+  changedAt: string;
+  /** El reemplazo ya respondió bien a este uso. Se pierde al cambiar la selección. */
+  verified?: boolean;
+};
 export type Selections = Partial<Record<Usage, Selection>>;
 
 function targetFamily(usage: Usage, preferred: string) {
@@ -89,7 +96,10 @@ export function selectModel(usage: Usage, preferred: string, models: Model[], pr
   // Un lanzamiento nunca desplaza un modelo vivo, ni siquiera un reemplazo.
   // Una ficha explícita incompatible no autoriza cambiar de modelo.
   const confirmed = covers(usage, preferred, models);
-  const effective = requested ?? (!confirmed ? unverified(preferred) :
+  // Sin confirmación (la lista no cubre la familia) se sigue usando lo último
+  // elegido para este preferido: el reemplazo vigente, no el preferido retirado.
+  const kept = previous?.preferred === preferred && previous.effective ? previous.effective : preferred;
+  const effective = requested ?? (!confirmed ? unverified(kept) :
     (previous?.preferred === preferred && available.find(m => m.id === previous.effective)) || available[0] || null);
   const newer = effective && available[0] &&
     (available[0].canonical ?? available[0].id) !== (effective.canonical ?? effective.id) &&

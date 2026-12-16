@@ -65,8 +65,9 @@ const cases = [
   ["insightsFinal", () => pulse(0), "claude-sonnet-5-5", 8000, "medium"],
   ["menu", () => generateMenuDescriptions([{ id: "i", name: "A", categoryLabel: "B" }]), general, 8192],
   ["translation", () => getContentTranslations("en", [{ entityType: "MenuItem", entityId: "i", field: "name", text: "A" }], { generateMissing: true }), general, 8192],
-  ["chart", () => suggestAccountWithAi({ restaurantId: "r", description: "Bancos" }), general, 1024],
-  ["chartExpense", chooseExpense, general, 1024],
+  // Envíos que cambian respecto de main (ver sus huellas abajo).
+  ["chart", () => suggestAccountWithAi({ restaurantId: "r", description: "Bancos" }), general, 4096],
+  ["chartExpense", chooseExpense, general, 4096],
   ["whatsapp", () => agent(), "claude-opus-5-5", 16000, "high"],
   ["judge", () => judgeClient(sdk)(judgeRequest({ customer: [], candidate: [], facts: "" })), "claude-haiku-5-5", 4000, "low"],
 ] as const;
@@ -90,9 +91,17 @@ const baseline: Record<string, string> = {
   insightsFinal: "78f7a8ed1b548d487d2b26d708155b5fa696cfc3eb85d638f9a988c2f6a77921",
   menu: "36a6cf735bbeb755795a4ecb1f0a3076d9dc215a919ff36d8b84cd8c084fea2d",
   translation: "957132f4bb9b4a2a215e397ef62c65732594744a32ae18379284b745c986cf76",
-  chart: "af197339ef517984612e633958d660543f059c3d38b0acf77c20b5778deff784",
-  // Nueva (no existe en main): fijada al crearla; incluye las opciones del SDK.
-  chartExpense: "bfa50245bbbf8452d0061e20ddc2259b146bca541513247684ba69db5577ebbe",
+  // Cambio deliberado (fix/ia-modelos-compatibilidad): sin tools ni tool_choice
+  // forzado; output_config.format con el mismo esquema (additionalProperties:
+  // false) y max_tokens 1024 → 4096 para el razonamiento de los Haiku nuevos.
+  // Huella anterior: af197339ef517984612e633958d660543f059c3d38b0acf77c20b5778deff784
+  chart: "8597754b9f7e5b5da34fb2d40e21437181567cbad649172b2b0cce4ab6de8fb6",
+  // Cambio deliberado, mismo criterio que chart: sin tools ni tool_choice
+  // forzado; output_config.format con code/reason (additionalProperties:
+  // false), system y prompt sin mencionar la herramienta, max_tokens 1024 →
+  // 4096. Las opciones del SDK ({ timeout: 15_000, maxRetries: 0 }) no cambian.
+  // Huella de #699: bfa50245bbbf8452d0061e20ddc2259b146bca541513247684ba69db5577ebbe
+  chartExpense: "1cc578b8f4a727418e5e2d4fbad0a2753e34497865cd92ea28652df8915dd499",
   whatsapp: "98f366644f1c7ca59cceb79e7b88ff0b3467d757da6776c9696a531def3deedb",
   judge: "9e917abbb82db65933c5bd6370e3df9b20e350fbf3f70b2bacecf9f3beae2a00",
 };
@@ -114,10 +123,13 @@ for (const [name, run, id, tokens, effort] of cases) {
     expect(body.max_tokens).toBe(tokens);
     expect(body.output_config?.effort).toBe(effort);
     expect(body.thinking).toBeUndefined();
+    // Ningún uso fuerza la herramienta: un reemplazo de la familia podría rechazarlo con 400.
+    expect(["tool", "any"]).not.toContain(body.tool_choice?.type);
     expect(fingerprint(call)).toBe(baseline[name]);
     if (name === "chartExpense") {
       expect(call[0]).toBe("create");
-      expect(body.tool_choice).toEqual({ type: "tool", name: "elegir_cuenta_gasto" });
+      expect(body.tools).toBeUndefined();
+      expect(body.output_config.format.type).toBe("json_schema");
       expect(call[2]).toEqual({ timeout: 15_000, maxRetries: 0 });
     }
     if (name === "invoice") {

@@ -13383,7 +13383,8 @@
         "offNote": "Al desactivarlos se borran los resúmenes guardados.",
         "limit": "Resúmenes por día",
         "limitHelp": "Máximo de actualizaciones de resúmenes en un día. Con 0 no se actualizan.",
-        "today": "Hoy: {count, plural, =0 {ningún resumen actualizado} one {# resumen actualizado} other {# resúmenes actualizados}}"
+        "today": "Hoy: {count, plural, =0 {ningún resumen actualizado} one {# resumen actualizado} other {# resúmenes actualizados}}",
+        "installIssue": "Los resúmenes están detenidos: falta una protección de la base de datos que se instala al desplegar. El agente sigue respondiendo con el hilo completo. Avisa al equipo técnico."
       }
     },
     "help": "Cómo funciona",

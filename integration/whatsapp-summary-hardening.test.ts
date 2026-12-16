@@ -600,3 +600,28 @@ it("I3 apagar el agente durante la llamada invalida el trabajo en la misma escri
   expect((await runs(c.id)).map(r => r.outcome)).toEqual(["superseded"]);
   expect((await current(c.id)).summaryEnc).toBeNull();
 });
+
+// --- Comprobación de disparadores (falla cerrado, como hasFollowUpTrigger en #685) ---
+
+it.each(["wa_summary_allowed", "wa_summary_runs_allowed"])("sin el disparador %s no se genera, no se usa ni se muestra el resumen y Ajustes lo indica", async trigger => {
+  const c = await chat();
+  await history(c.id, 0, 80, i => i === 2 ? "Tengo 12 mesas en Medellín" : "mensaje " + i);
+  await summary();
+  expect((await current(c.id)).summaryEnc).not.toBeNull();
+  await db.$executeRawUnsafe(`ALTER TABLE "WaChat" DISABLE TRIGGER ${trigger}`);
+  try {
+    summarize.mockClear();
+    await history(c.id, 80, 40);
+    expect(await summary()).toBe(false);
+    expect(summarize).not.toHaveBeenCalled();
+    expect((await readSettings()).summaryTriggers).toBe("missing");
+    expect((await chatAgent(c.id)).summary).toBeNull();
+    await recordMessage({ chatId: c.id, fromMe: false, source: "live", waMessageId: randomUUID(), text: "¿Y la demo?",
+      sentAt: await databaseNow() }, { pauseOnOwner: true, epoch });
+    await turn();
+    expect(JSON.stringify(send.mock.calls[0][0].messages)).not.toContain("Resumen automático");
+  } finally {
+    await db.$executeRawUnsafe(`ALTER TABLE "WaChat" ENABLE TRIGGER ${trigger}`);
+  }
+  expect((await readSettings()).summaryTriggers).toBe("ok");
+});

@@ -269,6 +269,25 @@ const quotaSeconds = 86_400;
 const quotaOptions = (tx: Tx, now: Date) => ({ tx, now: new Date(+now - 5 * 3600_000) });
 const quotaSubject = (owner: string) => "wa:summary:" + owner;
 
+/**
+ * Los disparadores que borran el resumen de un chat no resumible sólo existen
+ * con `migrate deploy` (como wa_anchor_follow_up). Sin ellos, falla cerrado:
+ * no se genera, ni el agente ni el panel usan resúmenes, y Ajustes lo indica.
+ */
+export async function hasSummaryTriggers(tx: Tx = db) {
+  const [row] = await tx.$queryRaw<{ installed: boolean }[]>`
+    SELECT count(*) = 2 AS installed FROM pg_trigger
+     WHERE tgrelid = '"WaChat"'::regclass AND tgname IN ('wa_summary_allowed', 'wa_summary_runs_allowed')
+       AND tgenabled IN ('O', 'A') AND NOT tgisinternal`;
+  return row.installed;
+}
+
+/** Los resúmenes están activos y protegidos por sus disparadores. Nunca lanza. */
+export async function summariesUsable(enabled: boolean) {
+  if (!enabled) return false;
+  return hasSummaryTriggers().catch(() => false);
+}
+
 /** Resúmenes enviados hoy al proveedor frente al tope. */
 export async function summaryUsage(tx: Tx = db, now?: Date) {
   const config = await settings(tx);
@@ -302,7 +321,7 @@ async function claimSummary(epoch: number): Promise<Job | "skip" | undefined> {
     await tx.$queryRaw`SELECT id FROM "WaAgentSettings" WHERE id = 'platform' FOR SHARE`;
     const config = await settings(tx);
     await lockSummaries(tx);
-    if (!config.summariesEnabled || config.summaryDailyLimit <= 0) return;
+    if (!config.summariesEnabled || config.summaryDailyLimit <= 0 || !await hasSummaryTriggers(tx)) return;
     const now = await databaseNow(tx);
     const owner = state.ownerUserId;
     if (!await rateLimitAvailable(quotaSubject(owner), config.summaryDailyLimit, quotaSeconds, quotaOptions(tx, now))) return;
@@ -358,7 +377,7 @@ async function authorized(tx: Tx, epoch: number, job: Job, lock: "share" | "upda
   if (!state.agentEnabled || state.ownerUserId !== job.owner) return null;
   await tx.$queryRaw`SELECT id FROM "WaAgentSettings" WHERE id = 'platform' FOR SHARE`;
   const config = await settings(tx);
-  if (!config.summariesEnabled || config.summaryGeneration !== job.generation) return null;
+  if (!config.summariesEnabled || config.summaryGeneration !== job.generation || !await hasSummaryTriggers(tx)) return null;
   type Locked = WaChat & { allowed: boolean };
   const [chat] = lock === "update"
     ? await tx.$queryRaw<Locked[]>`SELECT c.*, ${summaryAllowedSql("c")} AS allowed FROM "WaChat" c WHERE c.id = ${job.chatId} FOR UPDATE`

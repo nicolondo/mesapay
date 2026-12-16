@@ -64,7 +64,7 @@ export async function chatAgent(chatId: string, now = new Date()): Promise<Agent
   // La misma condición «resumible» que generar y guardar (summaryAllowedSql);
   // y sólo una carga que corresponde al corte vigente.
   const [allowed] = await db.$queryRaw<{ ok: boolean }[]>`SELECT ${summaryAllowedSql("c")} AS ok FROM "WaChat" c WHERE c.id = ${chat.id}`;
-  const visible = settings.summariesEnabled && !!allowed?.ok;
+  const visible = settings.summariesEnabled && settings.summaryTriggers === "ok" && !!allowed?.ok;
   const payload = visible ? readSummary(chat.summaryEnc) : null;
   const saved = payload && payload.upTo.id === chat.summaryUpToMessageId ? payload : null;
   return {

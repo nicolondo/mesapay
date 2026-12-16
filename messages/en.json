@@ -13383,7 +13383,8 @@
         "offNote": "Turning them off deletes the saved summaries.",
         "limit": "Summaries per day",
         "limitHelp": "Maximum summary updates in a day. With 0 none are updated.",
-        "today": "Today: {count, plural, =0 {no summaries updated} one {# summary updated} other {# summaries updated}}"
+        "today": "Today: {count, plural, =0 {no summaries updated} one {# summary updated} other {# summaries updated}}",
+        "installIssue": "Summaries are paused: a database safeguard installed at deployment is missing. The agent keeps replying with the full thread. Let the technical team know."
       }
     },
     "help": "How it works",

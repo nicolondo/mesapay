@@ -17,7 +17,7 @@ import { type ClaudeClient, modelName, respond, usage } from "./client";
 import type { JudgeClient } from "./judge";
 import { conversation, factsOf, messageText } from "./prompt";
 import { nextOpening, replyAfterGrouping, settings } from "./schedule";
-import { withSummary } from "./summary";
+import { summariesUsable, withSummary } from "./summary";
 import { loadScope, ToolSession, type Escalation } from "./tools";
 
 type Tx = Prisma.TransactionClient;
@@ -279,7 +279,7 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
       // El juez y el validador siguen viendo la ventana completa. Sólo el
       // contexto del agente cambia la parte antigua por el resumen.
       // Nunca lanza: ante cualquier problema el agente sigue con el hilo.
-      const context = withSummary(chat, thread, config.summariesEnabled);
+      const context = withSummary(chat, thread, await summariesUsable(config.summariesEnabled));
       result = await respond({ client, judge, customer, previous: previous.map(messageText),
         model: run.model, effort: config.effort, facts: factsOf(config),
         messages: conversation(context.thread, chat, config, job.now, undefined, context.summary), session, totals, signal, active });

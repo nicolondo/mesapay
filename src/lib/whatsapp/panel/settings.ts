@@ -3,7 +3,7 @@ import { z } from "zod";
 import { encrypt, tryDecrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { followUpApiStatus, lockFollowUpSettings, resetFollowUpApiFailures, updateFollowUpSettings } from "../agent/followUpPolicy";
-import { clearAllSummaries, SUMMARY_DAILY_MAX, summaryChats, summaryUsage } from "../agent/summary";
+import { clearAllSummaries, hasSummaryTriggers, SUMMARY_DAILY_MAX, summaryChats, summaryUsage } from "../agent/summary";
 import { lockChatIds } from "../store/locks";
 import { readConnection, writeConnection } from "../store/connection";
 import { HEARTBEAT_STALE_MS } from "./connectionState";
@@ -103,6 +103,8 @@ export type AgentSettings = SettingsInput & {
   agentAvailable: boolean;
   /** Resúmenes actualizados hoy (día del negocio). */
   summariesToday: number;
+  /** «missing»: faltan los disparadores del resumen; los resúmenes no se usan. */
+  summaryTriggers: "ok" | "missing";
 };
 
 async function ensureSettings() {
@@ -159,6 +161,7 @@ export async function readSettings(): Promise<AgentSettings> {
     agentEnabled: connection.agentEnabled,
     agentAvailable: WHATSAPP_AGENT_AVAILABLE,
     summariesToday: summaries.today,
+    summaryTriggers: await hasSummaryTriggers() ? "ok" : "missing",
   };
 }
 

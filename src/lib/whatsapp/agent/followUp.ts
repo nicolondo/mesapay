@@ -16,7 +16,7 @@ import { permanentApiError } from "./retry";
 import type { JudgeClient } from "./judge";
 import { conversation, factsOf, messageText } from "./prompt";
 import { nextOpening, settings } from "./schedule";
-import { withSummary } from "./summary";
+import { summariesUsable, withSummary } from "./summary";
 
 async function claimFollowUp(epoch: number) {
   return storeTransaction(async tx => {
@@ -103,7 +103,7 @@ export async function runFollowUp(epoch: number, client: ClaudeClient, judge: Ju
     }
     const customer = thread.filter(m => !m.fromMe && m.author === "contact" && !m.revokedAt).slice(-5).map(messageText);
     const silence = Math.floor((+now - +job.since) / 86_400_000);
-    const context = withSummary(chat, thread, config.summariesEnabled);
+    const context = withSummary(chat, thread, await summariesUsable(config.summariesEnabled));
     const result = await respond({ client, judge, customer, previous: previous.map(messageText),
       model: run.model, effort: config.effort, facts: factsOf(config), session: null,
       messages: conversation(context.thread, chat, config, now, silence, context.summary), totals, active, signal });

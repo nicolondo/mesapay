@@ -370,6 +370,11 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
         <div className="wa-grid">
           {NumberInput("summaryDailyLimit", t("settings.summaries.limit"), t("settings.summaries.limitHelp"))}
         </div>
+        {settings.summariesEnabled && settings.summaryTriggers === "missing" && (
+          <div className="wa-banner wa-banner--warn wa-followup-stopped" role="status">
+            <p>{t("settings.summaries.installIssue")}</p>
+          </div>
+        )}
         {settings.summariesEnabled && (
           <p className="text-xs text-op-muted" role="status">{t("settings.summaries.today", { count: settings.summariesToday })}</p>
         )}

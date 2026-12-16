@@ -26,7 +26,11 @@ vi.mock("@/lib/erp/ledger", () => ({
 }));
 vi.mock("@/lib/db", () => {
   const tx = {
-    expense: { update: m.update },
+    // La edición bloquea la fila del gasto (FOR UPDATE) y lee bajo el candado.
+    $queryRaw: async () => [{ id: "e1" }],
+    $executeRaw: async () => 0,
+    expense: { update: m.update, findUniqueOrThrow: (...a: unknown[]) => m.findUnique(...a) },
+    restaurant: { findUnique: (...a: unknown[]) => m.restaurantFind(...a) },
     expenseRetention: { deleteMany: m.retDelete, createMany: m.retCreate },
     expenseLine: { deleteMany: m.lineDelete, createMany: m.lineCreate },
   };
@@ -37,6 +41,11 @@ vi.mock("@/lib/db", () => {
       restaurant: { findUnique: m.restaurantFind },
       retentionConcept: { findMany: m.concepts },
       costCenter: { findFirst: async () => null },
+      // Las cuentas de los ítems: del plan, activas y de gasto.
+      ledgerAccount: {
+        findMany: async (args: { where: { code: { in: string[] } } }) =>
+          args.where.code.in.filter((c) => ["236505", "514505"].includes(c)).map((code) => ({ code, type: code.startsWith("5") ? "gasto" : "pasivo", active: true })),
+      },
       $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx),
     },
   };

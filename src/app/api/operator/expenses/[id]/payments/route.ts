@@ -1,4 +1,5 @@
 import { secureApi } from "@/lib/secureApi";
+import { EXPENSE_TX_OPTS, lockExpenseRow } from "@/lib/erp/expenseLocks";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/auth";
@@ -110,6 +111,10 @@ async function POSTHandler(
 
   try {
     const result = await db.$transaction(async (tx) => {
+      // La fila del gasto bajo candado ANTES de leer su saldo (ver
+      // expenseLocks.ts): dos abonos a la vez, o un abono y una edición, se
+      // serializan y el segundo ve lo que dejó el primero.
+      if (!(await lockExpenseRow(tx, ctx.restaurantId, id))) throw new PayError("not_found", 404);
       const expense = await tx.expense.findUnique({
         where: { id },
         select: {
@@ -154,7 +159,7 @@ async function POSTHandler(
         include: { ...EXPENSE_INCLUDE, payments: { orderBy: { paidAt: "desc" } } },
       });
       return { payment, expense: updated };
-    });
+    }, EXPENSE_TX_OPTS);
     return NextResponse.json(result, { status: 201 });
   } catch (err) {
     if (err instanceof PayError) {

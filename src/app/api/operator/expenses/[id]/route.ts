@@ -30,7 +30,20 @@ import {
   assertNotDuplicateDocument,
   DuplicateDocumentError,
   duplicateDocumentResponse,
+  lockSupplierDocument,
 } from "@/lib/erp/duplicateDocuments";
+import { lockSupplierPayables } from "@/lib/erp/supplierPayables";
+import { EXPENSE_TX_OPTS, lockExpenseRow, payableSupplierLockOrder } from "@/lib/erp/expenseLocks";
+
+/** Un rechazo decidido dentro de la transacción (se responde con su código). */
+class PatchError extends Error {
+  constructor(
+    public code: string,
+    public status: number,
+  ) {
+    super(code);
+  }
+}
 
 export const dynamic = "force-dynamic";
 
@@ -100,6 +113,8 @@ function mergedPayload(e: Owned, b: PatchBody): ExpenseTaxPayload | "lines_requi
     return {
       ...fromBody,
       lines: fromBody.lines.map((l) => ({ ...l, description: only.description })),
+      // El de pie: el del cuerpo o, si no viene, el guardado.
+      footerDiscount: footer,
       retentions,
     };
   }
@@ -160,20 +175,7 @@ async function PATCHHandler(
   }
   const b = parsed.data;
 
-  // Estado resultante (existente + cambios) — recurring ⇔ recurringDay
-  // se validan sobre el resultado, no sobre el parche.
-  const recurring = b.recurring ?? existing.recurring;
-  const recurringDay =
-    b.recurringDay !== undefined ? b.recurringDay : existing.recurringDay;
-  const recErr = recurrenceError({ recurring, recurringDay });
-  if (recErr) return NextResponse.json({ error: recErr }, { status: 400 });
-
-  const date = b.date !== undefined ? new Date(b.date) : existing.date;
-  const documentDate =
-    b.documentDate !== undefined ? (b.documentDate ? new Date(b.documentDate) : null) : existing.documentDate;
-  if (!dateInRange(date) || (documentDate && !dateInRange(documentDate))) {
-    return NextResponse.json({ error: "invalid" }, { status: 400 });
-  }
+  // Lo que sólo depende del cuerpo se valida antes de abrir la transacción.
   if (
     b.supplierId !== undefined &&
     !(await supplierOwned(b.supplierId, ctx.restaurantId))
@@ -189,64 +191,100 @@ async function PATCHHandler(
       return NextResponse.json({ error: "invalid" }, { status: 400 });
     }
   }
-  const supplierId = b.supplierId !== undefined ? (b.supplierId ?? null) : existing.supplierId;
 
-  // Montos: se recalculan si el parche los toca (también la cuenta o el
-  // centro, que viven en los ítems), y si cambia el proveedor (con IVA o
-  // retenciones el proveedor es obligatorio).
-  const touches = bodyTouchesAmounts(b) || bodyTouchesHeaderLine(b) || b.supplierId !== undefined;
-  let amounts: Awaited<ReturnType<typeof resolveExpenseTaxes>> | null = null;
-  if (touches) {
-    // El IVA descontable es una FOTO de la configuración al registrar el
-    // gasto: editarlo no la reescribe. Sólo un gasto que no tenía IVA y
-    // ahora lo lleva toma la configuración vigente (no había nada que
-    // conservar).
-    let ivaDeductible = existing.ivaDeductible;
-    if (existing.ivaCents === 0) {
-      const tenant = await db.restaurant.findUnique({
-        where: { id: ctx.restaurantId },
-        select: { purchaseIvaDeductible: true },
-      });
-      ivaDeductible = tenant?.purchaseIvaDeductible ?? false;
+  // Todo lo que depende del gasto guardado se decide BAJO CANDADO (ver
+  // expenseLocks.ts): dos ediciones a la vez, o una edición y un abono, ya
+  // no deciden sobre una foto vieja (antes: error 500 por ítems repetidos, o
+  // un total a pagar por debajo de lo ya abonado). `pre` sólo elige qué
+  // candados tomar, en el orden único de todos.
+  const pre = existing;
+  const preRecurring = b.recurring ?? pre.recurring;
+  const mayCheckDocument =
+    !preRecurring && (b.documentNumber !== undefined || b.supplierId !== undefined || b.possibleDuplicate === "check");
+  const lockSuppliers = payableSupplierLockOrder(pre.supplierId, b.supplierId);
+
+  const result = await db.$transaction(async (tx) => {
+    if (mayCheckDocument) {
+      await lockSupplierDocument(tx, ctx.restaurantId, b.documentNumber !== undefined ? b.documentNumber : pre.documentNumber);
     }
-    const payload = mergedPayload(existing, b);
-    if (payload === "lines_required") return NextResponse.json({ error: payload }, { status: 400 });
-    amounts = await resolveExpenseTaxes({
-      restaurantId: ctx.restaurantId,
-      payload,
-      ivaDeductible,
-      hasSupplier: Boolean(supplierId),
-      existing: existing.retentions,
+    for (const s of lockSuppliers) await lockSupplierPayables(tx, ctx.restaurantId, s);
+    if (!(await lockExpenseRow(tx, ctx.restaurantId, id))) throw new PatchError("not_found", 404);
+    const existing = await tx.expense.findUniqueOrThrow({
+      where: { id },
+      include: { retentions: true, lines: EXPENSE_LINES_INCLUDE },
     });
-    if (!amounts.ok) return NextResponse.json({ error: amounts.error }, { status: 400 });
-    // Cuentas nuevas: del plan del comercio (las que ya tenía se aceptan).
-    const known = new Set(
-      [existing.accountCode, ...existing.lines.map((l) => l.accountCode)].filter((c): c is string => Boolean(c)),
-    );
-    const refsError = await expenseLineRefsError(ctx.restaurantId, amounts.lines, known);
-    if (refsError) return NextResponse.json({ error: refsError }, { status: 400 });
-    // Lo ya abonado no se puede deshacer bajando el total a pagar.
-    if (!recurring && amounts.fields.payableCents < existing.paidCents) {
-      return NextResponse.json({ error: "below_paid" }, { status: 400 });
+
+    // Estado resultante (existente + cambios) — recurring ⇔ recurringDay
+    // se validan sobre el resultado, no sobre el parche.
+    const recurring = b.recurring ?? existing.recurring;
+    const recurringDay =
+      b.recurringDay !== undefined ? b.recurringDay : existing.recurringDay;
+    const recErr = recurrenceError({ recurring, recurringDay });
+    if (recErr) throw new PatchError(recErr, 400);
+
+    const date = b.date !== undefined ? new Date(b.date) : existing.date;
+    const documentDate =
+      b.documentDate !== undefined ? (b.documentDate ? new Date(b.documentDate) : null) : existing.documentDate;
+    if (!dateInRange(date) || (documentDate && !dateInRange(documentDate))) {
+      throw new PatchError("invalid", 400);
     }
-  }
+    const supplierId = b.supplierId !== undefined ? (b.supplierId ?? null) : existing.supplierId;
 
-  const payable = amounts?.ok ? amounts.fields.payableCents : expensePayableCents(existing);
-  const paidAt =
-    existing.paidCents > 0 && existing.paidCents >= payable
-      ? (existing.paidAt ?? new Date())
-      : null;
+    // Montos: se recalculan si el parche los toca (también la cuenta o el
+    // centro, que viven en los ítems), y si cambia el proveedor (con IVA o
+    // retenciones el proveedor es obligatorio).
+    const touches = bodyTouchesAmounts(b) || bodyTouchesHeaderLine(b) || b.supplierId !== undefined;
+    let amounts: Awaited<ReturnType<typeof resolveExpenseTaxes>> | null = null;
+    if (touches) {
+      // El IVA descontable es una FOTO de la configuración al registrar el
+      // gasto: editarlo no la reescribe. Sólo un gasto que no tenía IVA y
+      // ahora lo lleva toma la configuración vigente (no había nada que
+      // conservar).
+      let ivaDeductible = existing.ivaDeductible;
+      if (existing.ivaCents === 0) {
+        const tenant = await tx.restaurant.findUnique({
+          where: { id: ctx.restaurantId },
+          select: { purchaseIvaDeductible: true },
+        });
+        ivaDeductible = tenant?.purchaseIvaDeductible ?? false;
+      }
+      const payload = mergedPayload(existing, b);
+      if (payload === "lines_required") throw new PatchError(payload, 400);
+      amounts = await resolveExpenseTaxes({
+        restaurantId: ctx.restaurantId,
+        payload,
+        ivaDeductible,
+        hasSupplier: Boolean(supplierId),
+        existing: existing.retentions,
+      });
+      if (!amounts.ok) throw new PatchError(amounts.error, 400);
+      // Cuentas nuevas: del plan del comercio (las que ya tenía se aceptan).
+      const known = new Set(
+        [existing.accountCode, ...existing.lines.map((l) => l.accountCode)].filter((c): c is string => Boolean(c)),
+      );
+      const refsError = await expenseLineRefsError(ctx.restaurantId, amounts.lines, known);
+      if (refsError) throw new PatchError(refsError, 400);
+      // Lo ya abonado (leído bajo el candado) no se puede deshacer bajando el total a pagar.
+      if (!recurring && amounts.fields.payableCents < existing.paidCents) {
+        throw new PatchError("below_paid", 400);
+      }
+    }
 
-  // Revisión de documento repetido: el número o el proveedor cambian (editar
-  // otra cosa de un gasto viejo repetido no se bloquea), o el cliente pide
-  // la advertencia sin número. Las plantillas no son documentos.
-  const documentNumber = b.documentNumber !== undefined ? (b.documentNumber || null) : existing.documentNumber;
-  const documentChanged =
-    normalizeDocumentNumber(documentNumber) !== normalizeDocumentNumber(existing.documentNumber) ||
-    supplierId !== existing.supplierId;
-  const checkDocument = !recurring && (documentChanged || b.possibleDuplicate === "check");
+    const payable = amounts?.ok ? amounts.fields.payableCents : expensePayableCents(existing);
+    const paidAt =
+      existing.paidCents > 0 && existing.paidCents >= payable
+        ? (existing.paidAt ?? new Date())
+        : null;
 
-  const expense = await db.$transaction(async (tx) => {
+    // Revisión de documento repetido: el número o el proveedor cambian (editar
+    // otra cosa de un gasto viejo repetido no se bloquea), o el cliente pide
+    // la advertencia sin número. Las plantillas no son documentos.
+    const documentNumber = b.documentNumber !== undefined ? (b.documentNumber || null) : existing.documentNumber;
+    const documentChanged =
+      normalizeDocumentNumber(documentNumber) !== normalizeDocumentNumber(existing.documentNumber) ||
+      supplierId !== existing.supplierId;
+    const checkDocument = !recurring && (documentChanged || b.possibleDuplicate === "check");
+
     if (amounts?.ok) {
       await tx.expenseRetention.deleteMany({ where: { expenseId: id } });
       if (amounts.retentions.length > 0) {
@@ -299,12 +337,13 @@ async function PATCHHandler(
       return withEffectiveLines({ ...updated, number: assigned.get(id) ?? null });
     }
     return withEffectiveLines(updated);
-  }).catch((err: unknown) => {
-    if (err instanceof DuplicateDocumentError) return err;
+  }, EXPENSE_TX_OPTS).catch((err: unknown) => {
+    if (err instanceof DuplicateDocumentError || err instanceof PatchError) return err;
     throw err;
   });
-  if (expense instanceof DuplicateDocumentError) return duplicateDocumentResponse(expense);
-  return NextResponse.json({ expense });
+  if (result instanceof PatchError) return NextResponse.json({ error: result.code }, { status: result.status });
+  if (result instanceof DuplicateDocumentError) return duplicateDocumentResponse(result);
+  return NextResponse.json({ expense: result });
 }
 
 /** Borrar. Plantilla: las copias ya materializadas quedan (templateId → null). */
@@ -317,11 +356,12 @@ async function DELETEHandler(
     return NextResponse.json({ error: ctx.error }, { status: ctx.status });
   }
   const { id } = await params;
-  const existing = await loadOwned(id, ctx.restaurantId);
-  if (!existing) {
+  // Una sola sentencia (comercio + id): toma la fila y no hay ventana entre
+  // revisar el dueño y borrar. Si hay un abono en curso, espera a que termine.
+  const { count } = await db.expense.deleteMany({ where: { id, restaurantId: ctx.restaurantId } });
+  if (count === 0) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
-  await db.expense.delete({ where: { id } });
   return NextResponse.json({ ok: true });
 }
 

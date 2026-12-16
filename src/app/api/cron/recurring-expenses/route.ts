@@ -5,6 +5,7 @@ import { isModuleEnabled } from "@/lib/modules";
 import { materializeRecurring, monthRange, recurringCopyDate } from "@/lib/erp/accounting";
 import { expenseLineRows, templateCopyLines, templateCopyTaxes } from "@/lib/erp/expenseShared";
 import { EXPENSE_LINES_INCLUDE } from "@/lib/erp/expenseLines";
+import { lockTemplateCopies } from "@/lib/erp/expenseLocks";
 import { numberPendingExpenses } from "@/lib/erp/expenseNumber";
 import { uvtCentsForDate } from "@/lib/erp/expenseTax";
 import { UVT_DEFAULT_CENTS } from "@/lib/erp/retencionesCore";
@@ -101,7 +102,12 @@ async function POSTHandler(req: Request) {
     // Los ítems de la plantilla, tal cual (Σ = los montos de `taxes`).
     const lines = templateCopyLines(t);
     // La copia es un gasto: nace con su consecutivo, en la misma transacción.
-    await db.$transaction(async (tx) => {
+    const made = await db.$transaction(async (tx) => {
+      // Dos corridas a la vez no duplican la copia: candado de la plantilla y
+      // se vuelve a mirar, ya bajo el candado, si la copia del mes existe.
+      await lockTemplateCopies(tx, t.id);
+      const already = await tx.expense.count({ where: { templateId: t.id, date: { gte: range.from, lt: range.to } } });
+      if (already > 0) return false;
       const copy = await tx.expense.create({
         data: {
           restaurantId: t.restaurantId,
@@ -123,8 +129,9 @@ async function POSTHandler(req: Request) {
       });
       await tx.expenseLine.createMany({ data: expenseLineRows(lines, copy.id, t.restaurantId) });
       await numberPendingExpenses(tx, t.restaurantId);
+      return true;
     });
-    created++;
+    if (made) created++;
   }
 
   return NextResponse.json({

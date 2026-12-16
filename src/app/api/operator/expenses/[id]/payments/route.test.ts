@@ -18,6 +18,8 @@ vi.mock("@/lib/erp/access", () => ({
 vi.mock("@/lib/erp/ledger", () => ({ loadAccountMap: async () => new Map([["110505", "acc-caja"]]) }));
 vi.mock("@/lib/db", () => {
   const tx = {
+    // El abono bloquea la fila del gasto antes de leer su saldo.
+    $queryRaw: async () => [{ id: "e1" }],
     expense: { findUnique: m.findUnique, update: m.update },
     expensePayment: { create: m.paymentCreate },
   };

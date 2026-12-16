@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { expect, it, vi } from "vitest";
-import { fetchModels, REFRESH_MS, REQUEST_WAIT_MS, resolveModel, resolveUses } from "./store";
+import { fetchModels, REFRESH_MS, REQUEST_WAIT_MS, RETRY_WAIT_MS, resolveModel, resolveUses } from "./store";
 import type { AiModelCatalog } from "@prisma/client";
 
 const state = vi.hoisted(() => ({ row: null as AiModelCatalog | null, read: vi.fn() }));
@@ -94,4 +94,26 @@ it("no decide una retirada con una página incompleta que no trae el cursor sigu
   const transport = vi.fn(async () => json({ data: [release("claude-sonnet-6-0")], has_more: true, last_id: null }));
   const client = new Anthropic({ apiKey: "bad-page", fetch: transport });
   await expect(fetchModels(client, ["claude-sonnet-5-5"])).rejects.toThrow("catalog_incomplete");
+});
+
+it("tras un 404 espera al catálogo como mucho RETRY_WAIT_MS (5 s) y entonces devuelve el 404", async () => {
+  const client = new Anthropic({ apiKey: "retry-deadline", fetch: vi.fn() });
+  // PostgreSQL no responde: ni el catálogo ni el refresco de otro proceso llegan nunca.
+  state.read.mockImplementation(() => new Promise(() => {}));
+  vi.useFakeTimers();
+  try {
+    let settled: string | undefined;
+    const pending = resolveModel(client, "insights", ["claude-sonnet-5-5"])
+      .then(() => { settled = "resolved"; }, (e: Error) => { settled = e.message; });
+    await vi.advanceTimersByTimeAsync(REQUEST_WAIT_MS * 4);
+    expect(settled).toBeUndefined(); // la ruta tras 404 no corta a los 250 ms
+    await vi.advanceTimersByTimeAsync(RETRY_WAIT_MS - REQUEST_WAIT_MS * 4 - 1);
+    expect(settled).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    await pending;
+    expect(settled).toBe("no_confirmed_replacement");
+  } finally {
+    vi.useRealTimers();
+    state.read.mockReset();
+  }
 });

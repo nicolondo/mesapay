@@ -88,6 +88,7 @@ describe("chooseExpenseAccountWithAi", () => {
   it.each([
     ["corte por max_tokens", { stop_reason: "max_tokens", content: [{ type: "text", text: '{"code":"5135' }] }],
     ["texto que no es JSON", { stop_reason: "end_turn", content: [{ type: "text", text: "Usaría la 513530" }] }],
+    ["un array en vez de un objeto", { stop_reason: "end_turn", content: [{ type: "text", text: '[{"code":"513530"}]' }] }],
     ["sin contenido", { stop_reason: "end_turn", content: [] }],
   ])("%s → ai_unavailable, como cuando antes faltaba la herramienta", async (_name, reply) => {
     m.create.mockResolvedValue(reply);

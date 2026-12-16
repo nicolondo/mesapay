@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Model, Usage } from "./catalog";
-import { resolveModel } from "./store";
+import { markVerified, needsVerification, resolveModel } from "./store";
 
 function isModel404(error: unknown, id: string) {
   if (!error || typeof error !== "object") return false;
@@ -27,6 +27,22 @@ function flagIncompatible(client: Anthropic, usage: Usage, model: Model, error: 
   incompatibleChecks.add(check);
 }
 
+/** Primera respuesta correcta de un reemplazo: deja de ser sospechoso para este
+ * uso. Sin reemplazo, o ya verificado, sólo cuesta una consulta en memoria. */
+function verify(client: Anthropic, usage: Usage, model: Model) {
+  // Nunca puede estropear una respuesta que ya llegó bien.
+  try {
+    if (!needsVerification(client, usage, model.id)) return;
+  } catch {
+    return;
+  }
+  const check = Promise.resolve()
+    .then(() => markVerified(client, usage, model.id))
+    .catch(() => console.warn("ai_model_verification_pending"))
+    .finally(() => incompatibleChecks.delete(check));
+  incompatibleChecks.add(check);
+}
+
 /** Repite exclusivamente el mensaje afectado, incluida la espera del stream.
  * Nunca vuelve a ejecutar el turno previo, sus herramientas o sus escrituras. */
 export async function withModel<T>(
@@ -34,7 +50,9 @@ export async function withModel<T>(
 ): Promise<T> {
   const first = await resolveModel(client, usage);
   try {
-    return await send(first);
+    const result = await send(first);
+    verify(client, usage, first);
+    return result;
   } catch (error) {
     if (!isModel404(error, first.id)) {
       flagIncompatible(client, usage, first, error);
@@ -43,7 +61,9 @@ export async function withModel<T>(
     const replacement = await resolveModel(client, usage, [first.id]).catch(() => null);
     if (!replacement || replacement.id === first.id) throw error;
     try {
-      return await send(replacement);
+      const result = await send(replacement);
+      verify(client, usage, replacement);
+      return result;
     } catch (second) {
       if (isModel404(second, replacement.id)) {
         // Actualizar para la próxima petición, sin un tercer envío.

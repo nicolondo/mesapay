@@ -64,6 +64,12 @@ export function readStructured(response: Pick<Anthropic.Messages.Message, "conte
   }
 }
 
+/** Como `readStructured`, pero sólo acepta un objeto JSON: un array o un valor suelto es inválido. */
+export function readStructuredObject(response: Pick<Anthropic.Messages.Message, "content" | "stop_reason">) {
+  const value = readStructured(response);
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
 export function readDocument(client: Anthropic, params: Omit<Base, "max_tokens">,
   invoice?: { attempt: number; signal: AbortSignal }) {
   return withModel(client, "documents", model => {

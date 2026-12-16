@@ -1,4 +1,4 @@
-import { readStructured, sendMessage, structuredOutput } from "@/lib/ai/models/messages";
+import { readStructuredObject, sendMessage, structuredOutput } from "@/lib/ai/models/messages";
 // Sugerencia de UNA cuenta nueva con IA ("Sugerir con IA" en el formulario
 // de Nueva cuenta). Portado de zenith (apps/web/src/lib/puc-ai.ts,
 // suggestAccountFromDescription): salida estructurada (JSON con esquema,
@@ -212,8 +212,8 @@ export async function suggestAccountWithAi(args: {
       ...structuredOutput(SUGGESTION_SCHEMA),
       messages: [{ role: "user", content: prompt }],
     });
-    const value = readStructured(response);
-    if (!value || typeof value !== "object") {
+    const value = readStructuredObject(response);
+    if (!value) {
       return { ok: false, error: "ai_invalid", detail: "no_structured_output" };
     }
     input = value as Proposal;
@@ -396,8 +396,8 @@ export async function chooseExpenseAccountWithAi(args: {
     });
     if (response.stop_reason === "refusal") return { ok: false, error: "no_match", detail: "refusal" };
     // Sin turno terminado o sin JSON: como cuando antes faltaba la herramienta.
-    const value = readStructured(response);
-    if (!value || typeof value !== "object") {
+    const value = readStructuredObject(response);
+    if (!value) {
       return { ok: false, error: "ai_unavailable", detail: "no_structured_output" };
     }
     input = value as { code?: unknown; reason?: unknown };

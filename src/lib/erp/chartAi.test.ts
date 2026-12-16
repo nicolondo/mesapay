@@ -86,6 +86,7 @@ describe("suggestAccountWithAi", () => {
     ["rechazo", { stop_reason: "refusal", content: [] }],
     ["corte por max_tokens", { stop_reason: "max_tokens", content: [{ type: "text", text: '{"parentCode":"111005","code":"1110' }] }],
     ["texto que no es JSON", { stop_reason: "end_turn", content: [{ type: "text", text: "Te sugiero la 11100501" }] }],
+    ["un array en vez de un objeto", { stop_reason: "end_turn", content: [{ type: "text", text: '[{"code":"11100501"}]' }] }],
   ])("%s → ai_invalid, nunca un fragmento", async (_name, reply) => {
     m.create.mockResolvedValue(reply);
     const r = await suggestAccountWithAi({ restaurantId: "r1", description: "x" });

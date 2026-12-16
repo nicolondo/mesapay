@@ -75,7 +75,19 @@ it("sólo Admin consulta, comprueba y guarda modelos de la familia y llave corre
     const flagged = await (await GET(req("GET"))).json();
     expect(flagged.rows).toContainEqual(expect.objectContaining({ usage: "chart", status: "incompatible", effective: ids[0] }));
     expect(flagged.rows).toContainEqual(expect.objectContaining({ usage: "translation", status: "replaced" }));
-    expect(flagged.events[0]).toMatchObject({ usage: "chart", kind: "incompatible", effective: ids[0], detail: "output_config.format: not supported" });
+    expect(flagged.events[0]).toMatchObject({ usage: "chart", kind: "incompatible", effective: ids[0], detail: "invalid_request_error: output_config.format: not supported" });
+    // M1: la primera respuesta correcta del reemplazo retira el estado.
+    expect(await withModel(client, "chart", async m => m.id)).toBe(ids[0]);
+    await Promise.all(incompatibleChecks);
+    const cleared = await (await GET(req("GET"))).json();
+    expect(cleared.rows).toContainEqual(expect.objectContaining({ usage: "chart", status: "replaced", effective: ids[0] }));
+    // M2: si la lista deja de traer la familia, Admin sigue mostrando el
+    // reemplazo que se usa (sin confirmar), no el preferido retirado.
+    const replacement = ids[0];
+    ids.splice(0, ids.length, "claude-sonnet-5-5", "claude-opus-5-5");
+    const missing = await (await POST(req("POST"))).json();
+    expect(missing.rows).toContainEqual(expect.objectContaining({ usage: "chart", status: "unchecked", effective: replacement }));
+    expect(await withModel(client, "chart", async m => m.id)).toBe(replacement);
   } finally {
     vi.unstubAllEnvs();
     await db.aiModelPreference.deleteMany({ where: { usage: "chart" } });

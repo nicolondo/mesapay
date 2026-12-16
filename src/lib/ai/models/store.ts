@@ -31,9 +31,14 @@ type Options = {
 };
 const memory = new Map<string, Snapshot>();
 
+const scopes = new WeakMap<Anthropic, { key: string; scope: string }>();
 export function scopeFor(client: Anthropic) {
   if (!client.apiKey) throw new Error("missing_model_credential");
-  return createHash("sha256").update(client.apiKey).digest("hex");
+  const cached = scopes.get(client);
+  if (cached?.key === client.apiKey) return cached.scope;
+  const scope = createHash("sha256").update(client.apiKey).digest("hex");
+  scopes.set(client, { key: client.apiKey, scope });
+  return scope;
 }
 
 function snapshot(row: AiModelCatalog): Snapshot {
@@ -91,6 +96,39 @@ function remember(row: AiModelCatalog) {
   if (memory.size >= 100) memory.clear();
   memory.set(row.scope, value);
   return value;
+}
+
+/**
+ * Un reemplazo queda verificado con su primera respuesta correcta en un uso.
+ * Sólo en memoria: sin reemplazo, o ya verificado, no hay nada que escribir.
+ */
+export function needsVerification(client: Anthropic, usage: Usage, model: string) {
+  if (!client.apiKey) return false;
+  const selection = memory.get(scopeFor(client))?.selections[usage];
+  return !!selection && selection.effective === model && selection.preferred !== model && !selection.verified;
+}
+
+/**
+ * Marca el reemplazo como verificado: una sola escritura por transición. Es
+ * atómica entre procesos (jsonb_set sobre la fila vigente) y no hace nada si
+ * la selección cambió mientras tanto. Al cambiar la selección, resolveUses la
+ * reescribe sin `verified`: el siguiente reemplazo vuelve a empezar.
+ */
+export async function markVerified(client: Anthropic, usage: Usage, model: string) {
+  const scope = scopeFor(client);
+  const selection = memory.get(scope)?.selections[usage];
+  if (!selection || selection.effective !== model || selection.verified) return 0;
+  const { db } = await import("@/lib/db");
+  const changed = await db.$executeRaw`
+    UPDATE "AiModelCatalog"
+    SET "selections" = jsonb_set("selections", ARRAY[${usage}::text, 'verified'], 'true'::jsonb), "updatedAt" = now()
+    WHERE "scope" = ${scope}
+      AND "selections"->${usage}::text->>'effective' = ${model}
+      AND "selections"->${usage}::text->>'preferred' = ${selection.preferred}
+      AND "selections"->${usage}::text->>'changedAt' = ${selection.changedAt}
+      AND ("selections"->${usage}::text->>'verified') IS DISTINCT FROM 'true'`;
+  selection.verified = true;
+  return changed;
 }
 
 function known(value: Snapshot | undefined, usage: Usage, preferred: string) {

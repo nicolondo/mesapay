@@ -45,4 +45,7 @@ it.each([["es", "rechazó una petición"], ["en", "rejected a request"], ["pt", 
     expect(message.text).toContain("fallbacks: <not supported>");
     expect(message.html).not.toContain("<not supported>");
     expect(message.text).toMatch(/evaluación|evaluation|avaliação/);
+    // Un 400 no demuestra que la función esté rota: no lo afirma y explica que el aviso se retira solo.
+    expect(message.text).not.toMatch(/la función falla|the feature fails|a função falha/);
+    expect(message.text).toMatch(/se retira solo|clears on its own|some sozinho/);
   });

@@ -24,7 +24,7 @@ export async function dashboard() {
   ]);
   const incompatible = await db.aiModelEvent.findMany({
     where: { kind: "incompatible", scope: { in: [...groups.keys()] } },
-    select: { scope: true, usage: true, effective: true },
+    select: { scope: true, usage: true, effective: true, createdAt: true },
   });
   const rows = usages.map(usage => {
     const scope = [...groups].find(([, g]) => g.uses.includes(usage))?.[0];
@@ -40,8 +40,12 @@ export async function dashboard() {
       available: available.map(m => m.id), changedAt, checkedAt: catalog?.checkedAt?.toISOString() ?? null,
       status: !scope ? "unconfigured" : !catalog?.checkedAt || !confirmed ? "unchecked" : !selected ? "missing" :
         selected === preferred ? "active" :
-        // El reemplazo vigente rechazó una petición de este uso con 400.
-        incompatible.some(e => e.scope === scope && e.usage === usage && e.effective === selected) ? "incompatible" :
+        // El reemplazo vigente rechazó con 400 una petición de este uso antes
+        // de responder ninguna bien. Su primera respuesta correcta (verified)
+        // o una selección nueva (changedAt posterior) retiran el estado.
+        !last?.verified && last?.effective === selected && incompatible.some(e =>
+          e.scope === scope && e.usage === usage && e.effective === selected &&
+          e.createdAt.getTime() >= Date.parse(last.changedAt)) ? "incompatible" :
         "replaced",
     } as const;
   });

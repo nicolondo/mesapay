@@ -1650,9 +1650,11 @@ function PurchasesBookView({
                         >
                           {" · "}
                           {t("dueLabel", {
+                            // Fecha de calendario: su día UTC (el de cartera y la exportación).
                             date: formatDate(r.invoiceDueAt, {
                               locale,
                               timeStyle: undefined,
+                              timeZone: "UTC",
                             }),
                           })}
                           {overdue && ` · ${t("overdueLabel")}`}

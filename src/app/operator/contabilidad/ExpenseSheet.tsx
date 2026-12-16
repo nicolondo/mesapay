@@ -60,6 +60,7 @@ import {
   type ExpenseAccountSuggestionInputs,
 } from "@/lib/erp/expenseAccountAi";
 import { AccountCombobox } from "@/components/accounts/AccountCombobox";
+import { calendarDay } from "@/lib/dates/exportDay";
 import { SupportDocumentPanel } from "@/components/supportDocument/SupportDocumentPanel";
 
 /* ───────────────────────────── Tipos ───────────────────────────────── */
@@ -181,15 +182,22 @@ export function dateInputToIso(value: string): string {
   return new Date(`${value}T12:00:00`).toISOString();
 }
 
+/**
+ * Fecha de calendario guardada (mediodía local, o medianoche UTC si vino de
+ * otro lado) → input date: su día UTC, el mismo de la lista, el filtro del
+ * mes y el Excel/PDF. Con la hora local, una medianoche UTC abría el día
+ * anterior (y al guardar, lo movía).
+ */
 export function isoToDateInput(value: string): string {
-  const d = new Date(value);
-  const pad = (x: number) => String(x).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return calendarDay(value);
 }
 
 /** Hoy en formato input date — default del formulario de gasto. */
 export function todayDateInput(): string {
-  return isoToDateInput(new Date().toISOString());
+  // «Hoy» es el del operador (hora local), no el de UTC: a las 8 p. m. sigue siendo hoy.
+  const d = new Date();
+  const pad = (x: number) => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 /** "125000.5" (MoneyInput) → centavos; 0 si vacío o inválido. */

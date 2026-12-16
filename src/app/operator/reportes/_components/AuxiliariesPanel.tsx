@@ -1,6 +1,7 @@
 "use client";
 
 import { ExportMenu } from "@/components/export/ExportMenu";
+import { isInstantDocKind, taxRowDay } from "@/lib/dates/exportDay";
 import Link from "next/link";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
@@ -137,10 +138,10 @@ export function AuxiliariesPanel({
     if (!r.dateIso) return "—";
     // Instantes (factura, pedido, compra): fecha y hora de Bogotá. Días
     // (asientos, notas por fecha fiscal, gastos): el día tal cual.
-    if (r.kind === "doc" && (r.docKind === "invoice" || r.docKind === "order" || r.docKind === "purchase")) {
+    if (r.kind === "doc" && isInstantDocKind(r.docKind)) {
       return formatDate(r.dateIso, { locale, dateStyle: "medium", timeStyle: "short" });
     }
-    return fmtIsoDate(r.dateIso.length === 10 ? r.dateIso : r.dateIso.slice(0, 10), locale);
+    return fmtIsoDate(taxRowDay(r.dateIso)!, locale);
   };
   const flags = (r: AuxRow) =>
     r.flags?.length ? (

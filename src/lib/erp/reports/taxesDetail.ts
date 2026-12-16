@@ -20,6 +20,7 @@
  *    esas cuentas. Clasificación por naturaleza: pasivo → practicada
  *    (crédito − débito); resto → a favor (débito − crédito).
  */
+import { taxRowDay } from "@/lib/dates/exportDay";
 import { formatVoucherNumber, isAnnulled } from "./generalLedger";
 import {
   purchaseLineTaxCents,
@@ -350,9 +351,11 @@ export function taxesDetailCsvRows(
   detail: TaxesDetail,
   labels: TaxesDetailCsvLabels,
 ): (string | number | null)[][] {
-  const doc = (section: string, r: TaxDocRow): (string | number | null)[] => [
+  // Facturas (cobro) y compras (recepción) son instantes: su día en Bogotá,
+  // como en los auxiliares de la pantalla; notas crédito y gastos, su día.
+  const doc = (section: string, r: TaxDocRow, instant: boolean): (string | number | null)[] => [
     section,
-    isoDay(r.dateIso),
+    instant && !r.reference ? taxRowDay(r.dateIso, "invoice")! : isoDay(r.dateIso),
     r.reference ? labels.creditNoteDocument(r.document, r.reference) : r.document,
     r.nit ?? "",
     r.party ?? labels.finalConsumer,
@@ -373,9 +376,9 @@ export function taxesDetailCsvRows(
     r.valorCents,
   ];
   return [
-    ...detail.sales.map((r) => doc(labels.sections.sales, r)),
-    ...detail.purchases.map((r) => doc(labels.sections.purchases, r)),
-    ...(detail.expenses ?? []).map((r) => doc(labels.sections.expenses ?? labels.sections.purchases, r)),
+    ...detail.sales.map((r) => doc(labels.sections.sales, r, true)),
+    ...detail.purchases.map((r) => doc(labels.sections.purchases, r, true)),
+    ...(detail.expenses ?? []).map((r) => doc(labels.sections.expenses ?? labels.sections.purchases, r, false)),
     ...detail.practicadas.map((r) => ret(labels.sections.practicadas, r)),
     ...detail.aFavor.map((r) => ret(labels.sections.aFavor, r)),
   ];

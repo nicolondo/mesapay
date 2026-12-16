@@ -249,8 +249,9 @@ describe("reporte completo y CSV", () => {
     expect(rows).toEqual([
       ["V", "2026-08-10", "FESM1", "", "Consumidor final", "INC", "8 %", 100_000, 8_000],
       ["V", "2026-08-12", "FESM2", "900123456", "ACME S.A.S.", "IVA", "19 %", 200_000, 38_000],
-      ["C", "2026-08-12", "F-77", "800111222", "Distribuidora", "IVA", "19 %", 120_000, 22_800],
-      ["C", "2026-08-12", "F-77", "800111222", "Distribuidora", "IVA", "5 %", 50_000, 2_500],
+      // Recepción (instante) a las 00:00Z = 7:00 p. m. del 11 en Bogotá: es del 11, como en los auxiliares.
+      ["C", "2026-08-11", "F-77", "800111222", "Distribuidora", "IVA", "19 %", 120_000, 22_800],
+      ["C", "2026-08-11", "F-77", "800111222", "Distribuidora", "IVA", "5 %", 50_000, 2_500],
       ["RP", "2026-08-31", "#000123 · [purchase]", "", "", "Compras (2,5%) (236505)", "", null, 7_500],
       ["RF", "2026-08-31", "#000123 · [purchase]", "", "", "Retención en la fuente (135515)", "", null, 3_000],
     ]);

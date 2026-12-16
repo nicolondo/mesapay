@@ -120,13 +120,18 @@ function foreignKeysOf(model: DmmfModel): ForeignKey[] {
     if (f.kind !== "object" || f.isList) continue;
     const from = f.relationFromFields ?? [];
     const to = f.relationToFields ?? [];
-    if (from.length !== 1 || to.length !== 1) continue; // FK compuesta: no hay ninguna hoy
-    const scalar = model.fields.find((s) => s.name === from[0]);
+    if (from.length === 0 || from.length !== to.length) continue;
+    // FK compuesta (ExpenseLine → Expense por (expenseId, restaurantId)): el
+    // par que apunta al `id` del padre basta para el orden y el saneo; la
+    // otra columna es el comercio, el mismo en toda la copia.
+    const i = from.length === 1 ? 0 : to.indexOf("id");
+    if (i < 0) continue;
+    const scalar = model.fields.find((s) => s.name === from[i]);
     keys.push({
-      field: from[0],
+      field: from[i]!,
       relation: f.name,
       target: f.type,
-      targetField: to[0],
+      targetField: to[i]!,
       required: scalar?.isRequired ?? f.isRequired,
     });
   }

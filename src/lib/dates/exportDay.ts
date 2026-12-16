@@ -49,10 +49,16 @@ export function isInstantDocKind(docKind: string | null | undefined): boolean {
   return docKind != null && INSTANT_DOC_KINDS.has(docKind);
 }
 
-/** Día de una fila de los auxiliares de impuestos: el que pinta su pantalla. */
+/**
+ * Día de una fila de los auxiliares de impuestos: el que pinta su pantalla.
+ * Factura, pedido y compra son instantes REALES: siempre su día civil de
+ * Bogotá (como `formatDate` en `AuxiliariesPanel`), sin la regla de la
+ * medianoche UTC de `displayDay` — un cobro justo a las 00:00:00.000Z son
+ * las 19:00 del día anterior en Bogotá, no un día de calendario.
+ */
 export function taxRowDay(dateIso: string | null | undefined, docKind?: string | null): string | null {
   if (!dateIso) return null;
-  if (isInstantDocKind(docKind) && dateIso.length > 10) return displayDay(dateIso);
+  if (isInstantDocKind(docKind) && dateIso.length > 10) return bogotaBusinessDateIso(new Date(dateIso), 0);
   return dateIso.slice(0, 10);
 }
 

@@ -541,13 +541,13 @@ export const HELP_OUTLINE: Record<HelpCategoryId, HelpOutlineEntry[]> = {
       slug: "pyg-y-libros-del-mes",
       title: "Lee el PYG del mes y exporta los libros",
       covers:
-        "PYG en vivo (ventas, CMV real, mermas, gastos, costo laboral, prime cost, ventas por categoría, impuestos) y Libros de ventas (con notas crédito del mes) y compras, con \"Exportar CSV\", \"Exportar gastos (CSV)\" y \"Descargar Excel para el contador\"; diferencia con el estado de resultado.",
+        "PYG en vivo (ventas, CMV real, mermas, gastos, costo laboral, prime cost, ventas por categoría, impuestos) y Libros de ventas (con notas crédito del mes) y compras, con \"Exportar\" (Excel o PDF) del PYG, de cada libro y del libro de gastos, y \"Descargar Excel para el contador\"; diferencia con el estado de resultado.",
     },
     {
       slug: "plan-de-cuentas",
       title: "Ajusta el plan de cuentas",
       covers:
-        "PUC NIIF Grupo 2, \"Nueva cuenta\" con \"Sugerir con IA\", \"Agregar auxiliar\" y el traslado de movimientos, \"Importar el plan de cuentas de mi contador\", \"Exportar CSV\" y desactivar.",
+        "PUC NIIF Grupo 2, \"Nueva cuenta\" con \"Sugerir con IA\", \"Agregar auxiliar\" y el traslado de movimientos, \"Importar el plan de cuentas de mi contador\", \"Exportar\" (Excel reimportable o PDF) y desactivar.",
     },
     {
       slug: "cerrar-el-mes-contable",
@@ -559,7 +559,7 @@ export const HELP_OUTLINE: Record<HelpCategoryId, HelpOutlineEntry[]> = {
       slug: "comprobantes-contables",
       title: "Crea, edita o reversa comprobantes contables",
       covers:
-        "Lista y filtros, \"Nuevo comprobante\" de partida doble con tercero y centro, \"Cuadrado ✓\", numeración al cerrar el mes, cuándo se puede editar, eliminar o \"Reversar\", \"Exportar CSV\" y los errores frecuentes.",
+        "Lista y filtros, \"Nuevo comprobante\" de partida doble con tercero y centro, \"Cuadrado ✓\", numeración al cerrar el mes, cuándo se puede editar, eliminar o \"Reversar\", \"Exportar\" (Excel o PDF) y los errores frecuentes.",
     },
     {
       slug: "conciliacion-bancaria",
@@ -595,7 +595,7 @@ export const HELP_OUTLINE: Record<HelpCategoryId, HelpOutlineEntry[]> = {
       slug: "libros-y-estados-financieros",
       title: "Consulta los libros oficiales y los estados financieros",
       covers:
-        "\"Libro diario\" (detallado o resumido), \"Libro mayor\", \"Balance de prueba\" (niveles PUC), \"Estado de resultado\" y \"Estado de situación financiera\": filtros, CSV, impresión, verificación de cuadre, de una cifra a su detalle, y la pestaña Estados de Contabilidad.",
+        "\"Libro diario\" (detallado o resumido), \"Libro mayor\", \"Balance de prueba\" (niveles PUC), \"Estado de resultado\" y \"Estado de situación financiera\": filtros, exportar a Excel o PDF, impresión, verificación de cuadre, de una cifra a su detalle, y la pestaña Estados de Contabilidad.",
     },
     {
       slug: "cartera",

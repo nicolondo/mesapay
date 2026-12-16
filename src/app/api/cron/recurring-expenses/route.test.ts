@@ -4,9 +4,9 @@
 // del mes se recupera en la próxima corrida del mismo mes.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const m = vi.hoisted(() => ({ findMany: vi.fn(), create: vi.fn(), numberPending: vi.fn() }));
+const m = vi.hoisted(() => ({ findMany: vi.fn(), create: vi.fn(), numberPending: vi.fn(), lineCreate: vi.fn() }));
 vi.mock("@/lib/db", () => {
-  const tx = { expense: { create: m.create } };
+  const tx = { expense: { create: m.create }, expenseLine: { createMany: m.lineCreate } };
   return {
     db: {
       expense: { findMany: m.findMany, create: m.create },

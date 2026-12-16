@@ -28,7 +28,7 @@ import { db } from "@/lib/db";
 import { resolvePostableCode } from "./chart";
 import { expensePayableCents } from "./expenseTax";
 import { digitsAsNumber, parseExpenseNumber } from "./expenseNumberFormat";
-import { EXPENSE_INCLUDE } from "./expenseShared";
+import { EXPENSE_INCLUDE, withEffectiveLines } from "./expenseShared";
 import { loadAccountIndex } from "./ledger";
 import { expenseAccountFor } from "./posting";
 import {
@@ -143,8 +143,13 @@ export function termWhere(term: string, accountCodes: readonly string[]): Prisma
   if (digits.length >= 3 && /^[\d.\s-]+$/.test(term)) {
     or.push({ supplier: { is: { taxId: { contains: digits } } } });
   }
-  if (/^\d{2,10}$/.test(term)) or.push({ accountCode: { startsWith: term } });
-  if (accountCodes.length > 0) or.push({ accountCode: { in: [...accountCodes] } });
+  // La cuenta de la cabecera o la de CUALQUIERA de sus ítems.
+  if (/^\d{2,10}$/.test(term)) {
+    or.push({ accountCode: { startsWith: term } }, { lines: { some: { accountCode: { startsWith: term } } } });
+  }
+  if (accountCodes.length > 0) {
+    or.push({ accountCode: { in: [...accountCodes] } }, { lines: { some: { accountCode: { in: [...accountCodes] } } } });
+  }
   return { OR: or };
 }
 
@@ -166,9 +171,13 @@ export async function expenseListWhere(
   if (f.account) {
     // La cuenta que usa el motor: la fijada en el gasto o, si no tiene, la
     // que deduce de la categoría (resuelta al auxiliar imputable del plan).
+    // Un gasto de varios ítems calza si CUALQUIERA de ellos es de la cuenta.
     const [index, cats] = await Promise.all([
       loadAccountIndex(restaurantId),
-      db.expense.groupBy({ by: ["category"], where: { restaurantId, recurring: false, accountCode: null } }),
+      db.expense.groupBy({
+        by: ["category"],
+        where: { restaurantId, recurring: false, OR: [{ accountCode: null }, { lines: { some: { accountCode: null } } }] },
+      }),
     ]);
     const derived = cats
       .map((c) => c.category)
@@ -179,7 +188,13 @@ export async function expenseListWhere(
     and.push({
       OR: [
         { accountCode: { startsWith: f.account } },
-        ...(derived.length > 0 ? [{ accountCode: null, category: { in: derived } }] : []),
+        { lines: { some: { accountCode: { startsWith: f.account } } } },
+        ...(derived.length > 0
+          ? [
+              { accountCode: null, category: { in: derived } },
+              { category: { in: derived }, lines: { some: { accountCode: null } } },
+            ]
+          : []),
       ],
     });
   }
@@ -200,7 +215,7 @@ export async function expenseListWhere(
 
 export type ExpenseListResult = {
   filters: ExpenseListFilters;
-  expenses: Array<Prisma.ExpenseGetPayload<{ include: typeof EXPENSE_INCLUDE }> & { overdue: boolean }>;
+  expenses: Array<ReturnType<typeof withEffectiveLines<Prisma.ExpenseGetPayload<{ include: typeof EXPENSE_INCLUDE }>>> & { overdue: boolean }>;
   summary: ExpenseListSummary;
   counts: ExpenseStatusCounts;
   page: number;
@@ -265,6 +280,6 @@ export async function loadExpenseList(
   const expenses = ids
     .map((id) => byId.get(id))
     .filter((e): e is NonNullable<typeof e> => Boolean(e))
-    .map((e) => ({ ...e, overdue: isOverdue(e, today) }));
+    .map((e) => ({ ...withEffectiveLines(e), overdue: isOverdue(e, today) }));
   return { filters: { ...filters, page }, expenses, summary, counts, page, pageCount, pageSize };
 }

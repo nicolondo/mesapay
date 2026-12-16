@@ -11,6 +11,8 @@ const m = vi.hoisted(() => ({
   retCreate: vi.fn(),
   concepts: vi.fn(),
   numberPending: vi.fn(),
+  lineDelete: vi.fn(),
+  lineCreate: vi.fn(),
 }));
 vi.mock("@/lib/erp/expenseNumber", () => ({ numberPendingExpenses: m.numberPending }));
 vi.mock("@/lib/secureApi", () => ({ secureApi: (h: unknown) => h }));
@@ -19,12 +21,14 @@ vi.mock("@/lib/erp/access", () => ({
   isDenied: () => false,
 }));
 vi.mock("@/lib/erp/ledger", () => ({
-  loadAccountIndex: async () => new Map([["236505", { id: "a", postable: true, active: true }]]),
+  loadAccountIndex: async () =>
+    new Map(["236505", "514505"].map((c) => [c, { id: c, postable: true, active: true }])),
 }));
 vi.mock("@/lib/db", () => {
   const tx = {
     expense: { update: m.update },
     expenseRetention: { deleteMany: m.retDelete, createMany: m.retCreate },
+    expenseLine: { deleteMany: m.lineDelete, createMany: m.lineCreate },
   };
   return {
     db: {
@@ -66,9 +70,15 @@ const stored = (over: Record<string, unknown> = {}) => ({
   supplierId: "s1",
   recurring: false,
   recurringDay: null,
+  accountCode: null,
+  costCenterId: null,
+  footerDiscountPct: null,
+  footerDiscountCents: 0,
   retentions: [
     { id: "l1", conceptId: "serv", kind: "retefuente", name: "Servicios (4%)", rateBps: 400, base: "subtotal", accountCode: "236505", baseCents: 1_000_000, amountCents: 40_000 },
   ],
+  // Sin filas de ítems: un gasto anterior se lee como UNA línea implícita.
+  lines: [],
   ...over,
 });
 
@@ -138,6 +148,29 @@ describe("PATCH /api/operator/expenses/[id]", () => {
   it("la cuenta del gasto y el vencimiento ahora sí se guardan al editar", async () => {
     await patch({ accountCode: "514505", dueAt: "2026-11-30T17:00:00.000Z" });
     expect(m.update.mock.calls[0]![0].data).toMatchObject({ accountCode: "514505", dueAt: new Date("2026-11-30T17:00:00.000Z") });
+    // La cuenta vive en el ítem: el gasto de una línea la guarda en su línea.
+    expect(m.lineCreate.mock.calls[0]![0].data).toEqual([expect.objectContaining({ position: 0, accountCode: "514505", costCents: 1_000_000 })]);
+  });
+
+  it("una cuenta que no está en el plan del comercio se rechaza (no se inventa una cuenta)", async () => {
+    const res = await patch({ accountCode: "999999" });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "account_not_found" });
+    expect(m.update).not.toHaveBeenCalled();
+  });
+
+  it("un gasto de varios ítems no acepta montos de UNA línea (ambiguo): pide la lista de ítems", async () => {
+    const line = (position: number, costCents: number) => ({
+      position, description: null, accountCode: null, costCenterId: null, subtotalCents: costCents, discountPct: null,
+      discountCents: 0, orderDiscountCents: 0, baseCents: costCents, ivaPct: 19, ivaCents: Math.round(costCents * 0.19), incCents: 0, costCents,
+    });
+    m.findUnique.mockResolvedValue(stored({ lines: [line(0, 600_000), line(1, 400_000)] }));
+    const res = await patch({ subtotalCents: 2_000_000 });
+    expect(await res.json()).toEqual({ error: "lines_required" });
+    // Cambiar sólo las retenciones sí: los ítems guardados se conservan.
+    const ok = await patch({ retentions: [] });
+    expect(ok.status).toBe(200);
+    expect(m.lineCreate.mock.calls[0]![0].data.map((l: { costCents: number }) => l.costCents)).toEqual([600_000, 400_000]);
   });
 
   it("editar no cambia el consecutivo; una plantilla que pasa a gasto normal recibe el suyo en la misma transacción", async () => {

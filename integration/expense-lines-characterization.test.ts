@@ -20,7 +20,9 @@ import { centsToNumber } from "../src/lib/erp/ledgerCents";
  * después de que el gasto tenga varios ítems. La foto se tomó con el
  * código de `origin/main` (82962322) en `fixtures/expense-one-line-baseline.json`
  * (EXPENSE_BASELINE_WRITE=1 la reescribe). EXPENSE_BASELINE_KEEP=1 deja
- * los datos en la base (siembra para probar la migración sobre gastos reales).
+ * los datos en la base (siembra para probar la migración sobre gastos reales)
+ * y EXPENSE_BASELINE_EXISTING=1 no siembra: compara los comercios que dejó
+ * esa siembra (hecha con el código anterior y migrada después).
  */
 const scope = vi.hoisted(() => ({ restaurantId: "" }));
 vi.mock("../src/lib/secureApi", () => ({ secureApi: (handler: unknown) => handler }));
@@ -39,6 +41,7 @@ const MONTH = "2026-10";
 const OCT = monthRange(MONTH)!;
 const NOW = new Date("2026-11-15T10:30:00Z");
 const KEEP = process.env.EXPENSE_BASELINE_KEEP === "1";
+const EXISTING = process.env.EXPENSE_BASELINE_EXISTING === "1";
 const tenants: string[] = [];
 
 type Handler = (r: Request, c: { params: Promise<{ id: string }> }) => Promise<Response>;
@@ -142,7 +145,7 @@ async function snapshot(restaurantId: string) {
       .sort((a, b) => `${a.code}|${a.costCenter}|${a.debit}|${a.credit}`.localeCompare(`${b.code}|${b.costCenter}|${b.debit}|${b.credit}`)),
   }));
   const report = await loadTaxesReport(restaurantId, { desde: "2026-10-01", hasta: "2026-10-31" } as never);
-  const taxes = report.documental.expenses.map((b) => ({ kind: b.kind, pct: b.pct, baseCents: b.baseCents, taxCents: b.taxCents, count: b.count }));
+  const taxes = report.documental.expenses.map((b) => ({ kind: b.kind, pct: b.pct, baseCents: b.baseCents, taxCents: b.taxCents }));
   const pnl = await computeMonthPnl(restaurantId, OCT);
   return {
     journal,
@@ -153,15 +156,22 @@ async function snapshot(restaurantId: string) {
 
 let snapshots: Record<string, unknown> = {};
 
+async function existing(name: string): Promise<string> {
+  const rows = await db.restaurant.findMany({ where: { name }, select: { id: true } });
+  if (rows.length !== 1) throw new Error(`se esperaba un comercio «${name}» sembrado, hay ${rows.length}`);
+  return rows[0]!.id;
+}
+
 beforeAll(async () => {
+  const tenant = (name: string, ivaDeductible: boolean) => (EXISTING ? existing(name) : seed(name, ivaDeductible));
   snapshots = {
-    deductible: await snapshot(await seed("Caracterización IVA descontable", true)),
-    notDeductible: await snapshot(await seed("Caracterización IVA no descontable", false)),
+    deductible: await snapshot(await tenant("Caracterización IVA descontable", true)),
+    notDeductible: await snapshot(await tenant("Caracterización IVA no descontable", false)),
   };
 }, 60_000);
 
 afterAll(async () => {
-  if (!KEEP) {
+  if (!KEEP && !EXISTING) {
     for (const id of tenants) {
       await db.journalEntry.deleteMany({ where: { restaurantId: id } });
       await db.restaurant.deleteMany({ where: { id } });

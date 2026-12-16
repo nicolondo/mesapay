@@ -21,6 +21,7 @@
 // uno se resuelve a su cuenta IMPUTABLE (chart.ts resolvePostableCode): si
 // el contador abrió auxiliares debajo, el movimiento cae en la auxiliar.
 // El mapeo lo debe validar el contador.
+import { effectiveExpenseLines } from "./expenseLines";
 import { db } from "@/lib/db";
 import { embeddedTaxCents, monthRange } from "./accounting";
 import {
@@ -245,13 +246,18 @@ async function buildMonthEntries(
         },
         select: {
           amountCents: true,
+          baseCents: true,
+          discountCents: true,
+          ivaPct: true,
           ivaCents: true,
+          incCents: true,
           ivaDeductible: true,
           category: true,
           accountCode: true,
           costCenterId: true,
           date: true,
           retentions: { select: { kind: true, accountCode: true, amountCents: true } },
+          lines: { orderBy: { position: "asc" } },
         },
       }),
       // Ídem: los cruces de un gasto con una nota crédito van en el bloque 9.
@@ -471,21 +477,30 @@ async function buildMonthEntries(
   // un abono por el total a pagar en la misma fecha). La cuenta del débito
   // sale del gasto si el operador la fijó; si no, de la heurística por
   // categoría. Un gasto sin impuestos queda exactamente como antes.
+  //
+  // Un gasto de VARIOS ÍTEMS debita cada ítem a SU cuenta y SU centro por su
+  // costo (base + INC + IVA no descontable, expenseLines.ts); Σ ítems = el
+  // costo del gasto, así que el resto del asiento no cambia. Un gasto de una
+  // línea (o sin filas, de una versión anterior) da exactamente el asiento
+  // de siempre.
   for (const [day, rows] of groupByDay(expenses, (e) => calendarDayOf(e.date))) {
     // Por cuenta Y centro de costos: agrupar sólo por cuenta perdía el
     // centro y el presupuesto por centro no veía los gastos.
     const byAccount = new Map<string, { code: string; costCenterId: string | null; amount: number; memo: string }>();
     for (const e of rows) {
       if (e.amountCents <= 0) continue;
-      const code = e.accountCode ?? expenseAccountFor(e.category);
-      const key = `${code}|${e.costCenterId ?? ""}`;
-      const cur = byAccount.get(key);
-      byAccount.set(key, {
-        code,
-        costCenterId: e.costCenterId ?? null,
-        amount: (cur?.amount ?? 0) + e.amountCents,
-        memo: cur?.memo ?? e.category,
-      });
+      for (const line of effectiveExpenseLines(e)) {
+        if (line.costCents <= 0) continue;
+        const code = line.accountCode ?? expenseAccountFor(e.category);
+        const key = `${code}|${line.costCenterId ?? ""}`;
+        const cur = byAccount.get(key);
+        byAccount.set(key, {
+          code,
+          costCenterId: line.costCenterId ?? null,
+          amount: (cur?.amount ?? 0) + line.costCents,
+          memo: cur?.memo ?? e.category,
+        });
+      }
     }
     const costTotal = [...byAccount.values()].reduce((s, v) => s + v.amount, 0);
     if (costTotal <= 0) continue;

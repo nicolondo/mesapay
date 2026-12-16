@@ -14,6 +14,7 @@ const m = vi.hoisted(() => ({
   assertDocument: vi.fn(),
   accounts: new Map<string, string>([["111005", "acc-banco"]]),
   numberPending: vi.fn(),
+  lineCreate: vi.fn(),
 }));
 // El consecutivo (G-0001) tiene sus propios tests (expenseNumber.test.ts y
 // integration/expense-number.test.ts); acá sólo se verifica que el alta lo pida.
@@ -41,6 +42,7 @@ vi.mock("@/lib/db", () => {
   const tx = {
     expense: { create: m.expenseCreate, findUnique: m.expenseFind },
     expensePayment: { create: m.paymentCreate },
+    expenseLine: { createMany: m.lineCreate },
   };
   return {
     db: {

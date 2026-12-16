@@ -5,16 +5,24 @@ import { getErpContext, isDenied } from "@/lib/erp/access";
 import {
   EXPENSE_INCLUDE,
   bodyTouchesAmounts,
+  bodyTouchesHeaderLine,
   dateInRange,
   expenseBodySchema,
+  expenseLineRefsError,
+  expenseLineRows,
+  footerDiscountFromBody,
   recurrenceError,
   resolveExpenseTaxes,
+  storedLineInputs,
   supplierOwned,
   taxPayloadFromBody,
+  withEffectiveLines,
   type ExpenseRetentionInput,
   type ExpenseTaxPayload,
 } from "@/lib/erp/expenseShared";
-import { expenseBaseCents, expensePayableCents } from "@/lib/erp/expenseTax";
+import { expensePayableCents } from "@/lib/erp/expenseTax";
+import { EXPENSE_LINES_INCLUDE, effectiveExpenseLines } from "@/lib/erp/expenseLines";
+import type { DiscountInput } from "@/lib/erp/purchaseDiscount";
 import { numberPendingExpenses } from "@/lib/erp/expenseNumber";
 import type { ModuleSlug } from "@/lib/modules";
 import { normalizeDocumentNumber } from "@/lib/erp/documentNumber";
@@ -31,7 +39,7 @@ const GATE: ModuleSlug[] = ["accounting"];
 const patchSchema = expenseBodySchema.partial();
 
 async function loadOwned(id: string, restaurantId: string) {
-  const e = await db.expense.findUnique({ where: { id }, include: { retentions: true } });
+  const e = await db.expense.findUnique({ where: { id }, include: { retentions: true, lines: EXPENSE_LINES_INCLUDE } });
   if (!e || e.restaurantId !== restaurantId) return null;
   return e;
 }
@@ -47,26 +55,68 @@ function storedRetentionInputs(e: Owned): ExpenseRetentionInput[] {
   );
 }
 
+/** Descuento de pie guardado (sólo si las líneas guardadas son las que valen). */
+function storedFooter(e: Owned): DiscountInput {
+  if (effectiveExpenseLines(e)[0]?.implicit) return { pct: null, cents: null };
+  return e.footerDiscountPct != null && e.footerDiscountPct > 0
+    ? { pct: e.footerDiscountPct, cents: null }
+    : { pct: null, cents: e.footerDiscountCents > 0 ? e.footerDiscountCents : null };
+}
+
+type PatchBody = Partial<ReturnType<typeof patchSchema.parse>>;
+
 /**
- * Montos del gasto tras el parche: con `subtotalCents`/`amountCents` manda
- * el cuerpo; si sólo cambia un campo de impuestos (tarifa, INC…), el resto
- * sale de lo guardado.
+ * Montos del gasto tras el parche. Con `lines` manda la lista de ítems del
+ * cuerpo. El formato de UNA línea (montos, cuenta y centro de cabecera)
+ * sigue sirviendo para un gasto de una línea; en uno de varios ítems sería
+ * ambiguo (¿a cuál?), así que se rechaza (`lines_required`). Lo que el
+ * cuerpo no trae sale de lo guardado.
  */
-function mergedPayload(e: Owned, b: Partial<ReturnType<typeof patchSchema.parse>>): ExpenseTaxPayload {
-  const fromBody = taxPayloadFromBody(b);
-  if (fromBody) {
-    return b.retentions === undefined && b.subtotalCents !== undefined
-      ? { ...fromBody, retentions: storedRetentionInputs(e) }
-      : fromBody;
+function mergedPayload(e: Owned, b: PatchBody): ExpenseTaxPayload | "lines_required" {
+  const retentions = b.retentions ?? storedRetentionInputs(e);
+  if (b.lines !== undefined) {
+    const footer = b.footerDiscountPct !== undefined || b.footerDiscountCents !== undefined
+      ? footerDiscountFromBody(b)
+      : storedFooter(e);
+    return { lines: b.lines, footerDiscount: footer, retentions };
   }
+  const stored = storedLineInputs(e);
+  const perLine =
+    b.subtotalCents !== undefined || b.amountCents !== undefined || b.discountCents !== undefined ||
+    b.ivaPct !== undefined || b.ivaCents !== undefined || b.incCents !== undefined || bodyTouchesHeaderLine(b);
+  if (perLine && stored.length > 1) return "lines_required";
+  const footer = b.footerDiscountPct !== undefined || b.footerDiscountCents !== undefined
+    ? footerDiscountFromBody(b)
+    : storedFooter(e);
+  const only = stored[0]!;
+  const header = {
+    accountCode: b.accountCode !== undefined ? (b.accountCode ?? null) : only.accountCode,
+    costCenterId: b.costCenterId !== undefined ? (b.costCenterId ?? null) : only.costCenterId,
+  };
+  const fromBody = taxPayloadFromBody({ ...b, ...header });
+  if (fromBody) {
+    // Montos nuevos de UNA línea (el formulario de siempre): conserva la
+    // descripción del ítem y, si no vienen, las retenciones guardadas.
+    return {
+      ...fromBody,
+      lines: fromBody.lines.map((l) => ({ ...l, description: only.description })),
+      retentions,
+    };
+  }
+  if (stored.length > 1) return { lines: stored, footerDiscount: footer, retentions };
   return {
-    subtotalCents: expenseBaseCents(e) + e.discountCents,
-    discountCents: b.discountCents ?? e.discountCents,
-    ivaPct: b.ivaPct ?? e.ivaPct,
-    // Cambiar la tarifa sin mandar IVA impreso recalcula el IVA.
-    ivaCents: b.ivaCents !== undefined ? b.ivaCents : b.ivaPct !== undefined ? null : e.ivaCents,
-    incCents: b.incCents ?? e.incCents,
-    retentions: b.retentions ?? storedRetentionInputs(e),
+    lines: [{
+      ...only,
+      ...header,
+      discountPct: b.discountCents !== undefined ? null : only.discountPct,
+      discountCents: b.discountCents ?? only.discountCents,
+      ivaPct: b.ivaPct ?? only.ivaPct,
+      // Cambiar la tarifa sin mandar IVA impreso recalcula el IVA.
+      ivaCents: b.ivaCents !== undefined ? b.ivaCents : b.ivaPct !== undefined ? null : only.ivaCents,
+      incCents: b.incCents ?? only.incCents,
+    }],
+    footerDiscount: footer,
+    retentions,
   };
 }
 
@@ -88,7 +138,7 @@ async function GETHandler(
     include: EXPENSE_INCLUDE,
   });
   if (!expense) return NextResponse.json({ error: "not_found" }, { status: 404 });
-  return NextResponse.json({ expense });
+  return NextResponse.json({ expense: withEffectiveLines(expense) });
 }
 
 async function PATCHHandler(
@@ -141,9 +191,10 @@ async function PATCHHandler(
   }
   const supplierId = b.supplierId !== undefined ? (b.supplierId ?? null) : existing.supplierId;
 
-  // Montos: se recalculan si el parche los toca, y también si cambia el
-  // proveedor (con IVA o retenciones el proveedor es obligatorio).
-  const touches = bodyTouchesAmounts(b) || b.supplierId !== undefined;
+  // Montos: se recalculan si el parche los toca (también la cuenta o el
+  // centro, que viven en los ítems), y si cambia el proveedor (con IVA o
+  // retenciones el proveedor es obligatorio).
+  const touches = bodyTouchesAmounts(b) || bodyTouchesHeaderLine(b) || b.supplierId !== undefined;
   let amounts: Awaited<ReturnType<typeof resolveExpenseTaxes>> | null = null;
   if (touches) {
     // El IVA descontable es una FOTO de la configuración al registrar el
@@ -158,14 +209,22 @@ async function PATCHHandler(
       });
       ivaDeductible = tenant?.purchaseIvaDeductible ?? false;
     }
+    const payload = mergedPayload(existing, b);
+    if (payload === "lines_required") return NextResponse.json({ error: payload }, { status: 400 });
     amounts = await resolveExpenseTaxes({
       restaurantId: ctx.restaurantId,
-      payload: mergedPayload(existing, b),
+      payload,
       ivaDeductible,
       hasSupplier: Boolean(supplierId),
       existing: existing.retentions,
     });
     if (!amounts.ok) return NextResponse.json({ error: amounts.error }, { status: 400 });
+    // Cuentas nuevas: del plan del comercio (las que ya tenía se aceptan).
+    const known = new Set(
+      [existing.accountCode, ...existing.lines.map((l) => l.accountCode)].filter((c): c is string => Boolean(c)),
+    );
+    const refsError = await expenseLineRefsError(ctx.restaurantId, amounts.lines, known);
+    if (refsError) return NextResponse.json({ error: refsError }, { status: 400 });
     // Lo ya abonado no se puede deshacer bajando el total a pagar.
     if (!recurring && amounts.fields.payableCents < existing.paidCents) {
       return NextResponse.json({ error: "below_paid" }, { status: 400 });
@@ -195,6 +254,9 @@ async function PATCHHandler(
           data: amounts.retentions.map((r) => ({ ...r, expenseId: id })),
         });
       }
+      // Los ítems se reemplazan completos (quitar uno = no mandarlo).
+      await tx.expenseLine.deleteMany({ where: { expenseId: id } });
+      await tx.expenseLine.createMany({ data: expenseLineRows(amounts.lines, id, ctx.restaurantId) });
     }
     const updated = await tx.expense.update({
       where: { id },
@@ -210,12 +272,9 @@ async function PATCHHandler(
         ...(b.documentDate !== undefined ? { documentDate } : {}),
         ...(b.attachmentUrl !== undefined ? { attachmentUrl: b.attachmentUrl ?? null } : {}),
         ...(b.supplierId !== undefined ? { supplierId } : {}),
-        ...(b.costCenterId !== undefined
-          ? { costCenterId: b.costCenterId ?? null }
-          : {}),
-        // Antes el parche ignoraba la cuenta y el vencimiento: elegir otra
-        // cuenta al editar no hacía nada.
-        ...(b.accountCode !== undefined ? { accountCode: b.accountCode ?? null } : {}),
+        // La cuenta y el centro de la cabecera son los de la línea principal
+        // (con una línea, los que eligió el operador).
+        ...(amounts?.ok ? amounts.header : {}),
         ...(b.dueAt !== undefined ? { dueAt: b.dueAt ? new Date(b.dueAt) : null } : {}),
         recurring,
         recurringDay: recurring ? recurringDay : null,
@@ -237,9 +296,9 @@ async function PATCHHandler(
     // (después de la revisión de duplicados: mismo orden de candados que el alta).
     if (!recurring && updated.number == null) {
       const assigned = await numberPendingExpenses(tx, ctx.restaurantId);
-      return { ...updated, number: assigned.get(id) ?? null };
+      return withEffectiveLines({ ...updated, number: assigned.get(id) ?? null });
     }
-    return updated;
+    return withEffectiveLines(updated);
   }).catch((err: unknown) => {
     if (err instanceof DuplicateDocumentError) return err;
     throw err;

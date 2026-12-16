@@ -2,10 +2,10 @@
 
 import { resolveLoginIdentifier } from "@/lib/customerIdentity";
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { BackToMenu } from "../BackToMenu";
 import { dinerAuthHref } from "@/lib/dinerMenuReturn";
+import { withSignedInQuery } from "@/lib/dinerAuthFlow";
 import { useTranslations } from "next-intl";
 
 /**
@@ -25,14 +25,17 @@ export function DinerSignup({
   slug,
   restaurantName,
   menu,
+  returnTo,
+  callbackUrl,
 }: {
   menu: string;
+  returnTo: string;
+  callbackUrl: string | null;
   slug: string;
   restaurantName: string;
 }) {
   const t = useTranslations("customerAuth");
   const tLegal = useTranslations("legal");
-  const router = useRouter();
   const [name, setName] = useState("");
   const [cedula, setCedula] = useState("");
   const [email, setEmail] = useState("");
@@ -93,8 +96,7 @@ export function DinerSignup({
         setErr(messageFor(j.error));
         return;
       }
-      router.push(`/t/${slug}/cuenta`);
-      router.refresh();
+      window.location.assign(withSignedInQuery(returnTo));
     } catch {
       setErr(t("errGeneric"));
     } finally {
@@ -248,7 +250,7 @@ export function DinerSignup({
         <div className="mt-5 text-sm text-muted text-center">
           {t("haveAccount")}{" "}
           <Link
-            href={dinerAuthHref(slug, "entrar", menu)}
+            href={dinerAuthHref(slug, "entrar", menu, callbackUrl)}
             className="text-terracotta underline"
           >
             {t("goLogin")}

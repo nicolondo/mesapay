@@ -70,7 +70,7 @@ export function SecurityPanel({
       }
       if (!keepCurrent) {
         // Se cerró también la de este navegador: ya no hay a dónde volver.
-        window.location.href = `/t/${slug}/cuenta/entrar`;
+        window.location.href = `/t/${slug}/cuenta/entrar?callbackUrl=/t/${slug}/cuenta`;
         return;
       }
       const count = typeof j.revoked === "number" ? j.revoked : 0;
@@ -88,7 +88,7 @@ export function SecurityPanel({
     setErr(null);
     try {
       await fetch(`/api/tenant/${slug}/diner/logout`, { method: "POST" });
-      window.location.href = `/t/${slug}/cuenta/entrar`;
+      window.location.href = `/t/${slug}/cuenta/entrar?callbackUrl=/t/${slug}/cuenta`;
     } catch {
       setErr(t("errGeneric"));
       setBusy(null);

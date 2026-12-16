@@ -56,6 +56,7 @@ function paid(number: number): TileData {
     label: null,
     qrToken: `qr${number}`,
     state: "recently_paid",
+    orderId: "ord-recent",
     paidAt: new Date(T0 - 60_000).toISOString(),
     paidFromPhone: false,
   };

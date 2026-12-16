@@ -5,6 +5,7 @@ import {
   RECENTLY_PAID_MINUTES,
   closingPayment,
   isPhonePaidHighlightActive,
+  isPhonePaidDetailAvailable,
   isRecentlyPaidVisible,
   minutesSincePaid,
   resolvePhonePaidHighlightMinutes,
@@ -202,5 +203,25 @@ describe("resolvePhonePaidHighlightMinutes", () => {
     expect(resolvePhonePaidHighlightMinutes(45)).toBe(30);
     expect(resolvePhonePaidHighlightMinutes(-2)).toBe(0);
     expect(resolvePhonePaidHighlightMinutes(4.7)).toBe(4);
+  });
+});
+
+describe("isPhonePaidDetailAvailable (I1: misma regla en Mesas, terminal y servidor)", () => {
+  const phone = { paidFromPhone: true, phonePaidHighlightMinutes: 3 };
+  it("mientras la tarjeta sigue «recién pagada» y la cerró el celular", () => {
+    expect(isPhonePaidDetailAvailable(T0, T0 + min(1), phone)).toBe(true);
+    // Pasado el resalte de 3 min sigue «recién pagada» (15 min): icono sí.
+    expect(isPhonePaidDetailAvailable(T0, T0 + min(14.9), phone)).toBe(true);
+  });
+  it("desaparece al dejar ese estado (la terminal antes lo dejaba para siempre)", () => {
+    expect(isPhonePaidDetailAvailable(T0, T0 + min(15), phone)).toBe(false);
+    expect(isPhonePaidDetailAvailable(T0, T0 + min(60 * 24), phone)).toBe(false);
+  });
+  it("una ventana de resalte más larga que 15 min la alarga", () => {
+    expect(isPhonePaidDetailAvailable(T0, T0 + min(20), { paidFromPhone: true, phonePaidHighlightMinutes: 25 })).toBe(true);
+  });
+  it("nunca si la cobró el equipo o no hay fecha de pago", () => {
+    expect(isPhonePaidDetailAvailable(T0, T0 + min(1), { ...phone, paidFromPhone: false })).toBe(false);
+    expect(isPhonePaidDetailAvailable(null, T0, phone)).toBe(false);
   });
 });

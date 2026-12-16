@@ -229,9 +229,10 @@ export async function updateSettings(input: unknown) {
           AND EXISTS (SELECT 1 FROM "WaAgentRun" r WHERE r.id = o."agentRunId" AND r.trigger = 'followup')))`] : []),
       ...(disabling ? [summaryChats] : []),
     ];
-    if (sets.length) await lockChatIds(tx, Prisma.join(sets, " OR "));
+    // Una sola selección de padres; lo posterior se limita a `locked` (locks.ts).
+    const locked = sets.length ? await lockChatIds(tx, Prisma.join(sets, " OR ")) : [];
     // Sólo updateFollowUpSettings del agente escribe los dos campos de seguimiento.
-    if (Object.keys(followUpChange).length) await updateFollowUpSettings(tx, followUpChange);
+    if (Object.keys(followUpChange).length) await updateFollowUpSettings(tx, followUpChange, locked);
     if (others.length) {
       const { businessHours: hours, approvedFacts, ...rest } = next;
       await tx.waAgentSettings.update({
@@ -246,7 +247,7 @@ export async function updateSettings(input: unknown) {
         },
       });
       // Apagar los resúmenes borra los guardados (minimización de datos).
-      if (disabling) await clearAllSummaries(tx);
+      if (disabling) await clearAllSummaries(tx, locked);
     }
     return [...others, ...Object.keys(followUpChange)] as string[];
   });

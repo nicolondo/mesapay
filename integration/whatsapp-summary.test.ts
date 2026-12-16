@@ -93,7 +93,9 @@ async function history(chatId: string, from: number, count: number, text = (i: n
 }
 const current = (id: string) => db.waChat.findUniqueOrThrow({ where: { id } });
 const runs = (chatId: string) => db.waSummaryRun.findMany({ where: { chatId }, orderBy: { startedAt: "asc" } });
-const summary = () => runSummary(epoch, checkedFake(summarize));
+// Como el cliente real: la comprobación de cada envío físico va justo antes de enviarlo.
+const summaryFake: SummaryClient = async (request, signal, gate) => { await gate?.(); return checkedFake(summarize)(request, signal); };
+const summary = () => runSummary(epoch, summaryFake);
 const configure = (data: { summariesEnabled?: boolean; summaryDailyLimit?: number }) =>
   db.waAgentSettings.update({ where: { id: "platform" }, data });
 

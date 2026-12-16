@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 import type { Prisma, WaAuthor } from "@prisma/client";
 
 const h = vi.hoisted(() => ({ aborts: [] as string[] }));
+vi.mock("@/lib/ai/models/notify", () => ({ deliverAlerts: vi.fn(async () => {}) }));
 vi.mock("@/lib/whatsapp/store/retry", async importOriginal => {
   const actual = await importOriginal<typeof import("../src/lib/whatsapp/store/retry")>();
   const { db: client } = await import("../src/lib/db");
@@ -37,7 +38,7 @@ import { acquire } from "../src/lib/whatsapp/store/connection";
 import { databaseNow } from "../src/lib/whatsapp/store/clock";
 import { recordMessage } from "../src/lib/whatsapp/store/messages";
 import { runNext } from "../src/lib/whatsapp/agent/run";
-import { readSummary, runSummary, SUMMARY_FIELDS, type SummaryClient, type SummaryFields } from "../src/lib/whatsapp/agent/summary";
+import { readSummary, runSummary, SUMMARY_FIELDS, summaryClient, summaryUsage, type SummaryClient, type SummaryFields } from "../src/lib/whatsapp/agent/summary";
 import type { ClaudeClient } from "../src/lib/whatsapp/agent/client";
 import type { JudgeClient } from "../src/lib/whatsapp/agent/judge";
 import { checkReply } from "../src/lib/whatsapp/agent/validate";
@@ -94,7 +95,9 @@ async function history(chatId: string, from: number, count: number, text = (i: n
 }
 const current = (id: string) => db.waChat.findUniqueOrThrow({ where: { id } });
 const runs = (chatId: string) => db.waSummaryRun.findMany({ where: { chatId }, orderBy: { startedAt: "asc" } });
-const summary = () => runSummary(epoch, checkedFake(summarize));
+// Como el cliente real: la comprobación de cada envío físico va justo antes de enviarlo.
+const summaryFake: SummaryClient = async (request, signal, gate) => { await gate?.(); return checkedFake(summarize)(request, signal); };
+const summary = () => runSummary(epoch, summaryFake);
 const turn = () => runNext(epoch, checkedFake(send), checkedFake(review), async () => {});
 const configure = (data: Prisma.WaAgentSettingsUpdateInput) => db.waAgentSettings.update({ where: { id: "platform" }, data });
 async function panelSave(change: Record<string, unknown>) {
@@ -220,8 +223,6 @@ it("P5 el saneado retira teléfonos, OTP, delimitadores y condiciones comerciale
   await summary();
   const saved = readSummary((await current(c.id)).summaryEnc)!.fields.estado;
   expect(saved).not.toMatch(/veinte por cien|[٠-٩]|2 3 4 5 6|\[|\]/);
-  // El validador determinista tampoco deja pasar el importe escrito con palabras.
-  expect(checkReply({ mensajes: [quote] }, "").messages).toBeUndefined();
 });
 
 it("P5b el juez falla cerrado ante un descuento sin cifras que llegara al borrador", async () => {
@@ -334,3 +335,109 @@ it("P12b el tope cuenta también los reintentos físicos", async () => {
   // Primer envío y un reintento; el tercero ya no cabe en el tope.
   expect(summarize).toHaveBeenCalledTimes(2);
 });
+
+// --- Segunda ronda (re-verificación de af632258): R14–R19 y estrés de candados ---
+
+const models = [{ id: "claude-haiku-5-5" }, { id: "claude-haiku-5-6" }];
+type Sent = { model: string; messages: unknown };
+function sdk(onCreate: (body: Sent, n: number) => Promise<void>, onList: () => Promise<void> = async () => {}) {
+  const create = vi.fn(async (body: Sent) => {
+    await onCreate(body, create.mock.calls.length);
+    return (await fake()(body as never)) as never;
+  });
+  return { create, client: { apiKey: randomUUID(), models: { list: async function* () { await onList(); yield* models; } },
+    messages: { create } } as unknown as Anthropic };
+}
+
+it("R14 una exclusión confirmada durante la consulta del catálogo impide el envío físico", async () => {
+  const c = await chat();
+  await history(c.id, 0, 45, () => "dato privado");
+  const { create, client } = sdk(async () => {}, async () => { await excludeChat(c.id); });
+  await runSummary(epoch, summaryClient(client));
+  expect(create).not.toHaveBeenCalled();
+  expect((await runs(c.id)).map(r => r.outcome)).toEqual(["superseded"]);
+  // La unidad reservada y no usada se devuelve.
+  expect(await summaryUsage()).toEqual({ today: 0, limit: 100 });
+});
+
+it.each([true, false])("R15 el reenvío por 404 revalida y consume cupo (exclusión durante el primero: %s, tope 1)", async excluded => {
+  const c = await chat();
+  await history(c.id, 0, 45, () => "dato privado");
+  await configure({ summaryDailyLimit: 1 });
+  const { create, client } = sdk(async (body, n) => {
+    if (n === 1) {
+      if (excluded) await excludeChat(c.id);
+      throw { status: 404, error: { error: { type: "not_found_error", message: "model: " + body.model } } };
+    }
+  });
+  await runSummary(epoch, summaryClient(client));
+  // Un solo envío físico: el reenvío no pasa la autorización o no cabe en el tope.
+  expect(create).toHaveBeenCalledOnce();
+  expect(await summaryUsage()).toEqual({ today: 1, limit: 1 });
+  expect((await runs(c.id)).map(r => r.outcome)).toEqual([excluded ? "superseded" : "failed"]);
+  expect((await current(c.id)).summaryEnc).toBeNull();
+});
+
+it("R16 con los resúmenes apagados el validador del agente es el de origin/main", async () => {
+  await configure({ summariesEnabled: false });
+  for (const text of ["Para el logo usa una imagen de cien por cien píxeles.", "¿Preguntas por cien mesas o por cien pedidos al día?"]) {
+    expect(checkReply({ mensajes: [text] }, "")).toEqual({ messages: [text] });
+  }
+});
+
+it("R17 de extremo a extremo no se guarda ningún fragmento de un secreto", async () => {
+  const c = await chat();
+  await history(c.id, 0, 45);
+  summarize.mockImplementation(fake({ estado: "Quiere demo. Clave: sol.luna! OTP: 1.2.3.4. OTP: 1.2.3.4.5.6. Correo: ana+test@example.org." }));
+  await summary();
+  const saved = readSummary((await current(c.id)).summaryEnc)!.fields.estado;
+  expect(saved).toBe("Quiere demo. (dato sensible omitido)");
+});
+
+it("R19 guardar ajustes mientras otro chat pasa a soporte y se fusionan alias no se interbloquea", async () => {
+  const a = await chat(), b = await lid(), c = await chat();
+  await db.waChat.updateMany({ where: { id: { in: [b.id, c.id] } }, data: { agentMode: "support" } });
+  const [x, y, z] = [a.id, b.id, c.id];
+  expect(x < y && y < z).toBe(true);
+  const s = await readSettings();
+  let merge: Promise<unknown> | undefined, save: Promise<unknown> | undefined;
+  await db.$transaction(async tx => {
+    await tx.$queryRawUnsafe('SELECT id FROM "WaChat" WHERE id = $1 FOR UPDATE', c.id);
+    save = panelSave({ summariesEnabled: false, followUpDays: [7], confirmAutoSend: true,
+      followUpBase: { days: s.followUpDays, needsApproval: s.followUpNeedsApproval } });
+    await blocked("%WaChat%FOR UPDATE%");
+    expect(await transitionChat(a.id, a.version, { agentMode: "support" })).toBe(true);
+    merge = resolveChat({ jid: a.jid, altJid: b.jid });
+    await blocked("%WaChat%FOR UPDATE%", 2);
+  }, { timeout: 10_000 });
+  const settled = await Promise.allSettled([save, merge]);
+  expect(settled.map(r => r.status)).toEqual(["fulfilled", "fulfilled"]);
+  expect(h.aborts.filter(code => code === "P2034" || code === "40P01")).toEqual([]);
+  // El chat que entró en soporte después lo ancló el disparador, no el barrido.
+  expect((await current(a.id)).nextFollowUpAt).toBeNull();
+});
+
+it("estrés: entrantes, turnos, guardado del panel, fusiones y cambios de modo concurrentes sin un solo 40P01", async () => {
+  const turn = () => runNext(epoch, checkedFake(send), checkedFake(review), async () => {}).catch(() => undefined);
+  const live = (chatId: string) => databaseNow().then(sentAt =>
+    recordMessage({ chatId, fromMe: false, source: "live", waMessageId: randomUUID(), text: "hola", sentAt }, { pauseOnOwner: true, epoch }));
+  for (let round = 0; round < 25; round++) {
+    // Alias y chats intercalados por id: el panel, la fusión y los cambios de modo compiten por los mismos padres.
+    const sales = [await chat(), await chat(), await chat()];
+    const lids = [await lid(), await lid()];
+    const support = [await chat(), await chat()];
+    await db.waChat.updateMany({ where: { id: { in: [...lids, ...support].map(c => c.id) } }, data: { agentMode: "support" } });
+    await history(sales[0].id, 0, 45);
+    const s = await readSettings();
+    const save = (n: number) => panelSave({ summariesEnabled: (round + n) % 2 === 1, followUpDays: [7 + round + n], confirmAutoSend: true,
+      followUpBase: { days: s.followUpDays, needsApproval: s.followUpNeedsApproval } }).catch(() => undefined);
+    await Promise.allSettled([
+      save(0), ...support.map(c => live(c.id)), live(sales[1].id), turn(), turn(), summary(),
+      ...sales.slice(1).map(c => transitionChat(c.id, c.version, { agentMode: "support" })),
+      resolveChat({ jid: sales[0].jid, altJid: lids[0].jid }), save(1),
+      resolveChat({ jid: sales[2].jid, altJid: lids[1].jid }),
+      transitionChat(support[1].id, support[1].version, { agentMode: "sales" }), save(2),
+    ]);
+  }
+  expect(h.aborts.filter(code => code === "P2034" || code === "40P01")).toEqual([]);
+}, 300_000);

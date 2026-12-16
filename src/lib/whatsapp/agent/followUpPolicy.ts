@@ -48,11 +48,13 @@ export async function recordFollowUpResult(tx: Prisma.TransactionClient, config:
 
 // lockQueue usa lockChatIds en orden de id antes de bloquear los hijos.
 // Cancelar también propuestas de chats que desde entonces dejaron soporte.
-async function restartSilence(tx: Prisma.TransactionClient) {
+// `within`: el conjunto que el llamador ya bloqueó (locks.ts). Un chat que pasa
+// a soporte después lo ancla el disparador wa_anchor_follow_up.
+async function restartSilence(tx: Prisma.TransactionClient, within?: string[]) {
   const { chatIds, outboxIds } = await lockQueue(tx, Prisma.sql`
     o.status IN ('proposed', 'queued') AND o."socketWriteAt" IS NULL
     AND EXISTS (SELECT 1 FROM "WaAgentRun" r WHERE r.id = o."agentRunId" AND r.trigger = 'followup')
-  `, Prisma.sql`c."agentMode" = 'support'`);
+  `, Prisma.sql`c."agentMode" = 'support'`, within);
   if (chatIds.length) await tx.waChat.updateMany({
     where: { id: { in: chatIds }, agentMode: "support" },
     data: { followUpAnchorAt: await databaseNow(tx), nextFollowUpAt: null },
@@ -64,7 +66,7 @@ async function restartSilence(tx: Prisma.TransactionClient) {
 
 export async function updateFollowUpSettings(tx: Prisma.TransactionClient, input: {
   followUpDays?: number[]; followUpNeedsApproval?: boolean;
-}): Promise<void> {
+}, within?: string[]): Promise<void> {
   const { followUpDays, followUpNeedsApproval } = input;
   if (followUpDays !== undefined && !validFollowUpDays(followUpDays)) throw new RangeError("WA_INVALID_FOLLOW_UP_DAYS");
   if (followUpNeedsApproval !== undefined && typeof followUpNeedsApproval !== "boolean")
@@ -76,7 +78,7 @@ export async function updateFollowUpSettings(tx: Prisma.TransactionClient, input
     followUpDays.some((value, i) => value !== current.followUpDays[i]));
   if (!changed && (followUpNeedsApproval === undefined || followUpNeedsApproval === current.followUpNeedsApproval)) return;
   await tx.waAgentSettings.update({ where: { id: current.id }, data: { followUpDays, followUpNeedsApproval } });
-  if (changed) await restartSilence(tx);
+  if (changed) await restartSilence(tx, within);
 }
 
 // Acción explícita de Ajustes después de corregir la causa. Guardar otros

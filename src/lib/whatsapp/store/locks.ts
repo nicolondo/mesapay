@@ -1,10 +1,19 @@
-// Orden común del store y el panel dentro de cada transacción:
-// WaConnection (si corresponde), avisos de identidad, historial, teléfono, claves, fila de
-// ajustes del agente y seguimientos (876), resúmenes (878) o resubidas de adjuntos (877),
-// WaChat, CRM y por último WaOutbox/WaMessage/WaMedia.
-// Omitir los pasos innecesarios.
-// Un chat se toma con lockChat. Para varios, bloquear el conjunto completo
-// por id ANTES de escribir y limitar la escritura a los ids bloqueados.
+// REGLA DE ORDEN TOTAL de candados en cada transacción del store, el worker y el panel.
+// Se toman siempre en esta secuencia, omitiendo los pasos innecesarios:
+//   1. WaConnection (arriendo FOR SHARE o la fila FOR UPDATE).
+//   2. Avisos de PostgreSQL: identidad (872), historial (873), teléfonos del CRM (874,
+//      cada número en orden), claves (875); luego la fila de WaAgentSettings (FOR SHARE o
+//      FOR UPDATE) y los avisos 876 (seguimientos), 877 (resubidas) y 878 (resúmenes).
+//   3. WaChat: UNA sola sentencia por transacción, en orden de id ascendente (lockChat para
+//      uno, lockChatIds/lockQueue para varios). Después, ninguna sentencia vuelve a
+//      seleccionar ni bloquear otros chats: todo barrido o escritura posterior se limita
+//      a los ids ya bloqueados (parámetro `within`). Volver a elegir padres en otra
+//      instantánea invierte el orden frente a una fusión o un cambio de modo (40P01).
+//      Excepciones permitidas: SKIP LOCKED (nunca espera) y repetir un chat ya retenido.
+//   4. CRM (leads, contactos, actividades).
+//   5. Hijos: WaOutbox, WaMessage, WaMedia, WaSummaryRun.
+// Una sentencia sobre un único hijo que no toma más candados puede ir sola en su transacción.
+// Las lecturas sin candado (SELECT ordinario) no cuentan para el orden.
 // Una sentencia sobre un único hijo que no toma más bloqueos puede operar
 // directamente. Todo lote de hijos comparte el bloqueo de su chat padre.
 import { Prisma } from "@prisma/client";
@@ -55,10 +64,10 @@ export async function lockChatIds(tx: Tx, predicate: Prisma.Sql) {
 
 // Barridos de cola entre varios chats. Un solo conjunto de padres evita
 // invertir el orden al combinar chats pendientes y chats con envíos en vuelo.
-export async function lockQueue(tx: Tx, pending: Prisma.Sql, extraChats = Prisma.sql`FALSE`) {
-  const chatIds = await lockChatIds(tx, Prisma.sql`(${extraChats}) OR EXISTS (
+export async function lockQueue(tx: Tx, pending: Prisma.Sql, extraChats = Prisma.sql`FALSE`, within?: string[]) {
+  const chatIds = await lockChatIds(tx, Prisma.sql`(${within ? Prisma.sql`c.id = ANY(${within}::text[])` : Prisma.sql`TRUE`}) AND ((${extraChats}) OR EXISTS (
     SELECT 1 FROM "WaOutbox" o WHERE o."chatId" = c.id AND (${pending})
-  )`);
+  ))`);
   if (!chatIds.length) return { chatIds, outboxIds: [] as string[] };
   const rows = await tx.$queryRaw<Id[]>`
     SELECT o.id FROM "WaOutbox" o WHERE o."chatId" = ANY(${chatIds}::text[]) AND (${pending})

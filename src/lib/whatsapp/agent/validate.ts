@@ -25,9 +25,9 @@ function tokens(text: string) {
       while (/\p{Nd}/u.test(String.fromCodePoint(first - 1))) first--;
       return String((code - first) % 10);
     });
-  return plain.match(/\d+(?:[.,٫٬·∙]\d+|[ _'’]\d{3}(?!\d))*|(?:us|r)\$|s\/|por (?:ciento|cento|cien)\b|\p{L}+|[^\s]/gu) ?? [];
+  return plain.match(/\d+(?:[.,٫٬·∙]\d+|[ _'’]\d{3}(?!\d))*|(?:us|r)\$|s\/|por (?:ciento|cento)\b|\p{L}+|[^\s]/gu) ?? [];
 }
-const currency = /^(?:\p{Sc}|us\$|r\$|pesos?|dolar(?:es)?|dollars?|reais|euros?|usd|cop|brl|mxn|eur|gbp|ars|clp|pen|dlls|bucks|pesitos|lu[ck]as?|palos?|[%٪]|porciento|por ciento|por cien|percent|por cento)$/u;
+const currency = /^(?:\p{Sc}|us\$|r\$|pesos?|dolar(?:es)?|dollars?|reais|euros?|usd|cop|brl|mxn|eur|gbp|ars|clp|pen|dlls|bucks|pesitos|lu[ck]as?|palos?|[%٪]|porciento|por ciento|percent|por cento)$/u;
 const localCurrency = /^(?:s\/|bs|q)$/;
 const shortScale = /^(?:k|m|mm|mill)$/;
 const scale = /^(?:mil|millon|millones|milhao|milhoes|million|millions|thousand)$/;

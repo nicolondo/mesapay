@@ -15,7 +15,7 @@ import { preferredFor } from "@/lib/ai/models/catalog";
 import { limits } from "@/lib/ai/models/messages";
 import { withModel } from "@/lib/ai/models/retry";
 import { encrypt, tryDecrypt } from "@/lib/crypto";
-import { rateLimit, rateLimitAvailable, rateLimitHits } from "@/lib/rateLimit";
+import { rateLimit, rateLimitAvailable, rateLimitHits, rateLimitRefund } from "@/lib/rateLimit";
 import { db } from "@/lib/db";
 import { requireAnthropicKey } from "@/lib/env";
 import { dropSummaries } from "../store/chats";
@@ -86,7 +86,12 @@ type Response = Pick<Anthropic.Message, "content" | "stop_reason"> & {
   model?: string;
   usage: Pick<Anthropic.Usage, "input_tokens" | "output_tokens" | "cache_creation_input_tokens" | "cache_read_input_tokens">;
 };
-export type SummaryClient = (request: SummaryRequest, signal?: AbortSignal) => Promise<Response>;
+/**
+ * `gate` se ejecuta dentro del callback de cada envío físico (withModel),
+ * ya resuelto el modelo e inmediatamente antes de messages.create, también
+ * en el reenvío por 404. Si lanza, ese envío no ocurre.
+ */
+export type SummaryClient = (request: SummaryRequest, signal?: AbortSignal, gate?: () => Promise<void>) => Promise<Response>;
 
 function speaker(m: Pick<SummaryMessage, "author" | "fromMe">) {
   if (!m.fromMe && m.author === "contact") return "cliente";
@@ -108,10 +113,12 @@ export function summaryRequest(previous: SummaryFields | null, messages: Summary
 
 export function summaryClient(injected?: Anthropic): SummaryClient {
   let client = injected;
-  return async (request, signal) => {
+  return async (request, signal, gate) => {
     client ??= new Anthropic({ apiKey: requireAnthropicKey(), logLevel: "off" });
     const sdk = client;
-    return withModel(sdk, "whatsappSummary", model => {
+    return withModel(sdk, "whatsappSummary", async model => {
+      // Autorización y cupo de ESTE envío físico; la red queda fuera del candado.
+      await gate?.();
       const params = limits(model, request.max_tokens, request.output_config?.effort);
       const body = { ...request, ...params, output_config: { format: request.output_config?.format, ...params.output_config } };
       return sdk.messages.create(body, { signal, maxRetries: 0, timeout: 60_000 });
@@ -120,14 +127,18 @@ export function summaryClient(injected?: Anthropic): SummaryClient {
 }
 
 const email = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu;
-// Etiqueta de un secreto y TODO su valor hasta el fin de la frase.
-const secret = /\b(clave|contrase(?:ñ|n)a|password|passcode|senha|pin|otp|token|cvv|cvc|c(?:ó|o)digo(?: de (?:verificaci(?:ó|o)n|seguridad|acceso))?|code)\s*(?::|=|\bes\b|\bera\b|\bé\b|\bis\b)[^.;!?]*/giu;
-// Cinco o más dígitos, aunque vengan separados (tarjetas, documentos, teléfonos, códigos).
-const digits = /\+?\d(?:[\s.,()\-/_·'’]{0,3}\d){4,}/gu;
+// Cuatro o más dígitos, aunque vengan separados (tarjetas, documentos, teléfonos, códigos).
+const digits = /\+?\d(?:[\s.,()\-/_·'’]{0,3}\d){3,}/gu;
+// Indicio de secreto o de credencial, en minúsculas y sin tildes. Una palabra
+// suelta basta: el saneado decide de forma conservadora.
+const secretWord = /(?:^|[^\p{L}\p{N}])(?:claves?|contrasenas?|password|passwd|passcode|pass|pwd|senhas?|pins?|nip|tokens?|otp|cvv2?|cvc|codigos?|code|codes|key|keys|usuario y clave|пароль|код|密码|パスワード|암호|סיסמה|كلمة المرور)(?=$|[^\p{L}\p{N}])/u;
+// Usos inequívocos de «código» que no son secretos.
+const harmlessCode = /(?:codigos? (?:qr|de barras|postal|del producto|de la mesa)|qr codes?|barcodes?)/gu;
 // Frases con condiciones comerciales, aunque no lleven cifras: se sustituyen
 // por un aviso fijo. Lo comercial lo decide el equipo, nunca el resumen.
 const commercial = /\b(?:precios?|tarifas?|costos?|costes?|mensualidad(?:es)?|descuentos?|rebajas?|gratis|gratuit[oa]s?|promoci(?:ó|o)n(?:es)?|promos?|ofertas?|comisi(?:ó|o)n(?:es)?|porcentajes?|por cien(?:to)?|garant(?:í|i)as?|garantizad[oa]s?|reembols\w*|devoluci(?:ó|o)n(?:es)?|plazos?|prices?|pricing|costs?|fees?|discounts?|free|offers?|commissions?|percent(?:age)?|guarantee\w*|refunds?|pre(?:ç|c)os?|descontos?|gr(?:á|a)tis|comiss(?:ã|a)o|comiss(?:õ|o)es|garantia|reembolso|prazos?)\b/iu;
 export const COMMERCIAL_NOTE = "(se habló de condiciones comerciales; las confirma el equipo)";
+export const SENSITIVE_NOTE = "(dato sensible omitido)";
 
 /** Dígitos de cualquier sistema de numeración a ASCII. */
 function asciiDigits(text: string) {
@@ -140,25 +151,32 @@ function asciiDigits(text: string) {
   });
 }
 
+const foldCase = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(harmlessCode, " ");
+
 /**
  * Saneado determinista de cada campo. Garantiza: sin controles ni marcas de
  * dirección; sin corchetes ni llaves (no puede imitar los delimitadores);
- * dígitos normalizados y sin secuencias de cinco o más; sin correos; sin el
- * valor de un secreto etiquetado; y sin frases comerciales ni cifras no
- * aprobadas. El sentido del resto lo vigilan el validador y el juez.
+ * ninguna frase con un indicio de secreto NI nada de lo que la sigue en el
+ * campo (mejor perder una frase que conservar medio secreto); dígitos
+ * normalizados y sin secuencias de cuatro o más; sin correos; y sin frases
+ * comerciales ni cifras no aprobadas, aunque estén escritas con palabras.
+ * El sentido del resto lo vigilan el validador y el juez aguas abajo.
  */
 export function cleanField(text: string, facts: string) {
   const plain = asciiDigits(text.normalize("NFKC")).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
     .replace(/[[\]{}<>]/g, " ").replace(/\s+/gu, " ").trim();
   const sentences = plain.split(/(?<=[.!?;])\s+/u).filter(Boolean);
+  const secretAt = sentences.findIndex(sentence => secretWord.test(foldCase(sentence)));
+  const safe = secretAt < 0 ? sentences : sentences.slice(0, secretAt);
   let noted = false;
-  const kept = sentences.flatMap(sentence => {
+  const kept = safe.flatMap(sentence => {
     if (!commercial.test(sentence) && !hasUnapprovedMoney(sentence, facts)) return [sentence];
     if (noted) return [];
     noted = true;
     return [COMMERCIAL_NOTE];
   });
-  const value = kept.join(" ").replace(secret, "$1: (dato omitido)").replace(email, "(dato omitido)").replace(digits, "(dato omitido)");
+  if (secretAt >= 0) kept.push(SENSITIVE_NOTE);
+  const value = kept.join(" ").replace(email, "(dato omitido)").replace(digits, "(dato omitido)");
   return Array.from(value).slice(0, fieldMax).join("").trim() || "—";
 }
 
@@ -268,6 +286,13 @@ type Job = {
 };
 
 async function claimSummary(epoch: number): Promise<Job | "skip" | undefined> {
+  // Una actualización interrumpida no bloquea el chat más de diez minutos.
+  // En su propia transacción: sólo filas hijas, sin otro candado.
+  await storeTransaction(async tx => {
+    const now = await databaseNow(tx);
+    await tx.waSummaryRun.updateMany({ where: { outcome: null, startedAt: { lt: new Date(+now - staleRunMs) } },
+      data: { outcome: "failed", finishedAt: now } });
+  });
   return storeTransaction(async tx => {
     // Orden canónico: arriendo, ajustes, aviso 878, WaChat y sus hijos.
     if (!await lockActiveLease(tx, epoch)) return;
@@ -278,9 +303,6 @@ async function claimSummary(epoch: number): Promise<Job | "skip" | undefined> {
     await lockSummaries(tx);
     if (!config.summariesEnabled || config.summaryDailyLimit <= 0) return;
     const now = await databaseNow(tx);
-    // Una actualización interrumpida no bloquea el chat más de diez minutos.
-    await tx.waSummaryRun.updateMany({ where: { outcome: null, startedAt: { lt: new Date(+now - staleRunMs) } },
-      data: { outcome: "failed", finishedAt: now } });
     const owner = state.ownerUserId;
     if (!await rateLimitAvailable(quotaSubject(owner), config.summaryDailyLimit, quotaSeconds, quotaOptions(tx, now))) return;
     // El chat queda bloqueado antes de leer su tramo. Uno ocupado (una
@@ -368,23 +390,28 @@ export async function runSummary(epoch: number, client: SummaryClient, signal?: 
   const totals = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
   let fields: SummaryFields | null = null;
   let stopped: SummaryStop["reason"] | null = null;
-  let attempts = 0;
+  let sends = 0;
+  // Antes de CADA envío físico (primero, reintento por 529 y reenvío por 404):
+  // autorización completa bajo candado y una unidad de cupo. El reclamo ya
+  // reservó la del primero; si el trabajo caduca antes de enviarlo, se devuelve.
+  const gate = async () => {
+    if (signal?.aborted) throw new Error("WA_CANCELLED");
+    const verdict = await storeTransaction(async tx => {
+      const auth = await authorized(tx, epoch, job, "share");
+      const now = await databaseNow(tx);
+      if (!auth) {
+        if (!sends) await rateLimitRefund(quotaSubject(job.owner), quotaSeconds, quotaOptions(tx, now));
+        return "stale" as const;
+      }
+      if (sends && !await rateLimit(quotaSubject(job.owner), auth.config.summaryDailyLimit, quotaSeconds, quotaOptions(tx, now)))
+        return "quota" as const;
+      return null;
+    });
+    if (verdict) throw new SummaryStop(verdict);
+    sends++;
+  };
   try {
-    const response = await retry(async () => {
-      if (signal?.aborted) throw new Error("WA_CANCELLED");
-      // Antes de CADA envío, también de un reintento: comprobar bajo candado y
-      // reservar cupo para los reintentos. El candado se suelta antes de la red.
-      const verdict = await storeTransaction(async tx => {
-        const auth = await authorized(tx, epoch, job, "share");
-        if (!auth) return "stale" as const;
-        if (attempts > 0 && !await rateLimit(quotaSubject(job.owner), auth.config.summaryDailyLimit, quotaSeconds,
-          quotaOptions(tx, await databaseNow(tx)))) return "quota" as const;
-        return null;
-      });
-      if (verdict) throw new SummaryStop(verdict);
-      attempts++;
-      return client(summaryRequest(job.previous, job.fold, job.zone), signal);
-    }, signal);
+    const response = await retry(() => client(summaryRequest(job.previous, job.fold, job.zone), signal, gate), signal);
     totals.inputTokens = response.usage.input_tokens;
     totals.outputTokens = response.usage.output_tokens;
     totals.cacheReadTokens = response.usage.cache_read_input_tokens ?? 0;
@@ -419,9 +446,13 @@ export async function runSummary(epoch: number, client: SummaryClient, signal?: 
  * Al desactivar los resúmenes se borran todos y se invalidan los trabajos en
  * curso. El llamador ya bloqueó estos chats en orden (locks.ts).
  */
-export async function clearAllSummaries(tx: Tx) {
+export async function clearAllSummaries(tx: Tx, locked: string[]) {
+  // Sólo dentro del conjunto ya bloqueado (locks.ts): nunca otra selección de padres.
+  // Nadie puede añadir miembros mientras tanto: escribir un resumen o abrir un
+  // trabajo exige la fila de ajustes, que el llamador retiene FOR UPDATE.
+  if (!locked.length) return;
   const rows = await tx.$queryRaw<{ id: string }[]>`
-    SELECT c.id FROM "WaChat" c WHERE ${summaryChats} ORDER BY c.id FOR UPDATE OF c`;
+    SELECT c.id FROM "WaChat" c WHERE c.id = ANY(${locked}::text[]) AND ${summaryChats} ORDER BY c.id`;
   await dropSummaries(tx, rows.map(r => r.id));
 }
 

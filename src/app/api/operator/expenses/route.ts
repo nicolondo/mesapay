@@ -1,4 +1,6 @@
 import { secureApi } from "@/lib/secureApi";
+import { EXPENSE_TX_OPTS } from "@/lib/erp/expenseLocks";
+import { ExpenseBusyError, runExpenseTx } from "@/lib/erp/expenseTxRetry";
 import { NextResponse } from "next/server";
 import { getLocale } from "next-intl/server";
 import { auth } from "@/auth";
@@ -140,7 +142,9 @@ async function POSTHandler(req: Request) {
 
   const session = await auth();
   const payable = taxes.fields.payableCents;
-  const expense = await db.$transaction(async (tx) => {
+  // Red de seguridad: si la base interrumpe el alta (interbloqueo), se
+  // reintenta entera (nada quedó escrito); agotada, 409 `expense_busy`.
+  const expense = await runExpenseTx(() => db.$transaction(async (tx) => {
     const created = await tx.expense.create({
       data: {
         restaurantId: ctx.restaurantId,
@@ -203,10 +207,11 @@ async function POSTHandler(req: Request) {
       where: { id: created.id },
       include: { ...EXPENSE_INCLUDE, payments: { orderBy: { paidAt: "desc" } } },
     });
-  }).catch((err: unknown) => {
-    if (err instanceof DuplicateDocumentError) return err;
+  }, EXPENSE_TX_OPTS)).catch((err: unknown) => {
+    if (err instanceof DuplicateDocumentError || err instanceof ExpenseBusyError) return err;
     throw err;
   });
+  if (expense instanceof ExpenseBusyError) return NextResponse.json({ error: "expense_busy" }, { status: 409 });
   if (expense instanceof DuplicateDocumentError) return duplicateDocumentResponse(expense);
   return NextResponse.json({ expense: expense ? withEffectiveLines(expense) : expense }, { status: 201 });
 }

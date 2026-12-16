@@ -34,6 +34,11 @@ import {
 } from "@/lib/erp/duplicateDocuments";
 import { lockSupplierPayables } from "@/lib/erp/supplierPayables";
 import { EXPENSE_TX_OPTS, lockExpenseRow, payableSupplierLockOrder } from "@/lib/erp/expenseLocks";
+import { ExpenseBusyError, RetryWithFreshData, runExpenseTx } from "@/lib/erp/expenseTxRetry";
+import { loadAccountIndex } from "@/lib/erp/ledger";
+
+/** Llave del candado del documento del proveedor (como `lockSupplierDocument`). */
+const documentLockKey = (number: string | null | undefined) => normalizeDocumentNumber(number) ?? "*";
 
 /** Un rechazo decidido dentro de la transacción (se responde con su código). */
 class PatchError extends Error {
@@ -165,8 +170,7 @@ async function PATCHHandler(
     return NextResponse.json({ error: ctx.error }, { status: ctx.status });
   }
   const { id } = await params;
-  const existing = await loadOwned(id, ctx.restaurantId);
-  if (!existing) {
+  if (!(await loadOwned(id, ctx.restaurantId))) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
   const parsed = patchSchema.safeParse(await req.json().catch(() => null));
@@ -192,27 +196,54 @@ async function PATCHHandler(
     }
   }
 
+  // El plan de cuentas se asegura FUERA de la transacción (puede sembrarlo):
+  // adentro sólo se lee, con la conexión de la transacción.
+  const accountIndex = await loadAccountIndex(ctx.restaurantId);
+
   // Todo lo que depende del gasto guardado se decide BAJO CANDADO (ver
   // expenseLocks.ts): dos ediciones a la vez, o una edición y un abono, ya
-  // no deciden sobre una foto vieja (antes: error 500 por ítems repetidos, o
-  // un total a pagar por debajo de lo ya abonado). `pre` sólo elige qué
-  // candados tomar, en el orden único de todos.
-  const pre = existing;
-  const preRecurring = b.recurring ?? pre.recurring;
-  const mayCheckDocument =
-    !preRecurring && (b.documentNumber !== undefined || b.supplierId !== undefined || b.possibleDuplicate === "check");
-  const lockSuppliers = payableSupplierLockOrder(pre.supplierId, b.supplierId);
+  // no deciden sobre una foto vieja. Cada intento relee el gasto para ELEGIR
+  // sus candados (en el orden único de todos) y, con la fila bloqueada,
+  // comprueba que los datos frescos no pidan otro: si lo piden, repite la
+  // transacción entera con ellos (`RetryWithFreshData`), nunca toma un
+  // candado fuera de orden (ver expenseTxRetry.ts).
+  const attemptPatch = async () => {
+    const pre = await loadOwned(id, ctx.restaurantId);
+    if (!pre) return new PatchError("not_found", 404);
+    const preRecurring = b.recurring ?? pre.recurring;
+    const preDocumentNumber = b.documentNumber !== undefined ? (b.documentNumber || null) : pre.documentNumber;
+    const lockedDocumentKey =
+      !preRecurring && (b.documentNumber !== undefined || b.supplierId !== undefined || b.possibleDuplicate === "check")
+        ? documentLockKey(preDocumentNumber)
+        : null;
+    const lockedSuppliers = payableSupplierLockOrder(pre.supplierId, b.supplierId);
 
-  const result = await db.$transaction(async (tx) => {
-    if (mayCheckDocument) {
-      await lockSupplierDocument(tx, ctx.restaurantId, b.documentNumber !== undefined ? b.documentNumber : pre.documentNumber);
-    }
-    for (const s of lockSuppliers) await lockSupplierPayables(tx, ctx.restaurantId, s);
+    return db.$transaction(async (tx) => {
+    if (lockedDocumentKey != null) await lockSupplierDocument(tx, ctx.restaurantId, preDocumentNumber);
+    for (const s of lockedSuppliers) await lockSupplierPayables(tx, ctx.restaurantId, s);
     if (!(await lockExpenseRow(tx, ctx.restaurantId, id))) throw new PatchError("not_found", 404);
     const existing = await tx.expense.findUniqueOrThrow({
       where: { id },
       include: { retentions: true, lines: EXPENSE_LINES_INCLUDE },
     });
+
+    // Con la fila bloqueada: ¿los datos frescos piden un candado anterior
+    // (documento del proveedor, cuentas por pagar) que no se tomó? Entonces
+    // se repite todo con ellos, en vez de pedirlo fuera de orden.
+    const freshRecurring = b.recurring ?? existing.recurring;
+    const freshSupplierId = b.supplierId !== undefined ? (b.supplierId ?? null) : existing.supplierId;
+    const freshDocumentNumber = b.documentNumber !== undefined ? (b.documentNumber || null) : existing.documentNumber;
+    const freshCheckDocument =
+      !freshRecurring &&
+      (normalizeDocumentNumber(freshDocumentNumber) !== normalizeDocumentNumber(existing.documentNumber) ||
+        freshSupplierId !== existing.supplierId ||
+        b.possibleDuplicate === "check");
+    if (freshCheckDocument && lockedDocumentKey !== documentLockKey(freshDocumentNumber)) {
+      throw new RetryWithFreshData("document_lock");
+    }
+    if (payableSupplierLockOrder(existing.supplierId, b.supplierId).some((sid) => !lockedSuppliers.includes(sid))) {
+      throw new RetryWithFreshData("payables_lock");
+    }
 
     // Estado resultante (existente + cambios) — recurring ⇔ recurringDay
     // se validan sobre el resultado, no sobre el parche.
@@ -256,13 +287,16 @@ async function PATCHHandler(
         ivaDeductible,
         hasSupplier: Boolean(supplierId),
         existing: existing.retentions,
+        // Con la conexión de la transacción (no una segunda del pool).
+        client: tx,
+        accountIndex,
       });
       if (!amounts.ok) throw new PatchError(amounts.error, 400);
       // Cuentas nuevas: del plan del comercio (las que ya tenía se aceptan).
       const known = new Set(
         [existing.accountCode, ...existing.lines.map((l) => l.accountCode)].filter((c): c is string => Boolean(c)),
       );
-      const refsError = await expenseLineRefsError(ctx.restaurantId, amounts.lines, known);
+      const refsError = await expenseLineRefsError(ctx.restaurantId, amounts.lines, known, { client: tx, accountIndex });
       if (refsError) throw new PatchError(refsError, 400);
       // Lo ya abonado (leído bajo el candado) no se puede deshacer bajando el total a pagar.
       if (!recurring && amounts.fields.payableCents < existing.paidCents) {
@@ -337,10 +371,17 @@ async function PATCHHandler(
       return withEffectiveLines({ ...updated, number: assigned.get(id) ?? null });
     }
     return withEffectiveLines(updated);
-  }, EXPENSE_TX_OPTS).catch((err: unknown) => {
-    if (err instanceof DuplicateDocumentError || err instanceof PatchError) return err;
+    }, EXPENSE_TX_OPTS).catch((err: unknown) => {
+      if (err instanceof DuplicateDocumentError || err instanceof PatchError) return err;
+      throw err;
+    });
+  };
+
+  const result = await runExpenseTx(attemptPatch).catch((err: unknown) => {
+    if (err instanceof ExpenseBusyError) return err;
     throw err;
   });
+  if (result instanceof ExpenseBusyError) return NextResponse.json({ error: "expense_busy" }, { status: 409 });
   if (result instanceof PatchError) return NextResponse.json({ error: result.code }, { status: result.status });
   if (result instanceof DuplicateDocumentError) return duplicateDocumentResponse(result);
   return NextResponse.json({ expense: result });

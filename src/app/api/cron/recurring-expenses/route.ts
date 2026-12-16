@@ -5,7 +5,8 @@ import { isModuleEnabled } from "@/lib/modules";
 import { materializeRecurring, monthRange, recurringCopyDate } from "@/lib/erp/accounting";
 import { expenseLineRows, templateCopyLines, templateCopyTaxes } from "@/lib/erp/expenseShared";
 import { EXPENSE_LINES_INCLUDE } from "@/lib/erp/expenseLines";
-import { lockTemplateCopies } from "@/lib/erp/expenseLocks";
+import { EXPENSE_TX_OPTS, lockTemplateCopies } from "@/lib/erp/expenseLocks";
+import { ExpenseBusyError, runExpenseTx } from "@/lib/erp/expenseTxRetry";
 import { numberPendingExpenses } from "@/lib/erp/expenseNumber";
 import { uvtCentsForDate } from "@/lib/erp/expenseTax";
 import { UVT_DEFAULT_CENTS } from "@/lib/erp/retencionesCore";
@@ -102,7 +103,9 @@ async function POSTHandler(req: Request) {
     // Los ítems de la plantilla, tal cual (Σ = los montos de `taxes`).
     const lines = templateCopyLines(t);
     // La copia es un gasto: nace con su consecutivo, en la misma transacción.
-    const made = await db.$transaction(async (tx) => {
+    // Red de seguridad: interbloqueo → reintento; agotado, la plantilla
+    // queda para la próxima corrida (idempotente) y no tumba las demás.
+    const made = await runExpenseTx(() => db.$transaction(async (tx) => {
       // Dos corridas a la vez no duplican la copia: candado de la plantilla y
       // se vuelve a mirar, ya bajo el candado, si la copia del mes existe.
       await lockTemplateCopies(tx, t.id);
@@ -130,6 +133,12 @@ async function POSTHandler(req: Request) {
       await tx.expenseLine.createMany({ data: expenseLineRows(lines, copy.id, t.restaurantId) });
       await numberPendingExpenses(tx, t.restaurantId);
       return true;
+    }, EXPENSE_TX_OPTS)).catch((err: unknown) => {
+      if (err instanceof ExpenseBusyError) {
+        console.error("[recurring-expenses] plantilla ocupada, queda para la próxima corrida", { templateId: t.id });
+        return false;
+      }
+      throw err;
     });
     if (made) created++;
   }

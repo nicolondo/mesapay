@@ -6,6 +6,8 @@ import { PATCH as patchExpense } from "../src/app/api/operator/expenses/[id]/rou
 import { POST as payExpense } from "../src/app/api/operator/expenses/[id]/payments/route";
 import { POST as runRecurring } from "../src/app/api/cron/recurring-expenses/route";
 import { ensureChartOfAccounts } from "../src/lib/erp/ledger";
+import { lockSupplierDocument } from "../src/lib/erp/duplicateDocuments";
+import { lockSupplierPayables } from "../src/lib/erp/supplierPayables";
 
 /**
  * Concurrencia de los gastos contra PostgreSQL real: dos ediciones a la vez,
@@ -20,6 +22,11 @@ const gate = vi.hoisted(() => ({
   arrived: null as null | (() => void),
   release: [] as Array<() => void>,
 }));
+/** Compuerta de UN solo uso: detiene la próxima llamada (antes de la transacción o del candado). */
+const once = vi.hoisted(() => ({
+  supplierOwned: null as null | { arrived: () => void; release: Promise<void> },
+  lockExpenseRow: null as null | { arrived: () => void; release: Promise<void> },
+}));
 vi.mock("../src/lib/secureApi", () => ({ secureApi: (handler: unknown) => handler }));
 vi.mock("../src/auth", () => ({ auth: async () => ({ user: { role: "operator" } }) }));
 vi.mock("../src/lib/erp/access", () => ({
@@ -30,6 +37,17 @@ vi.mock("../src/lib/erp/expenseShared", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/lib/erp/expenseShared")>();
   return {
     ...actual,
+    // La edición lee el gasto FUERA de la transacción y después revisa el
+    // proveedor: acá se detiene, para que otra transacción cambie el gasto.
+    supplierOwned: async (...a: Parameters<typeof actual.supplierOwned>) => {
+      const g = once.supplierOwned;
+      if (g) {
+        once.supplierOwned = null;
+        g.arrived();
+        await g.release;
+      }
+      return actual.supplierOwned(...a);
+    },
     resolveExpenseTaxes: async (args: Parameters<typeof actual.resolveExpenseTaxes>[0]) => {
       const r = await actual.resolveExpenseTaxes(args);
       if (gate.on) {
@@ -42,6 +60,22 @@ vi.mock("../src/lib/erp/expenseShared", async (importOriginal) => {
         });
       }
       return r;
+    },
+  };
+});
+vi.mock("../src/lib/erp/expenseLocks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lib/erp/expenseLocks")>();
+  return {
+    ...actual,
+    // El abono sin proveedor ya decidió su camino: acá, antes de bloquear la fila, se detiene.
+    lockExpenseRow: async (...a: Parameters<typeof actual.lockExpenseRow>) => {
+      const g = once.lockExpenseRow;
+      if (g) {
+        once.lockExpenseRow = null;
+        g.arrived();
+        await g.release;
+      }
+      return actual.lockExpenseRow(...a);
     },
   };
 });
@@ -87,6 +121,14 @@ function openGate() {
   return new Promise<void>((resolve) => {
     gate.arrived = resolve;
   });
+}
+function stopOnce(key: keyof typeof once) {
+  let arrived!: () => void;
+  let release!: () => void;
+  const reached = new Promise<void>((r) => (arrived = r));
+  const released = new Promise<void>((r) => (release = r));
+  once[key] = { arrived, release: released };
+  return { reached, release };
 }
 function closeGate() {
   gate.on = false;
@@ -189,4 +231,96 @@ describe("ediciones y abonos simultáneos (PostgreSQL)", () => {
     }
     expect(await db.expense.count({ where: { templateId: tpl } })).toBe(1);
   });
+
+  it("N1: la edición decide sus candados con datos frescos (el número cambió entre la lectura y la transacción): sin interbloqueo", async () => {
+    const s1 = (await db.supplier.create({ data: { restaurantId: scope.restaurantId, name: `S1 ${randomUUID()}` } })).id;
+    const s2 = (await db.supplier.create({ data: { restaurantId: scope.restaurantId, name: `S2 ${randomUUID()}` } })).id;
+    const fe1 = `FE-${randomUUID().slice(0, 6)}`;
+    const fe2 = `${fe1}-B`;
+    const id = await create({ amountCents: 400_000, supplierId: s1, documentType: "e_invoice", documentNumber: fe1, dueAt: "2026-10-30T17:00:00.000Z" });
+    // A (cambiar de proveedor) lee el gasto y se detiene antes de su transacción.
+    const pre = stopOnce("supplierOwned");
+    const a = patch(id, { supplierId: s2 });
+    await pre.reached;
+    // Mientras tanto B cambia el número del documento y confirma.
+    expect((await patch(id, { documentNumber: fe2 })).status).toBe(200);
+    // A sigue; dentro de su transacción (con sus candados) se detiene otra vez…
+    const arrivedInside = openGate();
+    pre.release();
+    await arrivedInside;
+    // …y C toma el documento nuevo y luego las cuentas por pagar de S2 (el
+    // orden de todos: 1 → 2), como una nota crédito de ese proveedor.
+    const c = db.$transaction(async (tx) => {
+      await lockSupplierDocument(tx, scope.restaurantId, fe2);
+      await lockSupplierPayables(tx, scope.restaurantId, s2);
+      return "ok";
+    }, { timeout: 15_000, maxWait: 10_000 });
+    await new Promise((r) => setTimeout(r, 300));
+    closeGate();
+    const [edited, other] = await Promise.allSettled([a, c]);
+    expect(edited.status).toBe("fulfilled");
+    expect(edited.status === "fulfilled" && edited.value.status).toBe(200);
+    expect(other).toEqual({ status: "fulfilled", value: "ok" });
+    expect(await db.expense.findUniqueOrThrow({ where: { id }, select: { supplierId: true, documentNumber: true } })).toEqual({ supplierId: s2, documentNumber: fe2 });
+  });
+
+  it("N2: un abono que eligió el camino «sin proveedor» y el gasto recibió proveedor entre tanto: va por el comprobante de egreso", async () => {
+    const s1 = (await db.supplier.create({ data: { restaurantId: scope.restaurantId, name: `S1 ${randomUUID()}` } })).id;
+    const id = await create({ amountCents: 1_000_000, dueAt: "2026-10-30T17:00:00.000Z" });
+    const stop = stopOnce("lockExpenseRow");
+    const payment = pay(id, 300_000);
+    await stop.reached;
+    // Mientras el abono espera, el gasto pasa a tener proveedor.
+    expect((await patch(id, { supplierId: s1 })).status).toBe(200);
+    stop.release();
+    const paid = await payment;
+    expect(paid.status).toBe(201);
+    const rows = await db.expensePayment.findMany({ where: { expenseId: id } });
+    expect(rows).toHaveLength(1);
+    // Con proveedor, todo abono es un comprobante de egreso del proveedor.
+    expect(rows[0]!.supplierPaymentId).not.toBeNull();
+    expect((await db.expense.findUniqueOrThrow({ where: { id } })).paidCents).toBe(300_000);
+  });
+
+  it("la base de datos interrumpe una transacción (interbloqueo): la ruta reintenta y, si no puede, responde 409 controlado", async () => {
+    const id = await create({ amountCents: 200_000 });
+    const target = db as unknown as { $transaction: (...x: unknown[]) => unknown };
+    const original = target.$transaction;
+    const real = original.bind(db);
+    let failures = 2;
+    const deadlock = Object.assign(new Error("deadlock detected"), { code: "P2034" });
+    target.$transaction = (...args: unknown[]) => {
+      if (failures-- > 0) return Promise.reject(deadlock);
+      return real(...args);
+    };
+    try {
+      expect((await patch(id, { amountCents: 250_000 })).status).toBe(200);
+      failures = 99;
+      const busy = await patch(id, { amountCents: 260_000 });
+      expect(busy).toEqual({ status: 409, body: { error: "expense_busy" } });
+      const busyPay = await pay(id, 1_000);
+      expect(busyPay).toEqual({ status: 409, body: { error: "expense_busy" } });
+    } finally {
+      target.$transaction = original;
+    }
+    expect((await db.expense.findUniqueOrThrow({ where: { id } })).amountCents).toBe(250_000);
+  });
 });
+
+describe("el camino normal no cambia (edición, abono y copia recurrente)", () => {
+  it("una edición, un abono con proveedor y uno sin proveedor dan los importes y comprobantes de siempre", async () => {
+    const s1 = (await db.supplier.create({ data: { restaurantId: scope.restaurantId, name: `N ${randomUUID()}` } })).id;
+    const id = await create({ subtotalCents: 100_000_000, ivaPct: 19, supplierId: s1, dueAt: "2026-10-30T17:00:00.000Z" });
+    const edited = await patch(id, { subtotalCents: 120_000_000, ivaPct: 19 });
+    expect(edited.status).toBe(200);
+    expect(await db.expense.findUniqueOrThrow({ where: { id } })).toMatchObject({ baseCents: 120_000_000, ivaCents: 22_800_000, amountCents: 120_000_000, payableCents: 142_800_000 });
+    expect((await pay(id, 42_800_000)).status).toBe(201);
+    const withSupplier = await db.expensePayment.findMany({ where: { expenseId: id } });
+    expect(withSupplier.map((p) => [p.amountCents, p.supplierPaymentId != null])).toEqual([[42_800_000, true]]);
+    const plain = await create({ amountCents: 500_000, dueAt: "2026-10-30T17:00:00.000Z" });
+    expect((await pay(plain, 500_000)).status).toBe(201);
+    expect(await db.expense.findUniqueOrThrow({ where: { id: plain } })).toMatchObject({ paidCents: 500_000, paidAt: expect.any(Date) });
+    expect((await db.expensePayment.findMany({ where: { expenseId: plain } })).map((p) => [p.amountCents, p.supplierPaymentId])).toEqual([[500_000, null]]);
+  });
+});
+

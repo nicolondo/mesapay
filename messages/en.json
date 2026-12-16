@@ -9750,7 +9750,8 @@
     "errExpenseLinesRequired": "This expense has several items: reopen it and edit them.",
     "errExpenseLineAccount": "One of the accounts is not in your chart of accounts.",
     "expenseItemAmountMissing": "Enter this item's amount.",
-    "errExpenseAmountTooLarge": "The expense exceeds the maximum that can be recorded ({max}). Split it into several expenses."
+    "errExpenseAmountTooLarge": "The expense exceeds the maximum that can be recorded ({max}). Split it into several expenses.",
+    "errExpenseBusy": "Someone else is changing this expense right now. Try again in a few seconds."
   },
   "opDian": {
     "title": "DIAN electronic invoicing",

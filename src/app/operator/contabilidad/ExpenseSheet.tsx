@@ -240,6 +240,7 @@ export const API_ERROR_KEYS: Record<string, string> = {
   line_invalid: "errExpenseLinesInvalid",
   lines_required: "errExpenseLinesRequired",
   line_account_not_found: "errExpenseLineAccount",
+  expense_busy: "errExpenseBusy",
 };
 
 /** Tarifa en bps → "2,5" (separador del idioma; reteICA 41,4 bps → "0,414"). */

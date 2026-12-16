@@ -5,13 +5,16 @@
 // de retención del comercio (tarifa, cuenta), si el IVA es descontable y
 // que la cuenta de cada retención exista en el plan.
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
+
+/** El cliente global o el de una transacción. */
+type DbClient = Prisma.TransactionClient | typeof db;
 import { resolvePostableCode } from "./chart";
 import { ENGINE } from "./engineCodes";
 import {
   EXPENSE_DOCUMENT_TYPES,
   EXPENSE_INPUT_MAX_CENTS,
-  EXPENSE_MAX_CENTS,
   expenseAmounts,
   expenseTaxError,
   retentionAmountCents,
@@ -38,7 +41,6 @@ import {
   type ResolvedExpenseLine,
 } from "./expenseLines";
 
-const cents = z.number().int().min(0).max(EXPENSE_MAX_CENTS);
 /** Un monto que se lee para luego decir, si pasa del tope, `amount_too_large` (ver EXPENSE_INPUT_MAX_CENTS). */
 const amount = z.number().int().min(0).max(EXPENSE_INPUT_MAX_CENTS);
 
@@ -48,7 +50,8 @@ export const expenseRetentionInputSchema = z
     conceptId: z.string().min(1).nullable().optional(),
     /** Id de una `ExpenseRetention` del MISMO gasto (concepto ya borrado). */
     sourceId: z.string().min(1).nullable().optional(),
-    amountCents: cents,
+    // Una retención mayor que su base se rechaza con su motivo (`retention_exceeds_base`).
+    amountCents: amount,
   })
   .refine((r) => Boolean(r.conceptId) !== Boolean(r.sourceId));
 
@@ -107,7 +110,7 @@ export const expenseBodySchema = z.object({
   lines: z.array(expenseLineInputSchema).min(1).max(EXPENSE_MAX_LINES).optional(),
   /** Descuento de PIE: % entero (manda) o valor fijo; se prorratea entre las líneas. */
   footerDiscountPct: z.number().int().min(0).max(100).nullable().optional(),
-  footerDiscountCents: cents.nullable().optional(),
+  footerDiscountCents: amount.nullable().optional(),
   date: z.string().datetime(),
   supplierId: z.string().min(1).nullable().optional(),
   costCenterId: z.string().min(1).nullable().optional(),
@@ -296,16 +299,23 @@ export async function resolveExpenseTaxes(args: {
   hasSupplier: boolean;
   /** Retenciones guardadas del gasto (PATCH): para las de un concepto borrado. */
   existing?: readonly StoredRetention[];
+  /**
+   * Dentro de una transacción: su conexión y el índice del plan ya cargado
+   * (no se pide otra conexión del pool mientras se sostienen candados).
+   */
+  client?: DbClient;
+  accountIndex?: ReadonlyMap<string, AccountIndexEntry>;
 }): Promise<ResolvedExpenseTaxes> {
   const { restaurantId, payload } = args;
+  const client = args.client ?? db;
   const inputs = payload.retentions.filter((r) => r.amountCents > 0);
   const conceptIds = [...new Set(inputs.map((r) => r.conceptId).filter((id): id is string => Boolean(id)))];
-  const [concepts, index] = await Promise.all([
-    conceptIds.length
-      ? db.retentionConcept.findMany({ where: { restaurantId, id: { in: conceptIds } } })
-      : Promise.resolve([]),
-    inputs.length ? loadAccountIndex(restaurantId) : Promise.resolve(new Map<string, AccountIndexEntry>()),
-  ]);
+  const concepts = conceptIds.length
+    ? await client.retentionConcept.findMany({ where: { restaurantId, id: { in: conceptIds } } })
+    : [];
+  const index = !inputs.length
+    ? new Map<string, AccountIndexEntry>()
+    : (args.accountIndex ?? (await loadAccountIndex(restaurantId)));
   const conceptById = new Map(concepts.map((c) => [c.id, c]));
   const existingById = new Map((args.existing ?? []).map((r) => [r.id, r]));
 
@@ -411,12 +421,15 @@ export async function expenseLineRefsError(
   restaurantId: string,
   lines: readonly { accountCode: string | null; costCenterId: string | null }[],
   allowedCodes: ReadonlySet<string> = new Set(),
+  /** Dentro de una transacción: su conexión y el índice del plan ya cargado. */
+  opts: { client?: DbClient; accountIndex?: ReadonlyMap<string, AccountIndexEntry> } = {},
 ): Promise<"line_account_not_found" | "invalid" | null> {
+  const client = opts.client ?? db;
   const codes = [...new Set(lines.map((l) => l.accountCode).filter((c): c is string => Boolean(c) && !allowedCodes.has(c!)))];
   const centers = [...new Set(lines.map((l) => l.costCenterId).filter((c): c is string => Boolean(c)))];
   if (codes.length > 0) {
-    const index = await loadAccountIndex(restaurantId);
-    const rows = await db.ledgerAccount.findMany({
+    const index = opts.accountIndex ?? (await loadAccountIndex(restaurantId));
+    const rows = await client.ledgerAccount.findMany({
       where: { restaurantId, code: { in: codes } },
       select: { code: true, type: true, active: true },
     });
@@ -428,7 +441,7 @@ export async function expenseLineRefsError(
     if (codes.some((c) => !usable(c))) return "line_account_not_found";
   }
   if (centers.length > 0) {
-    const owned = await db.costCenter.count({ where: { restaurantId, id: { in: centers } } });
+    const owned = await client.costCenter.count({ where: { restaurantId, id: { in: centers } } });
     if (owned !== centers.length) return "invalid";
   }
   return null;

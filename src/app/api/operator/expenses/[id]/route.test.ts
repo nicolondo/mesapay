@@ -33,6 +33,13 @@ vi.mock("@/lib/db", () => {
     restaurant: { findUnique: (...a: unknown[]) => m.restaurantFind(...a) },
     expenseRetention: { deleteMany: m.retDelete, createMany: m.retCreate },
     expenseLine: { deleteMany: m.lineDelete, createMany: m.lineCreate },
+    // Dentro de la transacción, el cálculo usa SU conexión (no otra del pool).
+    retentionConcept: { findMany: (...a: unknown[]) => m.concepts(...a) },
+    ledgerAccount: {
+      findMany: async (args: { where: { code: { in: string[] } } }) =>
+        args.where.code.in.filter((c) => ["236505", "514505"].includes(c)).map((code) => ({ code, type: code.startsWith("5") ? "gasto" : "pasivo", active: true })),
+    },
+    costCenter: { count: async () => 0 },
   };
   return {
     db: {

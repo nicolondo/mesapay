@@ -9750,7 +9750,8 @@
     "errExpenseLinesRequired": "Este gasto tiene varios ítems: vuelve a abrirlo y edítalos.",
     "errExpenseLineAccount": "Una de las cuentas no está en tu plan de cuentas.",
     "expenseItemAmountMissing": "Escribe el valor de este ítem.",
-    "errExpenseAmountTooLarge": "El gasto supera el máximo que se puede registrar ({max}). Divídelo en varios gastos."
+    "errExpenseAmountTooLarge": "El gasto supera el máximo que se puede registrar ({max}). Divídelo en varios gastos.",
+    "errExpenseBusy": "Otra persona está cambiando este gasto en este momento. Vuelve a intentarlo en unos segundos."
   },
   "opDian": {
     "title": "Facturación electrónica DIAN",

@@ -1,5 +1,6 @@
 import { secureApi } from "@/lib/secureApi";
 import { EXPENSE_TX_OPTS, lockExpenseRow } from "@/lib/erp/expenseLocks";
+import { ExpenseBusyError, RetryWithFreshData, runExpenseTx } from "@/lib/erp/expenseTxRetry";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/auth";
@@ -71,100 +72,130 @@ async function POSTHandler(
   // Gasto CON proveedor: el abono es un comprobante de egreso de UNA factura
   // (misma lógica, consecutivo y asiento que «Pagar a proveedor»). Sin
   // proveedor no hay comprobante: sigue como abono suelto.
-  const owner = await db.expense.findUnique({
-    where: { id },
-    select: { restaurantId: true, supplierId: true, recurring: true },
-  });
-  if (owner && owner.restaurantId === ctx.restaurantId && owner.supplierId && !owner.recurring) {
-    const paidAt = b.paidAt ? new Date(b.paidAt) : new Date();
+  // Cada intento relee el gasto para elegir su camino (y sus candados). Ya
+  // bajo candado se comprueba que el camino siga siendo el correcto: si el
+  // gasto cambió de proveedor entre tanto, el intento se repite desde cero
+  // con los datos frescos (ver expenseTxRetry.ts), nunca se registra un
+  // abono suelto en un gasto con proveedor ni se pide un candado fuera de
+  // orden.
+  const attempt = async () => {
+    const owner = await db.expense.findUnique({
+      where: { id },
+      select: { restaurantId: true, supplierId: true, recurring: true },
+    });
+    if (owner && owner.restaurantId === ctx.restaurantId && owner.supplierId && !owner.recurring) {
+      // Gasto CON proveedor: el abono es un comprobante de egreso de UNA
+      // factura (misma lógica, consecutivo y asiento que «Pagar a
+      // proveedor»). Candados: cuentas por pagar del proveedor → filas.
+      const paidAt = b.paidAt ? new Date(b.paidAt) : new Date();
+      try {
+        const voucher = await createSupplierPayment(
+          ctx.restaurantId,
+          {
+            supplierId: owner.supplierId,
+            date: bogotaBusinessDateIso(paidAt),
+            accountCode: b.accountCode,
+            note: b.note || null,
+            amountCents: b.amountCents,
+            docs: [{ kind: "expense", id }],
+            credits: [],
+          },
+          session?.user?.id ?? null,
+          { anyAccount: true },
+        );
+        const [payment, expense] = await Promise.all([
+          db.expensePayment.findFirstOrThrow({ where: { supplierPaymentId: voucher.id, expenseId: id } }),
+          db.expense.findUniqueOrThrow({
+            where: { id },
+            include: { ...EXPENSE_INCLUDE, payments: { orderBy: { paidAt: "desc" } } },
+          }),
+        ]);
+        return NextResponse.json({ payment, expense, voucher: { id: voucher.id, number: voucher.number } }, { status: 201 });
+      } catch (err) {
+        if (err instanceof SupplierCreditError) {
+          // El documento ya no está entre lo que se le debe a ESE proveedor:
+          // si el gasto cambió de proveedor (o pasó a plantilla), otro intento.
+          if (err.code === "plan_changed") {
+            const now = await db.expense.findUnique({ where: { id }, select: { supplierId: true, recurring: true } });
+            if (!now || now.supplierId !== owner.supplierId || now.recurring !== owner.recurring) {
+              throw new RetryWithFreshData("supplier_changed");
+            }
+          }
+          const code = err.code === "plan_changed" ? "exceeds_balance" : err.code === "account_invalid" ? "account_not_found" : err.code;
+          return NextResponse.json({ error: code }, { status: code === "exceeds_balance" || code === "account_not_found" ? 400 : err.status });
+        }
+        throw err;
+      }
+    }
+
     try {
-      const voucher = await createSupplierPayment(
-        ctx.restaurantId,
-        {
-          supplierId: owner.supplierId,
-          date: bogotaBusinessDateIso(paidAt),
-          accountCode: b.accountCode,
-          note: b.note || null,
-          amountCents: b.amountCents,
-          docs: [{ kind: "expense", id }],
-          credits: [],
-        },
-        session?.user?.id ?? null,
-        { anyAccount: true },
-      );
-      const [payment, expense] = await Promise.all([
-        db.expensePayment.findFirstOrThrow({ where: { supplierPaymentId: voucher.id, expenseId: id } }),
-        db.expense.findUniqueOrThrow({
+      const result = await db.$transaction(async (tx) => {
+        // La fila del gasto bajo candado ANTES de leer su saldo (ver
+        // expenseLocks.ts): dos abonos a la vez, o un abono y una edición, se
+        // serializan y el segundo ve lo que dejó el primero.
+        if (!(await lockExpenseRow(tx, ctx.restaurantId, id))) throw new PayError("not_found", 404);
+        const expense = await tx.expense.findUnique({
           where: { id },
+          select: {
+            restaurantId: true,
+            supplierId: true,
+            amountCents: true,
+            payableCents: true,
+            paidCents: true,
+            recurring: true,
+          },
+        });
+        if (!expense || expense.restaurantId !== ctx.restaurantId) {
+          throw new PayError("not_found", 404);
+        }
+        // Ya bajo candado: si el gasto recibió proveedor entre tanto, su
+        // abono va por el comprobante de egreso (otro intento, desde cero).
+        if (expense.supplierId && !expense.recurring) throw new RetryWithFreshData("supplier_assigned");
+        // Las plantillas no son un gasto real, no tienen saldo que pagar.
+        if (expense.recurring) throw new PayError("wrong_status", 409);
+
+        const payable = expensePayableCents(expense);
+        const outstanding = payable - expense.paidCents;
+        if (b.amountCents > outstanding) {
+          throw new PayError("exceeds_balance", 400);
+        }
+
+        const paidAt = b.paidAt ? new Date(b.paidAt) : new Date();
+        const payment = await tx.expensePayment.create({
+          data: {
+            restaurantId: ctx.restaurantId,
+            expenseId: id,
+            amountCents: b.amountCents,
+            paidAt,
+            accountCode: b.accountCode,
+            note: b.note || null,
+            createdById: session?.user?.id ?? null,
+          },
+        });
+        const newPaid = expense.paidCents + b.amountCents;
+        const updated = await tx.expense.update({
+          where: { id },
+          data: {
+            paidCents: newPaid,
+            paidAt: newPaid >= payable ? paidAt : null,
+          },
           include: { ...EXPENSE_INCLUDE, payments: { orderBy: { paidAt: "desc" } } },
-        }),
-      ]);
-      return NextResponse.json({ payment, expense, voucher: { id: voucher.id, number: voucher.number } }, { status: 201 });
+        });
+        return { payment, expense: updated };
+      }, EXPENSE_TX_OPTS);
+      return NextResponse.json(result, { status: 201 });
     } catch (err) {
-      if (err instanceof SupplierCreditError) {
-        const code = err.code === "plan_changed" ? "exceeds_balance" : err.code === "account_invalid" ? "account_not_found" : err.code;
-        return NextResponse.json({ error: code }, { status: code === "exceeds_balance" || code === "account_not_found" ? 400 : err.status });
+      if (err instanceof PayError) {
+        return NextResponse.json({ error: err.code }, { status: err.status });
       }
       throw err;
     }
-  }
+  };
 
   try {
-    const result = await db.$transaction(async (tx) => {
-      // La fila del gasto bajo candado ANTES de leer su saldo (ver
-      // expenseLocks.ts): dos abonos a la vez, o un abono y una edición, se
-      // serializan y el segundo ve lo que dejó el primero.
-      if (!(await lockExpenseRow(tx, ctx.restaurantId, id))) throw new PayError("not_found", 404);
-      const expense = await tx.expense.findUnique({
-        where: { id },
-        select: {
-          restaurantId: true,
-          amountCents: true,
-          payableCents: true,
-          paidCents: true,
-          recurring: true,
-        },
-      });
-      if (!expense || expense.restaurantId !== ctx.restaurantId) {
-        throw new PayError("not_found", 404);
-      }
-      // Las plantillas no son un gasto real, no tienen saldo que pagar.
-      if (expense.recurring) throw new PayError("wrong_status", 409);
-
-      const payable = expensePayableCents(expense);
-      const outstanding = payable - expense.paidCents;
-      if (b.amountCents > outstanding) {
-        throw new PayError("exceeds_balance", 400);
-      }
-
-      const paidAt = b.paidAt ? new Date(b.paidAt) : new Date();
-      const payment = await tx.expensePayment.create({
-        data: {
-          restaurantId: ctx.restaurantId,
-          expenseId: id,
-          amountCents: b.amountCents,
-          paidAt,
-          accountCode: b.accountCode,
-          note: b.note || null,
-          createdById: session?.user?.id ?? null,
-        },
-      });
-      const newPaid = expense.paidCents + b.amountCents;
-      const updated = await tx.expense.update({
-        where: { id },
-        data: {
-          paidCents: newPaid,
-          paidAt: newPaid >= payable ? paidAt : null,
-        },
-        include: { ...EXPENSE_INCLUDE, payments: { orderBy: { paidAt: "desc" } } },
-      });
-      return { payment, expense: updated };
-    }, EXPENSE_TX_OPTS);
-    return NextResponse.json(result, { status: 201 });
+    return await runExpenseTx(attempt);
   } catch (err) {
-    if (err instanceof PayError) {
-      return NextResponse.json({ error: err.code }, { status: err.status });
-    }
+    if (err instanceof ExpenseBusyError) return NextResponse.json({ error: "expense_busy" }, { status: 409 });
     throw err;
   }
 }

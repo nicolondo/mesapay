@@ -21,6 +21,21 @@ import {
 import { computeRetentions, conceptRateBps, conceptRatePpm, rateColumns } from "./retencionesCore";
 import { loadAccountIndex, type AccountIndexEntry } from "./ledger";
 import { POSSIBLE_DUPLICATE_MODES } from "./documentNumber";
+import type { DiscountInput } from "./purchaseDiscount";
+import {
+  EXPENSE_LINES_INCLUDE,
+  EXPENSE_MAX_LINES,
+  effectiveExpenseLines,
+  expenseLinesError,
+  headerIvaPct,
+  mainLineIndex,
+  resolveExpenseLines,
+  storedLineDiscount,
+  type ExpenseHeaderForLines,
+  type ExpenseLineInput,
+  type ExpenseLinesError,
+  type ResolvedExpenseLine,
+} from "./expenseLines";
 
 const cents = z.number().int().min(0).max(EXPENSE_MAX_CENTS);
 
@@ -35,6 +50,23 @@ export const expenseRetentionInputSchema = z
   .refine((r) => Boolean(r.conceptId) !== Boolean(r.sourceId));
 
 export type ExpenseRetentionInput = z.infer<typeof expenseRetentionInputSchema>;
+
+const accountCodeSchema = z.string().trim().min(4).max(10);
+
+/** Un ítem del gasto (ver expenseLines.ts). El servidor recalcula todo. */
+export const expenseLineInputSchema = z.object({
+  description: z.string().trim().max(300).nullable().optional(),
+  /** Cuenta del PUC del comercio. null = la que se deduce de la categoría. */
+  accountCode: accountCodeSchema.nullable().optional(),
+  costCenterId: z.string().min(1).max(64).nullable().optional(),
+  subtotalCents: z.number().int().min(1).max(EXPENSE_MAX_CENTS),
+  discountPct: z.number().int().min(0).max(100).nullable().optional(),
+  discountCents: cents.nullable().optional(),
+  ivaPct: z.number().int().min(0).max(100).optional(),
+  /** IVA impreso de la línea: manda sobre la tarifa. null = calcular. */
+  ivaCents: cents.nullable().optional(),
+  incCents: cents.optional(),
+});
 
 export const expenseBodySchema = z.object({
   category: z.string().trim().min(1).max(60),
@@ -63,13 +95,23 @@ export const expenseBodySchema = z.object({
     .regex(/^\/uploads\/gasto-[a-f0-9]{16}\.(pdf|jpg|png|webp)$/)
     .nullable()
     .optional(),
+  /**
+   * Ítems del gasto (como las líneas de una orden de compra). Si vienen,
+   * mandan sobre los montos de cabecera de arriba (`subtotalCents`,
+   * `ivaPct`…, que siguen valiendo para UNA línea) y la cuenta y el centro
+   * de la cabecera salen de la línea principal.
+   */
+  lines: z.array(expenseLineInputSchema).min(1).max(EXPENSE_MAX_LINES).optional(),
+  /** Descuento de PIE: % entero (manda) o valor fijo; se prorratea entre las líneas. */
+  footerDiscountPct: z.number().int().min(0).max(100).nullable().optional(),
+  footerDiscountCents: cents.nullable().optional(),
   date: z.string().datetime(),
   supplierId: z.string().min(1).nullable().optional(),
   costCenterId: z.string().min(1).nullable().optional(),
   recurring: z.boolean().optional(),
   recurringDay: z.number().int().min(1).max(28).nullable().optional(),
   /** Cuenta del PUC a la que se carga el gasto. null = derivar de la categoría. */
-  accountCode: z.string().trim().min(4).max(10).nullable().optional(),
+  accountCode: accountCodeSchema.nullable().optional(),
   /** Vencimiento, si queda debiéndose. */
   dueAt: z.string().datetime().nullable().optional(),
   /**
@@ -98,8 +140,16 @@ export function bodyTouchesAmounts(b: Partial<ExpenseBody>): boolean {
     b.ivaPct !== undefined ||
     b.ivaCents !== undefined ||
     b.incCents !== undefined ||
-    b.retentions !== undefined
+    b.retentions !== undefined ||
+    b.lines !== undefined ||
+    b.footerDiscountPct !== undefined ||
+    b.footerDiscountCents !== undefined
   );
+}
+
+/** ¿El cuerpo trae cuenta o centro de costos de CABECERA (formato de una línea)? */
+export function bodyTouchesHeaderLine(b: Partial<ExpenseBody>): boolean {
+  return b.accountCode !== undefined || b.costCenterId !== undefined;
 }
 
 /** recurring ⇔ recurringDay van juntos. */
@@ -152,19 +202,20 @@ export type ExpenseRetentionRow = {
 /** Una retención guardada (para conservar la foto de un concepto ya borrado). */
 export type StoredRetention = ExpenseRetentionRow & { id: string };
 
-/** Lo que se le pasa al cálculo: montos del formulario (o del gasto, en un PATCH parcial). */
+/** Lo que se le pasa al cálculo: ítems y retenciones del formulario (o del gasto, en un PATCH parcial). */
 export type ExpenseTaxPayload = {
-  subtotalCents: number;
-  discountCents: number;
-  ivaPct: number;
-  ivaCents: number | null;
-  incCents: number;
+  lines: readonly ExpenseLineInput[];
+  /** Descuento de pie (prorrateado entre los ítems). */
+  footerDiscount: DiscountInput;
   retentions: readonly ExpenseRetentionInput[];
 };
 
 /** Campos de montos que se escriben en `Expense`. */
 export type ExpenseAmountFields = {
   amountCents: number;
+  /** Descuento de pie tal como se digitó (% entero) y su valor resuelto. */
+  footerDiscountPct?: number | null;
+  footerDiscountCents?: number;
   baseCents: number;
   discountCents: number;
   ivaPct: number;
@@ -217,8 +268,17 @@ export function retentionAccountFor(
 }
 
 export type ResolvedExpenseTaxes =
-  | { ok: true; fields: ExpenseAmountFields; retentions: ExpenseRetentionRow[]; amounts: ExpenseAmounts }
-  | { ok: false; error: ExpenseTaxError | "retention_not_found" };
+  | {
+      ok: true;
+      fields: ExpenseAmountFields;
+      retentions: ExpenseRetentionRow[];
+      amounts: ExpenseAmounts;
+      /** Ítems resueltos, en orden (se guardan en `ExpenseLine`). */
+      lines: ResolvedExpenseLine[];
+      /** Cuenta y centro de la cabecera: los de la línea principal. */
+      header: { accountCode: string | null; costCenterId: string | null };
+    }
+  | { ok: false; error: ExpenseTaxError | ExpenseLinesError | "retention_not_found" };
 
 /**
  * Del formulario a lo que se guarda: resuelve cada retención contra SU
@@ -246,9 +306,23 @@ export async function resolveExpenseTaxes(args: {
   const conceptById = new Map(concepts.map((c) => [c.id, c]));
   const existingById = new Map((args.existing ?? []).map((r) => [r.id, r]));
 
+  // Los ítems primero: el documento es su suma (expenseLines.ts).
+  const resolved = resolveExpenseLines(payload.lines, payload.footerDiscount, args.ivaDeductible);
+  const linesError = expenseLinesError(resolved);
+  if (linesError) return { ok: false, error: linesError };
+  const t = resolved.totals;
+  const doc = {
+    subtotalCents: t.subtotalCents,
+    discountCents: t.discountCents,
+    ivaPct: headerIvaPct(resolved.lines),
+    // El IVA del documento es la suma del de sus líneas (cada una ya redondeada).
+    ivaCents: t.ivaCents,
+    incCents: t.incCents,
+  };
+
   // Montos sin retenciones primero: la base de cada retención depende de
   // la base y el IVA del gasto.
-  const pre = expenseAmounts({ ...payload, ivaDeductible: args.ivaDeductible, retentions: [] });
+  const pre = expenseAmounts({ ...doc, ivaDeductible: args.ivaDeductible, retentions: [] });
   const rows: ExpenseRetentionRow[] = [];
   for (const r of inputs) {
     if (r.conceptId) {
@@ -280,29 +354,122 @@ export async function resolveExpenseTaxes(args: {
       });
     }
   }
-  const amounts = expenseAmounts({ ...payload, ivaDeductible: args.ivaDeductible, retentions: rows });
+  const amounts = expenseAmounts({ ...doc, ivaDeductible: args.ivaDeductible, retentions: rows });
   const error = expenseTaxError(amounts, { hasSupplier: args.hasSupplier, retentions: rows });
   if (error) return { ok: false, error };
-  return { ok: true, fields: amountFieldsOf(amounts, args.ivaDeductible), retentions: rows, amounts };
+  const main = resolved.lines[mainLineIndex(resolved.lines)]!;
+  return {
+    ok: true,
+    fields: {
+      ...amountFieldsOf(amounts, args.ivaDeductible),
+      footerDiscountPct: resolved.footerDiscountPct,
+      footerDiscountCents: t.footerDiscountCents,
+    },
+    retentions: rows,
+    amounts,
+    lines: resolved.lines,
+    header: { accountCode: main.accountCode, costCenterId: main.costCenterId },
+  };
 }
 
-/** Del cuerpo de la API al payload del cálculo (null si no trae monto). */
+/** Filas de `ExpenseLine` listas para crear (con el gasto y el comercio). */
+export function expenseLineRows(lines: readonly ResolvedExpenseLine[], expenseId: string, restaurantId: string) {
+  return lines.map((l) => ({
+    expenseId,
+    restaurantId,
+    position: l.position,
+    description: l.description,
+    accountCode: l.accountCode,
+    costCenterId: l.costCenterId,
+    subtotalCents: l.subtotalCents,
+    discountPct: l.discountPct,
+    discountCents: l.discountCents,
+    orderDiscountCents: l.orderDiscountCents,
+    baseCents: l.baseCents,
+    ivaPct: l.ivaPct,
+    ivaCents: l.ivaCents,
+    incCents: l.incCents,
+    costCents: l.costCents,
+  }));
+}
+
+/**
+ * Cuentas y centros de costos de los ítems: TODOS del comercio. Las cuentas
+ * deben existir en su plan (una inventada dejaría el asiento sin generar);
+ * las que ya tenía el gasto se aceptan aunque luego se hayan desactivado,
+ * para poder editar otra cosa de un gasto viejo.
+ */
+export async function expenseLineRefsError(
+  restaurantId: string,
+  lines: readonly { accountCode: string | null; costCenterId: string | null }[],
+  allowedCodes: ReadonlySet<string> = new Set(),
+): Promise<"account_not_found" | "invalid" | null> {
+  const codes = [...new Set(lines.map((l) => l.accountCode).filter((c): c is string => Boolean(c) && !allowedCodes.has(c!)))];
+  const centers = [...new Set(lines.map((l) => l.costCenterId).filter((c): c is string => Boolean(c)))];
+  if (codes.length > 0) {
+    const index = await loadAccountIndex(restaurantId);
+    if (codes.some((c) => !index.has(c))) return "account_not_found";
+  }
+  if (centers.length > 0) {
+    const owned = await db.costCenter.count({ where: { restaurantId, id: { in: centers } } });
+    if (owned !== centers.length) return "invalid";
+  }
+  return null;
+}
+
+/** Descuento de pie del cuerpo (el % manda). */
+export function footerDiscountFromBody(b: Partial<ExpenseBody>): DiscountInput {
+  return { pct: b.footerDiscountPct ?? null, cents: b.footerDiscountCents ?? null };
+}
+
+/**
+ * Del cuerpo de la API al payload del cálculo (null si no trae monto). Con
+ * `lines` manda la lista de ítems; el formato de antes (montos de cabecera)
+ * es UN ítem con la cuenta y el centro de la cabecera.
+ */
 export function taxPayloadFromBody(b: Partial<ExpenseBody>): ExpenseTaxPayload | null {
+  if (b.lines !== undefined) {
+    return { lines: b.lines, footerDiscount: footerDiscountFromBody(b), retentions: b.retentions ?? [] };
+  }
+  const header = { accountCode: b.accountCode ?? null, costCenterId: b.costCenterId ?? null };
   if (b.subtotalCents !== undefined) {
     return {
-      subtotalCents: b.subtotalCents,
-      discountCents: b.discountCents ?? 0,
-      ivaPct: b.ivaPct ?? 0,
-      ivaCents: b.ivaCents ?? null,
-      incCents: b.incCents ?? 0,
+      lines: [{
+        ...header,
+        subtotalCents: b.subtotalCents,
+        discountCents: b.discountCents ?? 0,
+        ivaPct: b.ivaPct ?? 0,
+        ivaCents: b.ivaCents ?? null,
+        incCents: b.incCents ?? 0,
+      }],
+      footerDiscount: { pct: null, cents: null },
       retentions: b.retentions ?? [],
     };
   }
   if (b.amountCents !== undefined) {
     // Formulario sin impuestos: el valor es base, costo y total a pagar.
-    return { subtotalCents: b.amountCents, discountCents: 0, ivaPct: 0, ivaCents: null, incCents: 0, retentions: [] };
+    return { lines: [{ ...header, subtotalCents: b.amountCents }], footerDiscount: { pct: null, cents: null }, retentions: [] };
   }
   return null;
+}
+
+/** Los ítems que VALEN de un gasto guardado, como si los mandara el formulario. */
+export function storedLineInputs(e: ExpenseHeaderForLines): ExpenseLineInput[] {
+  return effectiveExpenseLines(e).map((l) => {
+    const d = storedLineDiscount(l);
+    return {
+      description: l.description,
+      accountCode: l.accountCode,
+      costCenterId: l.costCenterId,
+      subtotalCents: l.subtotalCents,
+      discountPct: d.pct ?? null,
+      discountCents: d.cents ?? null,
+      ivaPct: l.ivaPct,
+      // El IVA guardado ya es el documental (impreso o por tarifa).
+      ivaCents: l.ivaCents,
+      incCents: l.incCents,
+    };
+  });
 }
 
 // ── Copias de plantillas recurrentes ──────────────────────────────────────
@@ -343,6 +510,8 @@ export function templateCopyTaxes(
   t: TemplateTaxSource,
   uvtCents: number,
 ): { fields: ExpenseAmountFields; retentions: ExpenseRetentionRow[] } {
+  // Los ítems de la copia son los de la plantilla tal cual (mismos montos):
+  // ver `templateCopyLines`. Acá sólo se recalculan las retenciones.
   // Plantilla anterior a los impuestos: valor plano.
   if (!(t.baseCents > 0)) {
     const plain = expenseAmounts({ subtotalCents: t.amountCents, ivaDeductible: t.ivaDeductible });
@@ -406,9 +575,47 @@ export function templateCopyTaxes(
   return { fields: amountFieldsOf(amounts, t.ivaDeductible), retentions: rows };
 }
 
+/**
+ * Ítems de la COPIA de una plantilla: los de la plantilla tal cual (cuenta,
+ * centro, valores e impuestos; el IVA guardado ya es el documental), en su
+ * orden. Una plantilla sin filas (anterior a los ítems) da UNA línea con su
+ * cabecera. Σ líneas = los montos de cabecera que pone `templateCopyTaxes`.
+ */
+export function templateCopyLines(t: ExpenseHeaderForLines & { ivaDeductible: boolean }): ResolvedExpenseLine[] {
+  return effectiveExpenseLines(t).map((l, i) => {
+    const deductible = l.ivaCents - l.nonDeductibleIvaCents;
+    return {
+      position: i,
+      description: l.description,
+      accountCode: l.accountCode,
+      costCenterId: l.costCenterId,
+      subtotalCents: l.subtotalCents,
+      discountPct: l.discountPct,
+      discountCents: l.discountCents,
+      orderDiscountCents: l.orderDiscountCents,
+      baseCents: l.baseCents,
+      ivaPct: l.ivaPct,
+      ivaCents: l.ivaCents,
+      incCents: l.incCents,
+      deductibleIvaCents: deductible,
+      nonDeductibleIvaCents: l.nonDeductibleIvaCents,
+      costCents: l.costCents,
+    };
+  });
+}
+
 /** Prisma include de un gasto con todo lo que muestra la pantalla. */
 export const EXPENSE_INCLUDE = {
   supplier: { select: { id: true, name: true, taxId: true } },
   costCenter: { select: { id: true, name: true } },
   retentions: { orderBy: { createdAt: "asc" as const } },
+  lines: EXPENSE_LINES_INCLUDE,
 } as const;
+
+/**
+ * Un gasto para la pantalla: `lines` son las que VALEN (las filas o, en un
+ * gasto sin filas, la cabecera como una línea marcada `implicit`).
+ */
+export function withEffectiveLines<T extends ExpenseHeaderForLines>(e: T): Omit<T, "lines"> & { lines: ReturnType<typeof effectiveExpenseLines> } {
+  return { ...e, lines: effectiveExpenseLines(e) };
+}

@@ -6,6 +6,9 @@ import { SortHeaderButton } from "@/components/table/SortableTh";
 import { useClientTableSort } from "@/hooks/useClientTableSort";
 import { CHART_SORT_COLUMNS, sortChartHierarchy, type ChartSortColumn } from "@/lib/erp/chartHierarchySort";
 import { MobileTableSort } from "@/components/table/MobileTableSort";
+import { CHART_TYPE_KEY, filterChartTree } from "@/lib/erp/chartLabels";
+import { ExportMenu } from "@/components/export/ExportMenu";
+import { writeSortParams } from "@/lib/tableSort";
 
 type ImportIssue = {
   line: number;
@@ -50,7 +53,7 @@ const EMPTY_FORM: NewAccountForm = { parentCode: "", code: "", name: "" };
  * Plan de cuentas (PUC NIIF Grupo 2): catálogo jerárquico del comercio con
  * alta y edición de cuentas una por una (auxiliares con traslado de
  * movimientos), sugerencia con IA, importación del PUC del contador (CSV
- * pegado, aditivo) y export CSV reimportable.
+ * pegado, aditivo) y exportación a Excel (reimportable) o PDF.
  */
 export function PlanCuentasTab() {
   const t = useTranslations("opErp");
@@ -321,28 +324,21 @@ export function PlanCuentasTab() {
   const chartSortColsMobile = useMemo(() => chartSortCols.filter((c) => c.key !== "type"), [chartSortCols]);
   const filtered = useMemo(() => {
     if (!accounts) return [];
-    const term = q.trim().toLowerCase();
-    let base = accounts;
-    if (term) {
-      const keep = new Set<string>();
-      for (const a of accounts) {
-        if (a.code.includes(term) || a.name.toLowerCase().includes(term)) {
-          keep.add(a.code);
-          let p = a.parentCode;
-          while (p) {
-            keep.add(p);
-            p = byCode.get(p)?.parentCode ?? null;
-          }
-        }
-      }
-      base = accounts.filter((a) => keep.has(a.code));
-    }
+    const base = filterChartTree(accounts, q);
     // «Tipo» se ordena por la etiqueta que se lee, en el idioma activo.
     return sortChartHierarchy(base, sort, {
       locale,
       typeLabel: (type) => t(TYPE_KEY[type] ?? "ctypeOther"),
     });
-  }, [accounts, q, byCode, sort, locale, t]);
+  }, [accounts, q, sort, locale, t]);
+  // El archivo sale con la búsqueda y el orden de la tabla.
+  const exportHref = useMemo(() => {
+    const sp = new URLSearchParams();
+    if (q.trim()) sp.set("q", q.trim());
+    writeSortParams(sp, sort);
+    const qs = sp.toString();
+    return `${CHART_URL}/export${qs ? `?${qs}` : ""}`;
+  }, [q, sort]);
 
   if (err) {
     return <div className="text-sm text-danger">{t("cuentasError")}</div>;
@@ -378,13 +374,7 @@ export function PlanCuentasTab() {
         >
           {t("chartImportOpen")}
         </button>
-        <a
-          href={`${CHART_URL}/export`}
-          download="plan-de-cuentas.csv"
-          className="mp-btn mp-btn--ghost mp-btn--sm"
-        >
-          {t("chartExportCta")}
-        </a>
+        <ExportMenu href={exportHref} align="start" />
       </div>
 
       {notice && <p className="text-xs text-op-text">{notice}</p>}
@@ -790,11 +780,4 @@ const AI_WARN_KEY: Record<string, string> = {
   parent_postable: "chartAiWarn_parent_postable",
 };
 
-const TYPE_KEY: Record<string, string> = {
-  activo: "ctypeActivo",
-  pasivo: "ctypePasivo",
-  patrimonio: "ctypePatrimonio",
-  ingreso: "ctypeIngreso",
-  gasto: "ctypeGasto",
-  costo: "ctypeCosto",
-};
+const TYPE_KEY = CHART_TYPE_KEY;

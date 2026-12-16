@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { SortableTh } from "@/components/table/SortableTh";
 import { useClientTableSort } from "@/hooks/useClientTableSort";
+import { ExportMenu } from "@/components/export/ExportMenu";
+import { writeSortParams } from "@/lib/tableSort";
 import { ASSET_SORT_COLUMNS, sortAssetRows, type AssetSortColumn } from "@/lib/erp/accountingClientSort";
 import { MobileTableSort } from "@/components/table/MobileTableSort";
 import { useLocale, useTranslations } from "next-intl";
@@ -316,6 +318,12 @@ export function ActivosTab({ currency }: { currency: string }) {
   const [detail, setDetail] = useState<AssetDetail | null>(null);
   const [editing, setEditing] = useState(false);
   const { sort, setSort, toggle: toggleSort } = useClientTableSort<AssetSortColumn>();
+  const exportHref = useMemo(() => {
+    const sp = new URLSearchParams();
+    writeSortParams(sp, sort);
+    const qs = sp.toString();
+    return `/api/operator/accounting/activos/export${qs ? `?${qs}` : ""}`;
+  }, [sort]);
   const sortedAssets = useMemo(
     () => (data ? sortAssetRows(data.assets, sort, { locale }) : []),
     [data, sort, locale],
@@ -520,6 +528,10 @@ export function ActivosTab({ currency }: { currency: string }) {
           {t("assetsEmpty")}
         </div>
       ) : (
+        <>
+        <div className="flex justify-end">
+          <ExportMenu href={exportHref} />
+        </div>
         <div className="bg-op-surface border border-op-border rounded-2xl overflow-hidden">
           <MobileTableSort sort={sort} columns={assetSortCols} onSortChange={setSort} />
           {/* Tabla (md+): el scroll, si hace falta, queda dentro de la tarjeta. */}
@@ -622,6 +634,7 @@ export function ActivosTab({ currency }: { currency: string }) {
             ))}
           </div>
         </div>
+        </>
       )}
 
       {/* Detalle (sheet) */}

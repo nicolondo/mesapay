@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { SortableTh } from "@/components/table/SortableTh";
 import { useClientTableSort } from "@/hooks/useClientTableSort";
+import { ExportMenu } from "@/components/export/ExportMenu";
+import { writeSortParams } from "@/lib/tableSort";
 import { BANK_SORT_COLUMNS, sortBankLines, type BankSortColumn } from "@/lib/erp/accountingClientSort";
 import { MobileTableSort } from "@/components/table/MobileTableSort";
 import { useLocale, useTranslations } from "next-intl";
@@ -101,6 +103,12 @@ export function BancosTab({ currency }: { currency: string }) {
 
   const money = (c: number) => formatMoney(c, { currency, locale });
   const { sort, setSort, toggle: toggleSort } = useClientTableSort<BankSortColumn>();
+  const exportHref = useMemo(() => {
+    const sp = new URLSearchParams();
+    writeSortParams(sp, sort);
+    const qs = sp.toString();
+    return `/api/operator/accounting/bank/export${qs ? `?${qs}` : ""}`;
+  }, [sort]);
   const bankSortCols = useMemo(
     () =>
       BANK_SORT_COLUMNS.map((key) => ({
@@ -336,6 +344,10 @@ export function BancosTab({ currency }: { currency: string }) {
           {t("bankEmpty")}
         </div>
       ) : (
+        <>
+        <div className="flex justify-end">
+          <ExportMenu href={exportHref} />
+        </div>
         <div className="bg-op-surface border border-op-border rounded-2xl overflow-hidden">
           <div className="border-b border-op-border bg-op-bg px-4 py-2 font-mono text-[10px] tracking-wider uppercase text-op-muted">
             {t("bankPendingCount", { count: lines.length })}
@@ -493,6 +505,7 @@ export function BancosTab({ currency }: { currency: string }) {
             </div>
           ))}
         </div>
+        </>
       )}
     </div>
   );

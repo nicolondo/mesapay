@@ -14,8 +14,8 @@ import { fmtIsoDate } from "../_components/fmt";
 import { PrintButton } from "../_components/PrintButton";
 import { ReportPeriod } from "../_components/ReportPeriod";
 import {
-  CsvButton,
-  csvHref,
+  ExportButton,
+  reportExportHref,
   EmptyNote,
   FilterField,
   ReportCheck,
@@ -136,7 +136,7 @@ export default async function BalancePruebaPage({ searchParams }: { searchParams
       }
       actions={
         <>
-          <CsvButton href={csvHref("/api/operator/reports/trial-balance", filterParams)} />
+          <ExportButton href={reportExportHref("/api/operator/reports/trial-balance", filterParams)} />
           <PrintButton />
         </>
       }

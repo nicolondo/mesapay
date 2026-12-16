@@ -9,7 +9,8 @@ import type { ResultMovement } from "@/lib/erp/reports/incomeStatement";
  *   3. la consulta va con límites UTC (`hasta` exclusivo);
  *   4. el JSON trae la cascada con etiquetas traducidas, el resumen y los
  *      meses; la cascada depende del país del comercio;
- *   5. `format=csv` descarga con la nota del período, bandas y total.
+ *   5. `format=xlsx|pdf` descarga bandas, líneas y total (importes numéricos);
+ *      `format=csv` responde 410 (retirado).
  *
  * La exclusión de los asientos de cierre la hace SQL en
  * `queries.loadResultMovements` (mockeada aquí).
@@ -48,17 +49,13 @@ vi.mock("@/lib/erp/reports/queries", () => ({
 vi.mock("@/lib/billing/countries", () => ({
   getCurrencyForCountry: vi.fn(async (country: string | null) => (country === "MX" ? "MXN" : "COP")),
 }));
-vi.mock("next-intl/server", () => ({
-  getTranslations: vi.fn(async () => {
-    const t = (key: string, params?: Record<string, string | number>) =>
-      params ? `[${key}:${Object.values(params).join(",")}]` : `[${key}]`;
-    t.has = () => true;
-    return t;
-  }),
-  getLocale: vi.fn(async () => "es"),
-}));
+// Catálogo REAL: una clave que no exista en messages/es.json hace fallar la prueba.
+vi.mock("next-intl/server", async () => (await import("@/test/strictIntl")).strictIntlServer());
+
+vi.mock("@/lib/db", () => ({ db: { restaurant: { findUnique: async () => exportTenant } } }));
 
 import { GET } from "./route";
+import { dataRows, exportTenant, headerRow, pdfText, xlsxSheets } from "@/test/exportResponse";
 
 function get(query: string): Promise<Response> {
   const req = new Request(`http://localhost/api/operator/reports/income-statement${query}`);
@@ -108,7 +105,7 @@ describe("gate y validación", () => {
   it("400 invalid con fecha imposible, rango al revés o formato raro", async () => {
     expect((await get("?desde=2026-02-31")).status).toBe(400);
     expect((await get("?desde=2026-03-01&hasta=2026-02-01")).status).toBe(400);
-    expect((await get("?format=pdf")).status).toBe(400);
+    expect((await get("?format=docx")).status).toBe(400);
     expect(h.loadResultMovements).not.toHaveBeenCalled();
   });
 });
@@ -137,10 +134,10 @@ describe("JSON", () => {
     expect(cascade.map((r) => r.key)).toEqual([
       "ing", "costo-inv", "nat-05", "antes-imp", "imp", "neto", "ori-head", "ori-nota", "integral",
     ]);
-    expect(cascade[0]).toMatchObject({ label: "[isIncomeOrdinary]", code: "41", valueCents: 100_000 + 50_000 });
+    expect(cascade[0]).toMatchObject({ label: "Ingresos de actividades ordinarias", code: "41", valueCents: 100_000 + 50_000 });
     expect(cascade[2]).toMatchObject({ label: "Gastos de personal", code: "x05", valueCents: -15_000 });
-    expect(cascade[3]).toMatchObject({ label: "[isBeforeTax]", valueCents: 95_000 });
-    expect(cascade.at(-1)).toMatchObject({ label: "[isIntegral]", valueCents: 92_000 });
+    expect(cascade[3]).toMatchObject({ label: "Resultado antes de impuestos", valueCents: 95_000 });
+    expect(cascade.at(-1)).toMatchObject({ label: "Resultado integral total del período", valueCents: 92_000 });
     expect(body.months).toHaveLength(12);
     expect(body.months[0]).toMatchObject({ key: "2026-01", incomeCents: 100_000, resultCents: 50_000, partial: false });
     expect(body.months[1]).toMatchObject({ key: "2026-02", incomeCents: 50_000, resultCents: 42_000 });
@@ -165,28 +162,56 @@ describe("JSON", () => {
     expect(body.cascade.map((r: { key: string }) => r.key)).toEqual(["ing", "costo-inv", "otros-gastos", "neto"]);
     expect(body.summary.expensesCents).toBe(18_000);
     expect(body.summary.incomeTaxCents).toBe(0);
-    expect(body.issues).toEqual(["[isIssueGeneric]"]);
+    expect(body.issues).toEqual(["Clasificación por tipo de cuenta del plan: ingresos, costos y gastos. El impuesto a las ganancias y el otro resultado integral no se desglosan sin un mapa específico."]);
   });
 });
 
-describe("CSV", () => {
-  it("descarga con la nota del período y la moneda, encabezados traducidos, bandas y total", async () => {
+describe("exportación", () => {
+  it("CSV retirado: 410 explícito", async () => {
     const res = await get("?anio=2026&format=csv");
+    expect(res.status).toBe(410);
+    expect(await res.json()).toMatchObject({ error: "csv_removed" });
+  });
+
+  it("Excel: período del ejercicio, bandas en negrita, líneas con importes numéricos y total", async () => {
+    const res = await get("?anio=2026&format=xlsx");
     expect(res.status).toBe(200);
-    expect(res.headers.get("Content-Type")).toBe("text/csv; charset=utf-8");
     expect(res.headers.get("Content-Disposition")).toBe(
-      'attachment; filename="estado-resultado-2026-01-01-a-2026-12-31.csv"',
+      'attachment; filename="estado-resultado-2026-01-01-a-2026-12-31-casa-teresita.xlsx"',
     );
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
-    const lines = new TextDecoder().decode(bytes).split("\r\n");
-    expect(lines[0]).toMatch(/^\[isYearLabel:2026\] · \[periodLabel:.*\] · COP$/);
-    expect(lines[1]).toBe("[csvSection];[csvCode];[csvConcept];[colValueCurrency:COP]");
-    expect(lines[2]).toBe(";41;[isIncomeOrdinary];1500,00");
-    expect(lines).toContain(";x05;Gastos de personal;-150,00");
-    expect(lines).toContain(";;[isBeforeTax];950,00");
-    expect(lines.at(-1)).toBe("[isOriHead];;[isIntegral];920,00");
+    const sheets = await xlsxSheets(res);
+    const main = sheets[0]!;
+    expect(main.rows.some((r) => String(r[0]).startsWith("Periodo: Ejercicio 2026 · " + "Del "))).toBe(true);
+    expect(headerRow(main)).toEqual(["Código", "Concepto", "Valor"]);
+    const rows = dataRows(main);
+    expect(rows).toContainEqual(["41", "Ingresos de actividades ordinarias", 1500]);
+    expect(rows).toContainEqual(["x05", "Gastos de personal", -150]);
+    expect(rows).toContainEqual([undefined, "Resultado antes de impuestos", 950]);
+    expect(rows.at(-1)).toEqual([undefined, "Resultado integral total del período", 920]);
     // La nota «sin ORI» no lleva cifra y no sale.
-    expect(lines.some((l) => l.includes("[isOriNone]"))).toBe(false);
+    expect(rows.some((r) => r.includes("Sin movimientos en el grupo de otro resultado integral."))).toBe(false);
+  });
+
+  it("PDF: título, período y resultado integral", async () => {
+    const res = await get("?anio=2026&format=pdf");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/pdf");
+    const { text } = await pdfText(res);
+    expect(text).toContain("Estado de resultado");
+    expect(text).toContain("Resultado integral total del período");
+    expect(text).toContain("Gastos de personal");
+  });
+});
+
+describe("sin datos", () => {
+  it("Excel válido (≥ 1 hoja) con encabezados y «sin datos», sin totales en cero; el PDF lo dice", async () => {
+    h.state.movements = [];
+    const sheets = await xlsxSheets(await get("?desde=2026-08-01&hasta=2026-08-31&format=xlsx"));
+    expect(sheets.length).toBeGreaterThan(0);
+    for (const sheet of sheets) {
+      expect(headerRow(sheet).filter(Boolean).length).toBeGreaterThan(0);
+      expect(dataRows(sheet)).toEqual([["Sin datos para este periodo."]]);
+    }
+    expect((await pdfText(await get("?desde=2026-08-01&hasta=2026-08-31&format=pdf"))).text).toContain("Sin datos para este periodo.");
   });
 });

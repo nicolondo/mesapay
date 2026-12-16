@@ -22,11 +22,12 @@ import { PDFDocument, rgb, type PDFFont, type PDFPage, type RGB } from "pdf-lib"
 import fontkit from "@pdf-lib/fontkit";
 
 // ── Página carta y estilo ─────────────────────────────────────────────────
+// Carta vertical por defecto (como el de ventas); `landscape` para tablas
+// anchas (libros, balance de prueba). La geometría vive en cada instancia.
 export const PAGE_W = 612;
 export const PAGE_H = 792;
 export const MX = 44;
 export const CW = PAGE_W - MX * 2;
-const TOP = PAGE_H - 44;
 const RUNNING_H = 26;
 const FOOTER_Y = 28;
 const BOTTOM = 56;
@@ -76,6 +77,14 @@ export type KpiTile = {
 
 export type ChartPoint = { label: string; value: number; compare?: number | null };
 
+/**
+ * Estilo de una fila (reportes contables): `heading` = encabezado de grupo
+ * (negrita, sin cifras), `subtotal` (negrita con raya arriba), `total`
+ * (negrita sobre banda). `indent` = nivel de la jerarquía (sangría de la
+ * primera columna de texto).
+ */
+export type RowStyle = { emphasis?: "heading" | "subtotal" | "total"; indent?: number };
+
 export type TableSpec = {
   title: string;
   note?: string;
@@ -84,10 +93,23 @@ export type TableSpec = {
   rows: string[][];
   /** Columnas numéricas: alineadas a la derecha y nunca cortadas. */
   numeric: boolean[];
+  /** Estilo por fila (misma longitud que `rows`); sin él, filas comunes con cebra. */
+  rowStyles?: (RowStyle | undefined)[];
+  /** Cifras negativas en rojo (lectura contable). */
+  negativeInRed?: boolean;
+  /** Columna con la sangría de `rowStyles` (por defecto la primera de texto). */
+  indentColumn?: number;
   /** Texto de celda vacía («—»): un tramo con todo vacío no se imprime. */
   emptyText?: string;
   /** Partición explícita en tramos (cada uno con sus columnas y título). */
   groups?: { cols: number[]; title: string }[];
+  /**
+   * Columnas prescindibles (cifras sin un solo valor en el período): sólo si
+   * la tabla completa NO cabe se quitan antes de partirla en tramos, y
+   * `optionalNote` (con sus títulos) se suma a la nota de la tabla.
+   */
+  optionalColumns?: number[];
+  optionalNote?: (headers: string) => string;
 };
 
 // ── Texto ─────────────────────────────────────────────────────────────────
@@ -159,9 +181,14 @@ export class PdfReport {
   page!: PDFPage;
   /** Cursor vertical (de arriba abajo; coordenadas PDF). */
   y = 0;
+  /** Geometría de la página (carta vertical u horizontal). */
+  readonly pw: number;
+  readonly ph: number;
+  readonly cw: number;
+  private readonly top: number;
   private readonly supported: Set<number>;
 
-  static async create(labels: ReportLabels, meta: { title: string }) {
+  static async create(labels: ReportLabels, meta: { title: string }, options: { landscape?: boolean } = {}) {
     const pdf = await PDFDocument.create();
     pdf.registerFontkit(fontkit);
     const [regularBytes, boldBytes] = await fontBytes();
@@ -169,7 +196,7 @@ export class PdfReport {
       regular: await pdf.embedFont(regularBytes, { subset: true }),
       bold: await pdf.embedFont(boldBytes, { subset: true }),
     };
-    const report = new PdfReport(pdf, fonts, labels);
+    const report = new PdfReport(pdf, fonts, labels, options.landscape === true);
     pdf.setTitle(report.clean(meta.title));
     pdf.setAuthor("MESAPAY");
     pdf.setCreator("MESAPAY");
@@ -177,10 +204,14 @@ export class PdfReport {
     return report;
   }
 
-  private constructor(pdf: PDFDocument, fonts: Fonts, labels: ReportLabels) {
+  private constructor(pdf: PDFDocument, fonts: Fonts, labels: ReportLabels, landscape: boolean) {
     this.pdf = pdf;
     this.fonts = fonts;
     this.labels = labels;
+    this.pw = landscape ? PAGE_H : PAGE_W;
+    this.ph = landscape ? PAGE_W : PAGE_H;
+    this.cw = this.pw - MX * 2;
+    this.top = this.ph - 44;
     // Sólo lo que tienen LAS DOS fuentes: cualquier texto puede ir en negrita.
     const bold = new Set(fonts.bold.getCharacterSet());
     this.supported = new Set(fonts.regular.getCharacterSet().filter((cp) => bold.has(cp)));
@@ -210,18 +241,18 @@ export class PdfReport {
   }
 
   rule(at: number, color = colors.rule, thickness = 0.6) {
-    this.page.drawLine({ start: { x: MX, y: at }, end: { x: PAGE_W - MX, y: at }, thickness, color });
+    this.page.drawLine({ start: { x: MX, y: at }, end: { x: this.pw - MX, y: at }, thickness, color });
   }
 
   newPage() {
-    this.page = this.pdf.addPage([PAGE_W, PAGE_H]);
-    this.y = TOP;
+    this.page = this.pdf.addPage([this.pw, this.ph]);
+    this.y = this.top;
     if (this.pdf.getPageCount() === 1) return;
     // Encabezado corrido discreto: sólo desde la página 2.
     const { fonts } = this;
-    this.text(fitText(this.clean(this.labels.running), fonts.bold, 8, CW * 0.6), MX, this.y - 8, 8, fonts.bold, colors.muted);
+    this.text(fitText(this.clean(this.labels.running), fonts.bold, 8, this.cw * 0.6), MX, this.y - 8, 8, fonts.bold, colors.muted);
     if (this.labels.runningRight) {
-      this.textRight(fitText(this.clean(this.labels.runningRight), fonts.regular, 8, CW * 0.38), PAGE_W - MX, this.y - 8, 8, fonts.regular, colors.muted);
+      this.textRight(fitText(this.clean(this.labels.runningRight), fonts.regular, 8, this.cw * 0.38), this.pw - MX, this.y - 8, 8, fonts.regular, colors.muted);
     }
     this.rule(this.y - 14);
     this.y -= RUNNING_H;
@@ -238,9 +269,9 @@ export class PdfReport {
   header({ eyebrow, title, meta }: { eyebrow: string; title: string; meta: [string, string[]][] }) {
     const { fonts } = this;
     // Un nombre de comercio larguísimo se corta con «…» al ancho de la página.
-    this.text(fitText(this.clean(eyebrow).toUpperCase(), fonts.bold, 9, CW), MX, this.y - 10, 9, fonts.bold, colors.accent);
+    this.text(fitText(this.clean(eyebrow).toUpperCase(), fonts.bold, 9, this.cw), MX, this.y - 10, 9, fonts.bold, colors.accent);
     this.y -= 16;
-    for (const line of wrapText(this.clean(title), fonts.bold, 22, CW, 3)) {
+    for (const line of wrapText(this.clean(title), fonts.bold, 22, this.cw, 3)) {
       this.text(line, MX, this.y - 22, 22, fonts.bold);
       this.y -= 28;
     }
@@ -249,7 +280,7 @@ export class PdfReport {
     // en la página siguiente (con el encabezado corrido) sin pisar el pie.
     const labelW = 96;
     for (const [label, values] of meta) {
-      const lines = values.flatMap((v) => wrapText(this.clean(v), fonts.regular, 9.5, CW - labelW));
+      const lines = values.flatMap((v) => wrapText(this.clean(v), fonts.regular, 9.5, this.cw - labelW));
       const labelText = fitText(this.clean(label), fonts.bold, 8.5, labelW - 6);
       lines.forEach((line, i) => {
         if (this.need(13) || i === 0) this.text(labelText, MX, this.y - 10, 8.5, fonts.bold, colors.muted);
@@ -268,7 +299,7 @@ export class PdfReport {
     this.text(label, MX, this.y - 12, 12.5, this.fonts.bold);
     this.y -= 18;
     if (note) {
-      for (const line of wrapText(this.clean(note), this.fonts.regular, 8, CW)) {
+      for (const line of wrapText(this.clean(note), this.fonts.regular, 8, this.cw)) {
         this.text(line, MX, this.y - 8, 8, this.fonts.regular, colors.muted);
         this.y -= 11;
       }
@@ -278,7 +309,7 @@ export class PdfReport {
 
   /** Párrafo atenuado (p. ej. «No hay ventas en el período»). */
   paragraph(value: string, size = 10) {
-    for (const line of wrapText(this.clean(value), this.fonts.regular, size, CW)) {
+    for (const line of wrapText(this.clean(value), this.fonts.regular, size, this.cw)) {
       this.need(size + 6);
       this.text(line, MX, this.y - size - 2, size, this.fonts.regular, colors.muted);
       this.y -= size + 5;
@@ -291,7 +322,7 @@ export class PdfReport {
     const { fonts } = this;
     const cols = 3;
     const gap = 8;
-    const tileW = (CW - gap * (cols - 1)) / cols;
+    const tileW = (this.cw - gap * (cols - 1)) / cols;
     const withDelta = tiles.some((tile) => tile.delta);
     const tileH = withDelta ? 54 : 44;
     this.need(22 + (note ? 12 : 0) + tileH + 4);
@@ -349,7 +380,7 @@ export class PdfReport {
     const showCompare = !!legend && points.some((p) => p.compare !== null && p.compare !== undefined);
     if (showCompare) {
       const items: [string, RGB, "bar" | "line"][] = [[legend.current, colors.accent, "bar"], [legend.compare, colors.compare, "line"]];
-      let lx = PAGE_W - MX;
+      let lx = this.pw - MX;
       for (const [label, color, kind] of [...items].reverse()) {
         lx -= textWidth(this.clean(label), fonts.regular, 8);
         this.text(label, lx, this.y + 8, 8, fonts.regular, colors.muted);
@@ -365,7 +396,7 @@ export class PdfReport {
     const tickLabels = ticks.map((v) => this.clean(formatTick(v)));
     const axisW = Math.max(...tickLabels.map((l) => textWidth(l, fonts.regular, 7))) + 8;
     const plotX = MX + axisW;
-    const plotW = CW - axisW;
+    const plotW = this.cw - axisW;
     const plotTop = this.y - 4;
     const plotBottom = plotTop - chartH + 20;
     const plotH = plotTop - plotBottom;
@@ -432,16 +463,16 @@ export class PdfReport {
       ? Math.max(word[i]!, content[i]!) + PAD * 2 + 1
       : Math.max(word[i]!, Math.min(content[i]!, 210), Math.min(textWidth(h, fonts.bold, hfs), 70)) + PAD * 2 + 1);
     const minimum = headers.map((_, i) => numeric[i] ? natural[i]! : Math.min(natural[i]!, Math.max(word[i]!, 54) + PAD * 2 + 1));
-    if (minimum.reduce((a, b) => a + b, 0) > CW) return null;
+    if (minimum.reduce((a, b) => a + b, 0) > this.cw) return null;
     let widths = [...natural];
     const total = widths.reduce((a, b) => a + b, 0);
-    if (total > CW) {
+    if (total > this.cw) {
       const slack = widths.reduce((sum, w, i) => sum + (w - minimum[i]!), 0);
-      widths = widths.map((w, i) => w - ((w - minimum[i]!) / slack) * (total - CW));
-    } else if (total < CW) {
+      widths = widths.map((w, i) => w - ((w - minimum[i]!) / slack) * (total - this.cw));
+    } else if (total < this.cw) {
       const flex = numeric.some((n) => !n) ? numeric.map((n) => !n) : numeric.map(() => true);
       const flexSum = widths.reduce((sum, w, i) => sum + (flex[i] ? w : 0), 0);
-      widths = widths.map((w, i) => (flex[i] ? w + ((CW - total) * w) / flexSum : w));
+      widths = widths.map((w, i) => (flex[i] ? w + ((this.cw - total) * w) / flexSum : w));
     }
     return { fs, widths };
   }
@@ -462,7 +493,15 @@ export class PdfReport {
     };
     const chunks: number[][] = [];
     const titles: string[] = [];
-    const allCols = headers.map((_, i) => i);
+    let allCols = headers.map((_, i) => i);
+    let note = spec.note;
+    // Sin caber completa: primero fuera las columnas prescindibles (y se dice).
+    const optional = (spec.optionalColumns ?? []).filter((i) => i > 0 && i < headers.length);
+    if (!spec.groups && optional.length && optional.length < headers.length - 1 && !best(allCols)) {
+      allCols = allCols.filter((i) => !optional.includes(i));
+      const dropped = optional.map((i) => headers[i]!).join(", ");
+      note = [note, spec.optionalNote?.(dropped)].filter(Boolean).join(" · ") || undefined;
+    }
     if (spec.groups) {
       for (const g of spec.groups) {
         // Un tramo sin un solo dato propio (todo vacío) no se imprime. Propias
@@ -476,42 +515,55 @@ export class PdfReport {
     else {
       // Ni con la letra mínima caben: tramos que repiten la primera columna.
       let chunk = [0];
-      for (let i = 1; i < headers.length; i++) {
+      for (const i of allCols.slice(1)) {
         if (best([...chunk, i]) || chunk.length === 1) chunk.push(i);
         else { chunks.push(chunk); chunk = [0, i]; }
       }
       chunks.push(chunk);
     }
     chunks.forEach((cols, part) => {
-      const layout = best(cols) ?? { fs: MIN_FS, widths: cols.map(() => CW / cols.length) };
+      const layout = best(cols) ?? { fs: MIN_FS, widths: cols.map(() => this.cw / cols.length) };
       this.drawChunk({
         title: this.clean(titles[part] ?? (part === 0 ? spec.title : this.labels.moreColumns(spec.title))),
         headers: cols.map((i) => headers[i]!),
         cells: cells.map((r) => cols.map((i) => r[i] ?? "")),
         numeric: cols.map((i) => spec.numeric[i]!),
         layout,
-        note: part === 0 ? spec.note : undefined,
+        note: part === 0 ? note : undefined,
+        styles: spec.rowStyles,
+        negativeInRed: spec.negativeInRed === true,
+        indentColumn: spec.indentColumn === undefined ? undefined : cols.indexOf(spec.indentColumn),
       });
     });
   }
 
-  private drawChunk({ title, headers, cells, numeric, layout, note }: {
+  private drawChunk({ title, headers, cells, numeric, layout, note, styles, negativeInRed, indentColumn }: {
     title: string; headers: string[]; cells: string[][]; numeric: boolean[];
     layout: { fs: number; widths: number[] }; note?: string;
+    styles?: (RowStyle | undefined)[]; negativeInRed?: boolean; indentColumn?: number;
   }) {
     const { fonts } = this;
     const { fs, widths } = layout;
     const hfs = fs - 0.4;
     const lh = fs + 3;
-    const firstText = numeric.findIndex((n) => !n);
+    // La columna que se ajusta en varias líneas y lleva la sangría: la pedida
+    // (si está en este tramo) o la primera de texto.
+    const firstText = indentColumn !== undefined && indentColumn >= 0 ? indentColumn : numeric.findIndex((n) => !n);
     const headerLines = headers.map((h, i) => wrapText(h, fonts.bold, hfs, widths[i]! - PAD * 2, 3));
     const headerH = Math.max(...headerLines.map((l) => l.length)) * (hfs + 2.5) + 8;
-    const rowLines = cells.map((r) => r.map((value, i) =>
-      i === firstText ? wrapText(value, fonts.regular, fs, widths[i]! - PAD * 2, 3) : [fitText(value, fonts.regular, fs, widths[i]! - PAD * 2)]));
+    // Sangría de la jerarquía (primera columna de texto), con tope para que
+    // un nivel muy hondo no se coma la columna.
+    const indentOf = (ri: number) => Math.min(6, styles?.[ri]?.indent ?? 0) * 9;
+    const fontOf = (ri: number) => (styles?.[ri]?.emphasis ? fonts.bold : fonts.regular);
+    const rowLines = cells.map((r, ri) => r.map((value, i) =>
+      i === firstText
+        ? wrapText(value, fontOf(ri), fs, widths[i]! - PAD * 2 - indentOf(ri), 3)
+        : [fitText(value, fontOf(ri), fs, widths[i]! - PAD * 2)]));
     const rowH = (ri: number) => Math.max(...rowLines[ri]!.map((l) => l.length)) * lh + 5;
+    const isNegative = (v: string) => /^[-−(]/.test(v.trim());
 
     const drawHeader = () => {
-      this.page.drawRectangle({ x: MX, y: this.y - headerH, width: CW, height: headerH, color: colors.band });
+      this.page.drawRectangle({ x: MX, y: this.y - headerH, width: this.cw, height: headerH, color: colors.band });
       let x = MX;
       headerLines.forEach((lines, i) => {
         const w = widths[i]!;
@@ -541,20 +593,34 @@ export class PdfReport {
         this.y -= 16;
         drawHeader();
       }
-      if (ri % 2 === 1) this.page.drawRectangle({ x: MX, y: this.y - h, width: CW, height: h, color: colors.zebra });
+      const emphasis = styles?.[ri]?.emphasis;
+      if (emphasis === "total") {
+        this.page.drawRectangle({ x: MX, y: this.y - h, width: this.cw, height: h, color: colors.band });
+        this.page.drawLine({ start: { x: MX, y: this.y }, end: { x: MX + this.cw, y: this.y }, thickness: 0.9, color: colors.ink });
+      } else if (emphasis === "subtotal") {
+        this.page.drawLine({ start: { x: MX, y: this.y }, end: { x: MX + this.cw, y: this.y }, thickness: 0.6, color: colors.muted });
+      } else if (emphasis === "heading") {
+        this.page.drawRectangle({ x: MX, y: this.y - h, width: this.cw, height: h, color: colors.tile });
+      } else if (ri % 2 === 1) {
+        this.page.drawRectangle({ x: MX, y: this.y - h, width: this.cw, height: h, color: colors.zebra });
+      }
+      const font = fontOf(ri);
       let x = MX;
       rowLines[ri]!.forEach((lines, i) => {
         const w = widths[i]!;
+        const indent = i === firstText ? indentOf(ri) : 0;
         lines.forEach((line, li) => {
           const ly = this.y - 3 - (li + 1) * lh + 2.5;
-          if (numeric[i]) this.textRight(line, x + w - PAD, ly, fs, fonts.regular);
-          else this.text(line, x + PAD, ly, fs, fonts.regular);
+          if (numeric[i]) {
+            const color = negativeInRed && isNegative(line) ? colors.bad : colors.ink;
+            this.textRight(line, x + w - PAD, ly, fs, font, color);
+          } else this.text(line, x + PAD + indent, ly, fs, font);
         });
         x += w;
       });
       this.y -= h;
     });
-    this.page.drawLine({ start: { x: MX, y: this.y }, end: { x: PAGE_W - MX, y: this.y }, thickness: 0.6, color: colors.rule });
+    this.page.drawLine({ start: { x: MX, y: this.y }, end: { x: this.pw - MX, y: this.y }, thickness: 0.6, color: colors.rule });
     this.y -= 18;
   }
 
@@ -563,11 +629,11 @@ export class PdfReport {
     const { fonts } = this;
     const pages = this.pdf.getPages();
     pages.forEach((p, i) => {
-      p.drawLine({ start: { x: MX, y: FOOTER_Y + 12 }, end: { x: PAGE_W - MX, y: FOOTER_Y + 12 }, thickness: 0.5, color: colors.rule });
-      const brand = fitText(this.clean(this.labels.footer), fonts.regular, 7.5, CW * 0.7);
+      p.drawLine({ start: { x: MX, y: FOOTER_Y + 12 }, end: { x: this.pw - MX, y: FOOTER_Y + 12 }, thickness: 0.5, color: colors.rule });
+      const brand = fitText(this.clean(this.labels.footer), fonts.regular, 7.5, this.cw * 0.7);
       p.drawText(brand, { x: MX, y: FOOTER_Y, size: 7.5, font: fonts.regular, color: colors.muted });
       const label = this.clean(this.labels.page(i + 1, pages.length));
-      p.drawText(label, { x: PAGE_W - MX - textWidth(label, fonts.regular, 7.5), y: FOOTER_Y, size: 7.5, font: fonts.regular, color: colors.muted });
+      p.drawText(label, { x: this.pw - MX - textWidth(label, fonts.regular, 7.5), y: FOOTER_Y, size: 7.5, font: fonts.regular, color: colors.muted });
     });
     return this.pdf.save();
   }

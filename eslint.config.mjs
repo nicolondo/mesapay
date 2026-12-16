@@ -47,6 +47,8 @@ const MIGRATED = [
   "src/app/admin/wallet/**/*.{ts,tsx}",
   // Reportes contables: nacieron trilingües, quedan blindados de una.
   "src/app/operator/reportes/**/*.{ts,tsx}",
+  // Control «Exportar» (Excel / PDF) de contabilidad: nació trilingüe.
+  "src/components/export/**/*.{ts,tsx}",
   // Análisis de ventas y los gráficos reutilizables: nacieron trilingües.
   "src/app/operator/reports/ventas/**/*.{ts,tsx}",
   "src/components/charts/**/*.{ts,tsx}",

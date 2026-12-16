@@ -10,7 +10,7 @@
  * original conserva sus líneas y un asiento `manual` invertido las netea),
  * el libro es cronológico y no se le quitan folios.
  */
-import { compareMovements, formatVoucherNumber, isAnnulled } from "./generalLedger";
+import { compareMovements, isAnnulled } from "./generalLedger";
 
 export type DailyBookLineInput = {
   accountCode: string;
@@ -169,30 +169,3 @@ export function buildDailyBook(
   return { mode, days: summarized, stats };
 }
 
-/**
- * Filas del CSV. Detallado: Fecha, Comprobante, Origen, Descripción,
- * Cuenta, Nombre cuenta, Débito, Crédito. Resumido: Fecha, Cuenta, Nombre,
- * Débitos, Créditos.
- */
-export function dailyBookCsvRows(
-  book: DailyBook,
-  labels: { unnumbered: string; voided: string; sourceLabel: (source: string) => string },
-): (string | number)[][] {
-  if (book.mode === "resumido") {
-    return book.days.flatMap((d) =>
-      d.rows.map((r) => [d.date, r.accountCode, r.accountName, r.debitCents, r.creditCents]),
-    );
-  }
-  return book.entries.flatMap((e) =>
-    e.lines.map((l) => [
-      e.date.slice(0, 10),
-      formatVoucherNumber(e.voucherNumber) ?? labels.unnumbered,
-      labels.sourceLabel(e.source),
-      [e.voided ? labels.voided : null, l.memo ?? e.memo].filter(Boolean).join(" · "),
-      l.accountCode,
-      l.accountName,
-      l.debitCents,
-      l.creditCents,
-    ]),
-  );
-}

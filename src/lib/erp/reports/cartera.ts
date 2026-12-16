@@ -27,7 +27,6 @@
  * zenith. `today` viaja como parámetro para que los cálculos sean
  * reproducibles a una fecha de corte (`?hasta=`).
  */
-import type { CsvValue } from "./csv";
 
 /** Tramo de antigüedad por VENCIMIENTO (lista por tercero). */
 export type AgingBucket = "corriente" | "1-30" | "31-60" | "60+";
@@ -192,30 +191,6 @@ export function buildPartnerSummary(docs: readonly CarteraDoc[], today: string):
       docs: totalDocs,
     },
   };
-}
-
-/**
- * Filas del CSV de la lista: Tercero, NIT, Documentos, Vence más antiguo,
- * Antigüedad, Saldo. `partnerLabel` resuelve el nombre visible (el tercero
- * sintético «sin proveedor» se traduce en la capa de presentación) y
- * `bucketLabel` la etiqueta del tramo. El saldo va como número → la
- * capa CSV lo escribe como monto con coma decimal.
- */
-export function carteraCsvRows(
-  partners: readonly PartnerSummary[],
-  labels: {
-    partnerLabel: (p: PartnerSummary) => string;
-    bucketLabel: (b: AgingBucket) => string;
-  },
-): CsvValue[][] {
-  return partners.map((p) => [
-    labels.partnerLabel(p),
-    p.partnerTaxId ?? "",
-    String(p.docs),
-    p.oldestDue,
-    labels.bucketLabel(p.worstBucket),
-    p.outstandingCents,
-  ]);
 }
 
 // ─── Extracto por tercero ────────────────────────────────────────────────

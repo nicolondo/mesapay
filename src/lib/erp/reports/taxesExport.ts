@@ -11,6 +11,7 @@
  *
  * Los textos llegan ya traducidos en `labels`: este módulo no sabe de i18n.
  */
+import { taxRowDay } from "@/lib/dates/exportDay";
 import type { ExportCell, ExportSection } from "@/lib/salesAnalysis/export";
 import type { AuxRow } from "./auxRows";
 import type { CheckResult } from "./taxesChecks";
@@ -61,7 +62,11 @@ export type TaxesExportLabels = {
 const money = (cents: number | null | undefined): ExportCell => ({ kind: "money", cents: cents ?? null });
 const int = (value: number | null | undefined): ExportCell => ({ kind: "int", value: value ?? null });
 const text = (value: string | null | undefined): ExportCell => ({ kind: "text", value: value ?? null });
-const day = (iso: string | null | undefined) => text(iso ? iso.slice(0, 10) : null);
+/**
+ * Fecha de una fila con la regla de la pantalla (`taxRowDay`): factura,
+ * pedido y compra son instantes → su día en Bogotá; lo demás, el día tal cual.
+ */
+const day = (iso: string | null | undefined, docKind?: string | null) => text(taxRowDay(iso, docKind));
 
 /** Filas de auxiliar (de un renglón o de una revisión) → una sección. */
 export function auxRowsSection(title: string, rows: readonly AuxRow[], labels: TaxesExportLabels): ExportSection {
@@ -109,7 +114,7 @@ export function auxRowsSection(title: string, rows: readonly AuxRow[], labels: T
     title,
     headers: [c.date, c.document, c.reference, c.party, c.nit, c.rate, c.base, c.value, c.voucher, c.notes],
     rows: rows.map((r) => [
-      day(r.dateIso),
+      day(r.dateIso, r.kind === "doc" ? r.docKind : null),
       text(r.document),
       text(r.reference),
       text(r.party ?? (r.docKind === "invoice" || r.docKind === "credit_note" ? labels.finalConsumer : null)),
@@ -135,7 +140,7 @@ function docsSection(docs: readonly DocFact[], labels: TaxesExportLabels): Expor
         text(labels.taxLabel(f.tax)),
         text(labels.originLabel(f.origin)),
         text(labels.rateLabel(f)),
-        day(f.dateIso),
+        day(f.dateIso, f.docKind),
         text(f.document),
         text(f.reference),
         text(f.party ?? (f.docKind === "invoice" || f.docKind === "credit_note" ? labels.finalConsumer : null)),
@@ -206,7 +211,7 @@ function checksSection(checks: readonly CheckResult[], labels: TaxesExportLabels
     for (const r of k.rows) {
       rows.push([
         text(title),
-        day(r.dateIso),
+        day(r.dateIso, r.kind === "doc" ? r.docKind : null),
         text(r.kind === "ledger" ? (r.voucher ?? labels.unnumbered) : (r.document ?? null)),
         text(r.party ?? null),
         text(r.nit ?? null),

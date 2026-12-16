@@ -18,8 +18,8 @@ import { PrintButton } from "../_components/PrintButton";
 import { CardFacts, CardTotal, cx, ReportCards, ReportTable } from "../_components/ReportCards";
 import { ReportPeriod } from "../_components/ReportPeriod";
 import {
-  CsvButton,
-  csvHref,
+  ExportButton,
+  reportExportHref,
   EmptyNote,
   ReportCheck,
   ReportFilterForm,
@@ -114,7 +114,7 @@ export default async function LibroDiarioPage({ searchParams }: { searchParams: 
       }
       actions={
         <>
-          <CsvButton href={csvHref("/api/operator/reports/daily-book", filterParams)} />
+          <ExportButton href={reportExportHref("/api/operator/reports/daily-book", filterParams)} />
           <PrintButton />
         </>
       }
@@ -285,7 +285,7 @@ async function EntryRows({
         <td className="px-3 py-2" colSpan={2}>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
             <span className="font-mono font-semibold">
-              {formatVoucherNumber(e.voucherNumber) ?? (
+              {formatVoucherNumber(e.voucherNumber) || (
                 <span className="text-op-muted font-normal">{t("unnumbered")}</span>
               )}
             </span>
@@ -338,7 +338,7 @@ async function EntryCard({
     <div className={cx("px-3 py-2.5", e.voided && "opacity-60")}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <span className="font-mono font-semibold">
-          {formatVoucherNumber(e.voucherNumber) ?? (
+          {formatVoucherNumber(e.voucherNumber) || (
             <span className="text-op-muted font-normal">{t("unnumbered")}</span>
           )}
         </span>

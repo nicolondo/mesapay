@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildDailyBook, dailyBookCsvRows, parseDailyBookMode, type DailyBookEntryInput } from "./dailyBook";
+import { buildDailyBook, parseDailyBookMode, type DailyBookEntryInput } from "./dailyBook";
+import { dailyBookDoc } from "./exportDocs";
+import { keyT, plainRows } from "@/test/exportDoc";
 
 const entries: DailyBookEntryInput[] = [
   {
@@ -162,20 +164,30 @@ describe("buildDailyBook — resumido", () => {
   });
 });
 
-describe("dailyBookCsvRows", () => {
-  const labels = { unnumbered: "s/n", voided: "ANULADO", sourceLabel: (s: string) => `src:${s}` };
+describe("documento Excel/PDF del libro diario", () => {
+  const opts = { t: keyT, period: "ago 2026", desde: "2026-08-01", hasta: "2026-08-31", totalLabel: "Total", sourceLabel: (s: string) => `src:${s}` };
 
-  it("detallado: una fila por línea con comprobante, origen y marca de anulado", () => {
-    const rows = dailyBookCsvRows(buildDailyBook(entries, { mode: "detallado" }), labels);
-    expect(rows).toHaveLength(8);
-    expect(rows[0]).toEqual(["2026-08-10", "s/n", "src:manual", "Ajuste caja", "110505", "Caja", 500, 0]);
-    expect(rows[2][3]).toBe("ANULADO · Comisión bancaria");
-    expect(rows.at(-1)).toEqual(["2026-08-31", "#000002", "src:sale", "Ventas de agosto", "413505", "Ventas", 0, 100_000]);
+  it("detallado: una fila por línea, subtotal por comprobante y total que cuadra", () => {
+    const book = buildDailyBook(entries, { mode: "detallado" });
+    if (book.mode !== "detallado") throw new Error("modo");
+    const doc = dailyBookDoc(book, opts);
+    const rows = plainRows(doc.sections[0]!);
+    expect(rows.filter((r) => r[0] === "row")).toHaveLength(8);
+    expect(rows[0]).toEqual(["row", "2026-08-10", "unnumbered", "src:manual", "Ajuste caja", "110505", "Caja", 500, 0]);
+    expect(rows.some((r) => r[4] === "voided · Comisión bancaria")).toBe(true);
+    expect(rows.filter((r) => r[0] === "subtotal")).toHaveLength(book.entries.length);
+    expect(rows.at(-1)).toEqual(["total", null, "", "", "", "", "Total", book.stats.debitCents, book.stats.creditCents]);
+    expect(doc.fileBase).toBe("libro-diario-detallado-2026-08-01-a-2026-08-31");
   });
 
-  it("resumido: Fecha, Cuenta, Nombre, Débitos, Créditos", () => {
-    const rows = dailyBookCsvRows(buildDailyBook(entries, { mode: "resumido" }), labels);
-    expect(rows).toHaveLength(7);
-    expect(rows[1]).toEqual(["2026-08-10", "111005", "Bancos", 0, 1_500]);
+  it("resumido: Fecha, Cuenta, Nombre, Débitos, Créditos con subtotal por día", () => {
+    const book = buildDailyBook(entries, { mode: "resumido" });
+    if (book.mode !== "resumido") throw new Error("modo");
+    const doc = dailyBookDoc(book, opts);
+    const rows = plainRows(doc.sections[0]!);
+    expect(rows.filter((r) => r[0] === "row")).toHaveLength(7);
+    expect(rows[1]).toEqual(["row", "2026-08-10", "111005", "Bancos", 0, 1_500]);
+    expect(rows.filter((r) => r[0] === "subtotal")).toHaveLength(book.days.length);
+    expect(doc.landscape).toBe(false);
   });
 });

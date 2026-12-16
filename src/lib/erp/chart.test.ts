@@ -45,7 +45,6 @@ vi.mock("@/lib/db", () => ({
 }));
 
 import {
-  chartToCsv,
   createAccount,
   levelForCode,
   natureForType,
@@ -56,7 +55,6 @@ import {
   validateNewAccount,
   type PlanAccount,
 } from "./chart";
-import { parseChartCsv } from "./chartImport";
 
 const acc = (
   code: string,
@@ -225,34 +223,6 @@ describe("resolvePostableCode (pickLeafDescendant)", () => {
   });
 });
 
-describe("chartToCsv ↔ parseChartCsv", () => {
-  it("el export se reimporta sin perder código, nombre, naturaleza ni imputabilidad", () => {
-    const plan: PlanAccount[] = [
-      ...PLAN,
-      acc("159205", { name: "Depreciación acumulada; equipo", nature: "credito" }),
-      acc("1110050101", { name: 'Cuenta "especial"' }),
-      acc("11100501", { postable: false }),
-    ];
-    const csv = chartToCsv(plan);
-    expect(csv.startsWith("﻿code;name;type;nature;postable;active\r\n")).toBe(true);
-    const { rows, issues } = parseChartCsv(csv);
-    expect(issues).toEqual([]);
-    const back = new Map(rows.map((r) => [r.code, r]));
-    for (const a of plan) {
-      const r = back.get(a.code);
-      expect(r, a.code).toBeDefined();
-      expect(r).toMatchObject({
-        name: a.name,
-        type: a.type,
-        nature: a.nature,
-        postable: a.postable,
-        synthesized: false,
-      });
-    }
-    // 15 y 1592 no están en el plan de prueba: el importador las sintetiza.
-    expect(rows.filter((r) => !r.synthesized)).toHaveLength(plan.length);
-  });
-});
 
 describe("createAccount", () => {
   const rows = (over: Record<string, Partial<PlanAccount>> = {}) =>

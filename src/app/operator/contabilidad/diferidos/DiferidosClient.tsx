@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { SortableTh } from "@/components/table/SortableTh";
 import { useClientTableSort } from "@/hooks/useClientTableSort";
+import { ExportMenu } from "@/components/export/ExportMenu";
+import { writeSortParams } from "@/lib/tableSort";
 import { DEFERRED_SORT_COLUMNS, sortDeferredRows, type DeferredSortColumn } from "@/lib/erp/accountingClientSort";
 import { MobileTableSort } from "@/components/table/MobileTableSort";
 import { useLocale, useTranslations } from "next-intl";
@@ -52,6 +54,12 @@ export function DiferidosClient({ currency }: { currency: string }) {
   const [costCenterId, setCostCenterId] = useState("");
   const [notes, setNotes] = useState("");
   const { sort, setSort, toggle: toggleSort } = useClientTableSort<DeferredSortColumn>();
+  const exportHref = useMemo(() => {
+    const sp = new URLSearchParams();
+    writeSortParams(sp, sort);
+    const qs = sp.toString();
+    return `/api/operator/accounting/deferred/export${qs ? `?${qs}` : ""}`;
+  }, [sort]);
   const deferredSortCols = useMemo(
     () =>
       DEFERRED_SORT_COLUMNS.map((key) => ({
@@ -322,6 +330,10 @@ export function DiferidosClient({ currency }: { currency: string }) {
           <p className="text-sm text-op-muted">{t("empty")}</p>
         </div>
       ) : (
+        <>
+        <div className="flex justify-end">
+          <ExportMenu href={exportHref} />
+        </div>
         <div className="rounded-2xl border border-op-border bg-op-surface overflow-hidden">
           <MobileTableSort sort={sort} columns={deferredSortCols} onSortChange={setSort} />
           {/* Tabla (md+): el scroll, si hace falta, queda dentro de la tarjeta. */}
@@ -404,6 +416,7 @@ export function DiferidosClient({ currency }: { currency: string }) {
             ))}
           </div>
         </div>
+        </>
       )}
     </div>
   );

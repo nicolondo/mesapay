@@ -1,5 +1,5 @@
 // Lista de gastos ordenada por columna, contra PostgreSQL real: URL con
-// basura (B1), texto con tildes en el idioma activo (I4) y CSV en el mismo
+// basura (B1), texto con tildes en el idioma activo (I4) y Excel en el mismo
 // orden que la lista (I3).
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { db } from "../src/lib/db";
 import { GET as listExpenses } from "../src/app/api/operator/expenses/route";
 import { GET as exportBook } from "../src/app/api/operator/accounting/export/route";
+import { dataRows, xlsxSheets } from "../src/test/exportResponse";
 
 const url = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
 if (!["127.0.0.1", "localhost"].includes(url.hostname) || !/^\/mesapay_.*(?:validation|test)$/.test(url.pathname)) {
@@ -113,15 +114,15 @@ describe("GET /api/operator/expenses con orden", () => {
     ]);
   });
 
-  it("I3: el CSV de gastos sale en el mismo orden que la lista", async () => {
+  it("I3: el Excel de gastos sale en el mismo orden que la lista", async () => {
     const shown = (await list("fechas=todas&sort=total&dir=desc")).expenses.map((e) => e.category);
     const res = await exportBook(
-      new Request("http://localhost/api/operator/accounting/export?book=expenses&fechas=todas&sort=total&dir=desc"),
+      new Request("http://localhost/api/operator/accounting/export?book=expenses&fechas=todas&sort=total&dir=desc&format=xlsx"),
     );
     expect(res.status).toBe(200);
-    const csv = await res.text();
-    const order = shown.map((c) => csv.indexOf(c));
-    expect(order.every((i) => i >= 0)).toBe(true);
-    expect(order).toEqual([...order].sort((a, b) => a - b));
+    const [sheet] = await xlsxSheets(res);
+    // Columna «Categoría» (la 3.ª) de las filas de datos, sin la de total.
+    const exported = dataRows(sheet!).map((r) => r[2]).filter((c) => typeof c === "string" && c !== "");
+    expect(exported.slice(0, shown.length)).toEqual(shown);
   });
 });

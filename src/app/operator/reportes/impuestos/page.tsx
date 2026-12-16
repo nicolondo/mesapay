@@ -1,4 +1,5 @@
 import { getLocale, getTranslations } from "next-intl/server";
+import { ExportMenu } from "@/components/export/ExportMenu";
 import type { Locale } from "@/i18n/config";
 import { formatMoney } from "@/lib/format";
 import { TAXES_AUX_ENDPOINT as AUX_ENDPOINT } from "@/lib/erp/reports/auxRows";
@@ -101,8 +102,7 @@ export default async function ImpuestosPage({ searchParams }: { searchParams: Se
   const regime = base.currentTax.kind;
   const taxes = visibleTaxes(base.drill, regime);
   const query = { desde: period.desde, hasta: period.hasta };
-  const exportHref = (format: "xlsx" | "csv") =>
-    `${AUX_ENDPOINT}?${new URLSearchParams({ ...query, nodo: "todo", format }).toString()}`;
+  const exportHref = `${AUX_ENDPOINT}?${new URLSearchParams({ ...query, nodo: "todo" }).toString()}`;
 
   const { items, passed } = checkItems(checks, { t, tDrill, money, regime });
 
@@ -129,12 +129,7 @@ export default async function ImpuestosPage({ searchParams }: { searchParams: Se
       }
       actions={
         <>
-          <a href={exportHref("xlsx")} className="mp-btn mp-btn--ghost mp-btn--sm no-print" download>
-            {t("exportXlsx")}
-          </a>
-          <a href={exportHref("csv")} className="mp-btn mp-btn--ghost mp-btn--sm no-print" download>
-            {tRep("exportCsv")}
-          </a>
+          <ExportMenu href={exportHref} />
           <PrintButton />
         </>
       }

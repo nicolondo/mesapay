@@ -10,6 +10,8 @@ import { fractionDigitsFor, majorToCents } from "./comprobantes/shared";
 import { CardFact, pillCls } from "./CardFact";
 import { SortableTh } from "@/components/table/SortableTh";
 import { useClientTableSort } from "@/hooks/useClientTableSort";
+import { ExportMenu } from "@/components/export/ExportMenu";
+import { writeSortParams } from "@/lib/tableSort";
 import { BUDGET_SORT_COLUMNS, sortBudgetRows, type BudgetSortColumn } from "@/lib/erp/accountingClientSort";
 import { MobileTableSort } from "@/components/table/MobileTableSort";
 
@@ -241,6 +243,11 @@ export function PresupuestoTab({ month, currency }: { month: string; currency: s
     [locale],
   );
   const { sort, setSort, toggle: toggleSort } = useClientTableSort<BudgetSortColumn>();
+  const exportHref = useMemo(() => {
+    const sp = new URLSearchParams({ month });
+    writeSortParams(sp, sort);
+    return `/api/operator/accounting/presupuesto/export?${sp.toString()}`;
+  }, [month, sort]);
   const budgetSortCols = useMemo(
     () =>
       BUDGET_SORT_COLUMNS.map((key) => ({
@@ -417,7 +424,12 @@ export function PresupuestoTab({ month, currency }: { month: string; currency: s
         </button>
       </form>
 
-      {/* Ejecución del mes */}
+      {/* Ejecución del mes (exportable con el orden de la tabla) */}
+      {execRows.length > 0 && (
+        <div className="flex justify-end">
+          <ExportMenu href={exportHref} />
+        </div>
+      )}
       <div className="rounded-2xl border border-op-border bg-op-surface overflow-hidden">
         <div className="border-b border-op-border bg-op-bg px-4 py-2 font-mono text-[10px] tracking-wider uppercase text-op-muted">
           {t("budgetExecTitle", { period })}

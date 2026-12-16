@@ -109,6 +109,32 @@ describe("origen «gastos» en Impuestos del período", () => {
     ]);
   });
 
+  it("detalle de un gasto de varios ítems: una fila por TARIFA con su base, e INC con la base de sus ítems (como compras)", () => {
+    // 3 ítems: 692.783,50 al 19 % y 267.216,50 al 5 % (base total 960.000), sin INC.
+    const mixed = expense({
+      baseCents: 96_000_000, ivaPct: 19, ivaCents: 13_162_886 + 1_336_083,
+      ivaGroups: [
+        { pct: 5, baseCents: 26_721_650, ivaCents: 1_336_083, nonDeductibleIvaCents: 0 },
+        { pct: 19, baseCents: 69_278_350, ivaCents: 13_162_886, nonDeductibleIvaCents: 0 },
+      ],
+      incBaseCents: 0,
+    });
+    expect(expenseDetailRows([mixed]).map((r) => [r.kind, r.pct, r.baseCents, r.valorCents])).toEqual([
+      ["iva", 5, 26_721_650, 1_336_083],
+      ["iva", 19, 69_278_350, 13_162_886],
+    ]);
+    // IVA 19 % en un ítem de 500.000 e INC en otro de 100.000: cada fila con SU base.
+    const ivaInc = expense({
+      expenseId: "e2", baseCents: 60_000_000, ivaPct: 19, ivaCents: 9_500_000, nonDeductibleIvaCents: 0, incCents: 800_000,
+      ivaGroups: [{ pct: 19, baseCents: 50_000_000, ivaCents: 9_500_000, nonDeductibleIvaCents: 0 }],
+      incBaseCents: 10_000_000,
+    });
+    expect(expenseDetailRows([ivaInc]).map((r) => [r.kind, r.baseCents, r.valorCents])).toEqual([
+      ["iva", 50_000_000, 9_500_000],
+      ["inc", 10_000_000, 800_000],
+    ]);
+  });
+
   it("el enlace abre el gasto en su mes", () => {
     expect(expenseHref("e 1", new Date("2026-08-15T17:00:00Z"))).toBe(
       "/operator/contabilidad?tab=expenses&month=2026-08&expense=e%201",

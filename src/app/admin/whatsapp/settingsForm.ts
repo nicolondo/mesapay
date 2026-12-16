@@ -25,8 +25,11 @@ export type SettingsForm = {
   /** Hasta 3 intervalos en días, como texto de cada campo. */
   followUpDays: string[];
   followUpNeedsApproval: boolean;
+  /** Resumen por chat para el agente (apagado por defecto). */
+  summariesEnabled: boolean;
+  summaryDailyLimit: string;
 };
-export type SettingsField = Exclude<keyof SettingsForm, "effort" | "markReadOnReply" | "followUpOn" | "followUpNeedsApproval">;
+export type SettingsField = Exclude<keyof SettingsForm, "effort" | "markReadOnReply" | "followUpOn" | "followUpNeedsApproval" | "summariesEnabled">;
 export type FieldErrorCode = "required" | "range" | "tooLong" | "maxBelowMin" | "time" | "singleLine";
 
 export type ValidSettings = {
@@ -44,6 +47,8 @@ export type ValidSettings = {
   approvedFacts: string;
   followUpDays: number[];
   followUpNeedsApproval: boolean;
+  summariesEnabled: boolean;
+  summaryDailyLimit: number;
 };
 
 /** Seguimiento: como mucho 3 intervalos de 1 a 365 días (igual que el servidor). */
@@ -60,6 +65,8 @@ export function validFollowUpDay(text: string) {
 export const LIMITS = {
   maxRunsPerHour: [1, 120], maxRepliesPerWindow: [1, 50], loopWindowMinutes: [1, 1440],
   debounceSeconds: [0, 600], maxDebounceSeconds: [0, 3600], pauseHoursAfterHuman: [0, 720], dailyBudgetRuns: [0, 10_000],
+  // Igual que SUMMARY_DAILY_MAX del agente.
+  summaryDailyLimit: [0, 1000],
 } as const satisfies Partial<Record<SettingsField, readonly [number, number]>>;
 
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -86,6 +93,7 @@ export function validateSettingsForm(form: SettingsForm):
   const maxDebounceSeconds = num("maxDebounceSeconds");
   const pauseHoursAfterHuman = num("pauseHoursAfterHuman", true);
   const dailyBudgetRuns = num("dailyBudgetRuns");
+  const summaryDailyLimit = num("summaryDailyLimit");
   if (debounceSeconds !== null && maxDebounceSeconds !== null && maxDebounceSeconds < debounceSeconds) errors.maxDebounceSeconds = "maxBelowMin";
   if (form.agentName.trim().length > 40) errors.agentName = "tooLong";
   else if (!SINGLE_LINE.test(form.agentName)) errors.agentName = "singleLine";
@@ -109,6 +117,8 @@ export function validateSettingsForm(form: SettingsForm):
     approvedFacts: form.approvedFacts,
     followUpDays: form.followUpOn ? form.followUpDays.map(text => Number(text.trim())) : [],
     followUpNeedsApproval: form.followUpNeedsApproval,
+    summariesEnabled: form.summariesEnabled,
+    summaryDailyLimit: summaryDailyLimit!,
   } };
 }
 

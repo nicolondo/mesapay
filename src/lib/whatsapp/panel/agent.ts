@@ -2,6 +2,7 @@ import { Prisma, type WaChat, type WaRunOutcome } from "@prisma/client";
 import { db } from "@/lib/db";
 import { agentAvailability } from "../agent/availability";
 import { followUpDue, silenceSince } from "../agent/followUpPolicy";
+import { readSummary, type SummaryFields } from "../agent/summary";
 import { readConnection } from "../store/connection";
 import { agentStatus, startOfDayIn, type AgentStatus } from "./agentStatus";
 import { deriveConnectionState } from "./connectionState";
@@ -19,6 +20,11 @@ export type AgentSummary = {
    * lectura); `pending`, un seguimiento esperando tu aprobación.
    */
   followUp: { enabled: boolean; next: string | null; pending: boolean; inFlight: boolean; stopped: boolean } | null;
+  /**
+   * Resumen del cliente para el dueño, sólo con los resúmenes activados.
+   * `fields` nulo: aún no hay resumen (chat corto o pendiente de crear).
+   */
+  summary: { at: string | null; fields: SummaryFields | null } | null;
 };
 
 /** Estado y resumen del agente en un chat. Sin tokens ni costes. */
@@ -54,8 +60,10 @@ export async function chatAgent(chatId: string, now = new Date()): Promise<Agent
   const support = chat.agentMode === "support" && chat.storage === "full" && !chat.optedOutAt && chat.agentState !== "opted_out";
   const days = settings.followUpDays;
   const plan = support && days.length ? await followUpPlan(chat, days, now) : { pending: false, inFlight: false, next: null };
+  const saved = settings.summariesEnabled && chat.storage === "full" ? readSummary(chat.summaryEnc) : null;
   return {
     status,
+    summary: settings.summariesEnabled && chat.storage === "full" ? { at: saved?.at ?? null, fields: saved?.fields ?? null } : null,
     lastReply: lastReply ? { at: lastReply.sentAt.toISOString() } : null,
     lastRun: lastRun ? { at: lastRun.startedAt.toISOString(), outcome: lastRun.outcome } : null,
     followUp: support ? {

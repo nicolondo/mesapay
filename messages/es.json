@@ -45,7 +45,8 @@
     "replacedEmail": "{usage} usa ahora {effective} porque {preferred} dejó de estar disponible.",
     "missingEmail": "{usage} no puede usar {preferred}. No hay una alternativa compatible de la misma familia.",
     "waWarning": "Repite la evaluación de WhatsApp antes de confiar en el nuevo modelo.",
-    "reviewEmail": "Revisa los modelos de IA en la configuración de plataforma de Admin."
+    "reviewEmail": "Revisa los modelos de IA en la configuración de plataforma de Admin.",
+    "whatsappSummary": "Resúmenes de WhatsApp"
   },
   "restaurantWelcome": {
     "createdTitle": "Tu restaurante está creado",
@@ -13374,7 +13375,16 @@
         "madrid": "hora de España (Madrid)",
         "utc": "hora universal (UTC)"
       },
-      "mediaFull": "Los audios e imágenes guardados llegaron al límite de {limit} GB: el historial ya no se descarga solo. Lo que llega en vivo y lo que pidas desde un chat sí se descarga."
+      "mediaFull": "Los audios e imágenes guardados llegaron al límite de {limit} GB: el historial ya no se descarga solo. Lo que llega en vivo y lo que pidas desde un chat sí se descarga.",
+      "summaries": {
+        "title": "Resumen de cada cliente",
+        "help": "El agente guarda un resumen cifrado de cada chat largo (quién es, su negocio, qué necesita, dudas, pendientes y último tema) y lo lee en lugar de los mensajes antiguos. Así gasta menos y no olvida lo que se habló hace tiempo. Se actualiza cada 20 mensajes nuevos, solo en chats con más de 40 mensajes y con el agente en venta o soporte. Si un resumen falla, el agente usa el hilo como siempre.",
+        "toggle": "Resumir los chats largos",
+        "offNote": "Al desactivarlos se borran los resúmenes guardados.",
+        "limit": "Resúmenes por día",
+        "limitHelp": "Máximo de actualizaciones de resúmenes en un día. Con 0 no se actualizan.",
+        "today": "Hoy: {count, plural, =0 {ningún resumen actualizado} one {# resumen actualizado} other {# resúmenes actualizados}}"
+      }
     },
     "help": "Cómo funciona",
     "modeShort": {
@@ -13446,6 +13456,22 @@
         "old": "Es del historial antiguo: no se descarga solo.",
         "expired": "WhatsApp ya no lo tiene en sus servidores: se lo pediremos a tu teléfono.",
         "retry_later": "Se pidieron muchos archivos al teléfono en la última hora. Inténtalo más tarde."
+      }
+    },
+    "summary": {
+      "title": "Resumen del cliente",
+      "updated": "Actualizado: {time}",
+      "empty": "Aún sin resumen. Se crea cuando el chat supera los 40 mensajes.",
+      "note": "Lo redacta la IA a partir del chat. Puede contener errores y no aprueba precios ni compromisos.",
+      "fields": {
+        "quien": "Quién es",
+        "negocio": "Negocio",
+        "necesidad": "Qué necesita",
+        "objeciones": "Dudas u objeciones",
+        "pendienteNuestro": "Pendiente nuestro",
+        "pendienteCliente": "Pendiente del cliente",
+        "estado": "Estado",
+        "ultimoTema": "Último tema"
       }
     }
   }

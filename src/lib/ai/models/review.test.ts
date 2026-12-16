@@ -6,10 +6,10 @@ vi.mock("./notify", () => ({ deliverAlerts: async () => {} }));
 vi.mock("./client", () => ({ optionalClient: () => ({ id: "a" }) }));
 vi.mock("@/lib/menuAiConfig", () => ({ getMenuAiClient: m.menu }));
 
-it("agrupa sólo las credenciales coincidentes y revisa los siete usos", async () => {
+it("agrupa sólo las credenciales coincidentes y revisa los ocho usos", async () => {
   m.menu.mockResolvedValueOnce({ id: "a" }).mockResolvedValueOnce({ id: "b" });
   expect(await reviewModels()).toEqual({ checked: 1, failed: 0 });
-  expect(m.resolve.mock.calls[0][1]).toHaveLength(7);
+  expect(m.resolve.mock.calls[0][1]).toHaveLength(8);
   expect(await reviewModels(true)).toEqual({ checked: 2, failed: 0 });
   expect(m.resolve.mock.calls[1][1]).not.toContain("menu");
   expect(m.resolve.mock.calls[2][1]).toEqual(["menu"]);

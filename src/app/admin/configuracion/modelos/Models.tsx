@@ -126,7 +126,7 @@ export function Models() {
                   <td className={cell}>
                     <span className={`inline-block rounded-lg px-2 py-1 text-xs font-medium ${colors[row.status]}`}>{t(row.status)}</span>
                     {row.status === "replaced" && row.changedAt && <p className="mt-1 text-xs text-op-muted">{date(row.changedAt)}</p>}
-                    {(row.usage === "judge" || row.usage === "whatsapp") && row.status === "replaced" &&
+                    {(row.usage === "judge" || row.usage === "whatsapp" || row.usage === "whatsappSummary") && row.status === "replaced" &&
                       <p className="mt-1 text-xs">{t("waWarning")}</p>}
                   </td>
                   <td className={cell + " text-xs text-op-muted"}>

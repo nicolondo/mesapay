@@ -242,6 +242,7 @@ export function ChatThread({ chatId, onBack, onChanged }: {
             ? <AgentPanel agent={agent} fallback={<p className="text-xs text-op-muted">{t("thread.modeHelp")}</p>} />
             : <p className="text-xs text-op-muted">{t("thread.modeHelp")}</p>}
           {agent?.followUp && <FollowUpLine followUp={agent.followUp} />}
+          {agent?.summary && <SummaryBox summary={agent.summary} />}
           {!chat.phoneE164 && <p className="wa-no-phone" role="note">{t("thread.noPhone")}</p>}
         </div>
       )}
@@ -441,4 +442,35 @@ function FollowUpLine({ followUp }: { followUp: NonNullable<AgentSummary["follow
     : followUp.next ? t("thread.followUpNext", { date: formatDate(followUp.next, { locale, dateStyle: undefined, timeStyle: undefined, day: "numeric", month: "short" }) })
     : t("thread.followUpNone");
   return <p className="wa-followup-line">{text}</p>;
+}
+
+// Mismo orden que SUMMARY_FIELDS del agente (ese módulo usa la base de datos).
+const SUMMARY_ORDER = ["quien", "negocio", "necesidad", "objeciones", "pendienteNuestro", "pendienteCliente", "estado", "ultimoTema"] as const;
+
+/** Resumen del cliente, plegado para dejar al hilo su altura. */
+function SummaryBox({ summary }: { summary: NonNullable<AgentSummary["summary"]> }) {
+  const t = useTranslations("adminWhatsapp");
+  const locale = useLocale() as Locale;
+  const { fields } = summary;
+  return (
+    <details className="wa-summary">
+      <summary>{t("summary.title")}</summary>
+      {fields ? (
+        <>
+          <dl className="wa-summary-fields">
+            {SUMMARY_ORDER.filter(key => fields[key] && fields[key] !== "—").map(key => (
+              <div key={key}>
+                <dt>{t(`summary.fields.${key}`)}</dt>
+                <dd>{fields[key]}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="wa-summary-note">
+            {summary.at && <>{t("summary.updated", { time: formatDate(summary.at, { locale, dateStyle: "medium", timeStyle: "short" }) })} · </>}
+            {t("summary.note")}
+          </p>
+        </>
+      ) : <p className="wa-summary-note">{t("summary.empty")}</p>}
+    </details>
+  );
 }

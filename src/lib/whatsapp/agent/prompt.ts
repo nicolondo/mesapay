@@ -93,9 +93,11 @@ function signature(name: string | null) {
 export function conversation(
   thread: (Pick<WaMessage, "kind" | "revokedAt" | "fromMe" | "sentAt"> & { text: string | null })[],
   chat: Pick<WaChat, "agentMode" | "agentState">,
-  config: Pick<WaAgentSettings, "businessHours" | "agentName">, now: Date, followUpDays?: number,
+  config: Pick<WaAgentSettings, "businessHours" | "agentName">, now: Date, followUpDays?: number, summary?: string,
 ): Turn[] {
-  const messages: Anthropic.Beta.BetaMessageParam[] = [];
+  // El resumen reemplaza la parte antigua del hilo. Es un turno de usuario
+  // (dato de terceros) y queda fuera del prefijo cacheado.
+  const messages: Anthropic.Beta.BetaMessageParam[] = summary ? [{ role: "user", content: summary }] : [];
   let latest: Date | undefined;
   for (const m of thread) {
     if (m.revokedAt) continue;
@@ -118,7 +120,7 @@ export function conversation(
     modo: chat.agentMode === "sales" ? "venta" : "soporte", horaLocal: localTime(now, timeZone),
     ...(followUpDays === undefined ? { ultimoMensajeCliente: messageAge(latest, now, timeZone) }
       : { motivo: "seguimiento", diasSilencio: followUpDays }),
-    estado: chat.agentState, firma: signature(config.agentName), primerMensaje: followUpDays === undefined && thread.length === 1,
+    estado: chat.agentState, firma: signature(config.agentName), primerMensaje: followUpDays === undefined && !summary && thread.length === 1,
   });
   return [...messages, { role: "system", content }];
 }

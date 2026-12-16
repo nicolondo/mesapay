@@ -17,6 +17,7 @@ import { type ClaudeClient, modelName, respond, usage } from "./client";
 import type { JudgeClient } from "./judge";
 import { conversation, factsOf, messageText } from "./prompt";
 import { nextOpening, replyAfterGrouping, settings } from "./schedule";
+import { withSummary } from "./summary";
 import { loadScope, ToolSession, type Escalation } from "./tools";
 
 type Tx = Prisma.TransactionClient;
@@ -275,9 +276,12 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
       // El agente agrupa turnos consecutivos. El límite del juez se aplica
       // sobre los mensajes individuales antes de agruparlos.
       const customer = thread.filter(m => !m.fromMe && m.author === "contact" && !m.revokedAt).slice(-5).map(messageText);
+      // El juez y el validador siguen viendo la ventana completa. Sólo el
+      // contexto del agente cambia la parte antigua por el resumen.
+      const context = await withSummary(chat, thread, config.summariesEnabled);
       result = await respond({ client, judge, customer, previous: previous.map(messageText),
         model: run.model, effort: config.effort, facts: factsOf(config),
-        messages: conversation(thread, chat, config, job.now), session, totals, signal, active });
+        messages: conversation(context.thread, chat, config, job.now, undefined, context.summary), session, totals, signal, active });
     } catch { failed = true; }
   }
 
@@ -308,7 +312,7 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
       if (session.escalation) await escalate(tx, job, session.escalation, now, true);
       else await cancelForOptOut(tx, c.id);
       await tx.waChat.update({ where: { id: c.id }, data: {
-        ...idle, agentState: "opted_out", optedOutAt: now, nextFollowUpAt: null, version,
+        ...idle, agentState: "opted_out", optedOutAt: now, nextFollowUpAt: null, summaryEnc: null, summaryUpToMessageId: null, version,
       } });
       if (!expired && result.messages && !signal?.aborted && sessionOpen(state)) {
         await queueReply(tx, job, result.messages.slice(0, 1), now);

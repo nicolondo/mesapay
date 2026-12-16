@@ -21,7 +21,7 @@ const EFFORTS: WaEffort[] = ["low", "medium", "high", "xhigh", "max"];
 
 const FIELD_ORDER: SettingsField[] = [
   "agentName", "approvedFacts", "start", "end", "timeZone", "debounceSeconds", "maxDebounceSeconds", "pauseHoursAfterHuman",
-  "maxRunsPerHour", "maxRepliesPerWindow", "loopWindowMinutes", "dailyBudgetRuns", "followUpDays",
+  "maxRunsPerHour", "maxRepliesPerWindow", "loopWindowMinutes", "dailyBudgetRuns", "summaryDailyLimit", "followUpDays",
 ];
 // Primer intervalo que se propone al encender el seguimiento.
 const DEFAULT_FOLLOW_UP_DAY = "3";
@@ -69,6 +69,8 @@ function toForm(s: AgentSettings): SettingsForm {
     followUpOn: s.followUpDays.length > 0,
     followUpDays: s.followUpDays.length ? s.followUpDays.map(String) : [DEFAULT_FOLLOW_UP_DAY],
     followUpNeedsApproval: s.followUpNeedsApproval,
+    summariesEnabled: s.summariesEnabled,
+    summaryDailyLimit: String(s.summaryDailyLimit),
   };
 }
 
@@ -352,6 +354,25 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
           <span className="font-medium">{t("settings.markRead")}</span>
         </label>
         <p id="wa-read-help" className="text-sm text-op-muted">{t("settings.markReadHelp")}</p>
+      </section>
+
+      <section className="wa-card space-y-3" aria-labelledby="wa-summaries-title">
+        <div>
+          <h3 id="wa-summaries-title" className="font-medium">{t("settings.summaries.title")}</h3>
+          <p className="mt-1 text-sm text-op-muted" id="wa-summaries-help">{t("settings.summaries.help")}</p>
+        </div>
+        <label className="wa-check-label">
+          <input id="wa-summariesEnabled" type="checkbox" className="wa-check" checked={form.summariesEnabled}
+            aria-describedby="wa-summaries-help wa-summaries-note" onChange={e => set("summariesEnabled", e.target.checked)} />
+          <span>{t("settings.summaries.toggle")}</span>
+        </label>
+        <p id="wa-summaries-note" className="text-sm text-op-muted">{t("settings.summaries.offNote")}</p>
+        <div className="wa-grid">
+          {NumberInput("summaryDailyLimit", t("settings.summaries.limit"), t("settings.summaries.limitHelp"))}
+        </div>
+        {settings.summariesEnabled && (
+          <p className="text-xs text-op-muted" role="status">{t("settings.summaries.today", { count: settings.summariesToday })}</p>
+        )}
       </section>
 
       <section className="wa-card space-y-3" aria-labelledby="wa-followup-title">

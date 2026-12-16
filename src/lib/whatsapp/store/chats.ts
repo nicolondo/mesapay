@@ -116,7 +116,9 @@ export async function transitionChat(chatId: string, version: number, changes: T
       where: { id: chatId, version, storage: "full", kind: "individual", leadId: chat.leadId, contactId: chat.contactId },
       data: {
         ...fields, version: { increment: 1 },
-        ...(state === "opted_out" ? { optedOutAt: changes.optedOutAt ?? chat.optedOutAt ?? await databaseNow(tx) } : {}),
+        // Una baja borra también el resumen: ya no se va a usar.
+        ...(state === "opted_out" ? { optedOutAt: changes.optedOutAt ?? chat.optedOutAt ?? await databaseNow(tx),
+          summaryEnc: null, summaryUpToMessageId: null } : {}),
         escalationNoteEnc: escalationNote === undefined ? undefined : escalationNote === null ? null : encrypt(escalationNote),
       },
     });

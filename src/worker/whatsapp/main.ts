@@ -16,6 +16,7 @@ async function main() {
     const { WhatsAppWorker } = await import("./worker");
     const { judgeClient } = await import("@/lib/whatsapp/agent/judge");
     const { claudeClient } = await import("@/lib/whatsapp/agent/client");
+    const { summaryClient } = await import("@/lib/whatsapp/agent/summary");
     const worker = new WhatsAppWorker(async epoch => {
       if (fake) {
         const { FakeTransport } = await import("@/lib/whatsapp/fakeTransport");
@@ -23,7 +24,7 @@ async function main() {
       }
       const { BaileysTransport } = await import("@/lib/whatsapp/baileysTransport");
       return new BaileysTransport(epoch);
-    }, fake ? undefined : { agent: claudeClient(), judge: judgeClient() });
+    }, fake ? undefined : { agent: claudeClient(), judge: judgeClient(), summary: summaryClient() });
     const fatal = () => {
       process.exitCode = 1;
       void worker.fatal();

@@ -45,7 +45,8 @@
     "replacedEmail": "{usage} now uses {effective} because {preferred} is no longer available.",
     "missingEmail": "{usage} cannot use {preferred}. No compatible alternative is available in the same family.",
     "waWarning": "Run the WhatsApp evaluation again before trusting the new model.",
-    "reviewEmail": "Review AI models in Admin under platform settings."
+    "reviewEmail": "Review AI models in Admin under platform settings.",
+    "whatsappSummary": "WhatsApp summaries"
   },
   "restaurantWelcome": {
     "createdTitle": "Your restaurant has been created",
@@ -13374,7 +13375,16 @@
         "madrid": "Spain time (Madrid)",
         "utc": "Coordinated Universal Time (UTC)"
       },
-      "mediaFull": "Stored audio and images reached the {limit} GB limit: history is no longer downloaded automatically. New incoming files and those you request from a chat are still downloaded."
+      "mediaFull": "Stored audio and images reached the {limit} GB limit: history is no longer downloaded automatically. New incoming files and those you request from a chat are still downloaded.",
+      "summaries": {
+        "title": "Summary of each customer",
+        "help": "The agent keeps an encrypted summary of each long chat (who they are, their business, what they need, concerns, open items and the latest topic) and reads it instead of the older messages. This costs less and keeps what was discussed long ago. It updates every 20 new messages, only in chats with more than 40 messages and the agent in sales or support. If a summary fails, the agent uses the thread as usual.",
+        "toggle": "Summarize long chats",
+        "offNote": "Turning them off deletes the saved summaries.",
+        "limit": "Summaries per day",
+        "limitHelp": "Maximum summary updates in a day. With 0 none are updated.",
+        "today": "Today: {count, plural, =0 {no summaries updated} one {# summary updated} other {# summaries updated}}"
+      }
     },
     "help": "How it works",
     "modeShort": {
@@ -13446,6 +13456,22 @@
         "old": "It's from older history: it isn't downloaded automatically.",
         "expired": "WhatsApp no longer has it on its servers: we'll ask your phone for it.",
         "retry_later": "Too many files were requested from the phone in the last hour. Try again later."
+      }
+    },
+    "summary": {
+      "title": "Customer summary",
+      "updated": "Updated: {time}",
+      "empty": "No summary yet. It is created once the chat has more than 40 messages.",
+      "note": "Written by AI from the chat. It may contain mistakes and does not approve prices or commitments.",
+      "fields": {
+        "quien": "Who they are",
+        "negocio": "Business",
+        "necesidad": "What they need",
+        "objeciones": "Concerns or objections",
+        "pendienteNuestro": "Open on our side",
+        "pendienteCliente": "Open on their side",
+        "estado": "Status",
+        "ultimoTema": "Latest topic"
       }
     }
   }

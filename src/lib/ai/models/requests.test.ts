@@ -10,6 +10,7 @@ import { suggestAccountWithAi } from "@/lib/erp/chartAi";
 import { claudeClient, respond, usage } from "@/lib/whatsapp/agent/client";
 import type { ToolSession } from "@/lib/whatsapp/agent/tools";
 import { judgeClient, judgeRequest } from "@/lib/whatsapp/agent/judge";
+import { summaryClient, summaryRequest } from "@/lib/whatsapp/agent/summary";
 import { describeModel, preferredFor, type Usage } from "./catalog";
 
 const m = vi.hoisted(() => {
@@ -57,6 +58,7 @@ const cases = [
   ["chart", () => suggestAccountWithAi({ restaurantId: "r", description: "Bancos" }), general, 1024],
   ["whatsapp", () => agent(), "claude-opus-5-5", 16000, "high"],
   ["judge", () => judgeClient(sdk)(judgeRequest({ customer: [], candidate: [], facts: "" })), "claude-haiku-5-5", 4000, "low"],
+  ["whatsappSummary", () => summaryClient(sdk)(summaryRequest(null, [], "America/Bogota")), "claude-haiku-5-5", 2000, "low"],
 ] as const;
 
 // Peticiones de origin/main (7e74b3f1). La huella incluye los prompts, el formato,
@@ -81,6 +83,8 @@ const baseline: Record<string, string> = {
   chart: "af197339ef517984612e633958d660543f059c3d38b0acf77c20b5778deff784",
   whatsapp: "98f366644f1c7ca59cceb79e7b88ff0b3467d757da6776c9696a531def3deedb",
   judge: "9e917abbb82db65933c5bd6370e3df9b20e350fbf3f70b2bacecf9f3beae2a00",
+  // Nueva en esta rama (resúmenes por chat): fija el envío a partir de aquí.
+  whatsappSummary: "4e39c41f62cfb4a807ddcd6a300100008d3c498a8a8a4a63aee5616036490a66",
 };
 
 for (const [name, run, id, tokens, effort] of cases) {

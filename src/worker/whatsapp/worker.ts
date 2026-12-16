@@ -1,5 +1,6 @@
 import type { JudgeClient } from "@/lib/whatsapp/agent/judge";
 import type { ClaudeClient } from "@/lib/whatsapp/agent/client";
+import { runSummary, type SummaryClient } from "@/lib/whatsapp/agent/summary";
 import { hasFollowUpTrigger } from "@/lib/whatsapp/agent/followUpPolicy";
 import { recoverRuns, runNext } from "@/lib/whatsapp/agent/run";
 import { databaseNow } from "@/lib/whatsapp/store/clock";
@@ -49,7 +50,8 @@ export class WhatsAppWorker {
   private historyAt = 0;
   private readonly shutdown = new AbortController();
 
-  constructor(private readonly factory: Factory, private readonly ai?: { agent: ClaudeClient; judge: JudgeClient }) {}
+  constructor(private readonly factory: Factory,
+    private readonly ai?: { agent: ClaudeClient; judge: JudgeClient; summary?: SummaryClient }) {}
 
   private async publish(data: Change) {
     await writeConnection(data, this.epoch);
@@ -383,6 +385,14 @@ export class WhatsAppWorker {
           const session = this.current;
           if (this.ai && !this.replaying && session?.open) return runNext(this.epoch, this.ai.agent, this.ai.judge, undefined, session.abort.signal);
         }, 1000),
+        // Resúmenes por chat: apagados salvo en Ajustes. Un reclamo por vuelta,
+        // con su propio tope diario y sin tocar los turnos del agente.
+        loop(async () => {
+          const summary = this.ai?.summary;
+          // Un fallo del resumen no detiene el worker: el agente sigue con el hilo.
+          if (summary && !this.replaying && this.current?.open) return runSummary(this.epoch, summary, this.shutdown.signal)
+            .catch(() => { console.error("wa:summary_failed"); return false; });
+        }, 30_000),
         loop(() => this.drain(), 1000),
         loop(() => this.media(), 1500),
       ]);

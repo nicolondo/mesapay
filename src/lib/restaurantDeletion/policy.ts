@@ -165,6 +165,7 @@ export const UNRELATED_MODELS: Readonly<Record<string, string>> = {
   WaMessage: "Historial del buzón de plataforma.",
   WaOutbox: "Cola e idempotencia del buzón de plataforma.",
   WaAgentRun: "Ejecuciones del agente de plataforma.",
+  WaSummaryRun: "Actualizaciones del resumen de chats del buzón de plataforma.",
   WaAgentSettings: "Configuración del agente de plataforma.",
   CrmMcpClient: "Cliente OAuth de plataforma.",
   CrmMcpGrant: "Autorización vinculada al usuario de plataforma.",

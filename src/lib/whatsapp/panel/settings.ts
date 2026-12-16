@@ -3,6 +3,7 @@ import { z } from "zod";
 import { encrypt, tryDecrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { followUpApiStatus, lockFollowUpSettings, resetFollowUpApiFailures, updateFollowUpSettings } from "../agent/followUpPolicy";
+import { clearAllSummaries, SUMMARY_DAILY_MAX, summaryUsage } from "../agent/summary";
 import { readConnection, writeConnection } from "../store/connection";
 import { HEARTBEAT_STALE_MS } from "./connectionState";
 import { PanelError, rethrowStoreError } from "./errors";
@@ -76,12 +77,19 @@ export const settingsSchema = z.object({
   followUpNeedsApproval: z.boolean().optional(),
   followUpBase: followUpBaseSchema.optional(),
   confirmAutoSend: z.literal(true).optional(),
+  // Opcionales: una pestaña anterior a los resúmenes no los cambia.
+  summariesEnabled: z.boolean().optional(),
+  summaryDailyLimit: z.number().int().min(0).max(SUMMARY_DAILY_MAX).optional(),
 }).strict().refine(value => value.maxDebounceSeconds >= value.debounceSeconds, { path: ["maxDebounceSeconds"] });
 
 type ParsedSettings = z.infer<typeof settingsSchema>;
-export type SettingsInput = Omit<ParsedSettings, "followUpDays" | "followUpNeedsApproval" | "followUpBase" | "confirmAutoSend"> & {
+export type SettingsInput = Omit<ParsedSettings, "followUpDays" | "followUpNeedsApproval" | "followUpBase" | "confirmAutoSend"
+  | "summariesEnabled" | "summaryDailyLimit"> & {
   followUpDays: number[];
   followUpNeedsApproval: boolean;
+  /** Resumen cifrado por chat para el agente (apagado por defecto). */
+  summariesEnabled: boolean;
+  summaryDailyLimit: number;
 };
 export type AgentSettings = SettingsInput & {
   /** Estado del agente para seguimientos (p. ej. «api_4xx»: detenidos por errores del servicio de IA). */
@@ -92,6 +100,8 @@ export type AgentSettings = SettingsInput & {
   approvedFactsVersion: number;
   agentEnabled: boolean;
   agentAvailable: boolean;
+  /** Resúmenes actualizados hoy (día del negocio). */
+  summariesToday: number;
 };
 
 async function ensureSettings() {
@@ -124,6 +134,8 @@ function editable(row: SettingsRow): SettingsInput {
     // Una lista guardada fuera de rango la trata el agente como apagada.
     followUpDays: followUpDaysSchema.safeParse(row.followUpDays).success ? row.followUpDays : [],
     followUpNeedsApproval: row.followUpNeedsApproval,
+    summariesEnabled: row.summariesEnabled,
+    summaryDailyLimit: row.summaryDailyLimit,
   };
 }
 
@@ -136,6 +148,7 @@ function pendingFollowUpCount() {
 
 export async function readSettings(): Promise<AgentSettings> {
   const [row, connection, pending] = await Promise.all([ensureSettings(), readConnection(), pendingFollowUpCount()]);
+  const summaries = await summaryUsage();
   return {
     ...editable(row),
     followUpApi: await followUpApiStatus(row),
@@ -144,6 +157,7 @@ export async function readSettings(): Promise<AgentSettings> {
     approvedFactsVersion: row.approvedFactsVersion,
     agentEnabled: connection.agentEnabled,
     agentAvailable: WHATSAPP_AGENT_AVAILABLE,
+    summariesToday: summaries.today,
   };
 }
 
@@ -195,7 +209,11 @@ export async function updateSettings(input: unknown) {
       if (!sameDays(days, current.followUpDays)) followUpChange.followUpDays = days;
       if (needsApproval !== current.followUpNeedsApproval) followUpChange.followUpNeedsApproval = needsApproval;
     }
-    const next = { ...data, agentName: data.agentName || null };
+    const next = {
+      ...data, agentName: data.agentName || null,
+      summariesEnabled: data.summariesEnabled ?? current.summariesEnabled,
+      summaryDailyLimit: data.summaryDailyLimit ?? current.summaryDailyLimit,
+    };
     const others = (Object.keys(next) as (keyof typeof next)[])
       .filter(key => JSON.stringify(next[key]) !== JSON.stringify(current[key]));
     // Sólo updateFollowUpSettings del agente escribe los dos campos de seguimiento.
@@ -211,6 +229,8 @@ export async function updateSettings(input: unknown) {
           ...(others.includes("approvedFacts") ? { approvedFactsVersion: { increment: 1 } } : {}),
         },
       });
+      // Apagar los resúmenes borra los guardados (minimización de datos).
+      if (current.summariesEnabled && !next.summariesEnabled) await clearAllSummaries(tx);
     }
     return [...others, ...Object.keys(followUpChange)] as string[];
   });

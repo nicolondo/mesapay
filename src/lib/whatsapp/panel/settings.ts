@@ -2,11 +2,11 @@ import { Prisma, type WaEffort } from "@prisma/client";
 import { z } from "zod";
 import { encrypt, tryDecrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
-import { followUpApiStatus, lockFollowUpSettings, resetFollowUpApiFailures, updateFollowUpSettings } from "../agent/followUpPolicy";
+import { followUpApiStatus, lockFollowUpSettings, resetFollowUpApiFailures, storedSales, updateFollowUpSettings } from "../agent/followUpPolicy";
 import { clearAllSummaries, hasSummaryTriggers, SUMMARY_DAILY_MAX, summaryChats, summaryUsage } from "../agent/summary";
 import { lockChatIds } from "../store/locks";
 import { hasSalesTrigger, salesWindows, salesWindowsSchema } from "../agent/salesPolicy";
-import type { WaAgentSettings } from "@prisma/client";
+import { reschedules, salesChanges } from "../agent/salesConfig";
 
 const salesSchema = z.object({
   enabled: z.boolean(), opening: z.boolean(), halfOpen: z.boolean(),
@@ -15,8 +15,6 @@ const salesSchema = z.object({
   spacingMin: z.number().int().min(1).max(60), spacingMax: z.number().int().min(1).max(60),
 }).strict();
 
-const salesOf = (row: WaAgentSettings) => [row.salesFollowUpEnabled, row.salesOpening, row.salesHalfOpen, row.salesFollowUpDays,
-  row.salesClose, row.salesCloseDay, row.salesWindows, row.salesDailyCap, row.salesSpacingMinMinutes, row.salesSpacingMaxMinutes];
 import { readConnection, writeConnection } from "../store/connection";
 import { HEARTBEAT_STALE_MS } from "./connectionState";
 import { PanelError, rethrowStoreError } from "./errors";
@@ -94,7 +92,10 @@ export const settingsSchema = z.object({
   summariesEnabled: z.boolean().optional(),
   summaryDailyLimit: z.number().int().min(0).max(SUMMARY_DAILY_MAX).optional(),
   // Venta proactiva (apagada). Opcional: una pestaña anterior no la cambia.
+  // El panel la manda sólo si el dueño la cambió, con `salesBase` (lo que vio):
+  // si lo guardado ya es otro, 409 sin escribir nada.
   sales: salesSchema.optional(),
+  salesBase: salesSchema.optional(),
   /** Confirmación explícita de los riesgos; la primera vez que se activa. */
   confirmSalesRisk: z.literal(true).optional(),
 }).strict().refine(value => value.maxDebounceSeconds >= value.debounceSeconds, { path: ["maxDebounceSeconds"] });
@@ -164,10 +165,10 @@ function editable(row: SettingsRow): SettingsInput {
   };
 }
 
-/** Lo mismo que cancela el agente al cambiar las esperas o reanudar (restartSilence). */
+/** Lo mismo que cancela el agente al cambiar las esperas o reanudar (restartSilence: sólo soporte). */
 function pendingFollowUpCount() {
   return db.waOutbox.count({
-    where: { status: { in: ["proposed", "queued"] }, socketWriteAt: null, agentRun: { trigger: "followup" } },
+    where: { status: { in: ["proposed", "queued"] }, socketWriteAt: null, agentRun: { trigger: "followup", mode: "support" } },
   });
 }
 
@@ -222,13 +223,18 @@ export function invalidFields(error: z.ZodError): string[] {
 export async function updateSettings(input: unknown) {
   const parsed = settingsSchema.safeParse(input);
   if (!parsed.success) throw new PanelError("invalid", invalidFields(parsed.error));
-  const { confirmAutoSend, followUpBase, followUpDays: daysIn, followUpNeedsApproval: approvalIn, sales, confirmSalesRisk, ...data } = parsed.data;
+  const { confirmAutoSend, followUpBase, followUpDays: daysIn, followUpNeedsApproval: approvalIn, sales, salesBase, confirmSalesRisk,
+    ...data } = parsed.data;
   const touchesFollowUp = daysIn !== undefined || approvalIn !== undefined;
   if (touchesFollowUp && !followUpBase) throw new PanelError("invalid", ["followUpBase"]);
   await ensureSettings();
   const changed = await storeTransaction(async tx => {
     await lockFollowUpSettings(tx);
-    const current = editable(await tx.waAgentSettings.findUniqueOrThrow({ where: { id: "platform" } }));
+    const row = await tx.waAgentSettings.findUniqueOrThrow({ where: { id: "platform" } });
+    const current = editable(row);
+    // Venta: otra pestaña la cambió después de que el dueño la leyera.
+    if (salesBase && salesChanges(storedSales(row), salesBase).length) throw new PanelError("settings_conflict");
+    const salesReschedules = !!sales && reschedules(salesChanges(storedSales(row), sales));
     const followUpChange: { followUpDays?: number[]; followUpNeedsApproval?: boolean } = {};
     if (touchesFollowUp && followUpBase) {
       // Otra pestaña o un formulario viejo: no pisar lo que el dueño ve distinto.
@@ -263,24 +269,24 @@ export async function updateSettings(input: unknown) {
           AND EXISTS (SELECT 1 FROM "WaAgentRun" r WHERE r.id = o."agentRunId" AND r.trigger = 'followup')))`] : []),
       ...(disabling ? [summaryChats] : []),
       // Los mismos chats que reinicia restartSales (venta con fecha o con un contacto sin enviar).
-      ...(sales ? [Prisma.sql`((c."agentMode" = 'sales' AND c."nextFollowUpAt" IS NOT NULL) OR EXISTS (SELECT 1 FROM "WaOutbox" o
+      ...(salesReschedules ? [Prisma.sql`((c."agentMode" = 'sales' AND c."nextFollowUpAt" IS NOT NULL) OR EXISTS (SELECT 1 FROM "WaOutbox" o
         WHERE o."chatId" = c.id AND o.status IN ('proposed', 'queued') AND o."socketWriteAt" IS NULL
           AND EXISTS (SELECT 1 FROM "WaAgentRun" r WHERE r.id = o."agentRunId" AND r.trigger = 'followup' AND r.mode = 'sales')))`] : []),
     ];
     // Una sola selección de padres; lo posterior se limita a `locked` (locks.ts).
     const locked = sets.length ? await lockChatIds(tx, Prisma.join(sets, " OR ")) : [];
-    // Sólo updateFollowUpSettings del agente escribe los dos campos de seguimiento.
-    const beforeSales = sales && JSON.stringify(await tx.waAgentSettings.findUniqueOrThrow({ where: { id: "platform" } }).then(salesOf));
+    // Sólo updateFollowUpSettings del agente escribe los campos de seguimiento y de venta.
+    let salesChanged = false;
     if (Object.keys(followUpChange).length || sales) {
       try {
-        await updateFollowUpSettings(tx, { ...followUpChange, ...(sales ? { sales: { ...sales, acceptRisk: confirmSalesRisk } } : {}) }, locked);
+        ({ salesChanged } = await updateFollowUpSettings(tx,
+          { ...followUpChange, ...(sales ? { sales: { ...sales, acceptRisk: confirmSalesRisk } } : {}) }, locked));
       } catch (error) {
         if (error instanceof RangeError && error.message === "WA_SALES_RISK_NOT_ACCEPTED") throw new PanelError("invalid", ["salesRisk"]);
         if (error instanceof RangeError && error.message === "WA_INVALID_SALES_SETTINGS") throw new PanelError("invalid", ["sales"]);
         throw error;
       }
     }
-    const salesChanged = !!sales && beforeSales !== JSON.stringify(await tx.waAgentSettings.findUniqueOrThrow({ where: { id: "platform" } }).then(salesOf));
     if (others.length) {
       const { businessHours: hours, approvedFacts, ...rest } = next;
       await tx.waAgentSettings.update({

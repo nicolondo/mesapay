@@ -1,6 +1,7 @@
 // Validación por campo de los ajustes del agente (pura, con pruebas).
 // Los límites son los mismos que exige el servidor en panel/settings.ts.
 import type { WaEffort } from "@prisma/client";
+import { reschedules, salesChanges } from "@/lib/whatsapp/agent/salesConfig";
 
 /** Igual que SINGLE_LINE en panel/settings.ts (ese módulo usa la base de datos). */
 const SINGLE_LINE = /^[^\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069]*$/u;
@@ -197,6 +198,23 @@ export function validateSalesForm(form: SalesForm):
   if (Object.keys(errors).length) return { ok: false, errors };
   return { ok: true, value: {
     enabled: form.enabled, opening: form.opening, halfOpen: form.halfOpen, days, close: form.close, closeDay,
-    windows: { days: [...form.weekdays].sort(), ranges: form.ranges }, dailyCap, spacingMin, spacingMax,
+    windows: { days: [...form.weekdays].sort((a, b) => a - b), ranges: form.ranges }, dailyCap, spacingMin, spacingMax,
   } };
+}
+
+/**
+ * Qué mandar de la sección de venta y qué confirmar antes, como followUpSave:
+ * - sólo si cambió de valor respecto a lo cargado (comparación por valor: el
+ *   orden de claves o de tramos no cuenta), con `salesBase` (409 si otra pestaña la cambió);
+ * - cambiar el calendario, las franjas o el interruptor cancela los contactos
+ *   de venta pendientes: con alguno pendiente, se confirma antes.
+ */
+export function salesSave(value: SalesValue, stored: SalesValue, pending: number) {
+  const changes = salesChanges(stored, value);
+  const restart = reschedules(changes);
+  return {
+    body: changes.length ? { sales: value, salesBase: stored } : {},
+    reschedules: restart,
+    needsCancelConfirm: restart && pending > 0,
+  };
 }

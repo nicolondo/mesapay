@@ -7,7 +7,8 @@ import { conversation } from "./prompt";
 import {
   DEFAULT_SALES_WINDOWS, declined, nextLocalDay, nextSalesWindow, salesDone, salesEligible, salesStep, urgent, validSalesDays,
 } from "./salesPolicy";
-import { validateSalesForm, type SalesForm } from "@/app/admin/whatsapp/settingsForm";
+import { nextSalesSlot } from "./salesSchedule";
+import { salesSave, validateSalesForm, type SalesForm, type SalesValue } from "@/app/admin/whatsapp/settingsForm";
 
 const zone = "America/Bogota";
 // Hora local de Bogotá (UTC-5, sin horario de verano).
@@ -25,6 +26,23 @@ describe("franjas de envío", () => {
     ["2026-12-20T23:00:00", "2026-12-22T09:30:00"], // domingo noche
   ])("%s → %s", (at, expected) => {
     expect(nextSalesWindow(bog(at), DEFAULT_SALES_WINDOWS, zone).toISOString()).toBe(bog(expected).toISOString());
+  });
+  it("M3 salta los festivos del país de la zona (Colombia y México)", () => {
+    // Jueves 24 por la tarde → viernes 25 es Navidad → martes 29.
+    expect(nextSalesWindow(bog("2026-12-24T18:00:00"), DEFAULT_SALES_WINDOWS, zone).toISOString()).toBe(bog("2026-12-29T09:30:00").toISOString());
+    // Jueves Santo y Viernes Santo de 2027 (25 y 26 de marzo) → martes 30.
+    expect(nextSalesWindow(bog("2027-03-24T18:00:00"), DEFAULT_SALES_WINDOWS, zone).toISOString()).toBe(bog("2027-03-30T09:30:00").toISOString());
+    // Otra zona sin calendario: el viernes 25 sí se escribe.
+    expect(nextSalesWindow(new Date("2026-12-24T23:00:00Z"), DEFAULT_SALES_WINDOWS, "Europe/Madrid").toISOString()).toBe("2026-12-25T08:30:00.000Z");
+  });
+  it("cruza las franjas con el horario de respuesta del negocio, como el soporte", () => {
+    const config = { salesWindows: null, businessHours: { start: "10:00", end: "16:00", timeZone: zone } };
+    expect(nextSalesSlot(bog("2026-12-15T09:00:00"), config).toISOString()).toBe(bog("2026-12-15T10:00:00").toISOString());
+    expect(nextSalesSlot(bog("2026-12-15T15:30:00"), config).toISOString()).toBe(bog("2026-12-15T15:30:00").toISOString());
+    expect(nextSalesSlot(bog("2026-12-15T16:30:00"), config).toISOString()).toBe(bog("2026-12-16T10:00:00").toISOString());
+    // Sin cruce posible: falla cerrado dos semanas después.
+    const never = { salesWindows: null, businessHours: { start: "18:00", end: "22:00", timeZone: zone } };
+    expect(+nextSalesSlot(bog("2026-12-15T09:00:00"), never)).toBe(+bog("2026-12-29T09:00:00"));
   });
   it("respeta otra zona y franjas a medida", () => {
     const w = { days: [1], ranges: [{ start: "08:00", end: "09:00" }] };
@@ -93,6 +111,16 @@ describe("negativas y urgencias", () => {
   it.each(["Solo por hoy", "Es tu última oportunidad", "no te lo pierdas", "Cupos limitados", "Last chance", "Não perca"])("urgencia: %s",
     text => expect(urgent(text)).toBe(true));
   it("no confunde una referencia temporal neutra con urgencia", () => expect(urgent("¿Te sirve el martes?")).toBe(false));
+  // Revisión de Gemini (M3): negativas y urgencias habituales que faltaban.
+  it.each(["Por ahora no", "De momento no, gracias", "No lo necesitamos", "Ya tenemos POS", "ya tenemos un pos y nos va bien"])(
+    "negativa (M3): %s", text => expect(declined(text)).toBe(true));
+  it("quien ya tiene un sistema pero quiere cambiar no es una negativa", () => {
+    expect(declined("Ya tenemos un sistema viejo que falla mucho y queremos cambiar")).toBe(false);
+    expect(declined("Ya tenemos un software, pero no nos convence")).toBe(false);
+  });
+  it.each(["Aprovecha esta semana", "Quedan pocos lugares", "Es una oferta exclusiva", "Solo esta semana", "Plazas limitadas"])(
+    "urgencia (M3): %s", text => expect(urgent(text)).toBe(true));
+  it("aprovechar en sentido neutro no es urgencia", () => expect(urgent("Aprovecho para contarte cómo funciona")).toBe(false));
 });
 
 describe("validador en venta proactiva", () => {
@@ -108,6 +136,18 @@ describe("validador en venta proactiva", () => {
     expect(ok("Mira bit.ly/promo")).toEqual({ rule: "link" });
     expect(ok("Es tu última oportunidad")).toEqual({ rule: "sales" });
     expect(ok("Te sale en $150.000")).toEqual({ rule: "pricing" });
+  });
+  it("B2 nunca lleva dinero ni porcentajes, aunque estén en los datos aprobados o en la ficha", () => {
+    const approved = "Plan estándar: $150.000 al mes";
+    expect(checkReply({ mensajes: ["Hola, el plan cuesta $150.000 al mes. ¿Te muestro una demo?"] }, approved, "sales")).toEqual({ rule: "sales" });
+    expect(ok("Hola, puedes configurar 10 % de propina sugerida. ¿Hacemos demo?")).toEqual({ rule: "sales" });
+    // El mismo texto sin cifras pasa.
+    expect(ok("Hola, puedes configurar la propina sugerida. ¿Hacemos demo?").messages).toHaveLength(1);
+  });
+  it("M3 «ej.Restaurante» no cuenta como enlace, igual que en soporte", () => {
+    const text = "El menú queda como ej.Restaurante, ¿te muestro cómo se ve?";
+    expect(checkReply({ mensajes: [text] }, "", true).messages).toHaveLength(1);
+    expect(ok(text).messages).toHaveLength(1);
   });
   it("el seguimiento de soporte y la respuesta normal no cambian", () => {
     expect(checkReply({ mensajes: ["¿Ya volvió a imprimir la cocina?"] }, "", true).messages).toHaveLength(1);
@@ -141,6 +181,22 @@ describe("formulario de venta", () => {
     dailyCap: "20", spacingMin: "2", spacingMax: "6" };
   it("acepta los valores recomendados", () => {
     expect(validateSalesForm(form)).toMatchObject({ ok: true, value: { days: [2, 5, 12], closeDay: 30, dailyCap: 20 } });
+  });
+  it("B1 sólo manda la venta si cambió de valor, y avisa si cancela lo pendiente", () => {
+    const stored: SalesValue = { enabled: true, opening: true, halfOpen: true, days: [2, 5, 12], close: true, closeDay: 30,
+      windows: { days: [2, 3, 4, 5], ranges: [{ start: "09:30", end: "11:30" }, { start: "15:00", end: "17:30" }] },
+      dailyCap: 20, spacingMin: 2, spacingMax: 6 };
+    const same = validateSalesForm(form);
+    if (!same.ok) throw new Error("invalid");
+    // Las claves en otro orden (como las devuelve el JSONB) no son un cambio.
+    const reordered = { ...stored, windows: { days: [5, 4, 3, 2], ranges: stored.windows.ranges.map(r => ({ end: r.end, start: r.start })).reverse() } };
+    expect(salesSave(same.value, reordered, 3)).toEqual({ body: {}, reschedules: false, needsCancelConfirm: false });
+    expect(salesSave({ ...same.value, dailyCap: 9 }, stored, 3)).toEqual({ body: { sales: { ...same.value, dailyCap: 9 }, salesBase: stored },
+      reschedules: false, needsCancelConfirm: false });
+    const later = { ...same.value, windows: { ...same.value.windows, ranges: [{ start: "10:00", end: "11:30" }] } };
+    expect(salesSave(later, stored, 3)).toMatchObject({ reschedules: true, needsCancelConfirm: true });
+    expect(salesSave(later, stored, 0)).toMatchObject({ reschedules: true, needsCancelConfirm: false });
+    expect(salesSave({ ...same.value, enabled: false }, stored, 2)).toMatchObject({ reschedules: true, needsCancelConfirm: true });
   });
   it("marca cada campo con su motivo", () => {
     expect(validateSalesForm({ ...form, days: ["5", "2"], closeDay: "4", weekdays: [], ranges: [{ start: "12:00", end: "11:00" }],

@@ -13253,7 +13253,8 @@
         "sales_no_reply": "No reply",
         "sales_close": "Closing",
         "rejected": "Proposal discarded. No other sales contact will be proposed until the customer writes.",
-        "rejectHelp": "If you discard it, no other sales contact will be proposed until the customer writes."
+        "rejectHelp": "If you discard it, no other sales contact will be proposed until the customer writes.",
+        "editHelp": "Text you edit is sent as is, without the automatic sales checks: don't include prices, percentages or other links."
       }
     },
     "settings": {
@@ -13440,7 +13441,10 @@
         "confirmTitle": "Turn on sales follow-up?",
         "confirmBody": "I confirm I understand the risks: the WhatsApp client is unofficial and the number may be blocked, and commercial use may require each contact's consent (Law 1581, pending legal review). Every message will go to Proposals first.",
         "confirmLabel": "I understand the risks and want to turn it on",
-        "installIssue": "Sales follow-up is paused: a database safeguard installed at deployment is missing. No sales contact is proposed or sent. Let the technical team know."
+        "installIssue": "Sales follow-up is paused: a database safeguard installed at deployment is missing. No sales contact is proposed or sent. Let the technical team know.",
+        "stopped": "On {date} follow-ups stopped because of an AI service error, including sales follow-ups: no contact is being proposed. Once the service works again, resume them. Resuming does not cancel sales contacts already in Proposals.",
+        "cancelTitle": "Cancel pending sales contacts?",
+        "cancelSaveBody": "Changing the schedule, the time windows or the switch cancels {count, plural, one {the pending sales contact} other {the # pending sales contacts}} (in Proposals or waiting to be sent). Dates are recalculated with the new settings."
       }
     },
     "help": "How it works",

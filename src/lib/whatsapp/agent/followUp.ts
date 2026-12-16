@@ -10,7 +10,7 @@ import { agentAvailability, dailyQuota } from "./availability";
 import { modelName, respond, usage, type ClaudeClient } from "./client";
 import {
   followUpApiStatus, followUpBlockedUntil, followUpDue, lockFollowUpSettings, readyForFollowUp,
-  recordFollowUpResult, salesPace, silenceSince, validFollowUpDays,
+  recordFollowUpResult, silenceSince, validFollowUpDays,
 } from "./followUpPolicy";
 import { permanentApiError } from "./retry";
 import type { JudgeClient } from "./judge";
@@ -18,11 +18,11 @@ import { conversation, factsOf, messageText } from "./prompt";
 import { nextOpening, settings } from "./schedule";
 import { summariesUsable, withSummary } from "./summary";
 import {
-  hasSalesTrigger, localDayStart, nextLocalDay, nextSalesWindow, salesActive, salesBlocked, salesDone, salesEligible, salesStep, salesWindows,
+  hasSalesTrigger, nextLocalDay, salesActive, salesBlocked, salesDone, salesEligible,
   SALES_SENDS_PER_CONTACT,
 } from "./salesPolicy";
 import { businessZone } from "./businessZone";
-import { tryDecrypt } from "@/lib/crypto";
+import { salesCandidateSql, salesNext, salesRunning } from "./salesSchedule";
 import { ownerText } from "../ownerText";
 import { rateLimit } from "@/lib/rateLimit";
 
@@ -224,57 +224,27 @@ async function claimSales(epoch: number): Promise<Job | undefined> {
     const owner = state.ownerUserId;
     const now = await databaseNow(tx);
     const config = await settings(tx);
-    if (!salesActive(config) || !await hasSalesTrigger(tx) || config.dailyBudgetRuns <= 0 || await followUpApiStatus(config, tx) !== "ok" ||
-        await followUpBlockedUntil(tx, now, "generate", config.businessHours, "sales", salesPace(config))) return;
+    // La misma decisión que muestra la línea del chat (salesSchedule.ts).
+    const running = await salesRunning(tx, config, state, now);
+    if (!running || +running.notBefore > +now) return;
     const zone = businessZone(config.businessHours);
     const done = salesDone(config);
     // Un chat ocupado (baja, exclusión, fusión en curso) se salta.
     const chats = await tx.$queryRaw<WaChat[]>`
       SELECT c.* FROM "WaChat" c
-      WHERE c."agentMode" = 'sales' AND c."agentState" = 'idle'
-        AND c.kind = 'individual' AND c.storage = 'full' AND c."optedOutAt" IS NULL
-        AND c."identityConflictAt" IS NULL AND c."lastInboundAt" IS NOT NULL AND c."lastMessageAt" IS NOT NULL
-        AND c."followUpCount" < ${done} AND (c."nextFollowUpAt" IS NULL OR c."nextFollowUpAt" <= ${now})
-        AND NOT EXISTS (SELECT 1 FROM "WaAgentRun" r WHERE r."chatId" = c.id AND r.outcome IS NULL)
-        AND NOT EXISTS (SELECT 1 FROM "WaOutbox" o WHERE o."chatId" = c.id AND (
-          o.status IN ('proposed','queued','sending') OR
-          (o."cancelReason" = 'rejected' AND EXISTS (SELECT 1 FROM "WaAgentRun" r
-            WHERE r.id = o."agentRunId" AND r.trigger = 'followup' AND r."startedAt" >= c."lastInboundAt"))))
-        AND EXISTS (SELECT 1 FROM "WaMessage" m WHERE m."chatId" = c.id AND NOT m."fromMe"
-          AND m.author = 'contact' AND m."revokedAt" IS NULL)
+      WHERE ${salesCandidateSql(done)} AND (c."nextFollowUpAt" IS NULL OR c."nextFollowUpAt" <= ${now})
       ORDER BY c.id LIMIT 32 FOR UPDATE OF c SKIP LOCKED`;
     for (const chat of chats) {
-      const last = await tx.waMessage.findFirst({
-        where: { chatId: chat.id, revokedAt: null, kind: { notIn: ["reaction", "sticker"] } },
-        orderBy: [{ sentAt: "desc" }, { id: "desc" }], select: { fromMe: true, sentAt: true, textEnc: true },
-      });
-      const question = !!last && last.fromMe && +last.sentAt >= +chat.lastInboundAt! && /[?？]/u.test(tryDecrypt(last.textEnc) ?? "");
-      const step = salesStep(chat, config, question);
-      if (!step) continue;
-      if (+step.due > +now) {
-        await tx.waChat.update({ where: { id: chat.id }, data: { nextFollowUpAt: step.due } });
-        continue;
-      }
-      // Negativa o cliente existente: cerrar la racha hasta que vuelva a escribir.
-      if (await salesBlocked(tx, chat)) {
+      const next = await salesNext(tx, chat, config, now, now);
+      if (!next) continue;
+      if (next.action === "close") {
+        // Negativa o cliente existente: sin nota. Fin del calendario: nota de lead frío.
+        if (next.cold) await recordSalesCold(tx, chat, owner, now);
         await tx.waChat.update({ where: { id: chat.id }, data: { followUpCount: done, nextFollowUpAt: null } });
         continue;
       }
-      if (step.kind === "finish") {
-        await recordSalesCold(tx, chat, owner, now);
-        await tx.waChat.update({ where: { id: chat.id }, data: { followUpCount: done, nextFollowUpAt: null } });
-        continue;
-      }
-      // Nunca dos veces el mismo día hábil: ni tras otro mensaje nuestro ni tras otro contacto programado.
-      const today = localDayStart(now, zone);
-      if ([chat.lastAgentOutAt, chat.lastHumanOutAt].some(d => d && +d >= +today) ||
-          await tx.waAgentRun.findFirst({ where: { chatId: chat.id, trigger: "followup", startedAt: { gte: today } }, select: { id: true } })) {
-        await tx.waChat.update({ where: { id: chat.id }, data: { nextFollowUpAt: nextLocalDay(now, zone) } });
-        continue;
-      }
-      const window = nextSalesWindow(now, salesWindows(config.salesWindows), zone);
-      if (+window > +now) {
-        await tx.waChat.update({ where: { id: chat.id }, data: { nextFollowUpAt: window } });
+      if (next.action === "wait") {
+        await tx.waChat.update({ where: { id: chat.id }, data: { nextFollowUpAt: next.until } });
         continue;
       }
       const a = await agentAvailability(chat.id, tx);
@@ -292,11 +262,11 @@ async function claimSales(epoch: number): Promise<Job | undefined> {
       // Reservar antes de salir a la red: si falla, se reintenta otro día.
       await tx.waChat.update({ where: { id: chat.id }, data: { nextFollowUpAt: nextLocalDay(now, zone) } });
       const run = await tx.waAgentRun.create({ data: {
-        chatId: chat.id, chatVersionAtStart: chat.version, trigger: "followup", mode: "sales", followUpKind: step.kind,
+        chatId: chat.id, chatVersionAtStart: chat.version, trigger: "followup", mode: "sales", followUpKind: next.kind,
         lastInboundMessageId: inbound.id, model: modelName(), startedAt: now,
       } });
       const since = new Date(Math.max(+chat.followUpAnchorAt, +chat.lastInboundAt!, +(config.salesEnabledAt ?? 0)));
-      return { chat, run, config, now, since, owner, kind: step.kind };
+      return { chat, run, config, now, since, owner, kind: next.kind };
     }
   });
 }

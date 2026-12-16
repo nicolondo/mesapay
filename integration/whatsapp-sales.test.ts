@@ -45,9 +45,10 @@ import { judgeClient, type JudgeClient } from "../src/lib/whatsapp/agent/judge";
 import { updateFollowUpSettings, type SalesInput } from "../src/lib/whatsapp/agent/followUpPolicy";
 import { SALES_SENDS_PER_CONTACT } from "../src/lib/whatsapp/agent/salesPolicy";
 import { rateLimit } from "../src/lib/rateLimit";
-import { approveProposal } from "../src/lib/whatsapp/panel/proposals";
+import { approveProposal, rejectProposal } from "../src/lib/whatsapp/panel/proposals";
+import { chatAgent } from "../src/lib/whatsapp/panel/agent";
 import { setChatMode } from "../src/lib/whatsapp/panel/actions";
-import { readSettings, updateSettings } from "../src/lib/whatsapp/panel/settings";
+import { readSettings, resumeFollowUps, updateSettings } from "../src/lib/whatsapp/panel/settings";
 import { acknowledge, sendNext } from "../src/worker/whatsapp/outbound";
 
 const url = new URL(process.env.DATABASE_URL ?? "postgres://localhost/invalid");
@@ -443,4 +444,166 @@ it("sin el disparador ampliado a venta no se programa, no se aprueba ni se enví
         (OLD."identityConflictAt" IS NOT NULL AND NEW."identityConflictAt" IS NULL))) EXECUTE FUNCTION wa_anchor_follow_up()`);
   }
   expect((await readSettings()).sales.trigger).toBe("ok");
+});
+
+// ── Revisión intermedia de Gemini (B1–B4, M1–M4). Cada caso falla con a0d568db. ──
+
+/** Lo que mandaba el panel de a0d568db al guardar: todos los campos y la venta tal como la leyó. */
+async function panelBody(change: Record<string, unknown> = {}) {
+  const s = await readSettings();
+  const keys = ["agentName", "effort", "maxRunsPerHour", "maxRepliesPerWindow", "loopWindowMinutes", "debounceSeconds",
+    "maxDebounceSeconds", "pauseHoursAfterHuman", "businessHours", "dailyBudgetRuns", "markReadOnReply", "approvedFacts"] as const;
+  const stored = Object.fromEntries(Object.entries(s.sales).filter(([k]) => k !== "riskAccepted" && k !== "trigger"));
+  return { ...Object.fromEntries(keys.map(k => [k, s[k]])), sales: stored, ...change };
+}
+
+it("B1 guardar otro ajuste con la venta intacta no cancela ni reprograma nada de venta", async () => {
+  await enable();
+  // Un contacto futuro ya programado y una propuesta pendiente.
+  const later = await silent(1);
+  expect(await run()).toBe(false);
+  const scheduled = (await current(later.id)).nextFollowUpAt;
+  expect(scheduled).not.toBeNull();
+  const c = await prospect();
+  expect(await run()).toBe(true);
+  const [row] = await proposals(c.id);
+  const { changed } = await updateSettings(await panelBody({ agentName: "Equipo MESAPAY" }));
+  expect(changed).toEqual(["agentName"]);
+  expect((await db.waOutbox.findUniqueOrThrow({ where: { id: row.id } })).status).toBe("proposed");
+  expect((await current(later.id)).nextFollowUpAt).toEqual(scheduled);
+  // También con las franjas en otro orden de claves o de tramos: mismo valor.
+  const body = await panelBody();
+  const sales = body.sales as { windows: { days: number[]; ranges: { start: string; end: string }[] } };
+  sales.windows = { days: [...sales.windows.days].reverse(), ranges: sales.windows.ranges.map(r => ({ end: r.end, start: r.start })) };
+  expect((await updateSettings(body)).changed).toEqual([]);
+  expect((await db.waOutbox.findUniqueOrThrow({ where: { id: row.id } })).status).toBe("proposed");
+});
+
+it("B1 cambiar de verdad las franjas reinicia lo pendiente de venta; con la base vieja, conflicto sin escribir", async () => {
+  await enable();
+  const c = await prospect();
+  await run();
+  const [row] = await proposals(c.id);
+  const base = (await panelBody()).sales as Record<string, unknown>;
+  // Otra pestaña cambió la venta después de que esta la leyera: 409, nada cambia.
+  await storeTransaction(tx => updateFollowUpSettings(tx, { sales: sales({ dailyCap: 7 }) }));
+  const stale = await panelBody({ sales: { ...base, windows: { days: [2, 3], ranges: [{ start: "09:00", end: "10:00" }] } }, salesBase: base });
+  await expect(updateSettings(stale)).rejects.toMatchObject({ code: "settings_conflict" });
+  expect((await db.waOutbox.findUniqueOrThrow({ where: { id: row.id } })).status).toBe("proposed");
+  // Con la base vigente, el cambio real de franjas cancela la propuesta sin enviar.
+  const fresh = (await panelBody()).sales as Record<string, unknown>;
+  const { changed } = await updateSettings(await panelBody({ sales: { ...fresh, windows: { days: [2, 3], ranges: [{ start: "09:00", end: "10:00" }] } },
+    salesBase: fresh }));
+  expect(changed).toEqual(["sales"]);
+  expect(await db.waOutbox.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ status: "cancelled", cancelReason: "superseded" });
+  // Cambiar sólo el tope no cancela lo pendiente.
+  const d = await prospect();
+  await enable();
+  await pastSpacing();
+  expect(await run()).toBe(true);
+  const [other] = await proposals(d.id);
+  const now = (await panelBody()).sales as Record<string, unknown>;
+  expect((await updateSettings(await panelBody({ sales: { ...now, dailyCap: 9 }, salesBase: now }))).changed).toEqual(["sales"]);
+  expect((await db.waOutbox.findUniqueOrThrow({ where: { id: other.id } })).status).toBe("proposed");
+});
+
+it("B3 la línea del chat sale de la misma decisión que el barrido", async () => {
+  await enable({ dailyCap: 1 });
+  // Control: un contacto futuro muestra la fecha que guarda el barrido.
+  const later = await silent(1);
+  await run();
+  const stored = (await current(later.id)).nextFollowUpAt!;
+  expect((await chatAgent(later.id)).sales).toMatchObject({ next: stored.toISOString(), kind: "sales_no_reply" });
+  // Tope diario alcanzado: la fecha nunca es «ahora», sino cuando el ritmo lo permite.
+  const first = await prospect();
+  expect(await run()).toBe(true);
+  expect(await proposals(first.id)).toHaveLength(1);
+  const capped = await prospect();
+  const plan = (await chatAgent(capped.id)).sales!;
+  expect(plan.next === null || +new Date(plan.next) > Date.now() + 60_000).toBe(true);
+  // Propuesta descartada: no se propone otra hasta que el cliente escriba.
+  await rejectProposal((await proposals(first.id))[0].id);
+  expect((await chatAgent(first.id)).sales).toMatchObject({ next: null, pending: false, inFlight: false });
+  // Cliente existente antes del primer barrido: ninguna fecha.
+  await enable();
+  const won = await prospect();
+  await db.crmLead.update({ where: { id: won.leadId! }, data: { stage: "ganado" } });
+  expect((await chatAgent(won.id)).sales?.next ?? null).toBeNull();
+  // Servicio de IA detenido por errores 4xx: ninguna fecha.
+  const fresh = await prospect();
+  await db.waAgentSettings.update({ where: { id: "platform" }, data: { followUpBlockedAt: new Date(), followUpApiFailures: 3 } });
+  expect((await chatAgent(fresh.id)).sales?.next ?? null).toBeNull();
+  expect((await chatAgent(later.id)).sales?.next ?? null).toBeNull();
+});
+
+it("B3 sin el disparador ampliado la línea del chat no promete ningún contacto", async () => {
+  await enable();
+  const c = await prospect();
+  await db.$executeRawUnsafe('ALTER TABLE "WaChat" DISABLE TRIGGER wa_anchor_follow_up');
+  try {
+    expect((await chatAgent(c.id)).sales?.next ?? null).toBeNull();
+  } finally {
+    await db.$executeRawUnsafe('ALTER TABLE "WaChat" ENABLE TRIGGER wa_anchor_follow_up');
+  }
+});
+
+it("B4 los pendientes de soporte no cuentan las propuestas de venta; reanudar no las cancela", async () => {
+  await enable();
+  const c = await prospect();
+  await run();
+  const [row] = await proposals(c.id);
+  const before = await readSettings();
+  expect(before).toMatchObject({ pendingFollowUps: 0, pendingSales: 1 });
+  await db.waAgentSettings.update({ where: { id: "platform" }, data: { followUpBlockedAt: new Date(), followUpApiFailures: 3 } });
+  expect((await readSettings()).followUpApi).toBe("api_4xx");
+  const { resumed, settings } = await resumeFollowUps();
+  expect(resumed).toBe(true);
+  expect(settings).toMatchObject({ followUpApi: "ok", pendingSales: 1 });
+  expect((await db.waOutbox.findUniqueOrThrow({ where: { id: row.id } })).status).toBe("proposed");
+});
+
+it("M2 aprobar una propuesta de venta revalida la versión del chat, como haría el envío", async () => {
+  await enable();
+  const c = await prospect();
+  await run();
+  const [row] = await proposals(c.id);
+  // Pausar ya cancela lo propuesto; cualquier otro cambio que suba la versión
+  // sin cancelarlo haría que el envío la descartara después de «Aprobada».
+  await db.waChat.update({ where: { id: c.id }, data: { version: { increment: 1 } } });
+  await expect(approveProposal(row.id)).rejects.toMatchObject({ code: "not_found" });
+  expect(await db.waOutbox.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ status: "cancelled", cancelReason: "superseded" });
+});
+
+it("M3 tampoco a un comercio con el número en su razón social ni a un contacto de un lead ganado", async () => {
+  await enable();
+  const legal = await prospect();
+  const group = await db.group.create({ data: { slug: "g-" + randomUUID(), name: "Grupo prueba" } });
+  try {
+    await db.legalEntity.create({ data: { groupId: group.id, name: "Razón social", taxId: "900" + randomInt(100000, 999999),
+      phone: "+57 " + legal.phoneE164!.slice(3) } });
+    const contact = await prospect();
+    const lead = await db.crmLead.create({ data: { name: "Ganado", stage: "ganado", countryCode: "CO", createdVia: "manual",
+      assignedToUserId: owner, createdByUserId: owner } });
+    await db.crmContact.create({ data: { leadId: lead.id, name: "Dueña", phone: contact.phoneE164 } });
+    for (let i = 0; i < 3; i++) await run();
+    expect(send).not.toHaveBeenCalled();
+    for (const c of [legal, contact]) expect((await current(c.id)).followUpCount).toBe(4);
+  } finally {
+    await db.group.delete({ where: { id: group.id } });
+  }
+});
+
+it("también respeta el horario de respuesta del negocio, como el soporte (franja ∩ horario)", async () => {
+  await enable();
+  // Horario de una hora que empieza dentro de dos horas (hora de Bogotá).
+  const local = (offset: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "America/Bogota", hourCycle: "h23",
+    hour: "2-digit", minute: "2-digit" }).format(new Date(Date.now() + offset));
+  await db.waAgentSettings.update({ where: { id: "platform" },
+    data: { businessHours: { start: local(2 * 3600_000), end: local(3 * 3600_000), timeZone: "America/Bogota" } } });
+  const c = await prospect();
+  expect(await run()).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+  const next = (await current(c.id)).nextFollowUpAt!;
+  expect(+next).toBeGreaterThan(Date.now() + 3600_000);
+  expect((await chatAgent(c.id)).sales?.next).toBe(next.toISOString());
 });

@@ -93,13 +93,16 @@ export async function approveProposal(id: string, text?: string) {
     const eligible = chat.kind === "individual" && chat.storage === "full" && !chat.optedOutAt &&
       chat.agentState !== "opted_out" && !chat.identityConflictAt;
     if (!eligible) return false;
-    // Venta proactiva: la autorización se revalida justo antes de encolar.
-    // Si ya no vale (venta apagada, modo, negativa, cliente existente), se cancela.
+    // Venta proactiva: la autorización se revalida justo antes de encolar, con
+    // las mismas condiciones que el envío (outbound.ts). Si ya no vale (venta
+    // apagada, modo, negativa, cliente existente o el chat cambió desde la
+    // propuesta: pausa y reanudación, escalado…), se cancela en vez de aprobarla.
     const proposal = await tx.waOutbox.findFirst({ where: { id, chatId, status: "proposed" },
-      select: { agentRun: { select: { trigger: true, mode: true } } } });
+      select: { agentRun: { select: { trigger: true, mode: true, chatVersionAtStart: true } } } });
     if (proposal?.agentRun?.trigger === "followup" && proposal.agentRun.mode === "sales") {
       const config = await settings(tx);
-      if (!salesEligible(chat, config) || chat.agentMode !== "sales" || await salesBlocked(tx, chat) || !await hasSalesTrigger(tx)) {
+      if (proposal.agentRun.chatVersionAtStart !== chat.version || !salesEligible(chat, config) || chat.agentMode !== "sales" ||
+          await salesBlocked(tx, chat) || !await hasSalesTrigger(tx)) {
         await tx.waOutbox.updateMany({ where: { id, chatId, status: "proposed" }, data: { status: "cancelled", cancelReason: "superseded" } });
         return false;
       }

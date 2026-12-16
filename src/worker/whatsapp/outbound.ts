@@ -6,7 +6,8 @@ import { setTimeout as wait } from "node:timers/promises";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { followUpBlockedUntil, followUpDue, hasFollowUpTrigger, readyForFollowUp, salesPace } from "@/lib/whatsapp/agent/followUpPolicy";
-import { hasSalesTrigger, localDayStart, nextLocalDay, nextSalesWindow, salesBlocked, salesDone, salesEligible, salesWindows } from "@/lib/whatsapp/agent/salesPolicy";
+import { hasSalesTrigger, localDayStart, nextLocalDay, salesBlocked, salesDone, salesEligible } from "@/lib/whatsapp/agent/salesPolicy";
+import { nextSalesSlot } from "@/lib/whatsapp/agent/salesSchedule";
 import { businessZone } from "@/lib/whatsapp/agent/businessZone";
 import { recordSalesCold } from "@/lib/whatsapp/agent/followUp";
 import { lockFollowUps, lockQueue } from "@/lib/whatsapp/store/locks";
@@ -15,6 +16,9 @@ import { activeConnection, lockActiveLease, sessionOpen } from "@/lib/whatsapp/s
 import { recordMessage } from "@/lib/whatsapp/store/messages";
 import { claimNext, markFailed, markUncertain } from "@/lib/whatsapp/store/outbox";
 import type { Transport } from "@/lib/whatsapp/transport";
+
+/** El envío de un cierre de venta no se marcó: deshacer la nota de lead frío de la misma transacción. */
+class SalesCloseLost extends Error {}
 
 export async function recoverSending(epoch: number) {
   await storeTransaction(async tx => {
@@ -163,30 +167,37 @@ export async function sendNext(
             if (other) earliest = new Date(Math.max(+earliest, +nextLocalDay(now, zone)));
           }
         }
-        const next = sales ? nextSalesWindow(earliest, salesWindows(config!.salesWindows), zone) : nextOpening(earliest, config?.businessHours ?? null);
+        // Venta: franja (sin festivos) y horario del negocio a la vez, como al programarla.
+        const next = sales ? nextSalesSlot(earliest, config!) : nextOpening(earliest, config?.businessHours ?? null);
         if (+next > +now) {
           await tx.waOutbox.updateMany({ where, data: { status: "queued", notBefore: next, leaseEpoch: null, attempts: { decrement: 1 } } });
           return false;
         }
       }
       if (!mark && pending.typingAt) return true;
+      const run = pending.agentRun;
+      // Cierre de venta: la nota de lead frío (CRM) va antes que los hijos
+      // (locks.ts). Si al final no se marca el envío, la excepción la deshace.
+      const closing = mark && followUp && !!config && run?.mode === "sales" && run.followUpKind === "sales_close" && !!current.ownerUserId;
+      if (closing) await recordSalesCold(tx, c, current.ownerUserId!, now);
       const { count } = await tx.waOutbox.updateMany({ where, data: mark ? { socketWriteAt: now } : { typingAt: now } });
+      if (closing && count !== 1) throw new SalesCloseLost();
       if (count && mark && followUp && config) {
         // El socket puede perder el acuse. Contar ya este contacto para
         // no duplicarlo al reiniciar. El ACK ajusta la fecha si llega después.
-        const run = pending.agentRun;
         if (run?.mode === "sales") {
-          // La ranura siguiente la calcula el barrido; el cierre deja la nota de lead frío.
-          await tx.waChat.update({ where: { id: c.id }, data: { followUpCount: { increment: 1 }, nextFollowUpAt: null } });
-          if (run.followUpKind === "sales_close" && current.ownerUserId) {
-            await tx.waChat.update({ where: { id: c.id }, data: { followUpCount: salesDone(config) } });
-            await recordSalesCold(tx, c, current.ownerUserId, now);
-          }
+          // La ranura siguiente la calcula el barrido; el cierre termina la racha.
+          await tx.waChat.update({ where: { id: c.id }, data: closing
+            ? { followUpCount: salesDone(config), nextFollowUpAt: null }
+            : { followUpCount: { increment: 1 }, nextFollowUpAt: null } });
         } else await tx.waChat.update({ where: { id: c.id }, data: {
           followUpCount: { increment: 1 }, nextFollowUpAt: followUpDue(now, c.followUpCount + 1, config.followUpDays),
         } });
       }
       return count === 1;
+    }).catch(error => {
+      if (error instanceof SalesCloseLost) return false;
+      throw error;
     });
     if (!await check(false)) {
       await requeueUnwritten(row);

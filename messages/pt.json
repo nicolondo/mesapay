@@ -13253,7 +13253,8 @@
         "sales_no_reply": "Sem resposta",
         "sales_close": "Encerramento",
         "rejected": "Proposta descartada. Nenhum outro contato de venda será proposto até o cliente escrever.",
-        "rejectHelp": "Se você descartar, nenhum outro contato de venda será proposto até o cliente escrever."
+        "rejectHelp": "Se você descartar, nenhum outro contato de venda será proposto até o cliente escrever.",
+        "editHelp": "O texto que você editar é enviado como está, sem as verificações automáticas de venda: não inclua preços, porcentagens nem outros links."
       }
     },
     "settings": {
@@ -13440,7 +13441,10 @@
         "confirmTitle": "Ativar o acompanhamento de vendas?",
         "confirmBody": "Confirmo que entendo os riscos: o cliente de WhatsApp não é oficial e o número pode ser bloqueado, e o uso comercial pode exigir a autorização de cada contato (Lei 1581, pendente de revisão jurídica). Todas as mensagens chegarão primeiro em Propostas.",
         "confirmLabel": "Entendo os riscos e quero ativar",
-        "installIssue": "O acompanhamento de vendas está pausado: falta uma proteção do banco de dados que é instalada na implantação. Nenhum contato de venda é proposto nem enviado. Avise a equipe técnica."
+        "installIssue": "O acompanhamento de vendas está pausado: falta uma proteção do banco de dados que é instalada na implantação. Nenhum contato de venda é proposto nem enviado. Avise a equipe técnica.",
+        "stopped": "Em {date} os acompanhamentos pararam por um erro do serviço de IA, incluindo os de venda: nenhum contato está sendo proposto. Quando o serviço voltar a funcionar, retome-os. Retomar não cancela os contatos de venda que já estão em Propostas.",
+        "cancelTitle": "Cancelar os contatos de venda pendentes?",
+        "cancelSaveBody": "Alterar o calendário, as faixas de horário ou o interruptor cancela {count, plural, one {o contato de venda pendente} other {os # contatos de venda pendentes}} (em Propostas ou aguardando envio). As datas são recalculadas com a nova configuração."
       }
     },
     "help": "Como funciona",

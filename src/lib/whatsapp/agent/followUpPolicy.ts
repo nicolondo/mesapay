@@ -8,7 +8,8 @@ import { databaseNow } from "../store/clock";
 import { lockFollowUps, lockQueue } from "../store/locks";
 import { settings } from "./schedule";
 import { businessZone } from "./businessZone";
-import { salesWindowsSchema, validSalesDays, type SalesWindows } from "./salesPolicy";
+import { salesWindows, salesWindowsSchema, validSalesDays, type SalesWindows } from "./salesPolicy";
+import { canonicalWindows, reschedules, salesChanges, type SalesConfigValue } from "./salesConfig";
 
 const day = 86_400_000;
 const dailyLimit = 20;
@@ -96,9 +97,23 @@ export function validSalesInput(input: SalesInput) {
     input.spacingMin >= 1 && input.spacingMax <= 60 && input.spacingMin <= input.spacingMax;
 }
 
+/** La configuración de venta guardada, en la forma que compara salesChanges. */
+export function storedSales(row: WaAgentSettings): SalesConfigValue {
+  return {
+    enabled: row.salesFollowUpEnabled, opening: row.salesOpening, halfOpen: row.salesHalfOpen, days: row.salesFollowUpDays,
+    close: row.salesClose, closeDay: row.salesCloseDay, windows: salesWindows(row.salesWindows), dailyCap: row.salesDailyCap,
+    spacingMin: row.salesSpacingMinMinutes, spacingMax: row.salesSpacingMaxMinutes,
+  };
+}
+
+/**
+ * Única vía de escritura de los ajustes de seguimiento (soporte y venta).
+ * Devuelve si la venta cambió. Se compara por valor: guardar la misma
+ * configuración (aunque llegue con otro orden de claves) no escribe ni cancela nada.
+ */
 export async function updateFollowUpSettings(tx: Prisma.TransactionClient, input: {
   followUpDays?: number[]; followUpNeedsApproval?: boolean; sales?: SalesInput;
-}, within?: string[]): Promise<void> {
+}, within?: string[]): Promise<{ salesChanged: boolean }> {
   const { followUpDays, followUpNeedsApproval, sales } = input;
   if (followUpDays !== undefined && !validFollowUpDays(followUpDays)) throw new RangeError("WA_INVALID_FOLLOW_UP_DAYS");
   if (followUpNeedsApproval !== undefined && typeof followUpNeedsApproval !== "boolean")
@@ -114,31 +129,28 @@ export async function updateFollowUpSettings(tx: Prisma.TransactionClient, input
     await tx.waAgentSettings.update({ where: { id: current.id }, data: { followUpDays, followUpNeedsApproval } });
     if (changed) await restartSilence(tx, within);
   }
-  if (!sales) return;
+  if (!sales) return { salesChanged: false };
   if (sales.enabled && !current.salesRiskAcceptedAt && sales.acceptRisk !== true) throw new RangeError("WA_SALES_RISK_NOT_ACCEPTED");
-  const next = {
-    salesFollowUpEnabled: sales.enabled, salesOpening: sales.opening, salesHalfOpen: sales.halfOpen,
-    salesFollowUpDays: sales.days, salesClose: sales.close, salesCloseDay: sales.closeDay,
-    salesWindows: sales.windows as Prisma.InputJsonValue, salesDailyCap: sales.dailyCap,
-    salesSpacingMinMinutes: sales.spacingMin, salesSpacingMaxMinutes: sales.spacingMax,
+  const next: SalesConfigValue = {
+    enabled: sales.enabled, opening: sales.opening, halfOpen: sales.halfOpen, days: sales.days, close: sales.close,
+    closeDay: sales.closeDay, windows: canonicalWindows(sales.windows), dailyCap: sales.dailyCap,
+    spacingMin: sales.spacingMin, spacingMax: sales.spacingMax,
   };
-  const before = {
-    salesFollowUpEnabled: current.salesFollowUpEnabled, salesOpening: current.salesOpening, salesHalfOpen: current.salesHalfOpen,
-    salesFollowUpDays: current.salesFollowUpDays, salesClose: current.salesClose, salesCloseDay: current.salesCloseDay,
-    salesWindows: current.salesWindows, salesDailyCap: current.salesDailyCap,
-    salesSpacingMinMinutes: current.salesSpacingMinMinutes, salesSpacingMaxMinutes: current.salesSpacingMaxMinutes,
-  };
-  if (JSON.stringify(next) === JSON.stringify(before)) return;
+  const changes = salesChanges(storedSales(current), next);
+  if (!changes.length) return { salesChanged: false };
   const now = await databaseNow(tx);
   await tx.waAgentSettings.update({ where: { id: current.id }, data: {
-    ...next,
-    ...(sales.enabled && !current.salesRiskAcceptedAt ? { salesRiskAcceptedAt: now } : {}),
-    ...(sales.enabled && !current.salesFollowUpEnabled ? { salesEnabledAt: now } : {}),
+    salesFollowUpEnabled: next.enabled, salesOpening: next.opening, salesHalfOpen: next.halfOpen,
+    salesFollowUpDays: next.days, salesClose: next.close, salesCloseDay: next.closeDay,
+    salesWindows: next.windows as Prisma.InputJsonValue, salesDailyCap: next.dailyCap,
+    salesSpacingMinMinutes: next.spacingMin, salesSpacingMaxMinutes: next.spacingMax,
+    ...(next.enabled && !current.salesRiskAcceptedAt ? { salesRiskAcceptedAt: now } : {}),
+    ...(next.enabled && !current.salesFollowUpEnabled ? { salesEnabledAt: now } : {}),
   } });
   // El calendario, las franjas o el interruptor cambiaron: lo pendiente ya no vale.
-  const schedule = (["salesFollowUpEnabled", "salesOpening", "salesHalfOpen", "salesFollowUpDays", "salesClose",
-    "salesCloseDay", "salesWindows"] as const).some(k => JSON.stringify(next[k]) !== JSON.stringify(before[k]));
-  if (schedule) await restartSales(tx, within);
+  // El tope y la separación no: se aplican al generar y al enviar.
+  if (reschedules(changes)) await restartSales(tx, within);
+  return { salesChanged: true };
 }
 
 // Acción explícita de Ajustes después de corregir la causa. Guardar otros

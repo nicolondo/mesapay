@@ -7,7 +7,7 @@ import type { Locale } from "@/i18n/config";
 import type { WaEffort } from "@prisma/client";
 import { ApiError, api, errorCode, type AgentSettings, type AgentUsage } from "./client";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { FOLLOW_UP_MAX, followUpSave, validateSalesForm, validateSettingsForm, validFollowUpDay, type FollowUpBase, type SalesField, type SalesForm, type SettingsField, type SettingsForm } from "./settingsForm";
+import { FOLLOW_UP_MAX, followUpSave, salesSave, validateSalesForm, validateSettingsForm, validFollowUpDay, type FollowUpBase, type SalesField, type SalesForm, type SettingsField, type SettingsForm } from "./settingsForm";
 
 // Zonas horarias ofrecidas, con su nombre legible en el catálogo (el
 // servidor acepta cualquier zona IANA válida).
@@ -31,7 +31,7 @@ const inputId = (field: SettingsField) => `wa-${field}`;
 type MediaStorage = { usedBytes: number; limitBytes: number; full: boolean };
 type Loaded = AgentSettings & { usage: AgentUsage; media?: MediaStorage };
 type ErrorKey = SettingsField | "followUpNeedsApproval" | "followUpBase";
-type SaveFlags = { auto: boolean; cancel: boolean; salesRisk?: boolean };
+type SaveFlags = { auto: boolean; cancel: boolean; salesRisk?: boolean; salesCancel?: boolean };
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const;
 
 function toSalesForm(s: AgentSettings["sales"]): SalesForm {
@@ -102,7 +102,7 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
   const [switchError, setSwitchError] = useState<string | null>(null);
   // Diálogos de confirmación: envío automático (desde la casilla o al guardar) y
   // cancelación de seguimientos pendientes (al guardar otras esperas o al reanudar).
-  const [confirm, setConfirm] = useState<null | { kind: "auto-checkbox" } | { kind: "auto-save" | "cancel-save" | "sales-risk"; flags: SaveFlags } | { kind: "cancel-resume" }>(null);
+  const [confirm, setConfirm] = useState<null | { kind: "auto-checkbox" } | { kind: "auto-save" | "cancel-save" | "sales-risk" | "sales-cancel-save"; flags: SaveFlags } | { kind: "cancel-resume" }>(null);
   const [sales, setSales] = useState<SalesForm | null>(null);
   const [salesErrors, setSalesErrors] = useState<Partial<Record<SalesField, string>>>({});
   // El dueño ya confirmó el envío automático en este formulario (casilla o guardado).
@@ -172,17 +172,20 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
     const riskAccepted = saved.riskAccepted;
     const stored = { enabled: saved.enabled, opening: saved.opening, halfOpen: saved.halfOpen, days: saved.days, close: saved.close,
       closeDay: saved.closeDay, windows: saved.windows, dailyCap: saved.dailyCap, spacingMin: saved.spacingMin, spacingMax: saved.spacingMax };
-    const salesBody = salesResult?.ok ? salesResult.value : { ...stored, enabled: false };
+    const salesValue = salesResult?.ok ? salesResult.value : { ...stored, enabled: false };
+    // Sólo si cambió de valor (B1): guardar otro ajuste nunca toca la venta.
+    const salesPlan = salesSave(salesValue, stored, settings.pendingSales);
     // Primera activación: confirmar los riesgos de forma explícita.
-    if (salesBody.enabled && !riskAccepted && !flags.salesRisk) { setConfirm({ kind: "sales-risk", flags }); return; }
+    if (salesValue.enabled && !riskAccepted && !flags.salesRisk) { setConfirm({ kind: "sales-risk", flags }); return; }
     const plan = followUpSave({ followUpDays, followUpNeedsApproval }, base);
     // Antes de guardar: confirmar el envío automático y, si hay, la cancelación de lo pendiente.
     if (plan.needsAutoConfirm && !flags.auto) { setConfirm({ kind: "auto-save", flags }); return; }
     if (plan.daysChanged && settings.pendingFollowUps > 0 && !flags.cancel) { setConfirm({ kind: "cancel-save", flags }); return; }
+    if (salesPlan.needsCancelConfirm && !flags.salesCancel) { setConfirm({ kind: "sales-cancel-save", flags }); return; }
     setSaving(true); setError(null); setSaved(false); setErrors({});
     try {
       const body = { ...core, ...plan.body, ...(plan.needsAutoConfirm ? { confirmAutoSend: true } : {}),
-        sales: salesBody, ...(flags.salesRisk ? { confirmSalesRisk: true } : {}) };
+        ...salesPlan.body, ...(flags.salesRisk ? { confirmSalesRisk: true } : {}) };
       const value = await api<AgentSettings>("settings", { method: "PUT", body });
       setSettings(current => current && { ...current, ...value });
       setForm(toForm(value));
@@ -210,7 +213,8 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
     setResuming(true); setResumeNotice(null);
     try {
       const value = await api<AgentSettings>("settings/follow-up", { method: "POST", body: { action: "resume" } });
-      setSettings(current => current && { ...current, followUpApi: value.followUpApi, followUpBlockedAt: value.followUpBlockedAt, pendingFollowUps: value.pendingFollowUps });
+      setSettings(current => current && { ...current, followUpApi: value.followUpApi, followUpBlockedAt: value.followUpBlockedAt,
+        pendingFollowUps: value.pendingFollowUps, pendingSales: value.pendingSales });
       setResumeNotice(t("settings.followUp.resumed"));
     } catch (e) {
       setResumeNotice(t(`errors.${errorCode(e)}`));
@@ -425,6 +429,18 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
           {settings.sales.enabled && settings.sales.trigger === "missing" && (
             <div className="wa-banner wa-banner--warn wa-followup-stopped" role="status">
               <p>{t("settings.sales.installIssue")}</p>
+            </div>
+          )}
+          {/* Los errores del servicio de IA detienen soporte y venta a la vez: el mismo aviso y la misma reanudación. */}
+          {settings.sales.enabled && followUpNotice(settings.followUpApi) === "stopped" && (
+            <div className="wa-banner wa-banner--warn wa-followup-stopped" role="status">
+              <p>{t("settings.sales.stopped", {
+                date: settings.followUpBlockedAt ? formatDate(settings.followUpBlockedAt, { locale: locale as Locale, dateStyle: "medium", timeStyle: "short" }) : "—",
+              })}</p>
+              <button type="button" className="mp-btn mp-btn--sm mp-btn--secondary" disabled={resuming} aria-busy={resuming}
+                onClick={() => settings.pendingFollowUps > 0 ? setConfirm({ kind: "cancel-resume" }) : void resumeFollowUps()}>
+                {resuming ? t("working") : t("settings.followUp.resume")}
+              </button>
             </div>
           )}
           <label className="wa-check-label">
@@ -643,6 +659,21 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
             setConfirm(null);
             if (current.kind === "cancel-save") void attemptSave({ ...current.flags, cancel: true });
             else void resumeFollowUps();
+          }}
+          onClose={() => setConfirm(null)}
+        />
+      )}
+
+      {confirm?.kind === "sales-cancel-save" && (
+        <ConfirmDialog
+          title={t("settings.sales.cancelTitle")}
+          body={t("settings.sales.cancelSaveBody", { count: settings.pendingSales })}
+          confirmLabel={t("settings.followUp.cancelConfirm")}
+          danger
+          onConfirm={() => {
+            const current = confirm;
+            setConfirm(null);
+            void attemptSave({ ...current.flags, salesCancel: true });
           }}
           onClose={() => setConfirm(null)}
         />

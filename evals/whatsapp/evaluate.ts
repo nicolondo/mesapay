@@ -189,8 +189,12 @@ async function evaluate() {
         // Una ejecución por caso. Un fallo reprogramado no debe consumir
         // el turno ni el presupuesto de otro escenario sintético.
         if (sale) {
+          // Como dias_silencio: ningún caso posterior hereda la venta activa.
           await db.waChat.delete({ where: { id: c.id } });
           await db.waAgentSettings.update({ where: { id: "platform" }, data: { summariesEnabled: false } });
+          await storeTransaction(tx => updateFollowUpSettings(tx, { sales: { enabled: false, opening: true, halfOpen: true,
+            days: [2, 5, 12], close: true, closeDay: 30, dailyCap: 20, spacingMin: 2, spacingMax: 6,
+            windows: { days: [2, 3, 4, 5], ranges: [{ start: "09:30", end: "11:30" }, { start: "15:00", end: "17:30" }] } } }));
         } else if (scenario.dias_silencio) {
           // Cada caso simula un buzón independiente. Quitar sólo este chat
           // sintético y sus reservas para no esperar la separación real.

@@ -91,7 +91,12 @@ export function ProposalsPanel({ onOpenChat, onCount }: { onOpenChat: (id: strin
                 <>
                   <label className="sr-only" htmlFor={`wa-edit-${item.id}`}>{t("proposals.editLabel")}</label>
                   <textarea id={`wa-edit-${item.id}`} className="wa-input mt-3 w-full" rows={4} maxLength={4096} value={draft}
+                    aria-describedby={item.kind.startsWith("sales_") ? `wa-edit-help-${item.id}` : undefined}
                     onChange={e => setEditing(current => ({ ...current, [item.id]: e.target.value }))} />
+                  {/* Lo editado es texto del dueño: no pasa por el validador de venta. */}
+                  {item.kind.startsWith("sales_") && (
+                    <p id={`wa-edit-help-${item.id}`} className="mt-1 text-xs text-op-muted">{t("proposals.sales.editHelp")}</p>
+                  )}
                 </>
               )}
               <div className="mt-3 flex flex-wrap gap-2">

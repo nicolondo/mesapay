@@ -13253,7 +13253,8 @@
         "sales_no_reply": "Sin respuesta",
         "sales_close": "Cierre",
         "rejected": "Propuesta descartada. No se volverá a proponer otro contacto de venta hasta que el cliente escriba.",
-        "rejectHelp": "Si la descartas, no se propondrá otro contacto de venta hasta que el cliente escriba."
+        "rejectHelp": "Si la descartas, no se propondrá otro contacto de venta hasta que el cliente escriba.",
+        "editHelp": "El texto que edites sale tal cual, sin las comprobaciones automáticas de venta: no incluyas precios, porcentajes ni otros enlaces."
       }
     },
     "settings": {
@@ -13440,7 +13441,10 @@
         "confirmTitle": "¿Activar el seguimiento en venta?",
         "confirmBody": "Confirmo que entiendo los riesgos: el cliente de WhatsApp no es oficial y el número puede ser bloqueado, y el uso comercial puede requerir la autorización de cada contacto (Ley 1581, pendiente de revisión legal). Todos los mensajes llegarán primero a Propuestas.",
         "confirmLabel": "Entiendo los riesgos y quiero activarlo",
-        "installIssue": "El seguimiento en venta está detenido: falta una protección de la base de datos que se instala al desplegar. No se propone ni envía ningún contacto de venta. Avisa al equipo técnico."
+        "installIssue": "El seguimiento en venta está detenido: falta una protección de la base de datos que se instala al desplegar. No se propone ni envía ningún contacto de venta. Avisa al equipo técnico.",
+        "stopped": "El {date} el seguimiento se detuvo por un error del servicio de IA, también el de venta: no se propone ningún contacto. Cuando el servicio funcione de nuevo, reanúdalo. Reanudar no cancela los contactos de venta que ya están en Propuestas.",
+        "cancelTitle": "¿Cancelar los contactos de venta pendientes?",
+        "cancelSaveBody": "Cambiar el calendario, las franjas o el interruptor cancela {count, plural, one {el contacto de venta pendiente} other {los # contactos de venta pendientes}} (en Propuestas o por enviar). Las fechas se recalculan con la nueva configuración."
       }
     },
     "help": "Cómo funciona",

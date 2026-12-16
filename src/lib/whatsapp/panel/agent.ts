@@ -3,9 +3,8 @@ import { db } from "@/lib/db";
 import { agentAvailability } from "../agent/availability";
 import { followUpDue, silenceSince } from "../agent/followUpPolicy";
 import { readSummary, type SummaryFields } from "../agent/summary";
-import { nextSalesWindow, salesActive, salesDone, salesStep, salesWindows } from "../agent/salesPolicy";
-import { businessZone } from "../agent/businessZone";
-import { tryDecrypt } from "@/lib/crypto";
+import { salesDone } from "../agent/salesPolicy";
+import { nextSalesSlot, salesCandidateSql, salesNext, salesRunning } from "../agent/salesSchedule";
 import { readConnection } from "../store/connection";
 import { summaryAllowedSql } from "../store/chats";
 import { agentStatus, startOfDayIn, type AgentStatus } from "./agentStatus";
@@ -146,10 +145,16 @@ export async function agentUsage(now = new Date()): Promise<AgentUsage> {
   return { today: { replies: tr, escalations: te }, week: { replies: wr, escalations: we } };
 }
 
-/** Próximo contacto de venta con el mismo criterio que el barrido (agent/followUp.ts, claimSales). */
+/**
+ * Próximo contacto de venta: la MISMA decisión que el barrido
+ * (salesSchedule.ts: salesRunning, salesCandidateSql y salesNext). Sin fecha
+ * si el barrido no programaría nada (función detenida, propuesta descartada,
+ * exclusión, negativa, cliente existente…); nunca una fecha pasada.
+ */
 async function salesPlan(chat: WaChat, now: Date) {
-  const config = await db.waAgentSettings.findUnique({ where: { id: "platform" } });
-  if (!config || !salesActive(config)) return null;
+  const [config, state] = await Promise.all([db.waAgentSettings.findUnique({ where: { id: "platform" } }), readConnection()]);
+  const running = config && await salesRunning(db, config, state, now);
+  if (!config || !running) return null;
   const none = { next: null, kind: null, pending: false, inFlight: false, closed: false };
   const [outbox, openRun] = await Promise.all([
     db.waOutbox.findMany({ where: { chatId: chat.id, status: { in: ["proposed", "queued", "sending"] } },
@@ -160,17 +165,17 @@ async function salesPlan(chat: WaChat, now: Date) {
   const proposed = sales.find(o => o.status === "proposed");
   if (proposed) return { ...none, pending: true, kind: proposed.agentRun?.followUpKind ?? null };
   if (sales.length || openRun?.trigger === "followup") return { ...none, inFlight: true };
-  if (chat.followUpCount >= salesDone(config)) return { ...none, closed: true };
-  if (outbox.length || openRun || chat.agentState !== "idle" || chat.identityConflictAt || !chat.lastInboundAt) return none;
-  const last = await db.waMessage.findFirst({
-    where: { chatId: chat.id, revokedAt: null, kind: { notIn: ["reaction", "sticker"] } },
-    orderBy: [{ sentAt: "desc" }, { id: "desc" }], select: { fromMe: true, sentAt: true, textEnc: true },
-  });
-  const question = !!last && last.fromMe && +last.sentAt >= +chat.lastInboundAt && /[?？]/u.test(tryDecrypt(last.textEnc) ?? "");
-  const step = salesStep(chat, config, question);
-  if (!step) return none;
-  if (step.kind === "finish") return { ...none, closed: true };
-  const zone = businessZone(config.businessHours);
-  const next = nextSalesWindow(new Date(Math.max(+step.due, +(chat.nextFollowUpAt ?? 0), +now)), salesWindows(config.salesWindows), zone);
-  return { ...none, next: next.toISOString(), kind: step.kind };
+  const done = salesDone(config);
+  if (chat.followUpCount >= done) return { ...none, closed: true };
+  const [candidate] = await db.$queryRaw<{ ok: boolean }[]>`
+    SELECT EXISTS (SELECT 1 FROM "WaChat" c WHERE c.id = ${chat.id} AND ${salesCandidateSql(done)}) AS ok`;
+  if (!candidate?.ok) return none;
+  const next = await salesNext(db, chat, config, now, running.notBefore);
+  if (!next) return none;
+  if (next.action === "close" || next.kind === "finish") return { ...none, closed: true };
+  // Ya toca: lo recoge la vuelta siguiente del barrido.
+  if (next.action === "contact") return { ...none, inFlight: true, kind: next.kind };
+  // La fecha que guardó el barrido manda si es posterior (p. ej. una reserva fallida).
+  const at = new Date(Math.max(+next.until, +(chat.nextFollowUpAt ?? 0), +running.notBefore));
+  return { ...none, next: nextSalesSlot(at, config).toISOString(), kind: next.kind };
 }

@@ -10,6 +10,7 @@
 import type { Prisma, WaAgentSettings, WaChat, WaFollowUpKind } from "@prisma/client";
 import { z } from "zod";
 import { tryDecrypt } from "@/lib/crypto";
+import { isHoliday } from "@/lib/erp/holidays";
 import { businessZone } from "./businessZone";
 
 const day = 86_400_000;
@@ -66,21 +67,30 @@ function zoned(y: number, m: number, d: number, minute: number, zone: string) {
 
 const toMinute = (value: string) => +value.slice(0, 2) * 60 + +value.slice(3);
 
-/** El mismo instante si cae en una franja; si no, el inicio de la siguiente. */
+// País de los festivos según la zona del negocio (calendario de src/lib/erp/holidays).
+// Otra zona: sin festivos.
+const ZONE_COUNTRY: Record<string, string> = {
+  "America/Bogota": "CO", "America/Mexico_City": "MX", "America/Monterrey": "MX", "America/Merida": "MX", "America/Cancun": "MX",
+};
+
+/** El mismo instante si cae en una franja; si no, el inicio de la siguiente. Nunca un festivo. */
 export function nextSalesWindow(date: Date, windows: SalesWindows, zone: string): Date {
   const ranges = [...windows.ranges].sort((a, b) => a.start.localeCompare(b.start));
   const today = parts(date, zone);
-  for (let offset = 0; offset < 8; offset++) {
+  const country = ZONE_COUNTRY[zone];
+  // Hasta dos semanas: Jueves y Viernes Santo o un festivo en el único día elegido.
+  for (let offset = 0; offset < 15; offset++) {
     const p = parts(new Date(Date.UTC(today.y, today.m - 1, today.d + offset, 12)), "UTC");
     const weekday = (today.weekday - 1 + offset) % 7 + 1;
     if (!windows.days.includes(weekday)) continue;
+    if (country && isHoliday(country, new Date(Date.UTC(p.y, p.m - 1, p.d)))) continue;
     for (const range of ranges) {
       const start = zoned(p.y, p.m, p.d, toMinute(range.start), zone);
       const end = zoned(p.y, p.m, p.d, toMinute(range.end), zone);
       if (+date < +end) return +date >= +start ? date : start;
     }
   }
-  return new Date(+date + 7 * day);
+  return new Date(+date + 14 * day);
 }
 
 /** Inicio del día local siguiente al instante dado. */
@@ -160,22 +170,29 @@ export function salesStep(
 // Negativas evidentes del cliente. No sustituye a no_contactar: sólo cierra
 // la venta proactiva hasta que vuelva a escribir.
 const refusals = [
-  /\bno (?:me |nos )?interesa\b/, /\bno (?:estoy|estamos) interesad[oa]s?\b/, /\bya (?:tengo|tenemos) (?:un |otro )?(?:sistema|software|proveedor|programa)\b/,
+  /\bno (?:me |nos )?interesa\b/, /\bno (?:estoy|estamos) interesad[oa]s?\b/,
+  /\b(?:por ahora|de momento|por el momento|ahorita) no\b/, /\bno (?:lo |la )necesit(?:o|amos)\b/, /\bno necesit(?:o|amos)(?: nada)?(?:[.,!]|$)/,
   /\bno,? gracias\b/, /\bno (?:me|nos) (?:escrib|contact|llam)/, /\bdej(?:a|e|en) de escribir/, /\bno quiero (?:nada|mas)\b/,
   /\bnot interested\b/, /\bno,? thanks?\b/, /\bstop (?:texting|messaging|writing)\b/, /\bdon'?t (?:text|message|contact) (?:me|us)\b/,
   /\bnao (?:tenho|temos) interesse\b/, /\bnao (?:me|nos) interessa\b/, /\bnao,? obrigad[oa]\b/, /\bpar(?:e|a) de (?:me )?mandar\b/,
 ];
+// «Ya tenemos un sistema» es una negativa salvo que quiera cambiar o ponga un pero.
+const hasOther = /\bya (?:tengo|tenemos) (?:un |otro )?(?:sistema|software|proveedor|programa|pos)\b/;
+const switching = /\b(?:cambiar|migrar|reemplazar|pero|aunque|sin embargo)\b/;
 export function declined(text: string) {
   const plain = text.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replace(/[’`]/g, "'");
-  return refusals.some(pattern => pattern.test(plain));
+  return refusals.some(pattern => pattern.test(plain)) || hasOther.test(plain) && !switching.test(plain);
 }
 
 // Urgencias y presión que el validador rechaza en venta proactiva.
 const urgency = [
   /\bhoy mismo\b/, /\bsolo (?:por )?hoy\b/, /\bultim[oa]s? (?:oportunidad|dias?|cupos?|horas?)\b/, /\bno te (?:lo )?pierdas\b/,
   /\bantes de que se acabe\b/, /\bcupos? limitados?\b/, /\bpor tiempo limitado\b/, /\burgente\b/, /\bya mismo\b/, /\bahora o nunca\b/,
-  /\btoday only\b/, /\blast chance\b/, /\blimited time\b/, /\bdon'?t miss\b/, /\bhurry\b/,
-  /\bso hoje\b/, /\bultima chance\b/, /\bnao perca\b/, /\bpor tempo limitado\b/,
+  /\baprovecha(?:r|lo)? (?:esta|este|hoy|ya|ahora)\b/, /\bquedan? pocos?\b/, /\b(?:oferta|promocion|precio) exclusiv[oa]\b/,
+  /\bsolo (?:esta|este) (?:semana|mes)\b/, /\b(?:plazas|lugares|unidades|vagas) limitad[oa]s\b/, /\bultim[oa]s (?:plazas|lugares|unidades)\b/,
+  /\btoday only\b/, /\blast chance\b/, /\blimited time\b/, /\bdon'?t miss\b/, /\bhurry\b/, /\bexclusive offer\b/,
+  /\bonly this week\b/, /\bfew (?:spots|places|seats) left\b/,
+  /\bso hoje\b/, /\bultima chance\b/, /\bnao perca\b/, /\bpor tempo limitado\b/, /\bso esta semana\b/, /\bapenas esta semana\b/,
 ];
 export function urgent(text: string) {
   const plain = text.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replace(/[’`]/g, "'");
@@ -190,7 +207,8 @@ export function phoneTail(phone: string | null | undefined) {
 
 /**
  * Ya es comercio o usuario: lead ganado o vinculado a un restaurante, o el
- * mismo número en un usuario o en el teléfono legal de un restaurante.
+ * mismo número en un usuario, en el teléfono legal de un restaurante o de una
+ * razón social, o en un contacto de un lead ganado o vinculado.
  */
 export async function existingCustomer(tx: Prisma.TransactionClient, chat: Pick<WaChat, "leadId" | "phoneE164">) {
   if (chat.leadId) {
@@ -202,7 +220,12 @@ export async function existingCustomer(tx: Prisma.TransactionClient, chat: Pick<
   const [row] = await tx.$queryRaw<{ found: boolean }[]>`
     SELECT EXISTS (SELECT 1 FROM "User" u WHERE u.phone IS NOT NULL AND right(regexp_replace(u.phone, '\\D', '', 'g'), 10) = ${tail})
         OR EXISTS (SELECT 1 FROM "Restaurant" r WHERE r."legalPhone" IS NOT NULL
-             AND right(regexp_replace(r."legalPhone", '\\D', '', 'g'), 10) = ${tail}) AS found`;
+             AND right(regexp_replace(r."legalPhone", '\\D', '', 'g'), 10) = ${tail})
+        OR EXISTS (SELECT 1 FROM "LegalEntity" e WHERE e.phone IS NOT NULL
+             AND right(regexp_replace(e.phone, '\\D', '', 'g'), 10) = ${tail})
+        OR EXISTS (SELECT 1 FROM "CrmContact" k JOIN "CrmLead" l ON l.id = k."leadId"
+             WHERE (l.stage = 'ganado' OR l."restaurantId" IS NOT NULL) AND k.phone IS NOT NULL
+               AND right(regexp_replace(k.phone, '\\D', '', 'g'), 10) = ${tail}) AS found`;
   return row.found;
 }
 

@@ -364,7 +364,7 @@ describe("orden visible del conteo", () => {
 });
 
 describe("grupos del conteo definitivo mientras se escribe", () => {
-  type Row = { id: string; status: "recount" | "confirmed" | null; typed: number | null; saved: number | null };
+  type Row = { id: string; status: "recount" | "confirmed" | null; typed: number | null | "invalid"; saved: number | null };
   const rows: Row[] = [
     { id: "cebolla", status: "recount", typed: null, saved: null },
     { id: "costeno", status: "recount", typed: null, saved: null },
@@ -375,11 +375,11 @@ describe("grupos del conteo definitivo mientras se escribe", () => {
   ];
   const groups = (list: Row[], editing: string | null, grouped = true) => {
     const result = groupRecountItems(list, {
-      grouped, editing, status: (row) => row.status, pending: (row) => row.typed === null, savedPending: (row) => row.saved === null,
+      grouped, editing, status: (row) => row.status, pending: (row) => row.typed === null || row.typed === "invalid", savedPending: (row) => row.saved === null,
     });
     return Object.fromEntries(Object.entries(result).map(([key, value]) => [key, value.map((row) => row.id)]));
   };
-  const typing = (id: string, typed: number | null) => rows.map((row) => (row.id === id ? { ...row, typed } : row));
+  const typing = (id: string, typed: Row["typed"]) => rows.map((row) => (row.id === id ? { ...row, typed } : row));
 
   it("reparte por motivo y por lo digitado", () => {
     expect(groups(rows, null)).toEqual({ toRecount: ["cebolla", "costeno", "crema"], recounted: ["tomate"], confirmed: ["parmesano"], others: ["vasos"] });
@@ -405,5 +405,28 @@ describe("grupos del conteo definitivo mientras se escribe", () => {
 
   it("fuera del definitivo todo va en su orden de siempre", () => {
     expect(groups(typing("costeno", 1), "costeno", false)).toEqual({ toRecount: [], recounted: [], confirmed: [], others: rows.map((row) => row.id) });
+  });
+  it("un valor inválido sobre una fila de «Ya recontados» no la mueve mientras se edita; soltada, queda pendiente", () => {
+    const invalid = typing("tomate", "invalid");
+    expect(groups(invalid, "tomate")).toEqual({ toRecount: ["cebolla", "costeno", "crema"], recounted: ["tomate"], confirmed: ["parmesano"], others: ["vasos"] });
+    expect(groups(invalid, null)).toEqual({ toRecount: ["cebolla", "costeno", "crema", "tomate"], recounted: [], confirmed: ["parmesano"], others: ["vasos"] });
+  });
+
+  it("secuencia completa: editar no mueve la fila; al soltarla sube a recientes y sale de los grupos", () => {
+    const typed = typing("costeno", 1);
+    const screen = (state: CountOrderState): Record<string, string[]> => {
+      const { recent, rest } = orderCountItems(typed, state.touched);
+      return { recent: recent.map((row) => row.id), ...groups(rest, state.editing) };
+    };
+    const editing = run({ type: "edit", itemId: "costeno" });
+    expect(screen(editing)).toEqual({ recent: [], toRecount: ["cebolla", "costeno", "crema"], recounted: ["tomate"], confirmed: ["parmesano"], others: ["vasos"] });
+    // Cada tecla vuelve a mandar «edit»: nada cambia.
+    expect(screen(countOrderReducer(editing, { type: "edit", itemId: "costeno" }))).toEqual(screen(editing));
+    const released = countOrderReducer(editing, { type: "commit", itemId: "costeno" });
+    expect(screen(released)).toEqual({ recent: ["costeno"], toRecount: ["cebolla", "crema"], recounted: ["tomate"], confirmed: ["parmesano"], others: ["vasos"] });
+    // Empezar a editar otra fila suelta la anterior del mismo modo.
+    const switched = run({ type: "edit", itemId: "costeno" }, { type: "edit", itemId: "cebolla" });
+    expect(screen(switched).recent).toEqual(["costeno"]);
+    expect(screen(switched).toRecount).toEqual(["cebolla", "crema"]);
   });
 });

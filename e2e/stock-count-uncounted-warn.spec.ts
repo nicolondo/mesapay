@@ -214,9 +214,6 @@ test("aviso en singular al pasar a preliminar con un insumo sin contar", async (
 });
 
 test("accesibilidad del aviso: foco, Escape y ciclo Tab", async ({ page, browserName }) => {
-  // WebKit en macOS no lleva el Tab a los botones (preferencia del sistema) y
-  // el aviso solo da la vuelta en los extremos: el ciclo se prueba en Chromium.
-  test.skip(browserName === "webkit", "WebKit no enfoca botones con Tab por defecto");
   test.setTimeout(90_000);
   const seed = await seedCount([{ name: "Arroz", qty: 10_000 }, { name: "Harina", qty: 6000 }]);
   try {
@@ -225,11 +222,18 @@ test("accesibilidad del aviso: foco, Escape y ciclo Tab", async ({ page, browser
     await quantityField(page, "Arroz").fill("10");
     const trigger = page.getByRole("button", { name: "Ver preliminar", exact: true });
     await trigger.focus();
-    await trigger.click();
+    // Safari no enfoca (y desenfoca) un botón al hacer clic: el retorno del
+    // foco es para quien usa teclado, así que en WebKit se abre con Enter.
+    if (browserName === "webkit") await page.keyboard.press("Enter");
+    else await trigger.click();
     const dialog = countUncountedDialog(page);
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Seguir contando", exact: true })).toBeFocused();
-    await focusTrapCycles(dialog, "Seguir contando", "Ver preliminar de todos modos");
+    // WebKit en macOS no lleva el Tab a los botones (preferencia del sistema) y
+    // el aviso solo da la vuelta en los extremos: el ciclo Tab se prueba en
+    // Chromium; foco inicial, Escape y retorno del foco, en todos.
+    if (browserName === "webkit") test.info().annotations.push({ type: "omitido en WebKit", description: "ciclo Tab del aviso" });
+    else await focusTrapCycles(dialog, "Seguir contando", "Ver preliminar de todos modos");
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(trigger).toBeFocused();

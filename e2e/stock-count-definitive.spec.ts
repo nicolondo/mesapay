@@ -171,7 +171,7 @@ test("«Recontar todo» clears the confirmed items and asks to count everything 
  * parmesano y Tomate quedan por recontar; Queso parmesano queda confirmado.
  * Después Tomate trae una cantidad guardada (sin haberse tocado en este
  * dispositivo), así que abre en «Ya recontados». */
-async function openDefinitive(page: Page, prefix: string) {
+async function openDefinitive(page: Page, prefix: string, options?: { initialOnly?: boolean }) {
   page.on("dialog", (dialog) => dialog.accept());
   await page.route(/^https?:\/\//, (route) => ["localhost", "127.0.0.1"].includes(new URL(route.request().url()).hostname) ? route.continue() : route.abort());
   const token = randomUUID();
@@ -197,6 +197,10 @@ async function openDefinitive(page: Page, prefix: string) {
     await page.goto("/operator/inventario?tab=conteos");
     await page.getByRole("button", { name: "Nuevo conteo", exact: true }).click();
     await page.getByRole("button", { name: "Crear conteo", exact: true }).click();
+    if (options?.initialOnly) {
+      await expect(page.getByLabel("Escanear código de barras", { exact: true })).toBeFocused();
+      return { cleanup, counted: async () => null };
+    }
     await quantity(page, "Cebolla").fill("2");
     await quantity(page, "Queso parmesano").fill("3");
     await page.getByRole("button", { name: "Ver preliminar", exact: true }).click();
@@ -251,17 +255,127 @@ async function typeKeepingFocus(page: Page, label: string, keys: string[], value
   }
 }
 
+// ── La ayuda de arriba se cierra antes de que el dedo esté sobre una fila ──
+const hintToggle = (page: Page) => page.getByRole("button", { name: "Cómo funciona esta etapa", exact: true });
+/** Toque real en celular (tap) y clic de ratón en escritorio. */
+const press = async (locator: ReturnType<Page["locator"]>) => (test.info().project.use.hasTouch ? locator.tap() : locator.click());
+/** Anota cada clic que llega a la página, para detectar un toque que cae en otro control. */
+const recordClicks = (page: Page) => page.evaluate(() => {
+  const win = window as unknown as { __clicks?: string[] };
+  win.__clicks = [];
+  document.addEventListener("click", (event) => {
+    const target = event.target as Element;
+    const control = target.closest("button, input, select, a");
+    win.__clicks!.push(control ? `${control.tagName}:${control.getAttribute("aria-label") ?? control.textContent?.trim() ?? ""}` : target.tagName);
+  }, true);
+});
+const clicks = (page: Page) => page.evaluate(() => (window as unknown as { __clicks?: string[] }).__clicks ?? []);
+/** El campo se ve entero entre la barra fija y el pie. */
+async function expectFieldUncovered(page: Page, name: string) {
+  const box = await quantity(page, name).evaluate((input) => {
+    const sticky = document.querySelector(".mp-tally__sticky")!.getBoundingClientRect();
+    const foot = document.querySelector(".mp-tally__foot")!.getBoundingClientRect();
+    const field = input.getBoundingClientRect();
+    return { top: field.top, bottom: field.bottom, stickyBottom: sticky.bottom, footTop: foot.top, viewport: window.innerHeight };
+  });
+  expect(box.top, "el campo no queda bajo la barra fija").toBeGreaterThanOrEqual(box.stickyBottom - 1);
+  expect(box.bottom, "el campo no queda bajo el pie").toBeLessThanOrEqual(Math.min(box.footTop, box.viewport) + 1);
+}
+
+/** Toca la cantidad con la ayuda abierta: se cierra, el campo queda enfocado y a la vista, y al teclear nada se mueve. */
+async function tapQuantityWithHintOpen(page: Page, name: string, shot?: string) {
+  await expect(hintToggle(page)).toHaveAttribute("aria-expanded", "true");
+  await recordClicks(page);
+  await press(quantity(page, name));
+  await expect(quantity(page, name)).toBeFocused();
+  await expect(hintToggle(page)).toHaveAttribute("aria-expanded", "false");
+  await expectFieldUncovered(page, name);
+  // El clic del toque llega al mismo campo: no cae en otra fila ni en un botón.
+  test.info().annotations.push({ type: "clics del toque", description: JSON.stringify(await clicks(page)) });
+  expect(await clicks(page)).toEqual([`INPUT:Conteo de ${name}`]);
+  if (shot) {
+    await page.waitForTimeout(250); // el borde de foco entra con una transición de 0,14 s
+    await page.screenshot({ path: test.info().outputPath(shot) });
+  }
+  await typeKeepingFocus(page, `Conteo de ${name}`, ["1", "2", "5"], ["1", "12", "125"]);
+}
+
+test("tapping a quantity with the stage help open closes it first, keeps the field in view and typing never moves the row", async ({ page }) => {
+  test.setTimeout(150_000);
+  const { cleanup, counted } = await openDefinitive(page, "foco-ayuda");
+  try {
+    // (a) Hoja recién abierta: la ayuda está abierta.
+    await expect(hintToggle(page)).toHaveAttribute("aria-expanded", "true");
+    await page.screenshot({ path: test.info().outputPath("v2-a-hoja-con-ayuda.png") });
+    // (b) Arriba del todo: tocar la primera fila de «Por recontar».
+    await tapQuantityWithHintOpen(page, "Cebolla", "v2-b-tras-tocar-cantidad.png");
+    await page.keyboard.press("Enter");
+    await expect(quantity(page, "Cebolla")).toHaveValue("125");
+
+    // El botón de la ayuda la vuelve a abrir y se queda abierta.
+    await press(hintToggle(page));
+    await expect(hintToggle(page)).toHaveAttribute("aria-expanded", "true");
+    await page.waitForTimeout(300);
+    await expect(hintToggle(page)).toHaveAttribute("aria-expanded", "true");
+
+    // Con la lista desplazada: la fila tocada no se mueve al cerrarse la ayuda
+    // (si el desplazamiento alcanza para compensarla) y el campo sigue a la vista.
+    const region = page.getByRole("region", { name: "Detalle del conteo", exact: true });
+    const scrolled = await region.evaluate((element) => { element.scrollTop = element.scrollHeight; return element.scrollTop; });
+    const hintHeight = await hintToggle(page).evaluate(() => {
+      const box = [...document.querySelectorAll(".mp-tally__body > div")].find((element) => element.textContent?.includes("Por recontar»"));
+      return box?.getBoundingClientRect().height ?? 0;
+    });
+    const before = await placeOf(page, "Conteo de Queso mozzarella");
+    await expect(hintToggle(page)).toHaveAttribute("aria-expanded", "true");
+    await press(quantity(page, "Queso mozzarella"));
+    await expect(quantity(page, "Queso mozzarella")).toBeFocused();
+    await expect(hintToggle(page)).toHaveAttribute("aria-expanded", "false");
+    await expectFieldUncovered(page, "Queso mozzarella");
+    // ±1 px: el desplazamiento es entero y la fila puede caer en medio píxel.
+    const compensated = scrolled >= hintHeight + 8;
+    test.info().annotations.push({ type: "compensación", description: `scroll ${scrolled}px, ayuda ${Math.round(hintHeight)}px, comprobada: ${compensated}` });
+    if (compensated) expect(Math.abs((await placeOf(page, "Conteo de Queso mozzarella")).top - before.top)).toBeLessThanOrEqual(1);
+    await typeKeepingFocus(page, "Conteo de Queso mozzarella", ["4"], ["4"]);
+    await page.keyboard.press("Enter");
+
+    await page.getByRole("button", { name: "Guardar borrador", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Borrador guardado." })).toBeVisible();
+    expect(await counted("Cebolla")).toBe(125_000);
+    expect(await counted("Queso mozzarella")).toBe(4000);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("in the initial count, tapping a quantity with the help open also closes it first and typing never moves the row", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { cleanup } = await openDefinitive(page, "foco-ayuda-inicial", { initialOnly: true });
+  try {
+    await tapQuantityWithHintOpen(page, "Cebolla");
+    await page.keyboard.press("Enter");
+    await expect(quantity(page, "Cebolla")).toHaveValue("125");
+    await expect(quantity(page, "Queso costeño")).toHaveValue("");
+  } finally {
+    await cleanup();
+  }
+});
+
 test("searching in the definitive count and typing a quantity keeps the focus on that item", async ({ page }, testInfo) => {
   test.setTimeout(150_000);
   if (page.viewportSize()!.width > 1000) await page.setViewportSize({ width: 1280, height: 800 });
   const { cleanup, counted } = await openDefinitive(page, "foco-buscador");
   try {
     const search = page.getByLabel("Buscar insumo en el conteo…", { exact: true });
-    await search.fill("Queso");
+    await expect(hintToggle(page)).toHaveAttribute("aria-expanded", "true");
+    await press(search);
+    await page.keyboard.type("Queso", { delay: 30 });
+    // Escribir en el buscador (barra fija, encima de la ayuda) ya la cierra.
+    await expect(hintToggle(page)).toHaveAttribute("aria-expanded", "false");
     await expect(rows(page)).toHaveCount(4);
-    await quantity(page, "Queso costeño").click();
+    await press(quantity(page, "Queso costeño"));
     await typeKeepingFocus(page, "Conteo de Queso costeño", ["1", "2", "5"], ["1", "12", "125"], async (index) => {
-      if (index === 1) await page.screenshot({ path: testInfo.outputPath("foco-buscador-escribiendo-12.png") });
+      if (index === 1) await page.screenshot({ path: testInfo.outputPath("v2-c-buscador-escribiendo-12.png") });
     });
     await expect(quantity(page, "Queso crema")).toHaveValue("");
     await page.keyboard.press("Enter");
@@ -271,7 +385,7 @@ test("searching in the definitive count and typing a quantity keeps the focus on
     await expect(quantity(page, "Queso mozzarella")).toHaveValue("");
     // Soltada la fila, sube a «Contados recientemente», como siempre.
     expect((await placeOf(page, "Conteo de Queso costeño")).group).toBe("Contados recientemente");
-    await page.screenshot({ path: testInfo.outputPath("foco-buscador-tras-enter.png") });
+    await page.screenshot({ path: testInfo.outputPath("v2-d-buscador-tras-enter.png") });
 
     // Un confirmado del preliminar que se recuenta tampoco salta.
     await quantity(page, "Queso parmesano").click();

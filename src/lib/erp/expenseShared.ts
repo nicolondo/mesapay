@@ -403,12 +403,12 @@ export async function expenseLineRefsError(
   restaurantId: string,
   lines: readonly { accountCode: string | null; costCenterId: string | null }[],
   allowedCodes: ReadonlySet<string> = new Set(),
-): Promise<"account_not_found" | "invalid" | null> {
+): Promise<"line_account_not_found" | "invalid" | null> {
   const codes = [...new Set(lines.map((l) => l.accountCode).filter((c): c is string => Boolean(c) && !allowedCodes.has(c!)))];
   const centers = [...new Set(lines.map((l) => l.costCenterId).filter((c): c is string => Boolean(c)))];
   if (codes.length > 0) {
     const index = await loadAccountIndex(restaurantId);
-    if (codes.some((c) => !index.has(c))) return "account_not_found";
+    if (codes.some((c) => !index.has(c))) return "line_account_not_found";
   }
   if (centers.length > 0) {
     const owned = await db.costCenter.count({ where: { restaurantId, id: { in: centers } } });

@@ -155,7 +155,7 @@ describe("PATCH /api/operator/expenses/[id]", () => {
   it("una cuenta que no está en el plan del comercio se rechaza (no se inventa una cuenta)", async () => {
     const res = await patch({ accountCode: "999999" });
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "account_not_found" });
+    expect(await res.json()).toEqual({ error: "line_account_not_found" });
     expect(m.update).not.toHaveBeenCalled();
   });
 

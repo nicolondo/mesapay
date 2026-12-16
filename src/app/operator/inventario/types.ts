@@ -25,7 +25,34 @@ export type MovementRow = {
   createdAt: string;
   ingredient: { id: string; name: string; measureKind: MeasureKind };
   createdBy: { id: string; name: string | null } | null;
+  /** Kardex (`ledger=1`): existencia después de este movimiento, en unidad base. */
+  balanceAfterBase?: number | null;
+  /** Kardex: documento que lo originó (ver `movementDocument`). */
+  document?: MovementDocumentRef | null;
 };
+
+export type MovementDocumentRef = {
+  type: "purchase_order" | "credit_note" | "order" | "count" | "production";
+  ref: string | null;
+  date: string | null;
+  href: string | null;
+};
+
+/** Cabecera del kardex: el insumo y su existencia en el momento de la consulta. */
+export type LedgerHead = {
+  id: string;
+  name: string;
+  measureKind: MeasureKind;
+  trackInventory: boolean;
+  qtyBase: number;
+  totalValueCents: number;
+};
+
+/** Tipos que se pueden filtrar en el kardex (los que hoy se registran). */
+export const LEDGER_FILTER_KINDS = [
+  "purchase_in", "purchase_return", "sale_consumption", "waste", "adjust_in", "adjust_out",
+  "count_adjust", "production_in", "production_out",
+] as const;
 
 // ── Conteos (spec D5): sesión borrador → cierre con ajustes ──
 export type CountSummary = {

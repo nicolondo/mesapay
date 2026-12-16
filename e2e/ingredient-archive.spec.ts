@@ -16,6 +16,12 @@ const copy = {
   pt: { active: "Ativos", archived: "Arquivados", archive: "Arquivar", restore: "Restaurar" },
 };
 
+/** Archivar/Restaurar viven en el menú «⋯» de la fila: lo abre y elige la acción. */
+async function rowAction(page: Page, locale: keyof typeof copy, name: string, action: string) {
+  await page.getByRole("button", { name: catalogs[locale].opErp.rowActionsLabel.replace("{name}", name), exact: true }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: action, exact: true }).click();
+}
+
 async function setup(page: Page, locale: keyof typeof copy = "es") {
   const token = randomUUID(), password = `Archive-${token}`;
   const clientHeaders = { "x-real-ip": `127.1.${parseInt(token.slice(0, 2), 16)}.${parseInt(token.slice(2, 4), 16)}` };
@@ -53,7 +59,7 @@ for (const locale of ["es", "en", "pt"] as const) {
       const checkboxes = page.getByRole("checkbox");
       await checkboxes.last().check();
       await expect(page.getByRole("button", { name: catalogs[locale].opErp.bulkChangeCategory, exact: true })).toBeVisible();
-      await page.getByRole("button", { name: `${t.archive} ${f.active.name}`, exact: true }).click();
+      await rowAction(page, locale, f.active.name, t.archive);
       await expect(page.getByText(f.active.name, { exact: true })).toHaveCount(0);
       // Hidden rows must no longer be part of a pending bulk action.
       await expect(page.getByRole("button", { name: catalogs[locale].opErp.bulkChangeCategory, exact: true })).toHaveCount(0);
@@ -67,7 +73,7 @@ for (const locale of ["es", "en", "pt"] as const) {
       await expect(page.getByText(f.active.name, { exact: true })).toBeVisible();
       await page.screenshot({ animations: "disabled", fullPage: true, path: test.info().outputPath(`archived-${locale}.png`) });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
-      await page.getByRole("button", { name: `${t.restore} ${f.active.name}`, exact: true }).click();
+      await rowAction(page, locale, f.active.name, t.restore);
       await expect(page.getByText(f.active.name, { exact: true })).toHaveCount(0);
       await page.getByRole("tab", { name: t.active, exact: true }).click();
       await expect(page.getByText(f.active.name, { exact: true })).toBeVisible();
@@ -83,14 +89,16 @@ test("network failure keeps the ingredient visible and releases the archive acti
   try {
     const endpoint = `**/api/operator/ingredients/${f.active.id}`;
     await page.route(endpoint, route => route.abort("failed"));
-    const button = page.getByRole("button", { name: `Archivar ${f.active.name}`, exact: true });
-    await button.click();
+    await rowAction(page, "es", f.active.name, "Archivar");
     await expect(page.getByRole("alert").filter({ hasText: es.opErp.errSaveFailed })).toBeVisible();
-    await expect(button).toBeEnabled();
     await expect(page.getByText(f.active.name, { exact: true })).toBeVisible();
+    // La acción queda libre para reintentar.
+    await page.getByRole("button", { name: `Acciones de ${f.active.name}`, exact: true }).click();
+    await expect(page.getByRole("menu").getByRole("menuitem", { name: "Archivar", exact: true })).toBeEnabled();
+    await page.keyboard.press("Escape");
     expect((await db.ingredient.findUniqueOrThrow({ where: { id: f.active.id } })).active).toBe(true);
     await page.unroute(endpoint);
-    await button.click();
+    await rowAction(page, "es", f.active.name, "Archivar");
     await expect(page.getByText(f.active.name, { exact: true })).toHaveCount(0);
   } finally { await f.cleanup(); }
 });

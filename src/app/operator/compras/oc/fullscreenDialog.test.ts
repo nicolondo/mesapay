@@ -72,13 +72,14 @@ describe("diálogos a pantalla completa en el celular", () => {
   });
 
   it("los diálogos a pantalla completa usan la clase anclada a los cuatro bordes", () => {
-    // Hoy son dos: «Nueva orden de compra» y la ficha de receta. Si
-    // aparece otro, que sea con la misma clase.
+    // Hoy son tres: «Nueva orden de compra», la ficha de receta y los
+    // movimientos de un insumo. Si aparece otro, que sea con la misma clase.
     const usan = archivos.filter((a) => clasesDeDialogos(leer(a)).some((c) => c.split(/\s+/).includes("mp-fullscreen")));
     expect(usan.sort()).toEqual(
       [
         "src/app/operator/compras/oc/NewOrderForm.tsx",
         "src/app/operator/recetas/detalle/RecipeDetail.tsx",
+        "src/app/operator/settings/insumos/IngredientMovementsPanel.tsx",
       ].map((p) => relative(".", p)),
     );
   });

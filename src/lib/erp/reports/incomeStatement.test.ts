@@ -3,13 +3,14 @@ import {
   buildIncomeStatement,
   cascadeToRows,
   incomeBands,
-  incomeStatementCsvRows,
   summarizeIncome,
   type CascadeRow,
   type ResultAccountInput,
   type ResultMovement,
 } from "./incomeStatement";
 import { labelText, type StatementLabel } from "./statementLabel";
+import { incomeStatementDoc } from "./exportDocs";
+import { keyT, plainRows } from "@/test/exportDoc";
 
 /**
  * Plan mínimo con las cuentas que ejercitan cada tramo de la cascada
@@ -315,20 +316,29 @@ describe("meses del rango", () => {
   });
 });
 
-describe("CSV", () => {
-  it("bandas, líneas, subtotales y total con cifra; la sección es el último encabezado", () => {
-    const rows = incomeStatementCsvRows(build(), text);
-    expect(rows[0]).toEqual(["", "", "[isBandIncome]", 1_070_000]);
-    expect(rows[1]).toEqual(["", "41", "[isIncomeOrdinary]", 1_000_000]);
-    expect(rows).toContainEqual(["", "x05", "Gastos de personal", -200_000]);
-    expect(rows).toContainEqual(["", "", "[isBeforeTax]", 410_000]);
-    expect(rows).toContainEqual(["[isOriHead]", "38", "[isOri]", 5_000]);
-    expect(rows.at(-1)).toEqual(["[isOriHead]", "", "[isIntegral]", 355_000]);
-    expect(rows.some((r) => r[2] === "[isOriHead]")).toBe(false);
+describe("documento Excel/PDF", () => {
+  const doc = (stmt = build()) => incomeStatementDoc(stmt, { t: keyT, label: text, period: "mar 2026", totalLabel: "Total" });
+
+  it("la cascada en su orden: bandas, líneas, subtotales y el integral al final, en centavos", () => {
+    const rows = plainRows(doc().sections[0]!);
+    expect(rows[0]).toEqual(["subtotal", "", "[isBandIncome]", 1_070_000]);
+    expect(rows[1]).toEqual(["row", "41", "[isIncomeOrdinary]", 1_000_000]);
+    expect(rows).toContainEqual(["row", "x05", "Gastos de personal", -200_000]);
+    expect(rows).toContainEqual(["subtotal", "", "[isBeforeTax]", 410_000]);
+    expect(rows).toContainEqual(["heading", "", "[isOriHead]", null]);
+    expect(rows.at(-1)).toEqual(["total", "", "[isIntegral]", 355_000]);
   });
 
   it("las notas sin cifra se omiten", () => {
-    const rows = incomeStatementCsvRows(build([M("413505", -100)]), text);
+    const rows = plainRows(doc(build([M("413505", -100)])).sections[0]!);
     expect(rows.some((r) => r[2] === "[isOriNone]")).toBe(false);
+  });
+
+  it("un rango de varios meses agrega el resumen mensual con su total", () => {
+    const stmt = build([M("413505", -100, "2026-03"), M("413505", -200, "2026-04")], "CO", "2026-03-01", "2026-04-30");
+    const d = doc(stmt);
+    expect(d.sections.map((s) => s.title)).toEqual(["isTitle", "isMonthlyTitle"]);
+    expect(plainRows(d.sections[1]!).at(-1)![0]).toBe("total");
+    expect(d.fileBase).toBe("estado-resultado-2026-03-01-a-2026-04-30");
   });
 });

@@ -442,25 +442,3 @@ export function buildIncomeStatement({
   };
 }
 
-/**
- * Filas del CSV (Sección, Código, Concepto, Valor): TODOS los renglones con
- * cifra —bandas, líneas, subtotales y total—, esté plegado o no en
- * pantalla. La sección es el último encabezado leído («Otro resultado
- * integral»); las notas sin cifra se omiten.
- */
-export function incomeStatementCsvRows(
-  stmt: IncomeStatement,
-  labelOf: (label: StatementLabel) => string,
-): (string | number)[][] {
-  const out: (string | number)[][] = [];
-  let section = "";
-  for (const r of stmt.rows) {
-    if (r.variant === "head") {
-      section = labelOf(r.label);
-      continue;
-    }
-    if (r.variant === "note" || r.valueCents == null) continue;
-    out.push([section, r.code, labelOf(r.label), r.valueCents]);
-  }
-  return out;
-}

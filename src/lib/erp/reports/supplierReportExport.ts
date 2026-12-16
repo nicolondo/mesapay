@@ -1,5 +1,5 @@
 /**
- * Exportación del informe de proveedores — Excel (.xlsx) y CSV, con los
+ * Exportación del informe de proveedores — Excel (.xlsx) y PDF, con los
  * MISMOS filtros y orden de la pantalla pero sin paginar: van todas las
  * filas filtradas. Sin base de datos: recibe las filas ya calculadas.
  *
@@ -8,21 +8,18 @@
  *    de total) y hoja «Información» (comercio, período, divisor, base,
  *    filtros y la definición del promedio), aparte para no ensuciar la de
  *    datos — mismo patrón que el Excel de la exógena.
- *  · CSV: el dialecto de los reportes contables (`csv.ts`: `;`, coma
- *    decimal, BOM, guardia contra fórmulas) con una primera línea que dice
- *    período y base.
+ *  · PDF: el documento común (`supplierReportDoc` → `@/lib/export`), con
+ *    período, base y filtros en la cabecera.
  */
 import ExcelJS from "exceljs";
 import type { Locale } from "@/i18n/config";
 import { formatDate, isZeroDecimalCurrency } from "@/lib/format";
-import { buildReportCsv, type CsvValue } from "./csv";
 import type { ExportCell, ExportDoc } from "@/lib/export/reportDoc";
 import { conditionLabel, monthLabel, periodLabel, type Tr } from "./supplierReportLabels";
 import {
   type SupplierReportQuery,
   type SupplierReportRow,
   type SupplierReportTotals,
-  type SupplierReportPeriod,
 } from "./supplierReport";
 
 export type SupplierExportContext = {
@@ -35,11 +32,6 @@ export type SupplierExportContext = {
   /** Sólo para tests deterministas. */
   now?: Date;
 };
-
-/** Nombre del archivo: `proveedores-2025-11-a-2026-10.xlsx`. */
-export function supplierReportFilename(period: Pick<SupplierReportPeriod, "fromMonth" | "toMonth">, ext: "csv" | "xlsx"): string {
-  return `proveedores-${period.fromMonth}-a-${period.toMonth}.${ext}`;
-}
 
 /** Encabezados de las columnas, en el orden de los datos. */
 export function supplierExportHeaders(t: Tr): string[] {
@@ -160,34 +152,6 @@ export function supplierReportDoc(
       },
     ],
   };
-}
-
-/* ─────────────────────────────────── CSV ─────────────────────────────────── */
-
-/** Celda del CSV: los montos viajan en centavos (`centsToCsv`); el resto como texto. */
-function csvCell(v: Cell, idx: number): CsvValue {
-  if (v === null) return null;
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
-  if (typeof v === "number") return MONEY_COLS.has(idx) ? v : String(v);
-  return v;
-}
-
-export function supplierReportCsv(
-  rows: readonly SupplierReportRow[],
-  totals: SupplierReportTotals,
-  ctx: SupplierExportContext,
-): string {
-  const { t, query, locale } = ctx;
-  return buildReportCsv({
-    headers: supplierExportHeaders(t),
-    rows: [...rows.map((r) => rowCells(r, t)), totalCells(totals, t)].map((cells) => cells.map(csvCell)),
-    note: t("csvNote", {
-      period: periodLabel(query.period, locale),
-      months: query.period.months,
-      basis: basisLabel(t, query),
-      include: includeLabel(t, query),
-    }),
-  });
 }
 
 /* ────────────────────────────────── Excel ────────────────────────────────── */

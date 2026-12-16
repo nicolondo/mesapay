@@ -8,12 +8,12 @@ import {
 } from "./supplierReport";
 import {
   supplierExportHeaders,
-  supplierReportCsv,
-  supplierReportFilename,
+  supplierReportDoc,
   supplierReportXlsx,
   type SupplierExportContext,
 } from "./supplierReportExport";
 import { monthLabel, periodLabel } from "./supplierReportLabels";
+import { plainRows } from "@/test/exportDoc";
 
 /** Traductor de prueba: la clave, y sus variables si las hay. */
 const t = (key: string, values?: Record<string, string | number>) =>
@@ -69,26 +69,28 @@ function ctx(over: Partial<SupplierExportContext> = {}): SupplierExportContext {
   };
 }
 
-describe("exportación — CSV", () => {
-  const csv = supplierReportCsv(ROWS, totals, ctx());
-  const lines = csv.replace(/^﻿/, "").split("\r\n");
+describe("exportación — PDF (documento común)", () => {
+  const doc = supplierReportDoc(ROWS, totals, ctx());
+  const rows = plainRows(doc.sections[0]!);
 
-  it("lleva BOM, la nota del período y los encabezados en el orden de los datos", () => {
-    expect(csv.startsWith("﻿")).toBe(true);
-    expect(lines[0]).toBe(`csvNote(period=${PERIOD},months=12,basis=basisCost,include=includeAll)`);
-    expect(lines[1]).toBe(supplierExportHeaders(t).join(";"));
+  it("período, base y filtros en la cabecera; encabezados en el orden de los datos", () => {
+    expect(doc.period).toBe(PERIOD);
+    expect(doc.filters.map((f) => f.label)).toEqual(["infoBasis", "infoInclude", "infoCondition"]);
+    expect(doc.sections[0]!.columns.map((c) => c.header)).toEqual(supplierExportHeaders(t));
+    expect(doc.fileBase).toBe("proveedores-2025-11-a-2026-10");
+    expect(doc.landscape).toBe(true);
   });
 
-  it("una fila por proveedor, montos con coma decimal y fecha ISO, más la fila de total", () => {
-    expect(lines).toHaveLength(2 + ROWS.length + 1);
-    expect(lines[2]).toBe(
-      "Lácteos del Valle;NIT;900123456;7;credit(days=30);30;1000,04;12000,50;3;2026-10-05;2500,00;300,00;active",
-    );
-    expect(lines[4]).toBe("totalRow(n=2);;;;;;1000,04;12000,50;3;;2500,00;300,00;");
+  it("una fila por proveedor con montos en centavos y fecha, más la fila de total", () => {
+    expect(rows).toHaveLength(ROWS.length + 1);
+    expect(rows[0]).toEqual(["row", "Lácteos del Valle", "NIT", "900123456", "7", "credit(days=30)", 30, 100_004, 1_200_050, 3, "2026-10-05", 250_000, 30_000, "active"]);
+    expect(rows.at(-1)![0]).toBe("total");
+    expect(rows.at(-1)![8]).toBe(totals.totalCents);
   });
 
-  it("un nombre que empieza como fórmula sale como texto; el documento conserva sus ceros", () => {
-    expect(lines[3]).toBe(`"'=HYPERLINK(""x"")";CC;0012345;;cash;0;0,00;0,00;0;;0,00;0,00;inactive`);
+  it("un nombre que empieza como fórmula se conserva como texto; el documento conserva sus ceros", () => {
+    expect(rows[1]![1]).toBe('=HYPERLINK("x")');
+    expect(rows[1]![3]).toBe("0012345");
   });
 });
 
@@ -148,10 +150,5 @@ describe("exportación — Excel", () => {
     expect(pairs.get("infoRows")).toBe(2);
     expect([...pairs.keys()]).toContain(`definitionBody(from=${NOV},to=${OCT},months=12)`);
     expect([...pairs.keys()]).toContain("definitionAgreements");
-  });
-
-  it("nombre del archivo con el período", () => {
-    expect(supplierReportFilename(query.period, "xlsx")).toBe("proveedores-2025-11-a-2026-10.xlsx");
-    expect(supplierReportFilename(query.period, "csv")).toBe("proveedores-2025-11-a-2026-10.csv");
   });
 });

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  balanceSheetCsvRows,
   buildBalanceSheet,
   openPeriodStart,
   statementKindOf,
@@ -9,7 +8,8 @@ import {
   type BalanceAccountInput,
   type BalanceInput,
 } from "./balanceSheet";
-import { buildReportCsv, CSV_BOM } from "./csv";
+import { balanceSheetDoc } from "./exportDocs";
+import { keyT, plainRows } from "@/test/exportDoc";
 
 /**
  * ── El libro de prueba ──────────────────────────────────────────────────
@@ -317,40 +317,28 @@ describe("secciones: árbol PUC, signos normalizados y ceros fuera", () => {
   });
 });
 
-describe("CSV", () => {
-  const LABELS = {
-    activo: "Activo",
-    pasivo: "Pasivo",
-    patrimonio: "Patrimonio",
-    totalActivo: "Total activo",
-    totalPasivo: "Total pasivo",
-    totalPatrimonio: "Total patrimonio",
-    totalPasivoPatrimonio: "Total pasivo + patrimonio",
-  };
-
-  it("árbol completo con subtotales, totales de sección y el total final", () => {
+describe("documento Excel/PDF", () => {
+  it("árbol con subtotales, totales de sección y el total final, en centavos", () => {
     const b = balanceAl("2026-03-10");
-    const rows = balanceSheetCsvRows(b, LABELS);
-    expect(rows[0]).toEqual(["Activo", "11", "Disponible", 8_900_000]);
-    expect(rows).toContainEqual(["Activo", "110505", "Caja general", 9_700_000]);
-    expect(rows).toContainEqual(["Activo", "", "Total activo", 15_900_000]);
-    expect(rows).toContainEqual(["Pasivo", "", "Total pasivo", 2_000_000]);
-    expect(rows).toContainEqual(["Patrimonio", "", "Utilidad (desde 2026-01-01)", 900_000]);
-    expect(rows).toContainEqual(["Patrimonio", "", "Total patrimonio", 13_900_000]);
-    expect(rows.at(-1)).toEqual(["", "", "Total pasivo + patrimonio", 15_900_000]);
+    const doc = balanceSheetDoc(b, { t: keyT, period: "10 mar 2026", totalLabel: "Total" });
+    const rows = plainRows(doc.sections[0]!);
+    expect(rows[0]).toEqual(["heading", "", "bsActivo", null]);
+    expect(rows[1]).toEqual(["subtotal", "11", "Disponible", 8_900_000]);
+    expect(rows).toContainEqual(["row", "110505", "Caja general", 9_700_000]);
+    expect(rows).toContainEqual(["subtotal", "", "bsTotalActivo", 15_900_000]);
+    expect(rows).toContainEqual(["subtotal", "", "bsTotalPasivo", 2_000_000]);
+    expect(rows).toContainEqual(["subtotal", "", "bsTotalPatrimonio", 13_900_000]);
+    expect(rows.at(-1)).toEqual(["total", "", "bsTotalPasivoPatrimonio", 15_900_000]);
+    // Las cifras del archivo son las del estado (activo = pasivo + patrimonio).
+    expect(rows.at(-1)![3]).toBe(b.totals.totalPasivoPatrimonioCents);
+    expect(doc.fileBase).toBe("estado-situacion-financiera-2026-03-10");
   });
 
-  it("con nota del corte como primera fila y montos con coma decimal", () => {
+  it("la jerarquía del PUC va en `level` (sangría y agrupación en el Excel)", () => {
     const b = balanceAl("2026-03-10");
-    const csv = buildReportCsv({
-      headers: ["Sección", "Código", "Cuenta", "Valor"],
-      rows: balanceSheetCsvRows(b, LABELS),
-      note: "Estado de situación financiera con corte al 10 mar 2026",
-    });
-    const lines = csv.slice(CSV_BOM.length).split("\r\n");
-    expect(lines[0]).toBe("Estado de situación financiera con corte al 10 mar 2026");
-    expect(lines[1]).toBe("Sección;Código;Cuenta;Valor");
-    expect(lines[2]).toBe("Activo;11;Disponible;89000,00");
-    expect(lines.at(-1)).toBe(";;Total pasivo + patrimonio;159000,00");
+    const doc = balanceSheetDoc(b, { t: keyT, period: "x", totalLabel: "Total" });
+    const caja = doc.sections[0]!.rows.find((r) => r.cells[0]!.k === "text" && r.cells[0]!.v === "110505")!;
+    const disponible = doc.sections[0]!.rows.find((r) => r.cells[0]!.k === "text" && r.cells[0]!.v === "11")!;
+    expect(caja.level).toBeGreaterThan(disponible.level!);
   });
 });

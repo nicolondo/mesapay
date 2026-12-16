@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { generalLedgerDoc } from "./exportDocs";
+import { keyT, plainRows } from "@/test/exportDoc";
 import {
   accountNature,
   buildGeneralLedger,
   formatVoucherNumber,
-  generalLedgerCsvRows,
   isAnnulled,
   type LedgerLineInput,
 } from "./generalLedger";
@@ -188,23 +189,27 @@ describe("buildGeneralLedger — anulación por reversa", () => {
   });
 });
 
-describe("CSV del mayor", () => {
+describe("documento Excel/PDF del mayor", () => {
   it("formatVoucherNumber → #000123", () => {
     expect(formatVoucherNumber(123)).toBe("#000123");
     expect(formatVoucherNumber(null)).toBeNull();
   });
 
-  it("fila de saldo inicial por cuenta + una por movimiento", () => {
+  const opts = { t: keyT, period: "ago 2026", desde: "2026-08-01", hasta: "2026-08-31", totalLabel: "Total", sourceLabel: (s: string) => `src:${s}` };
+
+  it("por cuenta: encabezado, saldo inicial, movimientos con saldo corrido y subtotal", () => {
     const gl = buildGeneralLedger(lines, accounts, { from, to, accountCode: "110505" });
-    const rows = generalLedgerCsvRows(gl, {
-      initial: "Saldo inicial",
-      unnumbered: "s/n",
-      voided: "ANULADO",
-      sourceLabel: (s) => `src:${s}`,
-    });
-    expect(rows[0]).toEqual(["110505", "Caja general", "", "", "", "Saldo inicial", 0, 0, 100_000]);
-    expect(rows[1]).toEqual(["110505", "Caja general", "2026-08-10", "#000011", "src:expense_payment", "", 0, 20_000, 80_000]);
-    expect(rows[3][3]).toBe("s/n");
+    const doc = generalLedgerDoc(gl, { ...opts, account: "110505" });
+    const rows = plainRows(doc.sections[0]!);
+    expect(doc.sections[0]!.columns).toHaveLength(7);
+    expect(rows[0]).toEqual(["heading", "110505 · Caja general", null, "", "", null, null, null]);
+    expect(rows[1]).toEqual(["row", "glInitial", null, "", "", null, null, 100_000]);
+    expect(rows[2]).toEqual(["row", "", "2026-08-10", "#000011", "src:expense_payment", 0, 20_000, 80_000]);
+    expect(rows.some((r) => r[3] === "unnumbered")).toBe(true);
+    const acc = gl.accounts[0]!;
+    expect(rows).toContainEqual(["subtotal", "110505 · Caja general", null, "", "", acc.debitCents, acc.creditCents, acc.balanceCents]);
+    expect(rows.at(-1)).toEqual(["total", "Total", null, "", "", gl.totals.debitCents, gl.totals.creditCents, null]);
+    expect(doc.fileBase).toBe("libro-mayor-110505-2026-08-01-a-2026-08-31");
   });
 
   it("un movimiento anulado lleva la marca en la descripción", () => {
@@ -213,12 +218,7 @@ describe("CSV del mayor", () => {
       accounts,
       { from, to },
     );
-    const rows = generalLedgerCsvRows(gl, {
-      initial: "Saldo inicial",
-      unnumbered: "s/n",
-      voided: "ANULADO",
-      sourceLabel: (s) => s,
-    });
-    expect(rows[1][5]).toBe("ANULADO · Ajuste");
+    const rows = plainRows(generalLedgerDoc(gl, opts).sections[0]!);
+    expect(rows[2]![1]).toBe("voided · Ajuste");
   });
 });

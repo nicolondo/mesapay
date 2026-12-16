@@ -6,7 +6,8 @@ export const registry = {
   insights: { family: "sonnet", env: "ANTHROPIC_INSIGHTS_MODEL", model: defaults.insights, needs: [] },
   documents: { ...general, needs: ["image_input", "pdf_input"] },
   translation: general,
-  chart: general,
+  // Pide JSON con output_config.format: un reemplazo debe admitirlo.
+  chart: { ...general, needs: ["structured_outputs"] },
   menu: general,
   whatsapp: { family: "opus", env: "WHATSAPP_AGENT_MODEL", model: defaults.whatsapp, needs: ["structured_outputs"] },
   judge: { family: "haiku", env: "WHATSAPP_JUDGE_MODEL", model: defaults.judge, needs: ["structured_outputs"] },

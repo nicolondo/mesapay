@@ -27,8 +27,10 @@ vi.mock("./ledger", () => ({
 
 import { suggestAccountWithAi, validateSuggestion } from "./chartAi";
 
+// Salida estructurada: el modelo devuelve el JSON como texto y termina su turno.
 const toolReply = (input: Record<string, unknown>) => ({
-  content: [{ type: "tool_use", id: "t1", name: "sugerir_cuenta", input }],
+  stop_reason: "end_turn",
+  content: [{ type: "text", text: JSON.stringify(input) }],
 });
 
 beforeEach(() => {
@@ -65,12 +67,29 @@ describe("suggestAccountWithAi", () => {
       },
       warnings: ["parent_postable"],
     });
-    // Tool-use forzado, con el plan del comercio en el prompt.
+    // Salida estructurada con esquema, sin tool_choice forzado (un modelo de
+    // reemplazo puede rechazarlo con 400), y el plan del comercio en el prompt.
     const call = m.create.mock.calls[0][0];
     expect(call.model).toBe("claude-test");
-    expect(call.tool_choice).toEqual({ type: "tool", name: "sugerir_cuenta" });
+    expect(call.tools).toBeUndefined();
+    expect(call.tool_choice).toBeUndefined();
+    expect(call.output_config.format.type).toBe("json_schema");
+    expect(call.output_config.format.schema).toMatchObject({
+      type: "object", additionalProperties: false,
+      required: ["parentCode", "code", "name", "type", "note"],
+    });
     expect(call.messages[0].content).toContain("111005 · Bancos nacionales · imputable");
     expect(call.messages[0].content).toContain('"cuenta de ahorros Bancolombia"');
+  });
+
+  it.each([
+    ["rechazo", { stop_reason: "refusal", content: [] }],
+    ["corte por max_tokens", { stop_reason: "max_tokens", content: [{ type: "text", text: '{"parentCode":"111005","code":"1110' }] }],
+    ["texto que no es JSON", { stop_reason: "end_turn", content: [{ type: "text", text: "Te sugiero la 11100501" }] }],
+  ])("%s → ai_invalid, nunca un fragmento", async (_name, reply) => {
+    m.create.mockResolvedValue(reply);
+    const r = await suggestAccountWithAi({ restaurantId: "r1", description: "x" });
+    expect(r).toEqual({ ok: false, error: "ai_invalid", detail: "no_structured_output" });
   });
 
   it("rechaza un código que no empieza por la madre propuesta", async () => {

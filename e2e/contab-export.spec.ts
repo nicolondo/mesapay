@@ -12,8 +12,25 @@ import { test, expect, type Locator, type Page, type TestInfo } from "@playwrigh
 import { PrismaClient, type LedgerAccountNature, type LedgerAccountType } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import ExcelJS from "exceljs";
+import { extractText, getDocumentProxy } from "unpdf";
+
+/** Texto con pinta de clave sin traducir («opErp.algo», «accountingExport.x»). */
+const keyLike = (text: string) => [...new Set(text.match(/\b(?:op[A-Z]\w*|accountingExport|landing|common)\.[A-Za-z_]\w*/g) ?? [])];
+
+/** Todo el texto de un archivo descargado (celdas de todas las hojas, o el PDF). */
+async function fileText(bytes: Buffer, format: "xlsx" | "pdf"): Promise<{ text: string; sheets: number }> {
+  if (format === "pdf") {
+    const { text } = await extractText(await getDocumentProxy(new Uint8Array(bytes)), { mergePages: true });
+    return { text: text.replace(/\s+/g, " "), sheets: 0 };
+  }
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(bytes as unknown as ArrayBuffer);
+  const text = wb.worksheets.flatMap((ws) => [ws.name, ...ws.getSheetValues().flat().map((v) => (v == null ? "" : String(v)))]).join(" ");
+  return { text, sheets: wb.worksheets.length };
+}
 
 const application = new URL(process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3300");
 const database = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
@@ -83,7 +100,12 @@ async function seed() {
   const caja = await account("110505", "Caja general", "activo", "debito", "1105");
   const bancos = await account("111005", "Bancos — cuenta corriente Bancolombia", "activo", "debito", "1110");
   const ventas = await account("413505", "Restaurantes y comidas típicas", "ingreso", "credito", "4135");
-  const iva = await account("240805", "IVA generado por pagar", "pasivo", "credito", "2408");
+  // Auxiliar imputable (la 240805 del PUC es agrupadora: no recibe movimientos).
+  const iva = (
+    await db.ledgerAccount.create({
+      data: { restaurantId, code: "24080501", name: "IVA generado 19%", type: "pasivo", nature: "credito", level: 8, parentCode: "240805", postable: true, active: true },
+    })
+  ).id;
   const proveedores = await account("220505", "Proveedores nacionales", "pasivo", "credito", "2205");
   const servicios = await account("513525", "Acueducto, energía y gas", "gasto", "debito", "5135");
   const arriendo = await account("512010", "Arrendamiento del local", "gasto", "debito", "5120");
@@ -106,7 +128,7 @@ async function seed() {
       lines = [
         [caja, "110505", net + tax, 0],
         [ventas, "413505", 0, net],
-        [iva, "240805", 0, tax],
+        [iva, "24080501", 0, tax],
       ];
       memo = `Ventas del día ${day} — salón y domicilios`;
       source = "sale";
@@ -189,6 +211,14 @@ async function seed() {
       },
     });
   }
+
+  // Notas crédito de proveedores del mes (acuerdo comercial y devolución), en los bordes del mes.
+  await db.supplierCreditNote.createMany({
+    data: [
+      { restaurantId, supplierId: lacteos, number: "NC-1801", date: new Date("2026-11-01T00:00:00Z"), kind: "agreement", agreement: "Rapel anual 2026", ivaCents: 190_000_00, totalCents: 1_190_000_00 },
+      { restaurantId, supplierId: optica, number: "NC-1802", date: new Date("2026-11-30T00:00:00Z"), kind: "return", ivaCents: 38_000_00, totalCents: 238_000_00 },
+    ],
+  });
 
   // Compras recibidas (libro de compras) con IVA y retenciones.
   const harina = await db.ingredient.create({ data: { restaurantId, name: "Harina de trigo", measureKind: "mass" } });
@@ -353,7 +383,11 @@ async function exportBoth(page: Page, info: TestInfo, name: string, nth = 0) {
     expect(file).toMatch(new RegExp(`^[a-z0-9-]+-casa-teresita\\.${format}$`));
     const target = path.join(outDir(info, "files"), `${name}--${file}`);
     await download.saveAs(target);
-    expect(readFileSync(target).subarray(0, magic.length).toString()).toBe(magic);
+    const bytes = readFileSync(target);
+    expect(bytes.subarray(0, magic.length).toString()).toBe(magic);
+    // Ninguna clave sin traducir dentro del archivo (I1), con el catálogo real del servidor.
+    const { text } = await fileText(bytes, format);
+    expect(keyLike(text), `${name}.${format}`).toEqual([]);
     // Sin error del propio control (el anunciador de rutas de Next también es role=alert).
     await expect(toggle.locator("xpath=..").getByRole("alert")).toHaveCount(0);
   }
@@ -362,7 +396,7 @@ async function exportBoth(page: Page, info: TestInfo, name: string, nth = 0) {
 type Stop = { name: string; url: string; ready: (page: Page) => Locator; count?: number };
 
 const STOPS: Stop[] = [
-  { name: "01-gastos", url: "/operator/contabilidad?tab=expenses&fechas=todas&sort=total&dir=desc", ready: (p) => p.locator("#gastos-lista") },
+  { name: "01-gastos", url: "/operator/contabilidad?tab=expenses&fechas=todas&sort=total&dir=desc", ready: (p) => p.locator("#gastos-lista").filter({ visible: true }).first() },
   { name: "02-pyg", url: `/operator/contabilidad?tab=pnl&month=${MONTH}`, ready: (p) => p.getByText(es.opErp!.pnlOperatingProfit!).filter({ visible: true }).first() },
   { name: "03-libros-ventas", url: `/operator/contabilidad?tab=books&month=${MONTH}`, ready: (p) => p.getByText(es.opErp!.repDownloadExcel!), count: 2 },
   { name: "04-plan-de-cuentas", url: "/operator/contabilidad?tab=chart", ready: (p) => p.locator('text=Caja general >> visible=true').first() },
@@ -420,3 +454,63 @@ test("Exportar en Excel y PDF desde cada pestaña y reporte, sin CSV a la vista"
     await exportBoth(page, info, "03b-libros-compras");
   });
 });
+
+/** Las 22 exportaciones, por su URL (las mismas que arma cada pantalla). */
+const EXPORT_URLS: [string, string][] = [
+  ["01-gastos", "/api/operator/accounting/export?book=expenses&month=2026-11"],
+  ["02-pyg", "/api/operator/accounting/export?book=pnl&month=2026-11"],
+  ["03-libros-ventas", "/api/operator/accounting/export?book=sales&month=2026-11"],
+  ["03b-libros-compras", "/api/operator/accounting/export?book=purchases&month=2026-11"],
+  ["04-plan-de-cuentas", "/api/operator/accounting/chart/export?q=zzz-sin-coincidencias"],
+  ["05-11-comprobantes", "/api/operator/accounting/entries/export?desde=2026-11-01&hasta=2026-11-30"],
+  ["06-estados", "/api/operator/accounting/statements/export?month=2026-11"],
+  ["07-bancos", "/api/operator/accounting/bank/export"],
+  ["08-activos", "/api/operator/accounting/activos/export"],
+  ["09-presupuesto", "/api/operator/accounting/presupuesto/export?month=2026-11"],
+  ["10-diferidos", "/api/operator/accounting/deferred/export"],
+  ["12-libro-diario", "/api/operator/reports/daily-book?desde=2026-11-01&hasta=2026-11-30"],
+  ["13-libro-mayor", "/api/operator/reports/general-ledger?desde=2026-11-01&hasta=2026-11-30"],
+  ["14-balance-prueba", "/api/operator/reports/trial-balance?desde=2026-11-01&hasta=2026-11-30"],
+  ["15-estado-resultado", "/api/operator/reports/income-statement?desde=2026-11-01&hasta=2026-11-30"],
+  ["16-estado-situacion", "/api/operator/reports/balance-sheet?corte=2026-11-30"],
+  ["17-impuestos", "/api/operator/reports/taxes-aux?desde=2026-11-01&hasta=2026-11-30&nodo=todo"],
+  ["17b-impuestos-detallados", "/api/operator/reports/taxes-detail?desde=2026-11-01&hasta=2026-11-30"],
+  ["18-cartera-cxc", "/api/operator/reports/cartera?hasta=2026-11-30&vista=cxc"],
+  ["18b-cartera", "/api/operator/reports/cartera?hasta=2026-11-30"],
+  ["19-proveedores", "/api/operator/reports/proveedores"],
+  ["20-notas-credito-proveedores", "/api/operator/reports/notas-credito-proveedores?desde=2026-11-01&hasta=2026-11-30"],
+];
+
+test("sin datos: cada exportación abre (Excel con hojas, PDF) y dice «sin datos»", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "Basta una vez: son descargas por URL");
+  const token = randomUUID();
+  const restaurant = await db.restaurant.create({
+    data: {
+      name: "Comercio sin movimientos", slug: `contab-empty-${token}`, country: "CO",
+      enabledModules: ["accounting", "purchasing"], businessDayCutoffHour: 0,
+      kitchenPrintEnabled: false, barPrintEnabled: false, invoiceAutoPrint: false,
+    },
+  });
+  tenants.push(restaurant.id);
+  const password = `Empty-${token}`;
+  const user = await db.user.create({
+    data: { restaurantId: restaurant.id, role: "operator", name: "QA", email: `contab-empty-${token}@example.test`, passwordHash: await bcrypt.hash(password, 4) },
+  });
+  await login(page, user.email!, password);
+  const dir = outDir(info, "empty");
+  for (const [name, url] of EXPORT_URLS) {
+    for (const format of ["xlsx", "pdf"] as const) {
+      const res = await page.request.get(`${url}${url.includes("?") ? "&" : "?"}format=${format}`);
+      expect(res.status(), `${name}.${format}`).toBe(200);
+      const bytes = Buffer.from(await res.body());
+      writeFileSync(path.join(dir, `${name}.${format}`), bytes);
+      const { text, sheets } = await fileText(bytes, format);
+      if (format === "xlsx") expect(sheets, name).toBeGreaterThan(0);
+      expect(keyLike(text), `${name}.${format}`).toEqual([]);
+      // «Sin datos» (o, en el Excel propio de proveedores, su nota de lista vacía).
+      const empty = [es.accountingExport!.noRows!, es.opSupplierReport!.empty!];
+      expect(empty.some((msg) => text.includes(msg)), `${name}.${format}`).toBe(true);
+    }
+  }
+});
+

@@ -50,6 +50,7 @@ const MIGRATED = [
   // Análisis de ventas y los gráficos reutilizables: nacieron trilingües.
   "src/app/operator/reports/ventas/**/*.{ts,tsx}",
   "src/components/charts/**/*.{ts,tsx}",
+  "src/components/table/**/*.{ts,tsx}",
   "src/components/InventoryTrackingField.tsx",
   // Eliminar insumos (diálogo, pie de la ficha y eliminación masiva):
   // nacieron trilingües, quedan blindados.

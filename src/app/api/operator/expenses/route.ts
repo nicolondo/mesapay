@@ -1,5 +1,6 @@
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
+import { getLocale } from "next-intl/server";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
@@ -46,7 +47,7 @@ async function GETHandler(req: Request) {
   // Un gasto que creó la versión anterior durante un despliegue sale ya numerado.
   await ensureExpenseNumbers(ctx.restaurantId);
   const [list, templates, categories] = await Promise.all([
-    loadExpenseList(ctx.restaurantId, filters, bogotaTodayIso()),
+    loadExpenseList(ctx.restaurantId, filters, bogotaTodayIso(), undefined, filters.sort ? await getLocale() : undefined),
     db.expense.findMany({
       where: { restaurantId: ctx.restaurantId, recurring: true },
       orderBy: { category: "asc" },

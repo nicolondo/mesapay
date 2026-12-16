@@ -30,6 +30,7 @@ describe("parseExpenseListParams", () => {
       account: null,
       status: "all",
       page: 1,
+      sort: null,
     });
     expect(hasExpenseFilters(f)).toBe(false);
   });

@@ -13504,5 +13504,27 @@
         "retry_later": "Muitos arquivos foram pedidos ao telefone na última hora. Tente mais tarde."
       }
     }
+  },
+  "accountingExport": {
+    "taxId_CO": "NIT",
+    "taxId_MX": "RFC",
+    "taxId_BR": "CNPJ",
+    "taxId_other": "Identificação fiscal",
+    "period": "Período",
+    "filters": "Filtros aplicados",
+    "generated": "Gerado",
+    "noRows": "Sem dados para este período.",
+    "page": "Página {page} de {total}",
+    "continued": "{title} (continuação)",
+    "moreColumns": "{title} (mais colunas)",
+    "footer": "{name} · MESAPAY",
+    "emptyDash": "—",
+    "export": "Exportar",
+    "excel": "Excel (.xlsx)",
+    "pdf": "PDF",
+    "menuLabel": "Formato de exportação",
+    "preparing": "Preparando…",
+    "errTooLarge": "O relatório tem linhas demais para exportar em {format}. Restrinja o período ou os filtros.",
+    "errFailed": "Não foi possível exportar. Tente de novo."
   }
 }

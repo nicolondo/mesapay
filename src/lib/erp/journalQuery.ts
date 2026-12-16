@@ -210,6 +210,8 @@ export async function listEntries(
     const total = await db.journalEntry.count({ where: base });
     if (total <= ENTRIES_SORT_MAX) {
       const offset = decodeOffsetCursor(params.cursor) ?? 0;
+      // Más allá del final (cursor viejo o manipulado): nada que traer ni ordenar.
+      if (offset >= total) return { entries: [], nextCursor: null, total, sortApplied: true };
       const [light, sums] = await Promise.all([
         db.journalEntry.findMany({
           where: base,

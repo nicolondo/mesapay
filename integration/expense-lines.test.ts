@@ -15,10 +15,12 @@ import { centsToNumber } from "../src/lib/erp/ledgerCents";
 import { ensureChartOfAccounts } from "../src/lib/erp/ledger";
 import { loadSupportDocDraft } from "../src/lib/dian/supportDocument/source";
 import { effectiveExpenseLines } from "../src/lib/erp/expenseLines";
+import { loadExpenseTaxDocs } from "../src/lib/erp/reports/taxesQueries";
+import { expenseDetailRows } from "../src/lib/erp/reports/taxesDetail";
 
 /**
  * Gastos con VARIOS ÍTEMS contra PostgreSQL real (migración
- * 20261216150000_expense_lines): crear, editar quitando un ítem y borrar;
+ * 20261217120000_expense_lines): crear, editar quitando un ítem y borrar;
  * el asiento debita cada ítem a su cuenta y centro y cuadra al centavo;
  * Impuestos reparte el IVA por tarifa; PYG, lista, recurrentes, documento
  * soporte y seguridad entre comercios. Y el relleno de la migración.
@@ -180,8 +182,23 @@ describe("gasto de 3 ítems con dos tarifas de IVA y retenciones (PostgreSQL)", 
     expect(body.expenses[0]!.lines.map((l) => [l.accountCode, l.implicit])).toEqual([["514505", false], ["529505", false], ["514505", false]]);
     const search = await listExpenses(new Request("http://localhost/api/operator/expenses?month=2026-10&q=5295"));
     expect(((await search.json()) as { expenses: unknown[] }).expenses).toHaveLength(1);
+    // El buscador encuentra el gasto por lo que dice un ítem (sin descripción general).
+    const byItem = await listExpenses(new Request("http://localhost/api/operator/expenses?month=2026-10&q=volantes"));
+    expect(((await byItem.json()) as { expenses: Array<{ id: string }> }).expenses.map((x) => x.id)).toEqual([id]);
     const other = await listExpenses(new Request("http://localhost/api/operator/expenses?month=2026-10&account=5120"));
     expect(((await other.json()) as { expenses: unknown[] }).expenses).toHaveLength(0);
+  });
+
+  it("«Impuestos detallados» (y su Excel/PDF): una fila por tarifa con la base de sus ítems", async () => {
+    const e = await db.expense.findUniqueOrThrow({ where: { id }, include: { lines: true } });
+    const docs = await loadExpenseTaxDocs(rid, new Date("2026-10-01T00:00:00Z"), new Date("2026-11-01T00:00:00Z"));
+    const rows = expenseDetailRows(docs.filter((d) => d.expenseId === id));
+    const at = (pct: number) => e.lines.filter((l) => l.ivaPct === pct);
+    expect(rows.map((r) => [r.kind, r.pct, r.baseCents, r.valorCents])).toEqual([
+      ["iva", 5, at(5).reduce((s2, l) => s2 + l.baseCents, 0), at(5).reduce((s2, l) => s2 + l.ivaCents, 0)],
+      ["iva", 19, at(19).reduce((s2, l) => s2 + l.baseCents, 0), at(19).reduce((s2, l) => s2 + l.ivaCents, 0)],
+    ]);
+    expect(rows.reduce((s2, r) => s2 + r.baseCents, 0)).toBe(e.baseCents);
   });
 
   it("documento soporte: una línea por ítem con su tarifa (armado, sin transmitir)", async () => {
@@ -215,6 +232,22 @@ describe("gasto de 3 ítems con dos tarifas de IVA y retenciones (PostgreSQL)", 
     const badAccount = THREE();
     badAccount.lines[1]!.accountCode = "999999";
     expect((await post(badAccount)).body).toEqual({ error: "line_account_not_found" });
+    // Tampoco una cuenta que no es de gasto/costo (caja), una inactiva o una
+    // agrupadora sin auxiliares imputables.
+    for (const code of ["110505", "2408"]) {
+      const b = { ...THREE(), documentNumber: `FE-acc-${code}` };
+      b.lines[1]!.accountCode = code;
+      expect((await post(b)).body, code).toEqual({ error: "line_account_not_found" });
+    }
+    await db.ledgerAccount.updateMany({ where: { restaurantId: rid, code: "513595" }, data: { active: false } });
+    const inactive = { ...THREE(), documentNumber: "FE-acc-inactive" };
+    inactive.lines[1]!.accountCode = "513595";
+    expect((await post(inactive)).body).toEqual({ error: "line_account_not_found" });
+    await db.ledgerAccount.updateMany({ where: { restaurantId: rid, code: "513595" }, data: { active: true } });
+    // Una agrupadora de gasto CON auxiliar imputable sí (el motor la resuelve, como siempre).
+    const parent = { ...THREE(), documentNumber: "FE-acc-parent" };
+    parent.lines[1]!.accountCode = "5135";
+    expect((await post(parent)).status).toBe(201);
     // Un gasto de otro comercio no se ve ni se edita.
     scope.restaurantId = otherRid;
     try {
@@ -232,6 +265,12 @@ describe("gasto de 3 ítems con dos tarifas de IVA y retenciones (PostgreSQL)", 
     await expect(
       db.expenseLine.create({ data: { expenseId: id, restaurantId: rid, position: 9, subtotalCents: 10, baseCents: 5, costCents: 5 } }),
     ).rejects.toThrow();
+    // Lo que no cabe se rechaza con su motivo (nunca un 500 ni un valor truncado).
+    const huge = { ...THREE(), documentNumber: "FE-huge", lines: [{ subtotalCents: 1_500_000_000 }, { subtotalCents: 1_500_000_000 }] };
+    expect(await post(huge)).toEqual({ status: 400, body: { error: "amount_too_large" } });
+    expect((await post({ ...huge, lines: [{ subtotalCents: 3_000_000_000 }] })).body).toEqual({ error: "amount_too_large" });
+    expect((await post({ category: "X", date: "2026-10-14T17:00:00.000Z", amountCents: 2_500_000_000 })).body).toEqual({ error: "amount_too_large" });
+    expect((await post({ ...THREE(), documentNumber: "FE-iva", lines: [{ subtotalCents: 1_900_000_000, ivaPct: 19 }], retentions: [] })).body).toEqual({ error: "amount_too_large" });
     // Ni más ítems de los permitidos.
     const many = { ...THREE(), documentNumber: "FE-many", lines: Array.from({ length: 51 }, () => ({ subtotalCents: 100 })) };
     expect((await post(many)).body).toEqual({ error: "invalid" });
@@ -316,12 +355,32 @@ describe("IVA no descontable, recurrentes y compatibilidad con la versión anter
     await db.expense.update({ where: { id }, data: { amountCents: 600_000, baseCents: 600_000, payableCents: 600_000 } });
     const e = await db.expense.findUniqueOrThrow({ where: { id }, include: { lines: true } });
     expect(effectiveExpenseLines(e)).toEqual([expect.objectContaining({ implicit: true, costCents: 600_000, accountCode: "514505" })]);
+    // Ningún lector usa esas filas desfasadas: ni el filtro por cuenta de la
+    // lista ni el buscador las ven (529505 ya no es de ese gasto), y la
+    // exportación tampoco.
+    const byAccount = await listExpenses(new Request("http://localhost/api/operator/expenses?month=2026-10&account=529505"));
+    expect(((await byAccount.json()) as { expenses: Array<{ id: string }> }).expenses.map((x) => x.id)).not.toContain(id);
+    const byTerm = await listExpenses(new Request("http://localhost/api/operator/expenses?month=2026-10&q=529505"));
+    expect(((await byTerm.json()) as { expenses: Array<{ id: string }> }).expenses.map((x) => x.id)).not.toContain(id);
+    const byHeader = await listExpenses(new Request("http://localhost/api/operator/expenses?month=2026-10&account=514505"));
+    expect(((await byHeader.json()) as { expenses: Array<{ id: string }> }).expenses.map((x) => x.id)).toContain(id);
+    // La versión anterior cambia SOLO la cuenta de un gasto de varios ítems: manda la cabecera.
+    const two = await post({
+      category: "Varios dos", date: "2026-10-23T17:00:00.000Z",
+      lines: [{ subtotalCents: 300_000, accountCode: "514505" }, { subtotalCents: 200_000, accountCode: "529505" }],
+    });
+    await db.expense.update({ where: { id: two.body.expense!.id }, data: { accountCode: "512010" } });
+    const e2 = await db.expense.findUniqueOrThrow({ where: { id: two.body.expense!.id }, include: { lines: true } });
+    expect(effectiveExpenseLines(e2)).toEqual([expect.objectContaining({ implicit: true, accountCode: "512010", costCents: 500_000 })]);
+    const entries = await journal(rid);
+    const day = entries.find((x) => x.date.toISOString().startsWith("2026-10-23"))!;
+    expect(day.lines.filter((l) => l.accountCode.startsWith("512010")).reduce((s2, l) => s2 + centsToNumber(l.debitCents), 0)).toBe(500_000);
     // La verificación de la migración SÍ detecta ese descuadre (se prueba abajo sin él).
-    await db.expense.delete({ where: { id } });
+    await db.expense.deleteMany({ where: { id: { in: [id, two.body.expense!.id] } } });
   });
 });
 
-describe("migración 20261216150000_expense_lines: relleno idempotente y verificación", () => {
+describe("migración 20261217120000_expense_lines: relleno idempotente y verificación", () => {
   it("un gasto sin ítems recibe UNA línea copia de su cabecera; correrlo dos veces no duplica; la verificación pasa", async () => {
     const legacy = await db.expense.create({
       data: {
@@ -331,10 +390,12 @@ describe("migración 20261216150000_expense_lines: relleno idempotente y verific
       },
     });
     const before = await db.expense.findUniqueOrThrow({ where: { id: legacy.id } });
-    const sql = readFileSync(path.resolve(__dirname, "../prisma/migrations/20261216150000_expense_lines/migration.sql"), "utf8");
+    const sql = readFileSync(path.resolve(__dirname, "../prisma/migrations/20261217120000_expense_lines/migration.sql"), "utf8");
     const block = (name: string) => new RegExp(`-- ${name}:start\\n([\\s\\S]*?)-- ${name}:end`).exec(sql)![1]!;
     const backfill = block("backfill").replace(/^\s*--.*$/gm, "").trim().replace(/;$/, "");
     const verify = block("verify").replace(/^\s*--.*$/gm, "").trim().replace(/;$/, "");
+    const precheck = block("precheck").replace(/^\s*--.*$/gm, "").trim().replace(/;$/, "");
+    await db.$executeRawUnsafe(precheck);
     await db.$executeRawUnsafe(backfill);
     await db.$executeRawUnsafe(backfill);
     await db.$executeRawUnsafe(verify);
@@ -354,5 +415,12 @@ describe("migración 20261216150000_expense_lines: relleno idempotente y verific
     await db.expense.update({ where: { id: legacy.id }, data: { amountCents: 46_600_027 } });
     await expect(db.$executeRawUnsafe(verify)).rejects.toThrow(/suma de líneas no es su cabecera/);
     await db.expense.delete({ where: { id: legacy.id } });
+    // Un gasto cuyo valor de lista (base + descuento) no cabe en INTEGER detiene
+    // la migración con un mensaje claro, en vez de desbordar o truncar.
+    const tooBig = await db.expense.create({
+      data: { restaurantId: rid, category: "Enorme", amountCents: 2_000_000_000, baseCents: 2_000_000_000, discountCents: 200_000_000, date: new Date("2026-10-24T17:00:00Z") },
+    });
+    await expect(db.$executeRawUnsafe(precheck)).rejects.toThrow(/importes fuera de rango/);
+    await db.expense.delete({ where: { id: tooBig.id } });
   });
 });

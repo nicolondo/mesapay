@@ -38,6 +38,7 @@ import {
   EXPENSE_PAGE_SIZE,
   EXPENSE_STATUSES,
 } from "./expenseListParams";
+import { sortExpenseRows, type ExpenseSortRow } from "./expenseSort";
 
 export * from "./expenseListParams";
 
@@ -207,8 +208,6 @@ export type ExpenseListResult = {
   pageSize: number;
 };
 
-const ORDER: Prisma.ExpenseOrderByWithRelationInput[] = [{ date: "desc" }, { number: "desc" }, { id: "desc" }];
-
 /**
  * La página pedida (más reciente primero), los totales del conjunto
  * filtrado y el conteo de cada estado. `today` = hoy en Colombia
@@ -219,15 +218,43 @@ export async function loadExpenseList(
   filters: ExpenseListFilters,
   today: string,
   pageSize = EXPENSE_PAGE_SIZE,
+  /** Idioma del operador: orden de proveedor y categoría. */
+  locale?: string,
 ): Promise<ExpenseListResult> {
   const where = await expenseListWhere(restaurantId, filters);
   const rows = await db.expense.findMany({
     where,
-    orderBy: ORDER,
-    select: { id: true, amountCents: true, payableCents: true, paidCents: true, dueAt: true },
+    orderBy: [{ date: "desc" }, { number: "desc" }, { id: "desc" }],
+    select: {
+      id: true,
+      number: true,
+      date: true,
+      category: true,
+      amountCents: true,
+      payableCents: true,
+      paidCents: true,
+      dueAt: true,
+      supplier: { select: { name: true } },
+    },
   });
   const { summary, counts } = summarizeExpenses(rows, filters.status, today);
-  const matching = rows.filter((r) => matchesStatus(r, filters.status, today));
+  const sortable: ExpenseSortRow[] = rows.map((r) => ({
+    id: r.id,
+    number: r.number,
+    date: r.date,
+    category: r.category,
+    supplierName: r.supplier?.name ?? null,
+    amountCents: r.amountCents,
+    payableCents: r.payableCents,
+    paidCents: r.paidCents,
+    dueAt: r.dueAt,
+  }));
+  const matching = sortExpenseRows(
+    sortable.filter((r) => matchesStatus(r, filters.status, today)),
+    filters.sort,
+    today,
+    { locale },
+  );
   const pageCount = Math.max(1, Math.ceil(matching.length / pageSize));
   const page = Math.min(filters.page, pageCount);
   const ids = matching.slice((page - 1) * pageSize, page * pageSize).map((r) => r.id);

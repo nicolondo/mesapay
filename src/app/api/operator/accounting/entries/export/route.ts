@@ -1,10 +1,12 @@
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
-import { getTranslations } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
-import { formatVoucherNumber, MANUAL_SOURCE } from "@/lib/erp/journalManual";
+import { formatVoucherNumber } from "@/lib/erp/journalManual";
 import { buildEntriesWhere, parseYmd } from "@/lib/erp/journalQuery";
+import { parseEntrySort, sortEntryRows } from "@/lib/erp/entriesSort";
+import { entrySourceLabeler } from "@/lib/erp/entrySourceLabel";
 import { centsToNumber } from "@/lib/erp/ledgerCents";
 import { buildReportCsv, type CsvCell } from "@/lib/erp/reportCsv";
 import type { ModuleSlug } from "@/lib/modules";
@@ -20,7 +22,8 @@ const EXPORT_MAX_ENTRIES = 5000;
  * CSV "comprobantes detallados" (formato zenith §3.7): una fila por línea
  * de asiento, con el comprobante repetido en cada fila. Dialecto Excel-ES:
  * `;`, coma decimal, BOM (ver reportCsv.ts). Incluye los anulados: siguen
- * en el libro y su reversa los netea.
+ * en el libro y su reversa los netea. Con `sort`/`dir` (los de la lista)
+ * los comprobantes salen en ese mismo orden; sin ellos, en el del libro.
  */
 async function GETHandler(req: Request) {
   const ctx = await getErpContext(GATE);
@@ -33,16 +36,16 @@ async function GETHandler(req: Request) {
   if (!parseYmd(desde) || !parseYmd(hasta) || desde! > hasta!) {
     return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
-  const [t, tErp] = await Promise.all([
+  const sort = parseEntrySort(searchParams);
+  const [t, tErp, locale] = await Promise.all([
     getTranslations("opComprobantes"),
     getTranslations("opErp"),
+    sort ? getLocale() : undefined,
   ]);
-  const sourceLabel = (source: string) =>
-    source === MANUAL_SOURCE
-      ? t("jSource_manual")
-      : tErp.has(`jSource_${source}`)
-        ? tErp(`jSource_${source}`)
-        : source;
+  const sourceLabel = entrySourceLabeler(
+    t as unknown as Parameters<typeof entrySourceLabeler>[0],
+    tErp as unknown as Parameters<typeof entrySourceLabeler>[1],
+  );
 
   const [entries, accounts] = await Promise.all([
     db.journalEntry.findMany({
@@ -66,9 +69,19 @@ async function GETHandler(req: Request) {
     }),
   ]);
   const nameByCode = new Map(accounts.map((a) => [a.code, a.name]));
+  const ordered = sort
+    ? sortEntryRows(
+        entries.map((e) => ({
+          ...e,
+          totalCents: e.lines.reduce((sum, l) => sum + centsToNumber(l.debitCents), 0),
+        })),
+        sort,
+        { locale, sourceLabel },
+      )
+    : entries;
 
   const rows: CsvCell[][] = [];
-  for (const e of entries) {
+  for (const e of ordered) {
     const date = e.date.toISOString().slice(0, 10);
     const voucher = formatVoucherNumber(e.voucherNumber);
     const source = sourceLabel(e.source);

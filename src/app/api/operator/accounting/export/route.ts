@@ -1,6 +1,7 @@
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
-import { getTranslations } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
+import { sortExpenseRows } from "@/lib/erp/expenseSort";
 import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
 import {
@@ -160,13 +161,23 @@ async function GETHandler(req: Request) {
     const wholeMonth = filters.period.kind === "month" && !hasExpenseFilters(filters);
     await ensureExpenseNumbers(ctx.restaurantId);
     const today = bogotaTodayIso();
-    const expenses = (
+    const matching = (
       await db.expense.findMany({
         where: await expenseListWhere(ctx.restaurantId, filters),
         orderBy: [{ date: "asc" }, { number: "asc" }],
         include: { supplier: { select: { name: true, taxId: true } } },
       })
     ).filter((e) => matchesStatus(e, filters.status, today));
+    // Con un orden elegido en la lista (`sort`/`dir`), el archivo sale igual
+    // que la pantalla; sin él, el libro de siempre (fecha y número).
+    const expenses = filters.sort
+      ? sortExpenseRows(
+          matching.map((e) => ({ ...e, supplierName: e.supplier?.name ?? null })),
+          filters.sort,
+          today,
+          { locale: await getLocale() },
+        )
+      : matching;
     const purchases = wholeMonth && range
       ? await loadPurchasesBook(ctx.restaurantId, range)
       : { rows: [] as Awaited<ReturnType<typeof loadPurchasesBook>>["rows"] };

@@ -14,7 +14,9 @@
 // columnas — consecutivo, fecha, proveedor, categoría, total a pagar,
 // estado. Celular: tarjeta de dos líneas.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { MobileTableSort } from "@/components/table/MobileTableSort";
+import { EXPENSE_SORT_COLUMNS, type ExpenseSortColumn } from "@/lib/erp/expenseSort";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import type { Locale } from "@/i18n/config";
@@ -31,6 +33,8 @@ import {
   type ExpensePeriod,
   type ExpenseStatusFilter,
 } from "@/lib/erp/expenseListParams";
+import { cycleTableSort } from "@/lib/tableSort";
+import { SortHeaderButton } from "@/components/table/SortableTh";
 import { SupplierCombobox } from "@/components/suppliers/SupplierCombobox";
 import { AccountCombobox } from "@/components/accounts/AccountCombobox";
 import { Icon } from "@/components/ui/Icon";
@@ -67,7 +71,20 @@ export type ExpensesPayload = {
 type AccountRef = { code: string; name: string; type: string };
 
 /** Parámetros de la URL que son de la lista (se reemplazan juntos). */
-const LIST_KEYS = ["month", "desde", "hasta", "fechas", "q", "supplier", "category", "account", "status", "page"];
+const LIST_KEYS = [
+  "month",
+  "desde",
+  "hasta",
+  "fechas",
+  "q",
+  "supplier",
+  "category",
+  "account",
+  "status",
+  "page",
+  "sort",
+  "dir",
+];
 const LIST_ID = "gastos-lista";
 
 /* ─────────────────────────── Utilidades ────────────────────────────── */
@@ -143,6 +160,7 @@ export function ExpensesTab({
     account: null,
     status: "all",
     page: 1,
+    sort: null,
   };
   const apiQuery = expenseListParams(filters).toString();
   const filtered = hasExpenseFilters(filters);
@@ -226,6 +244,27 @@ export function ExpensesTab({
     const el = document.getElementById(LIST_ID);
     if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: "start" });
   }
+
+  function toggleSort(column: ExpenseSortColumn) {
+    navigate({ sort: cycleTableSort(filters.sort, column), page: 1 });
+  }
+
+  const sortColumns = useMemo(
+    () =>
+      ({
+        number: t("expColNumber"),
+        date: t("expColDate"),
+        supplier: t("expColSupplier"),
+        category: t("expColCategory"),
+        total: t("expColTotal"),
+        status: t("expColStatus"),
+      }) satisfies Record<ExpenseSortColumn, string>,
+    [t],
+  );
+  const mobileSortCols = useMemo(
+    () => EXPENSE_SORT_COLUMNS.map((key) => ({ key, label: sortColumns[key] })),
+    [sortColumns],
+  );
 
   const exportHref = `/api/operator/accounting/export?book=expenses&${expenseListParams({ ...filters, page: 1 }).toString()}`;
   const summary = data?.summary;
@@ -408,6 +447,15 @@ export function ExpensesTab({
 
       {/* ── Lista ── */}
       <section id={LIST_ID} aria-label={t("tabExpenses")} aria-busy={stale} className="scroll-mt-4">
+        {/* Celular: la lista no tiene tarjeta con título, el selector va en caja propia. */}
+        <MobileTableSort
+          sort={filters.sort}
+          columns={mobileSortCols}
+          hideAbove="3xl"
+          variant="box"
+          className="mb-3"
+          onSortChange={(sort) => navigate({ sort, page: 1 })}
+        />
         {loadErr && !data ? (
           <div role="alert" className="text-sm text-danger">
             {t("errLoadFailed")}
@@ -450,16 +498,25 @@ export function ExpensesTab({
               (stale ? "opacity-60" : "")
             }
           >
+            {/* Encabezados: botones de orden en un grupo (la lista no es una
+                tabla; un `columnheader` aquí sería un rol huérfano). */}
             <li
-              aria-hidden
-              className="hidden px-4 py-2 font-mono text-[10px] uppercase tracking-[0.14em] text-op-muted @3xl:grid @3xl:rounded-t-2xl @3xl:bg-op-bg mp-exp-row"
+              role="group"
+              aria-label={t("tableSortMobileLabel")}
+              className="hidden px-4 py-2 font-mono text-[10px] tracking-[0.14em] text-op-muted @3xl:grid @3xl:rounded-t-2xl @3xl:bg-op-bg mp-exp-row"
             >
-              <span>{t("expColNumber")}</span>
-              <span>{t("expColDate")}</span>
-              <span>{t("expColSupplier")}</span>
-              <span>{t("expColCategory")}</span>
-              <span className="text-right">{t("expColTotal")}</span>
-              <span>{t("expColStatus")}</span>
+              <SortHeaderButton column="number" label={t("expColNumber")} sort={filters.sort} onSort={toggleSort} />
+              <SortHeaderButton column="date" label={t("expColDate")} sort={filters.sort} onSort={toggleSort} />
+              <SortHeaderButton column="supplier" label={t("expColSupplier")} sort={filters.sort} onSort={toggleSort} />
+              <SortHeaderButton column="category" label={t("expColCategory")} sort={filters.sort} onSort={toggleSort} />
+              <SortHeaderButton
+                column="total"
+                label={t("expColTotal")}
+                sort={filters.sort}
+                onSort={toggleSort}
+                align="right"
+              />
+              <SortHeaderButton column="status" label={t("expColStatus")} sort={filters.sort} onSort={toggleSort} />
             </li>
             {data.expenses.map((e) => (
               <ExpenseRow key={e.id} e={e} currency={currency} onOpen={onOpen} />

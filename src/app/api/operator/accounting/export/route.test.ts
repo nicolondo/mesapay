@@ -296,6 +296,8 @@ describe("GET /accounting/export — libros, gastos y PYG", () => {
       expense({
         id: "m", number: 7, date: new Date("2026-11-12T17:00:00Z"), category: "Mantenimiento",
         amountCents: 90_000, baseCents: 90_000, ivaPct: 19, ivaCents: 9_500 + 1_500, ivaDeductible: true, payableCents: 101_000, accountCode: "514505",
+        // La cabecera es la que producen sus ítems (cuenta y centro del principal).
+        costCenterId: "cc-Cocina",
         lines: [item(0, "Repuesto", 50_000, 19, "514505", "Cocina"), item(1, "Volantes", 30_000, 5, "529505", "Salón"), item(2, "Gas", 10_000, 0, null, null)],
       }),
       expense({ id: "s", number: 8, date: new Date("2026-11-13T17:00:00Z"), category: "Gas", amountCents: 50_000, baseCents: 50_000, payableCents: 50_000 }),

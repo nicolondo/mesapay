@@ -10,6 +10,7 @@ import { resolvePostableCode } from "./chart";
 import { ENGINE } from "./engineCodes";
 import {
   EXPENSE_DOCUMENT_TYPES,
+  EXPENSE_INPUT_MAX_CENTS,
   EXPENSE_MAX_CENTS,
   expenseAmounts,
   expenseTaxError,
@@ -38,6 +39,8 @@ import {
 } from "./expenseLines";
 
 const cents = z.number().int().min(0).max(EXPENSE_MAX_CENTS);
+/** Un monto que se lee para luego decir, si pasa del tope, `amount_too_large` (ver EXPENSE_INPUT_MAX_CENTS). */
+const amount = z.number().int().min(0).max(EXPENSE_INPUT_MAX_CENTS);
 
 /** Una retención del formulario: del concepto del comercio, o una ya guardada cuyo concepto se borró. */
 export const expenseRetentionInputSchema = z
@@ -59,13 +62,13 @@ export const expenseLineInputSchema = z.object({
   /** Cuenta del PUC del comercio. null = la que se deduce de la categoría. */
   accountCode: accountCodeSchema.nullable().optional(),
   costCenterId: z.string().min(1).max(64).nullable().optional(),
-  subtotalCents: z.number().int().min(1).max(EXPENSE_MAX_CENTS),
+  subtotalCents: amount.min(1),
   discountPct: z.number().int().min(0).max(100).nullable().optional(),
-  discountCents: cents.nullable().optional(),
+  discountCents: amount.nullable().optional(),
   ivaPct: z.number().int().min(0).max(100).optional(),
   /** IVA impreso de la línea: manda sobre la tarifa. null = calcular. */
-  ivaCents: cents.nullable().optional(),
-  incCents: cents.optional(),
+  ivaCents: amount.nullable().optional(),
+  incCents: amount.optional(),
 });
 
 export const expenseBodySchema = z.object({
@@ -76,14 +79,14 @@ export const expenseBodySchema = z.object({
    * Con impuestos se manda `subtotalCents` y lo demás; si vienen los dos,
    * mandan los impuestos.
    */
-  amountCents: z.number().int().min(1).max(EXPENSE_MAX_CENTS).optional(),
+  amountCents: amount.min(1).optional(),
   // ── Impuestos (ver expenseTax.ts) ──
-  subtotalCents: z.number().int().min(1).max(EXPENSE_MAX_CENTS).optional(),
-  discountCents: cents.optional(),
+  subtotalCents: amount.min(1).optional(),
+  discountCents: amount.optional(),
   ivaPct: z.number().int().min(0).max(100).optional(),
   /** IVA impreso: manda sobre la tarifa. null = calcular por tarifa. */
-  ivaCents: cents.nullable().optional(),
-  incCents: cents.optional(),
+  ivaCents: amount.nullable().optional(),
+  incCents: amount.optional(),
   retentions: z.array(expenseRetentionInputSchema).max(10).optional(),
   // ── Documento soporte ──
   documentType: z.enum(EXPENSE_DOCUMENT_TYPES).optional(),
@@ -393,11 +396,16 @@ export function expenseLineRows(lines: readonly ResolvedExpenseLine[], expenseId
   }));
 }
 
+/** Tipos de cuenta que puede llevar un ítem de gasto (los que ofrece el formulario). */
+const EXPENSE_ACCOUNT_TYPES = new Set(["gasto", "costo"]);
+
 /**
- * Cuentas y centros de costos de los ítems: TODOS del comercio. Las cuentas
- * deben existir en su plan (una inventada dejaría el asiento sin generar);
- * las que ya tenía el gasto se aceptan aunque luego se hayan desactivado,
- * para poder editar otra cosa de un gasto viejo.
+ * Cuentas y centros de costos de los ítems: TODOS del comercio. Una cuenta
+ * NUEVA debe estar en su plan, activa, ser de gasto o costo, e imputable o
+ * con auxiliares imputables que el motor pueda usar (una inventada, de caja
+ * o agrupadora vacía dejaría el asiento sin generar o en un lugar
+ * absurdo). Las que el gasto YA tenía se aceptan aunque luego se hayan
+ * desactivado, para poder editar otra cosa de un gasto viejo.
  */
 export async function expenseLineRefsError(
   restaurantId: string,
@@ -408,7 +416,16 @@ export async function expenseLineRefsError(
   const centers = [...new Set(lines.map((l) => l.costCenterId).filter((c): c is string => Boolean(c)))];
   if (codes.length > 0) {
     const index = await loadAccountIndex(restaurantId);
-    if (codes.some((c) => !index.has(c))) return "line_account_not_found";
+    const rows = await db.ledgerAccount.findMany({
+      where: { restaurantId, code: { in: codes } },
+      select: { code: true, type: true, active: true },
+    });
+    const byCode = new Map(rows.map((r) => [r.code, r]));
+    const usable = (code: string) => {
+      const a = byCode.get(code);
+      return Boolean(a && a.active && EXPENSE_ACCOUNT_TYPES.has(a.type) && resolvePostableCode(index, code));
+    };
+    if (codes.some((c) => !usable(c))) return "line_account_not_found";
   }
   if (centers.length > 0) {
     const owned = await db.costCenter.count({ where: { restaurantId, id: { in: centers } } });
@@ -442,13 +459,13 @@ export function taxPayloadFromBody(b: Partial<ExpenseBody>): ExpenseTaxPayload |
         ivaCents: b.ivaCents ?? null,
         incCents: b.incCents ?? 0,
       }],
-      footerDiscount: { pct: null, cents: null },
+      footerDiscount: footerDiscountFromBody(b),
       retentions: b.retentions ?? [],
     };
   }
   if (b.amountCents !== undefined) {
     // Formulario sin impuestos: el valor es base, costo y total a pagar.
-    return { lines: [{ ...header, subtotalCents: b.amountCents }], footerDiscount: { pct: null, cents: null }, retentions: [] };
+    return { lines: [{ ...header, subtotalCents: b.amountCents }], footerDiscount: footerDiscountFromBody(b), retentions: [] };
   }
   return null;
 }

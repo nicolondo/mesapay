@@ -15,6 +15,7 @@ import { expenseBaseCents, expensePayableCents, isExpenseDocumentType } from "@/
 import { bogotaTodayIso } from "@/lib/bogota";
 import { displayDay } from "@/lib/dates/exportDay";
 import {
+  dropStaleLineMatches,
   expenseListWhere,
   hasExpenseFilters,
   matchesStatus,
@@ -185,7 +186,9 @@ async function GETHandler(req: Request) {
   });
   const tooLarge = tooManyRows(fetched.length, format);
   if (tooLarge) return tooLarge;
-  const matching = fetched.filter((e) => matchesStatus(e, filters.status, today));
+  // Igual que la lista: un gasto con ítems desfasados no sale por ellos.
+  const current = await dropStaleLineMatches(ctx.restaurantId, filters, fetched);
+  const matching = current.filter((e) => matchesStatus(e, filters.status, today));
   // Con un orden elegido en la lista (`sort`/`dir`), el archivo sale igual
   // que la pantalla; sin él, el libro de siempre (fecha y número).
   const expenses = filters.sort
@@ -211,8 +214,10 @@ async function GETHandler(req: Request) {
   );
   const itemsOf = (e: (typeof expenses)[number]) =>
     effectiveExpenseLines(e).map((l) => {
+      // La misma que asienta el motor: la fijada (o la de la categoría),
+      // resuelta a su auxiliar imputable.
       const engine = l.accountCode ?? expenseAccountFor(e.category);
-      const code = l.accountCode ?? resolvePostableCode(accountIndex, engine) ?? engine;
+      const code = resolvePostableCode(accountIndex, engine) ?? engine;
       return {
         description: l.description ?? "",
         account: [code, accountNames.get(code)].filter(Boolean).join(" · "),

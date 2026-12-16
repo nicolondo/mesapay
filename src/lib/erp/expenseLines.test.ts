@@ -133,7 +133,10 @@ describe("reglas de los ítems", () => {
     expect(expenseLinesError(resolveExpenseLines([{ subtotalCents: 1_000, discountPct: 100 }], NONE, true))).toBe("line_invalid");
     const many = Array.from({ length: EXPENSE_MAX_LINES + 1 }, () => ({ subtotalCents: 100 }));
     expect(expenseLinesError(resolveExpenseLines(many, NONE, true))).toBe("lines_invalid");
-    expect(expenseLinesError(resolveExpenseLines([{ subtotalCents: 1_500_000_000 }, { subtotalCents: 1_500_000_000 }], NONE, true))).toBe("lines_invalid");
+    // Lo que no cabe se dice con su propio motivo (nunca un 500 ni un valor truncado).
+    expect(expenseLinesError(resolveExpenseLines([{ subtotalCents: 1_500_000_000 }, { subtotalCents: 1_500_000_000 }], NONE, true))).toBe("amount_too_large");
+    expect(expenseLinesError(resolveExpenseLines([{ subtotalCents: 2_500_000_000 }], NONE, true))).toBe("amount_too_large");
+    expect(expenseLinesError(resolveExpenseLines([{ subtotalCents: 1_900_000_000, ivaPct: 19 }], NONE, true))).toBe("amount_too_large");
   });
 
   it("línea principal = la de mayor costo; tarifa de cabecera = la de la línea con más IVA", () => {
@@ -173,6 +176,24 @@ describe("gastos guardados: las líneas que valen", () => {
     expect(withIva).toMatchObject({ nonDeductibleIvaCents: 19_000, costCents: 119_000 });
   });
 
+  it("la versión anterior cambia SOLO la cuenta o el centro de un gasto de varios ítems: las filas ya no valen", () => {
+    const lines = [row(0, 100_000, 19, "514505"), row(1, 50_000, 5, "519505")];
+    expect(storedLinesMatchHeader(header, lines)).toBe(true);
+    expect(storedLinesMatchHeader({ ...header, accountCode: "512010" }, lines)).toBe(false);
+    expect(storedLinesMatchHeader({ ...header, costCenterId: "cc-otro" }, lines)).toBe(false);
+    expect(effectiveExpenseLines({ ...header, accountCode: "512010", lines })).toEqual([
+      expect.objectContaining({ implicit: true, accountCode: "512010", costCents: 150_000 }),
+    ]);
+  });
+
+  it("la versión anterior cambia la tarifa conservando el IVA impreso: las filas ya no valen", () => {
+    const one = [{ ...row(0, 500_000, 19, "514505"), ivaCents: 95_000 }];
+    const h = { ...header, amountCents: 500_000, baseCents: 500_000, ivaCents: 95_000, ivaPct: 19 };
+    expect(storedLinesMatchHeader(h, one)).toBe(true);
+    expect(storedLinesMatchHeader({ ...h, ivaPct: 5 }, one)).toBe(false);
+    expect(effectiveExpenseLines({ ...h, ivaPct: 5, lines: one })[0]).toMatchObject({ implicit: true, ivaPct: 5, ivaCents: 95_000 });
+  });
+
   it("las filas valen si su suma es la cabecera; si la versión anterior la editó después, manda la cabecera", () => {
     const lines = [row(1, 50_000, 5, "519505"), row(0, 100_000, 19, "514505")];
     const eff = effectiveExpenseLines({ ...header, lines });
@@ -183,6 +204,6 @@ describe("gastos guardados: las líneas que valen", () => {
     // Una sola línea con otra cuenta que la cabecera: también manda la cabecera.
     const one = [row(0, 150_000, 0, "519505")];
     expect(storedLinesMatchHeader({ ...header, ivaCents: 0, accountCode: "514505" }, one)).toBe(false);
-    expect(storedLinesMatchHeader({ ...header, ivaCents: 0, accountCode: "519505" }, one)).toBe(true);
+    expect(storedLinesMatchHeader({ ...header, ivaCents: 0, ivaPct: 0, accountCode: "519505" }, one)).toBe(true);
   });
 });

@@ -194,7 +194,7 @@ export function headerIvaPct(lines: readonly { ivaPct: number; ivaCents: number;
   return lines[best >= 0 ? best : mainLineIndex(lines)]!.ivaPct;
 }
 
-export type ExpenseLinesError = "lines_invalid" | "line_invalid";
+export type ExpenseLinesError = "lines_invalid" | "line_invalid" | "amount_too_large";
 
 /**
  * Reglas de los ítems (las del documento siguen en `expenseTaxError`):
@@ -204,12 +204,14 @@ export type ExpenseLinesError = "lines_invalid" | "line_invalid";
 export function expenseLinesError(r: { lines: readonly ResolvedExpenseLine[]; totals: ExpenseLinesTotals }): ExpenseLinesError | null {
   if (r.lines.length < 1 || r.lines.length > EXPENSE_MAX_LINES) return "lines_invalid";
   for (const l of r.lines) {
-    if (l.baseCents < 1 || l.subtotalCents > EXPENSE_MAX_CENTS) return "line_invalid";
+    if (l.subtotalCents > EXPENSE_MAX_CENTS || l.ivaCents > EXPENSE_MAX_CENTS || l.incCents > EXPENSE_MAX_CENTS) return "amount_too_large";
+    if (l.baseCents < 1) return "line_invalid";
     if (l.ivaPct > 100) return "line_invalid";
   }
   const t = r.totals;
+  // La suma de los ítems tampoco puede pasar del tope (cabe en INTEGER).
   if (t.subtotalCents > EXPENSE_MAX_CENTS || t.costCents > EXPENSE_MAX_CENTS || t.baseCents + t.ivaCents + t.incCents > EXPENSE_MAX_CENTS) {
-    return "lines_invalid";
+    return "amount_too_large";
   }
   return null;
 }
@@ -288,29 +290,61 @@ export function implicitExpenseLine(e: ExpenseHeaderForLines): EffectiveExpenseL
 }
 
 /**
- * ¿Las filas de `ExpenseLine` describen ESTA cabecera? Σ costo, base, IVA,
- * INC y descuento deben ser los de la cabecera; con una sola línea, además,
- * su cuenta y su centro. Si no (un gasto que la versión anterior editó
- * después de un regreso de versión, solo conoce la cabecera), manda la
- * cabecera: los libros siempre cuadran con los totales guardados.
+ * La cabecera que PRODUCEN unas líneas guardadas: lo mismo que escribe la API
+ * al guardarlas (Σ importes, tarifa de `headerIvaPct`, cuenta y centro de la
+ * línea principal). Ordenadas por posición.
  */
-export function storedLinesMatchHeader(e: ExpenseHeaderForLines, lines: readonly StoredExpenseLine[]): boolean {
-  if (lines.length === 0) return false;
+export function headerFromLines(lines: readonly StoredExpenseLine[]) {
+  const sorted = [...lines].sort((a, b) => a.position - b.position);
   let cost = 0, base = 0, iva = 0, inc = 0, discount = 0;
-  for (const l of lines) {
+  for (const l of sorted) {
     cost += l.costCents;
     base += l.baseCents;
     iva += l.ivaCents;
     inc += l.incCents;
     discount += l.discountCents + l.orderDiscountCents;
   }
-  if (cost !== e.amountCents || base !== expenseBaseCents(e) || iva !== (e.ivaCents ?? 0) || inc !== (e.incCents ?? 0)) return false;
-  if (discount !== (e.discountCents ?? 0)) return false;
-  if (lines.length === 1) {
-    const only = lines[0]!;
-    if ((only.accountCode ?? null) !== (e.accountCode ?? null) || (only.costCenterId ?? null) !== (e.costCenterId ?? null)) return false;
-  }
-  return true;
+  const main = sorted[mainLineIndex(sorted)];
+  return {
+    amountCents: cost,
+    baseCents: base,
+    discountCents: discount,
+    ivaCents: iva,
+    incCents: inc,
+    ivaPct: headerIvaPct(sorted),
+    accountCode: main?.accountCode ?? null,
+    costCenterId: main?.costCenterId ?? null,
+  };
+}
+
+/**
+ * ¿Las filas de `ExpenseLine` describen ESTA cabecera? Valen sólo si la
+ * cabecera es EXACTAMENTE la que ellas producen (`headerFromLines`): los
+ * importes, la tarifa de IVA, la cuenta y el centro de costos — todo lo que
+ * la versión anterior del código puede cambiar sin conocer los ítems. Si la
+ * editó (durante el cambio de color o después de volver a ella) en
+ * cualquiera de esos campos, las filas quedaron desfasadas y manda la
+ * cabecera, leída como una línea: los libros cuadran siempre con lo que la
+ * cabecera dice. Editar algo que no está en los ítems (descripción,
+ * vencimiento, proveedor sin cambiar montos) no las invalida.
+ *
+ * No hace falta una columna de «sincronía»: la propia cabecera es la marca
+ * (la API la escribe derivada de las líneas en la misma transacción), y la
+ * versión anterior no puede cambiarla sin que esto lo note.
+ */
+export function storedLinesMatchHeader(e: ExpenseHeaderForLines, lines: readonly StoredExpenseLine[]): boolean {
+  if (lines.length === 0) return false;
+  const h = headerFromLines(lines);
+  return (
+    h.amountCents === e.amountCents &&
+    h.baseCents === expenseBaseCents(e) &&
+    h.discountCents === (e.discountCents ?? 0) &&
+    h.ivaCents === (e.ivaCents ?? 0) &&
+    h.incCents === (e.incCents ?? 0) &&
+    h.ivaPct === (e.ivaPct ?? 0) &&
+    h.accountCode === (e.accountCode ?? null) &&
+    h.costCenterId === (e.costCenterId ?? null)
+  );
 }
 
 /**

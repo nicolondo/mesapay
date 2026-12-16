@@ -3413,7 +3413,7 @@ model Expense {
 /// (base + INC + IVA no descontable). Las retenciones son del documento
 /// completo (`ExpenseRetention`), no de cada línea.
 ///
-/// Invariantes (CHECK en la migración 20261216150000_expense_lines):
+/// Invariantes (CHECK en la migración 20261217120000_expense_lines):
 /// importes >= 0, base = subtotal - descuento - descuento de pie y
 /// base + INC <= costo <= base + INC + IVA. La llave foránea compuesta
 /// (expenseId, restaurantId) impide colgar una línea de un gasto de otro

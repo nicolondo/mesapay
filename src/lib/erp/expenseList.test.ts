@@ -129,10 +129,13 @@ describe("búsqueda", () => {
     expect(searchTerms("arriendo  cerezos arriendo")).toEqual(["arriendo", "cerezos"]);
     expect(searchTerms("a b c d e f g")).toHaveLength(5);
   });
-  it("una palabra busca en documento, concepto, descripción y proveedor", () => {
+  it("una palabra busca en documento, concepto, descripción, lo que dice cada ítem y proveedor", () => {
     const w = termWhere("cerezos", []);
-    expect(w.OR).toHaveLength(4);
+    expect(w.OR).toHaveLength(5);
     expect(w.OR).toContainEqual({ supplier: { is: { name: { contains: "cerezos", mode: "insensitive" } } } });
+    expect(w.OR).toContainEqual({ lines: { some: { description: { contains: "cerezos", mode: "insensitive" } } } });
+    // Sólo cabecera (para descartar ítems desfasados): sin condiciones sobre los ítems.
+    expect(JSON.stringify(termWhere("5135", ["513505"], { lines: false }))).not.toContain("lines");
   });
   it("«G-0012» o «12» buscan también el consecutivo; un NIT con puntos busca por dígitos; un código, por cuenta", () => {
     expect(termWhere("G-0012", []).OR).toContainEqual({ number: 12 });

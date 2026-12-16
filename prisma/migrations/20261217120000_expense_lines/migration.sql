@@ -69,6 +69,25 @@ ALTER TABLE "ExpenseLine" ADD CONSTRAINT "ExpenseLine_restaurantId_fkey" FOREIGN
 -- AddForeignKey
 ALTER TABLE "ExpenseLine" ADD CONSTRAINT "ExpenseLine_costCenterId_fkey" FOREIGN KEY ("costCenterId") REFERENCES "CostCenter"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
+-- precheck:start
+-- Ningún gasto puede quedar con un valor de lista (base + descuento) que no
+-- quepa en INTEGER: si lo hubiera, la migración se detiene con un mensaje
+-- claro (y se deshace entera) en vez de truncar o fallar a medias. La API
+-- siempre los limitó a 2.000.000.000 centavos; en producción el mayor es
+-- 1.651.500.000.
+DO $$
+DECLARE
+  bad INTEGER;
+BEGIN
+  SELECT count(*) INTO bad FROM "Expense" e
+  WHERE (CASE WHEN e."baseCents" > 0 THEN e."baseCents" ELSE e."amountCents" END)::bigint + e."discountCents" > 2147483647
+     OR e."amountCents" < 0 OR e."baseCents" < 0 OR e."discountCents" < 0 OR e."ivaCents" < 0 OR e."incCents" < 0;
+  IF bad > 0 THEN
+    RAISE EXCEPTION 'expense_lines: % gastos con importes fuera de rango (negativos o base + descuento > 2147483647)', bad;
+  END IF;
+END $$;
+-- precheck:end
+
 -- backfill:start
 -- Una línea equivalente por gasto (y plantilla) que todavía no tenga.
 -- Idempotente (NOT EXISTS). La base de un gasto anterior a los impuestos
@@ -83,7 +102,7 @@ INSERT INTO "ExpenseLine" (
 )
 SELECT
   'el_' || md5(e."id"), e."id", e."restaurantId", 0, NULL, e."accountCode", e."costCenterId",
-  (CASE WHEN e."baseCents" > 0 THEN e."baseCents" ELSE e."amountCents" END) + e."discountCents",
+  ((CASE WHEN e."baseCents" > 0 THEN e."baseCents" ELSE e."amountCents" END)::bigint + e."discountCents")::integer,
   NULL, e."discountCents", 0,
   CASE WHEN e."baseCents" > 0 THEN e."baseCents" ELSE e."amountCents" END,
   e."ivaPct", e."ivaCents", e."incCents", e."amountCents", e."createdAt"
@@ -96,6 +115,15 @@ WHERE NOT EXISTS (SELECT 1 FROM "ExpenseLine" l WHERE l."expenseId" = e."id");
 -- de la cabecera se validan acá abajo y, si algún gasto viejo trajera un
 -- dato raro, se avisa (NOTICE) en vez de tumbar el despliegue: su línea es
 -- una copia exacta de la cabecera, que es lo que ya está en los libros.
+-- OJO: NOT VALID sólo exime a las filas que YA existían al crear la regla;
+-- PostgreSQL la exige en todo INSERT y en todo UPDATE posterior, también de
+-- esas filas viejas. Una línea copiada que la incumpliera no se podría
+-- actualizar (p. ej. al trasladar su cuenta a una auxiliar, chart.ts): el
+-- UPDATE fallaría con check_violation. Por eso, si alguna queda NOT VALID,
+-- hay que corregir ese gasto (editarlo lo reescribe con líneas nuevas que
+-- cumplen la regla). Verificado en producción (2026-12-16): 0 de 53 gastos
+-- la incumplen y ninguno tiene importes nulos, así que las tres quedan
+-- validadas. Las sumas van en BIGINT para que validar nunca desborde.
 ALTER TABLE "ExpenseLine" ADD CONSTRAINT "ExpenseLine_amounts_check" CHECK (
   "position" >= 0
   AND "subtotalCents" >= 0 AND "discountCents" >= 0 AND "orderDiscountCents" >= 0
@@ -104,9 +132,12 @@ ALTER TABLE "ExpenseLine" ADD CONSTRAINT "ExpenseLine_amounts_check" CHECK (
   AND ("discountPct" IS NULL OR ("discountPct" >= 0 AND "discountPct" <= 100))
 ) NOT VALID;
 ALTER TABLE "ExpenseLine" ADD CONSTRAINT "ExpenseLine_base_check"
-  CHECK ("baseCents" = "subtotalCents" - "discountCents" - "orderDiscountCents") NOT VALID;
+  CHECK ("baseCents"::bigint = "subtotalCents"::bigint - "discountCents" - "orderDiscountCents") NOT VALID;
 ALTER TABLE "ExpenseLine" ADD CONSTRAINT "ExpenseLine_cost_check"
-  CHECK ("costCents" >= "baseCents" + "incCents" AND "costCents" <= "baseCents" + "incCents" + "ivaCents") NOT VALID;
+  CHECK (
+    "costCents"::bigint >= "baseCents"::bigint + "incCents"
+    AND "costCents"::bigint <= "baseCents"::bigint + "incCents" + "ivaCents"
+  ) NOT VALID;
 
 DO $$
 DECLARE
@@ -138,7 +169,7 @@ BEGIN
            sum("baseCents") AS base,
            sum("ivaCents") AS iva,
            sum("incCents") AS inc,
-           sum("discountCents" + "orderDiscountCents") AS discount
+           sum("discountCents"::bigint + "orderDiscountCents") AS discount
     FROM "ExpenseLine" GROUP BY "expenseId"
   ) l ON l."expenseId" = e."id"
   WHERE l.n IS NULL

@@ -182,6 +182,10 @@ describe("taxPayloadFromBody", () => {
     });
     expect(taxPayloadFromBody({})).toBeNull();
   });
+  it("el descuento de pie también vale con el formato de UNA línea (antes se descartaba en silencio)", () => {
+    expect(taxPayloadFromBody({ subtotalCents: 100_000, footerDiscountCents: 5_000 })?.footerDiscount).toEqual({ pct: null, cents: 5_000 });
+    expect(taxPayloadFromBody({ amountCents: 100_000, footerDiscountPct: 10 })?.footerDiscount).toEqual({ pct: 10, cents: null });
+  });
   it("una retención trae concepto O gasto de origen, nunca los dos ni ninguno", () => {
     const base = { category: "x", date: "2026-10-01T17:00:00.000Z", subtotalCents: 1 };
     expect(expenseBodySchema.safeParse({ ...base, retentions: [{ conceptId: "a", amountCents: 1 }] }).success).toBe(true);

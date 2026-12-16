@@ -13525,6 +13525,8 @@
     "menuLabel": "Export format",
     "preparing": "Preparing…",
     "errTooLarge": "The report has too many rows to export as {format}. Narrow the period or the filters.",
-    "errFailed": "Couldn't export. Please try again."
+    "errFailed": "Couldn't export. Please try again.",
+    "total": "Total",
+    "cutoffAt": "As of {date}"
   }
 }

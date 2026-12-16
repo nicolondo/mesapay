@@ -14,6 +14,8 @@ export type ExportCell =
   /** Fecha `YYYY-MM-DD` o ISO completa. */
   | { k: "date"; iso: string | null }
   | { k: "int"; v: number | null }
+  /** Número con dos decimales (tasas, cantidades). */
+  | { k: "dec"; v: number | null }
   /** Fracción (0,25 = 25 %). */
   | { k: "pct"; v: number | null };
 
@@ -74,6 +76,7 @@ export const date = (iso: string | Date | null | undefined): ExportCell => ({
 });
 export const int = (v: number | null | undefined): ExportCell => ({ k: "int", v: v ?? null });
 export const pct = (v: number | null | undefined): ExportCell => ({ k: "pct", v: v ?? null });
+export const dec = (v: number | null | undefined): ExportCell => ({ k: "dec", v: v ?? null });
 
 export const col = (header: string, kind: CellKind, width?: number): ExportColumn => ({ header, kind, width });
 

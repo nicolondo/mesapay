@@ -1,9 +1,12 @@
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
-import { getTranslations } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
+import type { Locale } from "@/i18n/config";
 import { getErpContext, isDenied } from "@/lib/erp/access";
-import { buildReportCsv, csvResponse } from "@/lib/erp/reports/csv";
-import { buildGeneralLedger, generalLedgerCsvRows } from "@/lib/erp/reports/generalLedger";
+import { generalLedgerDoc } from "@/lib/erp/reports/exportDocs";
+import { reportPeriodText } from "@/lib/erp/reports/exportPeriod";
+import { csvRemovedResponse, exportResponse } from "@/lib/export/respond";
+import { buildGeneralLedger } from "@/lib/erp/reports/generalLedger";
 import { makeSourceLabel } from "@/lib/erp/reports/labels";
 import { generalLedgerQuery, periodFromQuery, searchParamsToObject } from "@/lib/erp/reports/params";
 import { periodToUtcRange } from "@/lib/erp/reports/period";
@@ -15,11 +18,11 @@ export const dynamic = "force-dynamic";
 const GATE: ModuleSlug[] = ["accounting"];
 
 /**
- * Libro mayor: `?desde&hasta&cuenta[&format=csv]`. JSON
+ * Libro mayor: `?desde&hasta&cuenta[&format=xlsx|pdf]`. JSON
  * `{ period, accounts: [{ code, name, nature, initialCents, debitCents,
  * creditCents, balanceCents, movements: [...] }], totals, balanced }` o
- * CSV (Cuenta, Nombre, Fecha, Comprobante, Origen, Descripción, Debe,
- * Haber, Saldo) con una fila de saldo inicial por cuenta.
+ * el archivo (Excel o PDF): por cuenta, saldo inicial, movimientos con
+ * saldo corrido y subtotal; total del período. `format=csv` → 410.
  */
 async function GETHandler(req: Request) {
   const ctx = await getErpContext(GATE);
@@ -44,32 +47,25 @@ async function GETHandler(req: Request) {
   ]);
   const ledger = buildGeneralLedger(lines, accounts, { from, to, accountCode: q.cuenta });
 
-  if (q.format === "csv") {
-    const [t, tErp] = await Promise.all([
+  if (q.format === "csv") return csvRemovedResponse();
+  if (q.format) {
+    const [t, tErp, tx, locale] = await Promise.all([
       getTranslations("opReportes"),
       getTranslations("opErp"),
+      getTranslations("accountingExport"),
+      getLocale(),
     ]);
-    const csv = buildReportCsv({
-      headers: [
-        t("colAccount"),
-        t("colName"),
-        t("colDate"),
-        t("colVoucher"),
-        t("colSource"),
-        t("colDescription"),
-        t("colDebit"),
-        t("colCredit"),
-        t("colRunning"),
-      ],
-      rows: generalLedgerCsvRows(ledger, {
-        initial: t("glInitial"),
-        unnumbered: t("unnumbered"),
-        voided: t("voided"),
-        sourceLabel: makeSourceLabel(tErp),
-      }),
+    const doc = generalLedgerDoc(ledger, {
+      t,
+      period: reportPeriodText(t, locale as Locale, period),
+      desde: period.desde,
+      hasta: period.hasta,
+      account: q.cuenta ?? null,
+      filters: q.cuenta ? [{ label: t("glAccount"), value: q.cuenta }] : [],
+      sourceLabel: makeSourceLabel(tErp),
+      totalLabel: tx("total"),
     });
-    const suffix = q.cuenta ? `-${q.cuenta}` : "";
-    return csvResponse(`libro-mayor${suffix}-${period.desde}-a-${period.hasta}.csv`, csv);
+    return exportResponse(doc, q.format, ctx);
   }
 
   return NextResponse.json({

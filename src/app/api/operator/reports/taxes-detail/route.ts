@@ -1,8 +1,11 @@
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
-import { getTranslations } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
+import type { Locale } from "@/i18n/config";
 import { getErpContext, isDenied } from "@/lib/erp/access";
-import { buildReportCsv, csvResponse } from "@/lib/erp/reports/csv";
+import { taxesDetailDoc } from "@/lib/erp/reports/exportDocs";
+import { reportPeriodText } from "@/lib/erp/reports/exportPeriod";
+import { csvRemovedResponse, exportResponse } from "@/lib/export/respond";
 import { makeSourceLabel } from "@/lib/erp/reports/labels";
 import { baseReportQuery, periodFromQuery, searchParamsToObject } from "@/lib/erp/reports/params";
 import { currentMonthPeriod, todayIso } from "@/lib/erp/reports/period";
@@ -15,12 +18,13 @@ export const dynamic = "force-dynamic";
 const GATE: ModuleSlug[] = ["accounting"];
 
 /**
- * Impuestos detallados: `?desde&hasta[&format=csv]` (sin fechas: el mes
+ * Impuestos detallados: `?desde&hasta[&format=xlsx|pdf]` (sin fechas: el mes
  * en curso). JSON `{ period, sales, purchases, practicadas, aFavor, stats }`
  * (una fila por documento y tarifa —las notas crédito aceptadas, en
- * negativo y con la factura que ajustan—; retenciones por comprobante) o CSV
- * `impuestos-detallados-<desde>-a-<hasta>.csv` con las columnas Sección,
- * Fecha, Documento, NIT, Tercero, Impuesto/Concepto, Tarifa, Base, Valor.
+ * negativo y con la factura que ajustan—; retenciones por comprobante) o el
+ * archivo (Excel o PDF): una sección por bloque (ventas, compras, gastos,
+ * retenciones) con Fecha, Documento, NIT, Tercero, Impuesto/Concepto,
+ * Tarifa, Base, Valor y su total. `format=csv` → 410 (retirado).
  */
 async function GETHandler(req: Request) {
   const ctx = await getErpContext(GATE);
@@ -39,41 +43,39 @@ async function GETHandler(req: Request) {
   }
   const detail = await loadTaxesDetailReport(ctx.restaurantId, period);
 
-  if (q.format === "csv") {
-    const [t, tRep, tErp] = await Promise.all([
+  if (q.format === "csv") return csvRemovedResponse();
+  if (q.format) {
+    const [t, tRep, tErp, tx, locale] = await Promise.all([
       getTranslations("opImpuestosRep"),
       getTranslations("opReportes"),
       getTranslations("opErp"),
+      getTranslations("accountingExport"),
+      getLocale(),
     ]);
-    const csv = buildReportCsv({
-      headers: [
-        t("colSection"),
-        tRep("colDate"),
-        t("colDocument"),
-        t("colNit"),
-        t("colParty"),
-        t("colTaxOrConcept"),
-        t("colRate"),
-        t("colBase"),
-        t("colValue"),
-      ],
-      rows: taxesDetailCsvRows(detail, {
-        sections: {
-          sales: t("secSales"),
-          purchases: t("secPurchases"),
-          expenses: t("secExpenses"),
-          practicadas: t("secRetPracticed"),
-          aFavor: t("secRetFavor"),
-        },
-        taxLabel: (kind) => (kind === "iva" ? t("famIva") : t("famInc")),
-        finalConsumer: t("finalConsumer"),
-        unnumbered: tRep("unnumbered"),
-        voided: tRep("voided"),
-        sourceLabel: makeSourceLabel(tErp),
-        creditNoteDocument: (document, invoice) => t("csvCreditNoteDocument", { document, invoice }),
-      }),
+    const rows = taxesDetailCsvRows(detail, {
+      sections: {
+        sales: t("secSales"),
+        purchases: t("secPurchases"),
+        expenses: t("secExpenses"),
+        practicadas: t("secRetPracticed"),
+        aFavor: t("secRetFavor"),
+      },
+      taxLabel: (kind) => (kind === "iva" ? t("famIva") : t("famInc")),
+      finalConsumer: t("finalConsumer"),
+      unnumbered: tRep("unnumbered"),
+      voided: tRep("voided"),
+      sourceLabel: makeSourceLabel(tErp),
+      creditNoteDocument: (document, invoice) => t("csvCreditNoteDocument", { document, invoice }),
     });
-    return csvResponse(`impuestos-detallados-${period.desde}-a-${period.hasta}.csv`, csv);
+    const doc = taxesDetailDoc(rows, {
+      t,
+      tRep,
+      desde: period.desde,
+      hasta: period.hasta,
+      period: reportPeriodText(tRep, locale as Locale, period),
+      totalLabel: tx("total"),
+    });
+    return exportResponse(doc, q.format, ctx);
   }
 
   return NextResponse.json({

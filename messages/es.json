@@ -13525,6 +13525,8 @@
     "menuLabel": "Formato de exportación",
     "preparing": "Preparando…",
     "errTooLarge": "El reporte tiene demasiadas filas para exportarlo en {format}. Acota el periodo o los filtros.",
-    "errFailed": "No se pudo exportar. Intenta de nuevo."
+    "errFailed": "No se pudo exportar. Intenta de nuevo.",
+    "total": "Total",
+    "cutoffAt": "Corte al {date}"
   }
 }

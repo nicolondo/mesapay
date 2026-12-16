@@ -5,7 +5,7 @@ import { defaultLocale, isLocale } from "@/i18n/config";
 import { db } from "@/lib/db";
 import { getCurrencyForCountry } from "@/lib/billing/countries";
 import { getErpContext, isDenied } from "@/lib/erp/access";
-import { csvResponse } from "@/lib/erp/reports/csv";
+import { csvRemovedResponse, exportResponse } from "@/lib/export/respond";
 import { searchParamsToObject } from "@/lib/erp/reports/params";
 import { todayIso } from "@/lib/erp/reports/period";
 import {
@@ -15,7 +15,7 @@ import {
   supplierReportTotals,
 } from "@/lib/erp/reports/supplierReport";
 import {
-  supplierReportCsv,
+  supplierReportDoc,
   supplierReportFilename,
   supplierReportXlsx,
 } from "@/lib/erp/reports/supplierReportExport";
@@ -35,8 +35,8 @@ const GATE: ModuleSlug[] = ["purchasing", "accounting"];
  *
  *  · sin `format`: JSON con la página pedida, los totales de lo filtrado y
  *    el período resuelto;
- *  · `format=xlsx` / `format=csv`: TODAS las filas filtradas y ordenadas
- *    (sin paginar), ver `supplierReportExport.ts`.
+ *  · `format=xlsx` / `format=pdf`: TODAS las filas filtradas y ordenadas
+ *    (sin paginar), ver `supplierReportExport.ts`. `format=csv` → 410.
  *
  * Sólo administración del comercio (`getErpContext`: operador, admin de
  * grupo o de plataforma); el mesero recibe 401, como en Compras y Reportes.
@@ -48,9 +48,10 @@ async function GETHandler(req: Request) {
   }
   const sp = new URL(req.url).searchParams;
   const format = sp.get("format");
-  if (format !== null && format !== "csv" && format !== "xlsx") {
+  if (format !== null && format !== "csv" && format !== "xlsx" && format !== "pdf") {
     return NextResponse.json({ error: "invalid_format" }, { status: 400 });
   }
+  if (format === "csv") return csvRemovedResponse();
   const today = todayIso();
   const query = parseSupplierReportQuery(searchParamsToObject(sp), today);
   const all = await loadSupplierReportRows(ctx.restaurantId, query, today);
@@ -84,9 +85,7 @@ async function GETHandler(req: Request) {
     query,
   };
 
-  if (format === "csv") {
-    return csvResponse(supplierReportFilename(query.period, "csv"), supplierReportCsv(rows, totals, exportCtx));
-  }
+  if (format === "pdf") return exportResponse(supplierReportDoc(rows, totals, exportCtx), "pdf", ctx);
   const body = await supplierReportXlsx(rows, totals, exportCtx);
   return new Response(new Uint8Array(body), {
     status: 200,

@@ -9,7 +9,8 @@ import type { ResultMovement } from "@/lib/erp/reports/incomeStatement";
  *   3. la consulta va con límites UTC (`hasta` exclusivo);
  *   4. el JSON trae la cascada con etiquetas traducidas, el resumen y los
  *      meses; la cascada depende del país del comercio;
- *   5. `format=csv` descarga con la nota del período, bandas y total.
+ *   5. `format=xlsx|pdf` descarga bandas, líneas y total (importes numéricos);
+ *      `format=csv` responde 410 (retirado).
  *
  * La exclusión de los asientos de cierre la hace SQL en
  * `queries.loadResultMovements` (mockeada aquí).
@@ -58,7 +59,10 @@ vi.mock("next-intl/server", () => ({
   getLocale: vi.fn(async () => "es"),
 }));
 
+vi.mock("@/lib/db", () => ({ db: { restaurant: { findUnique: async () => exportTenant } } }));
+
 import { GET } from "./route";
+import { dataRows, exportTenant, headerRow, pdfText, xlsxSheets } from "@/test/exportResponse";
 
 function get(query: string): Promise<Response> {
   const req = new Request(`http://localhost/api/operator/reports/income-statement${query}`);
@@ -108,7 +112,7 @@ describe("gate y validación", () => {
   it("400 invalid con fecha imposible, rango al revés o formato raro", async () => {
     expect((await get("?desde=2026-02-31")).status).toBe(400);
     expect((await get("?desde=2026-03-01&hasta=2026-02-01")).status).toBe(400);
-    expect((await get("?format=pdf")).status).toBe(400);
+    expect((await get("?format=docx")).status).toBe(400);
     expect(h.loadResultMovements).not.toHaveBeenCalled();
   });
 });
@@ -169,24 +173,39 @@ describe("JSON", () => {
   });
 });
 
-describe("CSV", () => {
-  it("descarga con la nota del período y la moneda, encabezados traducidos, bandas y total", async () => {
+describe("exportación", () => {
+  it("CSV retirado: 410 explícito", async () => {
     const res = await get("?anio=2026&format=csv");
+    expect(res.status).toBe(410);
+    expect(await res.json()).toMatchObject({ error: "csv_removed" });
+  });
+
+  it("Excel: período del ejercicio, bandas en negrita, líneas con importes numéricos y total", async () => {
+    const res = await get("?anio=2026&format=xlsx");
     expect(res.status).toBe(200);
-    expect(res.headers.get("Content-Type")).toBe("text/csv; charset=utf-8");
     expect(res.headers.get("Content-Disposition")).toBe(
-      'attachment; filename="estado-resultado-2026-01-01-a-2026-12-31.csv"',
+      'attachment; filename="estado-resultado-2026-01-01-a-2026-12-31-casa-teresita.xlsx"',
     );
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
-    const lines = new TextDecoder().decode(bytes).split("\r\n");
-    expect(lines[0]).toMatch(/^\[isYearLabel:2026\] · \[periodLabel:.*\] · COP$/);
-    expect(lines[1]).toBe("[csvSection];[csvCode];[csvConcept];[colValueCurrency:COP]");
-    expect(lines[2]).toBe(";41;[isIncomeOrdinary];1500,00");
-    expect(lines).toContain(";x05;Gastos de personal;-150,00");
-    expect(lines).toContain(";;[isBeforeTax];950,00");
-    expect(lines.at(-1)).toBe("[isOriHead];;[isIntegral];920,00");
+    const sheets = await xlsxSheets(res);
+    const main = sheets[0]!;
+    expect(main.rows.some((r) => String(r[0]).startsWith("[period]: [isYearLabel:2026] · [periodLabel:"))).toBe(true);
+    expect(headerRow(main)).toEqual(["[csvCode]", "[csvConcept]", "[colValue]"]);
+    const rows = dataRows(main);
+    expect(rows).toContainEqual(["41", "[isIncomeOrdinary]", 1500]);
+    expect(rows).toContainEqual(["x05", "Gastos de personal", -150]);
+    expect(rows).toContainEqual([undefined, "[isBeforeTax]", 950]);
+    expect(rows.at(-1)).toEqual([undefined, "[isIntegral]", 920]);
     // La nota «sin ORI» no lleva cifra y no sale.
-    expect(lines.some((l) => l.includes("[isOriNone]"))).toBe(false);
+    expect(rows.some((r) => r.includes("[isOriNone]"))).toBe(false);
+  });
+
+  it("PDF: título, período y resultado integral", async () => {
+    const res = await get("?anio=2026&format=pdf");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/pdf");
+    const { text } = await pdfText(res);
+    expect(text).toContain("[isTitle]");
+    expect(text).toContain("[isIntegral]");
+    expect(text).toContain("Gastos de personal");
   });
 });

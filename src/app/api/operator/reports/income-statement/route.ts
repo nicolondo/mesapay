@@ -2,28 +2,28 @@ import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Locale } from "@/i18n/config";
-import { getCurrencyForCountry } from "@/lib/billing/countries";
 import { getErpContext, isDenied } from "@/lib/erp/access";
-import { buildReportCsv, csvResponse } from "@/lib/erp/reports/csv";
-import { buildIncomeStatement, incomeStatementCsvRows } from "@/lib/erp/reports/incomeStatement";
+import { buildIncomeStatement } from "@/lib/erp/reports/incomeStatement";
+import { incomeStatementDoc } from "@/lib/erp/reports/exportDocs";
+import { reportPeriodText } from "@/lib/erp/reports/exportPeriod";
+import { csvRemovedResponse, exportResponse } from "@/lib/export/respond";
 import { incomeStatementQuery, periodFromQuery, searchParamsToObject } from "@/lib/erp/reports/params";
 import { periodToUtcRange } from "@/lib/erp/reports/period";
 import { loadReportAccounts, loadResultMovements } from "@/lib/erp/reports/queries";
 import { labelText, type StatementLabel } from "@/lib/erp/reports/statementLabel";
 import type { ModuleSlug } from "@/lib/modules";
-import { fmtIsoDate } from "@/app/operator/reportes/_components/fmt";
 
 export const dynamic = "force-dynamic";
 
 const GATE: ModuleSlug[] = ["accounting"];
 
 /**
- * Estado de resultado: `?anio=&desde=&hasta=[&format=csv]` (prioridad de
+ * Estado de resultado: `?anio=&desde=&hasta=[&format=xlsx|pdf]` (prioridad de
  * `resolveReportPeriod`: fechas explícitas → ejercicio → 1 de enero → hoy).
  * JSON `{ period, country, classification, cascade, summary, months,
- * issues, hasMovements }` con las etiquetas ya traducidas, o CSV
- * `estado-resultado-<desde>-a-<hasta>.csv` (Sección, Código, Concepto,
- * Valor) con bandas, líneas, subtotales y total.
+ * issues, hasMovements }` con las etiquetas ya traducidas, o el archivo
+ * (Excel o PDF) con bandas, líneas, subtotales, total y resumen mensual.
+ * `format=csv` → 410 (retirado).
  */
 async function GETHandler(req: Request) {
   const ctx = await getErpContext(GATE);
@@ -56,30 +56,16 @@ async function GETHandler(req: Request) {
   });
   const label = (l: StatementLabel) => labelText(l, t);
 
-  if (q.format === "csv") {
-    const [currency, locale] = await Promise.all([
-      getCurrencyForCountry(ctx.country),
-      getLocale(),
-    ]);
-    const loc = locale as Locale;
-    const periodLabel = t("periodLabel", {
-      from: fmtIsoDate(period.desde, loc),
-      to: fmtIsoDate(period.hasta, loc),
+  if (q.format === "csv") return csvRemovedResponse();
+  if (q.format) {
+    const [locale, tx] = await Promise.all([getLocale(), getTranslations("accountingExport")]);
+    const doc = incomeStatementDoc(stmt, {
+      t,
+      label,
+      period: reportPeriodText(t, locale as Locale, period),
+      totalLabel: tx("total"),
     });
-    const csv = buildReportCsv({
-      headers: [
-        t("csvSection"),
-        t("csvCode"),
-        t("csvConcept"),
-        t("colValueCurrency", { currency }),
-      ],
-      rows: incomeStatementCsvRows(stmt, label),
-      note:
-        period.year != null
-          ? `${t("isYearLabel", { year: period.year })} · ${periodLabel} · ${currency}`
-          : `${periodLabel} · ${currency}`,
-    });
-    return csvResponse(`estado-resultado-${period.desde}-a-${period.hasta}.csv`, csv);
+    return exportResponse(doc, q.format, ctx);
   }
 
   return NextResponse.json({

@@ -94,7 +94,10 @@ vi.mock("next-intl/server", () => ({
   }),
 }));
 
+vi.mock("@/lib/db", () => ({ db: { restaurant: { findUnique: async () => exportTenant } } }));
+
 import { clearTaxesDrillCache } from "@/lib/erp/reports/taxesDrillReport";
+import { dataRows, exportTenant, headerRow, pdfText, xlsxSheets } from "@/test/exportResponse";
 import { GET } from "./route";
 
 function get(query: string): Promise<Response> {
@@ -159,7 +162,7 @@ describe("gate y validación", () => {
     "?desde=2026-02-31&nodo=inc-ventas-8",
     "?desde=2026-08-01&hasta=2026-08-31&nodo=inc-ventas-8&size=500",
     "?desde=2026-08-01&hasta=2026-08-31&nodo=inc-ventas-8&page=0",
-    "?desde=2026-08-01&hasta=2026-08-31&nodo=inc-ventas-8&format=pdf",
+    "?desde=2026-08-01&hasta=2026-08-31&nodo=inc-ventas-8&format=docx",
     "?desde=2026-08-01&hasta=2026-08-31&nodo=todo",
     "?desde=2026-08-31&hasta=2026-08-01&nodo=inc-ventas-8",
   ])("400 con %s", async (q) => {
@@ -257,34 +260,47 @@ describe("JSON paginado", () => {
 });
 
 describe("exportación", () => {
-  it("CSV de un renglón con BOM, `;` y coma decimal", async () => {
+  it("CSV retirado: 410 explícito", async () => {
     const r = await get("?desde=2026-08-01&hasta=2026-08-31&nodo=inc-ventas-8&format=csv");
+    expect(r.status).toBe(410);
+  });
+
+  it("Excel de un renglón: cabecera del comercio, filas con importes numéricos", async () => {
+    const r = await get("?desde=2026-08-01&hasta=2026-08-31&nodo=inc-ventas-8&format=xlsx");
     expect(r.status).toBe(200);
     expect(r.headers.get("Content-Disposition")).toBe(
-      'attachment; filename="impuestos-auxiliares-2026-08-01-a-2026-08-31-inc-ventas-8.csv"',
+      'attachment; filename="impuestos-auxiliares-2026-08-01-a-2026-08-31-inc-ventas-8-casa-teresita.xlsx"',
     );
-    const bytes = new Uint8Array(await r.arrayBuffer());
-    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
-    const body = new TextDecoder().decode(bytes);
-    expect(body).toContain("[opImpuestosRep.xlsxAux]");
-    expect(body).toContain("FE1;");
-    expect(body).toContain(";8,00;");
+    const [sheet] = await xlsxSheets(r);
+    expect(sheet!.name).toBe("opImpuestosRep.xlsxAux");
+    expect(sheet!.rows[0]![0]).toBe("Casa Teresita");
+    const rows = dataRows(sheet!);
+    expect(rows.some((row) => row.includes("FE1"))).toBe(true);
+    expect(rows.some((row) => row.includes(8))).toBe(true);
+    expect(headerRow(sheet!).length).toBeGreaterThan(3);
   });
 
   it("Excel de todo el despliegue: resumen, documentos, libro y revisiones", async () => {
     const r = await get("?desde=2026-08-01&hasta=2026-08-31&nodo=todo&format=xlsx");
     expect(r.status).toBe(200);
     expect(r.headers.get("Content-Type")).toContain("spreadsheetml");
-    const ExcelJS = (await import("exceljs")).default;
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(Buffer.from(await r.arrayBuffer()) as unknown as ArrayBuffer);
+    const sheets = await xlsxSheets(r);
     // Excel no admite «[]» en el nombre de la hoja: el rótulo de prueba sale sin ellos.
-    expect(wb.worksheets.map((w) => w.name)).toEqual([
+    expect(sheets.map((w) => w.name)).toEqual([
       "opImpuestosRep.xlsxSummary",
       "opImpuestosRep.xlsxDocs",
       "opImpuestosRep.xlsxLedger",
       "opImpuestosRep.xlsxChecks",
     ]);
-    expect(wb.worksheets[1]!.rowCount).toBe(8);
+    // Las mismas 7 filas de documentos que antes (8 con el encabezado).
+    expect(dataRows(sheets[1]!)).toHaveLength(7);
+  });
+
+  it("PDF de todo el despliegue", async () => {
+    const r = await get("?desde=2026-08-01&hasta=2026-08-31&nodo=todo&format=pdf");
+    expect(r.headers.get("Content-Type")).toBe("application/pdf");
+    const { text } = await pdfText(r);
+    expect(text).toContain("[opImpuestosRep.title]");
+    expect(text).toContain("[opImpuestosRep.xlsxDocs]");
   });
 });

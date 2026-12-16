@@ -16,6 +16,7 @@ import ExcelJS from "exceljs";
 import type { Locale } from "@/i18n/config";
 import { formatDate, isZeroDecimalCurrency } from "@/lib/format";
 import { buildReportCsv, type CsvValue } from "./csv";
+import type { ExportCell, ExportDoc } from "@/lib/export/reportDoc";
 import { conditionLabel, monthLabel, periodLabel, type Tr } from "./supplierReportLabels";
 import {
   type SupplierReportQuery,
@@ -109,6 +110,56 @@ function basisLabel(t: Tr, q: SupplierReportQuery): string {
 
 function includeLabel(t: Tr, q: SupplierReportQuery): string {
   return q.includeExpenses ? t("includeAll") : t("includePurchases");
+}
+
+/* ─────────────────────────────── PDF (documento) ─────────────────────────── */
+
+function docCell(v: Cell, idx: number): ExportCell {
+  if (MONEY_COLS.has(idx)) return { k: "money", cents: typeof v === "number" ? v : null };
+  if (INT_COLS.has(idx)) return { k: "int", v: typeof v === "number" ? v : null };
+  if (idx === DATE_COL) return { k: "date", iso: v instanceof Date ? v.toISOString().slice(0, 10) : null };
+  return { k: "text", v: v === null ? null : String(v) };
+}
+
+/**
+ * El informe como documento común (PDF; el Excel conserva su formato con la
+ * hoja «Información»): las mismas filas, filtros y orden de la pantalla, con
+ * la fila de total y la definición del promedio como nota.
+ */
+export function supplierReportDoc(
+  rows: readonly SupplierReportRow[],
+  totals: SupplierReportTotals,
+  ctx: SupplierExportContext,
+): ExportDoc {
+  const { t, query, locale } = ctx;
+  const condition =
+    query.condition === "contado" ? t("condCash") : query.condition === "credito" ? t("condCredit") : t("condAll");
+  const headers = supplierExportHeaders(t);
+  return {
+    fileBase: `proveedores-${query.period.fromMonth}-a-${query.period.toMonth}`,
+    title: t("title"),
+    period: periodLabel(query.period, locale),
+    filters: [
+      { label: t("infoBasis"), value: basisLabel(t, query) },
+      { label: t("infoInclude"), value: includeLabel(t, query) },
+      { label: t("infoCondition"), value: condition },
+      ...(query.q ? [{ label: t("infoSearch"), value: query.q }] : []),
+    ],
+    landscape: true,
+    sections: [
+      {
+        title: t("sheetData"),
+        columns: headers.map((header, i) => ({
+          header,
+          kind: MONEY_COLS.has(i) ? ("money" as const) : INT_COLS.has(i) ? ("int" as const) : i === DATE_COL ? ("date" as const) : ("text" as const),
+        })),
+        rows: [
+          ...rows.map((r) => ({ cells: rowCells(r, t).map(docCell) })),
+          { kind: "total" as const, cells: totalCells(totals, t).map(docCell) },
+        ],
+      },
+    ],
+  };
 }
 
 /* ─────────────────────────────────── CSV ─────────────────────────────────── */

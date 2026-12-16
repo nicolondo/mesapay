@@ -62,6 +62,8 @@ export function formatCell(cell: ExportCell, ctx: Pick<RenderContext, "currency"
       return cell.cents === null ? dash : formatMoney(cell.cents, { currency: ctx.currency, locale: ctx.locale });
     case "int":
       return cell.v === null ? dash : formatNumber(cell.v, { locale: ctx.locale });
+    case "dec":
+      return cell.v === null ? dash : formatNumber(cell.v, { locale: ctx.locale, minimumFractionDigits: 2, maximumFractionDigits: 2 });
     case "pct":
       return cell.v === null ? dash : formatPercent(cell.v, { locale: ctx.locale });
     case "date": {

@@ -35,6 +35,7 @@ function numFormats(ctx: RenderContext) {
   return {
     money: `"${symbol}" ${num};[Red]-"${symbol}" ${num}`,
     int: "#,##0;[Red]-#,##0",
+    dec: "#,##0.00;[Red]-#,##0.00",
     pct: "0.0%;[Red]-0.0%",
     date: ctx.locale === "en" ? "mm/dd/yyyy" : "dd/mm/yyyy",
   };
@@ -47,6 +48,7 @@ function cellValue(cell: ExportCell): ExcelJS.CellValue {
     case "money":
       return cell.cents === null ? null : cell.cents / 100;
     case "int":
+    case "dec":
     case "pct":
       return cell.v;
     case "date":
@@ -111,6 +113,7 @@ export async function renderXlsx(doc: ExportDoc, ctx: RenderContext): Promise<Bu
         const target = row.getCell(i + 1);
         if (cell.k === "money") target.numFmt = fmt.money;
         else if (cell.k === "int") target.numFmt = fmt.int;
+        else if (cell.k === "dec") target.numFmt = fmt.dec;
         else if (cell.k === "pct") target.numFmt = fmt.pct;
         else if (cell.k === "date") target.numFmt = fmt.date;
       });

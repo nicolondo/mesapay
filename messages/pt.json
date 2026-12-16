@@ -13525,6 +13525,8 @@
     "menuLabel": "Formato de exportação",
     "preparing": "Preparando…",
     "errTooLarge": "O relatório tem linhas demais para exportar em {format}. Restrinja o período ou os filtros.",
-    "errFailed": "Não foi possível exportar. Tente de novo."
+    "errFailed": "Não foi possível exportar. Tente de novo.",
+    "total": "Total",
+    "cutoffAt": "Posição em {date}"
   }
 }

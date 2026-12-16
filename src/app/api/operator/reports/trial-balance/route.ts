@@ -1,15 +1,17 @@
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
-import { getTranslations } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
+import type { Locale } from "@/i18n/config";
 import { getErpContext, isDenied } from "@/lib/erp/access";
-import { buildReportCsv, csvResponse } from "@/lib/erp/reports/csv";
+import { trialBalanceDoc } from "@/lib/erp/reports/exportDocs";
+import { reportPeriodText } from "@/lib/erp/reports/exportPeriod";
+import { csvRemovedResponse, exportResponse } from "@/lib/export/respond";
 import { periodFromQuery, searchParamsToObject, trialBalanceQuery } from "@/lib/erp/reports/params";
 import { periodToUtcRange } from "@/lib/erp/reports/period";
 import { loadReportAccounts, loadTrialBalanceRows } from "@/lib/erp/reports/queries";
 import {
   buildTrialBalance,
   parseTrialBalanceLevel,
-  trialBalanceCsvRows,
 } from "@/lib/erp/reports/trialBalance";
 import type { ModuleSlug } from "@/lib/modules";
 
@@ -18,10 +20,10 @@ export const dynamic = "force-dynamic";
 const GATE: ModuleSlug[] = ["accounting"];
 
 /**
- * Balance de prueba: `?desde&hasta&nivel=1|2|4|6&cta1&cta2[&format=csv]`.
+ * Balance de prueba: `?desde&hasta&nivel=1|2|4|6&cta1&cta2[&format=xlsx|pdf]`.
  * JSON `{ period, level, rows, totals, balanced, differenceCents, filtered }`
- * o CSV `balance-prueba-<desde>-a-<hasta>.csv` con la jerarquía completa
- * y la fila TOTAL.
+ * o el archivo (Excel o PDF) con la jerarquía completa, los filtros y la
+ * fila de total. `format=csv` → 410 (retirado).
  */
 async function GETHandler(req: Request) {
   const ctx = await getErpContext(GATE);
@@ -51,21 +53,26 @@ async function GETHandler(req: Request) {
     accounts,
   });
 
-  if (q.format === "csv") {
-    const t = await getTranslations("opReportes");
-    const csv = buildReportCsv({
-      headers: [
-        t("csvCode"),
-        t("colAccount"),
-        t("colInitial"),
-        t("colDebits"),
-        t("colCredits"),
-        t("colFinal"),
-      ],
-      rows: trialBalanceCsvRows(tb, t("csvTotal")),
-      note: tb.filtered ? t("filteredTotals") : null,
+  if (q.format === "csv") return csvRemovedResponse();
+  if (q.format) {
+    const [t, tx, locale] = await Promise.all([
+      getTranslations("opReportes"),
+      getTranslations("accountingExport"),
+      getLocale(),
+    ]);
+    const levelKey = { 1: "tbLevel1", 2: "tbLevel2", 4: "tbLevel4", 6: "tbLevel6" }[tb.level];
+    const filters = [{ label: t("tbLevel"), value: t(levelKey) }];
+    if (q.cta1) filters.push({ label: t("tbAccountFrom"), value: q.cta1 });
+    if (q.cta2) filters.push({ label: t("tbAccountTo"), value: q.cta2 });
+    const doc = trialBalanceDoc(tb, {
+      t,
+      period: reportPeriodText(t, locale as Locale, period),
+      desde: period.desde,
+      hasta: period.hasta,
+      filters,
+      totalLabel: tx("total"),
     });
-    return csvResponse(`balance-prueba-${period.desde}-a-${period.hasta}.csv`, csv);
+    return exportResponse(doc, q.format, ctx);
   }
 
   return NextResponse.json({

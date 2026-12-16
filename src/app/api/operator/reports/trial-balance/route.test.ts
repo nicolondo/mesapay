@@ -6,8 +6,8 @@ import type { TrialBalanceDbRow } from "@/lib/erp/reports/trialBalance";
  *   1. el gate (`getErpContext`) corta antes de consultar;
  *   2. la query se valida (fechas reales, rango al derecho, nivel 1/2/4/6);
  *   3. el JSON trae la jerarquía, los totales y el cuadre;
- *   4. `format=csv` descarga con BOM, `;`, coma decimal y fila TOTAL, y con
- *      filtro de cuentas la nota va como primera fila.
+ *   4. `format=xlsx|pdf` descarga la jerarquía con importes numéricos, los
+ *      filtros y la fila de total; `format=csv` responde 410 (retirado).
  *
  * La capa de consultas está mockeada: aquí se prueba la ruta, no Prisma.
  */
@@ -41,14 +41,18 @@ vi.mock("@/lib/erp/reports/queries", () => ({
   loadReportAccounts: h.loadReportAccounts,
 }));
 vi.mock("next-intl/server", () => ({
+  getLocale: vi.fn(async () => "es"),
   getTranslations: vi.fn(async () => {
     const t = (key: string) => `[${key}]`;
     t.has = () => true;
     return t;
   }),
 }));
+vi.mock("@/lib/db", () => ({ db: { restaurant: { findUnique: async () => exportTenant } } }));
+vi.mock("@/lib/billing/countries", () => ({ getCurrencyForCountry: async () => "COP" }));
 
 import { GET } from "./route";
+import { dataRows, exportTenant, headerRow, pdfText, xlsxSheets } from "@/test/exportResponse";
 
 function get(query: string): Promise<Response> {
   const req = new Request(`http://localhost/api/operator/reports/trial-balance${query}`);
@@ -88,7 +92,7 @@ describe("gate y validación", () => {
     expect((await get("?desde=2026-03-01&hasta=2026-02-01")).status).toBe(400);
     expect((await get("?nivel=3")).status).toBe(400);
     expect((await get("?cta1=abc")).status).toBe(400);
-    expect((await get("?format=xlsx")).status).toBe(400);
+    expect((await get("?format=docx")).status).toBe(400);
     expect(h.loadTrialBalanceRows).not.toHaveBeenCalled();
   });
 });
@@ -131,27 +135,37 @@ describe("JSON", () => {
   });
 });
 
-describe("CSV", () => {
-  it("descarga con BOM, ;, coma decimal, encabezados traducidos y fila TOTAL", async () => {
-    const res = await get("?desde=2026-08-01&hasta=2026-08-31&nivel=2&format=csv");
-    expect(res.status).toBe(200);
-    expect(res.headers.get("Content-Type")).toBe("text/csv; charset=utf-8");
-    expect(res.headers.get("Content-Disposition")).toBe(
-      'attachment; filename="balance-prueba-2026-08-01-a-2026-08-31.csv"',
-    );
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
-    const lines = new TextDecoder().decode(bytes).split("\r\n");
-    expect(lines[0]).toBe("[csvCode];[colAccount];[colInitial];[colDebits];[colCredits];[colFinal]");
-    expect(lines[1]).toBe("1;Activo;10,00;5,00;0,00;15,00");
-    expect(lines[2]).toBe("11;Efectivo;10,00;5,00;0,00;15,00");
-    expect(lines.at(-1)).toBe(";[csvTotal];0,00;5,00;5,00;0,00");
+describe("exportación", () => {
+  it("CSV retirado: 410 explícito, sin consultar de más", async () => {
+    const res = await get("?desde=2026-08-01&hasta=2026-08-31&format=csv");
+    expect(res.status).toBe(410);
+    expect(await res.json()).toEqual({ error: "csv_removed", formats: ["xlsx", "pdf"] });
   });
 
-  it("con filtro, la nota «totales del filtro» va como primera fila", async () => {
-    const res = await get("?desde=2026-08-01&hasta=2026-08-31&cta1=4&format=csv");
-    const lines = (await res.text()).split("\r\n");
-    expect(lines[0]).toBe("[filteredTotals]");
-    expect(lines[1]).toContain("[csvCode]");
+  it("Excel: jerarquía con importes numéricos, filtros en la cabecera y fila de total", async () => {
+    const res = await get("?desde=2026-08-01&hasta=2026-08-31&nivel=2&format=xlsx");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    expect(res.headers.get("Content-Disposition")).toBe(
+      'attachment; filename="balance-prueba-2026-08-01-a-2026-08-31-casa-teresita.xlsx"',
+    );
+    const [sheet] = await xlsxSheets(res);
+    expect(sheet!.rows[0]![0]).toBe("Casa Teresita");
+    expect(sheet!.rows.some((r) => String(r[0]).includes("[tbLevel]: [tbLevel2]"))).toBe(true);
+    expect(headerRow(sheet!)).toEqual(["[csvCode]", "[colAccount]", "[colInitial]", "[colDebits]", "[colCredits]", "[colFinal]"]);
+    const rows = dataRows(sheet!);
+    expect(rows[0]).toEqual(["1", "Activo", 10, 5, 0, 15]);
+    expect(rows.at(-1)).toEqual([undefined, "[total]", 0, 5, 5, 0]);
+  });
+
+  it("PDF: título, filtro de cuentas como «totales del filtro» y total", async () => {
+    const res = await get("?desde=2026-08-01&hasta=2026-08-31&cta1=4&format=pdf");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/pdf");
+    const { text } = await pdfText(res);
+    expect(text).toContain("[tbTitle]");
+    expect(text).toContain("[tbAccountFrom]: 4");
+    expect(text).toContain("[filteredTotals]");
+    expect(text).toContain("Ingresos");
   });
 });

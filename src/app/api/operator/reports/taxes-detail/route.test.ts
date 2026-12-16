@@ -9,9 +9,9 @@ import type { TaxAccount } from "@/lib/erp/reports/taxesModel";
  *   2. la query se valida (fechas reales, rango al derecho, formato);
  *   3. sin fechas el período es el MES EN CURSO;
  *   4. el JSON trae las cuatro secciones y los stats;
- *   5. `format=csv` descarga con BOM, `;`, coma decimal, encabezados
- *      traducidos y una fila por documento/comprobante (las notas crédito
- *      aceptadas, en negativo y con la factura que ajustan).
+ *   5. `format=xlsx|pdf` descarga una sección por bloque con encabezados
+ *      traducidos, importes numéricos y total (las notas crédito aceptadas,
+ *      en negativo y con la factura que ajustan); `csv` → 410.
  *
  * La capa de consultas (`taxesQueries`) está mockeada: aquí se prueba la
  * ruta y la composición, no Prisma.
@@ -82,6 +82,7 @@ vi.mock("@/lib/erp/reports/taxesQueries", () => ({
   loadCurrentSalesTax: h.loadCurrentSalesTax,
 }));
 vi.mock("next-intl/server", () => ({
+  getLocale: vi.fn(async () => "es"),
   getTranslations: vi.fn(async (ns: string) => {
     const t = (key: string, params?: Record<string, unknown>) =>
       params ? `[${ns}.${key} ${Object.values(params).join("|")}]` : `[${ns}.${key}]`;
@@ -90,7 +91,11 @@ vi.mock("next-intl/server", () => ({
   }),
 }));
 
+vi.mock("@/lib/db", () => ({ db: { restaurant: { findUnique: async () => exportTenant } } }));
+vi.mock("@/lib/billing/countries", () => ({ getCurrencyForCountry: async () => "COP" }));
+
 import { GET } from "./route";
+import { dataRows, exportTenant, headerRow, pdfText, xlsxSheets } from "@/test/exportResponse";
 
 function get(query: string): Promise<Response> {
   const req = new Request(`http://localhost/api/operator/reports/taxes-detail${query}`);
@@ -184,7 +189,7 @@ describe("gate y validación", () => {
   it("400 invalid con fecha imposible, rango al revés o formato raro", async () => {
     expect((await get("?desde=2026-02-31")).status).toBe(400);
     expect((await get("?desde=2026-03-01&hasta=2026-02-01")).status).toBe(400);
-    expect((await get("?format=xlsx")).status).toBe(400);
+    expect((await get("?format=docx")).status).toBe(400);
     expect(h.loadSaleTaxDocs).not.toHaveBeenCalled();
   });
 });
@@ -283,15 +288,20 @@ describe("gastos (origen aparte)", () => {
     ]);
     // Compras 19.000 + IVA descontable del gasto 38.000.
     expect(json.stats.ivaDescontableCents).toBe(19_000 + 38_000);
-    const csv = new TextDecoder().decode(
-      new Uint8Array(await (await get("?desde=2026-08-01&hasta=2026-08-31&format=csv")).arrayBuffer()),
-    );
-    expect(csv).toContain("[opImpuestosRep.secExpenses];2026-08-15;FE-901;900123456-7;Refrigeración Andina;[opImpuestosRep.famIva];19 %;2000,00;380,00");
+    const sheets = await xlsxSheets(await get("?desde=2026-08-01&hasta=2026-08-31&format=xlsx"));
+    const expenses = sheets.find((x) => x.name === "opImpuestosRep.secExpenses")!;
+    expect(dataRows(expenses)[0]).toEqual([
+      new Date("2026-08-15T00:00:00Z"), "FE-901", "900123456-7", "Refrigeración Andina", "[opImpuestosRep.famIva]", "19 %", 2000, 380,
+    ]);
   });
 });
 
-describe("CSV", () => {
-  it("la nota crédito aceptada sale como documento NEGATIVO con la factura que ajusta y neta el IVA", async () => {
+describe("exportación", () => {
+  it("CSV retirado: 410 explícito", async () => {
+    expect((await get("?desde=2026-08-01&hasta=2026-08-31&format=csv")).status).toBe(410);
+  });
+
+  it("la nota crédito aceptada sale como documento NEGATIVO con la factura que ajusta y neta el total", async () => {
     h.state.creditNotes = [
       {
         creditNoteId: "n1",
@@ -305,45 +315,47 @@ describe("CSV", () => {
     const json = await (await get("?desde=2026-08-01&hasta=2026-08-31")).json();
     expect(h.state.creditNoteCalls).toEqual([{ desde: "2026-08-01", hasta: "2026-08-31" }]);
     expect(json.sales.map((r: { document: string }) => r.document)).toEqual(["FESM1", "FESM2", "NC7"]);
-    expect(json.sales[2]).toMatchObject({ reference: "FESM2", baseCents: -100_000, valorCents: -19_000, party: "ACME S.A.S." });
     expect(json.stats.ivaGeneradoCents).toBe(38_000 - 19_000);
 
-    const csv = new TextDecoder().decode(
-      new Uint8Array(await (await get("?desde=2026-08-01&hasta=2026-08-31&format=csv")).arrayBuffer()),
-    );
-    expect(csv.split("\r\n")[3]).toBe(
-      "[opImpuestosRep.secSales];2026-08-20;[opImpuestosRep.csvCreditNoteDocument NC7|FESM2];900123456;ACME S.A.S.;[opImpuestosRep.famIva];19 %;-1000,00;-190,00",
-    );
+    const sheets = await xlsxSheets(await get("?desde=2026-08-01&hasta=2026-08-31&format=xlsx"));
+    const sales = dataRows(sheets.find((x) => x.name === "opImpuestosRep.secSales")!);
+    expect(sales[2]).toEqual([
+      new Date("2026-08-20T00:00:00Z"), "[opImpuestosRep.csvCreditNoteDocument NC7|FESM2]", "900123456", "ACME S.A.S.", "[opImpuestosRep.famIva]", "19 %", -1000, -190,
+    ]);
+    // El total de la sección cuadra con la suma de sus filas (con la nota restando).
+    expect(sales.at(-1)!.slice(-2)).toEqual([1000 + 2000 - 1000, 80 + 380 - 190]);
   });
 
-  it("descarga con BOM, ;, coma decimal, encabezados traducidos y una fila por documento", async () => {
-    const res = await get("?desde=2026-08-01&hasta=2026-08-31&format=csv");
+  it("Excel: una hoja por sección con encabezados traducidos, importes numéricos y total", async () => {
+    const res = await get("?desde=2026-08-01&hasta=2026-08-31&format=xlsx");
     expect(res.status).toBe(200);
-    expect(res.headers.get("Content-Type")).toBe("text/csv; charset=utf-8");
     expect(res.headers.get("Content-Disposition")).toBe(
-      'attachment; filename="impuestos-detallados-2026-08-01-a-2026-08-31.csv"',
+      'attachment; filename="impuestos-detallados-2026-08-01-a-2026-08-31-casa-teresita.xlsx"',
     );
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
-    const lines = new TextDecoder().decode(bytes).split("\r\n");
-    expect(lines[0]).toBe(
-      "[opImpuestosRep.colSection];[opReportes.colDate];[opImpuestosRep.colDocument];[opImpuestosRep.colNit];[opImpuestosRep.colParty];[opImpuestosRep.colTaxOrConcept];[opImpuestosRep.colRate];[opImpuestosRep.colBase];[opImpuestosRep.colValue]",
-    );
-    expect(lines[1]).toBe(
-      "[opImpuestosRep.secSales];2026-08-10;FESM1;;[opImpuestosRep.finalConsumer];[opImpuestosRep.famInc];8 %;1000,00;80,00",
-    );
-    expect(lines[2]).toBe(
-      "[opImpuestosRep.secSales];2026-08-12;FESM2;900123456;ACME S.A.S.;[opImpuestosRep.famIva];19 %;2000,00;380,00",
-    );
-    expect(lines[3]).toBe(
-      "[opImpuestosRep.secPurchases];2026-08-12;F-77;800111222;Distribuidora;[opImpuestosRep.famIva];19 %;1000,00;190,00",
-    );
-    expect(lines[4]).toBe(
-      "[opImpuestosRep.secRetPracticed];2026-08-31;#000007 · [opErp.jSource_purchase];;;Compras (2,5%) (236505);;;25,00",
-    );
-    expect(lines[5]).toBe(
-      "[opImpuestosRep.secRetFavor];2026-08-20;[opReportes.unnumbered] · [opErp.jSource_manual];890000000;Cliente S.A.;Retención en la fuente (135515);;;10,00",
-    );
-    expect(lines).toHaveLength(6);
+    const sheets = await xlsxSheets(res);
+    // Los corchetes de las claves de prueba no son válidos en un nombre de hoja: se quitan.
+    expect(sheets.map((x) => x.name)).toEqual([
+      "opImpuestosRep.secSales",
+      "opImpuestosRep.secPurchases",
+      "opImpuestosRep.secRetPracticed",
+      "opImpuestosRep.secRetFavor",
+    ]);
+    expect(headerRow(sheets[0]!)).toEqual([
+      "[opReportes.colDate]", "[opImpuestosRep.colDocument]", "[opImpuestosRep.colNit]", "[opImpuestosRep.colParty]",
+      "[opImpuestosRep.colTaxOrConcept]", "[opImpuestosRep.colRate]", "[opImpuestosRep.colBase]", "[opImpuestosRep.colValue]",
+    ]);
+    expect(dataRows(sheets[0]!)[0]).toEqual([
+      new Date("2026-08-10T00:00:00Z"), "FESM1", undefined, "[opImpuestosRep.finalConsumer]", "[opImpuestosRep.famInc]", "8 %", 1000, 80,
+    ]);
+    expect(dataRows(sheets[2]!)[0]!.at(-1)).toBe(25);
+  });
+
+  it("PDF: título y secciones", async () => {
+    const res = await get("?desde=2026-08-01&hasta=2026-08-31&format=pdf");
+    expect(res.headers.get("Content-Type")).toBe("application/pdf");
+    const { text } = await pdfText(res);
+    expect(text).toContain("[opImpuestosRep.detailTitle]");
+    expect(text).toContain("[opImpuestosRep.secRetFavor]");
+    expect(text).toContain("ACME S.A.S.");
   });
 });

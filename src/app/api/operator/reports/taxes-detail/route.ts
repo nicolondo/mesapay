@@ -36,6 +36,8 @@ async function GETHandler(req: Request) {
     return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
   const q = parsed.data;
+  // Enlaces viejos al CSV: 410 antes de consultar nada.
+  if (q.format === "csv") return csvRemovedResponse();
   const today = todayIso();
   const period = periodFromQuery(q.desde || q.hasta || q.anio ? q : currentMonthPeriod(today), today);
   if (!period) {
@@ -43,7 +45,6 @@ async function GETHandler(req: Request) {
   }
   const detail = await loadTaxesDetailReport(ctx.restaurantId, period);
 
-  if (q.format === "csv") return csvRemovedResponse();
   if (q.format) {
     const [t, tRep, tErp, tx, locale] = await Promise.all([
       getTranslations("opImpuestosRep"),
@@ -52,14 +53,15 @@ async function GETHandler(req: Request) {
       getTranslations("accountingExport"),
       getLocale(),
     ]);
+    const sections = {
+      sales: t("secSales"),
+      purchases: t("secPurchases"),
+      expenses: t("secExpenses"),
+      practicadas: t("secRetPracticed"),
+      aFavor: t("secRetFavor"),
+    };
     const rows = taxesDetailCsvRows(detail, {
-      sections: {
-        sales: t("secSales"),
-        purchases: t("secPurchases"),
-        expenses: t("secExpenses"),
-        practicadas: t("secRetPracticed"),
-        aFavor: t("secRetFavor"),
-      },
+      sections,
       taxLabel: (kind) => (kind === "iva" ? t("famIva") : t("famInc")),
       finalConsumer: t("finalConsumer"),
       unnumbered: tRep("unnumbered"),
@@ -70,6 +72,8 @@ async function GETHandler(req: Request) {
     const doc = taxesDetailDoc(rows, {
       t,
       tRep,
+      // Los cinco bloques salen siempre, también vacíos (con sus encabezados).
+      sectionTitles: [sections.sales, sections.purchases, sections.expenses, sections.practicadas, sections.aFavor],
       desde: period.desde,
       hasta: period.hasta,
       period: reportPeriodText(tRep, locale as Locale, period),

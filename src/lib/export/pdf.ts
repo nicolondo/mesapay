@@ -5,7 +5,23 @@
 // Apaisado cuando alguna tabla tiene muchas columnas.
 import { PdfReport } from "@/lib/pdf/report";
 import { formatCell, formatGeneratedAt, type RenderContext } from "./render";
-import { labelColumnOf, wantsLandscape, type ExportCell, type ExportDoc } from "./reportDoc";
+import { labelColumnOf, sectionsToRender, wantsLandscape, type ExportCell, type ExportDoc, type ExportSection } from "./reportDoc";
+
+/**
+ * Columnas de cifras sin un solo valor distinto de cero en el período (p. ej.
+ * ReteICA en un comercio que no la practica). Si la tabla no cabe en la hoja,
+ * el PDF las quita antes de partirla en bloques —y la nota dice cuáles—; si
+ * cabe, salen todas. El Excel siempre las lleva.
+ */
+function emptyFigureColumns(section: ExportSection): number[] {
+  if (section.rows.length === 0) return [];
+  const zero = (c: ExportCell | undefined) =>
+    !c || (c.k === "money" ? !c.cents : c.k === "int" || c.k === "dec" || c.k === "pct" ? !c.v : false);
+  return section.columns
+    .map((col, i) => ({ col, i }))
+    .filter(({ col, i }) => col.kind !== "text" && col.kind !== "date" && section.rows.every((r) => zero(r.cells[i])))
+    .map(({ i }) => i);
+}
 
 const isEmpty = (cell: ExportCell) =>
   cell.k === "money" ? cell.cents === null : cell.k === "date" ? cell.iso === null : cell.v === null || cell.v === "";
@@ -32,16 +48,30 @@ export async function renderPdf(doc: ExportDoc, ctx: RenderContext): Promise<Uin
   meta.push([labels.generated, [generated]]);
   report.header({ eyebrow: ctx.restaurantName, title: doc.title, meta });
 
-  for (const section of doc.sections) {
+  for (const section of sectionsToRender(doc)) {
+    const note = section.note;
     if (section.rows.length === 0) {
-      report.need(40);
-      report.sectionTitle(section.title, section.note);
-      report.paragraph(labels.noRows);
+      // Sin datos: los encabezados de la tabla y una fila que lo dice.
+      if (section.columns.length === 0) {
+        report.need(40);
+        report.sectionTitle(section.title, note);
+        report.paragraph(labels.noRows);
+      } else {
+        // Los encabezados de la tabla y, debajo, la frase a todo lo ancho.
+        report.table({
+          title: section.title,
+          note,
+          headers: section.columns.map((c) => c.header),
+          numeric: section.columns.map((c) => c.kind !== "text"),
+          rows: [],
+        });
+        report.paragraph(labels.noRows);
+      }
       continue;
     }
     report.table({
       title: section.title,
-      note: section.note,
+      note,
       headers: section.columns.map((c) => c.header),
       numeric: section.columns.map((c) => c.kind !== "text"),
       // En encabezados, subtotales y totales una celda sin valor queda en blanco (no «—»).
@@ -55,6 +85,8 @@ export async function renderPdf(doc: ExportDoc, ctx: RenderContext): Promise<Uin
       })),
       negativeInRed: true,
       emptyText: labels.emptyDash,
+      optionalColumns: emptyFigureColumns(section),
+      optionalNote: labels.omittedColumns,
     });
   }
   return report.finish();

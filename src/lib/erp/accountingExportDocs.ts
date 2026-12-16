@@ -57,8 +57,12 @@ export function pnlDoc(
   rows.push({ cells: [text(t("pnlPurchasesInfo")), money(pnl.purchasesReceivedCents), pct(null)] });
   if (pnl.primeCostPct !== null) rows.push({ cells: [text(t("laborPrimeCost")), money(null), pct(pctOrNull(pnl.primeCostPct))] });
 
+  // Mes sin operación: encabezados y «sin datos», no un PYG de ceros.
+  const empty =
+    !pnl.salesCents && !pnl.tipsCents && !pnl.taxesCents && !pnl.consumptionCents && !pnl.wasteCents &&
+    !pnl.expensesCents && !pnl.purchasesReceivedCents && !(pnl.labor?.totalCents ?? 0);
   const sections: ExportDoc["sections"] = [
-    { title: t("tabPnl"), columns: [col(t("csvConcept"), "text"), col(t("csvAmount"), "money"), col(t("pnlPctOfSales"), "pct")], rows },
+    { title: t("tabPnl"), columns: [col(t("csvConcept"), "text"), col(t("csvAmount"), "money"), col(t("pnlPctOfSales"), "pct")], rows: empty ? [] : rows },
   ];
   if (categories.length > 0) {
     const showCmv = categories.some((c) => c.cmvCents > 0);
@@ -133,10 +137,10 @@ export function salesBookDoc(rows: readonly SalesBookExportRow[], opts: Common &
           ...rows.map((r) => ({
             cells: [date(r.date), text(r.code), text(r.table), money(r.subtotalCents), money(r.tipCents), money(r.taxCents), money(r.totalCents), text(r.methods), text(r.invoice)],
           })),
-          {
+          ...(rows.length ? [{
             kind: "total" as const,
             cells: [date(null), text(opts.totalLabel), text(""), money(sum("subtotalCents")), money(sum("tipCents")), money(sum("taxCents")), money(sum("totalCents")), text(""), text("")],
-          },
+          }] : []),
         ],
       },
     ],
@@ -196,7 +200,7 @@ export function purchasesBookDoc(rows: readonly PurchasesBookExportRow[], opts: 
           ...rows.map((r) => ({
             cells: [date(r.date), text(r.po), text(r.supplier), text(r.supplierInvoice), ...moneyKeys.map((k) => money(r[k])), date(r.dueDate), date(r.paidDate)],
           })),
-          { kind: "total" as const, cells: [date(null), text(opts.totalLabel), text(""), text(""), ...moneyKeys.map((k) => money(sum(k))), date(null), date(null)] },
+          ...(rows.length ? [{ kind: "total" as const, cells: [date(null), text(opts.totalLabel), text(""), text(""), ...moneyKeys.map((k) => money(sum(k))), date(null), date(null)] }] : []),
         ],
       },
     ],
@@ -225,12 +229,27 @@ export type ExpenseExportRow = {
 
 type ExpenseMoney = "amountCents" | "netCents" | "ivaCents" | "incCents" | "retefuenteCents" | "reteIvaCents" | "reteIcaCents";
 
+/** Compra de insumos no inventariables recibida en el mes (va al PYG como gasto). */
+export type NonInventoryExportRow = { date: string | null; supplier: string; document: string; amountCents: number };
+
 /**
  * La lista de gastos tal como se ve (período, búsqueda, proveedor, concepto,
  * cuenta, estado y orden). «Monto» es el costo (lo del PYG); a la derecha el
  * documento, los impuestos y el total a pagar al proveedor.
  */
-export function expensesDoc(rows: readonly ExpenseExportRow[], opts: Common & { t: Tr; fileBase: string }): ExportDoc {
+export function expensesDoc(
+  rows: readonly ExpenseExportRow[],
+  opts: Common & {
+    t: Tr;
+    fileBase: string;
+    /**
+     * Compras no inventariables del mes: no están en la lista de gastos pero
+     * sí en el PYG. Van en su propia sección (con su total) para que la de
+     * gastos sea idéntica a la lista.
+     */
+    nonInventory?: readonly NonInventoryExportRow[];
+  },
+): ExportDoc {
   const { t } = opts;
   const sum = (k: ExpenseMoney) => rows.reduce((s, r) => s + r[k], 0);
   const payable = rows.reduce((s, r) => s + (r.payableCents ?? 0), 0);
@@ -269,12 +288,34 @@ export function expensesDoc(rows: readonly ExpenseExportRow[], opts: Common & { 
               text(r.supplierTaxId), text(r.document), ...moneyKeys.map((k) => money(r[k])), money(r.payableCents),
             ],
           })),
-          {
-            kind: "total" as const,
-            cells: [text(""), date(null), text(opts.totalLabel), text(""), text(""), money(sum("amountCents")), text(""), text(""), ...moneyKeys.map((k) => money(sum(k))), money(payable)],
-          },
+          // El rótulo en la 1.ª columna: es la que el PDF repite si parte la tabla.
+          ...(rows.length
+            ? [
+                {
+                  kind: "total" as const,
+                  cells: [text(opts.totalLabel), date(null), text(""), text(""), text(""), money(sum("amountCents")), text(""), text(""), ...moneyKeys.map((k) => money(sum(k))), money(payable)],
+                },
+              ]
+            : []),
         ],
       },
+      ...(opts.nonInventory?.length
+        ? [
+            {
+              title: t("nonInventoryPurchases"),
+              note: t("nonInventoryPurchasesTiming"),
+              columns: [col(t("csvDate"), "date"), col(t("csvSupplier"), "text"), col(t("csvDocument"), "text"), col(t("csvAmount"), "money")],
+              rows: [
+                ...opts.nonInventory.map((r) => ({ cells: [date(r.date), text(r.supplier), text(r.document), money(r.amountCents)] })),
+                {
+                  kind: "total" as const,
+                  cells: [date(null), text(opts.totalLabel), text(""), money(opts.nonInventory.reduce((s, r) => s + r.amountCents, 0))],
+                },
+              ],
+              labelColumn: 1,
+            },
+          ]
+        : []),
     ],
   };
 }
@@ -314,11 +355,12 @@ export function entriesDoc(entries: readonly EntryExportRow[], opts: Common & { 
       d += l.debitCents;
       c += l.creditCents;
     }
-    rows.push({ kind: "subtotal", cells: [...head, text(""), text(""), text(""), money(d), money(c)] });
+    // Subtotal del comprobante: lo identifican fecha, número y origen (la glosa y el tercero ya van en sus líneas).
+    rows.push({ kind: "subtotal", cells: [head[0]!, head[1]!, head[2]!, text(""), text(""), text(""), text(""), text(""), text(""), money(d), money(c)] });
     debit += d;
     credit += c;
   }
-  rows.push({ kind: "total", cells: [date(null), text(opts.totalLabel), text(""), text(""), text(""), text(""), text(""), text(""), text(""), money(debit), money(credit)] });
+  if (rows.length) rows.push({ kind: "total", cells: [date(null), text(opts.totalLabel), text(""), text(""), text(""), text(""), text(""), text(""), text(""), money(debit), money(credit)] });
   return {
     fileBase: `comprobantes-${opts.desde}-a-${opts.hasta}`,
     title: opts.title,
@@ -444,10 +486,10 @@ export function assetsDoc(assets: readonly AssetDto[], opts: Common & { t: Tr })
               text(a.active ? t("assetStatusActive") : t("assetStatusDisposed")),
             ],
           })),
-          {
+          ...(assets.length ? [{
             kind: "total" as const,
             cells: [text(""), text(opts.totalLabel), date(null), money(sum("purchaseCents")), money(sum("depreciatedCents")), money(sum("bookValueCents")), text(""), text("")],
-          },
+          }] : []),
         ],
       },
     ],
@@ -491,10 +533,10 @@ export function deferredDoc(items: readonly DeferredItemDto[], opts: Common & { 
               text(i.status === "closed" ? t("statusClosed") : t("statusActive")),
             ],
           })),
-          {
+          ...(items.length ? [{
             kind: "total" as const,
             cells: [text(opts.totalLabel), text(""), date(null), money(sum("totalCents")), money(sum("amortizedCents")), money(sum("balanceCents")), text(""), text("")],
-          },
+          }] : []),
         ],
       },
     ],
@@ -519,7 +561,7 @@ export function budgetDoc(rows: readonly BudgetExecutionRow[], opts: Common & { 
         labelColumn: 1,
         columns: [
           col(t("budgetColAccount"), "text"),
-          col(t("csvAccountName"), "text"),
+          col(t("chartNameLabel"), "text"),
           col(t("budgetColCenter"), "text"),
           col(t("budgetColBudget"), "money"),
           col(t("budgetColActual"), "money"),
@@ -540,13 +582,13 @@ export function budgetDoc(rows: readonly BudgetExecutionRow[], opts: Common & { 
               text(r.status ? t(`budgetStatus_${r.status}`) : ""),
             ],
           })),
-          {
+          ...(rows.length ? [{
             kind: "total" as const,
             cells: [
               text(""), text(opts.totalLabel), text(""), money(budget), money(sum("actualCents")), money(sum("varianceCents")),
               pct(budget > 0 ? sum("actualCents") / budget : null), text(""),
             ],
-          },
+          }] : []),
         ],
       },
     ],
@@ -570,7 +612,7 @@ export function bankDoc(lines: readonly BankLineSortRow[], opts: Common & { t: T
         columns: [col(t("bankColDate"), "date"), col(t("bankColDescription"), "text"), col(t("bankColAmount"), "money")],
         rows: [
           ...lines.map((l) => ({ cells: [date(l.date.slice(0, 10)), text(l.description), money(l.amountCents)] })),
-          { kind: "total" as const, cells: [date(null), text(opts.totalLabel), money(lines.reduce((s, l) => s + l.amountCents, 0))] },
+          ...(lines.length ? [{ kind: "total" as const, cells: [date(null), text(opts.totalLabel), money(lines.reduce((s, l) => s + l.amountCents, 0))] }] : []),
         ],
       },
     ],
@@ -595,6 +637,9 @@ export function statementsDoc(st: Statements, opts: Common & { t: Tr; month: str
   });
   const head = (label: string): ExportRow => ({ kind: "heading", cells: [text(""), text(label), money(null)] });
   const { income: inc, balance: bal, trial } = st;
+  // Mes sin movimientos: cada estado sale con sus encabezados y «sin datos», no con una cascada de ceros.
+  const incomeEmpty = !inc.ingresos.length && !inc.costos.length && !inc.gastos.length && !inc.utilidadOperacionalCents;
+  const balanceEmpty = !bal.activo.length && !bal.pasivo.length && !bal.patrimonio.length && !bal.activoCents && !bal.resultadoCents;
   return {
     fileBase: `estados-${opts.month}`,
     title: t("tabEstados"),
@@ -605,7 +650,7 @@ export function statementsDoc(st: Statements, opts: Common & { t: Tr; month: str
         title: t("stIncome"),
         labelColumn: 1,
         columns: cols3,
-        rows: [
+        rows: incomeEmpty ? [] : [
           ...lines(inc.ingresos),
           sub(t("stIngresos"), inc.ingresosCents),
           ...lines(inc.costos, -1),
@@ -621,7 +666,7 @@ export function statementsDoc(st: Statements, opts: Common & { t: Tr; month: str
         note: bal.balanced ? t("stBalancedOk") : t("stUnbalanced"),
         labelColumn: 1,
         columns: cols3,
-        rows: [
+        rows: balanceEmpty ? [] : [
           head(t("stActivo")),
           ...lines(bal.activo),
           sub(t("stActivoTotal"), bal.activoCents),
@@ -644,7 +689,7 @@ export function statementsDoc(st: Statements, opts: Common & { t: Tr; month: str
           ...trial.rows.map((r) => ({
             cells: [text(r.code), text(r.name), money(r.debitCents || null), money(r.creditCents || null)],
           })),
-          { kind: "total" as const, cells: [text(""), text(t("stTotales")), money(trial.totalDebitCents), money(trial.totalCreditCents)] },
+          ...(trial.rows.length ? [{ kind: "total" as const, cells: [text(""), text(t("stTotales")), money(trial.totalDebitCents), money(trial.totalCreditCents)] }] : []),
         ],
       },
     ],

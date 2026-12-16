@@ -37,7 +37,9 @@ export function incomeStatementDoc(
   opts: Common & { t: Tr; label: (l: StatementLabel) => string },
 ): ExportDoc {
   const { t, label } = opts;
-  const rows: ExportRow[] = stmt.rows
+  // Sin movimientos de resultado: encabezados y «sin datos», no una cascada de ceros.
+  const hasFigures = stmt.rows.some((r) => r.variant !== "note" && !!r.valueCents);
+  const rows: ExportRow[] = (hasFigures ? stmt.rows : [])
     .filter((r) => r.variant !== "note")
     .map((r) => ({
       kind: KIND_OF[r.variant] ?? "row",
@@ -48,7 +50,7 @@ export function incomeStatementDoc(
     { title: t("isTitle"), labelColumn: 1, columns: [col(t("csvCode"), "text"), col(t("csvConcept"), "text"), col(t("colValue"), "money")], rows },
   ];
   // Varios meses: el resumen mensual de la pantalla, con su total.
-  if (stmt.months.length > 1) {
+  if (hasFigures && stmt.months.length > 1) {
     const sum = (k: "incomeCents" | "costCents" | "expensesCents" | "incomeTaxCents" | "resultCents") =>
       stmt.months.reduce((s, m) => s + m[k], 0);
     sections.push({
@@ -102,6 +104,11 @@ export function balanceSheetDoc(bs: BalanceSheet, opts: Common & { t: Tr }): Exp
   section(t("bsPasivo"), bs.sections.pasivo.rows, t("bsTotalPasivo"), bs.sections.pasivo.totalCents);
   section(t("bsPatrimonio"), bs.sections.patrimonio.rows, t("bsTotalPatrimonio"), bs.sections.patrimonio.totalCents);
   rows.push({ kind: "total", cells: [text(""), text(t("bsTotalPasivoPatrimonio")), money(bs.totals.totalPasivoPatrimonioCents)] });
+  // Sin una sola cuenta con saldo (ni utilidad): encabezados y «sin datos».
+  const empty =
+    !bs.sections.activo.rows.length && !bs.sections.pasivo.rows.length &&
+    bs.sections.patrimonio.rows.every((r) => !r.valueCents) && !bs.totals.totalPasivoPatrimonioCents;
+  if (empty) rows.length = 0;
   return {
     fileBase: `estado-situacion-financiera-${bs.cutoff}`,
     title: t("bsTitle"),
@@ -126,7 +133,7 @@ export function trialBalanceDoc(
     level: r.depth,
     cells: [text(r.code), text(r.name), money(r.initialCents), money(r.debitCents), money(r.creditCents), money(r.finalCents)],
   }));
-  rows.push({
+  if (rows.length) rows.push({
     kind: "total",
     cells: [text(""), text(tb.filtered ? t("filteredTotals") : opts.totalLabel), money(tb.totals.initialCents), money(tb.totals.debitCents), money(tb.totals.creditCents), money(tb.totals.finalCents)],
   });
@@ -182,7 +189,7 @@ export function generalLedgerDoc(
     }
     rows.push({ kind: "subtotal", cells: [text(`${a.code} · ${a.name}`), date(null), text(""), text(""), text(""), money(a.debitCents), money(a.creditCents), money(a.balanceCents)] });
   }
-  rows.push({ kind: "total", cells: [text(opts.totalLabel), date(null), text(""), text(""), text(""), money(ledger.totals.debitCents), money(ledger.totals.creditCents), money(null)] });
+  if (rows.length) rows.push({ kind: "total", cells: [text(opts.totalLabel), date(null), text(""), text(""), text(""), money(ledger.totals.debitCents), money(ledger.totals.creditCents), money(null)] });
   const columns = [
     col(t("colDescription"), "text"),
     col(t("colDate"), "date"),
@@ -230,7 +237,7 @@ export function dailyBookDoc(
       ...d.rows.map((r) => ({ cells: [date(d.date), text(r.accountCode), text(r.accountName), money(r.debitCents), money(r.creditCents)] })),
       { kind: "subtotal" as const, cells: [date(d.date), text(""), text(""), money(d.debitCents), money(d.creditCents)] },
     ]);
-    rows.push({ kind: "total", cells: [date(null), text(""), text(opts.totalLabel), money(book.stats.debitCents), money(book.stats.creditCents)] });
+    if (rows.length) rows.push({ kind: "total", cells: [date(null), text(""), text(opts.totalLabel), money(book.stats.debitCents), money(book.stats.creditCents)] });
     return {
       ...base,
       landscape: false,
@@ -252,7 +259,7 @@ export function dailyBookDoc(
       { kind: "subtotal" as const, cells: [...head, text(""), text(""), text(""), money(e.debitCents), money(e.creditCents)] },
     ];
   });
-  rows.push({ kind: "total", cells: [date(null), text(""), text(""), text(""), text(""), text(opts.totalLabel), money(book.stats.debitCents), money(book.stats.creditCents)] });
+  if (rows.length) rows.push({ kind: "total", cells: [date(null), text(""), text(""), text(""), text(""), text(opts.totalLabel), money(book.stats.debitCents), money(book.stats.creditCents)] });
   return {
     ...base,
     sections: [
@@ -289,20 +296,25 @@ export function carteraDoc(
   opts: Common & {
     t: Tr;
     asOf: string;
+    /** Fecha de corte ya formateada, SIN rótulo («30/11/2026»): va dentro de la nota «Cartera al {date}». */
+    asOfText: string;
     partnerLabel: (p: PartnerSummary) => string;
     bucketLabel: (b: AgingBucket) => string;
   },
 ): ExportDoc {
   const { t } = opts;
-  const only = sides.length === 1 ? sides[0]! : null;
+  // Sin lados (por cobrar pedido con la cartera de clientes apagada): la hoja
+  // de clientes con sus encabezados y «sin datos», nunca un libro sin hojas.
+  const list: readonly CarteraSideInput[] = sides.length ? sides : [{ receivables: true, partners: [], totalCents: 0 }];
+  const only = list.length === 1 ? list[0]! : null;
   return {
     fileBase: `${only ? (only.receivables ? "cartera-clientes" : "cartera-proveedores") : "cartera"}-${opts.asOf}`,
     title: t("printTitle"),
     period: opts.period,
     filters: opts.filters ?? [],
-    sections: sides.map((side) => ({
+    sections: list.map((side) => ({
       title: side.receivables ? t("sectionCxc") : t("sectionCxp"),
-      note: t("csvNote", { date: opts.period }),
+      note: t("csvNote", { date: opts.asOfText }),
       columns: [
         col(t("colPartner"), "text"),
         col(t("colTaxId"), "text"),
@@ -315,7 +327,10 @@ export function carteraDoc(
         ...side.partners.map((p) => ({
           cells: [text(opts.partnerLabel(p)), text(p.partnerTaxId), int(p.docs), date(p.oldestDue), text(opts.bucketLabel(p.worstBucket)), money(p.outstandingCents)],
         })),
-        { kind: "total" as const, cells: [text(opts.totalLabel), text(""), int(null), date(null), text(""), money(side.totalCents)] },
+        // Sin terceros con saldo no hay total: la hoja dice «sin datos» bajo sus encabezados.
+        ...(side.partners.length
+          ? [{ kind: "total" as const, cells: [text(opts.totalLabel), text(""), int(null), date(null), text(""), money(side.totalCents)] }]
+          : []),
       ],
     })),
     landscape: false,
@@ -331,11 +346,18 @@ export function carteraDoc(
  */
 export function taxesDetailDoc(
   rows: readonly (string | number | null)[][],
-  opts: Common & { t: Tr; tRep: Tr; desde: string; hasta: string },
+  opts: Common & {
+    t: Tr;
+    tRep: Tr;
+    desde: string;
+    hasta: string;
+    /** Bloques en su orden; salen todos, también vacíos (encabezados + «sin datos»). */
+    sectionTitles?: readonly string[];
+  },
 ): ExportDoc {
   const { t, tRep } = opts;
-  const order: string[] = [];
-  const bySection = new Map<string, (string | number | null)[][]>();
+  const order: string[] = [...(opts.sectionTitles ?? [])];
+  const bySection = new Map<string, (string | number | null)[][]>(order.map((title) => [title, []]));
   for (const r of rows) {
     const key = String(r[0] ?? "");
     if (!bySection.has(key)) {
@@ -371,10 +393,15 @@ export function taxesDetailDoc(
           ...list.map((r) => ({
             cells: [date(r[1] ? String(r[1]) : null), text(String(r[2] ?? "")), text(String(r[3] ?? "")), text(String(r[4] ?? "")), text(String(r[5] ?? "")), text(String(r[6] ?? "")), money(num(r[7])), money(num(r[8]))],
           })),
-          {
-            kind: "total" as const,
-            cells: [date(null), text(opts.totalLabel), text(""), text(""), text(""), text(""), money(list.reduce((s2, r) => s2 + (num(r[7]) ?? 0), 0)), money(list.reduce((s2, r) => s2 + (num(r[8]) ?? 0), 0))],
-          },
+          // Sin filas no hay total: el bloque dice «sin datos» bajo sus encabezados.
+          ...(list.length
+            ? [
+                {
+                  kind: "total" as const,
+                  cells: [date(null), text(opts.totalLabel), text(""), text(""), text(""), text(""), money(list.reduce((s2, r) => s2 + (num(r[7]) ?? 0), 0)), money(list.reduce((s2, r) => s2 + (num(r[8]) ?? 0), 0))],
+                },
+              ]
+            : []),
         ],
       };
     }),

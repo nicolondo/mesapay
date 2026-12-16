@@ -121,8 +121,8 @@ describe("exportación — Excel", () => {
     expect(r.getCell(12).value).toBe(300);
     expect(r.getCell(12).numFmt).toBe("#,##0");
     expect(r.getCell(13).value).toBe("active");
-    // Texto tal cual: en un .xlsx una celda de texto no es fórmula.
-    expect(ws.getRow(3).getCell(1).value).toBe("=HYPERLINK(\"x\")");
+    // Texto con pinta de fórmula: con «'» delante (no se reactiva al editar ni al reexportar).
+    expect(ws.getRow(3).getCell(1).value).toBe("'=HYPERLINK(\"x\")");
     expect(ws.getRow(3).getCell(3).value).toBe("0012345");
     const total = ws.getRow(4);
     expect(total.getCell(1).value).toBe("totalRow(n=2)");

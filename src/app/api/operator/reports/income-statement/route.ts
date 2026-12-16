@@ -37,6 +37,8 @@ async function GETHandler(req: Request) {
     return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
   const q = parsed.data;
+  // Enlaces viejos al CSV: 410 antes de consultar nada.
+  if (q.format === "csv") return csvRemovedResponse();
   const period = periodFromQuery(q);
   if (!period) {
     return NextResponse.json({ error: "invalid" }, { status: 400 });
@@ -56,7 +58,6 @@ async function GETHandler(req: Request) {
   });
   const label = (l: StatementLabel) => labelText(l, t);
 
-  if (q.format === "csv") return csvRemovedResponse();
   if (q.format) {
     const [locale, tx] = await Promise.all([getLocale(), getTranslations("accountingExport")]);
     const doc = incomeStatementDoc(stmt, {

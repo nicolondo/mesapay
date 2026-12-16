@@ -27,7 +27,7 @@ export const keyT = (key: string, values?: Record<string, string | number>): str
   values ? `${key}(${Object.values(values).join(",")})` : key;
 
 /** Contexto de render fijo (Casa Teresita, COP, Bogotá, 15 dic 2026) con los textos del catálogo. */
-export function testContext(over: Partial<RenderContext> = {}, messages: typeof es = es, locale: "es" | "en" = "es"): RenderContext {
+export function testContext(over: Partial<RenderContext> = {}, messages: typeof es = es, locale: "es" | "en" | "pt" = "es"): RenderContext {
   const t = createTranslator({ locale, messages, namespace: "accountingExport" });
   const name = over.restaurantName ?? "Casa Teresita";
   return {
@@ -46,6 +46,7 @@ export function testContext(over: Partial<RenderContext> = {}, messages: typeof 
       page: (page, total) => t("page", { page, total }),
       continued: (title) => t("continued", { title }),
       moreColumns: (title) => t("moreColumns", { title }),
+      omittedColumns: (columns) => t("omittedColumns", { columns }),
       footer: t("footer", { name }),
       emptyDash: t("emptyDash"),
     },

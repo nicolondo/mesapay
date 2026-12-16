@@ -15,6 +15,8 @@ export type ExportLabels = {
   page: (page: number, total: number) => string;
   continued: (title: string) => string;
   moreColumns: (title: string) => string;
+  /** Nota del PDF con las columnas de cifras omitidas por no tener valores. */
+  omittedColumns: (columns: string) => string;
   /** Pie: «Casa Teresita · MESAPAY». */
   footer: string;
   emptyDash: string;

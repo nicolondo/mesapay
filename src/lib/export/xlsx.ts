@@ -10,7 +10,7 @@
 import ExcelJS from "exceljs";
 import { isZeroDecimalCurrency } from "@/lib/format";
 import { civilDate, cleanText, currencySymbol, formatCell, formatGeneratedAt, type RenderContext } from "./render";
-import { labelColumnOf, wantsLandscape, type ExportCell, type ExportDoc, type ExportRow } from "./reportDoc";
+import { labelColumnOf, sectionsToRender, wantsLandscape, type ExportCell, type ExportDoc, type ExportRow } from "./reportDoc";
 
 const BAND = "FFEDEBE6";
 const HEADING = "FFF6F4F0";
@@ -41,10 +41,23 @@ function numFormats(ctx: RenderContext) {
   };
 }
 
+/**
+ * Texto que Excel (o una hoja que lo reexporte a CSV) tomaría como fórmula
+ * —empieza con `=`, `+`, `-`, `@`, tabulador o salto— va con `'` delante,
+ * como en el Excel del análisis de ventas. Las celdas de texto llevan además
+ * el formato `@`: al editarlas no se recalculan y un código o NIT conserva
+ * sus ceros a la izquierda.
+ */
+export function safeText(v: string): string {
+  return /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+}
+
+const TEXT_FMT = "@";
+
 function cellValue(cell: ExportCell): ExcelJS.CellValue {
   switch (cell.k) {
     case "text":
-      return cell.v ? cleanText(cell.v) : null;
+      return cell.v ? safeText(cleanText(cell.v)) : null;
     case "money":
       return cell.cents === null ? null : cell.cents / 100;
     case "int":
@@ -75,24 +88,24 @@ export async function renderXlsx(doc: ExportDoc, ctx: RenderContext): Promise<Bu
     { text: `${ctx.labels.generated}: ${formatGeneratedAt(ctx)}`, style: "meta" },
   ];
 
-  for (const section of doc.sections) {
+  for (const section of sectionsToRender(doc)) {
     const ws = wb.addWorksheet(sheetName(section.title, used));
     // ── Encabezado del documento ──
     for (const line of headerLines) {
-      const row = ws.addRow([cleanText(line.text)]);
+      const row = ws.addRow([safeText(cleanText(line.text))]);
       const cell = row.getCell(1);
       if (line.style === "name") cell.font = { bold: true, size: 14 };
       else if (line.style === "title") cell.font = { bold: true, size: 12 };
       else cell.font = { size: 10, color: { argb: MUTED } };
     }
-    if (doc.sections.length > 1 || section.note) {
-      const sub = ws.addRow([cleanText(section.note ? `${section.title} — ${section.note}` : section.title)]);
+    if (sectionsToRender(doc).length > 1 || section.note) {
+      const sub = ws.addRow([safeText(cleanText(section.note ? `${section.title} — ${section.note}` : section.title))]);
       sub.getCell(1).font = { bold: true, size: 11 };
     }
     ws.addRow([]);
 
     // ── Títulos de columna ──
-    const head = ws.addRow(section.columns.map((c) => cleanText(c.header)));
+    const head = ws.addRow(section.columns.map((c) => safeText(cleanText(c.header))));
     const headRow = head.number;
     head.font = { bold: true };
     head.alignment = { vertical: "middle", wrapText: true };
@@ -116,6 +129,7 @@ export async function renderXlsx(doc: ExportDoc, ctx: RenderContext): Promise<Bu
         else if (cell.k === "dec") target.numFmt = fmt.dec;
         else if (cell.k === "pct") target.numFmt = fmt.pct;
         else if (cell.k === "date") target.numFmt = fmt.date;
+        else target.numFmt = TEXT_FMT;
       });
       const level = Math.min(7, r.level ?? 0);
       if (level > 0 && firstText >= 0) {

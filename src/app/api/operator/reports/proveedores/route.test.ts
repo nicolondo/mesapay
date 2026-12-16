@@ -12,10 +12,8 @@ vi.mock("@/lib/erp/access", () => ({
 vi.mock("@/lib/erp/reports/supplierReportQueries", () => ({ loadSupplierReportRows: m.rows }));
 vi.mock("@/lib/db", () => ({ db: { restaurant: { findUnique: m.tenant } } }));
 vi.mock("@/lib/billing/countries", () => ({ getCurrencyForCountry: async () => "COP" }));
-vi.mock("next-intl/server", () => ({
-  getTranslations: async () => (key: string) => key,
-  getLocale: async () => "es",
-}));
+// Catálogo REAL: una clave que no exista en messages/es.json hace fallar la prueba.
+vi.mock("next-intl/server", async () => (await import("@/test/strictIntl")).strictIntlServer());
 import { GET } from "./route";
 import { pdfText } from "@/test/exportResponse";
 
@@ -80,7 +78,7 @@ describe("GET /api/operator/reports/proveedores", () => {
     expect(res.headers.get("Content-Disposition")).toMatch(/^attachment; filename="proveedores-\d{4}-\d{2}-a-\d{4}-\d{2}-[a-z0-9-]+\.xlsx"$/);
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(await res.arrayBuffer());
-    const ws = wb.getWorksheet("sheetData")!;
+    const ws = wb.getWorksheet("Proveedores")!;
     // 60 con crédito + encabezado + total.
     expect(ws.rowCount).toBe(62);
     expect(ws.getRow(2).getCell(1).value).toBe("Proveedor 120");
@@ -96,9 +94,23 @@ describe("GET /api/operator/reports/proveedores", () => {
     expect(res.headers.get("Content-Type")).toBe("application/pdf");
     expect(res.headers.get("Content-Disposition")).toMatch(/^attachment; filename="proveedores-\d{4}-\d{2}-a-\d{4}-\d{2}-comercio\.pdf"$/);
     const { text } = await pdfText(res);
-    expect(text).toContain("infoSearch: Proveedor 00");
+    expect(text).toContain("Búsqueda: Proveedor 00");
     expect(text).toContain("Proveedor 009");
     expect(text).not.toContain("Proveedor 010");
-    expect(text).toContain("totalRow");
+    expect(text).toMatch(/Total \(\d+ proveedores\)/);
+  });
+});
+
+describe("sin proveedores en el filtro", () => {
+  it("Excel válido: encabezados y la nota, sin total en cero; PDF con «sin datos»", async () => {
+    m.rows.mockResolvedValue([]);
+    const res = await GET(req("?format=xlsx"));
+    expect(res.status).toBe(200);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await res.arrayBuffer());
+    const ws = wb.getWorksheet("Proveedores")!;
+    expect(ws.rowCount).toBe(2);
+    expect(ws.getRow(2).getCell(1).value).toBe("Ningún proveedor coincide con la búsqueda o el filtro.");
+    expect((await pdfText(await GET(req("?format=pdf")))).text).toContain("Sin datos para este periodo.");
   });
 });

@@ -40,14 +40,8 @@ vi.mock("@/lib/erp/reports/queries", () => ({
   loadTrialBalanceRows: h.loadTrialBalanceRows,
   loadReportAccounts: h.loadReportAccounts,
 }));
-vi.mock("next-intl/server", () => ({
-  getLocale: vi.fn(async () => "es"),
-  getTranslations: vi.fn(async () => {
-    const t = (key: string) => `[${key}]`;
-    t.has = () => true;
-    return t;
-  }),
-}));
+// Catálogo REAL: una clave que no exista en messages/es.json hace fallar la prueba.
+vi.mock("next-intl/server", async () => (await import("@/test/strictIntl")).strictIntlServer());
 vi.mock("@/lib/db", () => ({ db: { restaurant: { findUnique: async () => exportTenant } } }));
 vi.mock("@/lib/billing/countries", () => ({ getCurrencyForCountry: async () => "COP" }));
 
@@ -151,11 +145,11 @@ describe("exportación", () => {
     );
     const [sheet] = await xlsxSheets(res);
     expect(sheet!.rows[0]![0]).toBe("Casa Teresita");
-    expect(sheet!.rows.some((r) => String(r[0]).includes("[tbLevel]: [tbLevel2]"))).toBe(true);
-    expect(headerRow(sheet!)).toEqual(["[csvCode]", "[colAccount]", "[colInitial]", "[colDebits]", "[colCredits]", "[colFinal]"]);
+    expect(sheet!.rows.some((r) => String(r[0]).includes("Nivel PUC: Grupo"))).toBe(true);
+    expect(headerRow(sheet!)).toEqual(["Código", "Cuenta", "Saldo anterior", "Débitos", "Créditos", "Nuevo saldo"]);
     const rows = dataRows(sheet!);
     expect(rows[0]).toEqual(["1", "Activo", 10, 5, 0, 15]);
-    expect(rows.at(-1)).toEqual([undefined, "[total]", 0, 5, 5, 0]);
+    expect(rows.at(-1)).toEqual([undefined, "Total", 0, 5, 5, 0]);
   });
 
   it("PDF: título, filtro de cuentas como «totales del filtro» y total", async () => {
@@ -163,9 +157,22 @@ describe("exportación", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toBe("application/pdf");
     const { text } = await pdfText(res);
-    expect(text).toContain("[tbTitle]");
-    expect(text).toContain("[tbAccountFrom]: 4");
-    expect(text).toContain("[filteredTotals]");
+    expect(text).toContain("Balance de prueba");
+    expect(text).toContain("Cuenta desde: 4");
+    expect(text).toContain("Totales del filtro aplicado");
     expect(text).toContain("Ingresos");
+  });
+});
+
+describe("sin datos", () => {
+  it("Excel válido (≥ 1 hoja) con encabezados y «sin datos», sin totales en cero; el PDF lo dice", async () => {
+    h.state.rows = [];
+    const sheets = await xlsxSheets(await get("?desde=2026-08-01&hasta=2026-08-31&format=xlsx"));
+    expect(sheets.length).toBeGreaterThan(0);
+    for (const sheet of sheets) {
+      expect(headerRow(sheet).filter(Boolean).length).toBeGreaterThan(0);
+      expect(dataRows(sheet)).toEqual([["Sin datos para este periodo."]]);
+    }
+    expect((await pdfText(await get("?desde=2026-08-01&hasta=2026-08-31&format=pdf"))).text).toContain("Sin datos para este periodo.");
   });
 });

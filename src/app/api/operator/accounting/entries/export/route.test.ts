@@ -13,14 +13,7 @@ vi.mock("@/lib/erp/access", () => ({
   getErpContext: async () => m.ctx,
   isDenied: (ctx: unknown) => typeof ctx === "object" && ctx !== null && "error" in ctx,
 }));
-vi.mock("next-intl/server", () => ({
-  getLocale: async () => "es",
-  getTranslations: async (ns: string) => {
-    const t = (key: string) => `${ns}.${key}`;
-    t.has = (key: string) => ns === "opErp" && key === "jSource_sale";
-    return t;
-  },
-}));
+vi.mock("next-intl/server", async () => (await import("@/test/strictIntl")).strictIntlServer());
 vi.mock("@/lib/db", () => ({
   db: {
     journalEntry: { findMany: m.findMany },
@@ -36,6 +29,10 @@ vi.mock("@/lib/db", () => ({
 vi.mock("@/lib/billing/countries", () => ({ getCurrencyForCountry: async () => "COP" }));
 import { GET } from "./route";
 import { dataRows, exportTenant, headerRow, pdfText, xlsxSheets } from "@/test/exportResponse";
+import { keyLikeStrings } from "@/test/strictIntl";
+import es from "../../../../../../../messages/es.json";
+
+const C = es.opComprobantes;
 
 const get = (qs: string) =>
   (GET as unknown as (r: Request) => Promise<Response>)(new Request(`http://localhost/api/operator/accounting/entries/export${qs}`));
@@ -104,25 +101,16 @@ describe("GET /accounting/entries/export", () => {
     );
     const [sheet] = await xlsxSheets(res);
     expect(headerRow(sheet!)).toEqual([
-      "opComprobantes.csvDate",
-      "opComprobantes.csvVoucher",
-      "opComprobantes.csvSource",
-      "opComprobantes.csvMemo",
-      "opComprobantes.csvThirdParty",
-      "opComprobantes.csvTaxId",
-      "opComprobantes.csvAccount",
-      "opComprobantes.csvAccountName",
-      "opComprobantes.csvCostCenter",
-      "opComprobantes.csvDebit",
-      "opComprobantes.csvCredit",
+      C.csvDate, C.csvVoucher, C.csvSource, C.csvMemo, C.csvThirdParty, C.csvTaxId,
+      C.csvAccount, C.csvAccountName, C.csvCostCenter, C.csvDebit, C.csvCredit,
     ]);
     const rows = dataRows(sheet!);
-    // Texto que parece fórmula se guarda como texto (no se ejecuta); importes en pesos, numéricos.
-    expect(rows[0]!.slice(1)).toEqual(["#000007", "opComprobantes.jSource_manual", "=SUMA(A1)", "-Proveedor raro", "900123456", "110505", "Caja general", "Sede norte", 1234.56, 0]);
+    // Texto que Excel tomaría como fórmula va con «'» delante; importes en pesos, numéricos.
+    expect(rows[0]!.slice(1)).toEqual(["#000007", C.jSource_manual, "'=SUMA(A1)", "'-Proveedor raro", "900123456", "110505", "Caja general", "Sede norte", 1234.56, 0]);
     expect(rows[0]![0]).toBeInstanceOf(Date);
     expect(rows[1]![7]).toBe("Ingresos; restaurante");
-    // Sin número → «sin número»; origen automático → etiqueta de opErp.
-    expect(rows.find((r) => r[1] === "opReportes.unnumbered")?.[2]).toBe("opErp.jSource_sale");
+    // Sin número → «sin numerar»; origen automático → etiqueta de opErp.
+    expect(rows.find((r) => r[1] === es.opReportes.unnumbered)?.[2]).toBe(es.opErp.jSource_sale);
     expect(rows.at(-1)!.slice(-2)).toEqual([1235.06, 1234.56]);
     // El rango llega al where con `hasta` inclusivo, y sólo del comercio de la sesión.
     const where = m.findMany.mock.calls[0]![0].where;
@@ -139,7 +127,16 @@ describe("GET /accounting/entries/export", () => {
     const { text } = await pdfText(res);
     expect(text).toContain("arriendo");
     expect(text).toContain("CASA TERESITA");
-    expect(text).toContain("opComprobantes.title");
+    expect(text).toContain(C.title);
+    expect(keyLikeStrings(text)).toEqual([]);
+  });
+
+  it("sin comprobantes en el rango: Excel válido con encabezados y «sin datos»; PDF que lo dice", async () => {
+    m.findMany.mockResolvedValue([]);
+    const [sheet] = await xlsxSheets(await get("?desde=2026-09-01&hasta=2026-09-30&format=xlsx"));
+    expect(headerRow(sheet!)[0]).toBe(C.csvDate);
+    expect(dataRows(sheet!).flat()).toContain(es.accountingExport.noRows);
+    expect((await pdfText(await get("?desde=2026-09-01&hasta=2026-09-30&format=pdf"))).text).toContain(es.accountingExport.noRows);
   });
 
   it("más comprobantes que el tope → 413 (no un archivo recortado)", async () => {

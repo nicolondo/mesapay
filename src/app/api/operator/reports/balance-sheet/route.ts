@@ -42,6 +42,8 @@ async function GETHandler(req: Request) {
     return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
   const q = parsed.data;
+  // Enlaces viejos al CSV: 410 antes de consultar nada.
+  if (q.format === "csv") return csvRemovedResponse();
   const cutoff = cutoffFromQuery(q);
   const { to } = periodToUtcRange({ desde: cutoff, hasta: cutoff });
   const [balances, accounts, closings, t, locale] = await Promise.all([
@@ -61,7 +63,6 @@ async function GETHandler(req: Request) {
     utilidadLabel: t("bsUtilidad", { since: fmtIsoDateNumeric(openYearStart, loc) }),
   });
 
-  if (q.format === "csv") return csvRemovedResponse();
   if (q.format) {
     const tx = await getTranslations("accountingExport");
     const doc = balanceSheetDoc(bs, {

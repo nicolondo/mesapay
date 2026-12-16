@@ -46,15 +46,8 @@ vi.mock("@/lib/erp/reports/queries", () => ({
   loadReportAccounts: h.loadReportAccounts,
   loadClosingDates: h.loadClosingDates,
 }));
-vi.mock("next-intl/server", () => ({
-  getTranslations: vi.fn(async () => {
-    const t = (key: string, params?: Record<string, string | number>) =>
-      params ? `[${key}:${Object.values(params).join(",")}]` : `[${key}]`;
-    t.has = () => true;
-    return t;
-  }),
-  getLocale: vi.fn(async () => "es"),
-}));
+// Catálogo REAL: una clave que no exista en messages/es.json hace fallar la prueba.
+vi.mock("next-intl/server", async () => (await import("@/test/strictIntl")).strictIntlServer());
 
 vi.mock("@/lib/db", () => ({ db: { restaurant: { findUnique: async () => exportTenant } } }));
 vi.mock("@/lib/billing/countries", () => ({ getCurrencyForCountry: async () => "COP" }));
@@ -140,7 +133,7 @@ describe("JSON", () => {
     const patrimonio = body.sections.patrimonio.rows as { code: string; name: string; valueCents: number }[];
     expect(patrimonio.at(-1)).toMatchObject({
       code: "",
-      name: "[bsUtilidad:01/01/2026]",
+      name: "Utilidad del ejercicio (desde 01/01/2026)",
       valueCents: 1_000,
     });
     expect(body.sections.patrimonio.totalCents).toBe(10_000);
@@ -188,22 +181,35 @@ describe("exportación", () => {
       'attachment; filename="estado-situacion-financiera-2026-03-31-casa-teresita.xlsx"',
     );
     const [sheet] = await xlsxSheets(res);
-    expect(sheet!.rows.some((r) => String(r[0]).startsWith("[period]: [cutoffAt:"))).toBe(true);
-    expect(headerRow(sheet!)).toEqual(["[csvCode]", "[colAccount]", "[colValue]"]);
+    expect(sheet!.rows.some((r) => String(r[0]).startsWith("Periodo: Corte al 31/03/2026"))).toBe(true);
+    expect(headerRow(sheet!)).toEqual(["Código", "Cuenta", "Valor"]);
     const rows = dataRows(sheet!);
-    expect(rows[0]).toEqual([undefined, "[bsActivo]"]);
+    expect(rows[0]).toEqual([undefined, "Activo"]);
     expect(rows).toContainEqual(["11", "Disponible", 120]);
-    expect(rows).toContainEqual([undefined, "[bsTotalActivo]", 120]);
+    expect(rows).toContainEqual([undefined, "Total activo", 120]);
     expect(rows).toContainEqual(["220505", "Proveedores nacionales", 20]);
-    expect(rows).toContainEqual([undefined, "[bsUtilidad:01/01/2026]", 10]);
-    expect(rows.at(-1)).toEqual([undefined, "[bsTotalPasivoPatrimonio]", 120]);
+    expect(rows).toContainEqual([undefined, "Utilidad del ejercicio (desde 01/01/2026)", 10]);
+    expect(rows.at(-1)).toEqual([undefined, "Total pasivo + patrimonio", 120]);
   });
 
   it("PDF: título y total de pasivo más patrimonio", async () => {
     const res = await get("?corte=2026-03-31&format=pdf");
     expect(res.headers.get("Content-Type")).toBe("application/pdf");
     const { text } = await pdfText(res);
-    expect(text).toContain("[bsTitle]");
-    expect(text).toContain("[bsTotalPasivoPatrimonio]");
+    expect(text).toContain("Estado de situación financiera");
+    expect(text).toContain("Total pasivo + patrimonio");
+  });
+});
+
+describe("sin datos", () => {
+  it("Excel válido (≥ 1 hoja) con encabezados y «sin datos», sin totales en cero; el PDF lo dice", async () => {
+    h.state.balances = [];
+    const sheets = await xlsxSheets(await get("?corte=2026-03-31&format=xlsx"));
+    expect(sheets.length).toBeGreaterThan(0);
+    for (const sheet of sheets) {
+      expect(headerRow(sheet).filter(Boolean).length).toBeGreaterThan(0);
+      expect(dataRows(sheet)).toEqual([["Sin datos para este periodo."]]);
+    }
+    expect((await pdfText(await get("?corte=2026-03-31&format=pdf"))).text).toContain("Sin datos para este periodo.");
   });
 });

@@ -58,6 +58,8 @@ async function GETHandler(req: Request) {
     return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
   const q = parsed.data;
+  // Enlaces viejos al CSV: 410 antes de consultar nada.
+  if (q.format === "csv") return csvRemovedResponse();
   if (q.nodo === ALL && !q.format) {
     return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
@@ -73,7 +75,6 @@ async function GETHandler(req: Request) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
 
-  if (q.format === "csv") return csvRemovedResponse();
   if (q.format) {
     const [t, tDrill, tErp, tRep, localeValue] = await Promise.all([
       getTranslations("opImpuestosRep"),

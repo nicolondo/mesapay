@@ -39,6 +39,8 @@ async function GETHandler(req: Request) {
     return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
   const q = parsed.data;
+  // Enlaces viejos al CSV: 410 antes de consultar nada.
+  if (q.format === "csv") return csvRemovedResponse();
   const asOf = q.hasta ?? todayIso();
 
   const [payableDocs, receivable] = await Promise.all([
@@ -48,7 +50,6 @@ async function GETHandler(req: Request) {
   const payables = buildPartnerSummary(payableDocs, asOf);
   const receivables = buildPartnerSummary(receivable.docs, asOf);
 
-  if (q.format === "csv") return csvRemovedResponse();
   if (q.format) {
     const [t, tx, locale] = await Promise.all([
       getTranslations("opCartera"),
@@ -66,10 +67,12 @@ async function GETHandler(req: Request) {
         ? [{ receivables: false, partners: payables.partners, totalCents: payables.totals.outstandingCents }]
         : []),
     ];
+    const asOfText = fmtIsoDate(asOf, locale as Locale);
     const doc = carteraDoc(sides, {
       t,
       asOf,
-      period: tx("cutoffAt", { date: fmtIsoDate(asOf, locale as Locale) }),
+      asOfText,
+      period: tx("cutoffAt", { date: asOfText }),
       partnerLabel,
       bucketLabel: (b) => t(BUCKET_I18N_KEY[b]),
       totalLabel: tx("total"),

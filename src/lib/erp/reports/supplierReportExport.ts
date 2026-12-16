@@ -15,6 +15,7 @@ import ExcelJS from "exceljs";
 import type { Locale } from "@/i18n/config";
 import { formatDate, isZeroDecimalCurrency } from "@/lib/format";
 import type { ExportCell, ExportDoc } from "@/lib/export/reportDoc";
+import { safeText } from "@/lib/export/xlsx";
 import { conditionLabel, monthLabel, periodLabel, type Tr } from "./supplierReportLabels";
 import {
   type SupplierReportQuery,
@@ -147,7 +148,7 @@ export function supplierReportDoc(
         })),
         rows: [
           ...rows.map((r) => ({ cells: rowCells(r, t).map(docCell) })),
-          { kind: "total" as const, cells: totalCells(totals, t).map(docCell) },
+          ...(rows.length ? [{ kind: "total" as const, cells: totalCells(totals, t).map(docCell) }] : []),
         ],
       },
     ],
@@ -182,7 +183,9 @@ export async function supplierReportXlsx(
   ws.addRow(headers);
   const dataRows = rows.map((r) => rowCells(r, t));
   const writeRow = (cells: Cell[]) => {
-    const row = ws.addRow(cells.map((v, j) => (typeof v === "number" && MONEY_COLS.has(j) ? v / 100 : v)));
+    const row = ws.addRow(
+      cells.map((v, j) => (typeof v === "number" && MONEY_COLS.has(j) ? v / 100 : typeof v === "string" ? safeText(v) : v)),
+    );
     cells.forEach((v, j) => {
       const cell = row.getCell(j + 1);
       if (MONEY_COLS.has(j)) cell.numFmt = moneyFmt;
@@ -194,11 +197,17 @@ export async function supplierReportXlsx(
     return row;
   };
   dataRows.forEach(writeRow);
-  const totalRow = writeRow(totalCells(totals, t));
-  totalRow.font = { bold: true };
-  totalRow.eachCell((c) => {
-    c.border = { top: { style: "thin", color: { argb: "FFBFB8AD" } } };
-  });
+  if (dataRows.length) {
+    const totalRow = writeRow(totalCells(totals, t));
+    totalRow.font = { bold: true };
+    totalRow.eachCell((c) => {
+      c.border = { top: { style: "thin", color: { argb: "FFBFB8AD" } } };
+    });
+  } else {
+    // Sin proveedores en el filtro: encabezados y la nota, no un total en cero.
+    const note = ws.addRow([t("empty")]);
+    note.getCell(1).font = { italic: true, color: { argb: "FF8A8378" } };
+  }
 
   const header = ws.getRow(1);
   header.font = { bold: true };

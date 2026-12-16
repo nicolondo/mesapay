@@ -47,6 +47,15 @@ export type ExportSection = {
   labelColumn?: number;
 };
 
+/**
+ * Secciones a dibujar: las del documento, o —si un reporte no trae ninguna—
+ * una con su título y la nota «sin datos». Un .xlsx sin hojas es un libro
+ * dañado para Excel; un archivo vacío siempre debe abrir.
+ */
+export function sectionsToRender(doc: Pick<ExportDoc, "title" | "sections">): ExportSection[] {
+  return doc.sections.length ? doc.sections : [{ title: doc.title, columns: [], rows: [] }];
+}
+
 /** Índice de la columna con sangría de una sección. */
 export function labelColumnOf(section: Pick<ExportSection, "columns" | "labelColumn">): number {
   return section.labelColumn ?? section.columns.findIndex((c) => c.kind === "text");

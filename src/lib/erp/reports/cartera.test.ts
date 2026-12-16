@@ -130,13 +130,16 @@ describe("documento Excel/PDF de cartera", () => {
     );
     const file = carteraDoc([{ receivables: false, partners: side.partners, totalCents: side.totals.outstandingCents }], {
       t: keyT,
-      period: "30 sep 2026",
+      period: "Corte al 30/09/2026",
       asOf: "2026-09-30",
+      asOfText: "30/09/2026",
       totalLabel: "Total",
       partnerLabel: (p) => (p.partnerId === "sin-proveedor" ? "Sin proveedor" : p.partnerName),
       bucketLabel: (b) => `[${b}]`,
     });
     expect(file.fileBase).toBe("cartera-proveedores-2026-09-30");
+    // La nota lleva sólo la fecha: «Cartera al 30/09/2026», nunca «al Corte al …».
+    expect(file.sections[0]!.note).toBe("csvNote(30/09/2026)");
     expect(file.sections.map((s) => s.title)).toEqual(["sectionCxp"]);
     expect(file.sections[0]!.columns.map((c) => c.kind)).toEqual(["text", "text", "int", "date", "text", "money"]);
     expect(plainRows(file.sections[0]!)).toEqual([
@@ -152,7 +155,7 @@ describe("documento Excel/PDF de cartera", () => {
         { receivables: true, partners: [], totalCents: 0 },
         { receivables: false, partners: [], totalCents: 0 },
       ],
-      { t: keyT, period: "x", asOf: "2026-09-30", totalLabel: "Total", partnerLabel: (p) => p.partnerName, bucketLabel: (b) => b },
+      { t: keyT, period: "x", asOf: "2026-09-30", asOfText: "30/09/2026", totalLabel: "Total", partnerLabel: (p) => p.partnerName, bucketLabel: (b) => b },
     );
     expect(file.fileBase).toBe("cartera-2026-09-30");
     expect(file.sections.map((s) => s.title)).toEqual(["sectionCxc", "sectionCxp"]);

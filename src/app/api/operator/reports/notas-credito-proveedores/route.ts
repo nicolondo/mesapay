@@ -2,6 +2,7 @@ import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Locale } from "@/i18n/config";
+import { formatDate } from "@/lib/format";
 import { getErpContext, isDenied } from "@/lib/erp/access";
 import { csvRemovedResponse, exportResponse } from "@/lib/export/respond";
 import { reportPeriodText } from "@/lib/erp/reports/exportPeriod";
@@ -48,6 +49,9 @@ async function GETHandler(req: Request) {
     period: query.period,
     periodText: reportPeriodText(tRep, locale as Locale, query.period),
     filters: { supplierName, kind: query.kind },
+    // El mismo rótulo de la columna Mes de la pantalla («nov 2026»).
+    monthLabel: (m) =>
+      formatDate(`${m}-01T12:00:00Z`, { locale: locale as Locale, dateStyle: undefined, timeStyle: undefined, month: "short", year: "numeric", timeZone: "UTC" }),
   });
   return exportResponse(doc, format === "pdf" ? "pdf" : "xlsx", ctx);
 }

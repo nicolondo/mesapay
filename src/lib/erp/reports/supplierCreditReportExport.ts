@@ -20,6 +20,8 @@ export type SupplierCreditDocContext = {
   /** Período ya formateado para la cabecera. */
   periodText: string;
   filters: { supplierName: string | null; kind: SupplierCreditNoteKind | null };
+  /** «nov 2026» para `2026-11`, como la columna Mes de la pantalla. */
+  monthLabel: (month: string) => string;
 };
 
 export function supplierCreditDoc(report: SupplierCreditReport, ctx: SupplierCreditDocContext): ExportDoc {
@@ -39,18 +41,21 @@ export function supplierCreditDoc(report: SupplierCreditReport, ctx: SupplierCre
         title: t("sheetSummary"),
         note: t("reportNote"),
         columns: [col(t("colKind"), "text"), col(t("colCount"), "int"), col(t("colBase"), "money"), col(t("colIva"), "money"), col(t("colTotal"), "money")],
-        rows: [
-          ...report.byKind.map((k) => ({ cells: [text(kindLabel(k.kind)), int(k.count), money(k.baseCents), money(k.ivaCents), money(k.totalCents)] })),
-          {
-            kind: "total" as const,
-            cells: [text(t("totalLabel")), int(report.totals.count), money(report.totals.baseCents), money(report.totals.ivaCents), money(report.totals.totalCents)],
-          },
-        ],
+        // Sin notas en el período: encabezados y «sin datos», no una tabla de ceros.
+        rows: report.totals.count
+          ? [
+              ...report.byKind.map((k) => ({ cells: [text(kindLabel(k.kind)), int(k.count), money(k.baseCents), money(k.ivaCents), money(k.totalCents)] })),
+              {
+                kind: "total" as const,
+                cells: [text(t("totalLabel")), int(report.totals.count), money(report.totals.baseCents), money(report.totals.ivaCents), money(report.totals.totalCents)],
+              },
+            ]
+          : [],
       },
       {
         title: t("colMonth"),
         columns: [col(t("colMonth"), "text"), ...byKindCols, col(t("colTotal"), "money")],
-        rows: report.byMonth.map((m) => ({ cells: [text(m.month), ...SUPPLIER_CREDIT_NOTE_KINDS.map((k) => money(m.byKind[k])), money(m.totalCents)] })),
+        rows: report.byMonth.map((m) => ({ cells: [text(ctx.monthLabel(m.month)), ...SUPPLIER_CREDIT_NOTE_KINDS.map((k) => money(m.byKind[k])), money(m.totalCents)] })),
       },
       {
         title: t("sheetSuppliers"),

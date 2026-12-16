@@ -103,6 +103,13 @@ export type TableSpec = {
   emptyText?: string;
   /** Partición explícita en tramos (cada uno con sus columnas y título). */
   groups?: { cols: number[]; title: string }[];
+  /**
+   * Columnas prescindibles (cifras sin un solo valor en el período): sólo si
+   * la tabla completa NO cabe se quitan antes de partirla en tramos, y
+   * `optionalNote` (con sus títulos) se suma a la nota de la tabla.
+   */
+  optionalColumns?: number[];
+  optionalNote?: (headers: string) => string;
 };
 
 // ── Texto ─────────────────────────────────────────────────────────────────
@@ -486,7 +493,15 @@ export class PdfReport {
     };
     const chunks: number[][] = [];
     const titles: string[] = [];
-    const allCols = headers.map((_, i) => i);
+    let allCols = headers.map((_, i) => i);
+    let note = spec.note;
+    // Sin caber completa: primero fuera las columnas prescindibles (y se dice).
+    const optional = (spec.optionalColumns ?? []).filter((i) => i > 0 && i < headers.length);
+    if (!spec.groups && optional.length && optional.length < headers.length - 1 && !best(allCols)) {
+      allCols = allCols.filter((i) => !optional.includes(i));
+      const dropped = optional.map((i) => headers[i]!).join(", ");
+      note = [note, spec.optionalNote?.(dropped)].filter(Boolean).join(" · ") || undefined;
+    }
     if (spec.groups) {
       for (const g of spec.groups) {
         // Un tramo sin un solo dato propio (todo vacío) no se imprime. Propias
@@ -500,7 +515,7 @@ export class PdfReport {
     else {
       // Ni con la letra mínima caben: tramos que repiten la primera columna.
       let chunk = [0];
-      for (let i = 1; i < headers.length; i++) {
+      for (const i of allCols.slice(1)) {
         if (best([...chunk, i]) || chunk.length === 1) chunk.push(i);
         else { chunks.push(chunk); chunk = [0, i]; }
       }
@@ -514,7 +529,7 @@ export class PdfReport {
         cells: cells.map((r) => cols.map((i) => r[i] ?? "")),
         numeric: cols.map((i) => spec.numeric[i]!),
         layout,
-        note: part === 0 ? spec.note : undefined,
+        note: part === 0 ? note : undefined,
         styles: spec.rowStyles,
         negativeInRed: spec.negativeInRed === true,
         indentColumn: spec.indentColumn === undefined ? undefined : cols.indexOf(spec.indentColumn),

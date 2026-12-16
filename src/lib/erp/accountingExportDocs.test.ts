@@ -18,10 +18,17 @@ import {
   budgetDoc,
   chartDoc,
   deferredDoc,
+  entriesDoc,
+  expensesDoc,
   pnlDoc,
+  purchasesBookDoc,
+  salesBookDoc,
   statementsDoc,
   type ChartExportRow,
 } from "./accountingExportDocs";
+import { extractText, getDocumentProxy } from "unpdf";
+import type { ExportDoc } from "@/lib/export/reportDoc";
+import { keyLikeStrings, strictT } from "@/test/strictIntl";
 
 const CATALOGS = { es, en, pt } as const;
 
@@ -250,4 +257,67 @@ describe("renderizado con textos reales", () => {
       expect(wb.worksheets).toHaveLength(3);
     }
   });
+});
+
+describe("catálogo real en es, en y pt: ninguna clave que falte, ningún reporte vacío inválido", () => {
+  const pnl = {
+    salesCents: 4_942_000, tipsCents: 494_200, taxesCents: 0, consumptionCents: 0, wasteCents: 0, grossProfitCents: 4_942_000, grossMarginPct: 100,
+    labor: { totalCents: 1_000 }, expensesByCategory: [{ category: "Arriendo", amountCents: 1_000, source: "expense" }, { category: "", amountCents: 500, source: "non_inventory_purchases" }],
+    expensesCents: 1_500, operatingProfitCents: 4_939_500, operatingMarginPct: 99.9, purchasesReceivedCents: 0, primeCostPct: 5,
+  } as unknown as Pnl;
+  const emptyPnl = { ...pnl, salesCents: 0, tipsCents: 0, labor: null, expensesByCategory: [], expensesCents: 0, primeCostPct: null } as unknown as Pnl;
+  const statements: Statements = {
+    trial: { rows: [{ code: "110505", name: "Caja", debitCents: 100, creditCents: 0, balanceCents: 100 }], totalDebitCents: 100, totalCreditCents: 100, balanced: true },
+    income: { ingresosCents: 100, costosCents: 0, gastosCents: 0, utilidadBrutaCents: 100, utilidadOperacionalCents: 100, ingresos: [{ code: "4135", name: "Ventas", amountCents: 100 }], costos: [], gastos: [] },
+    balance: { activoCents: 100, pasivoCents: 0, patrimonioCents: 0, resultadoCents: 100, patrimonioTotalCents: 100, balanced: true, activo: [{ code: "1105", name: "Caja", amountCents: 100 }], pasivo: [], patrimonio: [] },
+  };
+  const emptyStatements: Statements = {
+    trial: { rows: [], totalDebitCents: 0, totalCreditCents: 0, balanced: true },
+    income: { ingresosCents: 0, costosCents: 0, gastosCents: 0, utilidadBrutaCents: 0, utilidadOperacionalCents: 0, ingresos: [], costos: [], gastos: [] },
+    balance: { activoCents: 0, pasivoCents: 0, patrimonioCents: 0, resultadoCents: 0, patrimonioTotalCents: 0, balanced: true, activo: [], pasivo: [], patrimonio: [] },
+  };
+  const asset = { id: "a", code: "AF-01", name: "Horno", purchaseDate: "2026-01-15", purchaseCents: 1, depreciatedCents: 1, bookValueCents: 0, postedMonths: 1, usefulLifeMonths: 1, active: false } as unknown as AssetDto;
+  const deferred = { id: "d", name: "Seguro", kind: "income", startDate: "2026-02-01", totalCents: 1, amortizedCents: 1, balanceCents: 0, postedMonths: 1, months: 1, status: "closed" } as unknown as DeferredItemDto;
+  const budget: BudgetExecutionRow = { id: "1", accountCode: "5135", accountName: "Servicios", costCenterId: null, costCenterName: null, month: null, budgetCents: 1, actualCents: 2, varianceCents: -1, pct: 200, status: "over" };
+
+  for (const locale of ["es", "en", "pt"] as const) {
+    const t = strictT("opErp", locale);
+    const tx = strictT("accountingExport", locale);
+    const c = { period: "11/2026", totalLabel: tx("total") };
+    const ctx = testContext({}, CATALOGS[locale] as unknown as typeof es, locale);
+    const docs = (empty: boolean): [string, ExportDoc][] => [
+      ["pyg", pnlDoc(empty ? emptyPnl : pnl, empty ? [] : [{ category: "Bebidas", salesCents: 1, cmvCents: 1 }], { ...c, t, month: "2026-11" })],
+      ["ventas", salesBookDoc(empty ? [] : [{ date: "2026-11-01", code: "A1", table: "4", subtotalCents: 1, tipCents: 0, taxCents: 0, totalCents: 1, methods: t("mCash"), invoice: "", creditNote: false }], { ...c, t, month: "2026-11" })],
+      ["compras", purchasesBookDoc(empty ? [] : [{ date: "2026-11-30", po: "OC-0001", supplier: "Ñandú", supplierInvoice: "", netCents: 1, ivaCents: 0, incCents: 0, retefuenteCents: 0, reteIvaCents: 0, reteIcaCents: 0, totalCents: 1, dueDate: null, paidDate: null }], { ...c, t, month: "2026-11" })],
+      ["gastos", expensesDoc(empty ? [] : [{ number: "G-0001", date: "2026-11-01", category: "Gas", description: "", supplier: "", amountCents: 1, supplierTaxId: "", document: "", netCents: 1, ivaCents: 0, incCents: 0, retefuenteCents: 0, reteIvaCents: 0, reteIcaCents: 0, payableCents: 1 }], { ...c, t, fileBase: "gastos", nonInventory: empty ? [] : [{ date: "2026-11-10", supplier: "Ñandú", document: "OC-0002", amountCents: 1 }] })],
+      ["comprobantes", entriesDoc(empty ? [] : [{ date: "2026-11-01", voucher: "#000001", source: "x", memo: "m", thirdParty: "", thirdPartyTaxId: "", lines: [{ accountCode: "110505", accountName: "Caja", costCenter: "", debitCents: 1, creditCents: 0 }] }], { ...c, t: strictT("opComprobantes", locale), desde: "2026-11-01", hasta: "2026-11-30", title: strictT("opComprobantes", locale)("title") })],
+      ["plan", chartDoc(empty ? [] : [{ code: "1", name: "Activo", type: "activo", nature: "debito", postable: false, active: true, level: 1 }], { t, yes: tx("yes"), no: tx("no"), typeLabel: (k) => k })],
+      ["activos", assetsDoc(empty ? [] : [asset], { ...c, t })],
+      ["diferidos", deferredDoc(empty ? [] : [deferred], { ...c, t: strictT("opDiferidos", locale) })],
+      ["presupuesto", budgetDoc(empty ? [] : [budget], { ...c, t, month: "2026-11" })],
+      ["bancos", bankDoc(empty ? [] : [{ id: "x", date: "2026-11-03T00:00:00.000Z", description: "4×1000", amountCents: -1 }], { ...c, t })],
+      ["estados", statementsDoc(empty ? emptyStatements : statements, { ...c, t, month: "2026-11" })],
+    ];
+
+    it(`${locale}: con datos, todas las claves existen y ningún texto con pinta de clave sale en el archivo`, async () => {
+      for (const [name, doc] of docs(false)) {
+        const wb = new ExcelJS.Workbook();
+        await wb.xlsx.load((await renderXlsx(doc, ctx)) as unknown as ArrayBuffer);
+        const cells = wb.worksheets.flatMap((ws) => [ws.name, ...ws.getSheetValues().flat().map((v) => (v == null ? "" : String(v)))]);
+        expect(keyLikeStrings(cells.join(" ")), `${locale}/${name}`).toEqual([]);
+      }
+    });
+
+    it(`${locale}: sin datos, cada reporte es un Excel válido con encabezados y «sin datos», y un PDF que lo dice`, async () => {
+      for (const [name, doc] of docs(true)) {
+        const wb = new ExcelJS.Workbook();
+        await wb.xlsx.load((await renderXlsx(doc, ctx)) as unknown as ArrayBuffer);
+        expect(wb.worksheets.length, `${locale}/${name}`).toBeGreaterThan(0);
+        const values = wb.worksheets.flatMap((ws) => ws.getSheetValues().flat().map((v) => String(v ?? "")));
+        expect(values, `${locale}/${name}`).toContain(tx("noRows"));
+        const { text } = await extractText(await getDocumentProxy(await renderPdf(doc, ctx)), { mergePages: true });
+        expect(text.replace(/\s+/g, " "), `${locale}/${name}`).toContain(tx("noRows"));
+      }
+    });
+  }
 });

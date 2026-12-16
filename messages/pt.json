@@ -13520,6 +13520,7 @@
     "page": "Página {page} de {total}",
     "continued": "{title} (continuação)",
     "moreColumns": "{title} (mais colunas)",
+    "omittedColumns": "Colunas sem valores no período (não aparecem no PDF; estão no Excel): {columns}.",
     "footer": "{name} · MESAPAY",
     "emptyDash": "—",
     "export": "Exportar",

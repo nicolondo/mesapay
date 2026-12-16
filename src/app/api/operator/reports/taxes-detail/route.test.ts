@@ -81,20 +81,19 @@ vi.mock("@/lib/erp/reports/taxesQueries", () => ({
   loadRefundsCents: h.loadRefundsCents,
   loadCurrentSalesTax: h.loadCurrentSalesTax,
 }));
-vi.mock("next-intl/server", () => ({
-  getLocale: vi.fn(async () => "es"),
-  getTranslations: vi.fn(async (ns: string) => {
-    const t = (key: string, params?: Record<string, unknown>) =>
-      params ? `[${ns}.${key} ${Object.values(params).join("|")}]` : `[${ns}.${key}]`;
-    t.has = () => true;
-    return t;
-  }),
-}));
+// Catálogo REAL: una clave que no exista en messages/es.json hace fallar la prueba.
+vi.mock("next-intl/server", async () => (await import("@/test/strictIntl")).strictIntlServer());
 
 vi.mock("@/lib/db", () => ({ db: { restaurant: { findUnique: async () => exportTenant } } }));
 vi.mock("@/lib/billing/countries", () => ({ getCurrencyForCountry: async () => "COP" }));
 
 import { GET } from "./route";
+import { sheetName } from "@/lib/export/xlsx";
+import es from "../../../../../../messages/es.json";
+
+const I = es.opImpuestosRep;
+/** Nombre de hoja tal como lo escribe el Excel (sin «/», recortado a 31). */
+const sheet = (title: string) => sheetName(title, new Set());
 import { dataRows, exportTenant, headerRow, pdfText, xlsxSheets } from "@/test/exportResponse";
 
 function get(query: string): Promise<Response> {
@@ -289,9 +288,9 @@ describe("gastos (origen aparte)", () => {
     // Compras 19.000 + IVA descontable del gasto 38.000.
     expect(json.stats.ivaDescontableCents).toBe(19_000 + 38_000);
     const sheets = await xlsxSheets(await get("?desde=2026-08-01&hasta=2026-08-31&format=xlsx"));
-    const expenses = sheets.find((x) => x.name === "opImpuestosRep.secExpenses")!;
+    const expenses = sheets.find((x) => x.name === sheet(I.secExpenses))!;
     expect(dataRows(expenses)[0]).toEqual([
-      new Date("2026-08-15T00:00:00Z"), "FE-901", "900123456-7", "Refrigeración Andina", "[opImpuestosRep.famIva]", "19 %", 2000, 380,
+      new Date("2026-08-15T00:00:00Z"), "FE-901", "900123456-7", "Refrigeración Andina", "IVA", "19 %", 2000, 380,
     ]);
   });
 });
@@ -318,9 +317,9 @@ describe("exportación", () => {
     expect(json.stats.ivaGeneradoCents).toBe(38_000 - 19_000);
 
     const sheets = await xlsxSheets(await get("?desde=2026-08-01&hasta=2026-08-31&format=xlsx"));
-    const sales = dataRows(sheets.find((x) => x.name === "opImpuestosRep.secSales")!);
+    const sales = dataRows(sheets.find((x) => x.name === sheet(I.secSales))!);
     expect(sales[2]).toEqual([
-      new Date("2026-08-20T00:00:00Z"), "[opImpuestosRep.csvCreditNoteDocument NC7|FESM2]", "900123456", "ACME S.A.S.", "[opImpuestosRep.famIva]", "19 %", -1000, -190,
+      new Date("2026-08-20T00:00:00Z"), "NC7 (nota crédito de FESM2)", "900123456", "ACME S.A.S.", "IVA", "19 %", -1000, -190,
     ]);
     // El total de la sección cuadra con la suma de sus filas (con la nota restando).
     expect(sales.at(-1)!.slice(-2)).toEqual([1000 + 2000 - 1000, 80 + 380 - 190]);
@@ -333,29 +332,41 @@ describe("exportación", () => {
       'attachment; filename="impuestos-detallados-2026-08-01-a-2026-08-31-casa-teresita.xlsx"',
     );
     const sheets = await xlsxSheets(res);
-    // Los corchetes de las claves de prueba no son válidos en un nombre de hoja: se quitan.
-    expect(sheets.map((x) => x.name)).toEqual([
-      "opImpuestosRep.secSales",
-      "opImpuestosRep.secPurchases",
-      "opImpuestosRep.secRetPracticed",
-      "opImpuestosRep.secRetFavor",
-    ]);
+    // Los cinco bloques salen siempre, en su orden (los vacíos con encabezados y «sin datos»).
+    expect(sheets.map((x) => x.name)).toEqual([sheet(I.secSales), sheet(I.secPurchases), sheet(I.secExpenses), sheet(I.secRetPracticed), sheet(I.secRetFavor)]);
+    expect(dataRows(sheets[2]!).flat()).toContain("Sin datos para este periodo.");
     expect(headerRow(sheets[0]!)).toEqual([
-      "[opReportes.colDate]", "[opImpuestosRep.colDocument]", "[opImpuestosRep.colNit]", "[opImpuestosRep.colParty]",
-      "[opImpuestosRep.colTaxOrConcept]", "[opImpuestosRep.colRate]", "[opImpuestosRep.colBase]", "[opImpuestosRep.colValue]",
+      "Fecha", "Documento", "NIT", "Tercero",
+      "Impuesto/Concepto", "Tarifa", "Base", "Valor",
     ]);
     expect(dataRows(sheets[0]!)[0]).toEqual([
-      new Date("2026-08-10T00:00:00Z"), "FESM1", undefined, "[opImpuestosRep.finalConsumer]", "[opImpuestosRep.famInc]", "8 %", 1000, 80,
+      new Date("2026-08-10T00:00:00Z"), "FESM1", undefined, "Consumidor final", "Impoconsumo", "8 %", 1000, 80,
     ]);
-    expect(dataRows(sheets[2]!)[0]!.at(-1)).toBe(25);
+    expect(dataRows(sheets[3]!)[0]!.at(-1)).toBe(25);
   });
 
   it("PDF: título y secciones", async () => {
     const res = await get("?desde=2026-08-01&hasta=2026-08-31&format=pdf");
     expect(res.headers.get("Content-Type")).toBe("application/pdf");
     const { text } = await pdfText(res);
-    expect(text).toContain("[opImpuestosRep.detailTitle]");
-    expect(text).toContain("[opImpuestosRep.secRetFavor]");
+    expect(text).toContain("Impuestos detallados");
+    expect(text).toContain("Retenciones que le practicaron (en ventas)");
     expect(text).toContain("ACME S.A.S.");
   });
+
+  it("período sin impuestos: los cinco bloques con sus encabezados y «sin datos» (Excel válido) y el PDF lo dice", async () => {
+    h.state.sales = [];
+    h.state.purchases = [];
+    h.state.expenses = [];
+    h.state.creditNotes = [];
+    h.state.lines = [];
+    const sheets = await xlsxSheets(await get("?desde=2026-08-01&hasta=2026-08-31&format=xlsx"));
+    expect(sheets).toHaveLength(5);
+    for (const sheet of sheets) {
+      expect(headerRow(sheet)[0]).toBe(es.opReportes.colDate);
+      expect(dataRows(sheet)).toEqual([[es.accountingExport.noRows]]);
+    }
+    expect((await pdfText(await get("?desde=2026-08-01&hasta=2026-08-31&format=pdf"))).text).toContain(es.accountingExport.noRows);
+  });
 });
+

@@ -125,8 +125,40 @@ describe("renderXlsx", () => {
     const [first, second] = wb.worksheets;
     const after = (ws: ExcelJS.Worksheet) => ws.getRow((ws.views[0] as { ySplit: number }).ySplit + 1).getCell(1);
     expect(after(first!).value).toBe("Sin datos para este periodo.");
-    expect(after(second!).value).toBe('=HYPERLINK("x")');
+    // Texto que Excel (o una hoja reexportada a CSV) tomaría como fórmula: con «'»
+    // delante y formato texto (@), como el Excel del análisis de ventas.
+    expect(after(second!).value).toBe(`'=HYPERLINK("x")`);
     expect(after(second!).type).toBe(ExcelJS.ValueType.String);
+    expect(after(second!).numFmt).toBe("@");
+  });
+});
+
+describe("tablas anchas en PDF", () => {
+  const wide = (figures: number) =>
+    doc({
+      sections: [{
+        title: "Gastos",
+        columns: [col("Consecutivo", "text"), col("Proveedor", "text"), ...Array.from({ length: figures }, (_, i) => col(`Cifra ${i + 1}`, "money")), col("ReteICA", "money")],
+        rows: [
+          { cells: [text("G-0001"), text("Lácteos del Valle S.A.S."), ...Array.from({ length: figures }, () => money(123_456_789_00)), money(0)] },
+          { kind: "total", cells: [text("Total"), text(""), ...Array.from({ length: figures }, () => money(123_456_789_00)), money(null)] },
+        ],
+      }],
+    });
+
+  it("si no cabe, quita las columnas de cifras sin un solo valor (y lo dice) antes de partir; el Excel las conserva", async () => {
+    const big = wide(13);
+    const { text: pdfText } = await extractText(await getDocumentProxy(await renderPdf(big, testContext())), { mergePages: true });
+    expect(pdfText).toContain("Columnas sin valores en el período (no se muestran en el PDF; sí en el Excel): ReteICA.");
+    const wb = await load(await renderXlsx(big, testContext()));
+    const ws = wb.worksheets[0]!;
+    expect(ws.getRow((ws.views[0] as { ySplit: number }).ySplit).values).toContain("ReteICA");
+  });
+
+  it("si cabe completa, no quita nada", async () => {
+    const { text: pdfText } = await extractText(await getDocumentProxy(await renderPdf(wide(3), testContext())), { mergePages: true });
+    expect(pdfText).toContain("ReteICA");
+    expect(pdfText).not.toContain("Columnas sin valores");
   });
 });
 

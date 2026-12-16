@@ -76,6 +76,7 @@ export async function loadRenderContext(restaurantId: string, country: string | 
       page: (page, total) => t("page", { page, total }),
       continued: (title) => t("continued", { title }),
       moreColumns: (title) => t("moreColumns", { title }),
+      omittedColumns: (columns) => t("omittedColumns", { columns }),
       footer: t("footer", { name: restaurantName }),
       emptyDash: t("emptyDash"),
     },
@@ -83,11 +84,20 @@ export async function loadRenderContext(restaurantId: string, country: string | 
 }
 
 /** Descarga del documento; 413 si supera el límite del formato. */
-/** 413 con el tamaño y el límite si el documento no cabe en el formato; si cabe, null. */
-export function tooLargeResponse(doc: ExportDoc, format: ExportFormat): Response | null {
-  const rows = docRowCount(doc);
+/**
+ * 413 si `rows` (filas ya armadas, o un conteo previo en la base que es un
+ * piso de las filas del archivo) supera el límite del formato; si cabe, null.
+ * Contar antes de cargar evita traer a memoria un rango enorme sólo para
+ * descubrir que no cabe.
+ */
+export function tooManyRows(rows: number, format: ExportFormat): Response | null {
   if (rows <= EXPORT_MAX_ROWS[format]) return null;
   return NextResponse.json({ error: "too_large", format, rows, limit: EXPORT_MAX_ROWS[format] }, { status: 413 });
+}
+
+/** 413 con el tamaño y el límite si el documento no cabe en el formato; si cabe, null. */
+export function tooLargeResponse(doc: ExportDoc, format: ExportFormat): Response | null {
+  return tooManyRows(docRowCount(doc), format);
 }
 
 /** Descarga del archivo con el nombre saneado (`exportFilename`) y sin caché. */

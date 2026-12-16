@@ -1,11 +1,12 @@
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
+import { db } from "@/lib/db";
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Locale } from "@/i18n/config";
 import { getErpContext, isDenied } from "@/lib/erp/access";
 import { generalLedgerDoc } from "@/lib/erp/reports/exportDocs";
 import { reportPeriodText } from "@/lib/erp/reports/exportPeriod";
-import { csvRemovedResponse, exportResponse } from "@/lib/export/respond";
+import { csvRemovedResponse, exportResponse, tooManyRows } from "@/lib/export/respond";
 import { buildGeneralLedger } from "@/lib/erp/reports/generalLedger";
 import { makeSourceLabel } from "@/lib/erp/reports/labels";
 import { generalLedgerQuery, periodFromQuery, searchParamsToObject } from "@/lib/erp/reports/params";
@@ -36,18 +37,28 @@ async function GETHandler(req: Request) {
     return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
   const q = parsed.data;
+  // Enlaces viejos al CSV: 410 antes de consultar nada.
+  if (q.format === "csv") return csvRemovedResponse();
   const period = periodFromQuery(q);
   if (!period) {
     return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
   const { from, to } = periodToUtcRange(period);
+  if (q.format) {
+    // Una fila por movimiento del rango (más saldos y subtotales): se cuenta
+    // antes de cargar el libro.
+    const moves = await db.journalLine.count({
+      where: { ...(q.cuenta ? { accountCode: q.cuenta } : {}), entry: { restaurantId: ctx.restaurantId, date: { gte: from, lt: to } } },
+    });
+    const tooLarge = tooManyRows(moves, q.format);
+    if (tooLarge) return tooLarge;
+  }
   const [lines, accounts] = await Promise.all([
     loadLedgerLines(ctx.restaurantId, to, q.cuenta),
     loadReportAccounts(ctx.restaurantId),
   ]);
   const ledger = buildGeneralLedger(lines, accounts, { from, to, accountCode: q.cuenta });
 
-  if (q.format === "csv") return csvRemovedResponse();
   if (q.format) {
     const [t, tErp, tx, locale] = await Promise.all([
       getTranslations("opReportes"),

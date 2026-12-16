@@ -18,7 +18,7 @@ import { encrypt, tryDecrypt } from "@/lib/crypto";
 import { rateLimit, rateLimitAvailable, rateLimitHits, rateLimitRefund } from "@/lib/rateLimit";
 import { db } from "@/lib/db";
 import { requireAnthropicKey } from "@/lib/env";
-import { dropSummaries } from "../store/chats";
+import { dropSummaries, summaryAllowedSql } from "../store/chats";
 import { databaseNow } from "../store/clock";
 import { lockActiveLease } from "../store/connection";
 import { lockSummaries } from "../store/locks";
@@ -226,12 +226,13 @@ export function summaryContext(fields: SummaryFields, gap: boolean) {
  * ilegible, apagado, posterior al turno, cola sin el cliente) devuelve la
  * ventana intacta, como en origin/main. Nunca lanza.
  */
-export function withSummary<T extends { id: string; fromMe: boolean; sentAt: Date }>(
-  chat: Pick<WaChat, "summaryEnc" | "summaryUpToMessageId" | "storage" | "optedOutAt" | "agentState">,
-  thread: T[], enabled: boolean,
+export function withSummary<T extends { id: string; fromMe: boolean; sentAt: Date; revokedAt?: Date | null }>(
+  chat: Pick<WaChat, "summaryEnc" | "summaryUpToMessageId">, thread: T[], enabled: boolean,
 ): { thread: T[]; summary?: string } {
   try {
-    if (!enabled || chat.storage !== "full" || chat.optedOutAt || chat.agentState === "opted_out") return { thread };
+    // Un chat fuera de la condición «resumible» no tiene resumen: lo borra el
+    // disparador wa_summary_allowed en la misma escritura (summaryAllowedSql).
+    if (!enabled) return { thread };
     const payload = chat.summaryUpToMessageId ? readSummary(chat.summaryEnc) : null;
     if (!payload || payload.upTo.id !== chat.summaryUpToMessageId || !thread.length) return { thread };
     const index = thread.findIndex(m => m.id === payload.upTo.id);
@@ -244,7 +245,9 @@ export function withSummary<T extends { id: string; fromMe: boolean; sentAt: Dat
       tail = thread;
       gap = true;
     }
-    if (!tail.some(m => !m.fromMe)) return { thread };
+    // La cola debe conservar un mensaje VIGENTE del cliente: uno revocado no
+    // cuenta (el seguimiento lee también revocados y conversation los salta).
+    if (!tail.some(m => !m.fromMe && !m.revokedAt)) return { thread };
     return { thread: tail, summary: summaryContext(payload.fields, gap) };
   } catch {
     console.error("wa:summary_context_failed");
@@ -258,11 +261,6 @@ const eligible = Prisma.sql`m."revokedAt" IS NULL AND m.kind NOT IN ('reaction',
 const after = (chatId: Prisma.Sql, cutoff: Prisma.Sql) => Prisma.sql`(${cutoff}::text IS NULL OR (m."sentAt", m.id) >
   (SELECT u."sentAt", u.id FROM "WaMessage" u WHERE u.id = ${cutoff}::text AND u."chatId" = ${chatId}))`;
 
-/** Condición de autorización del chat, la misma en reclamo, envío y guardado. */
-export function summarizable(chat: Pick<WaChat, "kind" | "storage" | "optedOutAt" | "agentState" | "agentMode" | "identityConflictAt">) {
-  return chat.kind === "individual" && chat.storage === "full" && !chat.optedOutAt && chat.agentState !== "opted_out" &&
-    chat.agentMode !== "off" && !chat.identityConflictAt;
-}
 
 // Tope por cuenta y por día de Bogotá, atómico en PostgreSQL y ajeno a los
 // chats: una fusión o un borrado no devuelven cupo. Cada envío físico al
@@ -292,8 +290,9 @@ async function claimSummary(epoch: number): Promise<Job | "skip" | undefined> {
   // En su propia transacción: sólo filas hijas, sin otro candado.
   await storeTransaction(async tx => {
     const now = await databaseNow(tx);
-    await tx.waSummaryRun.updateMany({ where: { outcome: null, startedAt: { lt: new Date(+now - staleRunMs) } },
-      data: { outcome: "failed", finishedAt: now } });
+    // En orden de id, como dropSummaries y el disparador.
+    await tx.$executeRaw`UPDATE "WaSummaryRun" SET outcome = 'failed', "finishedAt" = ${now}
+      WHERE id IN (SELECT id FROM "WaSummaryRun" WHERE outcome IS NULL AND "startedAt" < ${new Date(+now - staleRunMs)} ORDER BY id FOR UPDATE)`;
   });
   return storeTransaction(async tx => {
     // Orden canónico: arriendo, ajustes, aviso 878, WaChat y sus hijos.
@@ -311,14 +310,13 @@ async function claimSummary(epoch: number): Promise<Job | "skip" | undefined> {
     // exclusión, una fusión, una baja en curso) se salta: lo resolverá la vuelta siguiente.
     const [candidate] = await tx.$queryRaw<WaChat[]>`
       SELECT c.* FROM "WaChat" c
-       WHERE c.kind = 'individual' AND c.storage = 'full' AND c."agentMode" <> 'off'
-         AND c."optedOutAt" IS NULL AND c."agentState" <> 'opted_out' AND c."identityConflictAt" IS NULL
+       WHERE ${summaryAllowedSql("c")}
          AND NOT EXISTS (SELECT 1 FROM "WaSummaryRun" s WHERE s."chatId" = c.id AND (s.outcome IS NULL
            OR s.outcome = 'failed' AND s."startedAt" > ${new Date(+now - failureWaitMs)}))
          AND (SELECT count(*) FROM (SELECT 1 FROM "WaMessage" m WHERE m."chatId" = c.id AND ${eligible}
            AND ${after(Prisma.sql`c.id`, Prisma.sql`c."summaryUpToMessageId"`)} LIMIT ${SUMMARY_THRESHOLD}) n) >= ${SUMMARY_THRESHOLD}
        ORDER BY c."lastMessageAt" DESC NULLS LAST, c.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED`;
-    if (!candidate || !summarizable(candidate)) return;
+    if (!candidate) return;
     const rows = await tx.$queryRaw<Row[]>`
       SELECT m.id, m."sentAt", m."fromMe", m.author, m.kind, m."textEnc" FROM "WaMessage" m
        WHERE m."chatId" = ${candidate.id} AND ${eligible}
@@ -361,10 +359,11 @@ async function authorized(tx: Tx, epoch: number, job: Job, lock: "share" | "upda
   await tx.$queryRaw`SELECT id FROM "WaAgentSettings" WHERE id = 'platform' FOR SHARE`;
   const config = await settings(tx);
   if (!config.summariesEnabled || config.summaryGeneration !== job.generation) return null;
+  type Locked = WaChat & { allowed: boolean };
   const [chat] = lock === "update"
-    ? await tx.$queryRaw<WaChat[]>`SELECT * FROM "WaChat" WHERE id = ${job.chatId} FOR UPDATE`
-    : await tx.$queryRaw<WaChat[]>`SELECT * FROM "WaChat" WHERE id = ${job.chatId} FOR SHARE`;
-  if (!chat || !summarizable(chat) || chat.summaryUpToMessageId !== job.prior) return null;
+    ? await tx.$queryRaw<Locked[]>`SELECT c.*, ${summaryAllowedSql("c")} AS allowed FROM "WaChat" c WHERE c.id = ${job.chatId} FOR UPDATE`
+    : await tx.$queryRaw<Locked[]>`SELECT c.*, ${summaryAllowedSql("c")} AS allowed FROM "WaChat" c WHERE c.id = ${job.chatId} FOR SHARE`;
+  if (!chat?.allowed || chat.summaryUpToMessageId !== job.prior) return null;
   if (!await tx.waSummaryRun.findFirst({ where: { id: job.run.id, chatId: chat.id, outcome: null }, select: { id: true } })) return null;
   const cutoff = job.fold.at(-1)!;
   const ids = job.fold.map(m => m.id);

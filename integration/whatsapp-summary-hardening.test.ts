@@ -47,6 +47,7 @@ import type { JudgeClient } from "../src/lib/whatsapp/agent/judge";
 import { checkReply } from "../src/lib/whatsapp/agent/validate";
 import { readSettings, updateSettings } from "../src/lib/whatsapp/panel/settings";
 import { chatAgent } from "../src/lib/whatsapp/panel/agent";
+import { bulkChats, setChatMode } from "../src/lib/whatsapp/panel/actions";
 
 const url = new URL(process.env.DATABASE_URL ?? "postgres://localhost/invalid");
 if (!["localhost", "127.0.0.1"].includes(url.hostname) || !/^\/[a-z_]*(test|validation)$/.test(url.pathname))
@@ -506,4 +507,96 @@ it("R22 con resúmenes apagados, una propuesta de soporte trasladada por una fus
   const row = await db.waOutbox.findFirstOrThrow({ where: { agentRunId: run.id } });
   expect(row).toMatchObject({ chatId: p.id, status: "cancelled", cancelReason: "superseded" });
   expect(h.aborts.filter(code => code === "P2034" || code === "40P01")).toEqual([]);
+});
+
+// --- Cuarta ronda (pasada intermedia sobre b58c3ace): I1–I3 ---
+
+/** Guarda una carga de resumen coherente con un corte dado, como la escribe runSummary. */
+async function savedSummary(chatId: string, cutoffId: string) {
+  const cut = await db.waMessage.findUniqueOrThrow({ where: { id: cutoffId } });
+  await db.waChat.update({ where: { id: chatId }, data: { summaryUpToMessageId: cut.id, summaryEnc: encrypt(JSON.stringify({
+    v: 1, at: new Date().toISOString(), upTo: { id: cut.id, at: cut.sentAt.toISOString() }, fields: { ...empty(), negocio: "Bar en Medellín" } })) } });
+}
+
+it("I1 un mensaje revocado del cliente tras el corte no hace fallar el seguimiento de soporte", async () => {
+  const c = await chat();
+  await transitionChat(c.id, (await current(c.id)).version, { agentMode: "support" });
+  const rows = await history(c.id, 0, 48);
+  // Tras el corte (fila 25): un entrante revocado y sólo mensajes nuestros.
+  await db.waMessage.update({ where: { id: rows[26].id }, data: { revokedAt: new Date(base + 26 * 60_000) } });
+  await db.waMessage.updateMany({ where: { id: { in: rows.slice(27).map(r => r.id) } }, data: { fromMe: true, author: "agent" } });
+  await savedSummary(c.id, rows[25].id);
+  await storeTransaction(tx => updateFollowUpSettings(tx, { followUpDays: [1] }));
+  await db.waChat.update({ where: { id: c.id }, data: { followUpAnchorAt: new Date(base), nextFollowUpAt: null, followUpCount: 0,
+    lastInboundAt: rows[24].sentAt, lastMessageAt: rows.at(-1)!.sentAt } });
+  send.mockResolvedValue(answer("¿Sigue todo bien con el bar?"));
+  expect(await turn()).toBe(true);
+  const runRow = await db.waAgentRun.findFirstOrThrow({ where: { chatId: c.id, trigger: "followup" } });
+  expect(runRow.outcome).toBe("replied");
+  expect(await db.waOutbox.count({ where: { chatId: c.id, agentRunId: runRow.id } })).toBe(1);
+});
+
+it("I2 una fusión que sustituye el mensaje de corte no deja un resumen incoherente", async () => {
+  const p = await chat(), l = await lid();
+  await db.waChat.update({ where: { id: l.id }, data: { agentMode: "sales" } });
+  const rows = await history(l.id, 0, 45);
+  await summary();
+  const cut = (await current(l.id)).summaryUpToMessageId!;
+  const original = rows.find(r => r.id === cut)!;
+  // El número tiene el mismo mensaje (mismo waMessageId): la fusión lo deduplica.
+  await db.waMessage.create({ data: { chatId: p.id, waMessageId: original.waMessageId, fromMe: original.fromMe, author: original.author,
+    source: "history", kind: "text", sentAt: original.sentAt, textEnc: original.textEnc } });
+  await resolveChat({ jid: p.jid, altJid: l.jid });
+  const merged = await current(p.id);
+  const payload = readSummary(merged.summaryEnc);
+  // El corte sigue al mensaje superviviente y la carga se reescribe con él.
+  expect(merged.summaryUpToMessageId).not.toBe(cut);
+  expect(payload?.upTo.id).toBe(merged.summaryUpToMessageId);
+  expect((await chatAgent(p.id)).summary?.fields).not.toBeNull();
+});
+
+it.each([
+  ["apagar el agente", async (id: string) => { await setChatMode(id, (await current(id)).version, "off"); }],
+  ["apagar el agente en masa", async (id: string) => { await bulkChats([id], "off"); }],
+  ["conflicto de identidad", async (id: string) => {
+    const pn = (await current(id)).jid;
+    await resolveChat({ jid: pn, altJid: randomInt(100000000, 999999999) + "@lid" });
+    await resolveChat({ jid: pn, altJid: randomInt(100000000, 999999999) + "@lid" }, "mark");
+    expect((await current(id)).identityConflictAt).not.toBeNull();
+  }],
+])("I3 %s borra el resumen en la misma escritura y el panel no lo muestra", async (_, event) => {
+  const c = await chat();
+  await history(c.id, 0, 45);
+  await summary();
+  expect((await current(c.id)).summaryEnc).not.toBeNull();
+  await event(c.id);
+  expect(await current(c.id)).toMatchObject({ summaryEnc: null, summaryUpToMessageId: null });
+  expect((await chatAgent(c.id)).summary).toBeNull();
+});
+
+it("I3 una fusión cuyo resultado apaga el agente no copia el resumen; el panel no promete uno en un chat apagado", async () => {
+  const p = await chat();
+  await history(p.id, 0, 2);
+  const l = await lid();
+  await db.waChat.update({ where: { id: l.id }, data: { agentMode: "support" } });
+  await history(l.id, 0, 45);
+  await summary();
+  expect((await current(l.id)).summaryEnc).not.toBeNull();
+  const merged = await resolveChat({ jid: p.jid, altJid: l.jid });
+  expect(merged.agentMode).toBe("off");
+  expect(merged).toMatchObject({ summaryEnc: null, summaryUpToMessageId: null });
+  expect((await chatAgent(p.id)).summary).toBeNull();
+});
+
+it("I3 apagar el agente durante la llamada invalida el trabajo en la misma escritura", async () => {
+  const c = await chat();
+  await history(c.id, 0, 45);
+  summarize.mockImplementationOnce(async request => {
+    await setChatMode(c.id, (await current(c.id)).version, "off");
+    expect((await runs(c.id)).map(r => r.outcome)).toEqual(["superseded"]);
+    return fake()(request);
+  });
+  await summary();
+  expect((await runs(c.id)).map(r => r.outcome)).toEqual(["superseded"]);
+  expect((await current(c.id)).summaryEnc).toBeNull();
 });

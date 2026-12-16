@@ -83,7 +83,7 @@ const thread = Array.from({ length: 50 }, (_, i) => ({
   revokedAt: null, text: i === 2 ? "Tengo 12 mesas en Medellín" : "mensaje " + i,
 }));
 const saved = (cutoff: string | null, value = fields({ negocio: "12 mesas en Medellín" }), cutAt?: Date) => ({
-  storage: "full" as const, optedOutAt: null, agentState: "idle" as const, summaryUpToMessageId: cutoff,
+  summaryUpToMessageId: cutoff,
   summaryEnc: encrypt(JSON.stringify({ v: 1, at: "2026-12-01T12:00:00.000Z", fields: value,
     upTo: { id: cutoff ?? "", at: (cutAt ?? thread.find(m => m.id === cutoff)?.sentAt ?? at(0)).toISOString() } })),
 });
@@ -103,11 +103,16 @@ it("usa la ventana intacta si el resumen está apagado, ilegible, no corresponde
   // Cola sólo con mensajes nuestros (m049 es fromMe).
   expect(withSummary(saved("m048"), thread, true)).toEqual({ thread });
   expect(withSummary(saved("m999", undefined, at(999)), thread, true)).toEqual({ thread });
-  // Estados incompatibles: nunca se usa aunque quede un resto guardado.
-  expect(withSummary({ ...saved("m029"), storage: "excluded" }, thread, true)).toEqual({ thread });
-  expect(withSummary({ ...saved("m029"), optedOutAt: new Date() }, thread, true)).toEqual({ thread });
-  expect(withSummary({ ...saved("m029"), agentState: "opted_out" }, thread, true)).toEqual({ thread });
+  // I1: un mensaje del cliente REVOCADO en la cola no cuenta como entrante vigente.
+  const revokedTail = thread.map((m, i) => i === 30 ? { ...m, revokedAt: at(70) } : i > 30 ? { ...m, fromMe: true } : m);
+  expect(withSummary(saved("m029"), revokedTail, true)).toEqual({ thread: revokedTail });
   expect(h.findFirst).not.toHaveBeenCalled();
+});
+
+it("con los resúmenes apagados devuelve exactamente el mismo hilo (el seguimiento queda como en origin/main)", () => {
+  const result = withSummary(saved("m029"), thread, false);
+  expect(result.thread).toBe(thread);
+  expect(result.summary).toBeUndefined();
 });
 
 it("si el resumen termina antes de la ventana lo añade avisando del hueco", () => {

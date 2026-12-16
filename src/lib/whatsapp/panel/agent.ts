@@ -4,6 +4,7 @@ import { agentAvailability } from "../agent/availability";
 import { followUpDue, silenceSince } from "../agent/followUpPolicy";
 import { readSummary, type SummaryFields } from "../agent/summary";
 import { readConnection } from "../store/connection";
+import { summaryAllowedSql } from "../store/chats";
 import { agentStatus, startOfDayIn, type AgentStatus } from "./agentStatus";
 import { deriveConnectionState } from "./connectionState";
 import { PanelError } from "./errors";
@@ -60,9 +61,12 @@ export async function chatAgent(chatId: string, now = new Date()): Promise<Agent
   const support = chat.agentMode === "support" && chat.storage === "full" && !chat.optedOutAt && chat.agentState !== "opted_out";
   const days = settings.followUpDays;
   const plan = support && days.length ? await followUpPlan(chat, days, now) : { pending: false, inFlight: false, next: null };
-  // Nunca en estados incompatibles (excluido, dado de baja), aunque quedara un resto.
-  const visible = settings.summariesEnabled && chat.storage === "full" && !chat.optedOutAt && chat.agentState !== "opted_out";
-  const saved = visible ? readSummary(chat.summaryEnc) : null;
+  // La misma condición «resumible» que generar y guardar (summaryAllowedSql);
+  // y sólo una carga que corresponde al corte vigente.
+  const [allowed] = await db.$queryRaw<{ ok: boolean }[]>`SELECT ${summaryAllowedSql("c")} AS ok FROM "WaChat" c WHERE c.id = ${chat.id}`;
+  const visible = settings.summariesEnabled && !!allowed?.ok;
+  const payload = visible ? readSummary(chat.summaryEnc) : null;
+  const saved = payload && payload.upTo.id === chat.summaryUpToMessageId ? payload : null;
   return {
     status,
     summary: visible ? { at: saved?.at ?? null, fields: saved?.fields ?? null } : null,

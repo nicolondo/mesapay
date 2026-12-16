@@ -6,7 +6,7 @@ import { databaseNow } from "./clock";
 import { ensureLeadForChat } from "../crm";
 import { Prisma, type WaChat } from "@prisma/client";
 import { db } from "@/lib/db";
-import { decrypt, encrypt } from "@/lib/crypto";
+import { decrypt, encrypt, tryDecrypt } from "@/lib/crypto";
 import { chatKind, normalizeJid, phoneFromJid } from "./jid";
 
 type Tx = Prisma.TransactionClient;
@@ -25,10 +25,21 @@ export async function lockChat(tx: Tx, chatId: string) {
  * fusión, desactivación o historial anterior al corte). El llamador ya tiene
  * los chats bloqueados.
  */
+/**
+ * La ÚNICA condición «resumible» (función SQL wa_summary_allowed de la
+ * migración 20261216130000). Se usa para generar, guardar y mostrar; los
+ * disparadores de WaChat borran el resumen de cualquier chat que deje de
+ * cumplirla en la misma escritura.
+ */
+export const summaryAllowedSql = (alias = "c") => Prisma.sql`wa_summary_allowed(${Prisma.raw(alias)}.kind::text,
+  ${Prisma.raw(alias)}.storage::text, ${Prisma.raw(alias)}."optedOutAt", ${Prisma.raw(alias)}."agentState"::text,
+  ${Prisma.raw(alias)}."agentMode"::text, ${Prisma.raw(alias)}."identityConflictAt")`;
+
 export async function dropSummaries(tx: Tx, chatIds: string[], clear = true) {
   if (!chatIds.length) return;
-  await tx.waSummaryRun.updateMany({ where: { chatId: { in: chatIds }, outcome: null },
-    data: { outcome: "superseded", finishedAt: await databaseNow(tx) } });
+  // Filas hijas en orden de id, como la limpieza de vencidos y el disparador.
+  await tx.$executeRaw`UPDATE "WaSummaryRun" SET outcome = 'superseded', "finishedAt" = ${await databaseNow(tx)}
+    WHERE id IN (SELECT id FROM "WaSummaryRun" WHERE "chatId" = ANY(${chatIds}::text[]) AND outcome IS NULL ORDER BY id FOR UPDATE)`;
   if (clear) await tx.waChat.updateMany({ where: { id: { in: chatIds } }, data: { summaryEnc: null, summaryUpToMessageId: null } });
 }
 
@@ -157,6 +168,18 @@ function latest(a: Date | null, b: Date | null) {
   return a && b ? (a > b ? a : b) : a ?? b;
 }
 
+// Carga de resumen (agent/summary.ts) con el corte trasladado. undefined: no
+// es una carga de resumen reconocible y se deja como está.
+function rewriteSummaryCut(summaryEnc: string | null, id: string, at: Date) {
+  const raw = summaryEnc && tryDecrypt(summaryEnc);
+  if (!raw) return undefined;
+  try {
+    const payload = JSON.parse(raw) as { v?: number; upTo?: { id: string; at: string } };
+    if (payload?.v !== 1 || !payload.upTo) return undefined;
+    return encrypt(JSON.stringify({ ...payload, upTo: { id, at: at.toISOString() } }));
+  } catch { return undefined; }
+}
+
 async function mergeMessages(tx: Tx, keep: string, remove: string) {
   // Conservar la copia enlazada al outbox (índice único), y a igualdad la
   // del número. Resolver todas las referencias antes de borrar la otra copia.
@@ -171,9 +194,19 @@ async function mergeMessages(tx: Tx, keep: string, remove: string) {
   await tx.$executeRaw`
     UPDATE "WaAgentRun" r SET "lastInboundMessageId" = p.survivor
     FROM (${pairs}) p WHERE r."chatId" IN (${keep}, ${remove}) AND r."lastInboundMessageId" = p.duplicate`;
+  // El corte del resumen sigue al mensaje superviviente (#684) y la carga
+  // cifrada se reescribe con el mismo corte: puntero y carga siempre coinciden.
+  const moved = await tx.$queryRaw<{ id: string; summaryEnc: string | null; survivor: string; at: Date }[]>`
+    SELECT c.id, c."summaryEnc", p.survivor, a."sentAt" AS at FROM "WaChat" c
+      JOIN (${pairs}) p ON c."summaryUpToMessageId" = p.duplicate JOIN "WaMessage" a ON a.id = p.survivor
+     WHERE c.id IN (${keep}, ${remove})`;
   await tx.$executeRaw`
     UPDATE "WaChat" c SET "summaryUpToMessageId" = p.survivor
     FROM (${pairs}) p WHERE c.id IN (${keep}, ${remove}) AND c."summaryUpToMessageId" = p.duplicate`;
+  for (const row of moved) {
+    const payload = rewriteSummaryCut(row.summaryEnc, row.survivor, row.at);
+    if (payload !== undefined) await tx.waChat.update({ where: { id: row.id }, data: { summaryEnc: payload } });
+  }
   await tx.$executeRaw`
     UPDATE "WaMessage" a SET "revokedAt" = coalesce(a."revokedAt", b."revokedAt"),
       "textEnc" = CASE WHEN a."revokedAt" IS NULL AND b."revokedAt" IS NULL THEN coalesce(a."textEnc", b."textEnc") END,

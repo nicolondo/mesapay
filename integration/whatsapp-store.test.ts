@@ -338,6 +338,9 @@ it("A4 rewires run and summary pointers, retaining the outbox, agent run and str
   const run = await db.waAgentRun.create({ data: {
     chatId: opaque.id, trigger: "inbound", mode: "sales", chatVersionAtStart: 0, model: "test", lastInboundMessageId: first.id,
   } });
+  // Un resumen sólo puede existir en un chat «resumible» (agente encendido):
+  // ambos alias en venta, para que la fusión conserve el modo.
+  await db.waChat.updateMany({ where: { id: { in: [pn.id, opaque.id] } }, data: { agentMode: "sales" } });
   await db.waChat.update({ where: { id: opaque.id }, data: { summaryEnc: encrypt("resumen"), summaryUpToMessageId: first.id } });
   const outgoingRow = await enqueue(outgoing(opaque.id));
   await recordMessage({ ...incoming(opaque.id, outgoingRow.waMessageId), fromMe: true });

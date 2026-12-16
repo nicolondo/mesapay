@@ -32,8 +32,13 @@ export function nextOpening(date: Date, hours: Prisma.JsonValue): Date {
 }
 
 export async function settings(tx: Tx) {
-  return await tx.waAgentSettings.findUnique({ where: { id: "platform" } }) ??
-    tx.waAgentSettings.upsert({ where: { id: "platform" }, create: { id: "platform" }, update: {} });
+  // Sin upsert: ON CONFLICT DO UPDATE esperaría a la fila si otra transacción
+  // la retiene (p. ej. el panel recién creada), aun después de un chat. Con
+  // DO NOTHING nunca espera por una fila confirmada.
+  const row = await tx.waAgentSettings.findUnique({ where: { id: "platform" } });
+  if (row) return row;
+  await tx.waAgentSettings.createMany({ data: [{ id: "platform" }], skipDuplicates: true });
+  return tx.waAgentSettings.findUniqueOrThrow({ where: { id: "platform" } });
 }
 
 export function paused(chat: Pick<WaChat, "agentState" | "pausedReason" | "pausedAt">, config: WaAgentSettings, now: Date) {

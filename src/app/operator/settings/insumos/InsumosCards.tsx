@@ -11,6 +11,8 @@ import { referencePriceUnit } from "@/lib/erp/ingredientPrice";
 import { BASE_UNIT_SYMBOL, type MeasureKind } from "@/lib/erp/units";
 import type { EffectiveIngredientTax } from "@/lib/erp/ingredientTax";
 import { IngredientCostSummary } from "./IngredientCostSummary";
+import { RowActionsMenu } from "../../inventario/RowActionsMenu";
+import { ingredientMenuItems } from "./ingredientRowMenu";
 import { TaxCell, costText } from "./InsumosTable";
 import type { Ingredient } from "./types";
 
@@ -110,30 +112,30 @@ export function InsumosCards({
                   <TaxCell tax={taxOf(i)} />
                 </span>
               </div>
-              {/* Línea 2: lo esencial + el costo, que abre el detalle. */}
-              {/* Si las acciones no caben junto a los datos, bajan a su propia línea (nunca tapan los datos). */}
-              <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[11px] text-op-muted min-w-0">
-                <span className="truncate min-w-0 grow basis-[7rem]">
-                  {[
-                    i.category ?? t("noCategory"),
-                    dimName(i.measureKind),
-                    ...(i.trackInventory === false ? [t("nonInventoriable")] : []),
-                    ...(i.active ? [] : [t("ingredientArchivedBadge")]),
-                    // El número de proveedores, como en la lista anterior.
-                    t("supplierCount", { count: i._count.supplierItems }),
-                  ].join(" · ")}
-                </span>
-                <span className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-x-1">
-                  <button
-                    type="button"
-                    onClick={() => onExpand(isOpen ? null : i.id)}
-                    aria-expanded={isOpen}
-                    aria-label={t("insRowDetails", { name: i.name })}
-                    className="tabular-nums underline underline-offset-2 min-h-[32px] px-1"
-                  >
-                    {cost ?? t("ingredientCostMissing")}
-                  </button>
-                  {/* Editar y Archivar, a la vista como antes de la tabla. */}
+              {/* Línea 2: lo esencial, sin acciones encima que lo corten. */}
+              <div className="truncate text-[11px] text-op-muted">
+                {[
+                  i.category ?? t("noCategory"),
+                  dimName(i.measureKind),
+                  ...(i.trackInventory === false ? [t("nonInventoriable")] : []),
+                  ...(i.active ? [] : [t("ingredientArchivedBadge")]),
+                  // El número de proveedores, como en la lista anterior.
+                  t("supplierCount", { count: i._count.supplierItems }),
+                ].join(" · ")}
+              </div>
+              {/* Línea 3: el costo (abre el detalle) a la izquierda; Movimientos,
+                  Editar y «⋯» (Archivar/Restaurar, Eliminar) a la derecha. */}
+              <div className="flex items-center gap-1 text-[11px] text-op-muted min-w-0">
+                <button
+                  type="button"
+                  onClick={() => onExpand(isOpen ? null : i.id)}
+                  aria-expanded={isOpen}
+                  aria-label={t("insRowDetails", { name: i.name })}
+                  className="min-w-0 truncate tabular-nums underline underline-offset-2 min-h-[32px] -ml-1 px-1 text-left"
+                >
+                  {cost ?? t("ingredientCostMissing")}
+                </button>
+                <span className="ml-auto flex shrink-0 items-center gap-1">
                   {onMovements && (
                     <button
                       type="button"
@@ -152,30 +154,11 @@ export function InsumosCards({
                   >
                     {t("editIngredientAction")}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => onArchive(i)}
-                    disabled={togglingId !== null || busy}
-                    aria-label={t(i.active ? "archiveIngredientNamed" : "restoreIngredientNamed", { name: i.name })}
-                    aria-busy={togglingId === i.id}
-                    className={
-                      "min-h-[32px] px-1.5 rounded-full font-medium disabled:opacity-40 " +
-                      (i.active ? "text-danger hover:bg-danger/10" : "text-ok hover:bg-ok/10")
-                    }
-                  >
-                    {togglingId === i.id ? t("saving") : t(i.active ? "archiveIngredient" : "restoreIngredient")}
-                  </button>
-                  {deletable.has(i.id) && (
-                    <button
-                      type="button"
-                      onClick={() => onDelete(i)}
-                      disabled={togglingId !== null || busy}
-                      aria-label={t("deleteIngredientNamed", { name: i.name })}
-                      className="min-h-[32px] px-1.5 rounded-full font-medium text-danger hover:bg-danger/10 disabled:opacity-40"
-                    >
-                      {t("deleteIngredient")}
-                    </button>
-                  )}
+                  <RowActionsMenu
+                    label={t("rowActionsLabel", { name: i.name })}
+                    items={ingredientMenuItems(i, { t, togglingId, busy, deletable, onArchive, onDelete })}
+                    className="h-8! w-8!"
+                  />
                 </span>
               </div>
               {isOpen && (

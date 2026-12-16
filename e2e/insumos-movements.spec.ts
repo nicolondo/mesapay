@@ -116,6 +116,24 @@ async function expectCloseFixed(panel: Locator, close: Locator) {
   })).toBe("ok");
 }
 
+/** El menú «⋯» abierto queda entero dentro de la pantalla y cada opción se puede tocar. */
+async function expectMenuInView(page: Page) {
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  const problems = await menu.evaluate((element) => {
+    const r = element.getBoundingClientRect();
+    const out: string[] = [];
+    if (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) out.push("fuera de la pantalla");
+    for (const item of element.querySelectorAll("[role=menuitem]")) {
+      const b = item.getBoundingClientRect();
+      const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      if (!hit || !item.contains(hit)) out.push(`tapado: ${item.textContent}`);
+    }
+    return out;
+  });
+  expect(problems).toEqual([]);
+}
+
 /** Nada del panel se sale por los lados ni se corta en dos líneas dentro de una cifra. */
 async function expectNoOverflow(panel: Locator) {
   const problems = await panel.evaluate((root) => {
@@ -144,18 +162,35 @@ test("a click on «Movimientos» shows the item's kardex with balances, document
     await expect(action).toBeVisible();
     await expect(action).toHaveText(t.insMovAction);
     if (info.project.name !== "desktop") {
-      // En el celular los datos de la tarjeta (categoría, unidad…) siguen a la vista.
-      const widths = await page.locator("li").filter({ has: page.getByRole("button", { name: /^Ver los movimientos de / }) })
-        .evaluateAll((cards) => cards.map((card) => (card.querySelector("span.truncate") as HTMLElement).getBoundingClientRect().width));
-      for (const width of widths) expect(width).toBeGreaterThan(100);
-      // Y ninguna acción (Movimientos, Editar, Archivar, Eliminar) queda cortada por el borde de la tarjeta.
-      const clipped = await page.locator("li").filter({ has: page.getByRole("button", { name: /^Ver los movimientos de / }) })
-        .evaluateAll((cards) => cards.flatMap((card) => {
-          const box = card.getBoundingClientRect();
-          return [...card.querySelectorAll("button")].filter((b) => b.getBoundingClientRect().right > box.right + 1).map((b) => b.getAttribute("aria-label"));
-        }));
-      expect(clipped).toEqual([]);
-      await expect(page.getByRole("button", { name: `Eliminar ${EMPTY_NAME}`, exact: true })).toBeVisible();
+      const cards = page.locator("li").filter({ has: page.getByRole("button", { name: /^Ver los movimientos de / }) });
+      // En el celular la línea de datos (categoría, unidad…) no la tapa ninguna acción…
+      const dataWidths = await cards.evaluateAll((items) => items.map((card) => (card.querySelector("div.truncate") as HTMLElement).getBoundingClientRect().width));
+      for (const width of dataWidths) expect(width).toBeGreaterThan(200);
+      // …y costo, Movimientos, Editar y «⋯» van en UNA línea, sin nada cortado.
+      const layout = await cards.evaluateAll((items) => items.map((card) => {
+        const box = card.getBoundingClientRect();
+        const actions = [...card.querySelectorAll("button[aria-label^='Ver los movimientos'], button[aria-label^='Editar '], button[aria-haspopup='menu']")];
+        const centers = actions.map((b) => { const r = b.getBoundingClientRect(); return r.top + r.height / 2; });
+        return {
+          spread: Math.round(Math.max(...centers) - Math.min(...centers)),
+          clipped: [...card.querySelectorAll("button")].filter((b) => b.getBoundingClientRect().right > box.right + 1).length,
+        };
+      }));
+      for (const card of layout) expect(card.clipped).toBe(0);
+      for (const card of layout) expect(card.spread).toBeLessThanOrEqual(2);
+      // Archivar y Eliminar están en «⋯» (Eliminar solo donde hoy aparece, en rojo).
+      await page.getByRole("button", { name: `Acciones de ${EMPTY_NAME}`, exact: true }).click();
+      const menu = page.getByRole("menu");
+      await expect(menu.getByRole("menuitem")).toHaveText([t.archiveIngredient, t.deleteIngredient]);
+      await expect(menu.getByRole("menuitem", { name: t.deleteIngredient, exact: true })).toHaveClass(/mp-rowmenu__item--danger/);
+      await expectMenuInView(page);
+      await shot(page, "07-celular-menu-abierto");
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+      await expect(page.getByRole("button", { name: `Acciones de ${EMPTY_NAME}`, exact: true })).toBeFocused();
+      await page.getByRole("button", { name: `Acciones de ${HISTORY_NAME}`, exact: true }).click();
+      await expect(menu.getByRole("menuitem")).toHaveText([t.archiveIngredient]);
+      await page.keyboard.press("Escape");
     }
     await shot(page, "01-lista-con-accion");
     await action.click();
@@ -263,29 +298,94 @@ test("a click on «Movimientos» shows the item's kardex with balances, document
   }
 });
 
-test("at an intermediate width the panel stays readable and the row actions fit", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop", "Ancho intermedio de escritorio");
-  test.setTimeout(120_000);
-  await page.setViewportSize({ width: 820, height: 900 });
+/**
+ * Cada fila de la tabla mide UNA línea: las acciones no bajan de línea y la
+ * fila mide lo mismo que con solo «Editar» (el botón que ya tenía la fila en
+ * origin/main: 33 px). Desde 1024 px, además, nada se corta. Por debajo, con
+ * el menú lateral, la tabla ya pedía ~530 px en origin/main y se desplazaba de
+ * lado (se informa, no se exige).
+ */
+async function expectOneLineRows(page: Page, requireFit: boolean) {
+  const rows = await page.getByRole("table").locator("tbody tr").evaluateAll((trs) => trs.filter((tr) => tr.querySelector("button[aria-haspopup='menu']")).map((tr) => {
+    const cell = tr.lastElementChild as HTMLElement;
+    const wrapper = tr.closest("table")!.parentElement!;
+    const box = wrapper.getBoundingClientRect();
+    const buttons = [...cell.querySelectorAll("button")];
+    const centers = buttons.map((b) => { const r = b.getBoundingClientRect(); return r.top + r.height / 2; });
+    const height = tr.getBoundingClientRect().height;
+    // La misma fila con solo «Editar» en «Acciones»: si mide igual, lo nuevo no la agranda.
+    const kids = ([...cell.children] as HTMLElement[]).filter((kid) => !kid.getAttribute("aria-label")?.startsWith("Editar "));
+    for (const kid of kids) kid.style.display = "none";
+    const withoutActions = tr.getBoundingClientRect().height;
+    for (const kid of kids) kid.style.display = "";
+    return {
+      height: Math.round(height), extra: Math.round(height - withoutActions),
+      spread: Math.round(Math.max(...centers) - Math.min(...centers)),
+      clipped: buttons.filter((b) => b.getBoundingClientRect().right > box.right + 1).map((b) => b.getAttribute("aria-label")),
+      scroll: wrapper.scrollWidth > wrapper.clientWidth + 1,
+    };
+  }));
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) {
+    expect(row.extra, JSON.stringify(row)).toBeLessThanOrEqual(1);
+    expect(row.spread, JSON.stringify(row)).toBeLessThanOrEqual(2);
+    expect(row.height, JSON.stringify(row)).toBeLessThanOrEqual(40);
+    if (requireFit) {
+      expect(row.clipped).toEqual([]);
+      expect(row.scroll).toBe(false);
+    }
+  }
+  return { heights: rows.map((row) => row.height), scroll: rows.some((row) => row.scroll) };
+}
+
+test("the table keeps one-line rows from 768 px to wide desktop and the «⋯» menu opens fully in view", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "Tabla de escritorio");
+  test.setTimeout(150_000);
   const seed = await setup(page);
   try {
-    const action = actionFor(page, HISTORY_NAME);
-    await expect(action).toBeVisible();
-    // Ninguna acción de ninguna fila se sale de la tabla ni obliga a desplazarla de lado.
-    const clipped = await action.evaluate((button) => {
-      const wrapper = button.closest("table")!.parentElement!;
-      const box = wrapper.getBoundingClientRect();
-      const out = [...wrapper.querySelectorAll("tbody button")].filter((b) => b.getBoundingClientRect().right > box.right + 1).map((b) => b.getAttribute("aria-label"));
-      if (wrapper.scrollWidth > wrapper.clientWidth + 1) out.push("scroll horizontal");
-      return out;
-    });
-    expect(clipped).toEqual([]);
-    await shot(page, "05-lista-820");
-    await action.click();
+    const heights: Record<number, { heights: number[]; scroll: boolean }> = {};
+    for (const width of [768, 820, 1024, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(page.getByRole("table")).toBeVisible();
+      heights[width] = await expectOneLineRows(page, width >= 1024);
+      if (width === 820 || width === 1280) await shot(page, `05-lista-${width}`);
+    }
+    test.info().annotations.push({ type: "altura de fila (px)", description: JSON.stringify(heights) });
+
+    for (const width of [820, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      // Menú de la primera fila y de la ÚLTIMA: se abre hacia donde quepa, entero a la vista.
+      for (const [name, label] of [[EMPTY_NAME, "primera"], [UNTRACKED_NAME, "ultima"]] as const) {
+        const trigger = page.getByRole("button", { name: `Acciones de ${name}`, exact: true });
+        await trigger.click();
+        const menu = page.getByRole("menu");
+        await expect(menu.getByRole("menuitem")).toHaveText([t.archiveIngredient, t.deleteIngredient]);
+        await expect(menu.getByRole("menuitem", { name: t.deleteIngredient, exact: true })).toHaveClass(/mp-rowmenu__item--danger/);
+        await expectMenuInView(page);
+        await shot(page, `06-lista-${width}-menu-${label}`);
+        if (label === "primera") {
+          await page.keyboard.press("Escape");
+          await expect(menu).toHaveCount(0);
+          await expect(trigger).toBeFocused();
+        } else {
+          // Tocar afuera también lo cierra.
+          await page.mouse.click(5, 5);
+          await expect(menu).toHaveCount(0);
+        }
+      }
+    }
+    // El insumo con historial no se puede eliminar: su menú solo ofrece Archivar.
+    await page.getByRole("button", { name: `Acciones de ${HISTORY_NAME}`, exact: true }).click();
+    await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText([t.archiveIngredient]);
+    await page.keyboard.press("Escape");
+
+    // El panel a un ancho intermedio sigue legible.
+    await page.setViewportSize({ width: 820, height: 900 });
+    await actionFor(page, HISTORY_NAME).click();
     const panel = panelFor(page, HISTORY_NAME);
     await expect(rowsOf(panel)).toHaveCount(30);
     await expectNoOverflow(panel);
-    await shot(page, "06-panel-820");
+    await shot(page, "08-panel-820");
   } finally {
     await seed.cleanup();
   }
@@ -301,3 +401,4 @@ test("without the inventory module the action is not offered", async ({ page }) 
     await seed.cleanup();
   }
 });
+

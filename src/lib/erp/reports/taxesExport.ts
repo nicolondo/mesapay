@@ -11,7 +11,7 @@
  *
  * Los textos llegan ya traducidos en `labels`: este módulo no sabe de i18n.
  */
-import { taxRowDay } from "@/lib/dates/exportDay";
+import { taxRowDay, taxRowTime } from "@/lib/dates/exportDay";
 import type { ExportCell, ExportSection } from "@/lib/salesAnalysis/export";
 import type { AuxRow } from "./auxRows";
 import type { CheckResult } from "./taxesChecks";
@@ -20,6 +20,7 @@ import type { DocFact, DrillFacts, DrillTaxKey, LedgerFact, TaxDrill } from "./t
 export type TaxesExportLabels = {
   col: Record<
     | "date"
+    | "time"
     | "document"
     | "reference"
     | "party"
@@ -67,6 +68,13 @@ const text = (value: string | null | undefined): ExportCell => ({ kind: "text", 
  * pedido y compra son instantes → su día en Bogotá; lo demás, el día tal cual.
  */
 const day = (iso: string | null | undefined, docKind?: string | null) => text(taxRowDay(iso, docKind));
+/**
+ * Hora de esos instantes (`taxRowTime`), en su propia columna: como la
+ * pantalla, que los muestra con fecha y hora reales. Con hora de corte, una
+ * venta de la 00:30 del 1.º es del día de negocio anterior y la hora lo
+ * explica; la fecha sigue siendo una fecha de verdad en el Excel.
+ */
+const time = (iso: string | null | undefined, docKind?: string | null) => text(taxRowTime(iso, docKind));
 
 /** Filas de auxiliar (de un renglón o de una revisión) → una sección. */
 export function auxRowsSection(title: string, rows: readonly AuxRow[], labels: TaxesExportLabels): ExportSection {
@@ -112,9 +120,10 @@ export function auxRowsSection(title: string, rows: readonly AuxRow[], labels: T
   return {
     key: "aux",
     title,
-    headers: [c.date, c.document, c.reference, c.party, c.nit, c.rate, c.base, c.value, c.voucher, c.notes],
+    headers: [c.date, c.time, c.document, c.reference, c.party, c.nit, c.rate, c.base, c.value, c.voucher, c.notes],
     rows: rows.map((r) => [
       day(r.dateIso, r.kind === "doc" ? r.docKind : null),
+      time(r.dateIso, r.kind === "doc" ? r.docKind : null),
       text(r.document),
       text(r.reference),
       text(r.party ?? (r.docKind === "invoice" || r.docKind === "credit_note" ? labels.finalConsumer : null)),
@@ -133,7 +142,7 @@ function docsSection(docs: readonly DocFact[], labels: TaxesExportLabels): Expor
   return {
     key: "docs",
     title: labels.sections.docs,
-    headers: [c.taxName, c.origin, c.rate, c.date, c.document, c.reference, c.party, c.nit, c.base, c.tax, c.grossTax, c.nonDeductible],
+    headers: [c.taxName, c.origin, c.rate, c.date, c.time, c.document, c.reference, c.party, c.nit, c.base, c.tax, c.grossTax, c.nonDeductible],
     rows: [...docs]
       .sort((a, b) => a.tax.localeCompare(b.tax) || a.origin.localeCompare(b.origin) || a.dateIso.localeCompare(b.dateIso))
       .map((f) => [
@@ -141,6 +150,7 @@ function docsSection(docs: readonly DocFact[], labels: TaxesExportLabels): Expor
         text(labels.originLabel(f.origin)),
         text(labels.rateLabel(f)),
         day(f.dateIso, f.docKind),
+        time(f.dateIso, f.docKind),
         text(f.document),
         text(f.reference),
         text(f.party ?? (f.docKind === "invoice" || f.docKind === "credit_note" ? labels.finalConsumer : null)),
@@ -207,11 +217,12 @@ function checksSection(checks: readonly CheckResult[], labels: TaxesExportLabels
   for (const k of checks) {
     if (k.count === 0) continue;
     const title = labels.checkTitle(k);
-    if (k.rows.length === 0) rows.push([text(title), day(null), text(null), text(null), text(null), money(k.amountCents)]);
+    if (k.rows.length === 0) rows.push([text(title), day(null), time(null), text(null), text(null), text(null), money(k.amountCents)]);
     for (const r of k.rows) {
       rows.push([
         text(title),
         day(r.dateIso, r.kind === "doc" ? r.docKind : null),
+        time(r.dateIso, r.kind === "doc" ? r.docKind : null),
         text(r.kind === "ledger" ? (r.voucher ?? labels.unnumbered) : (r.document ?? null)),
         text(r.party ?? null),
         text(r.nit ?? null),
@@ -219,7 +230,7 @@ function checksSection(checks: readonly CheckResult[], labels: TaxesExportLabels
       ]);
     }
   }
-  return { key: "checks", title: labels.sections.checks, headers: [c.concept, c.date, c.document, c.party, c.nit, c.value], rows };
+  return { key: "checks", title: labels.sections.checks, headers: [c.concept, c.date, c.time, c.document, c.party, c.nit, c.value], rows };
 }
 
 /** Todo el despliegue: resumen, documentos, libro y revisiones. */

@@ -29,6 +29,7 @@ import type { SaleTaxInput } from "./taxesDocuments";
 import type { DianState, RetentionConceptFull } from "./taxesChecks";
 import type { EngineEntry, EngineOrder } from "./taxesReconcile";
 import { ORIGIN_SOURCE } from "./taxesDrill";
+import { creditNoteFiscalDate } from "../creditNoteLedger";
 import { manualRetentionId } from "../manualRetention";
 import { conceptRateBps } from "../retencionesCore";
 
@@ -217,7 +218,13 @@ export async function loadDianInvoiceStates(
   return out;
 }
 
-/** Notas crédito creadas en el rango que la DIAN todavía no acepta (o rechazó), sin las descartadas. */
+/**
+ * Notas crédito creadas en el rango que la DIAN todavía no acepta (o rechazó),
+ * sin las descartadas. El rango es de días civiles de Bogotá (`fiscal` de
+ * `taxPeriodRanges`) y la fila lleva ese día, con la misma forma que las
+ * aceptadas (`creditNoteFiscalDate` a mediodía UTC): una nota de las 22:00
+ * del 30 es del 30, no del 1.º.
+ */
 export async function loadDianCreditNotes(restaurantId: string, from: Date, to: Date) {
   const rows = await db.creditNote.findMany({
     where: {
@@ -242,7 +249,7 @@ export async function loadDianCreditNotes(restaurantId: string, from: Date, to: 
       id: r.id,
       document: r.documentNumber,
       reference: formatInvoiceNumber(snap, r.originalInvoice.invoiceNumber),
-      dateIso: r.createdAt.toISOString(),
+      dateIso: `${creditNoteFiscalDate(r.createdAt)}T12:00:00.000Z`,
       state: r.dianDocument?.state ?? "to_send",
       taxCents: r.taxCents,
       party: snap?.customer?.name ?? null,

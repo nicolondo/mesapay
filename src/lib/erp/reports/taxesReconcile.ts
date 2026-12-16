@@ -7,9 +7,11 @@
  *   · sinFactura      pedidos cobrados sin factura: el motor les causa el
  *                     impuesto con la tarifa del comercio (`orderSalesTaxSlice`)
  *                     y ninguna factura lo declara;
- *   · corte           documentos que el motor asienta en el DÍA DE NEGOCIO
- *                     (Bogotá + hora de corte) y que por eso caen en otro
- *                     período que el de su fecha (el documental corta en UTC);
+ *   · corte           documentos que el motor asienta en otro período que
+ *                     el documental. Desde que el reporte corta ventas y
+ *                     compras por DÍA DE NEGOCIO (Bogotá + hora de corte,
+ *                     `taxesPeriod.ts`), igual que el motor, queda en cero;
+ *                     se conserva como red de seguridad de la identidad;
  *   · cuentaAnulada   facturas de cuentas que ya no están pagadas: el motor
  *                     sólo causa impuesto de pedidos pagados;
  *   · sinAsiento      documentos de días que todavía no tienen asiento de su

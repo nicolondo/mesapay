@@ -341,7 +341,8 @@ export function carteraDoc(
 
 /**
  * Filas del detalle de impuestos (las mismas del reporte: sección, fecha,
- * documento, NIT, tercero, impuesto o concepto, tarifa, base, valor), una
+ * documento, NIT, tercero, impuesto o concepto, tarifa, base, valor y hora
+ * —que se muestra junto a la fecha—), una
  * sección por bloque con su total; tarifa como texto («19 %»).
  */
 export function taxesDetailDoc(
@@ -353,6 +354,8 @@ export function taxesDetailDoc(
     hasta: string;
     /** Bloques en su orden; salen todos, también vacíos (encabezados + «sin datos»). */
     sectionTitles?: readonly string[];
+    /** Encabezado de la columna Hora (cobro / recepción, junto a la fecha). */
+    timeHeader: string;
   },
 ): ExportDoc {
   const { t, tRep } = opts;
@@ -368,6 +371,7 @@ export function taxesDetailDoc(
   }
   const columns = [
     col(tRep("colDate"), "date"),
+    col(opts.timeHeader, "text"),
     col(t("colDocument"), "text"),
     col(t("colNit"), "text"),
     col(t("colParty"), "text"),
@@ -387,18 +391,18 @@ export function taxesDetailDoc(
       const list = bySection.get(title)!;
       return {
         title,
-        labelColumn: 3,
+        labelColumn: 4,
         columns,
         rows: [
           ...list.map((r) => ({
-            cells: [date(r[1] ? String(r[1]) : null), text(String(r[2] ?? "")), text(String(r[3] ?? "")), text(String(r[4] ?? "")), text(String(r[5] ?? "")), text(String(r[6] ?? "")), money(num(r[7])), money(num(r[8]))],
+            cells: [date(r[1] ? String(r[1]) : null), text(r[9] == null ? "" : String(r[9])), text(String(r[2] ?? "")), text(String(r[3] ?? "")), text(String(r[4] ?? "")), text(String(r[5] ?? "")), text(String(r[6] ?? "")), money(num(r[7])), money(num(r[8]))],
           })),
           // Sin filas no hay total: el bloque dice «sin datos» bajo sus encabezados.
           ...(list.length
             ? [
                 {
                   kind: "total" as const,
-                  cells: [date(null), text(opts.totalLabel), text(""), text(""), text(""), text(""), money(list.reduce((s2, r) => s2 + (num(r[7]) ?? 0), 0)), money(list.reduce((s2, r) => s2 + (num(r[8]) ?? 0), 0))],
+                  cells: [date(null), text(""), text(opts.totalLabel), text(""), text(""), text(""), text(""), money(list.reduce((s2, r) => s2 + (num(r[7]) ?? 0), 0)), money(list.reduce((s2, r) => s2 + (num(r[8]) ?? 0), 0))],
                 },
               ]
             : []),

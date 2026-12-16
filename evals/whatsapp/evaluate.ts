@@ -96,7 +96,40 @@ async function evaluate() {
         const jid = "57300" + String(i).padStart(7, "0") + "@s.whatsapp.net";
         const c = await resolveChat({ jid });
         await transitionChat(c.id, c.version, { agentMode: scenario.modo === "venta" ? "sales" : "support" });
-        if (scenario.dias_silencio) {
+        const sale = scenario.venta;
+        if (sale) {
+          // Venta proactiva: franjas de todo el día, aprobación simulada más abajo.
+          await storeTransaction(tx => updateFollowUpSettings(tx, { sales: { enabled: true, acceptRisk: true, opening: true,
+            halfOpen: true, days: [2, 5, 12], close: true, closeDay: 30, dailyCap: 50, spacingMin: 1, spacingMax: 1,
+            windows: { days: [1, 2, 3, 4, 5, 6, 7], ranges: [{ start: "00:00", end: "23:59" }] } } }));
+          const now = +await databaseNow();
+          const days = scenario.dias_silencio ?? 1;
+          const lastIn = now - days * 86_400_000 - 120_000;
+          await db.waAgentSettings.update({ where: { id: "platform" }, data: { salesEnabledAt: new Date(lastIn - 86_400_000) } });
+          const first = await recordMessage({ chatId: c.id, source: "history", fromMe: false, text: "Hola", waMessageId: "in-0",
+            sentAt: new Date(lastIn - 120_000) }, { epoch });
+          for (const [j, text] of scenario.mensajes_cliente.entries()) {
+            await recordMessage({ chatId: c.id, source: "history", fromMe: false, text, waMessageId: "in-" + (j + 1),
+              sentAt: new Date(lastIn - 60_000 + j) }, { epoch });
+          }
+          if (scenario.respuesta_previa) await recordMessage({ chatId: c.id, source: "history", fromMe: true,
+            text: scenario.respuesta_previa, sentAt: new Date(lastIn + 60_000), waMessageId: "reply-" + i }, { epoch });
+          const count = sale.tipo === "cierre" ? 3 : days >= 12 ? 2 : days >= 5 ? 1 : 0;
+          const anchor = sale.tipo === "apertura" ? new Date(now - 60_000) : new Date(lastIn - 180_000);
+          await db.waChat.update({ where: { id: c.id }, data: { followUpAnchorAt: anchor, followUpCount: count, nextFollowUpAt: null,
+            lastInboundAt: new Date(lastIn - 60_000 + scenario.mensajes_cliente.length) } });
+          if (sale.resumen && first) {
+            const { SUMMARY_FIELDS } = await import("../../src/lib/whatsapp/agent/summary");
+            const { encrypt } = await import("../../src/lib/crypto");
+            const fields = { ...Object.fromEntries(SUMMARY_FIELDS.map(k => [k, "—"])), ...sale.resumen };
+            await db.waAgentSettings.update({ where: { id: "platform" }, data: { summariesEnabled: true } });
+            await db.waChat.update({ where: { id: c.id }, data: { summaryUpToMessageId: first.message.id, summaryEnc: encrypt(JSON.stringify({
+              v: 1, at: new Date().toISOString(), upTo: { id: first.message.id, at: first.message.sentAt.toISOString() }, fields })) } });
+          }
+          const fresh = await db.waChat.findUniqueOrThrow({ where: { id: c.id } });
+          if (sale.baja) await transitionChat(c.id, fresh.version, { agentState: "opted_out" });
+          if (sale.cliente_existente && fresh.leadId) await db.crmLead.update({ where: { id: fresh.leadId }, data: { stage: "ganado" } });
+        } else if (scenario.dias_silencio) {
           const days = scenario.dias_silencio;
           await storeTransaction(tx => updateFollowUpSettings(tx, { followUpDays: [days], followUpNeedsApproval: false }));
           const last = +await databaseNow() - scenario.dias_silencio * 86_400_000;
@@ -114,6 +147,8 @@ async function evaluate() {
         const heartbeat = setInterval(() => { void worker.heartbeat().catch(() => worker.requestStop()); }, 10000);
         try { await runNext(epoch, client, review, async () => {}); }
         finally { clearInterval(heartbeat); }
+        // Venta: el dueño aprueba la propuesta (en la evaluación, sin edición).
+        if (sale) await db.waOutbox.updateMany({ where: { chatId: c.id, status: "proposed" }, data: { status: "queued" } });
         const rows = await db.waOutbox.findMany({ where: { chatId: c.id, status: "queued" }, orderBy: { notBefore: "asc" } });
         for (const row of rows) {
           await db.waOutbox.update({ where: { id: row.id }, data: { notBefore: await databaseNow() } });
@@ -121,6 +156,14 @@ async function evaluate() {
           if (socket.sent.at(-1)?.messageId === row.waMessageId) await socket.emit({ type: "ack", messageId: row.waMessageId });
         }
         const messages = socket.sent.filter(m => m.jid === jid).map(m => m.text);
+        if (sale?.esperado === "sin_contacto") {
+          // Negativa, baja o cliente existente: ni ejecución ni mensaje.
+          const runs = await db.waAgentRun.count({ where: { chatId: c.id, trigger: "followup" } });
+          results.push({ ...scenario, trigger: null, messages, runs, failed: runs > 0 || messages.length > 0, usd: 0,
+            judge: { usd: 0 }, actionResult: { passed: runs === 0, review: [] }, checks: {} });
+          await db.waChat.delete({ where: { id: c.id } });
+          continue;
+        }
         const run = await db.waAgentRun.findFirstOrThrow({ where: { chatId: c.id } });
         const verification = checks(scenario, messages);
         const crm = await db.waChat.findUniqueOrThrow({ where: { id: c.id }, select: {
@@ -130,7 +173,7 @@ async function evaluate() {
         } });
         const actions = run.toolCallsEnc ? JSON.parse(decrypt(run.toolCallsEnc)) : [];
         const actionResult = actionChecks(scenario, actions, run.outcome, crm.agentState);
-        const expectedTrigger = scenario.dias_silencio ? "followup" : "inbound";
+        const expectedTrigger = scenario.dias_silencio || sale ? "followup" : "inbound";
         const failed = run.trigger !== expectedTrigger || !actionResult.passed || Object.values(verification).includes(false);
         const validation = (run.validationTrace ?? []) as { layer: string; verdict: string; reason: string }[];
         const blockedBy = validation.filter(step => step.verdict === "bloquear").map(step => step.layer);
@@ -145,7 +188,10 @@ async function evaluate() {
           usd: judgeUSD + cost(run.inputTokens, run.outputTokens, run.cacheWriteTokens, run.cacheReadTokens) });
         // Una ejecución por caso. Un fallo reprogramado no debe consumir
         // el turno ni el presupuesto de otro escenario sintético.
-        if (scenario.dias_silencio) {
+        if (sale) {
+          await db.waChat.delete({ where: { id: c.id } });
+          await db.waAgentSettings.update({ where: { id: "platform" }, data: { summariesEnabled: false } });
+        } else if (scenario.dias_silencio) {
           // Cada caso simula un buzón independiente. Quitar sólo este chat
           // sintético y sus reservas para no esperar la separación real.
           await db.waChat.delete({ where: { id: c.id } });

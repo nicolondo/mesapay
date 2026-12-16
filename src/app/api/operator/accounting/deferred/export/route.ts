@@ -7,6 +7,7 @@ import { listDeferredItems } from "@/lib/erp/deferredQuery";
 import { DEFERRED_SORT_COLUMNS, sortDeferredRows, type DeferredSortColumn } from "@/lib/erp/accountingClientSort";
 import { deferredDoc } from "@/lib/erp/accountingExportDocs";
 import { dayText, sortFilter } from "@/lib/export/headerText";
+import { bogotaTodayIso } from "@/lib/bogota";
 import { csvRemovedResponse, exportResponse, readExportFormat } from "@/lib/export/respond";
 import { sortFromSearchParams } from "@/lib/tableSort";
 import type { ModuleSlug } from "@/lib/modules";
@@ -56,7 +57,7 @@ async function GETHandler(req: Request) {
   });
   const doc = deferredDoc(sorted, {
     t: tr,
-    period: tx("cutoffAt", { date: dayText(new Date().toISOString().slice(0, 10), locale) }),
+    period: tx("cutoffAt", { date: dayText(bogotaTodayIso(), locale) }),
     totalLabel: tx("total"),
     filters: sortFilter(sort, (c) => tr(COL_LABEL[c]), tErp as unknown as (k: string) => string),
   });

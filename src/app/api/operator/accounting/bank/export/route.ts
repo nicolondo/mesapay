@@ -8,6 +8,7 @@ import { BANK_SORT_COLUMNS, sortBankLines, type BankSortColumn } from "@/lib/erp
 import { bankDoc } from "@/lib/erp/accountingExportDocs";
 import { centsToNumber } from "@/lib/erp/ledgerCents";
 import { dayText, sortFilter } from "@/lib/export/headerText";
+import { bogotaTodayIso } from "@/lib/bogota";
 import { EXPORT_MAX_ROWS, csvRemovedResponse, exportResponse, readExportFormat } from "@/lib/export/respond";
 import { sortFromSearchParams } from "@/lib/tableSort";
 import type { ModuleSlug } from "@/lib/modules";
@@ -59,7 +60,7 @@ async function GETHandler(req: Request) {
   }));
   const doc = bankDoc(sortBankLines(lines, sort, { locale }), {
     t: tr,
-    period: tx("cutoffAt", { date: dayText(new Date().toISOString().slice(0, 10), locale) }),
+    period: tx("cutoffAt", { date: dayText(bogotaTodayIso(), locale) }),
     totalLabel: tx("total"),
     filters: sortFilter(sort, (c) => tr(COL_LABEL[c]), tr),
   });

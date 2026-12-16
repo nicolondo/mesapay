@@ -7,6 +7,7 @@ import { listAssets } from "@/lib/erp/activosQuery";
 import { ASSET_SORT_COLUMNS, sortAssetRows, type AssetSortColumn } from "@/lib/erp/accountingClientSort";
 import { assetsDoc } from "@/lib/erp/accountingExportDocs";
 import { dayText, sortFilter } from "@/lib/export/headerText";
+import { bogotaTodayIso } from "@/lib/bogota";
 import { csvRemovedResponse, exportResponse, readExportFormat } from "@/lib/export/respond";
 import { sortFromSearchParams } from "@/lib/tableSort";
 import type { ModuleSlug } from "@/lib/modules";
@@ -49,7 +50,7 @@ async function GETHandler(req: Request) {
   const tr = t as unknown as (key: string, values?: Record<string, string | number>) => string;
   const doc = assetsDoc(sortAssetRows(assets, sort, { locale }), {
     t: tr,
-    period: tx("cutoffAt", { date: dayText(new Date().toISOString().slice(0, 10), locale) }),
+    period: tx("cutoffAt", { date: dayText(bogotaTodayIso(), locale) }),
     totalLabel: tx("total"),
     filters: sortFilter(sort, (c) => tr(COL_LABEL[c]), tr),
   });

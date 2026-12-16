@@ -72,14 +72,16 @@ export type ExportDoc = {
 };
 
 export const text = (v: string | null | undefined): ExportCell => ({ k: "text", v: v ?? null });
-export const money = (cents: number | null | undefined): ExportCell => ({ k: "money", cents: cents ?? null });
+/** `-0` (p. ej. `-consumo` con consumo 0) se guarda como 0: nunca «-$ 0». */
+const noNegZero = (n: number | null | undefined): number | null => (n == null ? null : n === 0 ? 0 : n);
+export const money = (cents: number | null | undefined): ExportCell => ({ k: "money", cents: noNegZero(cents) });
 export const date = (iso: string | Date | null | undefined): ExportCell => ({
   k: "date",
   iso: iso == null ? null : iso instanceof Date ? iso.toISOString() : iso,
 });
-export const int = (v: number | null | undefined): ExportCell => ({ k: "int", v: v ?? null });
-export const pct = (v: number | null | undefined): ExportCell => ({ k: "pct", v: v ?? null });
-export const dec = (v: number | null | undefined): ExportCell => ({ k: "dec", v: v ?? null });
+export const int = (v: number | null | undefined): ExportCell => ({ k: "int", v: noNegZero(v) });
+export const pct = (v: number | null | undefined): ExportCell => ({ k: "pct", v: noNegZero(v) });
+export const dec = (v: number | null | undefined): ExportCell => ({ k: "dec", v: noNegZero(v) });
 
 export const col = (header: string, kind: CellKind, width?: number): ExportColumn => ({ header, kind, width });
 

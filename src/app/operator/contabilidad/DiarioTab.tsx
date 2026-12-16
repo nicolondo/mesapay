@@ -221,7 +221,7 @@ export function DiarioTab({
             </p>
           )}
         </div>
-        <span className="flex flex-wrap items-center gap-3 shrink-0">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
           <ExportMenu href={exportHref} />
           {/* Cierre por mes con la vista del año entero (numeración, candado,
               cierre del ejercicio). Los controles de acá siguen funcionando. */}

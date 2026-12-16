@@ -212,6 +212,21 @@ async function login(page: Page, email: string, password: string) {
   expect(res.ok()).toBe(true);
 }
 
+/**
+ * URL con la que «Exportar» › Excel pide el archivo (lleva los filtros y el
+ * orden de la lista). Espera la descarga para no dejar el menú a medias.
+ */
+async function exportUrl(page: Page, path: string): Promise<string> {
+  const X = es.accountingExport!;
+  const request = page.waitForRequest((r) => r.url().includes(path));
+  await page.getByRole("button", { name: X.export!, exact: true }).first().click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: X.excel! }).click();
+  const url = (await request).url();
+  await download;
+  return url;
+}
+
 /** Borde derecho del TEXTO de un elemento (no de su caja). */
 async function textRight(el: Locator) {
   return el.evaluate((node) => {
@@ -309,8 +324,7 @@ test("escritorio: las 8 listas ordenan y cada encabezado numérico queda sobre s
   await expect(firstRowTotal).toContainText(/3[.,]850[.,]000/);
   const hRight = await textRight(header.getByRole("button", { name: new RegExp(`^${L.expColTotal}:`) }).locator(`span:text-is("${L.expColTotal}")`));
   expect(Math.abs(hRight - (await textRight(firstRowTotal)))).toBeLessThanOrEqual(6);
-  const exportHref = await page.getByRole("link", { name: L.exportCsv ?? "Exportar CSV" }).first().getAttribute("href").catch(() => null);
-  if (exportHref) expect(exportHref).toContain("sort=total");
+  expect(await exportUrl(page, "/api/operator/accounting/export?")).toContain("sort=total&dir=desc");
   await page.screenshot({ path: shotPath(info, "1-gastos-total-desc") });
 
   // 2. PYG por categoría (tabla de #693 con colgroup/tfoot).
@@ -328,7 +342,7 @@ test("escritorio: las 8 listas ordenan y cada encabezado numérico queda sobre s
   await expect(page.getByText("Ajustes huérfanos de prueba")).toBeVisible();
   await page.screenshot({ path: shotPath(info, "3-plan-cuentas-nombre") });
 
-  // 4. Comprobantes: total desc, «Cargar más» sin repetidos, filtro y CSV conservan el orden.
+  // 4. Comprobantes: total desc, «Cargar más» sin repetidos, filtro y exportación conservan el orden.
   await page.goto(`/operator/contabilidad/comprobantes?desde=${MONTH}-01&hasta=${MONTH}-31`);
   const book = page.locator(".report-table");
   await sortNumericColumn(page, book, L.comp.colTotal!, info, "4-comprobantes-total-desc");
@@ -338,7 +352,7 @@ test("escritorio: las 8 listas ordenan y cada encabezado numérico queda sobre s
   const vouchers = await book.locator("tbody tr td:first-child").allTextContents();
   const numbered = vouchers.filter((v) => /\d/.test(v));
   expect(new Set(numbered).size).toBe(numbered.length);
-  expect(await page.getByRole("link", { name: L.comp.exportCsv! }).getAttribute("href")).toContain("sort=total&dir=desc");
+  expect(await exportUrl(page, "/api/operator/accounting/entries/export?")).toContain("sort=total&dir=desc");
   await page.getByPlaceholder(L.comp.searchPlaceholder!).fill("café");
   await page.getByRole("button", { name: L.comp.filter!, exact: true }).click();
   await expect(page).toHaveURL(/q=caf.*sort=total&dir=desc|sort=total&dir=desc.*q=caf/);

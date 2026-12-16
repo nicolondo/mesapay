@@ -12,7 +12,7 @@ import {
 } from "@/lib/erp/accountingData";
 import { reportingPaymentMethod } from "@/lib/payments/methods";
 import { expenseBaseCents, expensePayableCents, isExpenseDocumentType } from "@/lib/erp/expenseTax";
-import { bogotaTodayIso } from "@/lib/bogota";
+import { bogotaBusinessDateIso, bogotaTodayIso } from "@/lib/bogota";
 import {
   expenseListWhere,
   hasExpenseFilters,
@@ -40,8 +40,9 @@ export const dynamic = "force-dynamic";
 const GATE: ModuleSlug[] = ["accounting"];
 const BOOKS = ["sales", "purchases", "expenses", "pnl"] as const;
 
+/** Día civil en Bogotá, como lo muestra la pantalla (no el día UTC: una venta a las 8 p. m. es de ese día). */
 function isoDate(d: Date | null): string | null {
-  return d ? d.toISOString().slice(0, 10) : null;
+  return d ? bogotaBusinessDateIso(d) : null;
 }
 
 /**

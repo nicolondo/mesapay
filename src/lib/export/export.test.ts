@@ -47,6 +47,16 @@ describe("exportFilename", () => {
   });
 });
 
+describe("celdas numéricas", () => {
+  it("un cero negativo (−consumo con consumo 0) se guarda como 0: nada de «-$ 0»", () => {
+    expect(Object.is((money(-0) as { cents: number }).cents, 0)).toBe(true);
+    expect(Object.is((int(-0) as { v: number }).v, 0)).toBe(true);
+    expect(Object.is((pct(-0) as { v: number }).v, 0)).toBe(true);
+    expect((money(-150) as { cents: number }).cents).toBe(-150);
+    expect((money(null) as { cents: null }).cents).toBeNull();
+  });
+});
+
 describe("sheetName", () => {
   it("≤ 31 caracteres, sin caracteres prohibidos y único", () => {
     const used = new Set<string>();

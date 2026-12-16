@@ -213,7 +213,10 @@ test("aviso en singular al pasar a preliminar con un insumo sin contar", async (
   }
 });
 
-test("accesibilidad del aviso: foco, Escape y ciclo Tab", async ({ page }) => {
+test("accesibilidad del aviso: foco, Escape y ciclo Tab", async ({ page, browserName }) => {
+  // WebKit en macOS no lleva el Tab a los botones (preferencia del sistema) y
+  // el aviso solo da la vuelta en los extremos: el ciclo se prueba en Chromium.
+  test.skip(browserName === "webkit", "WebKit no enfoca botones con Tab por defecto");
   test.setTimeout(90_000);
   const seed = await seedCount([{ name: "Arroz", qty: 10_000 }, { name: "Harina", qty: 6000 }]);
   try {

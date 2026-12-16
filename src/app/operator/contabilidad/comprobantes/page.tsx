@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ExportMenu } from "@/components/export/ExportMenu";
 import { getTranslations } from "next-intl/server";
 import { ComprobantesClient } from "./ComprobantesClient";
 import { loadComprobantesContext } from "./gate";
@@ -37,8 +38,9 @@ export default async function ComprobantesPage({
   if (sp.sort) sortParams.set("sort", sp.sort);
   if (sp.dir) sortParams.set("dir", sp.dir);
   const sort = parseEntrySort(sortParams);
-  // El archivo sale en el orden elegido en la lista (si lo hay).
+  // El archivo sale con la búsqueda y el orden de la lista (si los hay).
   const exportParams = new URLSearchParams({ desde, hasta });
+  if (q) exportParams.set("q", q);
   writeSortParams(exportParams, sort);
   const exportHref = `/api/operator/accounting/entries/export?${exportParams.toString()}`;
 
@@ -55,9 +57,7 @@ export default async function ComprobantesPage({
           </Link>
         </div>
         <div className="flex gap-2 shrink-0">
-          <a href={exportHref} className="mp-btn mp-btn--ghost px-4">
-            {t("exportCsv")}
-          </a>
+          <ExportMenu href={exportHref} />
           <Link href={`${LIST_PATH}/nuevo`} className="mp-btn mp-btn--primary px-4">
             {t("newEntry")}
           </Link>

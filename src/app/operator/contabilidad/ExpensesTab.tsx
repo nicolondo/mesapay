@@ -38,6 +38,7 @@ import { SortHeaderButton } from "@/components/table/SortableTh";
 import { SupplierCombobox } from "@/components/suppliers/SupplierCombobox";
 import { AccountCombobox } from "@/components/accounts/AccountCombobox";
 import { Icon } from "@/components/ui/Icon";
+import { ExportMenu } from "@/components/export/ExportMenu";
 import type { ExpenseDto, SupplierRef } from "./ExpenseSheet";
 
 /* ───────────────────────────── Tipos ───────────────────────────────── */
@@ -316,9 +317,7 @@ export function ExpensesTab({
             <Icon name="plus" width={16} height={16} />
             {t("newExpense")}
           </button>
-          <a href={exportHref} className="mp-btn mp-btn--secondary" title={t("expExportHint")}>
-            {t("exportCsv")}
-          </a>
+          <ExportMenu href={exportHref} title={t("expExportHint")} />
         </div>
       </div>
 

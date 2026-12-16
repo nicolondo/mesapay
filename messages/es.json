@@ -367,7 +367,7 @@
         "f3t": "Partida doble sobre el PUC",
         "f3d": "Ventas, compras, gastos y nómina se vuelven asientos cada madrugada, bajo NIIF Grupo 2. Estado de resultado y libros oficiales al día.",
         "f4t": "Tu contador revisa en vez de digitar",
-        "f4d": "Entra con su propio usuario, cierra el mes con candado, exporta todo en CSV y descarga la exógena en XML para la DIAN.",
+        "f4d": "Entra con su propio usuario, cierra el mes con candado, exporta los libros y reportes a Excel o PDF y descarga la exógena en XML para la DIAN.",
         "shot1": "Estado de resultado del mes con ingresos, costos, gastos y resultado del período"
       },
       "pulso": {
@@ -2811,7 +2811,7 @@
   "opCartera": {
     "hubCategory": "Comerciales",
     "hubName": "Cartera (CxC/CxP)",
-    "hubDesc": "Cuentas por cobrar y por pagar por tercero, con antigüedad, extracto y CSV.",
+    "hubDesc": "Cuentas por cobrar y por pagar por tercero, con antigüedad, extracto y exportación a Excel o PDF.",
     "title": "Cartera",
     "subtitle": "Saldos por tercero al {date}. Abrí un tercero para ver su extracto documento a documento.",
     "printTitle": "Cartera por cobrar y por pagar",
@@ -2884,7 +2884,7 @@
   },
   "opReportes": {
     "hubTitle": "Todos los reportes",
-    "hubIntro": "Libros y reportes contables del comercio: consultar, exportar a CSV e imprimir.",
+    "hubIntro": "Libros y reportes contables del comercio: consultar, exportar a Excel o PDF e imprimir.",
     "catContables": "Contables",
     "catFinancieros": "Financieros",
     "catTributarios": "Tributarios",
@@ -2911,7 +2911,7 @@
     "rPnl": "PYG operativo",
     "rPnlDesc": "Ventas, costos y gastos del mes armados desde la operación, sin pasar por el libro.",
     "rBooks": "Libros de ventas y compras",
-    "rBooksDesc": "Facturas emitidas y compras del mes, exportables a CSV.",
+    "rBooksDesc": "Facturas emitidas y compras del mes, exportables a Excel o PDF.",
     "backToReports": "Reportes",
     "apply": "Aplicar",
     "from": "Desde",
@@ -2929,7 +2929,6 @@
     "nextWeek": "Semana siguiente",
     "periodEditDates": "Editar las fechas",
     "weekNumber": "Semana {n}",
-    "exportCsv": "Exportar CSV",
     "print": "Imprimir",
     "checkTitle": "Verificación",
     "balancedOk": "Cuadrado ✓",
@@ -7281,7 +7280,6 @@
     "title": "Comprobantes de contabilidad",
     "intro": "Todos los asientos del comercio con su número consecutivo, fecha, origen y total. Cada comprobante detalla sus débitos y créditos.",
     "newEntry": "Nuevo comprobante",
-    "exportCsv": "Exportar CSV",
     "backToAccounting": "Volver a contabilidad",
     "searchPlaceholder": "Buscar por número o descripción…",
     "from": "Desde",
@@ -8422,7 +8420,6 @@
     "chartIssue_duplicate": "código repetido",
     "chartIssue_no_name": "falta el nombre de la cuenta",
     "chartNewOpen": "Nueva cuenta",
-    "chartExportCta": "Exportar CSV",
     "chartNewTitle": "Nueva cuenta",
     "chartNewClose": "Cerrar",
     "chartParentLabel": "Cuenta madre",
@@ -8553,8 +8550,6 @@
     "catTotal": "Total",
     "bookSales": "Ventas",
     "bookPurchases": "Compras",
-    "exportCsv": "Exportar CSV",
-    "exportExpensesCsv": "Exportar gastos (CSV)",
     "repDownloadExcel": "Descargar Excel para el contador",
     "repDownloadHint": "Un archivo con Ventas, Retenciones, Gastos, Costos de ventas e Inventarios.",
     "repSheetSales": "Ventas",
@@ -9695,7 +9690,18 @@
     "bulkTaxApplyConfirmOutside": "Aplicar a {count} insumos · {outside} fuera del filtro",
     "bulkPartialFailed": "{count, plural, one {Se aplicó a # insumo y después falló. Vuelve a intentarlo con el resto.} other {Se aplicó a # insumos y después falló. Vuelve a intentarlo con el resto.}}",
     "colActions": "Acciones",
-    "tableSortTooMany": "Hay demasiados comprobantes para ordenarlos por esa columna: se muestran en el orden del libro. Acota las fechas para ordenarlos."
+    "tableSortTooMany": "Hay demasiados comprobantes para ordenarlos por esa columna: se muestran en el orden del libro. Acota las fechas para ordenarlos.",
+    "bookSalesTitle": "Libro de ventas",
+    "bookPurchasesTitle": "Libro de compras",
+    "csvConcept": "Concepto",
+    "expensesExportTitle": "Gastos",
+    "pnlExportTitle": "Estado de pérdidas y ganancias (PYG)",
+    "pnlPctMargin": "% margen",
+    "pnlPctOfSales": "% de ventas",
+    "chartColNature": "Naturaleza",
+    "chartColPostable": "Imputable",
+    "chartColActive": "Activa",
+    "bookExpensesExport": "Libro de gastos del mes"
   },
   "opDian": {
     "title": "Facturación electrónica DIAN",
@@ -11552,7 +11558,6 @@
     "next": "Siguientes",
     "showing": "{from}–{to} de {total}",
     "exportXlsx": "Excel",
-    "exportCsv": "CSV",
     "findings": "{count, plural, one {# punto por revisar} other {# puntos por revisar}}",
     "allClear": "Todo en orden ({count} revisiones)",
     "whatToDo": "Qué hacer:",
@@ -12563,7 +12568,6 @@
     "pageNext": "Siguiente",
     "pageLabel": "Página {page} de {pages}",
     "downloadExcel": "Descargar Excel",
-    "downloadCsv": "Descargar CSV",
     "downloadMore": "Más formatos de descarga",
     "note": "Compras: facturas y órdenes de compra recibidas, total o parcialmente, por lo recibido y por su fecha de recepción; los borradores, las enviadas sin recibir y las anuladas no cuentan. Gastos: los no recurrentes con proveedor, por su fecha contable. Última compra: la más reciente hasta hoy, aunque sea anterior al período. Saldo por pagar: el de hoy, el mismo de Cartera. Los proveedores inactivos salen solo si tuvieron compras en el período, tienen saldo o te dieron acuerdos comerciales en el período.",
     "csvNote": "Informe de proveedores · {period} ({months, plural, =1 {1 mes} other {# meses}}) · {basis} · {include}",
@@ -12777,7 +12781,6 @@
     "noAgreement": "Sin concepto",
     "totalLabel": "Total",
     "downloadExcel": "Descargar Excel",
-    "downloadCsv": "Descargar CSV",
     "downloadMore": "Más formatos",
     "sheetSummary": "Resumen",
     "sheetSuppliers": "Proveedores",
@@ -13527,6 +13530,9 @@
     "errTooLarge": "El reporte tiene demasiadas filas para exportarlo en {format}. Acota el periodo o los filtros.",
     "errFailed": "No se pudo exportar. Intenta de nuevo.",
     "total": "Total",
-    "cutoffAt": "Corte al {date}"
+    "cutoffAt": "Corte al {date}",
+    "search": "Búsqueda",
+    "yes": "Sí",
+    "no": "No"
   }
 }

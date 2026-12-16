@@ -83,14 +83,16 @@ export async function loadRenderContext(restaurantId: string, country: string | 
 }
 
 /** Descarga del documento; 413 si supera el límite del formato. */
-export async function renderExport(doc: ExportDoc, format: ExportFormat, ctx: RenderContext): Promise<Response> {
+/** 413 con el tamaño y el límite si el documento no cabe en el formato; si cabe, null. */
+export function tooLargeResponse(doc: ExportDoc, format: ExportFormat): Response | null {
   const rows = docRowCount(doc);
-  if (rows > EXPORT_MAX_ROWS[format]) {
-    return NextResponse.json({ error: "too_large", format, rows, limit: EXPORT_MAX_ROWS[format] }, { status: 413 });
-  }
-  const body = format === "pdf" ? await renderPdf(doc, ctx) : await renderXlsx(doc, ctx);
-  const filename = exportFilename(doc.fileBase, ctx.restaurantName, format);
-  return new Response(new Uint8Array(body), {
+  if (rows <= EXPORT_MAX_ROWS[format]) return null;
+  return NextResponse.json({ error: "too_large", format, rows, limit: EXPORT_MAX_ROWS[format] }, { status: 413 });
+}
+
+/** Descarga del archivo con el nombre saneado (`exportFilename`) y sin caché. */
+export function attachmentResponse(body: Uint8Array<ArrayBuffer>, format: ExportFormat, filename: string): Response {
+  return new Response(body, {
     status: 200,
     headers: {
       "Content-Type": CONTENT_TYPE[format],
@@ -99,6 +101,13 @@ export async function renderExport(doc: ExportDoc, format: ExportFormat, ctx: Re
       "X-Content-Type-Options": "nosniff",
     },
   });
+}
+
+export async function renderExport(doc: ExportDoc, format: ExportFormat, ctx: RenderContext): Promise<Response> {
+  const tooLarge = tooLargeResponse(doc, format);
+  if (tooLarge) return tooLarge;
+  const body = format === "pdf" ? await renderPdf(doc, ctx) : await renderXlsx(doc, ctx);
+  return attachmentResponse(new Uint8Array(body), format, exportFilename(doc.fileBase, ctx.restaurantName, format));
 }
 
 /** Atajo para las rutas: contexto + documento → respuesta. */

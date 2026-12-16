@@ -1,7 +1,7 @@
 // Libro de comprobantes ordenado por columna, contra PostgreSQL real:
 // URL con basura (B1), paginación completa sin repetidos ni huecos con
 // empates (I2), conjunto por encima del tope (sin bucles), «Origen» por
-// etiqueta (I4) y CSV en el mismo orden que la lista (I3).
+// etiqueta (I4) y Excel en el mismo orden que la lista (I3).
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -9,6 +9,7 @@ import type { LedgerAccountNature, LedgerAccountType } from "@prisma/client";
 import { db } from "../src/lib/db";
 import { GET as listEntriesRoute } from "../src/app/api/operator/accounting/entries/route";
 import { GET as exportEntriesRoute } from "../src/app/api/operator/accounting/entries/export/route";
+import { dataRows, xlsxSheets } from "../src/test/exportResponse";
 
 const url = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
 if (!["127.0.0.1", "localhost"].includes(url.hostname) || !/^\/mesapay_.*(?:validation|test)$/.test(url.pathname)) {
@@ -164,17 +165,18 @@ describe("GET /api/operator/accounting/entries con orden", () => {
     expect(seen).toEqual([...seen].sort(collator.compare));
   });
 
-  it("I3: el CSV sale en el mismo orden que la lista", async () => {
+  it("I3: el Excel sale en el mismo orden que la lista", async () => {
     const list = await walk(`${RANGE}&sort=total&dir=desc`);
     const res = await exportEntriesRoute(
-      new Request("http://localhost/api/operator/accounting/entries/export?desde=2026-10-01&hasta=2026-10-31&sort=total&dir=desc"),
+      new Request("http://localhost/api/operator/accounting/entries/export?desde=2026-10-01&hasta=2026-10-31&sort=total&dir=desc&format=xlsx"),
     );
     expect(res.status).toBe(200);
-    const csv = (await res.text()).replace(/^﻿/, "");
-    const rows = csv.trim().split(/\r?\n/).slice(1).map((l) => l.split(";"));
-    // Cada comprobante ocupa dos filas (una por línea); la glosa identifica al asiento.
-    const memoCol = rows[0]!.findIndex((c) => /^"?Asiento /.test(c));
-    const memos = rows.map((r) => r[memoCol]!.replace(/^"|"$/g, "")).filter((m, i, all) => i === 0 || m !== all[i - 1]);
+    const [sheet] = await xlsxSheets(res);
+    // Cada comprobante ocupa sus líneas y un subtotal; la glosa (4.ª columna) identifica al asiento.
+    const memos = dataRows(sheet!)
+      .map((r) => r[3])
+      .filter((m): m is string => typeof m === "string" && m.startsWith("Asiento "))
+      .filter((m, i, all) => i === 0 || m !== all[i - 1]);
     const byId = new Map(list.pages.flatMap((p) => p.entries).map((e) => [e.id, e.memo]));
     expect(memos).toEqual(list.ids.map((id) => byId.get(id)));
   });

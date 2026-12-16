@@ -5,7 +5,8 @@ import { defaultLocale, isLocale } from "@/i18n/config";
 import { db } from "@/lib/db";
 import { getCurrencyForCountry } from "@/lib/billing/countries";
 import { getErpContext, isDenied } from "@/lib/erp/access";
-import { csvRemovedResponse, exportResponse } from "@/lib/export/respond";
+import { attachmentResponse, csvRemovedResponse, exportResponse, tooLargeResponse } from "@/lib/export/respond";
+import { exportFilename } from "@/lib/export/reportDoc";
 import { searchParamsToObject } from "@/lib/erp/reports/params";
 import { todayIso } from "@/lib/erp/reports/period";
 import {
@@ -14,17 +15,11 @@ import {
   parseSupplierReportQuery,
   supplierReportTotals,
 } from "@/lib/erp/reports/supplierReport";
-import {
-  supplierReportDoc,
-  supplierReportFilename,
-  supplierReportXlsx,
-} from "@/lib/erp/reports/supplierReportExport";
+import { supplierReportDoc, supplierReportXlsx } from "@/lib/erp/reports/supplierReportExport";
 import { loadSupplierReportRows } from "@/lib/erp/reports/supplierReportQueries";
 import type { ModuleSlug } from "@/lib/modules";
 
 export const dynamic = "force-dynamic";
-
-const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 /** Abre con Compras O con Contabilidad: mismo criterio que la pantalla. */
 const GATE: ModuleSlug[] = ["purchasing", "accounting"];
@@ -85,16 +80,14 @@ async function GETHandler(req: Request) {
     query,
   };
 
-  if (format === "pdf") return exportResponse(supplierReportDoc(rows, totals, exportCtx), "pdf", ctx);
+  // Mismo documento (y mismo límite de filas) para los dos formatos; el Excel
+  // conserva su hoja «Información» propia.
+  const doc = supplierReportDoc(rows, totals, exportCtx);
+  const tooLarge = tooLargeResponse(doc, format);
+  if (tooLarge) return tooLarge;
+  if (format === "pdf") return exportResponse(doc, "pdf", ctx);
   const body = await supplierReportXlsx(rows, totals, exportCtx);
-  return new Response(new Uint8Array(body), {
-    status: 200,
-    headers: {
-      "Content-Type": XLSX_TYPE,
-      "Content-Disposition": `attachment; filename="${supplierReportFilename(query.period, "xlsx")}"`,
-      "Cache-Control": "no-store",
-    },
-  });
+  return attachmentResponse(new Uint8Array(body), "xlsx", exportFilename(doc.fileBase, tenant?.name ?? "", "xlsx"));
 }
 
 export const GET = secureApi(GETHandler);

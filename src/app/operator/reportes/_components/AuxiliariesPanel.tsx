@@ -1,5 +1,6 @@
 "use client";
 
+import { ExportMenu } from "@/components/export/ExportMenu";
 import Link from "next/link";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
@@ -29,7 +30,7 @@ import { StatusIcon } from "./StatusBadge";
  *    cifra del renglón padre: cuadra ✓ o no cuadra (no debería pasar).
  *  · Enlaces: el número del documento abre el documento fuente; el
  *    comprobante abre el asiento del libro.
- *  · Descarga CSV / Excel de las filas del renglón.
+ *  · Exportar (Excel o PDF) de las filas del renglón.
  */
 type AuxResponse = {
   kind: "docs" | "ledger" | "check";
@@ -381,12 +382,7 @@ export function AuxiliariesPanel({
               </button>
             </>
           )}
-          <a className="mp-btn mp-btn--ghost mp-btn--sm" href={`${endpoint}?${qs({ ...query, nodo: nodeId, format: "xlsx" })}`} download>
-            {t("exportXlsx")}
-          </a>
-          <a className="mp-btn mp-btn--ghost mp-btn--sm" href={`${endpoint}?${qs({ ...query, nodo: nodeId, format: "csv" })}`} download>
-            {t("exportCsv")}
-          </a>
+          <ExportMenu href={`${endpoint}?${qs({ ...query, nodo: nodeId })}`} />
         </span>
       </div>
     </div>

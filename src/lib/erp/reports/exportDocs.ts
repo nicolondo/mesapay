@@ -171,7 +171,7 @@ export function generalLedgerDoc(
         cells: [
           text([m.voided ? t("voided") : null, m.memo].filter(Boolean).join(" · ")),
           date(m.date.slice(0, 10)),
-          text(formatVoucherNumber(m.voucherNumber) ?? t("unnumbered")),
+          text(formatVoucherNumber(m.voucherNumber) || t("unnumbered")),
           text(opts.sourceLabel(m.source)),
           text(""),
           money(m.debitCents),
@@ -244,7 +244,7 @@ export function dailyBookDoc(
     };
   }
   const rows: ExportRow[] = book.entries.flatMap((e) => {
-    const head = [date(e.date.slice(0, 10)), text(formatVoucherNumber(e.voucherNumber) ?? t("unnumbered")), text(opts.sourceLabel(e.source))];
+    const head = [date(e.date.slice(0, 10)), text(formatVoucherNumber(e.voucherNumber) || t("unnumbered")), text(opts.sourceLabel(e.source))];
     return [
       ...e.lines.map((l) => ({
         cells: [...head, text([e.voided ? t("voided") : null, l.memo ?? e.memo].filter(Boolean).join(" · ")), text(l.accountCode), text(l.accountName), money(l.debitCents), money(l.creditCents)],

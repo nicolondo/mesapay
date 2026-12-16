@@ -367,7 +367,7 @@
         "f3t": "Double entry on the PUC",
         "f3d": "Sales, purchases, expenses and payroll become journal entries every night, under IFRS for SMEs (Group 2). Income statement and official books always current.",
         "f4t": "Your accountant reviews instead of typing",
-        "f4d": "They sign in with their own user, lock the month at close, export everything as CSV and download the exógena report in XML for the DIAN.",
+        "f4d": "They sign in with their own user, lock the month at close, export the books and reports to Excel or PDF and download the exógena report in XML for the DIAN.",
         "shot1": "Monthly income statement with revenue, costs, expenses and result for the period"
       },
       "pulso": {
@@ -2811,7 +2811,7 @@
   "opCartera": {
     "hubCategory": "Commercial",
     "hubName": "Receivables & payables",
-    "hubDesc": "Accounts receivable and payable by partner, with aging, statement and CSV.",
+    "hubDesc": "Accounts receivable and payable by partner, with aging, statement and export to Excel or PDF.",
     "title": "Receivables & payables",
     "subtitle": "Balances by partner as of {date}. Open a partner to see its statement, document by document.",
     "printTitle": "Accounts receivable and payable",
@@ -2884,7 +2884,7 @@
   },
   "opReportes": {
     "hubTitle": "All reports",
-    "hubIntro": "The business's accounting books and reports: browse, export to CSV and print.",
+    "hubIntro": "The business's accounting books and reports: browse, export to Excel or PDF and print.",
     "catContables": "Accounting",
     "catFinancieros": "Financial",
     "catTributarios": "Tax",
@@ -2911,7 +2911,7 @@
     "rPnl": "Operating P&L",
     "rPnlDesc": "Month's sales, costs and expenses built from operations, without going through the ledger.",
     "rBooks": "Sales and purchase books",
-    "rBooksDesc": "Invoices issued and purchases of the month, exportable to CSV.",
+    "rBooksDesc": "Invoices issued and purchases of the month, exportable to Excel or PDF.",
     "backToReports": "Reports",
     "apply": "Apply",
     "from": "From",
@@ -2929,7 +2929,6 @@
     "nextWeek": "Next week",
     "periodEditDates": "Edit the dates",
     "weekNumber": "Week {n}",
-    "exportCsv": "Export CSV",
     "print": "Print",
     "checkTitle": "Check",
     "balancedOk": "Balanced ✓",
@@ -7281,7 +7280,6 @@
     "title": "Accounting vouchers",
     "intro": "Every journal entry of the business with its sequential number, date, source and total. Each voucher details its debits and credits.",
     "newEntry": "New voucher",
-    "exportCsv": "Export CSV",
     "backToAccounting": "Back to accounting",
     "searchPlaceholder": "Search by number or description…",
     "from": "From",
@@ -8422,7 +8420,6 @@
     "chartIssue_duplicate": "duplicate code",
     "chartIssue_no_name": "the account name is missing",
     "chartNewOpen": "New account",
-    "chartExportCta": "Export CSV",
     "chartNewTitle": "New account",
     "chartNewClose": "Close",
     "chartParentLabel": "Parent account",
@@ -8553,8 +8550,6 @@
     "catTotal": "Total",
     "bookSales": "Sales",
     "bookPurchases": "Purchases",
-    "exportCsv": "Export CSV",
-    "exportExpensesCsv": "Export expenses (CSV)",
     "repDownloadExcel": "Download Excel for the accountant",
     "repDownloadHint": "One file with Sales, Withholdings, Expenses, Cost of sales and Inventory.",
     "repSheetSales": "Sales",
@@ -9695,7 +9690,18 @@
     "bulkTaxApplyConfirmOutside": "Apply to {count} ingredients · {outside} outside the filter",
     "bulkPartialFailed": "{count, plural, one {It was applied to # ingredient and then failed. Try again with the rest.} other {It was applied to # ingredients and then failed. Try again with the rest.}}",
     "colActions": "Actions",
-    "tableSortTooMany": "There are too many vouchers to sort by that column, so they're shown in ledger order. Narrow the dates to sort them."
+    "tableSortTooMany": "There are too many vouchers to sort by that column, so they're shown in ledger order. Narrow the dates to sort them.",
+    "bookSalesTitle": "Sales book",
+    "bookPurchasesTitle": "Purchases book",
+    "csvConcept": "Item",
+    "expensesExportTitle": "Expenses",
+    "pnlExportTitle": "Profit and loss statement (P&L)",
+    "pnlPctMargin": "% margin",
+    "pnlPctOfSales": "% of sales",
+    "chartColNature": "Nature",
+    "chartColPostable": "Postable",
+    "chartColActive": "Active",
+    "bookExpensesExport": "Month's expense book"
   },
   "opDian": {
     "title": "DIAN electronic invoicing",
@@ -11552,7 +11558,6 @@
     "next": "Next",
     "showing": "{from}–{to} of {total}",
     "exportXlsx": "Excel",
-    "exportCsv": "CSV",
     "findings": "{count, plural, one {# item to review} other {# items to review}}",
     "allClear": "All clear ({count} checks)",
     "whatToDo": "What to do:",
@@ -12563,7 +12568,6 @@
     "pageNext": "Next",
     "pageLabel": "Page {page} of {pages}",
     "downloadExcel": "Download Excel",
-    "downloadCsv": "Download CSV",
     "downloadMore": "More download formats",
     "note": "Purchases: purchase invoices and orders received, fully or partially, for what was received and by their reception date; drafts, orders sent but not received and canceled ones don't count. Expenses: non-recurring expenses with a supplier, by their accounting date. Last purchase: the most recent one up to today, even if it is before the period. Balance due: today's, the same as in Receivables & payables. Inactive suppliers show up only if they had purchases in the period, have a balance or gave you trade agreements in the period.",
     "csvNote": "Supplier report · {period} ({months, plural, =1 {1 month} other {# months}}) · {basis} · {include}",
@@ -12777,7 +12781,6 @@
     "noAgreement": "No concept",
     "totalLabel": "Total",
     "downloadExcel": "Download Excel",
-    "downloadCsv": "Download CSV",
     "downloadMore": "More formats",
     "sheetSummary": "Summary",
     "sheetSuppliers": "Suppliers",
@@ -13527,6 +13530,9 @@
     "errTooLarge": "The report has too many rows to export as {format}. Narrow the period or the filters.",
     "errFailed": "Couldn't export. Please try again.",
     "total": "Total",
-    "cutoffAt": "As of {date}"
+    "cutoffAt": "As of {date}",
+    "search": "Search",
+    "yes": "Yes",
+    "no": "No"
   }
 }

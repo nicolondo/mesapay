@@ -54,6 +54,9 @@ export function labelColumnOf(section: Pick<ExportSection, "columns" | "labelCol
 
 export type ExportFormat = "xlsx" | "pdf";
 
+/** Filtro visible en la cabecera del archivo («Proveedor: Lácteos S.A.»). */
+export type ExportFilter = { label: string; value: string };
+
 export type ExportDoc = {
   /** Base del nombre de archivo, sin comercio ni extensión: `pyg-2026-11`. */
   fileBase: string;
@@ -62,7 +65,7 @@ export type ExportDoc = {
   /** Período ya formateado («1 de nov. de 2026 – 30 de nov. de 2026»). */
   period?: string | null;
   /** Filtros aplicados que cambian lo que se ve (etiqueta → valor). */
-  filters: { label: string; value: string }[];
+  filters: ExportFilter[];
   sections: ExportSection[];
   /** Apaisado para tablas anchas; por defecto se decide por columnas. */
   landscape?: boolean;

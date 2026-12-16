@@ -2,42 +2,15 @@
 // verdad; PDF con cabecera, filtros, totales y páginas; nombres seguros.
 import { describe, expect, it } from "vitest";
 import ExcelJS from "exceljs";
-import { createTranslator } from "next-intl";
 import { extractText, getDocumentProxy } from "unpdf";
 import es from "../../../messages/es.json";
 import en from "../../../messages/en.json";
 import { renderPdf } from "./pdf";
 import { renderXlsx, sheetName } from "./xlsx";
-import type { RenderContext } from "./render";
 import { col, date, docRowCount, exportFilename, int, money, pct, text, wantsLandscape, type ExportDoc } from "./reportDoc";
 import { renderExport } from "./respond";
 import { formatMoney } from "@/lib/format";
-
-export function testContext(over: Partial<RenderContext> = {}, messages: typeof es = es, locale: "es" | "en" = "es"): RenderContext {
-  const t = createTranslator({ locale, messages, namespace: "accountingExport" });
-  const name = over.restaurantName ?? "Casa Teresita";
-  return {
-    restaurantName: name,
-    taxId: "900.373.076-4",
-    currency: "COP",
-    locale,
-    timeZone: "America/Bogota",
-    generatedAt: new Date("2026-12-15T17:30:00Z"),
-    labels: {
-      taxIdLabel: t("taxId_CO"),
-      period: t("period"),
-      filters: t("filters"),
-      generated: t("generated"),
-      noRows: t("noRows"),
-      page: (page, total) => t("page", { page, total }),
-      continued: (title) => t("continued", { title }),
-      moreColumns: (title) => t("moreColumns", { title }),
-      footer: t("footer", { name }),
-      emptyDash: t("emptyDash"),
-    },
-    ...over,
-  };
-}
+import { testContext } from "@/test/exportDoc";
 
 const doc = (over: Partial<ExportDoc> = {}): ExportDoc => ({
   fileBase: "pyg-2026-11",

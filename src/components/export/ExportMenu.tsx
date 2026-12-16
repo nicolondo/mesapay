@@ -33,12 +33,15 @@ export function ExportMenu({
   href,
   align = "end",
   className = "",
+  title,
 }: {
   /** URL de exportación del reporte con los filtros y el orden de la pantalla (sin `format`). */
   href: string;
   /** Lado del que se abre el menú (en el celular, el del botón). */
   align?: "start" | "end";
   className?: string;
+  /** Ayuda corta del botón (tooltip), p. ej. «Descarga la lista tal como la ves». */
+  title?: string;
 }) {
   const t = useTranslations("accountingExport");
   const [open, setOpen] = useState(false);
@@ -124,6 +127,7 @@ export function ExportMenu({
         aria-controls={open ? menuId : undefined}
         aria-describedby={error ? errorId : undefined}
         aria-busy={busy !== null || undefined}
+        title={title}
         disabled={busy !== null}
         onClick={() => setOpen((v) => !v)}
         onKeyDown={(e) => {

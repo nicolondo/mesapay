@@ -60,7 +60,8 @@ describe("etiquetas de todos los medios de pago, en es/en/pt", () => {
     ["src/lib/print/shiftCloseDoc.ts", "opShifts.methodKushkiBreB"],
     ["src/app/operator/orders/[id]/page.tsx", "opOrders.mKushkiBreB"],
     ["src/app/operator/payments/page.tsx", "opPayments.mKushkiBreB"],
-    ["src/app/operator/contabilidad/ContabilidadClient.tsx", "opErp.mKushkiBreB"],
+    // Rótulos de medios de los libros contables (pantalla y exportación).
+    ["src/lib/erp/payMethodLabels.ts", "opErp.mKushkiBreB"],
     ["src/lib/invoice.ts", "emailInvoice.methodBreB"],
     ["src/app/terminal/TerminalGrid.tsx", "opTerminal.methodBreB"],
     ["src/app/t/[slug]/pay/[orderId]/done/page.tsx", "done.methodBreB"],

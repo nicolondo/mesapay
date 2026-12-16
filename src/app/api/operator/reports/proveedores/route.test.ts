@@ -77,7 +77,7 @@ describe("GET /api/operator/reports/proveedores", () => {
     const res = await GET(req("?format=xlsx&condicion=credito&pagina=2"));
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toContain("spreadsheetml");
-    expect(res.headers.get("Content-Disposition")).toMatch(/^attachment; filename="proveedores-\d{4}-\d{2}-a-\d{4}-\d{2}\.xlsx"$/);
+    expect(res.headers.get("Content-Disposition")).toMatch(/^attachment; filename="proveedores-\d{4}-\d{2}-a-\d{4}-\d{2}-[a-z0-9-]+\.xlsx"$/);
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(await res.arrayBuffer());
     const ws = wb.getWorksheet("sheetData")!;

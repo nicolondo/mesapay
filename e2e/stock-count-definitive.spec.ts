@@ -162,4 +162,181 @@ test("«Recontar todo» clears the confirmed items and asks to count everything 
   }
 });
 
+// ── Escribir en una fila del definitivo sin que salte ──
+// Queja del dueño: en el definitivo, al escribir un número en la cantidad, el
+// foco saltaba a la fila de abajo. La fila pasaba de «Por recontar» a «Ya
+// recontados» con la primera cifra y React montaba otro campo.
+
+/** Lleva un conteo al definitivo: Cebolla (diferencia), los quesos sin
+ * parmesano y Tomate quedan por recontar; Queso parmesano queda confirmado.
+ * Después Tomate trae una cantidad guardada (sin haberse tocado en este
+ * dispositivo), así que abre en «Ya recontados». */
+async function openDefinitive(page: Page, prefix: string) {
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.route(/^https?:\/\//, (route) => ["localhost", "127.0.0.1"].includes(new URL(route.request().url()).hostname) ? route.continue() : route.abort());
+  const token = randomUUID();
+  const password = `${prefix}-${token}`;
+  const restaurant = await db.restaurant.create({ data: { name: `${prefix} QA`, slug: `${prefix}-${token}`, enabledModules: ["inventory"] } });
+  const user = await db.user.create({ data: { email: `${prefix}-${token}@example.test`, passwordHash: await bcrypt.hash(password, 10), role: "operator", restaurantId: restaurant.id } });
+  const seed = [["Cebolla", 1000], ["Queso costeño", 5000], ["Queso crema", 2000], ["Queso mozzarella", 4000], ["Queso parmesano", 3000], ["Tomate", 6000]] as const;
+  const ingredients = Object.fromEntries(await Promise.all(seed.map(async ([name, qty]) => [name, await db.ingredient.create({ data: {
+    restaurantId: restaurant.id, name, measureKind: "count",
+    stockLevel: { create: { restaurantId: restaurant.id, qtyBase: qty, totalValueCents: qty * 10 } },
+  } })] as const)));
+  const cleanup = async () => {
+    await db.auditEvent.deleteMany({ where: { restaurantId: restaurant.id } });
+    await db.restaurant.delete({ where: { id: restaurant.id } });
+    await db.user.deleteMany({ where: { id: user.id } });
+  };
+  try {
+    await Promise.all([page.waitForResponse((response) => response.url().endsWith("/api/auth/session") && response.ok()), page.goto("/signin")]);
+    await page.getByLabel("Correo", { exact: true }).fill(user.email);
+    await page.getByLabel("Contraseña", { exact: true }).fill(password);
+    await page.locator('button[type="submit"]').click();
+    await page.waitForURL((url) => url.pathname === "/operator");
+    await page.goto("/operator/inventario?tab=conteos");
+    await page.getByRole("button", { name: "Nuevo conteo", exact: true }).click();
+    await page.getByRole("button", { name: "Crear conteo", exact: true }).click();
+    await quantity(page, "Cebolla").fill("2");
+    await quantity(page, "Queso parmesano").fill("3");
+    await page.getByRole("button", { name: "Ver preliminar", exact: true }).click();
+    await advancePastUncountedIfNeeded(page, "Ver preliminar de todos modos");
+    await page.getByRole("button", { name: "Iniciar conteo definitivo", exact: true }).click();
+    await advancePastUncountedIfNeeded(page, "Iniciar conteo definitivo");
+    await expect(page.getByRole("heading", { name: "Por recontar 5", exact: true })).toBeVisible();
+    const count = await db.stockCount.findFirstOrThrow({ where: { restaurantId: restaurant.id } });
+    await db.stockCountItem.updateMany({ where: { countId: count.id, ingredientId: ingredients.Tomate.id }, data: { countedQty: 6000, countedParts: [6000] } });
+    await page.reload();
+    await page.locator("#inv-panel-counts").getByRole("button", { name: /Abrir el conteo|6 insumos/ }).filter({ visible: true }).first().click();
+    await expect(page.getByLabel("Escanear código de barras", { exact: true })).toBeFocused();
+    await expect(page.getByRole("heading", { name: "Por recontar 4", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Ya recontados 1", exact: true })).toBeVisible();
+    const counted = async (name: keyof typeof ingredients) => (await db.stockCountItem.findFirstOrThrow({ where: { countId: count.id, ingredientId: ingredients[name].id } })).countedQty;
+    return { cleanup, counted };
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+}
+
+// En macOS «Fin» no mueve el cursor de un campo: se pone al final a mano.
+const caretAtEnd = (page: Page, name: string) => quantity(page, name).evaluate((input: HTMLInputElement) => input.setSelectionRange(input.value.length, input.value.length));
+
+/** Dónde está la fila del campo: su grupo y su altura en pantalla. */
+const placeOf = (page: Page, label: string) => page.getByLabel(label, { exact: true }).evaluate((input) => {
+  const rowElement = input.closest("[data-count-row]")!;
+  return { group: rowElement.closest("section")?.getAttribute("aria-label") ?? null, top: Math.round(rowElement.getBoundingClientRect().top) };
+});
+
+/**
+ * Teclea tecla por tecla (como un dedo en el celular) y, tras CADA tecla,
+ * exige que el foco siga en el campo de ese mismo insumo, con lo acumulado, y
+ * que la fila no haya cambiado de grupo ni de sitio.
+ */
+async function typeKeepingFocus(page: Page, label: string, keys: string[], values: string[], step: (index: number) => Promise<void> = async () => {}) {
+  const field = page.getByLabel(label, { exact: true });
+  await expect(field).toBeFocused();
+  const start = await placeOf(page, label);
+  for (const [index, key] of keys.entries()) {
+    if (key.length === 1) await page.keyboard.type(key, { delay: 40 });
+    else await page.keyboard.press(key, { delay: 40 });
+    await page.waitForTimeout(120);
+    const now = await page.evaluate(() => {
+      const active = document.activeElement as HTMLInputElement | null;
+      return { label: active?.getAttribute("aria-label") ?? null, value: active?.value ?? null, caret: active?.selectionStart ?? null };
+    });
+    expect(now, `tras la tecla ${index + 1} («${key}»)`).toEqual({ label, value: values[index], caret: values[index].length });
+    expect(await placeOf(page, label), `fila tras la tecla ${index + 1} («${key}»)`).toEqual(start);
+    await step(index);
+  }
+}
+
+test("searching in the definitive count and typing a quantity keeps the focus on that item", async ({ page }, testInfo) => {
+  test.setTimeout(150_000);
+  if (page.viewportSize()!.width > 1000) await page.setViewportSize({ width: 1280, height: 800 });
+  const { cleanup, counted } = await openDefinitive(page, "foco-buscador");
+  try {
+    const search = page.getByLabel("Buscar insumo en el conteo…", { exact: true });
+    await search.fill("Queso");
+    await expect(rows(page)).toHaveCount(4);
+    await quantity(page, "Queso costeño").click();
+    await typeKeepingFocus(page, "Conteo de Queso costeño", ["1", "2", "5"], ["1", "12", "125"], async (index) => {
+      if (index === 1) await page.screenshot({ path: testInfo.outputPath("foco-buscador-escribiendo-12.png") });
+    });
+    await expect(quantity(page, "Queso crema")).toHaveValue("");
+    await page.keyboard.press("Enter");
+    await expect(page.getByLabel("Escanear código de barras", { exact: true })).toBeFocused();
+    await expect(quantity(page, "Queso costeño")).toHaveValue("125");
+    await expect(quantity(page, "Queso crema")).toHaveValue("");
+    await expect(quantity(page, "Queso mozzarella")).toHaveValue("");
+    // Soltada la fila, sube a «Contados recientemente», como siempre.
+    expect((await placeOf(page, "Conteo de Queso costeño")).group).toBe("Contados recientemente");
+    await page.screenshot({ path: testInfo.outputPath("foco-buscador-tras-enter.png") });
+
+    // Un confirmado del preliminar que se recuenta tampoco salta.
+    await quantity(page, "Queso parmesano").click();
+    await caretAtEnd(page, "Queso parmesano");
+    await typeKeepingFocus(page, "Conteo de Queso parmesano", ["Backspace", "4"], ["", "4"]);
+    await page.keyboard.press("Enter");
+    await expect(quantity(page, "Queso parmesano")).toHaveValue("4");
+
+    await page.getByRole("button", { name: "Guardar borrador", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Borrador guardado." })).toBeVisible();
+    expect(await counted("Queso costeño")).toBe(125_000);
+    expect(await counted("Queso crema")).toBeNull();
+    expect(await counted("Queso mozzarella")).toBeNull();
+    expect(await counted("Queso parmesano")).toBe(4000);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("typing, erasing and retyping in the definitive count without search keeps the row and its focus", async ({ page }) => {
+  test.setTimeout(150_000);
+  const { cleanup, counted } = await openDefinitive(page, "foco-sin-buscador");
+  try {
+    // Primera fila de «Por recontar»: cifras, decimal, borrar hasta vacío y otra vez.
+    await quantity(page, "Cebolla").click();
+    expect((await placeOf(page, "Conteo de Cebolla")).group).toBe("Por recontar");
+    await typeKeepingFocus(
+      page, "Conteo de Cebolla",
+      ["1", "2", ",", "5", "Backspace", "Backspace", "Backspace", "Backspace", "7"],
+      // La coma decimal se escribe como punto (igual que antes de este arreglo).
+      ["1", "12", "12.", "12.5", "12.", "12", "1", "", "7"],
+    );
+    await expect(quantity(page, "Queso costeño")).toHaveValue("");
+
+    // Tocar otra fila suelta Cebolla: sube a recientes y el foco queda donde se tocó.
+    // «Ya recontados»: borrar Tomate lo deja pendiente, pero no salta mientras se edita.
+    await quantity(page, "Tomate").click();
+    await expect(quantity(page, "Tomate")).toBeFocused();
+    await expect(quantity(page, "Cebolla")).toHaveValue("7");
+    expect((await placeOf(page, "Conteo de Cebolla")).group).toBe("Contados recientemente");
+    expect((await placeOf(page, "Conteo de Tomate")).group).toBe("Ya recontados");
+    await caretAtEnd(page, "Tomate");
+    await typeKeepingFocus(page, "Conteo de Tomate", ["Backspace", "9"], ["", "9"]);
+    await page.keyboard.press("Enter");
+    await expect(page.getByLabel("Escanear código de barras", { exact: true })).toBeFocused();
+    await expect(quantity(page, "Tomate")).toHaveValue("9");
+
+    // Con el filtro por motivo «Sin contar» activo, tampoco.
+    await page.getByRole("button", { name: /^Sin contar \d+$/ }).click();
+    await quantity(page, "Queso crema").click();
+    await typeKeepingFocus(page, "Conteo de Queso crema", ["3", "0"], ["3", "30"]);
+    await page.keyboard.press("Enter");
+    await expect(quantity(page, "Queso crema")).toHaveValue("30");
+    await expect(quantity(page, "Queso mozzarella")).toHaveValue("");
+
+    await page.getByRole("button", { name: "Guardar borrador", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Borrador guardado." })).toBeVisible();
+    expect(await counted("Cebolla")).toBe(7000);
+    expect(await counted("Tomate")).toBe(9000);
+    expect(await counted("Queso crema")).toBe(30_000);
+    expect(await counted("Queso costeño")).toBeNull();
+    expect(await counted("Queso mozzarella")).toBeNull();
+  } finally {
+    await cleanup();
+  }
+});
+
 test.afterAll(() => db.$disconnect());

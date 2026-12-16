@@ -7,7 +7,7 @@ import { formatDate } from "@/lib/format";
 import { BARCODE_MAX_LENGTH, ingredientBarcodeValues, mergeIngredientBarcodes, normalizeBarcode, type IngredientBarcodeUpdate } from "@/lib/erp/barcode";
 import {
   buildCountBarcodeIndex, countCategoryOptions, countOrderReducer, countRowState, countScopeCategories, countStats, EMPTY_COUNT_ORDER,
-  filterCountItems, orderCountItems, pruneBlankCountParts, resolveCountSearchEnter, restoreCountOrder, serializeCountOrder,
+  filterCountItems, groupRecountItems, orderCountItems, pruneBlankCountParts, resolveCountSearchEnter, restoreCountOrder, serializeCountOrder,
   summarizeUncountedBeforeAdvance, visibleCountItemOrder,
   type CountOrderState, type DifferenceFilter,
 } from "@/lib/erp/countView";
@@ -314,11 +314,12 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
   // recontados» y «Confirmados del preliminar» (este último, plegado).
   const grouped = !!plan && canEdit;
   const isPending = (item: CountItemRow) => { const value = quantity(item); return value == null || value === "invalid"; };
-  const toRecount = grouped ? rest.filter((item) => statusOf(item) === "recount" && isPending(item)) : [];
-  const confirmed = grouped ? rest.filter((item) => statusOf(item) === "confirmed") : [];
-  const recounted = grouped ? rest.filter((item) => statusOf(item) === "recount" && !isPending(item)) : [];
-  // Sin plan, o insumos que no llevan inventario: van en su orden de siempre.
-  const others = grouped ? rest.filter((item) => statusOf(item) === null) : rest;
+  // La fila en edición no cambia de grupo al teclear (perdería el foco): se
+  // recoloca al soltarla. Sin plan, o insumos que no llevan inventario: van
+  // en su orden de siempre.
+  const { toRecount, recounted, confirmed, others } = groupRecountItems(rest, {
+    grouped, status: statusOf, pending: isPending, savedPending: (item) => item.countedQty == null, editing: order.editing,
+  });
   const showConfirmed = confirmedOpen || reasonFilter === "confirmed" || q.trim() !== "";
   const pendingRecount = plan ? count.items.filter((item) => statusOf(item) === "recount" && isPending(item)).length : 0;
   const visibleItemIds = useMemo(
@@ -614,7 +615,8 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
   // ── Manejadores de las filas ──
   function changeEntry(itemId: string, index: number, change: Partial<CountEntry>) {
     setQuantityError(null);
-    setHintOpen(false);
+    // La ayuda de arriba se cierra al soltar la fila, no al teclear: cerrarla
+    // con la primera cifra subía toda la lista bajo el dedo.
     setEntries((prev) => ({ ...prev, [itemId]: (prev[itemId] ?? []).map((entry, partIndex) => partIndex === index ? { ...entry, ...change } : entry) }));
     // Solo se anota que la fila cambió: sube cuando se suelta, no al teclear.
     dispatchOrder({ type: "edit", itemId });
@@ -631,6 +633,7 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
       return;
     }
     setQuantityError(null);
+    setHintOpen(false);
     setScan("");
     if (panel && panel.kind !== "linked") setPanel(null);
     lookupRef.current++;
@@ -680,6 +683,7 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
       }
       anchorRef.current = el ? { el, top: el.getBoundingClientRect().top } : null;
     }
+    if (order.editing === itemId) setHintOpen(false);
     // Un campo que quedó en blanco (escaneo sin digitar) no es una cantidad.
     setEntries((prev) => {
       const current = prev[itemId];

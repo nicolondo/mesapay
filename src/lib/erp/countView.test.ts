@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildCountBarcodeIndex, canAppendScanOwner, classifyScanOwner, countCategoryOptions, countOrderReducer, countRowState, countScopeCategories,
-  countStats, EMPTY_COUNT_ORDER, filterCountItems, orderCountItems, pruneBlankCountParts, resolveCountSearchEnter, restoreCountOrder,
+  countStats, EMPTY_COUNT_ORDER, filterCountItems, groupRecountItems, orderCountItems, pruneBlankCountParts, resolveCountSearchEnter, restoreCountOrder,
   serializeCountOrder, summarizeCountParts, summarizeUncountedBeforeAdvance, visibleCountItemOrder,
   type CountOrderAction, type CountOrderState,
 } from "./countView";
@@ -360,5 +360,50 @@ describe("orden visible del conteo", () => {
         grouped: false,
       }),
     ).toEqual(["r1", "o1", "o2"]);
+  });
+});
+
+describe("grupos del conteo definitivo mientras se escribe", () => {
+  type Row = { id: string; status: "recount" | "confirmed" | null; typed: number | null; saved: number | null };
+  const rows: Row[] = [
+    { id: "cebolla", status: "recount", typed: null, saved: null },
+    { id: "costeno", status: "recount", typed: null, saved: null },
+    { id: "crema", status: "recount", typed: null, saved: null },
+    { id: "tomate", status: "recount", typed: 6, saved: 6 },
+    { id: "parmesano", status: "confirmed", typed: 3, saved: 3 },
+    { id: "vasos", status: null, typed: null, saved: null },
+  ];
+  const groups = (list: Row[], editing: string | null, grouped = true) => {
+    const result = groupRecountItems(list, {
+      grouped, editing, status: (row) => row.status, pending: (row) => row.typed === null, savedPending: (row) => row.saved === null,
+    });
+    return Object.fromEntries(Object.entries(result).map(([key, value]) => [key, value.map((row) => row.id)]));
+  };
+  const typing = (id: string, typed: number | null) => rows.map((row) => (row.id === id ? { ...row, typed } : row));
+
+  it("reparte por motivo y por lo digitado", () => {
+    expect(groups(rows, null)).toEqual({ toRecount: ["cebolla", "costeno", "crema"], recounted: ["tomate"], confirmed: ["parmesano"], others: ["vasos"] });
+  });
+
+  it("la fila de «Por recontar» en la que se escribe no se pasa a «Ya recontados» hasta soltarla", () => {
+    const typed = typing("costeno", 1);
+    expect(groups(typed, "costeno")).toEqual({ toRecount: ["cebolla", "costeno", "crema"], recounted: ["tomate"], confirmed: ["parmesano"], others: ["vasos"] });
+    // Otra fila ya soltada con cantidad sí sigue lo digitado.
+    expect(groups(typed, null).recounted).toEqual(["costeno", "tomate"]);
+  });
+
+  it("borrar una de «Ya recontados» mientras se edita no la devuelve a «Por recontar»", () => {
+    const cleared = typing("tomate", null);
+    expect(groups(cleared, "tomate").recounted).toEqual(["tomate"]);
+    expect(groups(cleared, "tomate").toRecount).toEqual(["cebolla", "costeno", "crema"]);
+  });
+
+  it("los confirmados y los que no llevan inventario no dependen de lo digitado", () => {
+    expect(groups(typing("parmesano", null), "parmesano").confirmed).toEqual(["parmesano"]);
+    expect(groups(typing("vasos", 4), "vasos").others).toEqual(["vasos"]);
+  });
+
+  it("fuera del definitivo todo va en su orden de siempre", () => {
+    expect(groups(typing("costeno", 1), "costeno", false)).toEqual({ toRecount: [], recounted: [], confirmed: [], others: rows.map((row) => row.id) });
   });
 });

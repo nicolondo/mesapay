@@ -21,7 +21,10 @@ export type CountRowHandlers = {
   /** El foco salió de la fila: recién ahí sube a «contados recientemente». */
   onLeave: (itemId: string, next: Element | null) => void;
   /** Un campo de cantidad recibió el foco (antes de la primera cifra). */
-  onFocusQuantity: (itemId: string, element: HTMLInputElement) => void;
+  /** `at`: marca de tiempo del evento de foco (misma escala que la de los toques). */
+  onFocusQuantity: (itemId: string, element: HTMLInputElement, at: number) => void;
+  /** Tecla en un campo de cantidad: resuelve antes de la cifra lo que la hoja tenga pendiente. */
+  onQuantityKeyDown: () => void;
   onCodes: (itemId: string) => void;
 };
 
@@ -118,9 +121,10 @@ export const CountRow = memo(function CountRow({
           aria-describedby={tracked ? (invalid ? msgId : enterHintId) : undefined}
           aria-invalid={invalid}
           disabled={disabled} value={entry.raw} placeholder={t("notCounted")}
-          onFocus={(event) => handlers.onFocusQuantity(item.id, event.currentTarget)}
+          onFocus={(event) => handlers.onFocusQuantity(item.id, event.currentTarget, event.timeStamp)}
           onChange={(event) => handlers.onChange(item.id, index, { raw: sanitizeDecimalInput(event.target.value) })}
           onKeyDown={(event) => {
+            handlers.onQuantityKeyDown();
             if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
             event.preventDefault();
             handlers.onEnter(item.id, index);

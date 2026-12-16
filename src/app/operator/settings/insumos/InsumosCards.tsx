@@ -28,6 +28,7 @@ export function InsumosCards({
   onToggleRow,
   onExpand,
   onEdit,
+  onMovements,
   onArchive,
   onDelete,
 }: {
@@ -44,6 +45,8 @@ export function InsumosCards({
   onToggleRow: (id: string, shift: boolean) => void;
   onExpand: (id: string | null) => void;
   onEdit: (i: Ingredient) => void;
+  /** «Movimientos»: el kardex del insumo (solo con el módulo Inventario). */
+  onMovements?: (i: Ingredient, opener: HTMLElement) => void;
   onArchive: (i: Ingredient) => void;
   onDelete: (i: Ingredient) => void;
 }) {
@@ -108,8 +111,9 @@ export function InsumosCards({
                 </span>
               </div>
               {/* Línea 2: lo esencial + el costo, que abre el detalle. */}
-              <div className="flex items-baseline justify-between gap-2 text-[11px] text-op-muted min-w-0">
-                <span className="truncate">
+              {/* Si las acciones no caben junto a los datos, bajan a su propia línea (nunca tapan los datos). */}
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[11px] text-op-muted min-w-0">
+                <span className="truncate min-w-0 grow basis-[7rem]">
                   {[
                     i.category ?? t("noCategory"),
                     dimName(i.measureKind),
@@ -119,7 +123,7 @@ export function InsumosCards({
                     t("supplierCount", { count: i._count.supplierItems }),
                   ].join(" · ")}
                 </span>
-                <span className="shrink-0 flex items-center gap-1">
+                <span className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-x-1">
                   <button
                     type="button"
                     onClick={() => onExpand(isOpen ? null : i.id)}
@@ -130,6 +134,16 @@ export function InsumosCards({
                     {cost ?? t("ingredientCostMissing")}
                   </button>
                   {/* Editar y Archivar, a la vista como antes de la tabla. */}
+                  {onMovements && (
+                    <button
+                      type="button"
+                      onClick={(e) => onMovements(i, e.currentTarget)}
+                      aria-label={t("insMovActionNamed", { name: i.name })}
+                      className="min-h-[32px] px-1.5 rounded-full font-medium text-op-text hover:bg-op-bg"
+                    >
+                      {t("insMovAction")}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onEdit(i)}

@@ -106,6 +106,7 @@ export function InsumosTable({
   allSelected,
   onExpand,
   onEdit,
+  onMovements,
   onArchive,
   onDelete,
 }: {
@@ -126,6 +127,8 @@ export function InsumosTable({
   allSelected: boolean;
   onExpand: (id: string | null) => void;
   onEdit: (i: Ingredient) => void;
+  /** «Movimientos»: el kardex del insumo (solo con el módulo Inventario). */
+  onMovements?: (i: Ingredient, opener: HTMLElement) => void;
   onArchive: (i: Ingredient) => void;
   onDelete: (i: Ingredient) => void;
 }) {
@@ -263,7 +266,18 @@ export function InsumosTable({
                 <td className={CELL + " hidden xl:table-cell text-center tabular-nums text-op-muted"}>
                   {i._count.supplierItems}
                 </td>
-                <td className={CELL + " text-right whitespace-nowrap"}>
+                {/* Las acciones bajan a una segunda línea solo si no caben (escritorio angosto): nunca se recortan. */}
+                <td className={CELL + " text-right"}>
+                  {onMovements && (
+                    <button
+                      type="button"
+                      onClick={(e) => onMovements(i, e.currentTarget)}
+                      aria-label={t("insMovActionNamed", { name: i.name })}
+                      className="px-1.5 py-1 rounded-full text-[11px] font-medium hover:bg-op-bg focus-visible:outline-2 focus-visible:outline-offset-2"
+                    >
+                      {t("insMovAction")}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onEdit(i)}

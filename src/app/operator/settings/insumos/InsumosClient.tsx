@@ -33,6 +33,7 @@ import {
   scrollDialogScrollPadOp,
   scrollDialogStickyHeaderOp,
 } from "@/components/ui/scrollDialogStickyHeader";
+import { IngredientMovementsPanel } from "./IngredientMovementsPanel";
 import { InsumosTable } from "./InsumosTable";
 import { InsumosCards } from "./InsumosCards";
 import { BulkTaxPicker, BULK_TAX_UNCHOSEN, IngredientTaxPicker, useLineTaxLabel, type BulkTaxChoice } from "./IngredientTaxPicker";
@@ -140,6 +141,7 @@ export function InsumosClient({
   country,
   historyTax = {},
   canImport,
+  canSeeMovements = false,
   initialEditId = null,
   deletableIds = [],
 }: {
@@ -150,6 +152,8 @@ export function InsumosClient({
   /** Impuesto de la ÚLTIMA compra por insumo (lo que se muestra atenuado). */
   historyTax?: Record<string, LineTaxChoice>;
   canImport: boolean;
+  /** Con el módulo Inventario: cada insumo ofrece «Movimientos» (su kardex). */
+  canSeeMovements?: boolean;
   /** `?editar=<id>`: abre la ficha de ese insumo al entrar. */
   initialEditId?: string | null;
   /** Insumos que hoy se pueden eliminar del todo (la regla es del server). */
@@ -197,6 +201,19 @@ export function InsumosClient({
   const [taxFilter, setTaxFilter] = useState<string>(INGREDIENT_TAX_ALL);
   const [sort, setSort] = useState<IngredientSort>(DEFAULT_INGREDIENT_SORT);
   const [expanded, setExpanded] = useState<string | null>(null);
+  // Panel «Movimientos» abierto (sobre la lista o sobre la ficha).
+  const [movementsOf, setMovementsOf] = useState<Ingredient | null>(null);
+  // Botón que lo abrió: el foco vuelve ahí al cerrar (Safari no enfoca un botón al tocarlo).
+  const movementsOpener = useRef<HTMLElement | null>(null);
+  const openMovements = (ingredient: Ingredient, opener: HTMLElement) => {
+    movementsOpener.current = opener;
+    setMovementsOf(ingredient);
+  };
+  const closeMovements = () => {
+    setMovementsOf(null);
+    const opener = movementsOpener.current;
+    requestAnimationFrame(() => { if (opener?.isConnected) opener.focus({ preventScroll: true }); });
+  };
   const anchor = useRef<string | null>(null);
   // D: «Elige un impuesto» es un estado propio, distinto de «Quitar el
   // impuesto definido». Se reinicia cada vez que se abre el panel y el botón
@@ -1005,6 +1022,7 @@ export function InsumosClient({
               onToggleAll={toggleSelectAllFiltered}
               onExpand={setExpanded}
               onEdit={(i) => setSheet({ mode: "edit", item: i })}
+              onMovements={canSeeMovements ? openMovements : undefined}
               onArchive={(i) => void toggleActive(i)}
               onDelete={(i) => setDeleting(i)}
             />
@@ -1023,6 +1041,7 @@ export function InsumosClient({
               onToggleRow={toggleSelect}
               onExpand={setExpanded}
               onEdit={(i) => setSheet({ mode: "edit", item: i })}
+              onMovements={canSeeMovements ? openMovements : undefined}
               onArchive={(i) => void toggleActive(i)}
               onDelete={(i) => setDeleting(i)}
             />
@@ -1049,11 +1068,16 @@ export function InsumosClient({
               : item))
           }
           onDelete={(item) => setDeleting(item)}
+          onMovements={canSeeMovements ? openMovements : undefined}
           onArchive={(item) => {
             closeSheet();
             void toggleActive(item);
           }}
         />
+      )}
+
+      {movementsOf && (
+        <IngredientMovementsPanel ingredient={movementsOf} currency={currency} onClose={closeMovements} />
       )}
 
       {deleting && (
@@ -1105,6 +1129,7 @@ function IngredientSheet({
   onBarcodeMoved,
   onDelete,
   onArchive,
+  onMovements,
 }: {
   editing: Ingredient | null;
   currency: string;
@@ -1117,6 +1142,8 @@ function IngredientSheet({
   onBarcodeMoved?: (source: IngredientBarcodeUpdate) => void;
   /** «Eliminar» de la ficha: abre la confirmación (solo al editar). */
   onDelete: (i: Ingredient) => void;
+  /** «Ver movimientos» de la ficha (solo al editar y con Inventario). */
+  onMovements?: (i: Ingredient, opener: HTMLElement) => void;
   /** «Archivar», cuando el insumo no se puede eliminar. */
   onArchive: (i: Ingredient) => void;
 }) {
@@ -1362,9 +1389,21 @@ function IngredientSheet({
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderOp}>
-          <h2 className="font-display text-2xl">
-            {editing ? t("editIngredient") : t("newIngredient")}
-          </h2>
+          <div className="min-w-0">
+            <h2 className="font-display text-2xl">
+              {editing ? t("editIngredient") : t("newIngredient")}
+            </h2>
+            {editing && onMovements && (
+              // Se abre encima de la ficha: al cerrarlo se sigue editando donde estaba.
+              <button
+                type="button"
+                onClick={(e) => onMovements(editing, e.currentTarget)}
+                className="mt-1 inline-flex min-h-[32px] items-center text-xs font-medium underline underline-offset-2 hover:text-ink"
+              >
+                {t("insMovEditorLink")}
+              </button>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}

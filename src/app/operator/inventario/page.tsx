@@ -17,7 +17,8 @@ export const dynamic = "force-dynamic";
  * SOLO con el módulo `inventory` activado — mismo gate que la API de stock;
  * apagado, la página no existe (notFound) y el item de nav tampoco.
  *
- * `?tab=movimientos|conteos` abre directo esa pestaña (enlaces de la ayuda).
+ * `?tab=movimientos|conteos` abre directo esa pestaña (enlaces de la ayuda);
+ * con `&insumo=<id>`, Movimientos abre filtrada por ese insumo.
  */
 export default async function InventarioPage({
   searchParams,
@@ -46,7 +47,14 @@ export default async function InventarioPage({
   // Moneda = país del comercio; el locale solo define idioma/formato
   // (regla idioma ≠ moneda de @/lib/format).
   const currency = await getCurrencyForCountry(tenant.country);
-  const tabParam = (await searchParams).tab;
+  const params = await searchParams;
+  const tabParam = params.tab;
+  // `?insumo=<id>` («Ver en Inventario» desde los movimientos de un insumo):
+  // la pestaña Movimientos abre filtrada por él, si es de este comercio.
+  const insumo = typeof params.insumo === "string" ? params.insumo : null;
+  const movementIngredient = insumo && /^[a-z0-9]{10,40}$/i.test(insumo)
+    ? ((await db.ingredient.findFirst({ where: { id: insumo, restaurantId }, select: { id: true } }))?.id ?? null)
+    : null;
 
   return (
     <div className="mp-page">
@@ -54,6 +62,7 @@ export default async function InventarioPage({
         initial={stock}
         currency={currency}
         initialTab={tabFromParam(typeof tabParam === "string" ? tabParam : null)}
+        initialMovementIngredient={movementIngredient}
       />
     </div>
   );

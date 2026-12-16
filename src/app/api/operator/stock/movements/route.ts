@@ -5,6 +5,7 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
 import { applyStockMovement, StockError } from "@/lib/erp/stock";
+import { balancesAfter, MOVEMENT_SOURCES_SELECT, movementDocument, parseMovementQuery } from "@/lib/erp/movementLedger";
 import type { ModuleSlug } from "@/lib/modules";
 
 export const dynamic = "force-dynamic";
@@ -78,9 +79,26 @@ async function GETHandler(req: Request) {
   if (isDenied(ctx)) {
     return NextResponse.json({ error: ctx.error }, { status: ctx.status });
   }
-  const { searchParams } = new URL(req.url);
-  const ingredientId = searchParams.get("ingredientId") ?? undefined;
-  const cursor = searchParams.get("cursor") ?? undefined;
+  const parsed = parseMovementQuery(new URL(req.url).searchParams);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "invalid" }, { status: 400 });
+  }
+  const { ingredientId, cursor, kind, ledger } = parsed.data;
+
+  // Kardex de un insumo: el insumo tiene que ser de este comercio (si no,
+  // 404 y nada más: ni su nombre ni sus movimientos).
+  const ingredient = ledger && ingredientId
+    ? await db.ingredient.findFirst({
+        where: { id: ingredientId, restaurantId: ctx.restaurantId },
+        select: {
+          id: true, name: true, measureKind: true, trackInventory: true,
+          stockLevel: { select: { qtyBase: true, totalValueCents: true } },
+        },
+      })
+    : null;
+  if (ledger && !ingredient) {
+    return NextResponse.json({ error: "ingredient_not_found" }, { status: 404 });
+  }
 
   // Una fila de más dice si queda otra página (sin un «Cargar más» que
   // termine vacío); `id` desempata movimientos del mismo instante (un
@@ -90,6 +108,7 @@ async function GETHandler(req: Request) {
     where: {
       restaurantId: ctx.restaurantId,
       ...(ingredientId ? { ingredientId } : {}),
+      ...(kind ? { kind } : {}),
     },
     take: MOVEMENTS_PAGE_SIZE + 1,
     ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
@@ -97,12 +116,34 @@ async function GETHandler(req: Request) {
     include: {
       ingredient: { select: { id: true, name: true, measureKind: true } },
       createdBy: { select: { id: true, name: true } },
+      ...(ledger ? MOVEMENT_SOURCES_SELECT : {}),
     },
   });
   const movements = page.slice(0, MOVEMENTS_PAGE_SIZE);
   const nextCursor =
     page.length > MOVEMENTS_PAGE_SIZE ? movements[movements.length - 1].id : undefined;
-  return NextResponse.json({ movements, nextCursor });
+  if (!ledger || !ingredient) return NextResponse.json({ movements, nextCursor });
+
+  const [balances, tenant] = await Promise.all([
+    balancesAfter(db, ctx.restaurantId, ingredient.id, movements),
+    db.restaurant.findUnique({ where: { id: ctx.restaurantId }, select: { enabledModules: true } }),
+  ]);
+  return NextResponse.json({
+    ingredient: {
+      id: ingredient.id,
+      name: ingredient.name,
+      measureKind: ingredient.measureKind,
+      trackInventory: ingredient.trackInventory,
+      qtyBase: ingredient.stockLevel?.qtyBase ?? 0,
+      totalValueCents: ingredient.stockLevel?.totalValueCents ?? 0,
+    },
+    movements: movements.map(({ purchaseOrder, supplierCreditNote, order, stockCount, productionBatch, ...movement }) => ({
+      ...movement,
+      balanceAfterBase: balances.get(movement.id) ?? null,
+      document: movementDocument({ purchaseOrder, supplierCreditNote, order, stockCount, productionBatch }, tenant?.enabledModules),
+    })),
+    nextCursor,
+  });
 }
 
 export const POST = secureApi(POSTHandler);

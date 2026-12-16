@@ -21,7 +21,7 @@
 // formateador de su pantalla (Bogotá en Gastos y Libros; UTC en Diario,
 // Comprobantes, Bancos y Activos: con esos valores coinciden). Las pruebas lo
 // comprueban campo por campo con los valores que producen los escritores.
-import { bogotaBusinessDateIso } from "@/lib/bogota";
+import { bogotaBusinessDateIso, fmtBogotaDateTime } from "@/lib/bogota";
 import { isoDateUtc } from "@/lib/erp/reports/period";
 
 const DAY_MS = 86_400_000;
@@ -54,4 +54,17 @@ export function taxRowDay(dateIso: string | null | undefined, docKind?: string |
   if (!dateIso) return null;
   if (isInstantDocKind(docKind) && dateIso.length > 10) return displayDay(dateIso);
   return dateIso.slice(0, 10);
+}
+
+/**
+ * Hora (`HH:mm`, Bogotá) de una fila de los auxiliares de impuestos en
+ * Excel/PDF, como la pantalla: sólo factura, pedido y compra (instantes);
+ * null en lo demás. La fecha sigue en su columna (`taxRowDay`, una fecha de
+ * verdad en el Excel). Con hora de corte, una venta de la madrugada del 1.º
+ * pertenece al día de negocio anterior: la hora real explica por qué la
+ * fila está en ese período.
+ */
+export function taxRowTime(dateIso: string | null | undefined, docKind?: string | null): string | null {
+  if (!dateIso || !isInstantDocKind(docKind) || dateIso.length <= 10) return null;
+  return fmtBogotaDateTime(new Date(dateIso)).time;
 }

@@ -78,6 +78,34 @@ describe("buildTaxTrend", () => {
   });
 });
 
+describe("buildTaxTrend con hora de corte", () => {
+  it("reparte ventas y compras por DÍA DE NEGOCIO, como el documental del período", () => {
+    const at = (iso: string, id: string, tax: number): SaleTaxInput => ({
+      invoiceId: id,
+      document: "",
+      dateIso: iso,
+      taxKind: "inc",
+      taxPct: 8,
+      baseCents: tax * 12.5,
+      taxCents: tax,
+      customer: null,
+    });
+    const periods = trendPeriods({ desde: "2026-11-01", hasta: "2026-11-30" }, 2);
+    const sales = [
+      at("2026-11-01T04:30:00.000Z", "a", 100), // 31-oct 23:30 Bogotá → octubre
+      at("2026-11-01T09:59:00.000Z", "b", 200), // 1-nov 04:59 → día de negocio 31-oct → octubre
+      at("2026-11-01T10:00:00.000Z", "c", 400), // 1-nov 05:00 → noviembre
+      at("2026-12-01T00:30:00.000Z", "d", 800), // 30-nov 19:30 → noviembre (antes: diciembre)
+      at("2026-12-01T09:59:00.000Z", "e", 1_600), // 1-dic 04:59 → día de negocio 30-nov → noviembre
+    ];
+    const buckets = periods.map((period) => ({ period, refundsCents: 0 }));
+    const base = { buckets, sales, purchases: [], creditNotes: [], currentTax: { kind: "inc" as const, pct: 8 } };
+    expect(buildTaxTrend({ ...base, cutoffHour: 5 }).series.inc).toEqual([300, 2_800]);
+    // Sin corte: el día civil de Bogotá (la de las 04:59 del 1-dic ya es de diciembre).
+    expect(buildTaxTrend(base).series.inc).toEqual([100, 200 + 400 + 800]);
+  });
+});
+
 describe("previousDelta", () => {
   it("contra el período anterior", () => {
     expect(previousDelta([100, 150])).toEqual({ previousCents: 100, deltaCents: 50, deltaPct: 50 });

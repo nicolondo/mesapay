@@ -11,6 +11,8 @@ import { baseReportQuery, periodFromQuery, searchParamsToObject } from "@/lib/er
 import { currentMonthPeriod, todayIso } from "@/lib/erp/reports/period";
 import { taxesDetailCsvRows } from "@/lib/erp/reports/taxesDetail";
 import { loadTaxesDetailReport } from "@/lib/erp/reports/taxesReport";
+import { businessDayStartLabel } from "@/lib/erp/reports/taxesPeriod";
+import { loadTaxCutoffHour } from "@/lib/erp/reports/taxesQueries";
 import type { ModuleSlug } from "@/lib/modules";
 
 export const dynamic = "force-dynamic";
@@ -46,13 +48,17 @@ async function GETHandler(req: Request) {
   const detail = await loadTaxesDetailReport(ctx.restaurantId, period);
 
   if (q.format) {
-    const [t, tRep, tErp, tx, locale] = await Promise.all([
+    const [t, tRep, tErp, tx, tDrill, locale, cutoffHour] = await Promise.all([
       getTranslations("opImpuestosRep"),
       getTranslations("opReportes"),
       getTranslations("opErp"),
       getTranslations("accountingExport"),
+      getTranslations("opReportDrill"),
       getLocale(),
+      loadTaxCutoffHour(ctx.restaurantId),
     ]);
+    // Con hora de corte, la cabecera dice dónde empieza y termina cada día.
+    const dayStart = businessDayStartLabel(cutoffHour, locale as Locale);
     const sections = {
       sales: t("secSales"),
       purchases: t("secPurchases"),
@@ -77,7 +83,9 @@ async function GETHandler(req: Request) {
       desde: period.desde,
       hasta: period.hasta,
       period: reportPeriodText(tRep, locale as Locale, period),
+      filters: dayStart ? [{ label: t("businessDayLabel"), value: t("businessDayValue", { hour: dayStart }) }] : [],
       totalLabel: tx("total"),
+      timeHeader: tDrill("colTime"),
     });
     return exportResponse(doc, q.format, ctx);
   }

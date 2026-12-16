@@ -5,21 +5,20 @@
  * puros. Lo comparten la página y la API de auxiliares para que el nivel 3
  * que se abre diga exactamente lo mismo que los niveles 1 y 2 en pantalla.
  *
- * VENTANA: el documental corta por la fecha UTC del documento; el motor
- * asienta por DÍA DE NEGOCIO (Bogotá + hora de corte), que se desborda
- * hasta 29 h pasado el último día. Ventas y compras se leen hasta el final
- * del último día de negocio y se separan acá: el documental se queda con
- * las de fecha dentro del período; la reconciliación usa toda la ventana
- * para saber cuáles asienta el libro en el período.
+ * PERÍODO: cada documento cae en el día en que lo asienta el motor
+ * (`taxPeriodRanges`, `taxesPeriod.ts`): ventas, compras y reembolsos por
+ * DÍA DE NEGOCIO (Bogotá + hora de corte), gastos y el libro por día
+ * calendario, notas crédito por su fecha fiscal. Así el documental y lo que
+ * el libro asienta en el período son los mismos documentos.
  *
  * CACHÉ: la página arma los datos y los deja 60 s en memoria del proceso;
  * los auxiliares que se abren enseguida (API) salen de esa misma foto, así
  * no se repiten las consultas y la fila 3 suma lo que la fila 2 mostró.
  * Clave = comercio + período (nunca cruza comercios).
  */
-import { bogotaDayRange } from "@/lib/bogota";
 import { docAuxRow, ledgerAuxRow, type AuxFlag, type AuxRow } from "./auxRows";
-import { periodToUtcRange, type ReportPeriod } from "./period";
+import type { ReportPeriod } from "./period";
+import { taxPeriodRanges } from "./taxesPeriod";
 import { runTaxChecks, type ChecksInput, type CheckResult } from "./taxesChecks";
 import {
   buildTaxDrill,
@@ -57,6 +56,7 @@ import {
   loadPendingPaymentSaleDocs,
   loadSaleTaxDocs,
   loadTaxAccounts,
+  loadTaxCutoffHour,
   loadTaxLedgerLines,
 } from "./taxesQueries";
 import { engineDay, reconcileTaxes, type Reconciliation } from "./taxesReconcile";
@@ -115,36 +115,31 @@ export function clearTaxesDrillCache() {
 }
 
 async function computeBase(restaurantId: string, period: ReportPeriod): Promise<TaxesDrillBase> {
-  const { from, to } = periodToUtcRange(period);
   const [tenant, concepts] = await Promise.all([
     loadDrillTenant(restaurantId),
     loadRetentionConceptsFull(restaurantId),
   ]);
-  const bizEnd = bogotaDayRange(period.hasta, tenant.cutoffHour).end;
-  const windowTo = bizEnd > to ? bizEnd : to;
+  const { business: biz, calendar: cal, fiscal } = taxPeriodRanges(period, tenant.cutoffHour);
   const conceptKindByCode = new Map<string, string>();
   for (const c of concepts) if (!conceptKindByCode.has(c.accountCode)) conceptKindByCode.set(c.accountCode, c.kind);
   const codes = [...conceptKindByCode.keys()];
 
-  const [windowSales, windowPurchases, expenses, creditNotes, refundsCents, currentTax, accounts, lines, engine, entries, dianCreditNotes, pendingPaymentSales] =
+  const [sales, purchases, expenses, creditNotes, refundsCents, currentTax, accounts, lines, engine, entries, dianCreditNotes, pendingPaymentSales] =
     await Promise.all([
-      loadSaleTaxDocs(restaurantId, from, windowTo),
-      loadPurchaseTaxDocs(restaurantId, from, windowTo),
+      loadSaleTaxDocs(restaurantId, biz.from, biz.to),
+      loadPurchaseTaxDocs(restaurantId, biz.from, biz.to),
       // Gastos: FECHA contable dentro del período (el motor los asienta ese día).
-      loadExpenseTaxDocs(restaurantId, from, to),
+      loadExpenseTaxDocs(restaurantId, cal.from, cal.to),
       loadCreditNoteTaxDocs(restaurantId, period.desde, period.hasta),
-      loadRefundsCents(restaurantId, from, to),
+      loadRefundsCents(restaurantId, biz.from, biz.to),
       loadCurrentSalesTax(restaurantId),
       loadTaxAccounts(restaurantId, TAX_ACCOUNT_PREFIXES, codes),
-      loadTaxLedgerLines(restaurantId, from, to, TAX_ACCOUNT_PREFIXES, codes),
-      loadEngineOrders(restaurantId, from, windowTo, tenant),
-      loadEngineEntries(restaurantId, from, to),
-      loadDianCreditNotes(restaurantId, from, to),
-      loadPendingPaymentSaleDocs(restaurantId, from, to),
+      loadTaxLedgerLines(restaurantId, cal.from, cal.to, TAX_ACCOUNT_PREFIXES, codes),
+      loadEngineOrders(restaurantId, biz.from, biz.to, tenant),
+      loadEngineEntries(restaurantId, cal.from, cal.to),
+      loadDianCreditNotes(restaurantId, fiscal.from, fiscal.to),
+      loadPendingPaymentSaleDocs(restaurantId, biz.from, biz.to),
     ]);
-  const inUtcPeriod = (iso: string) => Date.parse(iso) < to.getTime();
-  const sales = windowSales.filter((s) => inUtcPeriod(s.dateIso));
-  const purchases = windowPurchases.filter((p) => inUtcPeriod(p.dateIso));
   const rates = concepts.map((c) => ({ kind: c.kind, name: c.name, rateBps: c.rateBps, active: c.active }));
 
   const docs: DocFact[] = [
@@ -160,8 +155,10 @@ async function computeBase(restaurantId: string, period: ReportPeriod): Promise<
     period,
     cutoffHour: tenant.cutoffHour,
     docs,
-    windowSaleFacts: salesFacts(windowSales),
-    windowPurchaseFacts: purchaseFacts(windowPurchases, rates),
+    // Cortadas por día de negocio: lo que el motor asienta en el período son
+    // los mismos documentos del documental.
+    windowSaleFacts: salesFacts(sales),
+    windowPurchaseFacts: purchaseFacts(purchases, rates),
     orders: engine.orders,
     ledger,
     entries,
@@ -193,16 +190,16 @@ async function computeBase(restaurantId: string, period: ReportPeriod): Promise<
 export async function loadTaxesTrend(restaurantId: string, period: ReportPeriod): Promise<TaxTrend> {
   const periods = trendPeriods(period);
   const first = periods[0]!;
-  const { from } = periodToUtcRange(first);
-  const { to } = periodToUtcRange(period);
+  const cutoffHour = await loadTaxCutoffHour(restaurantId);
+  const window = taxPeriodRanges({ desde: first.desde, hasta: period.hasta }, cutoffHour);
   const [currentTax, sales, purchases, expenses, creditNotes, ...refunds] = await Promise.all([
     loadCurrentSalesTax(restaurantId),
-    loadSaleTaxTrendDocs(restaurantId, from, to),
-    loadPurchaseTaxDocs(restaurantId, from, to),
-    loadExpenseTaxDocs(restaurantId, from, to),
+    loadSaleTaxTrendDocs(restaurantId, window.business.from, window.business.to),
+    loadPurchaseTaxDocs(restaurantId, window.business.from, window.business.to),
+    loadExpenseTaxDocs(restaurantId, window.calendar.from, window.calendar.to),
     loadCreditNoteTaxDocs(restaurantId, first.desde, period.hasta),
     ...periods.map((p) => {
-      const r = periodToUtcRange(p);
+      const r = taxPeriodRanges(p, cutoffHour).business;
       return loadRefundsCents(restaurantId, r.from, r.to);
     }),
   ]);
@@ -213,6 +210,7 @@ export async function loadTaxesTrend(restaurantId: string, period: ReportPeriod)
     expenses,
     creditNotes,
     currentTax,
+    cutoffHour,
   });
 }
 

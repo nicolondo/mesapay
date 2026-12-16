@@ -178,6 +178,8 @@ test("a click on «Movimientos» shows the item's kardex with balances, document
       }));
       for (const card of layout) expect(card.clipped).toBe(0);
       for (const card of layout) expect(card.spread).toBeLessThanOrEqual(2);
+      // A 390 px ni la página ni la lista se desplazan de lado.
+      await expectNoHorizontalScroll(page);
       // Archivar y Eliminar están en «⋯» (Eliminar solo donde hoy aparece, en rojo).
       await page.getByRole("button", { name: `Acciones de ${EMPTY_NAME}`, exact: true }).click();
       const menu = page.getByRole("menu");
@@ -299,13 +301,11 @@ test("a click on «Movimientos» shows the item's kardex with balances, document
 });
 
 /**
- * Cada fila de la tabla mide UNA línea: las acciones no bajan de línea y la
- * fila mide lo mismo que con solo «Editar» (el botón que ya tenía la fila en
- * origin/main: 33 px). Desde 1024 px, además, nada se corta. Por debajo, con
- * el menú lateral, la tabla ya pedía ~530 px en origin/main y se desplazaba de
- * lado (se informa, no se exige).
+ * Cada fila de la tabla (desde 1024 px) mide UNA línea: las acciones no bajan
+ * de línea, la fila mide lo mismo que con solo «Editar» (el botón que ya tenía
+ * en origin/main: 33 px) y nada se corta.
  */
-async function expectOneLineRows(page: Page, requireFit: boolean) {
+async function expectOneLineRows(page: Page) {
   const rows = await page.getByRole("table").locator("tbody tr").evaluateAll((trs) => trs.filter((tr) => tr.querySelector("button[aria-haspopup='menu']")).map((tr) => {
     const cell = tr.lastElementChild as HTMLElement;
     const wrapper = tr.closest("table")!.parentElement!;
@@ -322,7 +322,6 @@ async function expectOneLineRows(page: Page, requireFit: boolean) {
       height: Math.round(height), extra: Math.round(height - withoutActions),
       spread: Math.round(Math.max(...centers) - Math.min(...centers)),
       clipped: buttons.filter((b) => b.getBoundingClientRect().right > box.right + 1).map((b) => b.getAttribute("aria-label")),
-      scroll: wrapper.scrollWidth > wrapper.clientWidth + 1,
     };
   }));
   expect(rows.length).toBeGreaterThan(0);
@@ -330,48 +329,93 @@ async function expectOneLineRows(page: Page, requireFit: boolean) {
     expect(row.extra, JSON.stringify(row)).toBeLessThanOrEqual(1);
     expect(row.spread, JSON.stringify(row)).toBeLessThanOrEqual(2);
     expect(row.height, JSON.stringify(row)).toBeLessThanOrEqual(40);
-    if (requireFit) {
-      expect(row.clipped).toEqual([]);
-      expect(row.scroll).toBe(false);
-    }
+    expect(row.clipped).toEqual([]);
   }
-  return { heights: rows.map((row) => row.height), scroll: rows.some((row) => row.scroll) };
+  return rows.map((row) => row.height);
 }
 
-test("the table keeps one-line rows from 768 px to wide desktop and the «⋯» menu opens fully in view", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop", "Tabla de escritorio");
-  test.setTimeout(150_000);
+/** Ni la página ni la lista se desplazan de lado, y ningún botón de la lista queda fuera de ella. */
+async function expectNoHorizontalScroll(page: Page) {
+  const state = await page.evaluate(() => {
+    const doc = document.documentElement;
+    const list = (document.querySelector("table")?.parentElement ?? document.querySelector("ul.grid")?.parentElement) as HTMLElement;
+    const box = list.getBoundingClientRect();
+    const scrollers = [doc, list, ...document.querySelectorAll<HTMLElement>("#operator-content, main")];
+    return {
+      page: scrollers.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => `${el.tagName}#${el.id}: ${el.scrollWidth}>${el.clientWidth}`),
+      clipped: [...list.querySelectorAll("button, input[type=checkbox]")]
+        .filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && (r.right > box.right + 1 || r.left < box.left - 1); })
+        .map((el) => el.getAttribute("aria-label")),
+    };
+  });
+  expect(state).toEqual({ page: [], clipped: [] });
+}
+
+test("tablets get cards and desktops a one-line table, never scrolling sideways", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "Anchos de tableta y escritorio (el celular lo cubre el otro test)");
+  test.setTimeout(180_000);
   const seed = await setup(page);
   try {
-    const heights: Record<number, { heights: number[]; scroll: boolean }> = {};
-    for (const width of [768, 820, 1024, 1280, 1440]) {
+    const heights: Record<number, number[]> = {};
+    for (const width of [768, 820, 1023, 1024, 1280, 1440]) {
       await page.setViewportSize({ width, height: 800 });
-      await expect(page.getByRole("table")).toBeVisible();
-      heights[width] = await expectOneLineRows(page, width >= 1024);
-      if (width === 820 || width === 1280) await shot(page, `05-lista-${width}`);
+      if (width < 1024) {
+        // Tarjetas: sin tabla, con todo lo de cada insumo.
+        await expect(page.getByRole("table")).toHaveCount(0);
+        await expect(actionFor(page, HISTORY_NAME)).toBeVisible();
+        for (const name of [EMPTY_NAME, HISTORY_NAME, UNTRACKED_NAME]) {
+          await expect(page.getByRole("checkbox", { name: `Seleccionar ${name}`, exact: true })).toBeVisible();
+          await expect(page.getByRole("button", { name: `Editar ${name}`, exact: true })).toBeVisible();
+          await expect(page.getByRole("button", { name: `Acciones de ${name}`, exact: true })).toBeVisible();
+        }
+      } else {
+        await expect(page.getByRole("table")).toBeVisible();
+        heights[width] = await expectOneLineRows(page);
+      }
+      await expectNoHorizontalScroll(page);
+      if ([768, 820, 1023, 1024, 1280].includes(width)) await shot(page, `05-lista-${width}`);
     }
     test.info().annotations.push({ type: "altura de fila (px)", description: JSON.stringify(heights) });
 
-    for (const width of [820, 1280]) {
+    // En tableta: menú «⋯» entero, Escape y foco de vuelta; seleccionar todos y la barra masiva.
+    for (const width of [820, 1023]) {
       await page.setViewportSize({ width, height: 800 });
-      // Menú de la primera fila y de la ÚLTIMA: se abre hacia donde quepa, entero a la vista.
-      for (const [name, label] of [[EMPTY_NAME, "primera"], [UNTRACKED_NAME, "ultima"]] as const) {
-        const trigger = page.getByRole("button", { name: `Acciones de ${name}`, exact: true });
-        await trigger.click();
-        const menu = page.getByRole("menu");
-        await expect(menu.getByRole("menuitem")).toHaveText([t.archiveIngredient, t.deleteIngredient]);
-        await expect(menu.getByRole("menuitem", { name: t.deleteIngredient, exact: true })).toHaveClass(/mp-rowmenu__item--danger/);
-        await expectMenuInView(page);
-        await shot(page, `06-lista-${width}-menu-${label}`);
-        if (label === "primera") {
-          await page.keyboard.press("Escape");
-          await expect(menu).toHaveCount(0);
-          await expect(trigger).toBeFocused();
-        } else {
-          // Tocar afuera también lo cierra.
-          await page.mouse.click(5, 5);
-          await expect(menu).toHaveCount(0);
-        }
+      const trigger = page.getByRole("button", { name: `Acciones de ${UNTRACKED_NAME}`, exact: true });
+      await trigger.click();
+      const menu = page.getByRole("menu");
+      await expect(menu.getByRole("menuitem")).toHaveText([t.archiveIngredient, t.deleteIngredient]);
+      await expectMenuInView(page);
+      await shot(page, `06-lista-${width}-menu-abierto`);
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      const selectAll = page.getByRole("checkbox", { name: t.bulkSelectAll, exact: true });
+      await selectAll.check();
+      await expect(page.getByRole("button", { name: t.bulkChangeCategory, exact: true })).toBeVisible();
+      await expectNoHorizontalScroll(page);
+      if (width === 820) await shot(page, "07-tableta-seleccion");
+      await selectAll.uncheck();
+      await expect(page.getByRole("button", { name: t.bulkChangeCategory, exact: true })).toHaveCount(0);
+    }
+
+    // Escritorio: menú de la primera fila y de la ÚLTIMA, entero a la vista.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    for (const [name, label] of [[EMPTY_NAME, "primera"], [UNTRACKED_NAME, "ultima"]] as const) {
+      const trigger = page.getByRole("button", { name: `Acciones de ${name}`, exact: true });
+      await trigger.click();
+      const menu = page.getByRole("menu");
+      await expect(menu.getByRole("menuitem")).toHaveText([t.archiveIngredient, t.deleteIngredient]);
+      await expect(menu.getByRole("menuitem", { name: t.deleteIngredient, exact: true })).toHaveClass(/mp-rowmenu__item--danger/);
+      await expectMenuInView(page);
+      await shot(page, `06-lista-1280-menu-${label}`);
+      if (label === "primera") {
+        await page.keyboard.press("Escape");
+        await expect(menu).toHaveCount(0);
+        await expect(trigger).toBeFocused();
+      } else {
+        // Tocar afuera también lo cierra.
+        await page.mouse.click(5, 5);
+        await expect(menu).toHaveCount(0);
       }
     }
     // El insumo con historial no se puede eliminar: su menú solo ofrece Archivar.
@@ -379,7 +423,7 @@ test("the table keeps one-line rows from 768 px to wide desktop and the «⋯» 
     await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText([t.archiveIngredient]);
     await page.keyboard.press("Escape");
 
-    // El panel a un ancho intermedio sigue legible.
+    // El panel a un ancho de tableta sigue legible.
     await page.setViewportSize({ width: 820, height: 900 });
     await actionFor(page, HISTORY_NAME).click();
     const panel = panelFor(page, HISTORY_NAME);

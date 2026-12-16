@@ -62,8 +62,12 @@ import { applyRangeSelection, selectedOutsideCount } from "@/lib/rangeSelection"
 import { BulkPartialError, splitBulkIds } from "@/lib/erp/bulkBatches";
 import { useMediaQuery } from "@/app/operator/compras/oc/useMediaQuery";
 
-/** Desde 768 px la lista es una tabla densa; abajo, tarjetas compactas. */
-const TABLE_QUERY = "(min-width: 768px)";
+/**
+ * Desde 1024 px la lista es una tabla densa; abajo, tarjetas. Entre 768 y
+ * 1023 px, con el menú lateral, a la tabla le quedan ~455–710 px y pide ~530:
+ * se desplazaba de lado y dejaba las acciones fuera de la vista.
+ */
+const TABLE_QUERY = "(min-width: 1024px)";
 
 // Clave i18n por dimensión — resuelta con t() al render para que el
 // label quede trilingüe (el measureKind es el valor de la capa lógica).
@@ -614,15 +618,16 @@ export function InsumosClient({
     <div className="space-y-2">
       {/* Crear + importar con IA + búsqueda + filtros. Desde 768 px el
           buscador comparte fila con los botones: cada fila de cabecera que
-          se ahorra es una fila de insumo que se gana. */}
-      <div className="flex flex-col md:flex-row gap-2">
+          se ahorra es una fila de insumo que se gana. Si con el menú lateral
+          no cabe (tableta), baja a su propia línea en vez de salirse. */}
+      <div className="flex flex-col md:flex-row md:flex-wrap gap-2">
         <input
           type="search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder={t("insumosSearchPlaceholder")}
           aria-label={t("insumosSearchPlaceholder")}
-          className="md:order-last flex-1 min-h-[44px] px-4 rounded-full border border-op-border bg-op-surface text-sm focus:outline-none focus:border-op-text/40"
+          className="md:order-last flex-1 min-w-0 md:min-w-[14rem] min-h-[44px] px-4 rounded-full border border-op-border bg-op-surface text-sm focus:outline-none focus:border-op-text/40"
         />
         <div className="flex gap-2 shrink-0">
           <button
@@ -1004,7 +1009,7 @@ export function InsumosClient({
             <span className="truncate">{t(onlyDeletable ? "noMovementsHint" : "ingredientArchiveHint")}</span>
             <span className="mp-fine-pointer shrink-0">{t("insSelectHint")}</span>
           </div>
-          {/* Desde 768 px, la tabla densa; abajo, tarjetas de dos líneas. */}
+          {/* Desde 1024 px, la tabla densa; abajo, tarjetas (en dos columnas si la lista es ancha). */}
           {table ? (
             <InsumosTable
               rows={filtered}

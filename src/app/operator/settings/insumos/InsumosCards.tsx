@@ -1,8 +1,11 @@
 "use client";
 
-// La lista de Insumos en CELULAR: una tarjeta compacta de dos líneas por
-// insumo (nombre + lo esencial, con el impuesto a la vista), no la tabla
-// apretada. Desde 768 px manda `InsumosTable`.
+// La lista de Insumos en CELULAR y TABLETA: una tarjeta compacta por insumo
+// (nombre e impuesto; lo esencial; costo y acciones), no la tabla apretada.
+// Desde 1024 px manda `InsumosTable`. Cuando la lista tiene ancho de sobra
+// (tableta sin menú lateral, ~1000 px con él) las tarjetas van en dos
+// columnas: se mide la LISTA, no la pantalla, porque el menú lateral se come
+// ~250 px.
 
 import { useLocale, useTranslations } from "next-intl";
 import type { Locale } from "@/i18n/config";
@@ -58,7 +61,7 @@ export function InsumosCards({
     `${t({ mass: "dimMass", volume: "dimVolume", count: "dimCount" }[kind])} (${BASE_UNIT_SYMBOL[kind]})`;
 
   return (
-    <div className="bg-op-surface border border-op-border rounded-2xl overflow-hidden">
+    <div className="@container bg-op-surface border border-op-border rounded-2xl overflow-hidden">
       {/* En la tabla «seleccionar todos los visibles» vive en el encabezado;
           las tarjetas no tienen encabezado, así que va aquí: en una pantalla
           táctil es la única forma de marcar todo (no hay Shift). */}
@@ -72,7 +75,8 @@ export function InsumosCards({
         />
         <span className="text-[11px] text-op-muted">{t("bulkSelectAll")}</span>
       </label>
-      <ul>
+      {/* -mb-px: el borde inferior de la última fila queda bajo el del recuadro. */}
+      <ul className="grid -mb-px @2xl:grid-cols-2">
       {rows.map((i) => {
         const cost = costText(i, currency, locale);
         const isOpen = expanded === i.id;
@@ -80,7 +84,7 @@ export function InsumosCards({
           <li
             key={i.id}
             className={
-              "flex items-start gap-2 px-3 py-2 border-b border-op-border last:border-b-0 " +
+              "flex min-w-0 items-start gap-2 px-3 py-2 border-b border-op-border @2xl:odd:border-r " +
               (selected.has(i.id) ? "bg-terracotta/5 " : "") +
               (i.active ? "" : "opacity-60")
             }

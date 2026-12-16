@@ -235,7 +235,7 @@ describe("staff navigation does not refetch every visible route on live refresh"
       initialTime: Date.parse("2026-10-14T12:00:00Z"),
       tiles: [
         { id: "free", number: 1, label: null, qrToken: "qr-free", state: "free" },
-        { id: "recent", number: 2, label: null, qrToken: "qr-recent", state: "recently_paid", paidAt: "2026-10-14T11:59:00Z", paidFromPhone: false },
+        { id: "recent", number: 2, label: null, qrToken: "qr-recent", state: "recently_paid", orderId: "ord-recent", paidAt: "2026-10-14T11:59:00Z", paidFromPhone: false },
       ],
       phonePaidHighlightMinutes: 3,
       tenantSlug: "test", counterMode: false, isMeseroView, manualPendingCount: 0, canOpenManual: false,

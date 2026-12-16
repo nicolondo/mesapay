@@ -46,6 +46,7 @@ function recentlyPaid(number: number, paidAgoMin: number, paidFromPhone: boolean
     label: null,
     qrToken: `qr${number}`,
     state: "recently_paid",
+    orderId: `order-t${number}`,
     paidAt: new Date(T0 - min(paidAgoMin)).toISOString(),
     paidFromPhone,
   };
@@ -140,6 +141,13 @@ describe("MesasGrid — mesa que acaba de pagar desde el celular", () => {
     expect(sections(html)).toEqual({ active: [9], all: [1, 9] });
     expect(html).toContain("tilePaidFromPhone");
     expect(html).toContain("elapsedAgo:10");
+  });
+
+  it("muestra el icono de detalle solo cuando pagó desde el celular", () => {
+    const withIcon = render([recentlyPaid(9, 1, true)]);
+    const withoutIcon = render([recentlyPaid(9, 1, false)]);
+    expect(withIcon).toContain("viewPhonePaidDetail");
+    expect(withoutIcon).not.toContain("viewPhonePaidDetail");
   });
 
   it("una recién pagada de hace más de 15 minutos ya se dibuja libre sin esperar al servidor", () => {

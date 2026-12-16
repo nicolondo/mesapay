@@ -6,7 +6,7 @@ import { extractMenuFromDocument, extractBankCertificate, extractRutData, extrac
 import { runInsightsAgent } from "../insightsAgent";
 import { generateMenuDescriptions } from "@/lib/menuDescribe";
 import { getContentTranslations } from "@/lib/translateContent";
-import { suggestAccountWithAi } from "@/lib/erp/chartAi";
+import { chooseExpenseAccountWithAi, suggestAccountWithAi } from "@/lib/erp/chartAi";
 import { claudeClient, respond, usage } from "@/lib/whatsapp/agent/client";
 import type { ToolSession } from "@/lib/whatsapp/agent/tools";
 import { judgeClient, judgeRequest } from "@/lib/whatsapp/agent/judge";
@@ -21,7 +21,9 @@ const m = vi.hoisted(() => {
     },
     beta: { messages: { create: (...args: unknown[]) => send("beta", ...args) } },
   };
-  return { send, sdk, resolve: vi.fn() };
+  // Cuentas de gasto SOLO mientras corre «chartExpense»: el plan de los demás
+  // casos (y su huella) no cambia.
+  return { send, sdk, resolve: vi.fn(), expenseAccounts: [] as Array<Record<string, unknown>> };
 });
 vi.mock("./client", () => ({ getClient: () => m.sdk, optionalClient: () => m.sdk }));
 vi.mock("./store", () => ({ resolveModel: m.resolve }));
@@ -30,6 +32,7 @@ vi.mock("@/lib/db", () => ({ db: { translation: { findMany: async () => [] } } }
 vi.mock("@/lib/env", () => ({ env: new Proxy({}, { get: () => true }) }));
 vi.mock("@/lib/erp/ledger", () => ({ loadChartOfAccounts: async () => [
   { code: "11", name: "Caja", type: "activo", nature: "debito", level: 2, postable: false, active: true },
+  ...m.expenseAccounts,
 ] }));
 
 const sdk = m.sdk as unknown as Anthropic;
@@ -44,6 +47,14 @@ const agent = (totals = usage()) => respond({
   session: {} as ToolSession, judge: vi.fn(), customer: [], previous: [], totals, active: async () => true,
 });
 const general = "claude-haiku-4-5";
+const chooseExpense = async () => {
+  m.expenseAccounts = [{ code: "513505", name: "Servicios públicos", type: "gasto", nature: "debito", level: 6, postable: true, active: true }];
+  try {
+    return await chooseExpenseAccountWithAi({ restaurantId: "r", input: { description: "Recibo de luz" } });
+  } finally {
+    m.expenseAccounts = [];
+  }
+};
 const cases = [
   ["menuImport", () => extractMenuFromDocument(pdf), general, 64000],
   ["certificate", () => extractBankCertificate(pdf), general, 512],
@@ -55,6 +66,7 @@ const cases = [
   ["menu", () => generateMenuDescriptions([{ id: "i", name: "A", categoryLabel: "B" }]), general, 8192],
   ["translation", () => getContentTranslations("en", [{ entityType: "MenuItem", entityId: "i", field: "name", text: "A" }], { generateMissing: true }), general, 8192],
   ["chart", () => suggestAccountWithAi({ restaurantId: "r", description: "Bancos" }), general, 1024],
+  ["chartExpense", chooseExpense, general, 1024],
   ["whatsapp", () => agent(), "claude-opus-5-5", 16000, "high"],
   ["judge", () => judgeClient(sdk)(judgeRequest({ customer: [], candidate: [], facts: "" })), "claude-haiku-5-5", 4000, "low"],
 ] as const;
@@ -79,6 +91,8 @@ const baseline: Record<string, string> = {
   menu: "36a6cf735bbeb755795a4ecb1f0a3076d9dc215a919ff36d8b84cd8c084fea2d",
   translation: "957132f4bb9b4a2a215e397ef62c65732594744a32ae18379284b745c986cf76",
   chart: "af197339ef517984612e633958d660543f059c3d38b0acf77c20b5778deff784",
+  // Nueva (no existe en main): fijada al crearla; incluye las opciones del SDK.
+  chartExpense: "bfa50245bbbf8452d0061e20ddc2259b146bca541513247684ba69db5577ebbe",
   whatsapp: "98f366644f1c7ca59cceb79e7b88ff0b3467d757da6776c9696a531def3deedb",
   judge: "9e917abbb82db65933c5bd6370e3df9b20e350fbf3f70b2bacecf9f3beae2a00",
 };
@@ -101,6 +115,11 @@ for (const [name, run, id, tokens, effort] of cases) {
     expect(body.output_config?.effort).toBe(effort);
     expect(body.thinking).toBeUndefined();
     expect(fingerprint(call)).toBe(baseline[name]);
+    if (name === "chartExpense") {
+      expect(call[0]).toBe("create");
+      expect(body.tool_choice).toEqual({ type: "tool", name: "elegir_cuenta_gasto" });
+      expect(call[2]).toEqual({ timeout: 15_000, maxRetries: 0 });
+    }
     if (name === "invoice") {
       const second = m.send.mock.calls[1];
       expect(second[1].max_tokens).toBe(64000);

@@ -1,10 +1,16 @@
 "use client";
 
 import { Suspense, useEffect, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { BackToMenu } from "../BackToMenu";
-import { dinerAuthHref, dinerLoginReturn, dinerMenuReturn } from "@/lib/dinerMenuReturn";
+import {
+  dinerAuthDestination,
+  dinerAuthHref,
+  dinerMenuReturn,
+} from "@/lib/dinerMenuReturn";
+import { withSignedInQuery } from "@/lib/dinerAuthFlow";
+import { DinerMagicWaitPoller } from "../DinerMagicWaitPoller";
 import { useTranslations } from "next-intl";
 
 /**
@@ -28,10 +34,14 @@ type Mode = "password" | "magic" | "magic_sent" | "not_found";
 
 function Inner({ slug, restaurantName, ttlMinutes }: LoginProps) {
   const t = useTranslations("customerAuth");
-  const router = useRouter();
   const search = useSearchParams();
-  const menu = dinerMenuReturn(slug, search.get("from"));
-  const callbackUrl = dinerLoginReturn(slug, search.get("callbackUrl"));
+  const rawFrom = search.get("from");
+  const rawCallback = search.get("callbackUrl");
+  const menu = dinerMenuReturn(slug, rawFrom);
+  // Desde la carta vuelve a la carta (con su mesa); desde «Mi cuenta», a
+  // «Mi cuenta». Ambos validados: nunca sale del comercio.
+  const returnTo = dinerAuthDestination(slug, { from: rawFrom, callbackUrl: rawCallback });
+  const [magicExpiresAtMs] = useState(() => Date.now() + ttlMinutes * 60_000);
 
   const [mode, setMode] = useState<Mode>("password");
   const [identifier, setIdentifier] = useState("");
@@ -76,6 +86,7 @@ function Inner({ slug, restaurantName, ttlMinutes }: LoginProps) {
     try {
       const res = await fetch(`/api/tenant/${slug}/diner/login`, {
         method: "POST",
+        credentials: "include",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ identifier, password }),
       });
@@ -84,8 +95,7 @@ function Inner({ slug, restaurantName, ttlMinutes }: LoginProps) {
         setErr(messageFor(j.error));
         return;
       }
-      router.push(callbackUrl);
-      router.refresh();
+      window.location.assign(withSignedInQuery(returnTo));
     } catch {
       setErr(t("errGeneric"));
     } finally {
@@ -102,7 +112,11 @@ function Inner({ slug, restaurantName, ttlMinutes }: LoginProps) {
       const res = await fetch(`/api/tenant/${slug}/diner/magic-link`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ identifier }),
+        body: JSON.stringify({
+          identifier,
+          returnTo: rawFrom ?? undefined,
+          callbackUrl: rawCallback ?? undefined,
+        }),
       });
       const data = await res.json();
       if (res.ok && data.ok && data.sentTo) {
@@ -157,13 +171,19 @@ function Inner({ slug, restaurantName, ttlMinutes }: LoginProps) {
 
         {mode === "magic_sent" ? (
           <>
+            <DinerMagicWaitPoller
+              slug={slug}
+              returnPath={returnTo}
+              expiresAtMs={magicExpiresAtMs}
+            />
             <div ref={feedback} role="status" tabIndex={-1} className="outline-none">
               <h1 className="font-display text-3xl tracking-[-0.015em] mb-2">
                 {t("magicSentTitle")}
               </h1>
-              <p className="text-sm text-muted mb-6 break-words">
+              <p className="text-sm text-muted mb-3 break-words">
                 {t("magicSentBody", { email: sentTo, minutes: ttlMinutes })}
               </p>
+              <p className="text-sm text-muted mb-6">{t("magicSentSameBrowser")}</p>
             </div>
             <button
               type="button"
@@ -180,7 +200,7 @@ function Inner({ slug, restaurantName, ttlMinutes }: LoginProps) {
               {t("magicMissing", { restaurant: restaurantName })}
             </div>
             <Link
-              href={dinerAuthHref(slug, "registro", menu)}
+              href={dinerAuthHref(slug, "registro", menu, rawCallback)}
               onClick={() => {
                 // Evita poner correo o documento en la URL y en los logs.
                 try { sessionStorage.setItem(`signup:${slug}`, identifier); } catch { /* opcional */ }
@@ -278,7 +298,7 @@ function Inner({ slug, restaurantName, ttlMinutes }: LoginProps) {
           {mode !== "not_found" && mode !== "magic_sent" && <div>
             {t("noAccount")}{" "}
             <Link
-              href={dinerAuthHref(slug, "registro", menu)}
+              href={dinerAuthHref(slug, "registro", menu, rawCallback)}
               className="text-terracotta underline"
             >
               {t("goSignup")}

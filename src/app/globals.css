@@ -20,6 +20,10 @@
   --op-text: #1A1613;
   --op-muted: #6B6259;
   --op-accent: #C9532E;
+  /* Texto de aviso y de error del operador, legible en los dos temas
+     (≥ 4,5:1 sobre --op-surface: claro 6,2 y 5,9; oscuro 8,4 y 6,7). */
+  --op-warn: #7F5A1F;
+  --op-danger: #B23A2E;
 
   --r-sm: 8px;
   --r-md: 12px;
@@ -81,6 +85,8 @@
   --op-text: #F5F1EA;
   --op-muted: #9A9186;
   --op-accent: #E07052;
+  --op-warn: #D9A75A;
+  --op-danger: #EE7B6B;
 }
 
 @theme inline {
@@ -108,6 +114,8 @@
   --color-op-border: var(--op-border);
   --color-op-text: var(--op-text);
   --color-op-muted: var(--op-muted);
+  --color-op-warn: var(--op-warn);
+  --color-op-danger: var(--op-danger);
   --color-op-accent: var(--op-accent);
 
   --font-display: 'Instrument Serif', Georgia, serif;
@@ -991,5 +999,15 @@ input[type="time"] {
   scrollbar-width: none;
 }
 .no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Buscador de la carta: conserva type="search" (teclado con «Buscar») pero
+   oculta el ⓧ nativo de WebKit/Blink; la ✕ propia limpia y cierra el
+   teclado. Con los dos se veían dos botones de borrar. */
+.mp-menu-search::-webkit-search-cancel-button,
+.mp-menu-search::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
   display: none;
 }

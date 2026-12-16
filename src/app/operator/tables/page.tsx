@@ -199,6 +199,7 @@ export default async function TablesPage({
           paidAt: { gte: recentlyPaidSince },
         },
         select: {
+          id: true,
           tableId: true,
           paidAt: true,
           payments: {
@@ -217,11 +218,12 @@ export default async function TablesPage({
     : [];
   const recentPaidByTable = new Map<
     string,
-    { paidAt: Date; paidFromPhone: boolean; onCredit: boolean }
+    { orderId: string; paidAt: Date; paidFromPhone: boolean; onCredit: boolean }
   >();
   for (const o of recentPaid) {
     if (o.tableId && !recentPaidByTable.has(o.tableId) && o.paidAt) {
       recentPaidByTable.set(o.tableId, {
+        orderId: o.id,
         paidAt: o.paidAt,
         paidFromPhone: wasPaidFromPhone(o.payments),
         // Cerrada a crédito: «pagada» para la mesa, pero no entró plata.
@@ -261,6 +263,7 @@ export default async function TablesPage({
           label: t.label,
           qrToken: t.qrToken,
           state: "recently_paid",
+          orderId: recent.orderId,
           paidAt: recent.paidAt.toISOString(),
           paidFromPhone: recent.paidFromPhone,
           onCredit: recent.onCredit,

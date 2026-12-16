@@ -129,8 +129,15 @@ export function ExpenseItemCard({
               onChange={(raw) => onChange({ amountRaw: raw })}
               fractionDigits={2}
               ariaLabel={t("expenseItemAmountAria", { n })}
-              className={inputCls + (invalid ? " border-danger/60" : "")}
+              aria-invalid={invalid || undefined}
+              aria-describedby={invalid ? id("amount-error") : undefined}
+              className={invalid ? inputCls.replace("border-op-border", "border-danger ring-2 ring-danger/30") : inputCls}
             />
+            {invalid && (
+              <span id={id("amount-error")} className="block text-[11px] text-danger mt-1">
+                {t("expenseItemAmountMissing")}
+              </span>
+            )}
           </Field>
         </div>
         <div className="col-span-2 sm:col-span-1">

@@ -9733,7 +9733,7 @@
     "expenseItemRemove": "Remover o item {n}",
     "expenseItemDescription": "O que é",
     "expenseItemDescriptionPlaceholder": "Ex.: peça da geladeira",
-    "expenseItemAmount": "Valor sem impostos",
+    "expenseItemAmount": "Valor sem IVA",
     "expenseItemAmountAria": "Valor sem impostos do item {n}",
     "expenseItemTaxAria": "Imposto do item {n}",
     "expenseItemDiscountAria": "Desconto do item {n}",
@@ -9748,7 +9748,8 @@
     "errExpenseItemAmount": "O item {n} não tem valor.",
     "errExpenseLinesInvalid": "Confira os itens: cada um precisa de um valor maior que o seu desconto.",
     "errExpenseLinesRequired": "Esta despesa tem vários itens: abra-a novamente e edite-os.",
-    "errExpenseLineAccount": "Uma das contas não está no seu plano de contas."
+    "errExpenseLineAccount": "Uma das contas não está no seu plano de contas.",
+    "expenseItemAmountMissing": "Informe o valor deste item."
   },
   "opDian": {
     "title": "Faturação eletrónica DIAN",

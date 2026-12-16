@@ -187,6 +187,13 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
   const qtyRefs = useRef<Record<string, HTMLInputElement | null>>({});
   /** Elemento que debe quedarse quieto en pantalla cuando una fila sube. */
   const anchorRef = useRef<{ el: Element; top: number } | null>(null);
+  /** Fila enfocada cuando se cerró la ayuda: no debe moverse (si el scroll lo permite). */
+  const hintAnchorRef = useRef<{ el: Element; top: number } | null>(null);
+  const hintOpenRef = useRef(true);
+  /** Cierre de la ayuda pendiente hasta que termine el clic que enfocó una cantidad. */
+  const hintCloseRef = useRef<{ row: Element | null; timer: number } | null>(null);
+  /** Momento del último toque/clic en la lista (0 = ya terminó con su clic). */
+  const pointerAtRef = useRef(0);
   /** Insumo al que se le vinculó el código pendiente desde su hoja de códigos. */
   const countAfterCodes = useRef<string | null>(null);
   const scrollToItemId = useRef<string | null>(null);
@@ -593,6 +600,20 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
     if (delta) region.scrollTop += delta;
   }, [order.touched]);
 
+  // Al cerrarse la ayuda por enfocar una cantidad, la fila tocada se queda
+  // donde estaba; si la lista ya estaba arriba del todo sube lo justo, y el
+  // campo enfocado nunca queda tapado por la barra fija.
+  useLayoutEffect(() => {
+    const anchor = hintAnchorRef.current;
+    hintAnchorRef.current = null;
+    const region = regionRef.current;
+    if (hintOpen || !anchor || !region || !anchor.el.isConnected) return;
+    const delta = anchor.el.getBoundingClientRect().top - anchor.top;
+    if (delta) region.scrollTop += delta;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && anchor.el.contains(active)) active.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }, [hintOpen]);
+
   // Alto de la barra y del pie pegados → `scroll-padding`, para que lo que
   // se enfoque (Tab, escaneo) nunca quede tapado por ellos.
   useEffect(() => {
@@ -615,8 +636,8 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
   // ── Manejadores de las filas ──
   function changeEntry(itemId: string, index: number, change: Partial<CountEntry>) {
     setQuantityError(null);
-    // La ayuda de arriba se cierra al soltar la fila, no al teclear: cerrarla
-    // con la primera cifra subía toda la lista bajo el dedo.
+    // La ayuda de arriba ya se cerró al enfocar el campo (focusQuantity): al
+    // teclear nada se desplaza.
     setEntries((prev) => ({ ...prev, [itemId]: (prev[itemId] ?? []).map((entry, partIndex) => partIndex === index ? { ...entry, ...change } : entry) }));
     // Solo se anota que la fila cambió: sube cuando se suelta, no al teclear.
     dispatchOrder({ type: "edit", itemId });
@@ -633,7 +654,6 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
       return;
     }
     setQuantityError(null);
-    setHintOpen(false);
     setScan("");
     if (panel && panel.kind !== "linked") setPanel(null);
     lookupRef.current++;
@@ -683,7 +703,6 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
       }
       anchorRef.current = el ? { el, top: el.getBoundingClientRect().top } : null;
     }
-    if (order.editing === itemId) setHintOpen(false);
     // Un campo que quedó en blanco (escaneo sin digitar) no es una cantidad.
     setEntries((prev) => {
       const current = prev[itemId];
@@ -694,8 +713,40 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
     dispatchOrder({ type: "commit", itemId });
   }
 
-  const live = useRef({ changeEntry, enterQuantity, removePart, addPart, leaveRow });
-  useLayoutEffect(() => { live.current = { changeEntry, enterQuantity, removePart, addPart, leaveRow }; });
+  /**
+   * Un campo de cantidad recibió el foco (toque, Tab, Enter en el buscador,
+   * escaneo): la ayuda de arriba se cierra YA, antes de la primera cifra, y
+   * no al teclear ni al soltar la fila (ahí la lista subía bajo el dedo).
+   */
+  function focusQuantity(_itemId: string, element: HTMLInputElement) {
+    if (!hintOpen) return;
+    const row = element.closest("[data-count-row]");
+    // Con un toque o un clic el foco llega antes que el clic: si la lista
+    // subiera ya, el clic caería sobre otra fila (un botón, el plegable de
+    // confirmados). Se cierra justo después del clic; con teclado, ya.
+    if (performance.now() - pointerAtRef.current < 1000) {
+      if (hintCloseRef.current) window.clearTimeout(hintCloseRef.current.timer);
+      hintCloseRef.current = { row, timer: window.setTimeout(() => closeHintKeeping(row), 700) };
+      return;
+    }
+    closeHintKeeping(row);
+  }
+
+  /** Cierra la ayuda dejando quieta la fila `row` (si el scroll lo permite). */
+  function closeHintKeeping(row: Element | null) {
+    if (hintCloseRef.current) window.clearTimeout(hintCloseRef.current.timer);
+    hintCloseRef.current = null;
+    if (!hintOpenRef.current) return;
+    hintAnchorRef.current = row?.isConnected ? { el: row, top: row.getBoundingClientRect().top } : null;
+    setHintOpen(false);
+  }
+
+  const live = useRef({ changeEntry, enterQuantity, removePart, addPart, leaveRow, focusQuantity });
+  useLayoutEffect(() => {
+    live.current = { changeEntry, enterQuantity, removePart, addPart, leaveRow, focusQuantity };
+    hintOpenRef.current = hintOpen;
+  });
+  useEffect(() => () => { if (hintCloseRef.current) window.clearTimeout(hintCloseRef.current.timer); }, []);
   // Estables entre renders: con 50+ insumos solo se repinta la fila que cambia.
   const handlers = useMemo<CountRowHandlers>(() => ({
     setInputRef: (itemId, index, element) => { qtyRefs.current[`${itemId}:${index}`] = element; },
@@ -705,6 +756,7 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
     onAdd: (itemId) => live.current.addPart(itemId),
     onToggleParts: (itemId) => setExpandedId((current) => (current === itemId ? null : itemId)),
     onLeave: (itemId, next) => live.current.leaveRow(itemId, next),
+    onFocusQuantity: (itemId, element) => live.current.focusQuantity(itemId, element),
     onCodes: (itemId) => setCodesFor(itemId),
   }), []);
 
@@ -938,7 +990,23 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
           </button>
         </div>
 
-        <div ref={regionRef} role="region" aria-label={t("countScrollRegion")} className="mp-tally__scroll" style={{ overflowAnchor: "none" }}>
+        <div
+          ref={regionRef}
+          role="region"
+          aria-label={t("countScrollRegion")}
+          className="mp-tally__scroll"
+          style={{ overflowAnchor: "none" }}
+          onPointerDownCapture={() => { pointerAtRef.current = performance.now(); }}
+          onPointerCancelCapture={() => { pointerAtRef.current = 0; }}
+          onClickCapture={() => {
+            pointerAtRef.current = 0;
+            // El clic ya tiene su destino: ahora sí se cierra la ayuda pendiente.
+            const pending = hintCloseRef.current;
+            if (!pending) return;
+            window.clearTimeout(pending.timer);
+            pending.timer = window.setTimeout(() => closeHintKeeping(pending.row), 0);
+          }}
+        >
           <div className="mp-tally__body">
             <div ref={stickyRef} className="mp-tally__sticky">
               <div className="mp-tally__tools">
@@ -970,7 +1038,7 @@ export function CountSheet({ count: initialCount, catalog, onClose, onClosed, on
                     type="search"
                     value={q}
                     autoComplete="off"
-                    onChange={(event) => { setQ(event.target.value); setHit(null); setExpandedId(null); }}
+                    onChange={(event) => { setQ(event.target.value); setHit(null); setExpandedId(null); setHintOpen(false); }}
                     onKeyDown={handleSearchKeyDown}
                     placeholder={t("countSearchPlaceholder")}
                     aria-label={t("searchCountPlaceholder")}

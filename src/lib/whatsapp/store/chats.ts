@@ -331,7 +331,13 @@ export async function resolveChat(input: Identity, onConflict: "throw" | "mark" 
     // También bloquea alias aún sin fila. El orden es el mismo con jid/alt invertidos.
     for (const key of ids) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}), 872)`;
     // Sólo un par de alias puede fusionar o ampliar un chat excluido.
-    if (ids.length === 2) await lockHistoryPurge(tx);
+    if (ids.length === 2) {
+      await lockHistoryPurge(tx);
+      // Una fusión traslada resúmenes, propuestas y pertenencia entre chats:
+      // nunca se solapa con guardar ajustes (FOR UPDATE de la misma fila), que
+      // así barre el conjunto completo con una sola selección (locks.ts).
+      await tx.$queryRaw`SELECT id FROM "WaAgentSettings" WHERE id = 'platform' FOR SHARE`;
+    }
     const rows = await tx.$queryRaw<WaChat[]>`
       SELECT * FROM "WaChat" WHERE jid = ${jid} OR "lidJid" = ${lidJid ?? null}
         OR "pnJid" = ${pnJid ?? null} ORDER BY id FOR UPDATE`;

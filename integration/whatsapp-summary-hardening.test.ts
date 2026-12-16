@@ -37,6 +37,9 @@ import { excludeChat, resolveChat, transitionChat } from "../src/lib/whatsapp/st
 import { acquire } from "../src/lib/whatsapp/store/connection";
 import { databaseNow } from "../src/lib/whatsapp/store/clock";
 import { recordMessage } from "../src/lib/whatsapp/store/messages";
+import { enqueue } from "../src/lib/whatsapp/store/outbox";
+import { storeTransaction } from "../src/lib/whatsapp/store/retry";
+import { updateFollowUpSettings } from "../src/lib/whatsapp/agent/followUpPolicy";
 import { runNext } from "../src/lib/whatsapp/agent/run";
 import { readSummary, runSummary, SUMMARY_FIELDS, summaryClient, summaryUsage, type SummaryClient, type SummaryFields } from "../src/lib/whatsapp/agent/summary";
 import type { ClaudeClient } from "../src/lib/whatsapp/agent/client";
@@ -183,10 +186,10 @@ it("P3 guardar ajustes mientras se fusionan chats no se interbloquea", async () 
   await db.$transaction(async tx => {
     await tx.$queryRawUnsafe('SELECT id FROM "WaChat" WHERE id = $1 FOR UPDATE', a.id);
     merge = resolveChat({ jid: a.jid, altJid: b.jid });
-    await blocked("%WaChat%FOR UPDATE%");
+    await blocked("%");
     save = panelSave({ summariesEnabled: false, followUpDays: [7], confirmAutoSend: true,
       followUpBase: { days: s.followUpDays, needsApproval: s.followUpNeedsApproval } });
-    await blocked("%WaChat%FOR UPDATE%", 2);
+    await blocked("%", 2);
   }, { timeout: 10_000 });
   const settled = await Promise.allSettled([merge, save]);
   expect(settled.map(x => x.status)).toEqual(["fulfilled", "fulfilled"]);
@@ -202,14 +205,16 @@ it("P4 un fallo del contexto del resumen no aplaza la respuesta al cliente", asy
   await history(c.id, 45, 70);
   await recordMessage({ chatId: c.id, fromMe: false, source: "live", waMessageId: randomUUID(), text: "consulta",
     sentAt: await databaseNow() }, { pauseOnOwner: true, epoch });
-  const original = db.waMessage.findFirst.bind(db.waMessage);
-  const spy = vi.spyOn(db.waMessage, "findFirst").mockImplementation(((args: { where?: { id?: unknown } }) => {
-    if (args?.where?.id === cutoff) throw new Error("simulated");
-    return original(args as never);
-  }) as never);
+  const delegate = db.waMessage as unknown as { findFirst: (args: unknown) => unknown };
+  const saved = delegate.findFirst;
+  const original = saved.bind(db.waMessage);
+  delegate.findFirst = (args: unknown) => {
+    if ((args as { where?: { id?: unknown } })?.where?.id === cutoff) throw new Error("simulated");
+    return original(args);
+  };
   try {
     await turn();
-  } finally { spy.mockRestore(); }
+  } finally { delegate.findFirst = saved; }
   expect(send).toHaveBeenCalled();
   expect((await current(c.id)).agentState).not.toBe("pending");
 });
@@ -405,10 +410,10 @@ it("R19 guardar ajustes mientras otro chat pasa a soporte y se fusionan alias no
     await tx.$queryRawUnsafe('SELECT id FROM "WaChat" WHERE id = $1 FOR UPDATE', c.id);
     save = panelSave({ summariesEnabled: false, followUpDays: [7], confirmAutoSend: true,
       followUpBase: { days: s.followUpDays, needsApproval: s.followUpNeedsApproval } });
-    await blocked("%WaChat%FOR UPDATE%");
+    await blocked("%");
     expect(await transitionChat(a.id, a.version, { agentMode: "support" })).toBe(true);
     merge = resolveChat({ jid: a.jid, altJid: b.jid });
-    await blocked("%WaChat%FOR UPDATE%", 2);
+    await blocked("%", 2);
   }, { timeout: 10_000 });
   const settled = await Promise.allSettled([save, merge]);
   expect(settled.map(r => r.status)).toEqual(["fulfilled", "fulfilled"]);
@@ -441,3 +446,64 @@ it("estrés: entrantes, turnos, guardado del panel, fusiones y cambios de modo c
   }
   expect(h.aborts.filter(code => code === "P2034" || code === "40P01")).toEqual([]);
 }, 300_000);
+
+// --- Tercera ronda (re-verificación de fab16c6a): R20–R22 ---
+
+it("R20 una fusión simultánea a desactivar los resúmenes no conserva ningún resumen", async () => {
+  const p = await chat(), l = await lid();
+  await db.waChat.update({ where: { id: l.id }, data: { agentMode: "support" } });
+  await history(l.id, 0, 45);
+  await summary();
+  expect((await current(l.id)).summaryEnc).not.toBeNull();
+  const s = await readSettings();
+  let merge: Promise<unknown> | undefined, save: Promise<unknown> | undefined;
+  await db.$transaction(async tx => {
+    await tx.$queryRawUnsafe('SELECT id FROM "WaChat" WHERE id = $1 FOR UPDATE', l.id);
+    merge = resolveChat({ jid: p.jid, altJid: l.jid });
+    await blocked("%");
+    save = panelSave({ summariesEnabled: false, followUpDays: [7], confirmAutoSend: true,
+      followUpBase: { days: s.followUpDays, needsApproval: s.followUpNeedsApproval } });
+    await blocked("%", 2);
+  }, { timeout: 10_000 });
+  expect((await Promise.allSettled([merge, save])).map(r => r.status)).toEqual(["fulfilled", "fulfilled"]);
+  expect(await current(p.id)).toMatchObject({ summaryEnc: null, summaryUpToMessageId: null });
+  await panelSave({ summariesEnabled: true });
+  expect((await chatAgent(p.id)).summary?.fields).toBeNull();
+  expect(h.aborts.filter(code => code === "P2034" || code === "40P01")).toEqual([]);
+});
+
+it("R21 una cancelación antes del envío físico no consume cupo", async () => {
+  const c = await chat();
+  await history(c.id, 0, 45);
+  const abort = new AbortController();
+  const { create, client } = sdk(async () => {}, async () => { abort.abort(); });
+  await runSummary(epoch, summaryClient(client), abort.signal);
+  expect(create).not.toHaveBeenCalled();
+  expect(await summaryUsage()).toEqual({ today: 0, limit: 100 });
+  expect((await runs(c.id)).map(r => r.outcome)).toEqual(["failed"]);
+});
+
+it("R22 con resúmenes apagados, una propuesta de soporte trasladada por una fusión simultánea se cancela al cambiar los intervalos", async () => {
+  await configure({ summariesEnabled: false });
+  await storeTransaction(tx => updateFollowUpSettings(tx, { followUpDays: [3] }));
+  const p = await chat(), l = await lid();
+  await db.waChat.update({ where: { id: l.id }, data: { agentMode: "support" } });
+  await history(l.id, 0, 2);
+  const run = await db.waAgentRun.create({ data: { chatId: l.id, trigger: "followup", mode: "support", chatVersionAtStart: 0,
+    model: "m", outcome: "replied", finishedAt: new Date() } });
+  await enqueue({ chatId: l.id, idempotencyKey: "run:" + run.id + ":0", author: "agent", agentRunId: run.id, text: "¿Cómo te ha ido?", status: "proposed" });
+  const s = await readSettings();
+  let merge: Promise<unknown> | undefined, save: Promise<unknown> | undefined;
+  await db.$transaction(async tx => {
+    await tx.$queryRawUnsafe('SELECT id FROM "WaChat" WHERE id = $1 FOR UPDATE', l.id);
+    merge = resolveChat({ jid: p.jid, altJid: l.jid });
+    await blocked("%");
+    save = panelSave({ summariesEnabled: false, followUpDays: [7], confirmAutoSend: true,
+      followUpBase: { days: s.followUpDays, needsApproval: s.followUpNeedsApproval } });
+    await blocked("%", 2);
+  }, { timeout: 10_000 });
+  expect((await Promise.allSettled([merge, save])).map(r => r.status)).toEqual(["fulfilled", "fulfilled"]);
+  const row = await db.waOutbox.findFirstOrThrow({ where: { agentRunId: run.id } });
+  expect(row).toMatchObject({ chatId: p.id, status: "cancelled", cancelReason: "superseded" });
+  expect(h.aborts.filter(code => code === "P2034" || code === "40P01")).toEqual([]);
+});

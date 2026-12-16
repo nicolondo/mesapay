@@ -8,12 +8,22 @@
 //      uno, lockChatIds/lockQueue para varios). Después, ninguna sentencia vuelve a
 //      seleccionar ni bloquear otros chats: todo barrido o escritura posterior se limita
 //      a los ids ya bloqueados (parámetro `within`). Volver a elegir padres en otra
-//      instantánea invierte el orden frente a una fusión o un cambio de modo (40P01).
+//      instantánea invierte el orden frente a otra transacción que espera chats (40P01).
 //      Excepciones permitidas: SKIP LOCKED (nunca espera) y repetir un chat ya retenido.
 //   4. CRM (leads, contactos, actividades).
 //   5. Hijos: WaOutbox, WaMessage, WaMedia, WaSummaryRun.
-// Una sentencia sobre un único hijo que no toma más candados puede ir sola en su transacción.
-// Las lecturas sin candado (SELECT ordinario) no cuentan para el orden.
+// SERIALIZACIÓN: las operaciones que trasladan resúmenes, propuestas o pertenencia entre
+// chats (hoy sólo la fusión de alias en resolveChat) toman la fila de WaAgentSettings FOR
+// SHARE en el paso 2, antes de cualquier chat. Guardar ajustes la toma FOR UPDATE. Así no
+// se solapan nunca y la única selección del panel contiene el conjunto completo: nadie
+// puede añadirle miembros mientras la retiene (escribir un resumen, abrir un trabajo de
+// resumen o encolar un seguimiento también exigen esa fila o el aviso 876; un chat que
+// cambia a soporte lo ancla el disparador wa_anchor_follow_up).
+// Una sentencia sobre un único hijo que no toma más candados puede ir sola en su
+// transacción; también un barrido de hijos sin padres que no toma otro candado (limpieza
+// de trabajos de resumen vencidos). Las lecturas sin candado (SELECT ordinario) no cuentan.
+// Excepción conocida y preexistente: settings(tx) hace upsert si falta la fila de ajustes,
+// tras el chat en entrantes y recuperación; con la fila creada es una lectura ordinaria.
 // Una sentencia sobre un único hijo que no toma más bloqueos puede operar
 // directamente. Todo lote de hijos comparte el bloqueo de su chat padre.
 import { Prisma } from "@prisma/client";

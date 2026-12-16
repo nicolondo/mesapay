@@ -283,6 +283,8 @@ export async function summaryUsage(tx: Tx = db, now?: Date) {
 type Job = {
   run: { id: string }; chatId: string; prior: string | null; previous: SummaryFields | null; generation: number;
   owner: string; facts: string; zone: string; fold: (Omit<Row, "textEnc"> & { text: string | null })[]; prefix: number;
+  /** Instante de la reserva de la primera unidad: se devuelve a ese mismo día. */
+  reservedAt: Date;
 };
 
 async function claimSummary(epoch: number): Promise<Job | "skip" | undefined> {
@@ -340,7 +342,7 @@ async function claimSummary(epoch: number): Promise<Job | "skip" | undefined> {
     const run = await tx.waSummaryRun.create({ data: base, select: { id: true } });
     return {
       run, chatId: candidate.id, prior: candidate.summaryUpToMessageId, previous: readSummary(candidate.summaryEnc)?.fields ?? null,
-      generation: config.summaryGeneration, owner, facts: factsOf(config), zone: businessZone(config.businessHours), prefix,
+      generation: config.summaryGeneration, owner, facts: factsOf(config), zone: businessZone(config.businessHours), prefix, reservedAt: now,
       fold: fold.map((m, i) => ({ id: m.id, sentAt: m.sentAt, fromMe: m.fromMe, author: m.author, kind: m.kind, text: texts[i] })),
     };
   });
@@ -399,10 +401,7 @@ export async function runSummary(epoch: number, client: SummaryClient, signal?: 
     const verdict = await storeTransaction(async tx => {
       const auth = await authorized(tx, epoch, job, "share");
       const now = await databaseNow(tx);
-      if (!auth) {
-        if (!sends) await rateLimitRefund(quotaSubject(job.owner), quotaSeconds, quotaOptions(tx, now));
-        return "stale" as const;
-      }
+      if (!auth) return "stale" as const;
       if (sends && !await rateLimit(quotaSubject(job.owner), auth.config.summaryDailyLimit, quotaSeconds, quotaOptions(tx, now)))
         return "quota" as const;
       return null;
@@ -425,6 +424,9 @@ export async function runSummary(epoch: number, client: SummaryClient, signal?: 
   const cutoff = job.fold.at(-1)!;
   await storeTransaction(async tx => {
     const now = await databaseNow(tx);
+    // Cupo sólo por envío físico: sin ninguno (caducado, cancelado o fallo
+    // previo), la reserva del reclamo se devuelve aquí y al día en que se hizo.
+    if (!sends) await rateLimitRefund(quotaSubject(job.owner), quotaSeconds, quotaOptions(tx, job.reservedAt));
     const finish = (outcome: WaSummaryOutcome) => tx.waSummaryRun.updateMany({
       where: { id: job.run.id, outcome: null }, data: { ...totals, outcome, finishedAt: now },
     });
@@ -448,8 +450,8 @@ export async function runSummary(epoch: number, client: SummaryClient, signal?: 
  */
 export async function clearAllSummaries(tx: Tx, locked: string[]) {
   // Sólo dentro del conjunto ya bloqueado (locks.ts): nunca otra selección de padres.
-  // Nadie puede añadir miembros mientras tanto: escribir un resumen o abrir un
-  // trabajo exige la fila de ajustes, que el llamador retiene FOR UPDATE.
+  // Nadie puede añadir miembros mientras tanto: escribir un resumen, abrir un
+  // trabajo o fusionar alias exigen la fila de ajustes, que el llamador retiene FOR UPDATE.
   if (!locked.length) return;
   const rows = await tx.$queryRaw<{ id: string }[]>`
     SELECT c.id FROM "WaChat" c WHERE c.id = ANY(${locked}::text[]) AND ${summaryChats} ORDER BY c.id`;

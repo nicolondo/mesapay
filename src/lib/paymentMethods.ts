@@ -23,6 +23,28 @@ export type PaymentMethodSlug =
   | "external_terminal"
   | "cash";
 
+/** Traductor `opAdmin` con `has` (next-intl en server o client). */
+export type OpAdminPaymentMethodT = {
+  has: (key: string) => boolean;
+  (key: string): string;
+};
+
+export function opAdminPaymentMethodLabel(
+  t: OpAdminPaymentMethodT,
+  m: Pick<PaymentMethodConfig, "slug" | "label">,
+): string {
+  const key = `pm_${m.slug}_label`;
+  return t.has(key) ? t(key) : m.label;
+}
+
+export function opAdminPaymentMethodDescription(
+  t: OpAdminPaymentMethodT,
+  m: Pick<PaymentMethodConfig, "slug" | "description">,
+): string {
+  const key = `pm_${m.slug}_description`;
+  return t.has(key) ? t(key) : m.description;
+}
+
 export type PaymentMethodConfig = {
   slug: PaymentMethodSlug;
   label: string;
@@ -51,7 +73,7 @@ export const PAYMENT_METHOD_CATALOG: PaymentMethodConfig[] = [
     slug: "kushki_card",
     label: "Tarjeta de crédito o débito",
     description:
-      "El diner ingresa los datos de su tarjeta en MESAPAY (tokenización en browser vía Kushki — los datos no tocan nuestro server).",
+      "El comensal ingresa los datos de su tarjeta en MESAPAY (tokenización en browser vía Kushki — los datos no tocan nuestro server).",
   },
   {
     slug: "external_terminal",
@@ -63,13 +85,13 @@ export const PAYMENT_METHOD_CATALOG: PaymentMethodConfig[] = [
     slug: "kushki_apple_pay",
     label: "Apple Pay",
     description:
-      "El diner paga desde su iPhone con Face ID. Solo cuando Kushki está activo.",
+      "El comensal paga desde su iPhone con Face ID. Solo cuando Kushki está activo.",
   },
   {
     slug: "kushki_pse",
     label: "PSE (transferencia bancaria)",
     description:
-      "El diner elige su banco, va a la web del banco a autenticarse y vuelve. Resultado por webhook.",
+      "El comensal elige su banco, va a la web del banco a autenticarse y vuelve. Resultado por webhook.",
   },
   {
     slug: "kushki_bre_b",
@@ -84,7 +106,8 @@ export const PAYMENT_METHOD_CATALOG: PaymentMethodConfig[] = [
   {
     slug: "cash",
     label: "Efectivo",
-    description: "Diner llama al mesero y paga con billetes (el mesero confirma el monto en /salón).",
+    description:
+      "El comensal llama al mesero y paga con billetes (el mesero confirma el monto en /salón).",
   },
 ];
 

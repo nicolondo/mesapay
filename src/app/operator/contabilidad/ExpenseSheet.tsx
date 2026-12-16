@@ -21,11 +21,13 @@ import {
   scrollDialogStickyHeaderOpWide,
 } from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
-import { formatDate, formatMoney, formatNumber, pesosToCents } from "@/lib/format";
+import { formatDate, formatMoney, formatNumber } from "@/lib/format";
+import { sanitizeDecimalInput } from "@/lib/decimalInput";
 import { conceptRateBps } from "@/lib/erp/retencionesCore";
 import { expenseOutstandingCents } from "@/lib/erp/accounting";
 import {
   EXPENSE_DOCUMENT_TYPES,
+  EXPENSE_MAX_CENTS,
   expenseAmounts,
   expenseHasTaxes,
   expenseTaxesImplied,
@@ -61,6 +63,22 @@ import {
 } from "@/lib/erp/expenseAccountAi";
 import { AccountCombobox } from "@/components/accounts/AccountCombobox";
 import { SupportDocumentPanel } from "@/components/supportDocument/SupportDocumentPanel";
+import { ComboField, Field, inputCls } from "./expenseFormFields";
+import { ExpenseItemCard, ExpenseItemsTotals } from "./ExpenseItems";
+import {
+  blankItem,
+  centsToRaw,
+  draftDocument,
+  duplicateItem,
+  itemFromLine,
+  itemHasTaxes,
+  itemsEngageTaxes,
+  rawToCents,
+  removeItem,
+  type ExpenseLineDto,
+  type ItemDraft,
+} from "./expenseItemsDraft";
+import { EXPENSE_MAX_LINES } from "@/lib/erp/expenseLines";
 
 /* ───────────────────────────── Tipos ───────────────────────────────── */
 // Espejo de GET /api/operator/expenses, /suppliers y /expenses/tax-context.
@@ -126,6 +144,10 @@ export type ExpenseDto = {
   /** Total a pagar (0 en gastos anteriores = su valor). */
   payableCents?: number;
   retentions?: ExpenseRetentionDto[];
+  /** Ítems que valen (uno si el gasto es de una línea; `implicit` sin filas). */
+  lines?: ExpenseLineDto[];
+  footerDiscountPct?: number | null;
+  footerDiscountCents?: number;
 };
 
 type ConceptDto = {
@@ -192,18 +214,10 @@ export function todayDateInput(): string {
   return isoToDateInput(new Date().toISOString());
 }
 
-/** "125000.5" (MoneyInput) → centavos; 0 si vacío o inválido. */
-function rawToCents(raw: string): number {
-  const pesos = Number(raw.replace(",", "."));
-  return raw.trim() !== "" && Number.isFinite(pesos) && pesos > 0 ? pesosToCents(pesos) : 0;
-}
-
 /** "901.944.469-1", "1020304050": un documento, no un nombre. */
 function looksLikeTaxId(text: string): boolean {
   return /^[\d.\s-]{5,}$/.test(text.trim());
 }
-
-const centsToRaw = (cents: number | null | undefined) => (cents != null && cents > 0 ? String(cents / 100) : "");
 
 // Errores del POST/PATCH/DELETE de gastos → clave i18n (fallback
 // errSaveFailed). recurring_day_forbidden es defensivo: el formulario
@@ -222,6 +236,11 @@ export const API_ERROR_KEYS: Record<string, string> = {
   payable_not_positive: "errExpensePayableNotPositive",
   retention_not_found: "errExpenseRetentionNotFound",
   below_paid: "errExpenseBelowPaid",
+  lines_invalid: "errExpenseLinesInvalid",
+  line_invalid: "errExpenseLinesInvalid",
+  lines_required: "errExpenseLinesRequired",
+  line_account_not_found: "errExpenseLineAccount",
+  expense_busy: "errExpenseBusy",
 };
 
 /** Tarifa en bps → "2,5" (separador del idioma; reteICA 41,4 bps → "0,414"). */
@@ -279,17 +298,60 @@ export function ExpenseSheet({
 
   const [category, setCategory] = useState(expense?.category ?? "");
   const [description, setDescription] = useState(expense?.description ?? "");
-  // Valor ANTES de descuento e impuestos, en pesos (el API habla centavos).
-  const initialSubtotal = expense
-    ? (expense.baseCents && expense.baseCents > 0 ? expense.baseCents : expense.amountCents) + (expense.discountCents ?? 0)
-    : 0;
-  const [amountRaw, setAmountRaw] = useState(centsToRaw(initialSubtotal));
+  // Ítems del gasto (como las líneas de una orden de compra). Con UNO, el
+  // formulario es el de siempre: sus campos (valor, cuenta, centro,
+  // descuento, IVA, INC) se editan donde siempre. Valores en pesos.
+  const [items, setItems] = useState<ItemDraft[]>(() => {
+    const saved = expense?.lines ?? [];
+    if (saved.length > 0) return saved.map((l, i) => itemFromLine(l, i + 1, saved.length === 1));
+    if (!expense) return [blankItem(1)];
+    // Respuesta sin ítems (versión anterior): la cabecera como un ítem.
+    const base = expense.baseCents && expense.baseCents > 0 ? expense.baseCents : expense.amountCents;
+    return [
+      blankItem(1, {
+        amountRaw: centsToRaw(base + (expense.discountCents ?? 0)),
+        accountCode: expense.accountCode ?? "",
+        costCenterId: expense.costCenterId ?? "",
+        discRaw: centsToRaw(expense.discountCents),
+        ivaPct: expense.ivaPct ?? 0,
+        ivaPrintedRaw: (expense.ivaCents ?? 0) > 0 ? centsToRaw(expense.ivaCents) : "",
+        inc: (expense.incCents ?? 0) > 0,
+        incRaw: centsToRaw(expense.incCents),
+      }),
+    ];
+  });
+  const nextItemKey = useRef(items.length + 1);
+  const multi = items.length > 1;
+  const first = items[0]!;
+  const patchItem = useCallback((key: number, patch: Partial<ItemDraft>) => {
+    setItems((prev) => prev.map((it) => (it.key === key ? { ...it, ...patch } : it)));
+  }, []);
+  const patchFirst = (patch: Partial<ItemDraft>) => patchItem(first.key, patch);
+  // Ítems que no se pudieron guardar (sin valor): se marcan en rojo.
+  const [invalidItems, setInvalidItems] = useState<Set<number>>(new Set());
+  // Descuento de PIE (sólo con varios ítems): % o valor, se prorratea.
+  const savedFooter = expense && (expense.lines?.length ?? 0) > 1 && !expense.lines?.[0]?.implicit;
+  const [footerIsPct, setFooterIsPct] = useState(Boolean(savedFooter && (expense?.footerDiscountPct ?? 0) > 0));
+  const [footerRaw, setFooterRaw] = useState(
+    !savedFooter
+      ? ""
+      : (expense?.footerDiscountPct ?? 0) > 0
+        ? String(expense!.footerDiscountPct)
+        : centsToRaw(expense?.footerDiscountCents),
+  );
+  // Centros guardados que ya no están activos (para no perderlos al editar).
+  const savedCenterNames = useMemo(() => {
+    const m = new Map<string, string>();
+    if (expense?.costCenter) m.set(expense.costCenter.id, expense.costCenter.name);
+    for (const l of expense?.lines ?? []) if (l.costCenter) m.set(l.costCenter.id, l.costCenter.name);
+    return m;
+  }, [expense]);
   const [date, setDate] = useState(
     expense ? isoToDateInput(expense.date) : todayDateInput(),
   );
   const [supplierId, setSupplierId] = useState(expense?.supplierId ?? "");
   // Centros de costos (opcional): se cargan perezoso al abrir el sheet.
-  const [costCenterId, setCostCenterId] = useState(expense?.costCenterId ?? "");
+  const costCenterId = first.costCenterId;
   const [centers, setCenters] = useState<Array<{ id: string; name: string }>>([]);
   useEffect(() => {
     let alive = true;
@@ -308,7 +370,7 @@ export function ExpenseSheet({
       alive = false;
     };
   }, []);
-  const [accountCode, setAccountCode] = useState(expense?.accountCode ?? "");
+  const accountCode = first.accountCode;
   const [dueDate, setDueDate] = useState(expense?.dueAt ? isoToDateInput(expense.dueAt) : "");
   // Al crear, lo normal es que ya se pagó. Al editar no se toca el pago:
   // los abonos se registran aparte.
@@ -381,6 +443,17 @@ export function ExpenseSheet({
   // comercio tenga conceptos de retención activos.
   const [taxMode, setTaxMode] = useState(hadTaxes);
   const [taxOpen, setTaxOpen] = useState(hadTaxes);
+  /**
+   * Con varios ítems, el IVA/consumo/descuento de un ítem activa la sección
+   * (retenciones sugeridas, proveedor obligatorio, total a pagar), igual que
+   * abrirla a mano. Se decide al cambiar el ítem, con los ítems resultantes.
+   */
+  function engageTaxesFor(next: readonly ItemDraft[]) {
+    if (!taxMode && itemsEngageTaxes(next)) {
+      setTaxMode(true);
+      setTaxOpen(true);
+    }
+  }
   const [docOpen, setDocOpen] = useState(
     Boolean(expense && ((expense.documentType && expense.documentType !== "none") || expense.attachmentUrl)),
   );
@@ -392,13 +465,17 @@ export function ExpenseSheet({
   const [documentNumber, setDocumentNumber] = useState(expense?.documentNumber ?? "");
   const [documentDate, setDocumentDate] = useState(expense?.documentDate ? isoToDateInput(expense.documentDate) : "");
   const [attachmentUrl, setAttachmentUrl] = useState<string | null>(expense?.attachmentUrl ?? null);
-  const [discountRaw, setDiscountRaw] = useState(centsToRaw(expense?.discountCents));
-  const [ivaPct, setIvaPct] = useState<number>(expense?.ivaPct ?? 0);
-  // IVA impreso (manda sobre la tarifa). Al editar se carga el guardado.
-  const [ivaPrintedRaw, setIvaPrintedRaw] = useState(
-    expense && (expense.ivaCents ?? 0) > 0 ? centsToRaw(expense.ivaCents) : "",
-  );
-  const [incRaw, setIncRaw] = useState(centsToRaw(expense?.incCents));
+  // Con un ítem, los campos de «Impuestos y retenciones» son los de ese ítem.
+  const amountRaw = first.amountRaw;
+  const setAmountRaw = (raw: string) => patchFirst({ amountRaw: raw });
+  const discountRaw = first.discRaw;
+  const setDiscountRaw = (raw: string) => patchFirst({ discRaw: raw, discIsPct: false });
+  const ivaPct = first.ivaPct;
+  const setIvaPct = (pct: number) => patchFirst({ ivaPct: pct });
+  const ivaPrintedRaw = first.ivaPrintedRaw;
+  const setIvaPrintedRaw = (raw: string) => patchFirst({ ivaPrintedRaw: raw });
+  const incRaw = first.incRaw;
+  const setIncRaw = (raw: string) => patchFirst({ incRaw: raw, inc: raw.trim() !== "" });
   // null = retenciones SUGERIDAS (siguen a la base); lista = las que dejó el operador.
   const [retLines, setRetLines] = useState<RetLine[] | null>(
     expense && (expense.retentions?.length ?? 0) > 0
@@ -473,16 +550,11 @@ export function ExpenseSheet({
 
   // ── Cálculo en vivo (el mismo del servidor) ──
   const ivaDeductible = expense && (expense.ivaCents ?? 0) > 0 ? Boolean(expense.ivaDeductible) : (taxCtx?.ivaDeductible ?? false);
-  const subtotalCents = rawToCents(amountRaw);
   const printedIva = ivaPrintedRaw.trim() === "" ? null : rawToCents(ivaPrintedRaw);
-  const taxInput = {
-    subtotalCents,
-    discountCents: taxMode ? rawToCents(discountRaw) : 0,
-    ivaPct: taxMode ? ivaPct : 0,
-    ivaCents: taxMode ? printedIva : null,
-    ivaDeductible,
-    incCents: taxMode ? rawToCents(incRaw) : 0,
-  };
+  // Ítems → documento, con el cálculo del servidor (expenseLines.ts).
+  const draft = draftDocument(items, { taxMode, footerRaw, footerIsPct, ivaDeductible });
+  const taxInput = draft.doc;
+  const subtotalCents = taxInput.subtotalCents;
   const pre = expenseAmounts({ ...taxInput, retentions: [] });
   // La selección explícita usa todo el catálogo. «Activo» controla las
   // sugerencias automáticas; agregar una línea no cambia esa configuración.
@@ -495,7 +567,7 @@ export function ExpenseSheet({
     taxMode && taxCtx
       ? suggestExpenseRetentions(
           activeConcepts,
-          { baseCents: pre.baseCents, ivaCents: pre.ivaCents, category, accountCode: accountCode || null },
+          { baseCents: pre.baseCents, ivaCents: pre.ivaCents, category, accountCode: draft.main.accountCode || null },
           uvtCents,
         ).map((s) => ({ conceptId: s.conceptId, kind: s.kind, name: s.name, rateBps: s.rateBps, base: s.base, amount: null }))
       : [];
@@ -567,17 +639,26 @@ export function ExpenseSheet({
     if (p.documentType) setDocumentType(p.documentType);
     if (p.documentNumber) setDocumentNumber(p.documentNumber);
     if (p.documentDate) setDocumentDate(p.documentDate);
-    if (p.subtotalCents) setAmountRaw(centsToRaw(p.subtotalCents));
     const hasTax = (p.ivaCents ?? 0) > 0 || (p.incCents ?? 0) > 0 || (p.discountCents ?? 0) > 0;
-    if (hasTax || p.documentType === "e_invoice") {
-      setTaxMode(true);
-      setTaxOpen(true);
-      setDiscountRaw(centsToRaw(p.discountCents));
-      if (p.ivaPct != null) setIvaPct(p.ivaPct);
-      setIvaPrintedRaw(p.ivaCents != null && p.ivaCents > 0 ? centsToRaw(p.ivaCents) : "");
-      setIncRaw(centsToRaw(p.incCents));
+    // Con varios ítems, la lectura llena los datos del documento y deja los
+    // ítems como están (no se sabe a cuál corresponde cada valor).
+    if (!multi) {
+      if (p.subtotalCents) setAmountRaw(centsToRaw(p.subtotalCents));
+      if (hasTax || p.documentType === "e_invoice") {
+        setTaxMode(true);
+        setTaxOpen(true);
+        patchFirst({
+          discRaw: centsToRaw(p.discountCents),
+          discIsPct: false,
+          ...(p.ivaPct != null ? { ivaPct: p.ivaPct } : {}),
+          ivaPrintedRaw: p.ivaCents != null && p.ivaCents > 0 ? centsToRaw(p.ivaCents) : "",
+          incRaw: centsToRaw(p.incCents),
+          inc: (p.incCents ?? 0) > 0,
+        });
+      }
     }
     const notes = [t("expenseAiDone")];
+    if (multi) notes.push(t("expenseAiItemsKept"));
     if (p.supplierId) {
       const s = supplierOptions.find((x) => x.id === p.supplierId);
       setSupplierId(p.supplierId);
@@ -589,63 +670,72 @@ export function ExpenseSheet({
     setAiNote({ tone: "ok", text: notes.join(" ") });
   }
 
-  // ── «Sugerir con IA» de la cuenta del gasto (solo a petición) ──
-  const [acctAiBusy, setAcctAiBusy] = useState(false);
-  // Petición en vuelo (también sirve de candado síncrono contra el doble
-  // toque). Se cancela al cerrar la hoja, al elegir la cuenta a mano y al
-  // guardar: una respuesta tardía nunca pisa lo que el operador decidió.
+  // ── «Sugerir con IA» de la cuenta de cada ítem (solo a petición) ──
+  // Una petición a la vez. Se cancela al cerrar la hoja, al elegir la cuenta
+  // a mano y al guardar: una respuesta tardía nunca pisa lo que el operador
+  // decidió. `key` = el ítem que la pidió.
+  const [acctAiBusyKey, setAcctAiBusyKey] = useState<number | null>(null);
   const acctAiCtrl = useRef<AbortController | null>(null);
   // `code`: la cuenta que propuso la IA; el motivo se muestra mientras siga elegida.
   const [acctAi, setAcctAi] = useState<
-    { tone: "ok"; code: string; reason: string | null } | { tone: "warn"; text: string } | null
+    ({ key: number } & ({ tone: "ok"; code: string; reason: string | null } | { tone: "warn"; text: string })) | null
   >(null);
   // Lo que hay AHORA en el formulario, para comparar cuando llega la respuesta
   // (el cierre de `suggestAccount` ve los valores de cuando se pidió).
-  const acctAiInputs = useRef<ExpenseAccountSuggestionInputs>({
-    accountCode, description, category, supplierId, documentType,
-  });
+  const live = useRef({ items, description, category, supplierId, documentType, multi });
   useEffect(() => {
-    acctAiInputs.current = { accountCode, description, category, supplierId, documentType };
-  }, [accountCode, description, category, supplierId, documentType]);
+    live.current = { items, description, category, supplierId, documentType, multi };
+  }, [items, description, category, supplierId, documentType, multi]);
   useEffect(() => () => acctAiCtrl.current?.abort(), []);
+
+  /** Lo que mira la IA para un ítem: su descripción (o la del gasto), la categoría, el proveedor y el tipo de documento. */
+  function aiInputsFor(key: number): ExpenseAccountSuggestionInputs | null {
+    const now = live.current;
+    const it = now.items.find((x) => x.key === key);
+    if (!it) return null;
+    return {
+      accountCode: it.accountCode,
+      description: now.multi ? it.description.trim() || now.description : now.description,
+      category: now.category,
+      supplierId: now.supplierId,
+      documentType: now.documentType,
+    };
+  }
 
   /** Cancela la sugerencia en vuelo, si la hay (sin aviso: lo decidió el operador). */
   function cancelAccountSuggestion() {
     if (!acctAiCtrl.current) return;
     acctAiCtrl.current.abort();
     acctAiCtrl.current = null;
-    setAcctAiBusy(false);
+    setAcctAiBusyKey(null);
   }
 
-  // El motivo se ve mientras la cuenta sugerida siga elegida; si el operador
-  // la cambia, deja de aplicar.
-  const acctAiLine = !acctAi
-    ? ""
-    : acctAi.tone === "warn"
-      ? acctAi.text
-      : acctAi.code !== accountCode
-        ? ""
-        : acctAi.reason
-          ? t("expenseAccountAiWhy", { reason: acctAi.reason })
-          : t("expenseAccountAiPicked");
+  /** El motivo se ve mientras la cuenta sugerida siga elegida en ESE ítem. */
+  function acctAiLineFor(it: ItemDraft): string {
+    if (!acctAi || acctAi.key !== it.key) return "";
+    if (acctAi.tone === "warn") return acctAi.text;
+    if (acctAi.code !== it.accountCode) return "";
+    return acctAi.reason ? t("expenseAccountAiWhy", { reason: acctAi.reason }) : t("expenseAccountAiPicked");
+  }
 
-  async function suggestAccount() {
+  async function suggestAccount(key: number) {
     if (acctAiCtrl.current) return;
-    if (!hasEnoughExpenseData({ description, category })) {
-      setAcctAi({ tone: "warn", text: t("expenseAccountAiNeedsData") });
+    const asked = aiInputsFor(key);
+    if (!asked) return;
+    if (!hasEnoughExpenseData({ description: asked.description, category: asked.category })) {
+      setAcctAi({ key, tone: "warn", text: t("expenseAccountAiNeedsData") });
       return;
     }
     const ctrl = new AbortController();
     acctAiCtrl.current = ctrl;
-    const asked: ExpenseAccountSuggestionInputs = { accountCode, description, category, supplierId, documentType };
     setAcctAi(null);
-    setAcctAiBusy(true);
+    setAcctAiBusyKey(key);
     const outcome = await requestExpenseAccountSuggestion(
       {
-        description: description.trim() || null,
-        category: category.trim() || null,
-        supplierId: supplierId || null,
-        documentType,
+        description: asked.description.trim() || null,
+        category: asked.category.trim() || null,
+        supplierId: asked.supplierId || null,
+        documentType: asked.documentType as ExpenseDocumentType,
         locale,
       },
       { signal: ctrl.signal },
@@ -653,21 +743,57 @@ export function ExpenseSheet({
     // Cancelada (cerró, guardó o eligió a mano) o ya reemplazada: nada que hacer.
     if (outcome.kind === "aborted" || acctAiCtrl.current !== ctrl) return;
     acctAiCtrl.current = null;
-    setAcctAiBusy(false);
+    setAcctAiBusyKey(null);
     if (outcome.kind === "error") {
-      setAcctAi({ tone: "warn", text: t(expenseAccountAiErrorKey(outcome.error)) });
+      setAcctAi({ key, tone: "warn", text: t(expenseAccountAiErrorKey(outcome.error)) });
       return;
     }
-    if (!suggestionStillApplies(asked, acctAiInputs.current)) {
-      setAcctAi({ tone: "warn", text: t("expenseAccountAiStale") });
+    const current = aiInputsFor(key);
+    if (!current || !suggestionStillApplies(asked, current)) {
+      setAcctAi({ key, tone: "warn", text: t("expenseAccountAiStale") });
       return;
     }
     if (!accounts.some((a) => a.code === outcome.code)) {
-      setAcctAi({ tone: "warn", text: t(expenseAccountAiErrorKey("no_match")) });
+      setAcctAi({ key, tone: "warn", text: t(expenseAccountAiErrorKey("no_match")) });
       return;
     }
-    setAccountCode(outcome.code);
-    setAcctAi({ tone: "ok", code: outcome.code, reason: outcome.reason });
+    patchItem(key, { accountCode: outcome.code });
+    setAcctAi({ key, tone: "ok", code: outcome.code, reason: outcome.reason });
+  }
+
+  // ── Ítems: agregar, duplicar, quitar ──
+  function addItem() {
+    setInvalidItems(new Set());
+    setItems((prev) => {
+      // Al pasar de uno a varios: si «Impuestos» no estaba abierta, el
+      // descuento y los impuestos del ítem no contaban: se limpian.
+      const base = prev.length === 1 && !taxMode
+        ? [{ ...prev[0]!, discRaw: "", discIsPct: false, ivaPct: 0, ivaPrintedRaw: "", inc: false, incRaw: "" }]
+        : prev;
+      return [...base, blankItem(nextItemKey.current++)];
+    });
+  }
+  function duplicate(key: number) {
+    setItems((prev) => duplicateItem(prev, key, nextItemKey.current++));
+  }
+  function remove(key: number) {
+    if (acctAi?.key === key) setAcctAi(null);
+    if (acctAiBusyKey === key) cancelAccountSuggestion();
+    const share = (k: number) => {
+      const i = items.findIndex((x) => x.key === k);
+      return i >= 0 ? (draft.resolved.lines[i]?.orderDiscountCents ?? 0) : 0;
+    };
+    const next = removeItem(items, key, share);
+    setItems(next.items);
+    if (next.collapsed) {
+      setFooterRaw("");
+      setFooterIsPct(false);
+      // Vuelve el formulario de un ítem: lo que traía de impuestos sigue contando.
+      if (itemHasTaxes(next.items[0]!)) {
+        setTaxMode(true);
+        setTaxOpen(true);
+      }
+    }
   }
 
   /**
@@ -697,7 +823,20 @@ export function ExpenseSheet({
       setErr(t("errExpenseInvalid"));
       return;
     }
-    if (subtotalCents < 1 || amounts.baseCents < 1) {
+    // Que quepa (el servidor lo vuelve a revisar): un mensaje claro, sin ir y volver.
+    if (Math.max(amounts.subtotalCents, amounts.costCents, amounts.baseCents + amounts.ivaCents + amounts.incCents) > EXPENSE_MAX_CENTS) {
+      setErr(t("errExpenseAmountTooLarge", { max: money(EXPENSE_MAX_CENTS) }));
+      return;
+    }
+    if (multi) {
+      // Cada ítem con valor (y algo que quede después del descuento).
+      const bad = items.filter((it, i) => rawToCents(it.amountRaw) < 1 || (draft.resolved.lines[i]?.baseCents ?? 0) < 1);
+      setInvalidItems(new Set(bad.map((it) => it.key)));
+      if (bad.length > 0) {
+        setErr(t("errExpenseItemAmount", { n: items.indexOf(bad[0]!) + 1 }));
+        return;
+      }
+    } else if (subtotalCents < 1 || amounts.baseCents < 1) {
       setErr(t("errAmountInvalid"));
       return;
     }
@@ -733,11 +872,11 @@ export function ExpenseSheet({
     const body = {
       category: cat,
       description: description.trim() || null,
-      subtotalCents,
-      discountCents: taxInput.discountCents,
-      ivaPct: taxInput.ivaPct,
-      ivaCents: taxInput.ivaCents,
-      incCents: taxInput.incCents,
+      // Los ítems (uno o varios) con lo que cuenta de cada uno; el servidor
+      // recalcula todo con lo mismo que se ve.
+      lines: draft.inputs,
+      footerDiscountPct: draft.footer.pct ?? null,
+      footerDiscountCents: draft.footer.cents ?? null,
       retentions: lines
         .map((l) => ({
           ...(l.conceptId ? { conceptId: l.conceptId } : { sourceId: l.sourceId }),
@@ -750,10 +889,8 @@ export function ExpenseSheet({
       attachmentUrl,
       date: dateInputToIso(date),
       supplierId: supplierId || null,
-      costCenterId: costCenterId || null,
       recurring,
       recurringDay: recurring ? day : null,
-      accountCode: accountCode || null,
       // Al crear: vence sólo si quedó debiéndose. Al editar: el vencimiento
       // del saldo que queda (si ya está pagado no se toca).
       ...(expense
@@ -789,7 +926,13 @@ export function ExpenseSheet({
         setDup(conflict);
         return;
       }
-      const key = API_ERROR_KEYS[(j as { error?: string }).error ?? ""];
+      const code = (j as { error?: string }).error ?? "";
+      // Lo que no cabe se dice con el máximo que sí se puede registrar.
+      if (code === "amount_too_large") {
+        setErr(t("errExpenseAmountTooLarge", { max: money(EXPENSE_MAX_CENTS) }));
+        return;
+      }
+      const key = API_ERROR_KEYS[code];
       setErr(key ? t(key) : t("errSaveFailed"));
       return;
     }
@@ -798,7 +941,7 @@ export function ExpenseSheet({
 
   // Borrar plantilla: las copias ya materializadas quedan (contrato del
   // API) — el confirm lo aclara. Confirm nativo, patrón compras/recetas.
-  async function remove() {
+  async function removeExpense() {
     if (!expense) return;
     const msg = expense.recurring
       ? t("confirmDeleteExpenseTemplate")
@@ -844,7 +987,7 @@ export function ExpenseSheet({
         : expense.paidAt
           ? t("expensePaidFull", { date: formatDate(expense.paidAt, { locale, timeStyle: undefined }) })
           : t("expenseSheetEditHint");
-  const showCenters = centers.length > 0 || costCenterId !== "";
+  const showCenters = centers.length > 0 || items.some((it) => it.costCenterId !== "");
   const taxSummary = taxMode
     ? t("expenseTaxSummaryCollapsed", { amount: money(amounts.payableCents) })
     : t("expenseTaxSectionHint");
@@ -914,7 +1057,7 @@ export function ExpenseSheet({
                 </datalist>
               </Field>
             </div>
-            <div className={(taxMode ? "col-span-6" : "col-span-3") + " order-4 sm:col-span-2 sm:order-2"}>
+            <div className={(taxMode || multi ? "col-span-6" : "col-span-3") + " order-4 sm:col-span-2 sm:order-2"}>
               <Field label={t("fieldDate")} required>
                 <input
                   type="date"
@@ -927,7 +1070,7 @@ export function ExpenseSheet({
             {/* Proveedor: UN solo campo (valor = id) que elige o pide crear
                 ahí mismo. `onCreateRequested(texto)` abre el alta rápida con
                 ese nombre, sin salir del gasto. */}
-            <div className="col-span-6 order-2 sm:col-span-3 sm:order-3">
+            <div className={"col-span-6 order-2 sm:order-3 " + (multi ? "sm:col-span-6" : "sm:col-span-3")}>
               <SupplierSlot
                 label={t("fieldSupplier")}
                 required={taxMode && (amounts.ivaCents > 0 || amounts.retentionsCents > 0)}
@@ -946,7 +1089,9 @@ export function ExpenseSheet({
                 </p>
               )}
             </div>
-            {/* Con impuestos el rótulo y la ayuda son largos: a todo el ancho en el celular. */}
+            {/* Con impuestos el rótulo y la ayuda son largos: a todo el ancho en
+                el celular. Con varios ítems, el valor va en cada ítem. */}
+            {!multi && (
             <div className={(taxMode ? "col-span-6" : "col-span-3") + " order-3 sm:col-span-3 sm:order-4"}>
               <Field
                 label={taxMode ? t("expenseSubtotalLabel") : t("fieldAmount")}
@@ -961,7 +1106,22 @@ export function ExpenseSheet({
                 />
               </Field>
             </div>
+            )}
           </div>
+
+          {/* Un documento con varias cosas (cuentas o impuestos distintos):
+              «Agregar ítem» lo convierte en una lista, como una orden de compra. */}
+          {!multi && (
+            <button
+              type="button"
+              onClick={addItem}
+              disabled={anyBusy}
+              className="inline-flex items-center gap-1.5 min-h-[44px] text-sm font-medium text-op-text underline underline-offset-4 disabled:opacity-40"
+            >
+              <Icon name="plus" width={14} height={14} className="shrink-0" />
+              {t("expenseItemAdd")}
+            </button>
+          )}
 
           <Field label={t("fieldDescription")}>
             <input
@@ -972,6 +1132,62 @@ export function ExpenseSheet({
               className={inputCls}
             />
           </Field>
+
+          {/* ── Ítems (con varios) ── */}
+          {multi && (
+            <section aria-labelledby="expense-items-title" className="space-y-3">
+              <div className="flex items-baseline justify-between gap-3">
+                <h3 id="expense-items-title" className="text-sm font-medium">{t("expenseItemsTitle")}</h3>
+                <span className="text-xs text-op-muted">{t("expenseItemsCount", { count: items.length })}</span>
+              </div>
+              <ul className="space-y-3">
+                {items.map((it, i) => (
+                  <ExpenseItemCard
+                    key={it.key}
+                    item={it}
+                    index={i}
+                    line={draft.resolved.lines[i]}
+                    currency={currency}
+                    rates={taxCtx?.ivaRates ?? [0, 5, 19]}
+                    accounts={accounts.filter((a) => a.type === "gasto" || a.type === "costo")}
+                    centers={showCenters ? centers : null}
+                    missingCenterName={savedCenterNames.get(it.costCenterId) ?? null}
+                    ai={
+                      acctAiBusyKey === it.key
+                        ? { busy: true, text: "", tone: "ok" }
+                        : acctAi?.key === it.key
+                          ? { busy: false, text: acctAiLineFor(it), tone: acctAi.tone }
+                          : null
+                    }
+                    aiLocked={acctAiBusyKey !== null || busy}
+                    invalid={invalidItems.has(it.key)}
+                    disabled={anyBusy}
+                    onChange={(patch) => {
+                      patchItem(it.key, patch);
+                      engageTaxesFor(items.map((x) => (x.key === it.key ? { ...x, ...patch } : x)));
+                      if (invalidItems.has(it.key) && patch.amountRaw !== undefined) {
+                        setInvalidItems((prev) => new Set([...prev].filter((k) => k !== it.key)));
+                      }
+                    }}
+                    onDuplicate={() => duplicate(it.key)}
+                    onRemove={() => remove(it.key)}
+                    onSuggestAccount={() => void suggestAccount(it.key)}
+                    onAccountPicked={(code) => {
+                      cancelAccountSuggestion();
+                      patchItem(it.key, { accountCode: code });
+                    }}
+                  />
+                ))}
+              </ul>
+              {items.length < EXPENSE_MAX_LINES && (
+                <button type="button" onClick={addItem} disabled={anyBusy} className="mp-btn mp-btn--secondary mp-btn--block">
+                  <Icon name="plus" width={14} height={14} className="shrink-0" />
+                  {t("expenseItemAdd")}
+                </button>
+              )}
+              <ExpenseItemsTotals lines={draft.resolved.lines} amounts={amounts} currency={currency} />
+            </section>
+          )}
 
           {/* ── Documento soporte ── */}
           <Disclosure
@@ -1093,6 +1309,37 @@ export function ExpenseSheet({
               setTaxOpen((v) => !v);
             }}
           >
+            {multi ? (
+              <Field label={t("expenseFooterDiscount")} hint={t("expenseFooterDiscountHint")}>
+                <div className="flex items-center gap-1 max-w-xs">
+                  {footerIsPct ? (
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={footerRaw}
+                      onChange={(e) => setFooterRaw(sanitizeDecimalInput(e.target.value))}
+                      placeholder="0"
+                      className={inputCls + " text-right tabular-nums min-w-0"}
+                    />
+                  ) : (
+                    <MoneyInput value={footerRaw} onChange={setFooterRaw} fractionDigits={2} className={inputCls + " min-w-0"} />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFooterIsPct((v) => !v);
+                      setFooterRaw("");
+                    }}
+                    aria-label={t("discountToggleUnit")}
+                    title={t("discountToggleUnit")}
+                    className="shrink-0 min-h-[44px] min-w-[44px] px-2 rounded-lg border border-op-border text-xs font-mono text-op-muted hover:text-op-text"
+                  >
+                    {footerIsPct ? "%" : currency}
+                  </button>
+                </div>
+              </Field>
+            ) : (
+            <>
             <div>
               <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted mb-1">
                 {t("fieldIvaRate")}
@@ -1135,6 +1382,8 @@ export function ExpenseSheet({
                 <MoneyInput value={incRaw} onChange={setIncRaw} fractionDigits={2} className={inputCls} />
               </Field>
             </div>
+            </>
+            )}
             {amounts.ivaCents > 0 && (
               <p className="text-[11px] text-op-muted">
                 {ivaDeductible ? t("expenseIvaDeductible") : t("expenseIvaNotDeductible")}
@@ -1235,7 +1484,8 @@ export function ExpenseSheet({
               )}
             </div>
 
-            {/* Resumen en vivo */}
+            {/* Resumen en vivo (con varios ítems va bajo los ítems) */}
+            {!multi && (
             <dl className="rounded-xl border border-op-border bg-op-surface px-3 py-2.5 space-y-1 text-sm" aria-live="polite">
               <SummaryRow label={t("expenseSumBase")} value={money(amounts.baseCents)} />
               {amounts.discountCents > 0 && (
@@ -1259,8 +1509,10 @@ export function ExpenseSheet({
               </div>
               <p className="text-[10px] text-op-muted">{t("expenseSumCostHint")}</p>
             </dl>
+            )}
           </Disclosure>
 
+          {!multi && (
           <div className={showCenters && accounts.length > 0 ? "grid grid-cols-1 gap-3 sm:grid-cols-2" : "space-y-3"}>
           {/* Cuenta contable del gasto. Vacío = se deriva de la categoría por
               palabras clave, que es lo que se hacía siempre; con plan de
@@ -1280,7 +1532,7 @@ export function ExpenseSheet({
                 value={accountCode || null}
                 onChange={(code) => {
                   cancelAccountSuggestion();
-                  setAccountCode(code ?? "");
+                  patchFirst({ accountCode: code ?? "" });
                 }}
                 emptyLabel={t("expenseAccountAuto")}
               />
@@ -1289,13 +1541,13 @@ export function ExpenseSheet({
                   dos columnas. Solo a petición; propone una cuenta EXISTENTE. */}
               <button
                 type="button"
-                onClick={() => void suggestAccount()}
-                disabled={acctAiBusy || busy}
-                aria-busy={acctAiBusy || undefined}
-                aria-describedby={acctAiLine ? "expense-account-ai" : undefined}
+                onClick={() => void suggestAccount(first.key)}
+                disabled={acctAiBusyKey !== null || busy}
+                aria-busy={acctAiBusyKey !== null || undefined}
+                aria-describedby={acctAiLineFor(first) ? "expense-account-ai" : undefined}
                 className="mp-btn mp-btn--sm mp-btn--secondary mt-1.5"
               >
-                {acctAiBusy ? t("expenseAccountAiBusy") : t("expenseAccountAiButton")}
+                {acctAiBusyKey !== null ? t("expenseAccountAiBusy") : t("expenseAccountAiButton")}
               </button>
               {/* Región viva siempre presente (vacía no ocupa sitio): así el
                   lector de pantalla anuncia la sugerencia o el error. */}
@@ -1304,7 +1556,7 @@ export function ExpenseSheet({
                 role="status"
                 className={`text-xs mt-1 empty:hidden ${acctAi?.tone === "warn" ? "text-op-warn" : "text-op-text"}`}
               >
-                {acctAiLine}
+                {acctAiLineFor(first)}
               </p>
             </ComboField>
           )}
@@ -1314,7 +1566,7 @@ export function ExpenseSheet({
             <Field label={t("fieldCostCenter")}>
               <select
                 value={costCenterId}
-                onChange={(e) => setCostCenterId(e.target.value)}
+                onChange={(e) => patchFirst({ costCenterId: e.target.value })}
                 className={inputCls}
               >
                 <option value="">{t("noCostCenter")}</option>
@@ -1325,14 +1577,15 @@ export function ExpenseSheet({
                 ))}
                 {costCenterId !== "" &&
                   !centers.some((c) => c.id === costCenterId) &&
-                  expense?.costCenter && (
-                    <option value={costCenterId}>{expense.costCenter.name}</option>
+                  savedCenterNames.get(costCenterId) && (
+                    <option value={costCenterId}>{savedCenterNames.get(costCenterId)}</option>
                   )}
               </select>
             </Field>
           )}
 
           </div>
+          )}
 
           {!recurring && !expense && (
             <div className="rounded-2xl border border-op-border bg-op-bg/50 p-3 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] sm:items-end sm:gap-3">
@@ -1458,7 +1711,7 @@ export function ExpenseSheet({
             <div className="sm:hidden pt-1">
               <button
                 type="button"
-                onClick={remove}
+                onClick={removeExpense}
                 disabled={anyBusy}
                 className="mp-btn mp-btn--danger mp-btn--block"
               >
@@ -1481,7 +1734,7 @@ export function ExpenseSheet({
               <span className="hidden sm:block">
                 <button
                   type="button"
-                  onClick={remove}
+                  onClick={removeExpense}
                   disabled={anyBusy}
                   className="mp-btn mp-btn--danger"
                 >
@@ -1506,7 +1759,7 @@ export function ExpenseSheet({
                   (taxMode && !taxCtx) ||
                   (!expense && !recurring && paidNow && accountsLoading) ||
                   category.trim() === "" ||
-                  amountRaw.trim() === ""
+                  (!multi && amountRaw.trim() === "")
                 }
                 className="mp-btn mp-btn--primary"
               >
@@ -2030,28 +2283,6 @@ export function SupplierQuickCreate({
  * Campo con un combobox adentro: rótulo con `htmlFor` (no un `<label>` que
  * envuelva, que reenviaría los toques de la lista al input).
  */
-function ComboField({
-  label,
-  htmlFor,
-  hint,
-  children,
-}: {
-  label: string;
-  htmlFor: string;
-  hint?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="min-w-0">
-      <label htmlFor={htmlFor} className="block font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted mb-1">
-        {label}
-      </label>
-      {children}
-      {hint && <div className="text-[10px] text-op-muted mt-1">{hint}</div>}
-    </div>
-  );
-}
-
 /** Con más cuentas de caja/banco que esto, «Se pagó desde» se busca escribiendo. */
 const CASH_SELECT_MAX = 8;
 
@@ -2102,29 +2333,3 @@ function CashAccountField({
     </Field>
   );
 }
-
-function Field({
-  label,
-  required,
-  hint,
-  children,
-}: {
-  label: string;
-  required?: boolean;
-  hint?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <label className="block min-w-0">
-      <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted mb-1">
-        {label}
-        {required && <span className="text-danger ml-1">{"*"}</span>}
-      </div>
-      {children}
-      {hint && <div className="text-[10px] text-op-muted mt-1">{hint}</div>}
-    </label>
-  );
-}
-
-const inputCls =
-  "w-full min-h-[44px] px-3 rounded-lg border border-op-border bg-op-bg text-sm focus:outline-none focus:border-op-text/40";

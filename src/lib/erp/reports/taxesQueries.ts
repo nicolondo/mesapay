@@ -67,6 +67,7 @@ import type {
   SaleTaxInput,
 } from "./taxesDocuments";
 import { expenseBaseCents, expenseHref } from "../expenseTax";
+import { effectiveExpenseLines } from "../expenseLines";
 import { conceptRateBps } from "../retencionesCore";
 
 export { expenseHref };
@@ -247,6 +248,29 @@ export async function loadPurchaseTaxDocs(
 }
 
 /**
+ * IVA de un gasto por tarifa e INC con su base, desde los ítems que valen
+ * (`effectiveExpenseLines`). La parte no descontable sigue la foto del gasto
+ * (`ivaDeductible`), como siempre. Un gasto de una tarifa da un solo grupo:
+ * exactamente su cabecera.
+ */
+function expenseTaxGroups(e: Parameters<typeof effectiveExpenseLines>[0] & { ivaDeductible: boolean }) {
+  const lines = effectiveExpenseLines(e);
+  const byPct = new Map<number, { pct: number; baseCents: number; ivaCents: number; nonDeductibleIvaCents: number }>();
+  for (const l of lines) {
+    if (l.ivaCents === 0 && !(l.ivaPct > 0)) continue;
+    const g = byPct.get(l.ivaPct) ?? { pct: l.ivaPct, baseCents: 0, ivaCents: 0, nonDeductibleIvaCents: 0 };
+    g.baseCents += l.baseCents;
+    g.ivaCents += l.ivaCents;
+    g.nonDeductibleIvaCents += e.ivaDeductible ? 0 : l.ivaCents;
+    byPct.set(l.ivaPct, g);
+  }
+  return {
+    ivaGroups: [...byPct.values()].sort((a, b) => a.pct - b.pct),
+    incBaseCents: lines.filter((l) => l.incCents > 0).reduce((s, l) => s + l.baseCents, 0),
+  };
+}
+
+/**
  * Gastos del rango con impuestos o retenciones (origen «gastos»). `date`
  * es una FECHA contable (mediodía de Colombia): cae en el día que eligió
  * el operador con los límites UTC del período.
@@ -279,13 +303,17 @@ export async function loadExpenseTaxDocs(
       documentNumber: true,
       amountCents: true,
       baseCents: true,
+      discountCents: true,
       ivaPct: true,
       ivaCents: true,
       ivaDeductible: true,
       incCents: true,
+      accountCode: true,
+      costCenterId: true,
       retefuenteCents: true,
       reteIvaCents: true,
       reteIcaCents: true,
+      lines: { orderBy: { position: "asc" } },
       retentions: {
         orderBy: { createdAt: "asc" },
         select: { kind: true, name: true, rateBps: true, ratePpm: true, baseCents: true, amountCents: true },
@@ -294,6 +322,7 @@ export async function loadExpenseTaxDocs(
     },
   });
   return rows.map((e) => ({
+    ...expenseTaxGroups(e),
     expenseId: e.id,
     document: expenseDocumentLabel(e, e.category),
     dateIso: e.date.toISOString(),

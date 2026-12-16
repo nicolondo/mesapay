@@ -225,7 +225,76 @@ export type ExpenseExportRow = {
   reteIvaCents: number;
   reteIcaCents: number;
   payableCents: number | null;
+  /** Ítems del gasto (los que valen; uno si el gasto es de una línea). */
+  items?: readonly ExpenseExportItem[];
 };
+
+/** Un ítem de un gasto en la hoja «Detalle por ítem». */
+export type ExpenseExportItem = {
+  description: string;
+  /** «514505 · Mantenimiento» (la cuenta que usa el motor). */
+  account: string;
+  costCenter: string;
+  subtotalCents: number;
+  discountCents: number;
+  baseCents: number;
+  ivaPct: number;
+  ivaCents: number;
+  incCents: number;
+  costCents: number;
+};
+
+type ItemMoney = "subtotalCents" | "discountCents" | "baseCents" | "ivaCents" | "incCents" | "costCents";
+
+/**
+ * Hoja «Detalle por ítem»: una fila por ítem con su cuenta, centro, valor,
+ * descuento, base, tarifa, IVA, INC y costo. Sólo si algún gasto exportado
+ * tiene VARIOS ítems: con gastos de una línea el archivo queda como siempre.
+ * Su total de costo es el total de «Monto» de la hoja de gastos.
+ */
+function expenseItemsSection(rows: readonly ExpenseExportRow[], t: Tr, totalLabel: string) {
+  if (!rows.some((r) => (r.items?.length ?? 0) > 1)) return [];
+  const flat = rows.flatMap((r) => (r.items ?? []).map((i) => ({ r, i })));
+  const keys: ItemMoney[] = ["subtotalCents", "discountCents", "baseCents"];
+  const after: ItemMoney[] = ["ivaCents", "incCents", "costCents"];
+  const sum = (k: ItemMoney) => flat.reduce((s, x) => s + x.i[k], 0);
+  return [
+    {
+      title: t("expensesItemsSection"),
+      labelColumn: 0,
+      columns: [
+        col(t("csvExpenseNumber"), "text"),
+        col(t("csvDate"), "date"),
+        col(t("csvCategory"), "text"),
+        col(t("csvItem"), "text"),
+        col(t("csvAccount"), "text"),
+        col(t("csvCostCenter"), "text"),
+        col(t("csvSubtotal"), "money"),
+        col(t("csvDiscount"), "money"),
+        col(t("csvNet"), "money"),
+        col(t("csvIvaRate"), "pct"),
+        col(t("csvIva"), "money"),
+        col(t("csvInc"), "money"),
+        col(t("csvCost"), "money"),
+      ],
+      rows: [
+        ...flat.map(({ r, i }) => ({
+          cells: [
+            text(r.number), date(r.date), text(r.category), text(i.description), text(i.account), text(i.costCenter),
+            ...keys.map((k) => money(i[k])), pct(i.ivaPct / 100), ...after.map((k) => money(i[k])),
+          ],
+        })),
+        {
+          kind: "total" as const,
+          cells: [
+            text(totalLabel), date(null), text(""), text(""), text(""), text(""),
+            ...keys.map((k) => money(sum(k))), pct(null), ...after.map((k) => money(sum(k))),
+          ],
+        },
+      ],
+    },
+  ];
+}
 
 type ExpenseMoney = "amountCents" | "netCents" | "ivaCents" | "incCents" | "retefuenteCents" | "reteIvaCents" | "reteIcaCents";
 
@@ -299,6 +368,7 @@ export function expensesDoc(
             : []),
         ],
       },
+      ...expenseItemsSection(rows, t, opts.totalLabel),
       ...(opts.nonInventory?.length
         ? [
             {

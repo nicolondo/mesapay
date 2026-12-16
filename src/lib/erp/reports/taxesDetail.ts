@@ -23,6 +23,7 @@
 import { taxRowDay, taxRowTime } from "@/lib/dates/exportDay";
 import { formatVoucherNumber, isAnnulled } from "./generalLedger";
 import {
+  expenseIvaGroupsOf,
   purchaseLineTaxCents,
   type CreditNoteTaxInput,
   type ExpenseTaxInput,
@@ -187,9 +188,12 @@ export function purchaseDetailRows(purchases: readonly PurchaseTaxInput[]): TaxD
 }
 
 /**
- * Gastos con impuestos: una fila por gasto con IVA (con su tarifa) y otra
- * con su INC, con el enlace al gasto. Las retenciones de los gastos salen
- * del libro, como las demás (ver `retentionDetailRows`).
+ * Gastos con impuestos: una fila por gasto y TARIFA de IVA (un gasto con
+ * ítems al 19 % y al 5 % da dos, cada una con la base de sus ítems, como las
+ * compras) y otra con su INC sobre la base de los ítems que lo llevan, con
+ * el enlace al gasto. Un gasto de una tarifa da su fila de siempre. Las
+ * retenciones de los gastos salen del libro, como las demás (ver
+ * `retentionDetailRows`).
  */
 export function expenseDetailRows(expenses: readonly ExpenseTaxInput[]): TaxDocRow[] {
   const rows: TaxDocRow[] = [];
@@ -199,21 +203,29 @@ export function expenseDetailRows(expenses: readonly ExpenseTaxInput[]): TaxDocR
       document: e.document,
       nit: e.supplierTaxId,
       party: e.supplierName,
-      baseCents: e.baseCents,
       href: e.href,
     };
-    if (e.ivaCents !== 0) {
+    const groups = expenseIvaGroupsOf(e).filter((g) => g.ivaCents !== 0);
+    for (const g of groups) {
       rows.push({
         ...base,
-        key: `exp:${e.expenseId}:iva`,
+        key: groups.length === 1 ? `exp:${e.expenseId}:iva` : `exp:${e.expenseId}:iva:${g.pct}`,
         kind: "iva",
-        pct: e.ivaPct,
-        valorCents: e.ivaCents,
-        nonDeductibleCents: Math.max(0, Math.min(e.ivaCents, e.nonDeductibleIvaCents)),
+        pct: g.pct,
+        baseCents: g.baseCents,
+        valorCents: g.ivaCents,
+        nonDeductibleCents: Math.max(0, Math.min(g.ivaCents, g.nonDeductibleIvaCents)),
       });
     }
     if (e.incCents !== 0) {
-      rows.push({ ...base, key: `exp:${e.expenseId}:inc`, kind: "inc", pct: 0, valorCents: e.incCents });
+      rows.push({
+        ...base,
+        key: `exp:${e.expenseId}:inc`,
+        kind: "inc",
+        pct: 0,
+        baseCents: e.incBaseCents ?? e.baseCents,
+        valorCents: e.incCents,
+      });
     }
   }
   return rows.sort(byDateThenDoc);

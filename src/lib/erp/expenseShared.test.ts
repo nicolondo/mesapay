@@ -32,15 +32,9 @@ beforeEach(() => {
   );
 });
 
-const payload = (over: Partial<Parameters<typeof resolveExpenseTaxes>[0]["payload"]> = {}) => ({
-  subtotalCents: 1_000_000,
-  discountCents: 0,
-  ivaPct: 19,
-  ivaCents: null,
-  incCents: 0,
-  retentions: [],
-  ...over,
-});
+/** Cuerpo de UNA línea (el formato de siempre) convertido al payload del cálculo. */
+const payload = (over: Parameters<typeof taxPayloadFromBody>[0] = {}) =>
+  taxPayloadFromBody({ subtotalCents: 1_000_000, ivaPct: 19, retentions: [], ...over })!;
 
 describe("resolveExpenseTaxes", () => {
   it("conserva una retención elegida manualmente aunque el concepto no esté activo para sugerencias", async () => {
@@ -86,7 +80,12 @@ describe("resolveExpenseTaxes", () => {
       reteIvaCents: 0,
       reteIcaCents: 0,
       payableCents: 1_080_000,
+      footerDiscountPct: null,
+      footerDiscountCents: 0,
     });
+    expect(r.lines).toEqual([
+      expect.objectContaining({ position: 0, subtotalCents: 1_000_000, baseCents: 1_000_000, ivaPct: 19, ivaCents: 190_000, costCents: 1_000_000 }),
+    ]);
   });
 
   it("una cuenta de concepto que el plan no tiene cae en la del motor (2368) y no tumba el asiento", async () => {
@@ -135,17 +134,57 @@ describe("resolveExpenseTaxes", () => {
   });
 });
 
+describe("resolveExpenseTaxes con varios ítems", () => {
+  it("retención sobre el DOCUMENTO completo (Σ base), un solo concepto; la cabecera toma la línea principal", async () => {
+    const r = await resolveExpenseTaxes({
+      restaurantId: "r1",
+      payload: {
+        lines: [
+          { subtotalCents: 600_000, ivaPct: 19, accountCode: "514505", costCenterId: "cc1", description: "Repuesto" },
+          { subtotalCents: 400_000, ivaPct: 5, accountCode: "529505", costCenterId: "cc2", description: "Volantes" },
+        ],
+        footerDiscount: { pct: 10, cents: null },
+        retentions: [{ conceptId: "hon", amountCents: 99_000 }],
+      },
+      ivaDeductible: true,
+      hasSupplier: true,
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    // Pie 10 %: 60.000 y 40.000 → bases 540.000 y 360.000.
+    expect(r.lines.map((l) => [l.baseCents, l.ivaCents, l.orderDiscountCents])).toEqual([[540_000, 102_600, 60_000], [360_000, 18_000, 40_000]]);
+    expect(r.retentions).toEqual([expect.objectContaining({ conceptId: "hon", baseCents: 900_000, amountCents: 99_000 })]);
+    expect(r.fields).toMatchObject({
+      amountCents: 900_000, baseCents: 900_000, discountCents: 100_000, ivaCents: 120_600, ivaPct: 19,
+      retefuenteCents: 99_000, payableCents: 900_000 + 120_600 - 99_000, footerDiscountPct: 10, footerDiscountCents: 100_000,
+    });
+    expect(r.header).toEqual({ accountCode: "514505", costCenterId: "cc1" });
+  });
+
+  it("un ítem sin valor se rechaza antes de calcular nada", async () => {
+    expect(
+      await resolveExpenseTaxes({
+        restaurantId: "r1",
+        payload: { lines: [{ subtotalCents: 1_000 }, { subtotalCents: 500, discountPct: 100 }], footerDiscount: { pct: null, cents: null }, retentions: [] },
+        ivaDeductible: true,
+        hasSupplier: true,
+      }),
+    ).toEqual({ ok: false, error: "line_invalid" });
+  });
+});
+
 describe("taxPayloadFromBody", () => {
   it("el formulario viejo (sólo monto) es un gasto sin impuestos", () => {
     expect(taxPayloadFromBody({ amountCents: 50_000 })).toEqual({
-      subtotalCents: 50_000,
-      discountCents: 0,
-      ivaPct: 0,
-      ivaCents: null,
-      incCents: 0,
+      lines: [{ accountCode: null, costCenterId: null, subtotalCents: 50_000 }],
+      footerDiscount: { pct: null, cents: null },
       retentions: [],
     });
     expect(taxPayloadFromBody({})).toBeNull();
+  });
+  it("el descuento de pie también vale con el formato de UNA línea (antes se descartaba en silencio)", () => {
+    expect(taxPayloadFromBody({ subtotalCents: 100_000, footerDiscountCents: 5_000 })?.footerDiscount).toEqual({ pct: null, cents: 5_000 });
+    expect(taxPayloadFromBody({ amountCents: 100_000, footerDiscountPct: 10 })?.footerDiscount).toEqual({ pct: 10, cents: null });
   });
   it("una retención trae concepto O gasto de origen, nunca los dos ni ninguno", () => {
     const base = { category: "x", date: "2026-10-01T17:00:00.000Z", subtotalCents: 1 };

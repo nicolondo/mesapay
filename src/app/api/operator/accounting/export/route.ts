@@ -15,12 +15,17 @@ import { expenseBaseCents, expensePayableCents, isExpenseDocumentType } from "@/
 import { bogotaTodayIso } from "@/lib/bogota";
 import { displayDay } from "@/lib/dates/exportDay";
 import {
+  dropStaleLineMatches,
   expenseListWhere,
   hasExpenseFilters,
   matchesStatus,
   parseExpenseListParams,
 } from "@/lib/erp/expenseList";
 import { ensureExpenseNumbers, formatExpenseNumber } from "@/lib/erp/expenseNumber";
+import { EXPENSE_LINES_INCLUDE, effectiveExpenseLines } from "@/lib/erp/expenseLines";
+import { expenseAccountFor } from "@/lib/erp/posting";
+import { resolvePostableCode } from "@/lib/erp/chart";
+import { loadAccountIndex } from "@/lib/erp/ledger";
 import {
   expensesDoc,
   pnlDoc,
@@ -176,12 +181,14 @@ async function GETHandler(req: Request) {
   const fetched = await db.expense.findMany({
     where: await expenseListWhere(ctx.restaurantId, filters),
     orderBy: [{ date: "asc" }, { number: "asc" }],
-    include: { supplier: { select: { name: true, taxId: true } } },
+    include: { supplier: { select: { name: true, taxId: true } }, costCenter: { select: { id: true, name: true } }, lines: EXPENSE_LINES_INCLUDE },
     take: EXPORT_MAX_ROWS[format] + 1,
   });
   const tooLarge = tooManyRows(fetched.length, format);
   if (tooLarge) return tooLarge;
-  const matching = fetched.filter((e) => matchesStatus(e, filters.status, today));
+  // Igual que la lista: un gasto con ítems desfasados no sale por ellos.
+  const current = await dropStaleLineMatches(ctx.restaurantId, filters, fetched);
+  const matching = current.filter((e) => matchesStatus(e, filters.status, today));
   // Con un orden elegido en la lista (`sort`/`dir`), el archivo sale igual
   // que la pantalla; sin él, el libro de siempre (fecha y número).
   const expenses = filters.sort
@@ -199,8 +206,34 @@ async function GETHandler(req: Request) {
     const kind = isExpenseDocumentType(type) && type !== "none" ? t(`expenseDocType_${type}`) : "";
     return [kind, number ?? ""].filter(Boolean).join(" ");
   };
+  // Ítems con la cuenta que usa el motor (la fijada o la de la categoría,
+  // resuelta al auxiliar imputable) y su nombre en el plan del comercio.
+  const accountIndex = await loadAccountIndex(ctx.restaurantId);
+  const accountNames = new Map(
+    (await db.ledgerAccount.findMany({ where: { restaurantId: ctx.restaurantId }, select: { code: true, name: true } })).map((a) => [a.code, a.name]),
+  );
+  const itemsOf = (e: (typeof expenses)[number]) =>
+    effectiveExpenseLines(e).map((l) => {
+      // La misma que asienta el motor: la fijada (o la de la categoría),
+      // resuelta a su auxiliar imputable.
+      const engine = l.accountCode ?? expenseAccountFor(e.category);
+      const code = resolvePostableCode(accountIndex, engine) ?? engine;
+      return {
+        description: l.description ?? "",
+        account: [code, accountNames.get(code)].filter(Boolean).join(" · "),
+        costCenter: l.costCenter?.name ?? "",
+        subtotalCents: l.subtotalCents,
+        discountCents: l.discountCents + l.orderDiscountCents,
+        baseCents: l.baseCents,
+        ivaPct: l.ivaPct,
+        ivaCents: l.ivaCents,
+        incCents: l.incCents,
+        costCents: l.costCents,
+      };
+    });
   const rows: ExpenseExportRow[] = [
     ...expenses.map((e) => ({
+      items: itemsOf(e),
       number: formatExpenseNumber(e.number) ?? "",
       date: day(e.date),
       category: e.category,

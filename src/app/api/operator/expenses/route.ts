@@ -1,4 +1,6 @@
 import { secureApi } from "@/lib/secureApi";
+import { EXPENSE_TX_OPTS } from "@/lib/erp/expenseLocks";
+import { ExpenseBusyError, runExpenseTx } from "@/lib/erp/expenseTxRetry";
 import { NextResponse } from "next/server";
 import { getLocale } from "next-intl/server";
 import { auth } from "@/auth";
@@ -9,10 +11,13 @@ import {
   EXPENSE_INCLUDE,
   dateInRange,
   expenseBodySchema,
+  expenseLineRefsError,
+  expenseLineRows,
   recurrenceError,
   resolveExpenseTaxes,
   supplierOwned,
   taxPayloadFromBody,
+  withEffectiveLines,
 } from "@/lib/erp/expenseShared";
 import { loadAccountMap } from "@/lib/erp/ledger";
 import { loadExpenseList, parseExpenseListParams } from "@/lib/erp/expenseList";
@@ -66,7 +71,7 @@ async function GETHandler(req: Request) {
     page: list.page,
     pageCount: list.pageCount,
     pageSize: list.pageSize,
-    templates,
+    templates: templates.map(withEffectiveLines),
     categories: categories.map((c) => c.category),
   });
 }
@@ -131,10 +136,15 @@ async function POSTHandler(req: Request) {
     hasSupplier: Boolean(b.supplierId),
   });
   if (!taxes.ok) return NextResponse.json({ error: taxes.error }, { status: 400 });
+  // Cuenta y centro de cada ítem: del plan y de los centros de ESTE comercio.
+  const refsError = await expenseLineRefsError(ctx.restaurantId, taxes.lines);
+  if (refsError) return NextResponse.json({ error: refsError }, { status: 400 });
 
   const session = await auth();
   const payable = taxes.fields.payableCents;
-  const expense = await db.$transaction(async (tx) => {
+  // Red de seguridad: si la base interrumpe el alta (interbloqueo), se
+  // reintenta entera (nada quedó escrito); agotada, 409 `expense_busy`.
+  const expense = await runExpenseTx(() => db.$transaction(async (tx) => {
     const created = await tx.expense.create({
       data: {
         restaurantId: ctx.restaurantId,
@@ -147,8 +157,10 @@ async function POSTHandler(req: Request) {
         attachmentUrl: b.attachmentUrl ?? null,
         date,
         supplierId: b.supplierId ?? null,
-        costCenterId: b.costCenterId ?? null,
-        accountCode: b.accountCode ?? null,
+        // La cabecera lleva la cuenta y el centro de la línea principal (con
+        // una sola línea, los de siempre).
+        costCenterId: taxes.header.costCenterId,
+        accountCode: taxes.header.accountCode,
         dueAt: b.dueAt ? new Date(b.dueAt) : null,
         recurring: b.recurring,
         recurringDay: b.recurring ? b.recurringDay : null,
@@ -158,6 +170,7 @@ async function POSTHandler(req: Request) {
         ...(taxes.retentions.length > 0 ? { retentions: { create: taxes.retentions } } : {}),
       },
     });
+    await tx.expenseLine.createMany({ data: expenseLineRows(taxes.lines, created.id, ctx.restaurantId) });
     // ¿Ese documento del proveedor ya estaba registrado (como gasto o como
     // compra)? Bajo candado y después de escribir: si choca, se deshace.
     // Las plantillas recurrentes no son documentos: no se revisan.
@@ -194,12 +207,13 @@ async function POSTHandler(req: Request) {
       where: { id: created.id },
       include: { ...EXPENSE_INCLUDE, payments: { orderBy: { paidAt: "desc" } } },
     });
-  }).catch((err: unknown) => {
-    if (err instanceof DuplicateDocumentError) return err;
+  }, EXPENSE_TX_OPTS)).catch((err: unknown) => {
+    if (err instanceof DuplicateDocumentError || err instanceof ExpenseBusyError) return err;
     throw err;
   });
+  if (expense instanceof ExpenseBusyError) return NextResponse.json({ error: "expense_busy" }, { status: 409 });
   if (expense instanceof DuplicateDocumentError) return duplicateDocumentResponse(expense);
-  return NextResponse.json({ expense }, { status: 201 });
+  return NextResponse.json({ expense: expense ? withEffectiveLines(expense) : expense }, { status: 201 });
 }
 
 export const GET = secureApi(GETHandler);

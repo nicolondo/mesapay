@@ -222,7 +222,7 @@ it("el agente sigue con el hilo si no hay resumen y lo usa cuando existe, sin pe
   while (await summary());
   const after = await turn(b.id);
   expect(after.request.messages[0]).toMatchObject({ role: "user" });
-  expect(String(after.request.messages[0].content)).toMatch(/^\[Resumen automático[\s\S]*Negocio: Tengo 12 mesas en Medellín/);
+  expect(String(after.request.messages[0].content)).toMatch(/^\[Resumen automático[\s\S]*"Negocio":"Tengo 12 mesas en Medellín"/);
   // Lo resumido no se repite literalmente; la cola sí.
   expect(after.context).not.toContain("mensaje 30");
   expect(after.context).toContain("mensaje 79");

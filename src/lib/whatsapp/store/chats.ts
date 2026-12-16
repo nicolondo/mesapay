@@ -19,6 +19,19 @@ export async function lockChat(tx: Tx, chatId: string) {
   return chat;
 }
 
+/**
+ * Borra el resumen de estos chats e invalida sus trabajos en curso, en la
+ * misma transacción que el cambio que lo exige (baja, exclusión, revocación,
+ * fusión, desactivación o historial anterior al corte). El llamador ya tiene
+ * los chats bloqueados.
+ */
+export async function dropSummaries(tx: Tx, chatIds: string[], clear = true) {
+  if (!chatIds.length) return;
+  await tx.waSummaryRun.updateMany({ where: { chatId: { in: chatIds }, outcome: null },
+    data: { outcome: "superseded", finishedAt: await databaseNow(tx) } });
+  if (clear) await tx.waChat.updateMany({ where: { id: { in: chatIds } }, data: { summaryEnc: null, summaryUpToMessageId: null } });
+}
+
 async function purgeContent(tx: Tx, chat: WaChat, other?: WaChat) {
   const chatId = chat.id;
   const aliases = [chat.jid, chat.lidJid, chat.pnJid, other?.jid, other?.lidJid, other?.pnJid]
@@ -37,6 +50,7 @@ async function purgeContent(tx: Tx, chat: WaChat, other?: WaChat) {
   });
   await tx.waOutbox.updateMany({ where: { chatId }, data: { textEnc: null, lastError: null } });
   await tx.waAgentRun.updateMany({ where: { chatId }, data: { lastInboundMessageId: null, toolCallsEnc: null } });
+  await dropSummaries(tx, [chatId, ...(other ? [other.id] : [])]);
 }
 
 const excluded = {
@@ -123,6 +137,7 @@ export async function transitionChat(chatId: string, version: number, changes: T
       },
     });
     if (count && changes.agentMode && changes.agentMode !== "off") await ensureLeadForChat(chatId, tx);
+    if (count && state === "opted_out") await dropSummaries(tx, [chatId]);
     if (count && (changes.agentMode === "off" || state === "opted_out" || state === "paused_human")) {
       if (state === "opted_out") await cancelForOptOut(tx, chatId);
       else await tx.waOutbox.updateMany({
@@ -226,6 +241,10 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
   const recent = lid.lastMessageAt && (!pn.lastMessageAt || lid.lastMessageAt > pn.lastMessageAt) ? lid : pn;
 
   await tx.waAgentRun.updateMany({ where: { chatId: lid.id }, data: { chatId: pn.id } });
+  // Conservar el consumo del día (el borrado en cascada devolvía cupo) e
+  // invalidar los trabajos en curso de ambos alias: la fusión cambia la autorización.
+  await tx.waSummaryRun.updateMany({ where: { chatId: lid.id }, data: { chatId: pn.id } });
+  await dropSummaries(tx, [pn.id], false);
   await tx.waOutbox.updateMany({ where: { chatId: lid.id }, data: { chatId: pn.id } });
   // Antes de mover filas, comprobar si un mensaje ausente del resumen
   // quedaría detrás de su cursor. Un duplicado ya estaba cubierto.
@@ -257,7 +276,8 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
   const revoked = !hidden && await tx.waMessage.findFirst({
     where: { chatId: pn.id, revokedAt: { not: null } }, select: { id: true },
   });
-  const summary = hidden || revoked ? null : await tx.waChat.findFirst({
+  // Nunca copiar un resumen a un chat que no puede tenerlo.
+  const summary = hidden || revoked || optedOut ? null : await tx.waChat.findFirst({
     where: { id: { in: [pn.id, lid.id] }, summaryUpToMessageId: { not: null } },
     orderBy: [{ lastMessageAt: { sort: "desc", nulls: "last" } }, { id: "asc" }],
     select: { summaryEnc: true, summaryUpToMessageId: true },

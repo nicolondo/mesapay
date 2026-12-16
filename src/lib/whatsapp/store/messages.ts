@@ -7,7 +7,7 @@ import { recordCrmActivity } from "../crm";
 import type { Prisma, WaMessage } from "@prisma/client";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
-import { lockChat } from "./chats";
+import { dropSummaries, lockChat } from "./chats";
 import { lockActiveLease } from "./connection";
 import { attachMedia } from "./media";
 import type { MediaRef } from "../transport";
@@ -76,6 +76,13 @@ export async function recordInTransaction(tx: Prisma.TransactionClient, input: I
     outboxId: echo?.id, agentRunId: echo?.agentRunId ?? fields.agentRunId,
   } });
   if (media) await attachMedia(tx, message, media);
+  // Un mensaje que llega por detrás del corte del resumen (historial tardío)
+  // lo deja incompleto: borrarlo en esta misma transacción para rehacerlo.
+  // Posterior al último mensaje conocido: seguro detrás del corte, sin consulta.
+  if (chat.summaryUpToMessageId && !(chat.lastMessageAt && sentAt > chat.lastMessageAt)) {
+    const cut = await tx.waMessage.findUnique({ where: { id: chat.summaryUpToMessageId }, select: { id: true, sentAt: true } });
+    if (cut && (+sentAt < +cut.sentAt || +sentAt === +cut.sentAt && message.id <= cut.id)) await dropSummaries(tx, [chatId]);
+  }
   const contact = input.source === "live" && !fromMe && author === "contact" &&
     message.kind !== "sticker" && message.kind !== "reaction";
   // El panel ya registró la intervención al encolar. Ni el ACK ni una

@@ -7,7 +7,8 @@ CREATE TYPE "WaSummaryOutcome" AS ENUM ('updated', 'failed', 'superseded');
 
 ALTER TABLE "WaAgentSettings"
   ADD COLUMN "summariesEnabled" BOOLEAN NOT NULL DEFAULT false,
-  ADD COLUMN "summaryDailyLimit" INTEGER NOT NULL DEFAULT 100;
+  ADD COLUMN "summaryDailyLimit" INTEGER NOT NULL DEFAULT 100,
+  ADD COLUMN "summaryGeneration" INTEGER NOT NULL DEFAULT 0;
 
 CREATE TABLE "WaSummaryRun" (
     "id" TEXT NOT NULL,

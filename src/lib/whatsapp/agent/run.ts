@@ -6,7 +6,7 @@ import { encrypt } from "@/lib/crypto";
 import { sendPushToUser, type PushPayload } from "@/lib/push";
 import { ensureLeadForChat } from "../crm";
 import { ownerText } from "../ownerText";
-import { cancelForOptOut, lockChat } from "../store/chats";
+import { cancelForOptOut, dropSummaries, lockChat } from "../store/chats";
 import { databaseNow } from "../store/clock";
 import { activeConnection, lockActiveLease, sessionCanResume, sessionOpen } from "../store/connection";
 import { readPreviousReplies, readThread } from "../store/messages";
@@ -278,7 +278,8 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
       const customer = thread.filter(m => !m.fromMe && m.author === "contact" && !m.revokedAt).slice(-5).map(messageText);
       // El juez y el validador siguen viendo la ventana completa. Sólo el
       // contexto del agente cambia la parte antigua por el resumen.
-      const context = await withSummary(chat, thread, config.summariesEnabled);
+      // Nunca lanza: ante cualquier problema el agente sigue con el hilo.
+      const context = withSummary(chat, thread, config.summariesEnabled);
       result = await respond({ client, judge, customer, previous: previous.map(messageText),
         model: run.model, effort: config.effort, facts: factsOf(config),
         messages: conversation(context.thread, chat, config, job.now, undefined, context.summary), session, totals, signal, active });
@@ -312,8 +313,9 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
       if (session.escalation) await escalate(tx, job, session.escalation, now, true);
       else await cancelForOptOut(tx, c.id);
       await tx.waChat.update({ where: { id: c.id }, data: {
-        ...idle, agentState: "opted_out", optedOutAt: now, nextFollowUpAt: null, summaryEnc: null, summaryUpToMessageId: null, version,
+        ...idle, agentState: "opted_out", optedOutAt: now, nextFollowUpAt: null, version,
       } });
+      await dropSummaries(tx, [c.id]);
       if (!expired && result.messages && !signal?.aborted && sessionOpen(state)) {
         await queueReply(tx, job, result.messages.slice(0, 1), now);
         return finish(session.escalation ? "escalated" : "replied");

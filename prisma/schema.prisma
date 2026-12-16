@@ -6117,6 +6117,8 @@ model WaAgentSettings {
   // Resumen cifrado por chat para el contexto del agente. Apagado por defecto.
   summariesEnabled      Boolean  @default(false)
   summaryDailyLimit     Int      @default(100)
+  // Época de activación: cada encendido o apagado invalida los trabajos en curso.
+  summaryGeneration     Int      @default(0)
   updatedAt             DateTime @updatedAt
 }
 

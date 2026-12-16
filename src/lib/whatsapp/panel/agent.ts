@@ -60,10 +60,12 @@ export async function chatAgent(chatId: string, now = new Date()): Promise<Agent
   const support = chat.agentMode === "support" && chat.storage === "full" && !chat.optedOutAt && chat.agentState !== "opted_out";
   const days = settings.followUpDays;
   const plan = support && days.length ? await followUpPlan(chat, days, now) : { pending: false, inFlight: false, next: null };
-  const saved = settings.summariesEnabled && chat.storage === "full" ? readSummary(chat.summaryEnc) : null;
+  // Nunca en estados incompatibles (excluido, dado de baja), aunque quedara un resto.
+  const visible = settings.summariesEnabled && chat.storage === "full" && !chat.optedOutAt && chat.agentState !== "opted_out";
+  const saved = visible ? readSummary(chat.summaryEnc) : null;
   return {
     status,
-    summary: settings.summariesEnabled && chat.storage === "full" ? { at: saved?.at ?? null, fields: saved?.fields ?? null } : null,
+    summary: visible ? { at: saved?.at ?? null, fields: saved?.fields ?? null } : null,
     lastReply: lastReply ? { at: lastReply.sentAt.toISOString() } : null,
     lastRun: lastRun ? { at: lastRun.startedAt.toISOString(), outcome: lastRun.outcome } : null,
     followUp: support ? {

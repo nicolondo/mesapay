@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
-import { resolveChat } from "@/lib/whatsapp/store/chats";
+import { dropSummaries, resolveChat } from "@/lib/whatsapp/store/chats";
 import { lockActiveLease } from "@/lib/whatsapp/store/connection";
 import { individualJid as individual } from "@/lib/whatsapp/store/jid";
 import { recordMessage } from "@/lib/whatsapp/store/messages";
@@ -212,8 +212,9 @@ export async function revoke(jid: string, messageId: string, epoch: number, time
     }
     await tx.waMessage.update({ where: { id: row.id }, data: { revokedAt, textEnc: null, mediaMime: null, quotedWaId: null, kind: "other" } });
     await tx.waMedia.deleteMany({ where: { messageId: row.id } });
+    await dropSummaries(tx, [chat.id]);
     await tx.waChat.update({ where: { id: chat.id }, data: {
-      summaryEnc: null, summaryUpToMessageId: null, version: { increment: 1 },
+      version: { increment: 1 },
       ...(+row.sentAt === chat.lastMessageAt?.getTime() ? { lastMessagePreviewEnc: null } : {}),
     } });
   });

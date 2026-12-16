@@ -3,7 +3,8 @@ import { z } from "zod";
 import { encrypt, tryDecrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { followUpApiStatus, lockFollowUpSettings, resetFollowUpApiFailures, updateFollowUpSettings } from "../agent/followUpPolicy";
-import { clearAllSummaries, SUMMARY_DAILY_MAX, summaryUsage } from "../agent/summary";
+import { clearAllSummaries, SUMMARY_DAILY_MAX, summaryChats, summaryUsage } from "../agent/summary";
+import { lockChatIds } from "../store/locks";
 import { readConnection, writeConnection } from "../store/connection";
 import { HEARTBEAT_STALE_MS } from "./connectionState";
 import { PanelError, rethrowStoreError } from "./errors";
@@ -216,6 +217,19 @@ export async function updateSettings(input: unknown) {
     };
     const others = (Object.keys(next) as (keyof typeof next)[])
       .filter(key => JSON.stringify(next[key]) !== JSON.stringify(current[key]));
+    const toggled = current.summariesEnabled !== next.summariesEnabled;
+    const disabling = current.summariesEnabled && !next.summariesEnabled;
+    // locks.ts: antes de escribir, bloquear en orden de id la UNIÓN de todos
+    // los chats que tocarán el reinicio de seguimientos y el borrado de
+    // resúmenes. Dos conjuntos bloqueados por separado se cruzaban con una
+    // fusión (40P01).
+    const sets = [
+      ...(followUpChange.followUpDays ? [Prisma.sql`(c."agentMode" = 'support' OR EXISTS (SELECT 1 FROM "WaOutbox" o
+        WHERE o."chatId" = c.id AND o.status IN ('proposed', 'queued') AND o."socketWriteAt" IS NULL
+          AND EXISTS (SELECT 1 FROM "WaAgentRun" r WHERE r.id = o."agentRunId" AND r.trigger = 'followup')))`] : []),
+      ...(disabling ? [summaryChats] : []),
+    ];
+    if (sets.length) await lockChatIds(tx, Prisma.join(sets, " OR "));
     // Sólo updateFollowUpSettings del agente escribe los dos campos de seguimiento.
     if (Object.keys(followUpChange).length) await updateFollowUpSettings(tx, followUpChange);
     if (others.length) {
@@ -227,10 +241,12 @@ export async function updateSettings(input: unknown) {
           approvedFactsEnc: approvedFacts ? encrypt(approvedFacts) : null,
           businessHours: hours as Prisma.InputJsonValue,
           ...(others.includes("approvedFacts") ? { approvedFactsVersion: { increment: 1 } } : {}),
+          // Nueva época: ningún trabajo de resumen anterior al cambio se guarda.
+          ...(toggled ? { summaryGeneration: { increment: 1 } } : {}),
         },
       });
       // Apagar los resúmenes borra los guardados (minimización de datos).
-      if (current.summariesEnabled && !next.summariesEnabled) await clearAllSummaries(tx);
+      if (disabling) await clearAllSummaries(tx);
     }
     return [...others, ...Object.keys(followUpChange)] as string[];
   });

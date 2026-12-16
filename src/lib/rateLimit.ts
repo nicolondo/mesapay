@@ -18,6 +18,13 @@ export async function rateLimitAvailable(subject: string, limit: number, seconds
   return (current?.hits ?? 0) < limit;
 }
 
+/** Usos registrados en la ventana actual (incluidos los rechazados). */
+export async function rateLimitHits(subject: string, seconds: number, options: Options) {
+  const { key } = bucketFor(subject, seconds, options);
+  const current = await options.tx.rateLimitBucket.findUnique({ where: { key }, select: { hits: true } });
+  return current?.hits ?? 0;
+}
+
 export async function rateLimit(subject: string, limit: number, seconds: number, options?: Options): Promise<boolean> {
   const { key, expiresAt } = bucketFor(subject, seconds, options);
   const result = await (options?.tx ?? db).rateLimitBucket.upsert({ where: { key }, create: { key, expiresAt, hits: 1 }, update: { hits: { increment: 1 } }, select: { hits: true } });

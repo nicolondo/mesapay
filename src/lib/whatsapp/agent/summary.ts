@@ -309,9 +309,12 @@ async function claimSummary(epoch: number): Promise<Job | "skip" | undefined> {
   // En su propia transacción: sólo filas hijas, sin otro candado.
   await storeTransaction(async tx => {
     const now = await databaseNow(tx);
-    // En orden de id, como dropSummaries y el disparador.
+    // SKIP LOCKED: nunca espera. Un trabajo que otra transacción ya retiene (una baja, una
+    // exclusión o un cambio de modo de varios chats, que bloquean sus trabajos en orden de
+    // chat) lo cierra ella o la vuelta siguiente; esperar invertiría el orden (40P01).
     await tx.$executeRaw`UPDATE "WaSummaryRun" SET outcome = 'failed', "finishedAt" = ${now}
-      WHERE id IN (SELECT id FROM "WaSummaryRun" WHERE outcome IS NULL AND "startedAt" < ${new Date(+now - staleRunMs)} ORDER BY id FOR UPDATE)`;
+      WHERE id IN (SELECT id FROM "WaSummaryRun" WHERE outcome IS NULL AND "startedAt" < ${new Date(+now - staleRunMs)}
+        ORDER BY id FOR UPDATE SKIP LOCKED)`;
   });
   return storeTransaction(async tx => {
     // Orden canónico: arriendo, ajustes, aviso 878, WaChat y sus hijos.

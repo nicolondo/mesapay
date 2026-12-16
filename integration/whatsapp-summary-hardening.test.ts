@@ -625,3 +625,31 @@ it.each(["wa_summary_allowed", "wa_summary_runs_allowed"])("sin el disparador %s
   }
   expect((await readSettings()).summaryTriggers).toBe("ok");
 });
+
+it("M2 la limpieza de trabajos vencidos no se interbloquea con una transacción que apaga varios chats", async () => {
+  const a = await chat(), b = await chat();
+  const old = new Date(Date.now() - 3600_000);
+  // El trabajo vencido del segundo chat tiene el id menor: la limpieza (en orden de id) lo
+  // bloquea primero, mientras la otra transacción ya retiene el del primero.
+  const low = await db.waSummaryRun.create({ data: { id: "a" + randomUUID(), chatId: b.id, model: "m", startedAt: old } });
+  const high = await db.waSummaryRun.create({ data: { id: "z" + randomUUID(), chatId: a.id, model: "m", startedAt: old } });
+  let failure: unknown;
+  let cleanup: Promise<unknown> | undefined;
+  await db.$transaction(async tx => {
+    await tx.$executeRaw`UPDATE "WaChat" SET "agentMode" = 'off' WHERE id = ${a.id}`;
+    cleanup = summary();
+    // Antes del cambio la limpieza queda esperando el trabajo del primer chat; ahora lo salta.
+    await vi.waitFor(async () => {
+      const [{ waiting }] = await db.$queryRaw<{ waiting: number }[]>`SELECT count(*)::int AS waiting FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%SET outcome = ''failed''%'`;
+      const done = (await db.waSummaryRun.findUniqueOrThrow({ where: { id: low.id } })).outcome !== null;
+      expect(waiting > 0 || done).toBe(true);
+    }, { timeout: 4000 });
+    await tx.$executeRaw`UPDATE "WaChat" SET "agentMode" = 'off' WHERE id = ${b.id}`;
+  }, { timeout: 15_000 }).catch(error => { failure = error; });
+  await cleanup;
+  expect(failure).toBeUndefined();
+  expect(h.aborts.filter(code => code === "P2034" || code === "40P01")).toEqual([]);
+  expect((await db.waSummaryRun.findUniqueOrThrow({ where: { id: low.id } })).outcome).toBe("failed");
+  expect((await db.waSummaryRun.findUniqueOrThrow({ where: { id: high.id } })).outcome).toBe("superseded");
+}, 20_000);

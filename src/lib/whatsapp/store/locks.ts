@@ -21,9 +21,10 @@
 // cambia a soporte lo ancla el disparador wa_anchor_follow_up).
 // Una sentencia sobre un único hijo que no toma más candados puede ir sola en su
 // transacción; también un barrido de hijos sin padres que no toma otro candado (limpieza
-// de trabajos de resumen vencidos). Todo barrido de varias filas hijas de WaSummaryRun las
-// bloquea en orden de id (limpieza, dropSummaries y el disparador wa_summary_runs_allowed,
-// que actúa tras el chat ya bloqueado). Las lecturas sin candado no cuentan; settings(tx)
+// de trabajos de resumen vencidos, que usa SKIP LOCKED y nunca espera). Todo barrido de
+// varias filas hijas de WaSummaryRun las bloquea en orden de id (dropSummaries y el disparador
+// wa_summary_runs_allowed, que actúa tras el chat ya bloqueado; en una transacción que cambia
+// varios chats, chat a chat). Las lecturas sin candado no cuentan; settings(tx)
 // crea la fila que falte con ON CONFLICT DO NOTHING, que nunca espera por una fila existente.
 // Una sentencia sobre un único hijo que no toma más bloqueos puede operar
 // directamente. Todo lote de hijos comparte el bloqueo de su chat padre.

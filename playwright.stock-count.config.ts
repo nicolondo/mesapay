@@ -20,6 +20,8 @@ export default defineConfig({
     "inventory-count-compact.spec.ts",
     "stock-count-uncounted-warn.spec.ts",
     "inventory-count-parts.spec.ts",
+    // Movimientos de un insumo desde Insumos (usa el mismo libro de inventario).
+    "insumos-movements.spec.ts",
   ],
   fullyParallel: false,
   workers: 1,

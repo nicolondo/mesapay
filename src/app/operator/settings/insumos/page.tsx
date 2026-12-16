@@ -108,6 +108,8 @@ export default async function InsumosSettingsPage({
         country={tenant.country ?? "CO"}
         historyTax={Object.fromEntries(historyTax)}
         canImport={canImport}
+        // «Movimientos» de cada insumo lee el libro de Inventario (su API exige el módulo).
+        canSeeMovements={canImport}
         // «Editar insumo» desde el menú ⋯ de Inventario abre su ficha.
         initialEditId={typeof editar === "string" ? editar : null}
         deletableIds={deletableIds}

@@ -5,7 +5,10 @@ import { databaseNow } from "@/lib/whatsapp/store/clock";
 import { setTimeout as wait } from "node:timers/promises";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
-import { followUpBlockedUntil, followUpDue, hasFollowUpTrigger, readyForFollowUp } from "@/lib/whatsapp/agent/followUpPolicy";
+import { followUpBlockedUntil, followUpDue, hasFollowUpTrigger, readyForFollowUp, salesPace } from "@/lib/whatsapp/agent/followUpPolicy";
+import { hasSalesTrigger, localDayStart, nextLocalDay, nextSalesWindow, salesBlocked, salesDone, salesEligible, salesWindows } from "@/lib/whatsapp/agent/salesPolicy";
+import { businessZone } from "@/lib/whatsapp/agent/businessZone";
+import { recordSalesCold } from "@/lib/whatsapp/agent/followUp";
 import { lockFollowUps, lockQueue } from "@/lib/whatsapp/store/locks";
 import { decrypt } from "@/lib/crypto";
 import { activeConnection, lockActiveLease, sessionOpen } from "@/lib/whatsapp/store/connection";
@@ -138,16 +141,29 @@ export async function sendNext(
           readId = message?.waMessageId;
         }
         let earliest = now;
+        const sales = followUp && run?.mode === "sales";
+        const zone = businessZone(config?.businessHours ?? null);
         if (followUp) {
           if (!config || !run || run.trigger !== "followup" || run.chatId !== c.id || run.chatVersionAtStart !== c.version ||
               !current.ownerUserId || !await tx.user.findUnique({ where: { id: current.ownerUserId, role: "platform_admin" }, select: { id: true } }) ||
-              !readyForFollowUp(c, config.followUpDays, now) || !run.lastInboundMessageId || !await hasFollowUpTrigger(tx) ||
-              (config.followUpNeedsApproval && row.idempotencyKey.endsWith(":auto")) ||
+              !(sales ? salesEligible(c, config) && run.mode === c.agentMode : readyForFollowUp(c, config.followUpDays, now)) ||
+              !run.lastInboundMessageId || !await hasFollowUpTrigger(tx) ||
+              ((sales || config.followUpNeedsApproval) && row.idempotencyKey.endsWith(":auto")) ||
               !await tx.waMessage.findUnique({ where: { id: run.lastInboundMessageId, chatId: c.id, revokedAt: null,
                 fromMe: false, author: "contact" }, select: { id: true } })) return cancel("superseded");
-          earliest = await followUpBlockedUntil(tx, now, "send", config.businessHours) ?? now;
+          // Venta: revalidar exclusiones bajo el candado del chat justo antes de escribir.
+          if (sales && (await salesBlocked(tx, c) || !await hasSalesTrigger(tx))) return cancel("superseded");
+          earliest = await followUpBlockedUntil(tx, now, "send", config.businessHours, sales ? "sales" : "support",
+            sales ? salesPace(config) : undefined) ?? now;
+          // Un solo contacto nuestro por día hábil en el chat.
+          if (sales) {
+            const today = localDayStart(now, zone);
+            const other = c.lastHumanOutAt && +c.lastHumanOutAt >= +today || await tx.waOutbox.findFirst({
+              where: { chatId: c.id, id: { not: row.id }, socketWriteAt: { gte: today }, agentRun: { trigger: "followup" } }, select: { id: true } });
+            if (other) earliest = new Date(Math.max(+earliest, +nextLocalDay(now, zone)));
+          }
         }
-        const next = nextOpening(earliest, config?.businessHours ?? null);
+        const next = sales ? nextSalesWindow(earliest, salesWindows(config!.salesWindows), zone) : nextOpening(earliest, config?.businessHours ?? null);
         if (+next > +now) {
           await tx.waOutbox.updateMany({ where, data: { status: "queued", notBefore: next, leaseEpoch: null, attempts: { decrement: 1 } } });
           return false;
@@ -158,7 +174,15 @@ export async function sendNext(
       if (count && mark && followUp && config) {
         // El socket puede perder el acuse. Contar ya este contacto para
         // no duplicarlo al reiniciar. El ACK ajusta la fecha si llega después.
-        await tx.waChat.update({ where: { id: c.id }, data: {
+        const run = pending.agentRun;
+        if (run?.mode === "sales") {
+          // La ranura siguiente la calcula el barrido; el cierre deja la nota de lead frío.
+          await tx.waChat.update({ where: { id: c.id }, data: { followUpCount: { increment: 1 }, nextFollowUpAt: null } });
+          if (run.followUpKind === "sales_close" && current.ownerUserId) {
+            await tx.waChat.update({ where: { id: c.id }, data: { followUpCount: salesDone(config) } });
+            await recordSalesCold(tx, c, current.ownerUserId, now);
+          }
+        } else await tx.waChat.update({ where: { id: c.id }, data: {
           followUpCount: { increment: 1 }, nextFollowUpAt: followUpDue(now, c.followUpCount + 1, config.followUpDays),
         } });
       }

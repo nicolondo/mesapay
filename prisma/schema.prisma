@@ -6064,6 +6064,7 @@ model WaAgentRun {
   chatId               String
   chat                 WaChat         @relation(fields: [chatId], references: [id], onDelete: Cascade)
   trigger              WaRunTrigger
+  followUpKind         WaFollowUpKind?
   mode                 WaAgentMode
   regenerations        Int            @default(0)
   fallbackUsed         Boolean        @default(false)
@@ -6119,7 +6120,30 @@ model WaAgentSettings {
   summaryDailyLimit     Int      @default(100)
   // Época de activación: cada encendido o apagado invalida los trabajos en curso.
   summaryGeneration     Int      @default(0)
+  // Venta proactiva: apagada. Sólo updateFollowUpSettings escribe estos campos.
+  // Días absolutos desde el inicio del silencio; las franjas, en la zona del negocio.
+  salesFollowUpEnabled  Boolean  @default(false)
+  salesRiskAcceptedAt   DateTime?
+  // Última activación: la racha nunca empieza antes ni cuenta chats que ya estaban en venta.
+  salesEnabledAt        DateTime?
+  salesOpening          Boolean  @default(true)
+  salesHalfOpen         Boolean  @default(true)
+  salesFollowUpDays     Int[]    @default([2, 5, 12])
+  salesClose            Boolean  @default(true)
+  salesCloseDay         Int      @default(30)
+  salesWindows          Json?
+  salesDailyCap         Int      @default(20)
+  salesSpacingMinMinutes Int     @default(2)
+  salesSpacingMaxMinutes Int     @default(6)
   updatedAt             DateTime @updatedAt
+}
+
+// Tipo de contacto proactivo en venta. Los seguimientos de soporte no lo usan.
+enum WaFollowUpKind {
+  sales_opening
+  sales_half_open
+  sales_no_reply
+  sales_close
 }
 
 enum WaSummaryOutcome {

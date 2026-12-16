@@ -279,6 +279,11 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
   await tx.waSummaryRun.updateMany({ where: { chatId: lid.id }, data: { chatId: pn.id } });
   await dropSummaries(tx, [pn.id], false);
   await tx.waOutbox.updateMany({ where: { chatId: lid.id }, data: { chatId: pn.id } });
+  // La fusión cambia la autorización: cancelar los contactos de venta sin enviar.
+  await tx.waOutbox.updateMany({
+    where: { chatId: pn.id, status: { in: ["proposed", "queued"] }, socketWriteAt: null, agentRun: { trigger: "followup", mode: "sales" } },
+    data: { status: "cancelled", cancelReason: "superseded" },
+  });
   // Antes de mover filas, comprobar si un mensaje ausente del resumen
   // quedaría detrás de su cursor. Un duplicado ya estaba cubierto.
   if (!hidden && all.some(c => c.summaryUpToMessageId)) {

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import type { WaAgentSettings, WaChat, WaMessage } from "@prisma/client";
+import type { WaAgentSettings, WaChat, WaFollowUpKind, WaMessage } from "@prisma/client";
 import type Anthropic from "@anthropic-ai/sdk";
 import { decrypt } from "@/lib/crypto";
 import { businessZone } from "./businessZone";
@@ -90,10 +90,24 @@ function signature(name: string | null) {
   return Array.from(clean).slice(0, 60).join("").trimEnd() || null;
 }
 
+// Contacto de venta programado. Va sólo en el mensaje final del operador,
+// nunca en el sistema cacheado: con la función apagada nada cambia.
+const salesMotive: Record<WaFollowUpKind, string> = {
+  sales_opening: "venta_apertura", sales_half_open: "venta_a_medias", sales_no_reply: "venta_seguimiento", sales_close: "venta_cierre",
+};
+const salesInstructions = "La plataforma programó este contacto de venta y el dueño lo revisará antes de enviarlo; la regla de no hacer seguimientos se refiere a no prometerlos tú. Escribe uno o dos mensajes breves, de 320 caracteres o menos cada uno, en el idioma del cliente. Retoma lo que contó de su negocio según el resumen y los mensajes recientes y ofrece, sin presión, cómo MESAPAY le ayudaría y una demostración de 30 minutos. Como mucho una pregunta. Nada de precios, descuentos, promociones, cifras de ahorro, urgencias ni plazos. El único enlace permitido es https://mesapay.co/presentacion. No uses herramientas. Si el cliente rechazó la propuesta o pidió no ser contactado, no insistas.";
+const salesKindNote: Record<WaFollowUpKind, string> = {
+  sales_opening: "Es el primer contacto de venta desde que la conversación pasó a venta.",
+  sales_half_open: "Quedó sin respuesta una pregunta nuestra: retómala con naturalidad, sin repetirla literalmente.",
+  sales_no_reply: "El cliente no responde desde hace los días indicados. Ofrece dejar de escribirle si lo prefiere.",
+  sales_close: "Es el último mensaje: despídete con amabilidad, deja la puerta abierta y di que no volverás a escribir salvo que lo pida.",
+};
+
 export function conversation(
   thread: (Pick<WaMessage, "kind" | "revokedAt" | "fromMe" | "sentAt"> & { text: string | null })[],
   chat: Pick<WaChat, "agentMode" | "agentState">,
   config: Pick<WaAgentSettings, "businessHours" | "agentName">, now: Date, followUpDays?: number, summary?: string,
+  proactive?: WaFollowUpKind,
 ): Turn[] {
   // El resumen reemplaza la parte antigua del hilo. Es un turno de usuario
   // (dato de terceros) y queda fuera del prefijo cacheado.
@@ -116,7 +130,12 @@ export function conversation(
     messages.push({ role: "user", content: "[sin mensajes nuevos del cliente]" });
   }
   const timeZone = businessZone(config.businessHours);
-  const content = JSON.stringify({
+  // Sin contacto de venta, exactamente el mismo bloque que en origin/main.
+  const content = JSON.stringify(proactive ? {
+    modo: "venta", horaLocal: localTime(now, timeZone), motivo: salesMotive[proactive], diasSilencio: followUpDays ?? 0,
+    estado: chat.agentState, firma: signature(config.agentName), primerMensaje: false,
+    instrucciones: salesInstructions + " " + salesKindNote[proactive],
+  } : {
     modo: chat.agentMode === "sales" ? "venta" : "soporte", horaLocal: localTime(now, timeZone),
     ...(followUpDays === undefined ? { ultimoMensajeCliente: messageAge(latest, now, timeZone) }
       : { motivo: "seguimiento", diasSilencio: followUpDays }),

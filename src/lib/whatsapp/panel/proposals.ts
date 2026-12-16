@@ -1,3 +1,4 @@
+import type { WaFollowUpKind } from "@prisma/client";
 import { encrypt, tryDecrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { reject } from "../store/outbox";
@@ -6,6 +7,8 @@ import { proposalWhere } from "./chats";
 import { PanelError, storeErrorCode } from "./errors";
 import { lockChat } from "../store/chats";
 import { storeTransaction } from "../store/retry";
+import { settings } from "../agent/schedule";
+import { hasSalesTrigger, salesBlocked, salesEligible } from "../agent/salesPolicy";
 
 export type Proposal = {
   id: string;
@@ -14,8 +17,11 @@ export type Proposal = {
   phoneE164: string | null;
   text: string | null;
   createdAt: string;
-  /** «followup»: seguimiento en soporte (por agentRun.trigger, no por el texto). */
-  kind: "followup" | "reply";
+  /**
+   * «followup»: seguimiento en soporte; los sales_* son contactos de venta
+   * (por agentRun, no por el texto).
+   */
+  kind: "followup" | "reply" | WaFollowUpKind;
   /** Sólo en seguimientos: días completos sin mensajes en el chat. */
   silenceDays: number | null;
 };
@@ -38,7 +44,7 @@ export async function listProposals(limit = PROPOSAL_PAGE) {
       select: {
         id: true, chatId: true, textEnc: true, createdAt: true,
         chat: { select: { pushNameEnc: true, phoneE164: true, lastMessageAt: true } },
-        agentRun: { select: { trigger: true } },
+        agentRun: { select: { trigger: true, followUpKind: true } },
       },
     }),
     db.waOutbox.count({ where: proposalWhere }),
@@ -49,7 +55,7 @@ export async function listProposals(limit = PROPOSAL_PAGE) {
     return {
       id: row.id, chatId: row.chatId, chatName: tryDecrypt(row.chat.pushNameEnc), phoneE164: row.chat.phoneE164,
       text: tryDecrypt(row.textEnc), createdAt: row.createdAt.toISOString(),
-      kind: followUp ? "followup" : "reply",
+      kind: followUp ? row.agentRun?.followUpKind ?? "followup" : "reply",
       silenceDays: followUp && row.chat.lastMessageAt ? Math.max(0, Math.floor((now - +row.chat.lastMessageAt) / DAY)) : null,
     };
   });
@@ -75,6 +81,8 @@ export async function approveProposal(id: string, text?: string) {
   if (text !== undefined && (!value || value.length > MAX_TEXT)) throw new PanelError("invalid");
   const textEnc = value === undefined ? undefined : encrypt(value);
   const approved = await storeTransaction(async tx => {
+    // Orden canónico: ajustes antes que el chat (la venta se revalida con ellos).
+    await tx.$queryRaw`SELECT id FROM "WaAgentSettings" WHERE id = 'platform' FOR SHARE`;
     let chat;
     try {
       chat = await lockChat(tx, chatId);
@@ -85,6 +93,17 @@ export async function approveProposal(id: string, text?: string) {
     const eligible = chat.kind === "individual" && chat.storage === "full" && !chat.optedOutAt &&
       chat.agentState !== "opted_out" && !chat.identityConflictAt;
     if (!eligible) return false;
+    // Venta proactiva: la autorización se revalida justo antes de encolar.
+    // Si ya no vale (venta apagada, modo, negativa, cliente existente), se cancela.
+    const proposal = await tx.waOutbox.findFirst({ where: { id, chatId, status: "proposed" },
+      select: { agentRun: { select: { trigger: true, mode: true } } } });
+    if (proposal?.agentRun?.trigger === "followup" && proposal.agentRun.mode === "sales") {
+      const config = await settings(tx);
+      if (!salesEligible(chat, config) || chat.agentMode !== "sales" || await salesBlocked(tx, chat) || !await hasSalesTrigger(tx)) {
+        await tx.waOutbox.updateMany({ where: { id, chatId, status: "proposed" }, data: { status: "cancelled", cancelReason: "superseded" } });
+        return false;
+      }
+    }
     // El envío pudo cambiar de chat (fusión de alias): sólo si sigue en el bloqueado.
     const { count } = await tx.waOutbox.updateMany({
       where: { id, chatId, status: "proposed", textEnc: { not: null } },

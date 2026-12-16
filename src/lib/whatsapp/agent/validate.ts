@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { product } from "./prompt";
+import { urgent } from "./salesPolicy";
 
 export const format = {
   type: "json_schema" as const,
@@ -91,9 +92,16 @@ const rules = {
   markdown: "Usa texto corrido sin listas, guiones iniciales ni formato.",
   link: "Quita los enlaces ajenos a https://mesapay.co y los caracteres ocultos.",
   question: "Haz una sola pregunta en toda la respuesta.",
+  sales: "Escribe uno o dos mensajes de 320 caracteres o menos, sin urgencias ni presión y con https://mesapay.co/presentacion como único enlace.",
 };
 
-export function checkReply(value: unknown, approved: string, followUp = false) {
+// En venta proactiva el único enlace admitido es la presentación.
+function salesLinkOnly(s: string) {
+  const links = s.match(/(?:[a-z][\w+.-]*:\/\/|\/\/|(?:[\p{L}\d-]+\.)+\p{L}{2,}\b)[^\s]*/giu) ?? [];
+  return links.every(link => /^https:\/\/(?:www\.)?mesapay\.co\/presentacion\/?$/.test(link.replace(/[.,;!?)]*$/, "")));
+}
+
+export function checkReply(value: unknown, approved: string, followUp: boolean | "sales" = false) {
   const parsed = response.safeParse(value);
   if (!parsed.success) return { rule: "format" as const };
   const messages = parsed.data.mensajes;
@@ -102,7 +110,10 @@ export function checkReply(value: unknown, approved: string, followUp = false) {
   if (messages.some(m => markdown.test(m))) return { rule: "markdown" as const };
   if (messages.some(badLink)) return { rule: "link" as const };
   if ((messages.join("\n").match(/[?？]/g)?.length ?? 0) > 1) return { rule: "question" as const };
-  if (followUp && (messages.length !== 1 || Array.from(messages[0]).length > 240 ||
+  if (followUp === "sales" && (messages.length > 2 || messages.some(m => Array.from(m).length > 320) ||
+      messages.some(m => urgent(m) || !salesLinkOnly(m))))
+    return { rule: "sales" as const };
+  if (followUp === true && (messages.length !== 1 || Array.from(messages[0]).length > 240 ||
       !/[?？]/u.test(messages[0]) || markers(messages[0]).length || /mesapay\.co/i.test(messages[0])))
     return { rule: "followup" as const };
   return { messages };

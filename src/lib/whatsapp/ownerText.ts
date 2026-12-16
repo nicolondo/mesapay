@@ -13,6 +13,7 @@ const messages = {
     staleInbound: "mensaje sin responder desde hace más de 12 horas",
     failedReply: "No pude responder. Revisa la conversación de WhatsApp.",
     escalation: "Hay una conversación de WhatsApp que requiere atención.",
+    salesCold: "Sin respuesta a los contactos de venta por WhatsApp: se detuvieron los mensajes proactivos (lead frío hasta que vuelva a escribir).",
   },
   en: {
     session: "WhatsApp conversation: {count, plural, one {# message} other {# messages}}",
@@ -22,6 +23,7 @@ const messages = {
     staleInbound: "message unanswered for more than 12 hours",
     failedReply: "I couldn’t reply. Please check the WhatsApp conversation.",
     escalation: "A WhatsApp conversation needs your attention.",
+    salesCold: "No reply to the WhatsApp sales messages: proactive messages stopped (cold lead until they write again).",
   },
   pt: {
     session: "Conversa pelo WhatsApp: {count, plural, one {# mensagem} other {# mensagens}}",
@@ -31,8 +33,9 @@ const messages = {
     staleInbound: "mensagem sem resposta há mais de 12 horas",
     failedReply: "Não consegui responder. Confira a conversa no WhatsApp.",
     escalation: "Uma conversa do WhatsApp precisa da sua atenção.",
+    salesCold: "Sem resposta às mensagens de venda pelo WhatsApp: as mensagens proativas foram interrompidas (lead frio até voltar a escrever).",
   },
-} satisfies Record<Locale, Record<"session" | "escalation" | "failedReply" | "staleInbound" | "unverified" | "budget", string> & { fields: Record<Field, string> }>;
+} satisfies Record<Locale, Record<"session" | "escalation" | "salesCold" | "failedReply" | "staleInbound" | "unverified" | "budget", string> & { fields: Record<Field, string> }>;
 
 const locale = isLocale(process.env.WHATSAPP_OWNER_LOCALE) ? process.env.WHATSAPP_OWNER_LOCALE : defaultLocale;
 export const ownerText = createTranslator({ locale, messages: messages[locale] });

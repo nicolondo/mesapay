@@ -303,7 +303,8 @@ export function expensesDoc(
         ? [
             {
               title: t("nonInventoryPurchases"),
-              note: t("nonInventoryPurchasesTiming"),
+              // Dicho en el propio archivo: por qué estas filas no están en la hoja de gastos.
+              note: `${t("nonInventoryExportNote")} ${t("nonInventoryPurchasesTiming")}`,
               columns: [col(t("csvDate"), "date"), col(t("csvSupplier"), "text"), col(t("csvDocument"), "text"), col(t("csvAmount"), "money")],
               rows: [
                 ...opts.nonInventory.map((r) => ({ cells: [date(r.date), text(r.supplier), text(r.document), money(r.amountCents)] })),

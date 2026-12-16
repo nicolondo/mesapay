@@ -8810,6 +8810,7 @@
     "nonInventoryPurchases": "Compras de insumos no inventariables",
     "errIngredientNotTracked": "Este insumo no lleva inventario. Activa «Llevar inventario» en su configuración si necesitas registrar existencias.",
     "nonInventoryPurchasesTiming": "Estas compras se reconocen en los reportes al completar la recepción de la orden de compra.",
+    "nonInventoryExportNote": "No están en la lista de Gastos: el PYG las cuenta como gasto del mes.",
     "countStageInitial": "Conteo inicial",
     "countStagePreliminary": "Preliminar",
     "countStageDefinitive": "Conteo definitivo",

@@ -8810,6 +8810,7 @@
     "nonInventoryPurchases": "Compras de insumos sem controle de estoque",
     "errIngredientNotTracked": "Este insumo não controla estoque. Ative “Controlar estoque” nas configurações para registrar saldos.",
     "nonInventoryPurchasesTiming": "Estas compras são reconhecidas nos relatórios quando a ordem de compra é recebida por completo.",
+    "nonInventoryExportNote": "Não estão na lista de Despesas: o P&L as conta como despesa do mês.",
     "countStageInitial": "Contagem inicial",
     "countStagePreliminary": "Preliminar",
     "countStageDefinitive": "Contagem definitiva",

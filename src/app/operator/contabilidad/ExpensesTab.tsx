@@ -726,10 +726,8 @@ function ExpenseRow({ e, currency, onOpen }: { e: ExpenseRowDto; currency: strin
   const payable = expensePayableCents(e);
   const status = rowStatus(e);
   const sameYear = new Date(e.date).getUTCFullYear() === new Date().getUTCFullYear();
-  // Fecha de calendario: su día UTC, el mismo del filtro del mes y del Excel/PDF.
   const date = formatDate(e.date, {
     locale,
-    timeZone: "UTC",
     dateStyle: undefined,
     timeStyle: undefined,
     day: "numeric",

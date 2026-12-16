@@ -1,8 +1,8 @@
 // GET /accounting/export (libros de la pestaña Contabilidad): ventas,
 // compras, gastos y PYG del mes en Excel o PDF; el CSV retirado responde 410.
-// Textos con el catálogo REAL (`messages/es.json`). Fechas en el borde: un
-// INSTANTE (cobro, recepción, pago) sale con su día en Bogotá y una FECHA de
-// calendario (fecha del gasto, vencimiento) con su día UTC, como la pantalla.
+// Textos con el catálogo REAL (`messages/es.json`). Fechas con los valores
+// que el sistema escribe (mediodía de Bogotá o instantes, también de noche):
+// cada una sale con el día que muestra Libros/Gastos (`displayDay`).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
@@ -75,8 +75,8 @@ vi.mock("@/lib/erp/accountingData", () => ({
           retefuenteCents: 25_000,
           reteIvaCents: 0,
           reteIcaCents: 0,
-          // Vencimiento (fecha de calendario) a medianoche UTC → 03/12, no 02/12.
-          invoiceDueAt: new Date("2026-12-03T00:00:00Z"),
+          // Vencimiento por defecto (recepción + 30 días): instante de noche → día de Bogotá, 30/12.
+          invoiceDueAt: new Date("2026-12-31T04:30:00Z"),
           // Pagada a las 11:30 p. m. del 15 (instante) → 15/12.
           paidAt: new Date("2026-12-16T04:30:00Z"),
           nonInventoryReceivedCents: 0,
@@ -207,8 +207,8 @@ beforeEach(() => {
   h.calls = [];
   h.empty = false;
   h.expenses = [
-    // Fecha de calendario a medianoche UTC del 1 (gastos viejos, API): es del 1, y el filtro del mes también la pone en noviembre.
-    expense({ id: "a", number: 1, date: new Date("2026-11-01T00:00:00Z"), category: "=SUMA(A1)", supplier: { name: "Óptica del Norte", taxId: "0012345" } }),
+    // Fecha elegida por el operador: mediodía de Bogotá (17:00Z) del día 1.
+    expense({ id: "a", number: 1, date: new Date("2026-11-01T17:00:00Z"), category: "=SUMA(A1)", supplier: { name: "Óptica del Norte", taxId: "0012345" } }),
     // La que elige el operador: mediodía de Bogotá (17:00Z) del último día.
     expense({ id: "b", number: 2, date: new Date("2026-11-30T17:00:00Z"), category: "Gas", amountCents: 50_000, baseCents: 50_000, payableCents: 50_000, paidCents: 50_000 }),
   ];
@@ -248,16 +248,16 @@ describe("GET /accounting/export — libros, gastos y PYG", () => {
     expect(rows.at(-1)).toContain(83_880);
   });
 
-  it("libro de compras: recepción y pago (instantes) en Bogotá, vencimiento (calendario) en UTC; total a pagar", async () => {
+  it("libro de compras: recepción, vencimiento y pago con el día de Bogotá que muestra Libros (también de noche); total a pagar", async () => {
     const [sheet] = await xlsxSheets(await get("book=purchases&month=2026-11&format=xlsx"));
     expect(headerRow(sheet!).length).toBeGreaterThan(8);
     const row = dataRows(sheet!)[0]!;
     expect(row).toContain("OC-0012");
     expect(row).toContain(11_650);
-    expect(row.filter((c) => c instanceof Date).map(day)).toEqual(["2026-11-30", "2026-12-03", "2026-12-15"]);
+    expect(row.filter((c) => c instanceof Date).map(day)).toEqual(["2026-11-30", "2026-12-30", "2026-12-15"]);
   });
 
-  it("gastos: la lista tal cual (fecha de calendario en UTC: el 1 sigue siendo el 1) y las no inventariables en su propia hoja", async () => {
+  it("gastos: la lista tal cual (17:00Z del 1 → 01/11, del 30 → 30/11) y las no inventariables en su propia hoja, con la nota que lo explica", async () => {
     const res = await get(`${EXPENSES_QS}&format=xlsx`);
     expect(res.status).toBe(200);
     expect(h.calls).toContain("expenses:r1:take=60001");
@@ -274,6 +274,8 @@ describe("GET /accounting/export — libros, gastos y PYG", () => {
     const ni = dataRows(sheets[1]!);
     expect(ni[0]).toEqual([expect.any(Date), "Ferretería Ñandú", "OC-0013", 45_000]);
     expect(day(ni[0]![0])).toBe("2026-11-10");
+    // La hoja aparte lo dice en el propio archivo.
+    expect(sheets[1]!.rows.flat().some((v) => typeof v === "string" && v.includes(E.nonInventoryExportNote))).toBe(true);
   });
 
   it("gastos: más que el límite del formato → 413 sin armar el archivo", async () => {

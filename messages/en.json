@@ -8810,6 +8810,7 @@
     "nonInventoryPurchases": "Non-inventory supply purchases",
     "errIngredientNotTracked": "This supply does not track inventory. Enable “Track inventory” in its settings to record stock.",
     "nonInventoryPurchasesTiming": "These purchases are recognized in reports when the purchase order is fully received.",
+    "nonInventoryExportNote": "They are not in the Expenses list: the P&L counts them as an expense for the month.",
     "countStageInitial": "Initial count",
     "countStagePreliminary": "Preliminary",
     "countStageDefinitive": "Definitive count",

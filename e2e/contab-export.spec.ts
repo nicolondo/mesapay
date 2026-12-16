@@ -194,7 +194,7 @@ async function seed() {
         restaurantId,
         number: i + 1,
         recurring: false,
-        date: new Date(Date.UTC(2026, 10, 1 + (i % 28), 15)),
+        date: new Date(Date.UTC(2026, 10, 1 + (i % 28), 17)), // mediodía de Bogotá, como el formulario
         category: cats[i % 6]!,
         description: i % 2 ? "Factura electrónica recibida" : null,
         supplierId: suppliers[i % 4],
@@ -212,11 +212,12 @@ async function seed() {
     });
   }
 
-  // Notas crédito de proveedores del mes (acuerdo comercial y devolución), en los bordes del mes.
+  // Notas crédito de proveedores del mes (acuerdo comercial y devolución), en los bordes del mes,
+  // a mediodía de Bogotá como las guarda `noonBogota`.
   await db.supplierCreditNote.createMany({
     data: [
-      { restaurantId, supplierId: lacteos, number: "NC-1801", date: new Date("2026-11-01T00:00:00Z"), kind: "agreement", agreement: "Rapel anual 2026", ivaCents: 190_000_00, totalCents: 1_190_000_00 },
-      { restaurantId, supplierId: optica, number: "NC-1802", date: new Date("2026-11-30T00:00:00Z"), kind: "return", ivaCents: 38_000_00, totalCents: 238_000_00 },
+      { restaurantId, supplierId: lacteos, number: "NC-1801", date: new Date("2026-11-01T17:00:00Z"), kind: "agreement", agreement: "Rapel anual 2026", ivaCents: 190_000_00, totalCents: 1_190_000_00 },
+      { restaurantId, supplierId: optica, number: "NC-1802", date: new Date("2026-11-30T17:00:00Z"), kind: "return", ivaCents: 38_000_00, totalCents: 238_000_00 },
     ],
   });
 
@@ -308,7 +309,7 @@ async function seed() {
     ],
   });
   const deferred = (name: string, kind: "expense" | "income", pesos: number, months: number, start: string) => ({
-    restaurantId, name, kind, totalCents: pesos * 100, startDate: new Date(start), months,
+    restaurantId, name, kind, totalCents: pesos * 100, startDate: new Date(`${start}T12:00:00Z`), months,
     sourceAccountCode: "110505", deferralAccountCode: kind === "expense" ? "170505" : "270505",
     targetAccountCode: kind === "expense" ? "513525" : "413505",
   });

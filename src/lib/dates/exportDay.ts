@@ -1,31 +1,47 @@
-// Día (`YYYY-MM-DD`) que ve el usuario para cada clase de fecha. Lo usan la
-// pantalla y la exportación a Excel/PDF, así un registro nunca sale con un
-// día distinto en el archivo que en la pantalla.
+// Día (`YYYY-MM-DD`) con que se exporta una fecha a Excel/PDF: el MISMO que
+// muestra la pantalla de ese campo. La regla sale de cómo se ESCRIBE cada
+// fecha, no de su tipo en el esquema:
 //
-//  · INSTANTE (un cobro, una recepción, la creación de algo): el día civil
-//    en Bogotá, como lo muestra `formatDate` (zona por defecto). Una venta a
-//    las 10:30 p. m. del 30 es del 30, aunque en UTC ya sea el 1.
-//  · FECHA de calendario (la fecha de un gasto, un vencimiento, el día de un
-//    asiento): el DATE vive a medianoche UTC —o a mediodía si lo eligió el
-//    operador—, así que su día es el de UTC (`calendarDayOf` del motor, el
-//    mismo con que filtran los meses). Pasarla a Bogotá le restaría un día.
+//  · Mediodía de Bogotá (17:00Z): lo que guarda una fecha elegida por el
+//    operador (`dateInputToIso` del formulario de gastos y de compras,
+//    `noonBogota` de notas crédito de proveedores, los gastos recurrentes).
+//  · Instante real: cobros (`Order.paidAt`), recepciones (`receivedAt`),
+//    pagos sin fecha elegida, el vencimiento por defecto de una compra
+//    (recepción + días de crédito), la creación de una nota crédito.
+//  · Asientos del motor: 05:00Z (día de negocio), último instante UTC del mes
+//    o del año, 12:00Z (manuales, reversas, declaraciones).
+//  · Medianoche UTC EXACTA: sólo lo que viene de un texto «AAAA-MM-DD» sin
+//    hora — la importación del extracto bancario (`bankStatement.validDate`)
+//    y la fecha de compra de un activo (`activos.parsePurchaseDate`); y los
+//    asientos de banco que heredan la fecha de su movimiento.
+//
+// Regla única: medianoche UTC exacta = día de calendario (su día UTC);
+// cualquier otro valor = su día civil en Bogotá (lo que pinta `formatDate`).
+// Para todos los valores de arriba, esta regla da el mismo día que el
+// formateador de su pantalla (Bogotá en Gastos y Libros; UTC en Diario,
+// Comprobantes, Bancos y Activos: con esos valores coinciden). Las pruebas lo
+// comprueban campo por campo con los valores que producen los escritores.
 import { bogotaBusinessDateIso } from "@/lib/bogota";
 import { isoDateUtc } from "@/lib/erp/reports/period";
 
-/** Día civil en Bogotá de un instante. */
-export function instantDay(at: Date | string): string {
-  return bogotaBusinessDateIso(at instanceof Date ? at : new Date(at), 0);
+const DAY_MS = 86_400_000;
+
+/** ¿Medianoche UTC exacta? (un día de calendario guardado desde «AAAA-MM-DD»). */
+export function isUtcMidnight(at: Date): boolean {
+  return at.getTime() % DAY_MS === 0;
 }
 
-/** Día de un campo fecha de calendario: el de UTC (= `calendarDayOf`). */
-export function calendarDay(at: Date | string): string {
-  return isoDateUtc(at instanceof Date ? at : new Date(at));
+/** Día que se muestra de una fecha guardada (ver la regla arriba). */
+export function displayDay(at: Date | string): string {
+  const d = at instanceof Date ? at : new Date(at);
+  return isUtcMidnight(d) ? isoDateUtc(d) : bogotaBusinessDateIso(d, 0);
 }
 
 /**
- * Documentos de los auxiliares de impuestos cuya fecha es un INSTANTE
- * (factura y pedido: el cobro; compra: la recepción). El resto —asientos,
- * notas crédito por su fecha fiscal, gastos— es un día.
+ * Documentos de los auxiliares de impuestos que la pantalla
+ * (`AuxiliariesPanel`) muestra con fecha y hora de Bogotá: factura y pedido
+ * (el cobro) y compra (la recepción). El resto los muestra con el día UTC de
+ * su `dateIso` (`fmtIsoDate`), y la exportación hace lo mismo.
  */
 const INSTANT_DOC_KINDS = new Set(["invoice", "order", "purchase"]);
 
@@ -33,9 +49,9 @@ export function isInstantDocKind(docKind: string | null | undefined): boolean {
   return docKind != null && INSTANT_DOC_KINDS.has(docKind);
 }
 
-/** Día de una fila de los auxiliares de impuestos, con la regla de la pantalla. */
+/** Día de una fila de los auxiliares de impuestos: el que pinta su pantalla. */
 export function taxRowDay(dateIso: string | null | undefined, docKind?: string | null): string | null {
   if (!dateIso) return null;
-  if (isInstantDocKind(docKind) && dateIso.length > 10) return instantDay(dateIso);
+  if (isInstantDocKind(docKind) && dateIso.length > 10) return displayDay(dateIso);
   return dateIso.slice(0, 10);
 }

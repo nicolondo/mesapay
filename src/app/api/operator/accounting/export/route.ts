@@ -13,7 +13,7 @@ import {
 import { reportingPaymentMethod } from "@/lib/payments/methods";
 import { expenseBaseCents, expensePayableCents, isExpenseDocumentType } from "@/lib/erp/expenseTax";
 import { bogotaTodayIso } from "@/lib/bogota";
-import { calendarDay, instantDay } from "@/lib/dates/exportDay";
+import { displayDay } from "@/lib/dates/exportDay";
 import {
   expenseListWhere,
   hasExpenseFilters,
@@ -41,10 +41,13 @@ export const dynamic = "force-dynamic";
 const GATE: ModuleSlug[] = ["accounting"];
 const BOOKS = ["sales", "purchases", "expenses", "pnl"] as const;
 
-/** Instante (cobro, recepción, pago): su día civil en Bogotá, como en pantalla. */
-const atDay = (d: Date | null): string | null => (d ? instantDay(d) : null);
-/** Fecha de calendario (fecha del gasto, vencimiento): su día UTC, como el filtro del mes y la pantalla. */
-const onDay = (d: Date | null): string | null => (d ? calendarDay(d) : null);
+/**
+ * Día que muestra Libros/Gastos para cada fecha (cobro, recepción, pago,
+ * vencimiento, fecha del gasto): `displayDay`, la regla de `exportDay.ts`.
+ * Para los valores que el sistema escribe en esos campos (mediodía de
+ * Bogotá o instantes) es el día de Bogotá, el mismo de `formatDate`.
+ */
+const day = (d: Date | null): string | null => (d ? displayDay(d) : null);
 
 /**
  * Exportación (Excel o PDF) de los libros de la pestaña Contabilidad:
@@ -94,7 +97,7 @@ async function GETHandler(req: Request) {
     const doc = salesBookDoc(
       [
         ...orders.map((o) => ({
-          date: atDay(o.paidAt),
+          date: day(o.paidAt),
           code: o.shortCode,
           table: o.table ? (o.table.label ?? String(o.table.number)) : "",
           subtotalCents: o.subtotalCents,
@@ -128,7 +131,7 @@ async function GETHandler(req: Request) {
     const { rows } = await loadPurchasesBook(ctx.restaurantId, range!);
     const doc = purchasesBookDoc(
       rows.map((r) => ({
-        date: atDay(r.receivedAt),
+        date: day(r.receivedAt),
         po: `OC-${String(r.number).padStart(4, "0")}`,
         supplier: r.supplierName,
         supplierInvoice: r.supplierInvoiceNumber ?? "",
@@ -140,8 +143,8 @@ async function GETHandler(req: Request) {
         reteIcaCents: r.reteIcaCents,
         // Total a pagar = neto + IVA + INC − retenciones.
         totalCents: r.receivedCents + r.ivaCents + r.incCents - r.retefuenteCents - r.reteIvaCents - r.reteIcaCents,
-        dueDate: onDay(r.invoiceDueAt),
-        paidDate: atDay(r.paidAt),
+        dueDate: day(r.invoiceDueAt),
+        paidDate: day(r.paidAt),
       })),
       { t: tr, month, period: monthText(month, locale), totalLabel },
     );
@@ -199,7 +202,7 @@ async function GETHandler(req: Request) {
   const rows: ExpenseExportRow[] = [
     ...expenses.map((e) => ({
       number: formatExpenseNumber(e.number) ?? "",
-      date: onDay(e.date),
+      date: day(e.date),
       category: e.category,
       description: e.description ?? "",
       supplier: e.supplier?.name ?? "",
@@ -218,7 +221,7 @@ async function GETHandler(req: Request) {
   const nonInventory = purchases.rows
     .filter((p) => p.nonInventoryReceivedCents + p.nonInventoryIncCents + p.nonInventoryNonDeductibleTaxCents > 0)
     .map((p) => ({
-      date: atDay(p.receivedAt),
+      date: day(p.receivedAt),
       supplier: p.supplierName,
       document: [`OC-${String(p.number).padStart(4, "0")}`, p.supplierInvoiceNumber].filter(Boolean).join(" · "),
       amountCents: p.nonInventoryReceivedCents + p.nonInventoryIncCents + p.nonInventoryNonDeductibleTaxCents,

@@ -348,6 +348,113 @@ test("tapping a quantity with the stage help open closes it first, keeps the fie
   }
 });
 
+// ── Bordes del cierre aplazado de la ayuda ──
+/** Toque o clic que enfoca la cantidad pero NO genera clic en la lista: se suelta fuera (sobre el título). */
+async function pressWithoutClick(page: Page, name: string) {
+  const field = await quantity(page, name).boundingBox();
+  const title = await page.getByRole("heading", { name: "Conteo físico", exact: true }).boundingBox();
+  await page.mouse.move(field!.x + field!.width / 2, field!.y + field!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(title!.x + 10, title!.y + title!.height / 2, { steps: 3 });
+  await page.mouse.up();
+  await expect(quantity(page, name)).toBeFocused();
+}
+
+/** Anota la altura de la fila en el momento en que aparece cada cifra en el campo. */
+const watchDigits = (page: Page, name: string) => quantity(page, name).evaluate((input) => {
+  const win = window as unknown as { __tops: number[] };
+  win.__tops = [];
+  input.addEventListener("input", () => win.__tops.push(Math.round(input.closest("[data-count-row]")!.getBoundingClientRect().top)));
+});
+
+/**
+ * La ayuda nunca se cierra DESPUÉS de la primera cifra: la fila está a la misma
+ * altura cuando aparece cada cifra y sigue ahí un segundo después.
+ */
+async function expectNoShiftAfterFirstDigit(page: Page, name: string, value: string) {
+  await page.waitForTimeout(1000);
+  await expect(quantity(page, name)).toBeFocused();
+  await expect(quantity(page, name)).toHaveValue(value);
+  const tops = await page.evaluate(() => (window as unknown as { __tops: number[] }).__tops);
+  const now = (await placeOf(page, `Conteo de ${name}`)).top;
+  expect(tops.length).toBe(value.length);
+  expect(tops.map((top) => Math.abs(top - now) <= 1), `alturas al aparecer cada cifra ${JSON.stringify(tops)} y ahora ${now}`).toEqual(tops.map(() => true));
+  await expect(hintToggle(page)).toHaveAttribute("aria-expanded", "false");
+}
+
+test("a pending help close is cancelled when the help changes another way, so reopening it with (i) keeps it open", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { cleanup } = await openDefinitive(page, "ayuda-n1");
+  try {
+    await expect(hintToggle(page)).toHaveAttribute("aria-expanded", "true");
+    // Toque que enfoca Cebolla sin clic: el cierre queda aplazado.
+    await pressWithoutClick(page, "Cebolla");
+    // Antes de 700 ms la ayuda se cierra por otra vía (escribir en el buscador)…
+    await page.getByLabel("Buscar insumo en el conteo…", { exact: true }).focus();
+    await page.keyboard.type("Q");
+    await expect(hintToggle(page)).toHaveAttribute("aria-expanded", "false");
+    // …y se vuelve a abrir con (i): debe quedarse abierta.
+    await hintToggle(page).click();
+    await expect(hintToggle(page)).toHaveAttribute("aria-expanded", "true");
+    await page.waitForTimeout(1000);
+    await expect(hintToggle(page)).toHaveAttribute("aria-expanded", "true");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("after a drag without click, focusing a quantity with Tab closes the help at once, never while typing", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { cleanup } = await openDefinitive(page, "ayuda-n2a");
+  try {
+    await expect(hintToggle(page)).toHaveAttribute("aria-expanded", "true");
+    // Arrastre en la lista (seleccionar texto) que se suelta fuera: pointerup sin clic.
+    const text = await page.getByText("Queso crema", { exact: true }).boundingBox();
+    const title = await page.getByRole("heading", { name: "Conteo físico", exact: true }).boundingBox();
+    await page.mouse.move(text!.x + 4, text!.y + text!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(title!.x + 10, title!.y + title!.height / 2, { steps: 3 });
+    await page.mouse.up();
+    // Enseguida, Tab desde el botón anterior hasta la cantidad de Cebolla.
+    await page.getByRole("button", { name: "Cerrar", exact: true }).focus();
+    await page.keyboard.press("Tab");
+    // Con teclado la ayuda se cierra ya, antes de la primera cifra (lectura inmediata, sin esperar).
+    expect(await hintToggle(page).getAttribute("aria-expanded")).toBe("false");
+    await expect(quantity(page, "Cebolla")).toBeFocused();
+    await watchDigits(page, "Cebolla");
+    await page.keyboard.type("125", { delay: 60 });
+    await expectNoShiftAfterFirstDigit(page, "Cebolla", "125");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a tap that focuses a quantity without a click and is followed by typing at once never closes the help between digits", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { cleanup } = await openDefinitive(page, "ayuda-n2b");
+  try {
+    await expect(hintToggle(page)).toHaveAttribute("aria-expanded", "true");
+    await pressWithoutClick(page, "Cebolla");
+    await watchDigits(page, "Cebolla");
+    await page.keyboard.type("125", { delay: 60 });
+    await expectNoShiftAfterFirstDigit(page, "Cebolla", "125");
+    // Otra vez con la ayuda abierta: cifra y Enter antes del respaldo. Al pulsar
+    // Enter la ayuda ya está cerrada (se cerró con la cifra), no después.
+    await hintToggle(page).click();
+    await expect(hintToggle(page)).toHaveAttribute("aria-expanded", "true");
+    await pressWithoutClick(page, "Queso costeño");
+    await page.keyboard.type("7");
+    await page.keyboard.press("Enter");
+    expect(await hintToggle(page).getAttribute("aria-expanded")).toBe("false");
+    await expect(page.getByLabel("Escanear código de barras", { exact: true })).toBeFocused();
+    await page.waitForTimeout(1000);
+    await expect(hintToggle(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(quantity(page, "Queso costeño")).toHaveValue("7");
+  } finally {
+    await cleanup();
+  }
+});
+
 test("in the initial count, tapping a quantity with the help open also closes it first and typing never moves the row", async ({ page }) => {
   test.setTimeout(120_000);
   const { cleanup } = await openDefinitive(page, "foco-ayuda-inicial", { initialOnly: true });

@@ -18,11 +18,7 @@
 // Redondeo: cada línea redondea su IVA una sola vez y el documento es la
 // suma de sus líneas, así que Σ líneas = total del documento al centavo por
 // construcción (no hay un «IVA del documento» que repartir).
-import {
-  discountAmountCents,
-  resolveOrderDiscounts,
-  type DiscountInput,
-} from "./purchaseDiscount";
+import { resolveOrderDiscounts, type DiscountInput } from "./purchaseDiscount";
 import { lineTaxCents } from "./purchaseTax";
 import { EXPENSE_MAX_CENTS, expenseBaseCents } from "./expenseTax";
 

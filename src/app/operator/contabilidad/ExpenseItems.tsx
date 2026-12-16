@@ -121,7 +121,8 @@ export function ExpenseItemCard({
         />
       </Field>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {/* El descuento lleva al lado su botón %/valor: su columna es más ancha. */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.35fr)_minmax(0,1fr)]">
         <div className="col-span-2 sm:col-span-1">
           <Field label={t("expenseItemAmount")} required>
             <MoneyInput
@@ -194,18 +195,10 @@ export function ExpenseItemCard({
             </div>
           </Field>
         </div>
-        <div className="min-w-0">
-          {item.inc ? (
-            <Field label={t("fieldInc")}>
-              <MoneyInput
-                value={item.incRaw}
-                onChange={(raw) => onChange({ incRaw: raw })}
-                fractionDigits={2}
-                ariaLabel={t("expenseItemIncAria", { n })}
-                className={inputCls}
-              />
-            </Field>
-          ) : item.ivaPct > 0 ? (
+        {/* IVA del documento cuando el ítem lleva IVA, e impuesto al consumo
+            cuando lo lleva: con «IVA + consumo», los dos. */}
+        {item.ivaPct > 0 && (
+          <div className="min-w-0">
             <Field label={t("fieldIvaPrinted")}>
               <MoneyInput
                 value={item.ivaPrintedRaw}
@@ -216,8 +209,21 @@ export function ExpenseItemCard({
                 className={inputCls}
               />
             </Field>
-          ) : null}
-        </div>
+          </div>
+        )}
+        {item.inc && (
+          <div className="min-w-0">
+            <Field label={t("fieldInc")}>
+              <MoneyInput
+                value={item.incRaw}
+                onChange={(raw) => onChange({ incRaw: raw })}
+                fractionDigits={2}
+                ariaLabel={t("expenseItemIncAria", { n })}
+                className={inputCls}
+              />
+            </Field>
+          </div>
+        )}
       </div>
       {discount > 0 && (
         <p className="text-[11px] text-op-muted tabular-nums">
@@ -297,8 +303,8 @@ export function ExpenseItemsTotals({
   const locale = useLocale() as Locale;
   const money = (c: number) => formatMoney(c, { currency, locale, fractionDigits: "auto" });
   const byRate = expenseIvaByRate(lines);
-  const row = (label: string, value: string, muted = false) => (
-    <div className={`flex items-baseline justify-between gap-3 ${muted ? "text-op-muted" : ""}`}>
+  const row = (label: string, value: string, muted = false, key?: string | number) => (
+    <div key={key} className={`flex items-baseline justify-between gap-3 ${muted ? "text-op-muted" : ""}`}>
       <dt className="text-op-muted min-w-0">{label}</dt>
       <dd className="tabular-nums whitespace-nowrap">{value}</dd>
     </div>
@@ -314,9 +320,7 @@ export function ExpenseItemsTotals({
       {row(t("expenseSumBase"), money(amounts.baseCents))}
       {byRate.length === 0
         ? row(t("expenseSumIva"), money(0))
-        : byRate.map((g) => (
-            <div key={g.pct}>{row(t("expenseSumIvaPct", { pct: g.pct }), money(g.ivaCents))}</div>
-          ))}
+        : byRate.map((g) => row(t("expenseSumIvaPct", { pct: g.pct }), money(g.ivaCents), false, g.pct))}
       {amounts.incCents > 0 && row(t("expenseSumInc"), money(amounts.incCents))}
       {amounts.retentionsCents > 0 && row(t("expenseSumRetentions"), `− ${money(amounts.retentionsCents)}`)}
       <div className="flex items-baseline justify-between gap-3 border-t border-op-border pt-1.5 mt-1">

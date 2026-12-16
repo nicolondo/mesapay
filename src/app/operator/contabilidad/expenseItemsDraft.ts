@@ -212,6 +212,18 @@ export function itemHasTaxes(it: ItemDraft): boolean {
   return it.ivaPct > 0 || it.ivaPrintedRaw.trim() !== "" || (it.inc && rawToCents(it.incRaw) > 0) || rawToCents(it.discRaw) > 0;
 }
 
+/**
+ * ¿Hay que activar «Impuestos y retenciones»? Con varios ítems, en cuanto
+ * alguno lleva IVA, consumo o descuento: es un impuesto del gasto, así que
+ * se sugieren las retenciones, el proveedor pasa a ser obligatorio y el
+ * resumen muestra el total a pagar (como cuando se abre la sección a mano).
+ * Con un ítem, la sección se activa como siempre (a mano o por el
+ * documento / el NIT del proveedor).
+ */
+export function itemsEngageTaxes(items: readonly ItemDraft[]): boolean {
+  return items.length > 1 && items.some(itemHasTaxes);
+}
+
 /** Impuesto al consumo sugerido al elegirlo (8 % de la base del ítem, como en compras). */
 export function suggestedIncRaw(it: ItemDraft): string {
   const subtotal = rawToCents(it.amountRaw);

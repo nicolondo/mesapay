@@ -262,3 +262,60 @@ test("3 ítems con IVA 19 % y 5 % y retención: guardar, lista con detalle, quit
   }
   expect(restaurant.id).toBeTruthy();
 });
+
+test("varios ítems sin proveedor con NIT: el IVA de un ítem activa «Impuestos y retenciones» (retención sugerida, proveedor obligatorio)", async ({ page }, info) => {
+  await fixture(page);
+  await openList(page);
+  await page.getByRole("button", { name: "Nuevo gasto", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Nuevo gasto", exact: true });
+  await dialog.getByRole("combobox", { name: /^Categoría/ }).fill("Servicio técnico");
+  await dialog.getByLabel(/^Fecha/).fill("2026-11-06");
+  await dialog.getByRole("textbox", { name: /^Monto/ }).fill("600000");
+  const taxes = dialog.getByRole("button", { name: /^Impuestos y retenciones/ });
+  await expect(taxes).toHaveAttribute("aria-expanded", "false");
+  await dialog.getByRole("button", { name: "Agregar ítem", exact: true }).click();
+  const item = (n: number) => dialog.getByRole("listitem", { name: `Ítem ${n}`, exact: true });
+  await item(2).getByRole("textbox", { name: "Valor sin impuestos del ítem 2" }).fill("300000");
+  await expect(taxes).toHaveAttribute("aria-expanded", "false");
+  // El IVA de un ítem es un impuesto del gasto: la sección se activa sola.
+  await item(1).getByRole("combobox", { name: "Impuesto del ítem 1" }).selectOption({ label: "IVA 19%" });
+  await expect(taxes).toHaveAttribute("aria-expanded", "true");
+  await expect(taxes).toContainText(/Total a pagar/);
+  await expect(dialog.getByRole("textbox", { name: "Servicios de prueba", exact: true })).toBeVisible();
+  await expect(dialog.locator('label[for="expense-supplier"]')).toContainText("*");
+  // Sin proveedor no se guarda, y se dice en el formulario sin ir al servidor.
+  let posted = false;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/operator/expenses") && r.method() === "POST") posted = true;
+  });
+  await dialog.getByRole("checkbox", { name: "Ya está pagado", exact: true }).uncheck();
+  await dialog.getByRole("button", { name: "Guardar", exact: true }).click();
+  await expect(dialog.getByRole("alert").filter({ hasText: /proveedor/i })).toBeVisible();
+  expect(posted).toBe(false);
+  await taxes.scrollIntoViewIfNeeded();
+  await shot(page, info, "9-impuestos-activados");
+});
+
+test("un ítem con «IVA + consumo» muestra el IVA del documento y el consumo; los totales son un <dl> válido", async ({ page }) => {
+  await fixture(page);
+  await openList(page);
+  await page.getByRole("button", { name: "Nuevo gasto", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Nuevo gasto", exact: true });
+  await dialog.getByRole("combobox", { name: /^Categoría/ }).fill("Atención clientes");
+  await dialog.getByRole("textbox", { name: /^Monto/ }).fill("100000");
+  await dialog.getByRole("button", { name: "Agregar ítem", exact: true }).click();
+  const item2 = dialog.getByRole("listitem", { name: "Ítem 2", exact: true });
+  await item2.getByRole("textbox", { name: "Valor sin impuestos del ítem 2" }).fill("200000");
+  await item2.getByRole("combobox", { name: "Impuesto del ítem 2" }).selectOption({ label: "IVA 19% + consumo" });
+  // <dl> sólo con <div> de un nivel que agrupan <dt>/<dd> (sin <div> anidados).
+  const totals = dialog.getByTestId("expense-items-totals");
+  await expect(totals.locator(":scope > div > div")).toHaveCount(0);
+  await expect(totals.locator(":scope > div > dt")).not.toHaveCount(0);
+  await expect(item2.getByRole("textbox", { name: "IVA del documento para el ítem 2" })).toBeVisible();
+  await expect(item2.getByRole("textbox", { name: "Impuesto al consumo del ítem 2" })).toBeVisible();
+  await expect(item2.getByRole("textbox", { name: "Impuesto al consumo del ítem 2" })).toHaveValue(/16[.,]000/);
+  // El descuento, con su botón %/valor al lado, tiene sitio para un importe (≥ 96 px).
+  const disc = await item2.getByRole("textbox", { name: "Descuento del ítem 2" }).boundingBox();
+  expect(disc!.width).toBeGreaterThanOrEqual(96);
+});
+

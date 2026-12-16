@@ -9,6 +9,7 @@ import {
   itemFromLine,
   itemLineInput,
   removeItem,
+  itemsEngageTaxes,
   suggestedIncRaw,
 } from "./expenseItemsDraft";
 
@@ -93,3 +94,15 @@ describe("un ítem guardado → borrador", () => {
     expect(itemFromLine(line, 1, true)).toMatchObject({ discRaw: "1090", discIsPct: false, ivaPrintedRaw: "1692.9" });
   });
 });
+
+describe("activar «Impuestos y retenciones» con varios ítems", () => {
+  it("en cuanto un ítem lleva IVA, consumo o descuento (con uno solo, nunca por sí mismo)", () => {
+    const plain = [blankItem(1, { amountRaw: "1000" }), blankItem(2, { amountRaw: "2000" })];
+    expect(itemsEngageTaxes(plain)).toBe(false);
+    expect(itemsEngageTaxes([plain[0]!, { ...plain[1]!, ivaPct: 19 }])).toBe(true);
+    expect(itemsEngageTaxes([plain[0]!, { ...plain[1]!, inc: true, incRaw: "80" }])).toBe(true);
+    expect(itemsEngageTaxes([plain[0]!, { ...plain[1]!, discRaw: "5", discIsPct: true }])).toBe(true);
+    expect(itemsEngageTaxes([{ ...plain[0]!, ivaPct: 19 }])).toBe(false);
+  });
+});
+

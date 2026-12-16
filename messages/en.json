@@ -9749,7 +9749,8 @@
     "errExpenseLinesInvalid": "Check the items: each one needs an amount greater than its discount.",
     "errExpenseLinesRequired": "This expense has several items: reopen it and edit them.",
     "errExpenseLineAccount": "One of the accounts is not in your chart of accounts.",
-    "expenseItemAmountMissing": "Enter this item's amount."
+    "expenseItemAmountMissing": "Enter this item's amount.",
+    "errExpenseAmountTooLarge": "The expense exceeds the maximum that can be recorded ({max}). Split it into several expenses."
   },
   "opDian": {
     "title": "DIAN electronic invoicing",

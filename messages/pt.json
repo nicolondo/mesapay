@@ -9749,7 +9749,8 @@
     "errExpenseLinesInvalid": "Confira os itens: cada um precisa de um valor maior que o seu desconto.",
     "errExpenseLinesRequired": "Esta despesa tem vários itens: abra-a novamente e edite-os.",
     "errExpenseLineAccount": "Uma das contas não está no seu plano de contas.",
-    "expenseItemAmountMissing": "Informe o valor deste item."
+    "expenseItemAmountMissing": "Informe o valor deste item.",
+    "errExpenseAmountTooLarge": "A despesa ultrapassa o máximo que pode ser registrado ({max}). Divida-a em várias despesas."
   },
   "opDian": {
     "title": "Faturação eletrónica DIAN",

@@ -27,6 +27,7 @@ import { conceptRateBps } from "@/lib/erp/retencionesCore";
 import { expenseOutstandingCents } from "@/lib/erp/accounting";
 import {
   EXPENSE_DOCUMENT_TYPES,
+  EXPENSE_MAX_CENTS,
   expenseAmounts,
   expenseHasTaxes,
   expenseTaxesImplied,
@@ -71,6 +72,7 @@ import {
   duplicateItem,
   itemFromLine,
   itemHasTaxes,
+  itemsEngageTaxes,
   rawToCents,
   removeItem,
   type ExpenseLineDto,
@@ -440,6 +442,17 @@ export function ExpenseSheet({
   // comercio tenga conceptos de retención activos.
   const [taxMode, setTaxMode] = useState(hadTaxes);
   const [taxOpen, setTaxOpen] = useState(hadTaxes);
+  /**
+   * Con varios ítems, el IVA/consumo/descuento de un ítem activa la sección
+   * (retenciones sugeridas, proveedor obligatorio, total a pagar), igual que
+   * abrirla a mano. Se decide al cambiar el ítem, con los ítems resultantes.
+   */
+  function engageTaxesFor(next: readonly ItemDraft[]) {
+    if (!taxMode && itemsEngageTaxes(next)) {
+      setTaxMode(true);
+      setTaxOpen(true);
+    }
+  }
   const [docOpen, setDocOpen] = useState(
     Boolean(expense && ((expense.documentType && expense.documentType !== "none") || expense.attachmentUrl)),
   );
@@ -809,6 +822,11 @@ export function ExpenseSheet({
       setErr(t("errExpenseInvalid"));
       return;
     }
+    // Que quepa (el servidor lo vuelve a revisar): un mensaje claro, sin ir y volver.
+    if (Math.max(amounts.subtotalCents, amounts.costCents, amounts.baseCents + amounts.ivaCents + amounts.incCents) > EXPENSE_MAX_CENTS) {
+      setErr(t("errExpenseAmountTooLarge", { max: money(EXPENSE_MAX_CENTS) }));
+      return;
+    }
     if (multi) {
       // Cada ítem con valor (y algo que quede después del descuento).
       const bad = items.filter((it, i) => rawToCents(it.amountRaw) < 1 || (draft.resolved.lines[i]?.baseCents ?? 0) < 1);
@@ -907,7 +925,13 @@ export function ExpenseSheet({
         setDup(conflict);
         return;
       }
-      const key = API_ERROR_KEYS[(j as { error?: string }).error ?? ""];
+      const code = (j as { error?: string }).error ?? "";
+      // Lo que no cabe se dice con el máximo que sí se puede registrar.
+      if (code === "amount_too_large") {
+        setErr(t("errExpenseAmountTooLarge", { max: money(EXPENSE_MAX_CENTS) }));
+        return;
+      }
+      const key = API_ERROR_KEYS[code];
       setErr(key ? t(key) : t("errSaveFailed"));
       return;
     }
@@ -1139,6 +1163,7 @@ export function ExpenseSheet({
                     disabled={anyBusy}
                     onChange={(patch) => {
                       patchItem(it.key, patch);
+                      engageTaxesFor(items.map((x) => (x.key === it.key ? { ...x, ...patch } : x)));
                       if (invalidItems.has(it.key) && patch.amountRaw !== undefined) {
                         setInvalidItems((prev) => new Set([...prev].filter((k) => k !== it.key)));
                       }

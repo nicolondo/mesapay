@@ -152,8 +152,16 @@ vi.mock("@/lib/db", () => ({
       }),
     },
     supplier: { findFirst: async () => null },
-    ledgerAccount: { findFirst: async () => null },
+    ledgerAccount: {
+      findFirst: async () => null,
+      findMany: async () => [{ code: "514505", name: "Mantenimiento" }, { code: "529505", name: "Publicidad" }],
+    },
   },
+}));
+vi.mock("@/lib/erp/ledger", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/erp/ledger")>()),
+  loadAccountIndex: async () =>
+    new Map(["514505", "529505", "519505"].map((c) => [c, { id: c, postable: true, active: true }])),
 }));
 vi.mock("@/lib/billing/countries", () => ({ getCurrencyForCountry: async () => "COP" }));
 
@@ -276,6 +284,42 @@ describe("GET /accounting/export — libros, gastos y PYG", () => {
     expect(day(ni[0]![0])).toBe("2026-11-10");
     // La hoja aparte lo dice en el propio archivo.
     expect(sheets[1]!.rows.flat().some((v) => typeof v === "string" && v.includes(E.nonInventoryExportNote))).toBe(true);
+  });
+
+  it("gastos de varios ítems: hoja «Detalle por ítem» con la cuenta, el centro, la tarifa y el costo de cada uno (Excel y PDF)", async () => {
+    const item = (position: number, description: string, base: number, ivaPct: number, accountCode: string | null, center: string | null) => ({
+      position, description, accountCode, costCenterId: center ? `cc-${center}` : null, costCenter: center ? { id: `cc-${center}`, name: center } : null,
+      subtotalCents: base, discountPct: null, discountCents: 0, orderDiscountCents: 0, baseCents: base, ivaPct,
+      ivaCents: Math.round((base * ivaPct) / 100), incCents: 0, costCents: base,
+    });
+    h.expenses = [
+      expense({
+        id: "m", number: 7, date: new Date("2026-11-12T17:00:00Z"), category: "Mantenimiento",
+        amountCents: 90_000, baseCents: 90_000, ivaPct: 19, ivaCents: 9_500 + 1_500, ivaDeductible: true, payableCents: 101_000, accountCode: "514505",
+        lines: [item(0, "Repuesto", 50_000, 19, "514505", "Cocina"), item(1, "Volantes", 30_000, 5, "529505", "Salón"), item(2, "Gas", 10_000, 0, null, null)],
+      }),
+      expense({ id: "s", number: 8, date: new Date("2026-11-13T17:00:00Z"), category: "Gas", amountCents: 50_000, baseCents: 50_000, payableCents: 50_000 }),
+    ];
+    const sheets = await xlsxSheets(await get(`${EXPENSES_QS}&format=xlsx`));
+    expect(sheets.map((s) => s.name)).toEqual([E.tabExpenses, E.expensesItemsSection, E.nonInventoryPurchases.slice(0, 31)]);
+    // La hoja de gastos no cambia: una fila por gasto.
+    expect(dataRows(sheets[0]!).filter((r) => r[0] === "G-0007")).toHaveLength(1);
+    const items = dataRows(sheets[1]!);
+    expect(headerRow(sheets[1]!)).toEqual([E.csvExpenseNumber, E.csvDate, E.csvCategory, E.csvItem, E.csvAccount, E.csvCostCenter, E.csvSubtotal, E.csvDiscount, E.csvNet, E.csvIvaRate, E.csvIva, E.csvInc, E.csvCost]);
+    expect(items.slice(0, 4).map((r) => [r[0], r[3], r[4], r[5], r[8], r[10], r[12]])).toEqual([
+      ["G-0007", "Repuesto", "514505 · Mantenimiento", "Cocina", 500, 95, 500],
+      ["G-0007", "Volantes", "529505 · Publicidad", "Salón", 300, 15, 300],
+      // Sin cuenta fijada: la que deduce de la categoría del gasto (la que usa el motor).
+      ["G-0007", "Gas", "514505 · Mantenimiento", undefined, 100, 0, 100],
+      // El gasto de una línea también sale (su cabecera como un ítem).
+      ["G-0008", undefined, expect.any(String), undefined, 500, 0, 500],
+    ]);
+    // Σ costo de los ítems = Σ «Monto» de la hoja de gastos.
+    expect(items.at(-1)![12]).toBe(1_400);
+    expect(dataRows(sheets[0]!).at(-1)![5]).toBe(1_400);
+    const { text: pdf } = await pdfText(await get(`${EXPENSES_QS}&format=pdf`));
+    expect(pdf).toContain(E.expensesItemsSection);
+    expect(pdf).toContain("Volantes");
   });
 
   it("gastos: más que el límite del formato → 413 sin armar el archivo", async () => {

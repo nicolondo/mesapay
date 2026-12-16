@@ -36,6 +36,7 @@ import {
   purchaseLineTaxCents,
   type CreditNoteTaxInput,
   type CurrentSalesTax,
+  expenseIvaGroupsOf,
   type ExpenseTaxInput,
   type PurchaseTaxInput,
   type SaleTaxInput,
@@ -404,20 +405,22 @@ export function expenseFacts(
       nit: e.supplierTaxId,
       key: `gastos:${e.expenseId}:${key}`,
     });
-    if (e.ivaCents !== 0 || e.ivaPct > 0) {
-      const nonDed = Math.max(0, Math.min(e.ivaCents, e.nonDeductibleIvaCents));
-      const effective = e.ivaPct === 0 && e.ivaCents > 0 && e.baseCents > 0
-        ? Math.round((e.ivaCents * 10_000) / e.baseCents)
+    // Uno por tarifa: un gasto con ítems al 19 % y al 5 % da dos hechos.
+    for (const g of expenseIvaGroupsOf(e)) {
+      if (g.ivaCents === 0 && !(g.pct > 0)) continue;
+      const nonDed = Math.max(0, Math.min(g.ivaCents, g.nonDeductibleIvaCents));
+      const effective = g.pct === 0 && g.ivaCents > 0 && g.baseCents > 0
+        ? Math.round((g.ivaCents * 10_000) / g.baseCents)
         : null;
       out.push({
-        ...base(`iva:${e.ivaPct}`),
+        ...base(`iva:${g.pct}`),
         tax: "iva",
-        rateKey: effective != null ? `e${effective}` : String(e.ivaPct),
-        pct: effective != null ? effective / 100 : e.ivaPct,
+        rateKey: effective != null ? `e${effective}` : String(g.pct),
+        pct: effective != null ? effective / 100 : g.pct,
         conceptName: null,
-        baseCents: e.baseCents,
-        taxCents: signOf("iva", "gastos") * (e.ivaCents - nonDed) || 0,
-        grossTaxCents: e.ivaCents,
+        baseCents: g.baseCents,
+        taxCents: signOf("iva", "gastos") * (g.ivaCents - nonDed) || 0,
+        grossTaxCents: g.ivaCents,
         nonDeductibleCents: nonDed,
       });
     }
@@ -428,7 +431,7 @@ export function expenseFacts(
         rateKey: "x",
         pct: null,
         conceptName: null,
-        baseCents: e.baseCents,
+        baseCents: e.incBaseCents ?? e.baseCents,
         taxCents: 0,
         grossTaxCents: e.incCents,
         nonDeductibleCents: e.incCents,

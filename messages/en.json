@@ -9717,7 +9717,14 @@
     "chartColNature": "Nature",
     "chartColPostable": "Postable",
     "chartColActive": "Active",
-    "bookExpensesExport": "Month's expense book"
+    "bookExpensesExport": "Month's expense book",
+    "expensesItemsSection": "Item detail",
+    "csvItem": "Item",
+    "csvAccount": "Account",
+    "csvCostCenter": "Cost center",
+    "csvDiscount": "Discount",
+    "csvIvaRate": "VAT rate",
+    "csvCost": "Cost"
   },
   "opDian": {
     "title": "DIAN electronic invoicing",

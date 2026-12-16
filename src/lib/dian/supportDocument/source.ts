@@ -12,6 +12,7 @@ import { db } from "@/lib/db";
 import { dianIssueDateTime } from "@/lib/dian/dianDateTime";
 import { lineTaxCents, receivedPurchaseLineAmounts, PURCHASE_LINE_AMOUNTS_SELECT } from "@/lib/erp/purchaseTax";
 import { expenseBaseCents, expensePayableCents } from "@/lib/erp/expenseTax";
+import { effectiveExpenseLines, type StoredExpenseLine } from "@/lib/erp/expenseLines";
 import { UNIT_CODE, WEEKLY_MAX_DAYS, type GenerationForm } from "./constants";
 import { SupportDocError } from "./errors";
 import { SUPPLIER_DS_SELECT, type SupplierForSupportDoc } from "./seller";
@@ -155,9 +156,13 @@ export const EXPENSE_DS_SELECT = {
   date: true,
   amountCents: true,
   baseCents: true,
+  discountCents: true,
   ivaPct: true,
   ivaCents: true,
   incCents: true,
+  accountCode: true,
+  costCenterId: true,
+  lines: { orderBy: { position: "asc" as const } },
   payableCents: true,
   paidCents: true,
   paidAt: true,
@@ -175,9 +180,14 @@ export type ExpenseForSupportDoc = {
   date: Date;
   amountCents: number;
   baseCents: number;
+  discountCents?: number;
   ivaPct: number;
   ivaCents: number;
   incCents: number;
+  accountCode?: string | null;
+  costCenterId?: string | null;
+  /** Ítems del gasto; sin filas, la cabecera es UN ítem (`effectiveExpenseLines`). */
+  lines?: readonly StoredExpenseLine[];
   payableCents: number;
   paidCents: number;
   paidAt: Date | null;
@@ -223,6 +233,13 @@ function itemCodeFrom(label: string, n: number): string {
   return `${label.replace(/[^A-Za-z0-9-]/g, "") || "ITEM"}-${n}`;
 }
 
+/**
+ * Una línea del documento por cada ÍTEM del gasto, por su base neta (con los
+ * descuentos ya aplicados, como la compra) y SU IVA a SU tarifa: un gasto
+ * con ítems al 19 % y al 5 % da dos subtotales de IVA (el XML agrupa por
+ * tarifa). La descripción es la del ítem; sin ella, la del gasto o su
+ * categoría. Un gasto de una línea da exactamente el documento de siempre.
+ */
 export function draftFromExpense(e: ExpenseForSupportDoc, now: Date): SupportDocDraft {
   if (e.recurring) throw new SupportDocError("source_not_ready");
   if (e.incCents > 0) throw new SupportDocError("inc_not_supported");
@@ -231,23 +248,24 @@ export function draftFromExpense(e: ExpenseForSupportDoc, now: Date): SupportDoc
   const form = generationFormFor(operationDate, issueDate);
   const base = expenseBaseCents(e);
   if (base <= 0) throw new SupportDocError("empty_document");
-  const ivaPct = ivaPctFor(base, e.ivaCents, e.ivaPct);
-  const description = (e.description ?? "").trim() || e.category.trim();
-  const line: SupportDocLine = {
-    description,
+  const fallback = (e.description ?? "").trim() || e.category.trim();
+  const items = effectiveExpenseLines(e).filter((l) => l.baseCents > 0);
+  if (items.length === 0) throw new SupportDocError("empty_document");
+  const docLines: SupportDocLine[] = items.map((l, idx) => ({
+    description: (l.description ?? "").trim() || fallback,
     quantity: 1,
     unitCode: UNIT_CODE,
-    unitPriceCents: base,
-    lineTotalCents: base,
-    ivaCents: e.ivaCents,
-    ivaPct,
-    itemCode: itemCodeFrom("G", 1),
+    unitPriceCents: l.baseCents,
+    lineTotalCents: l.baseCents,
+    ivaCents: l.ivaCents,
+    ivaPct: ivaPctFor(l.baseCents, l.ivaCents, l.ivaPct),
+    itemCode: itemCodeFrom("G", idx + 1),
     purchaseDate: operationDate,
     generationForm: form,
     withholdings: [],
-  };
+  }));
   const { lines, untransmitted } = applyWithholdings(
-    [line],
+    docLines,
     e.retentions.map((r) => ({
       kind: r.kind === "reteiva" ? "reteiva" : r.kind === "reteica" ? "reteica" : "retefuente",
       amountCents: r.amountCents,

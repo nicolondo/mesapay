@@ -14,6 +14,7 @@ const m = vi.hoisted(() => ({
   refs: {
     expense: vi.fn(),
     expensePayment: vi.fn(),
+    expenseLine: vi.fn(),
     purchasePayment: vi.fn(),
     retentionConcept: vi.fn(),
     bankRecRule: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock("@/lib/db", () => ({
         journalLine: { updateMany: m.lineUpdateMany, count: m.lineCount },
         expense: { updateMany: m.refs.expense },
         expensePayment: { updateMany: m.refs.expensePayment },
+        expenseLine: { updateMany: m.refs.expenseLine },
         purchasePayment: { updateMany: m.refs.purchasePayment },
         retentionConcept: { updateMany: m.refs.retentionConcept },
         bankRecRule: { updateMany: m.refs.bankRecRule },
@@ -274,7 +276,7 @@ describe("createAccount", () => {
       where: { id: "id-111005" },
       data: { postable: false },
     });
-    for (const key of ["expense", "expensePayment", "purchasePayment", "retentionConcept", "bankRecRule", "budget"] as const) {
+    for (const key of ["expense", "expenseLine", "expensePayment", "purchasePayment", "retentionConcept", "bankRecRule", "budget"] as const) {
       expect(m.refs[key], key).toHaveBeenCalledWith({
         where: { restaurantId: "r1", accountCode: "111005" },
         data: { accountCode: "11100501" },

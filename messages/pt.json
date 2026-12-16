@@ -9717,7 +9717,14 @@
     "chartColNature": "Natureza",
     "chartColPostable": "Imputável",
     "chartColActive": "Ativa",
-    "bookExpensesExport": "Livro de despesas do mês"
+    "bookExpensesExport": "Livro de despesas do mês",
+    "expensesItemsSection": "Detalhe por item",
+    "csvItem": "Item",
+    "csvAccount": "Conta",
+    "csvCostCenter": "Centro de custos",
+    "csvDiscount": "Desconto",
+    "csvIvaRate": "Alíquota IVA",
+    "csvCost": "Custo"
   },
   "opDian": {
     "title": "Faturação eletrónica DIAN",

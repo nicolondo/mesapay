@@ -294,6 +294,8 @@ export async function createAccount(
         const byCode = { where: { restaurantId, accountCode: parent.code } };
         const toChild = { accountCode: created.code };
         await tx.expense.updateMany({ ...byCode, data: toChild });
+        // Los ítems de los gastos (y la cabecera, arriba) siguen a la cuenta.
+        await tx.expenseLine.updateMany({ ...byCode, data: toChild });
         await tx.expensePayment.updateMany({ ...byCode, data: toChild });
         await tx.purchasePayment.updateMany({ ...byCode, data: toChild });
         await tx.retentionConcept.updateMany({ ...byCode, data: toChild });

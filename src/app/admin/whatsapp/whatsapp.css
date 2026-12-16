@@ -239,6 +239,7 @@
 .wa-followup-remove { margin-left: auto; }
 .wa-followup-stopped { border: 1px solid rgba(212, 150, 30, .35); border-radius: 12px; }
 .wa-chip--followup { background: rgba(43, 108, 176, .1); color: #1f4f82; }
+.wa-chip--sales { background: rgba(194, 92, 46, .12); color: #8a3a16; }
 .wa-followup-line { flex-basis: 100%; margin: 0; font-size: 12px; color: var(--op-muted); }
 .wa-summary { flex-basis: 100%; min-width: 0; font-size: 12px; color: var(--op-muted); }
 .wa-summary > summary { cursor: pointer; width: fit-content; text-decoration: underline; text-underline-offset: 2px; }
@@ -285,3 +286,12 @@
 .wa-media-demand { display: grid; justify-items: start; gap: 6px; }
 .wa-no-phone { flex-basis: 100%; font-size: 12px; color: #7a4f0e; }
 .wa-segmented label.is-disabled { opacity: .5; cursor: not-allowed; }
+
+/* Venta proactiva en Ajustes: cada casilla en su línea, tres días en una fila y franjas legibles en móvil. */
+.wa-sales .wa-check-label { display: flex; width: fit-content; max-width: 100%; }
+.wa-sales-days { display: flex; flex-wrap: wrap; gap: 8px; }
+.wa-sales-days > .wa-input { width: 84px; }
+.wa-sales-spacing, .wa-sales-range { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wa-sales-spacing > .wa-input { width: 84px; }
+.wa-sales-range { margin-top: 8px; }
+.wa-sales-range > .wa-input { flex: 1 1 9.5rem; min-width: 9.5rem; max-width: 12rem; }

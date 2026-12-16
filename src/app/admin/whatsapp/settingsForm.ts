@@ -152,3 +152,51 @@ export function followUpSave(value: Pick<ValidSettings, "followUpDays" | "follow
     daysChanged,
   };
 }
+
+/** Venta proactiva: formulario propio (los mismos límites que el servidor). */
+export type SalesForm = {
+  enabled: boolean; opening: boolean; halfOpen: boolean;
+  /** Días absolutos sin respuesta, de 1 a 3, crecientes. */
+  days: string[];
+  close: boolean; closeDay: string;
+  /** Días ISO: 1 = lunes … 7 = domingo. */
+  weekdays: number[];
+  ranges: { start: string; end: string }[];
+  dailyCap: string; spacingMin: string; spacingMax: string;
+};
+export type SalesField = "days" | "closeDay" | "weekdays" | "ranges" | "dailyCap" | "spacingMin" | "spacingMax";
+export type SalesValue = {
+  enabled: boolean; opening: boolean; halfOpen: boolean; days: number[]; close: boolean; closeDay: number;
+  windows: { days: number[]; ranges: { start: string; end: string }[] }; dailyCap: number; spacingMin: number; spacingMax: number;
+};
+
+const int = (text: string) => /^\d+$/.test(text.trim()) ? Number(text.trim()) : NaN;
+
+export function validateSalesForm(form: SalesForm):
+  | { ok: true; value: SalesValue }
+  | { ok: false; errors: Partial<Record<SalesField, FieldErrorCode>> } {
+  const errors: Partial<Record<SalesField, FieldErrorCode>> = {};
+  const days = form.days.map(int);
+  if (!days.length) errors.days = "required";
+  else if (days.length > 3 || days.some(n => !Number.isInteger(n) || n < 1 || n > 60) || days.some((n, i) => i > 0 && n <= days[i - 1]))
+    errors.days = "range";
+  const closeDay = int(form.closeDay);
+  if (!form.closeDay.trim()) errors.closeDay = "required";
+  else if (!Number.isInteger(closeDay) || closeDay > 120 || (days.length && closeDay <= Math.max(...days.filter(Number.isFinite))))
+    errors.closeDay = "range";
+  if (!form.weekdays.length) errors.weekdays = "required";
+  if (!form.ranges.length || form.ranges.length > 2 || form.ranges.some(r => !TIME.test(r.start) || !TIME.test(r.end) || r.start >= r.end))
+    errors.ranges = "time";
+  const dailyCap = int(form.dailyCap);
+  if (!form.dailyCap.trim()) errors.dailyCap = "required";
+  else if (!(dailyCap >= 1 && dailyCap <= 50)) errors.dailyCap = "range";
+  const spacingMin = int(form.spacingMin), spacingMax = int(form.spacingMax);
+  if (!(spacingMin >= 1 && spacingMin <= 60)) errors.spacingMin = form.spacingMin.trim() ? "range" : "required";
+  if (!(spacingMax >= 1 && spacingMax <= 60)) errors.spacingMax = form.spacingMax.trim() ? "range" : "required";
+  else if (spacingMin > spacingMax) errors.spacingMax = "maxBelowMin";
+  if (Object.keys(errors).length) return { ok: false, errors };
+  return { ok: true, value: {
+    enabled: form.enabled, opening: form.opening, halfOpen: form.halfOpen, days, close: form.close, closeDay,
+    windows: { days: [...form.weekdays].sort(), ranges: form.ranges }, dailyCap, spacingMin, spacingMax,
+  } };
+}

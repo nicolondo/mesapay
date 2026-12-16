@@ -38,7 +38,8 @@ export function ProposalsPanel({ onOpenChat, onCount }: { onOpenChat: (id: strin
     try {
       await api(`proposals/${item.id}`, { method: "POST", body: action === "approve" && text !== undefined ? { action, text } : { action } });
       // Descartar un seguimiento cierra su ciclo hasta que el cliente vuelva a escribir.
-      setNotice(t(action === "approve" ? "proposals.approved" : item.kind === "followup" ? "proposals.followUpRejected" : "proposals.rejected"));
+      setNotice(t(action === "approve" ? "proposals.approved" : item.kind === "followup" ? "proposals.followUpRejected"
+        : item.kind.startsWith("sales_") ? "proposals.sales.rejected" : "proposals.rejected"));
       setEditing(current => without(current, item.id));
       await load();
     } catch (e) {
@@ -75,10 +76,13 @@ export function ProposalsPanel({ onOpenChat, onCount }: { onOpenChat: (id: strin
                 <span className="flex flex-wrap items-baseline gap-2">
                   <button type="button" className="wa-link font-medium" onClick={() => onOpenChat(item.chatId)}>{name}</button>
                   {item.kind === "followup" && <span className="wa-chip wa-chip--followup">{t("proposals.followUpBadge")}</span>}
+                  {item.kind.startsWith("sales_") && (
+                    <span className="wa-chip wa-chip--sales">{t(`proposals.sales.${item.kind as "sales_opening"}`)}</span>
+                  )}
                 </span>
                 <time className="text-xs text-op-muted" dateTime={item.createdAt}>{formatDate(item.createdAt, { locale })}</time>
               </div>
-              {item.kind === "followup" && item.silenceDays !== null && (
+              {(item.kind === "followup" || item.kind.startsWith("sales_")) && item.silenceDays !== null && (
                 <p className="mt-1 text-sm text-op-muted">{t("proposals.followUpSilence", { days: item.silenceDays })}</p>
               )}
               {draft === undefined ? (
@@ -103,12 +107,14 @@ export function ProposalsPanel({ onOpenChat, onCount }: { onOpenChat: (id: strin
                     onClick={() => setEditing(current => without(current, item.id))}>{t("cancel")}</button>
                 )}
                 <button type="button" className="mp-btn mp-btn--sm mp-btn--danger" disabled={busy !== null} onClick={() => resolve(item, "reject")}
-                  aria-describedby={item.kind === "followup" ? `wa-followup-reject-${item.id}` : undefined}>
+                  aria-describedby={item.kind !== "reply" ? `wa-followup-reject-${item.id}` : undefined}>
                   {t("proposals.reject")}
                 </button>
               </div>
-              {item.kind === "followup" && (
-                <p id={`wa-followup-reject-${item.id}`} className="mt-2 text-xs text-op-muted">{t("proposals.followUpRejectHelp")}</p>
+              {item.kind !== "reply" && (
+                <p id={`wa-followup-reject-${item.id}`} className="mt-2 text-xs text-op-muted">
+                  {t(item.kind === "followup" ? "proposals.followUpRejectHelp" : "proposals.sales.rejectHelp")}
+                </p>
               )}
             </li>
           );

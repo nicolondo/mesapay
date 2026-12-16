@@ -1,8 +1,11 @@
-import { Prisma, type WaChat, type WaRunOutcome } from "@prisma/client";
+import { Prisma, type WaChat, type WaFollowUpKind, type WaRunOutcome } from "@prisma/client";
 import { db } from "@/lib/db";
 import { agentAvailability } from "../agent/availability";
 import { followUpDue, silenceSince } from "../agent/followUpPolicy";
 import { readSummary, type SummaryFields } from "../agent/summary";
+import { nextSalesWindow, salesActive, salesDone, salesStep, salesWindows } from "../agent/salesPolicy";
+import { businessZone } from "../agent/businessZone";
+import { tryDecrypt } from "@/lib/crypto";
 import { readConnection } from "../store/connection";
 import { summaryAllowedSql } from "../store/chats";
 import { agentStatus, startOfDayIn, type AgentStatus } from "./agentStatus";
@@ -26,6 +29,12 @@ export type AgentSummary = {
    * `fields` nulo: aún no hay resumen (chat corto o pendiente de crear).
    */
   summary: { at: string | null; fields: SummaryFields | null } | null;
+  /**
+   * Venta proactiva (sólo chats en venta con la función activa). `next` es
+   * la primera fecha posible ya ajustada a las franjas; `closed`, la racha
+   * terminó (cierre, negativa o cliente existente) hasta que el cliente escriba.
+   */
+  sales: { next: string | null; kind: WaFollowUpKind | null; pending: boolean; inFlight: boolean; closed: boolean } | null;
 };
 
 /** Estado y resumen del agente en un chat. Sin tokens ni costes. */
@@ -70,6 +79,8 @@ export async function chatAgent(chatId: string, now = new Date()): Promise<Agent
   return {
     status,
     summary: visible ? { at: saved?.at ?? null, fields: saved?.fields ?? null } : null,
+    sales: chat.agentMode === "sales" && chat.storage === "full" && !chat.optedOutAt && chat.agentState !== "opted_out"
+      ? await salesPlan(chat, now) : null,
     lastReply: lastReply ? { at: lastReply.sentAt.toISOString() } : null,
     lastRun: lastRun ? { at: lastRun.startedAt.toISOString(), outcome: lastRun.outcome } : null,
     followUp: support ? {
@@ -133,4 +144,33 @@ export async function agentUsage(now = new Date()): Promise<AgentUsage> {
   const count = (since: Date, outcome: WaRunOutcome) => db.waAgentRun.count({ where: { startedAt: { gte: since }, outcome } });
   const [tr, te, wr, we] = await Promise.all([count(today, "replied"), count(today, "escalated"), count(week, "replied"), count(week, "escalated")]);
   return { today: { replies: tr, escalations: te }, week: { replies: wr, escalations: we } };
+}
+
+/** Próximo contacto de venta con el mismo criterio que el barrido (agent/followUp.ts, claimSales). */
+async function salesPlan(chat: WaChat, now: Date) {
+  const config = await db.waAgentSettings.findUnique({ where: { id: "platform" } });
+  if (!config || !salesActive(config)) return null;
+  const none = { next: null, kind: null, pending: false, inFlight: false, closed: false };
+  const [outbox, openRun] = await Promise.all([
+    db.waOutbox.findMany({ where: { chatId: chat.id, status: { in: ["proposed", "queued", "sending"] } },
+      select: { status: true, agentRun: { select: { trigger: true, mode: true, followUpKind: true } } } }),
+    db.waAgentRun.findFirst({ where: { chatId: chat.id, outcome: null }, select: { trigger: true, mode: true } }),
+  ]);
+  const sales = outbox.filter(o => o.agentRun?.trigger === "followup" && o.agentRun.mode === "sales");
+  const proposed = sales.find(o => o.status === "proposed");
+  if (proposed) return { ...none, pending: true, kind: proposed.agentRun?.followUpKind ?? null };
+  if (sales.length || openRun?.trigger === "followup") return { ...none, inFlight: true };
+  if (chat.followUpCount >= salesDone(config)) return { ...none, closed: true };
+  if (outbox.length || openRun || chat.agentState !== "idle" || chat.identityConflictAt || !chat.lastInboundAt) return none;
+  const last = await db.waMessage.findFirst({
+    where: { chatId: chat.id, revokedAt: null, kind: { notIn: ["reaction", "sticker"] } },
+    orderBy: [{ sentAt: "desc" }, { id: "desc" }], select: { fromMe: true, sentAt: true, textEnc: true },
+  });
+  const question = !!last && last.fromMe && +last.sentAt >= +chat.lastInboundAt && /[?？]/u.test(tryDecrypt(last.textEnc) ?? "");
+  const step = salesStep(chat, config, question);
+  if (!step) return none;
+  if (step.kind === "finish") return { ...none, closed: true };
+  const zone = businessZone(config.businessHours);
+  const next = nextSalesWindow(new Date(Math.max(+step.due, +(chat.nextFollowUpAt ?? 0), +now)), salesWindows(config.salesWindows), zone);
+  return { ...none, next: next.toISOString(), kind: step.kind };
 }

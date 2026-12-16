@@ -13134,7 +13134,12 @@
       "followUpStopped": "Follow-ups stopped: check them in Settings",
       "followUpInFlight": "Follow-up on its way",
       "excludeHint": "Stops saving this chat in MESAPAY: deletes its saved messages here, cancels anything pending and turns the agent off. Nothing changes in WhatsApp and the contact isn’t notified; you can include it again from the “Excluded” filter.",
-      "noPhone": "This chat doesn't have a number yet: the agent can't reply until WhatsApp provides it."
+      "noPhone": "This chat doesn't have a number yet: the agent can't reply until WhatsApp provides it.",
+      "salesNext": "Next sales contact ({kind}): {date}",
+      "salesPending": "Sales contact ({kind}) waiting for your approval in Proposals",
+      "salesInFlight": "Sales contact on its way",
+      "salesClosed": "No more sales contacts until the customer writes",
+      "salesNone": "No sales contacts scheduled"
     },
     "author": {
       "contact": "Contact",
@@ -13241,7 +13246,15 @@
       "followUpBadge": "Follow-up",
       "followUpSilence": "{days, plural, =0 {No messages since today} one {# day without messages} other {# days without messages}}",
       "followUpRejectHelp": "If you discard it, no follow-up will be proposed again until the customer writes.",
-      "followUpRejected": "Follow-up discarded. It won’t be proposed again until the customer writes."
+      "followUpRejected": "Follow-up discarded. It won’t be proposed again until the customer writes.",
+      "sales": {
+        "sales_opening": "First contact",
+        "sales_half_open": "Unanswered question",
+        "sales_no_reply": "No reply",
+        "sales_close": "Closing",
+        "rejected": "Proposal discarded. No other sales contact will be proposed until the customer writes.",
+        "rejectHelp": "If you discard it, no other sales contact will be proposed until the customer writes."
+      }
     },
     "settings": {
       "title": "Agent settings",
@@ -13385,6 +13398,49 @@
         "limitHelp": "Maximum summary updates in a day. With 0 none are updated.",
         "today": "Today: {count, plural, =0 {no summaries updated} one {# summary updated} other {# summaries updated}}",
         "installIssue": "Summaries are paused: a database safeguard installed at deployment is missing. The agent keeps replying with the full thread. Let the technical team know."
+      },
+      "sales": {
+        "title": "Sales follow-up",
+        "help": "The agent can write to chats in sales mode: a first message when the chat is moved to sales, a nudge on a question of ours left unanswered, and up to three contacts if the customer doesn't reply, plus a closing message. Only to people who have written to you before, within the time windows and a daily limit. Any reply from the customer restarts the count.",
+        "risksTitle": "Before turning it on, consider two risks",
+        "riskLine": "The line uses an unofficial WhatsApp client. Writing to people who don't reply increases reports and the risk of WhatsApp blocking the number.",
+        "riskLaw": "Writing for commercial purposes may require the contact's consent under Colombia's Law 1581 of 2012 on data protection. This is pending legal review: check with your adviser before using it.",
+        "toggle": "Write proactively to chats in sales mode",
+        "approval": "Ask for my approval before sending (required)",
+        "approvalHelp": "Every sales message goes to Proposals first and is only sent if you approve it. This version has no automatic sending.",
+        "opening": "First message when a chat is moved to sales",
+        "halfOpen": "Follow up the next business day on a question of ours left unanswered",
+        "daysLabel": "Contacts if there's no reply",
+        "daysHelp": "Days without a reply for each contact (up to 3, increasing, from 1 to 60). Following up on a pending question counts as the first.",
+        "dayLabel": "Contact {n}: days without a reply",
+        "close": "Send a short closing message",
+        "closeDay": "Closing day",
+        "closeDayHelp": "After that, no more messages until the customer replies, and the CRM gets a cold-lead note.",
+        "dailyCap": "Sales contacts per day",
+        "dailyCapHelp": "Separate from the support follow-up limit. From 1 to 50.",
+        "spacing": "Spacing between sends (minutes)",
+        "spacingMin": "Minimum spacing in minutes",
+        "spacingMax": "Maximum spacing in minutes",
+        "spacingHelp": "Picked at random between the two values.",
+        "windows": "Sending windows",
+        "windowsHelp": "Days and hours, in the business time zone, when sales messages can go out.",
+        "weekday": {
+          "1": "Mon",
+          "2": "Tue",
+          "3": "Wed",
+          "4": "Thu",
+          "5": "Fri",
+          "6": "Sat",
+          "7": "Sun"
+        },
+        "rangeStart": "Start of window {n}",
+        "rangeEnd": "End of window {n}",
+        "addRange": "Add another window",
+        "pending": "{count, plural, one {There is # pending sales contact: changing the schedule cancels it.} other {There are # pending sales contacts: changing the schedule cancels them.}}",
+        "confirmTitle": "Turn on sales follow-up?",
+        "confirmBody": "I confirm I understand the risks: the WhatsApp client is unofficial and the number may be blocked, and commercial use may require each contact's consent (Law 1581, pending legal review). Every message will go to Proposals first.",
+        "confirmLabel": "I understand the risks and want to turn it on",
+        "installIssue": "Sales follow-up is paused: a database safeguard installed at deployment is missing. No sales contact is proposed or sent. Let the technical team know."
       }
     },
     "help": "How it works",

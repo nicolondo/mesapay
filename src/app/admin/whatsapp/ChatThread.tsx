@@ -242,6 +242,7 @@ export function ChatThread({ chatId, onBack, onChanged }: {
             ? <AgentPanel agent={agent} fallback={<p className="text-xs text-op-muted">{t("thread.modeHelp")}</p>} />
             : <p className="text-xs text-op-muted">{t("thread.modeHelp")}</p>}
           {agent?.followUp && <FollowUpLine followUp={agent.followUp} />}
+          {agent?.sales && <SalesLine sales={agent.sales} />}
           {agent?.summary && <SummaryBox summary={agent.summary} />}
           {!chat.phoneE164 && <p className="wa-no-phone" role="note">{t("thread.noPhone")}</p>}
         </div>
@@ -473,4 +474,17 @@ function SummaryBox({ summary }: { summary: NonNullable<AgentSummary["summary"]>
       ) : <p className="wa-summary-note">{t("summary.empty")}</p>}
     </details>
   );
+}
+
+/** Próximo contacto de venta proactiva en este chat (sólo con la función activa). */
+function SalesLine({ sales }: { sales: NonNullable<AgentSummary["sales"]> }) {
+  const t = useTranslations("adminWhatsapp");
+  const locale = useLocale() as Locale;
+  const kind = sales.kind && sales.kind.startsWith("sales_") ? t(`proposals.sales.${sales.kind as "sales_opening"}`) : null;
+  const text = sales.pending ? t("thread.salesPending", { kind: kind ?? "" })
+    : sales.inFlight ? t("thread.salesInFlight")
+    : sales.closed ? t("thread.salesClosed")
+    : sales.next ? t("thread.salesNext", { kind: kind ?? "", date: formatDate(sales.next, { locale, dateStyle: "medium", timeStyle: "short" }) })
+    : t("thread.salesNone");
+  return <p className="wa-followup-line">{text}</p>;
 }

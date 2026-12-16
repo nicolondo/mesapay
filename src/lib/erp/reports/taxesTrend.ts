@@ -18,6 +18,7 @@ import {
   type PurchaseTaxInput,
   type SaleTaxInput,
 } from "./taxesDocuments";
+import { bogotaBusinessDateIso } from "@/lib/bogota";
 import { DRILL_TAXES, type DrillTaxKey } from "./taxesDrill";
 import { isoDateUtc, periodKind, shiftPeriod, type ReportPeriod } from "./period";
 
@@ -77,15 +78,14 @@ export type TaxTrend = {
   series: Record<DrillTaxKey, number[]>;
 };
 
-const inDays = (iso: string, p: ReportPeriod) => {
-  const day = iso.slice(0, 10);
-  return day >= p.desde && day <= p.hasta;
-};
+const inDays = (day: string, p: ReportPeriod) => day >= p.desde && day <= p.hasta;
 
 /**
  * Serie por impuesto: reparte los documentos de toda la ventana en sus
- * períodos (por la fecha UTC, como el documental) y agrega cada uno con
- * `aggregateDocumentTaxes`, con sus devoluciones.
+ * períodos con el mismo día que el documental (`taxesPeriod.ts`): ventas y
+ * compras por su DÍA DE NEGOCIO (cobro / recepción en Bogotá con la hora de
+ * corte); gastos y notas crédito por su fecha, que ya es un día. Agrega cada
+ * período con `aggregateDocumentTaxes`, con sus devoluciones.
  */
 export function buildTaxTrend({
   buckets,
@@ -94,6 +94,7 @@ export function buildTaxTrend({
   expenses = [],
   creditNotes,
   currentTax,
+  cutoffHour = 0,
 }: {
   buckets: readonly TrendBucketInput[];
   sales: readonly SaleTaxInput[];
@@ -102,14 +103,18 @@ export function buildTaxTrend({
   expenses?: readonly ExpenseTaxInput[];
   creditNotes: readonly CreditNoteTaxInput[];
   currentTax: CurrentSalesTax;
+  /** Hora de corte del día de negocio (0 = medianoche de Bogotá). */
+  cutoffHour?: number;
 }): TaxTrend {
+  const businessDay = (iso: string) => bogotaBusinessDateIso(new Date(iso), cutoffHour);
+  const dateDay = (iso: string) => iso.slice(0, 10);
   const series = Object.fromEntries(DRILL_TAXES.map((k) => [k, [] as number[]])) as Record<DrillTaxKey, number[]>;
   for (const b of buckets) {
     const docs = aggregateDocumentTaxes({
-      sales: sales.filter((s) => inDays(s.dateIso, b.period)),
-      purchases: purchases.filter((p) => inDays(p.dateIso, b.period)),
-      expenses: expenses.filter((e) => inDays(e.dateIso, b.period)),
-      creditNotes: creditNotes.filter((n) => inDays(n.dateIso, b.period)),
+      sales: sales.filter((s) => inDays(businessDay(s.dateIso), b.period)),
+      purchases: purchases.filter((p) => inDays(businessDay(p.dateIso), b.period)),
+      expenses: expenses.filter((e) => inDays(dateDay(e.dateIso), b.period)),
+      creditNotes: creditNotes.filter((n) => inDays(dateDay(n.dateIso), b.period)),
       refundsCents: b.refundsCents,
       currentTax,
     });

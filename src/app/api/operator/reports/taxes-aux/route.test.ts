@@ -92,6 +92,7 @@ vi.mock("@/lib/db", () => ({ db: { restaurant: { findUnique: async () => exportT
 import { clearTaxesDrillCache } from "@/lib/erp/reports/taxesDrillReport";
 import { dataRows, exportTenant, headerRow, pdfText, xlsxSheets } from "@/test/exportResponse";
 import { GET } from "./route";
+import es from "../../../../../../messages/es.json";
 
 function get(query: string): Promise<Response> {
   const req = new Request(`http://localhost/api/operator/reports/taxes-aux${query}`);
@@ -220,13 +221,15 @@ describe("JSON paginado", () => {
     expect(j.rows).toHaveLength(1);
   });
 
-  it("el período llega a las consultas: ventas y compras hasta el fin del último día de negocio", async () => {
+  it("el período llega a las consultas: ventas y compras por día de negocio (del 1 a las 05:00 al 1 siguiente a las 05:00), el libro por día calendario", async () => {
     await get("?desde=2026-08-01&hasta=2026-08-31&nodo=inc-ventas-8");
-    expect(h.state.calls.find((c) => c.fn === "sales")).toEqual({
-      fn: "sales",
-      from: "2026-08-01T00:00:00.000Z",
-      to: "2026-09-01T10:00:00.000Z",
-    });
+    for (const fn of ["sales", "purchases"]) {
+      expect(h.state.calls.find((c) => c.fn === fn)).toEqual({
+        fn,
+        from: "2026-08-01T10:00:00.000Z",
+        to: "2026-09-01T10:00:00.000Z",
+      });
+    }
     expect(h.state.calls.find((c) => c.fn === "ledger")).toEqual({
       fn: "ledger",
       from: "2026-08-01T00:00:00.000Z",
@@ -271,6 +274,15 @@ describe("exportación", () => {
     expect(rows.some((row) => row.includes("FE1"))).toBe(true);
     expect(rows.some((row) => row.includes(8))).toBe(true);
     expect(headerRow(sheet!).length).toBeGreaterThan(3);
+    // Factura: la fecha (fecha de verdad) y al lado su HORA de Bogotá, como la pantalla.
+    expect(headerRow(sheet!).slice(0, 2)).toEqual([es.opReportDrill.colDate, es.opReportDrill.colTime]);
+    const fe1 = rows.find((row) => row.includes("FE1"))!;
+    expect(fe1[0]).toBeInstanceOf(Date);
+    expect(fe1[1]).toMatch(/^\d{2}:\d{2}$/);
+    // Con hora de corte 5, la cabecera dice de qué hora a qué hora va cada día.
+    const head = sheet!.rows.slice(0, 6).flat().map(String).join(" ");
+    expect(head).toContain(es.opImpuestosRep.businessDayLabel);
+    expect(head).toMatch(/5:00\s?a\.\s?m\./);
   });
 
   it("Excel de todo el despliegue: resumen, documentos, libro y revisiones", async () => {

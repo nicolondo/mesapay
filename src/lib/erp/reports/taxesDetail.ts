@@ -20,7 +20,7 @@
  *    esas cuentas. Clasificación por naturaleza: pasivo → practicada
  *    (crédito − débito); resto → a favor (débito − crédito).
  */
-import { taxRowDay } from "@/lib/dates/exportDay";
+import { taxRowDay, taxRowTime } from "@/lib/dates/exportDay";
 import { formatVoucherNumber, isAnnulled } from "./generalLedger";
 import {
   purchaseLineTaxCents,
@@ -343,7 +343,7 @@ export function isoDay(iso: string): string {
 
 /**
  * Filas del CSV: Sección, Fecha, Documento, NIT, Tercero, Impuesto/Concepto,
- * Tarifa, Base, Valor. Los montos van como número (= centavos) para que
+ * Tarifa, Base, Valor y Hora (sólo cobros y recepciones; null en lo demás). Los montos van como número (= centavos) para que
  * `buildReportCsv` los escriba con coma decimal; la tarifa va como texto
  * («19 %») porque no es plata.
  */
@@ -351,8 +351,9 @@ export function taxesDetailCsvRows(
   detail: TaxesDetail,
   labels: TaxesDetailCsvLabels,
 ): (string | number | null)[][] {
-  // Facturas (cobro) y compras (recepción) son instantes: su día en Bogotá,
-  // como en los auxiliares de la pantalla; notas crédito y gastos, su día.
+  // Facturas (cobro) y compras (recepción) son instantes: su día y su HORA en
+  // Bogotá (la hora va al final de la fila; el documento la pone junto a la
+  // fecha), como en los auxiliares de la pantalla; notas crédito y gastos, su día.
   const doc = (section: string, r: TaxDocRow, instant: boolean): (string | number | null)[] => [
     section,
     instant && !r.reference ? taxRowDay(r.dateIso, "invoice")! : isoDay(r.dateIso),
@@ -363,6 +364,7 @@ export function taxesDetailCsvRows(
     `${r.pct} %`,
     r.baseCents,
     r.valorCents,
+    instant && !r.reference ? taxRowTime(r.dateIso, "invoice") : null,
   ];
   const ret = (section: string, r: RetentionRow): (string | number | null)[] => [
     section,
@@ -374,6 +376,7 @@ export function taxesDetailCsvRows(
     "",
     null,
     r.valorCents,
+    null,
   ];
   return [
     ...detail.sales.map((r) => doc(labels.sections.sales, r, true)),

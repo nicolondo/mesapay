@@ -62,6 +62,8 @@ const h = vi.hoisted(() => {
     ]),
     loadRefundsCents: vi.fn(async () => 0),
     loadCurrentSalesTax: vi.fn(async () => ({ kind: "inc", pct: 8 })),
+    // Día de negocio de 05:00 a 05:00 (Bogotá), como los comercios de producción.
+    loadTaxCutoffHour: vi.fn(async () => 5),
   };
 });
 
@@ -80,6 +82,7 @@ vi.mock("@/lib/erp/reports/taxesQueries", () => ({
   loadRetentionConceptRows: h.loadRetentionConceptRows,
   loadRefundsCents: h.loadRefundsCents,
   loadCurrentSalesTax: h.loadCurrentSalesTax,
+  loadTaxCutoffHour: h.loadTaxCutoffHour,
 }));
 // Catálogo REAL: una clave que no exista en messages/es.json hace fallar la prueba.
 vi.mock("next-intl/server", async () => (await import("@/test/strictIntl")).strictIntlServer());
@@ -194,12 +197,15 @@ describe("gate y validación", () => {
 });
 
 describe("JSON", () => {
-  it("consulta con límites UTC (hasta exclusivo) y devuelve las secciones y los stats", async () => {
+  it("ventas y compras por día de negocio (Bogotá + corte), gastos y libro por día calendario; devuelve las secciones y los stats", async () => {
     const res = await get("?desde=2026-08-01&hasta=2026-08-31");
     expect(res.status).toBe(200);
     expect(h.state.calls).toEqual(
       expect.arrayContaining([
-        { fn: "sales", from: "2026-08-01T00:00:00.000Z", to: "2026-09-01T00:00:00.000Z" },
+        // 1-ago 05:00 → 1-sep 05:00 en Bogotá = 10:00Z (hasta exclusivo).
+        { fn: "sales", from: "2026-08-01T10:00:00.000Z", to: "2026-09-01T10:00:00.000Z" },
+        { fn: "purchases", from: "2026-08-01T10:00:00.000Z", to: "2026-09-01T10:00:00.000Z" },
+        { fn: "expenses", from: "2026-08-01T00:00:00.000Z", to: "2026-09-01T00:00:00.000Z" },
         { fn: "ledger", from: "2026-08-01T00:00:00.000Z", to: "2026-09-01T00:00:00.000Z" },
       ]),
     );
@@ -290,7 +296,7 @@ describe("gastos (origen aparte)", () => {
     const sheets = await xlsxSheets(await get("?desde=2026-08-01&hasta=2026-08-31&format=xlsx"));
     const expenses = sheets.find((x) => x.name === sheet(I.secExpenses))!;
     expect(dataRows(expenses)[0]).toEqual([
-      new Date("2026-08-15T00:00:00Z"), "FE-901", "900123456-7", "Refrigeración Andina", "IVA", "19 %", 2000, 380,
+      new Date("2026-08-15T00:00:00Z"), undefined, "FE-901", "900123456-7", "Refrigeración Andina", "IVA", "19 %", 2000, 380,
     ]);
   });
 });
@@ -319,7 +325,7 @@ describe("exportación", () => {
     const sheets = await xlsxSheets(await get("?desde=2026-08-01&hasta=2026-08-31&format=xlsx"));
     const sales = dataRows(sheets.find((x) => x.name === sheet(I.secSales))!);
     expect(sales[2]).toEqual([
-      new Date("2026-08-20T00:00:00Z"), "NC7 (nota crédito de FESM2)", "900123456", "ACME S.A.S.", "IVA", "19 %", -1000, -190,
+      new Date("2026-08-20T00:00:00Z"), undefined, "NC7 (nota crédito de FESM2)", "900123456", "ACME S.A.S.", "IVA", "19 %", -1000, -190,
     ]);
     // El total de la sección cuadra con la suma de sus filas (con la nota restando).
     expect(sales.at(-1)!.slice(-2)).toEqual([1000 + 2000 - 1000, 80 + 380 - 190]);
@@ -336,11 +342,12 @@ describe("exportación", () => {
     expect(sheets.map((x) => x.name)).toEqual([sheet(I.secSales), sheet(I.secPurchases), sheet(I.secExpenses), sheet(I.secRetPracticed), sheet(I.secRetFavor)]);
     expect(dataRows(sheets[2]!).flat()).toContain("Sin datos para este periodo.");
     expect(headerRow(sheets[0]!)).toEqual([
-      "Fecha", "Documento", "NIT", "Tercero",
+      "Fecha", "Hora", "Documento", "NIT", "Tercero",
       "Impuesto/Concepto", "Tarifa", "Base", "Valor",
     ]);
     expect(dataRows(sheets[0]!)[0]).toEqual([
-      new Date("2026-08-10T00:00:00Z"), "FESM1", undefined, "Consumidor final", "Impoconsumo", "8 %", 1000, 80,
+      // El cobro lleva su hora de Bogotá al lado de la fecha (que sigue siendo fecha).
+      new Date("2026-08-10T00:00:00Z"), "10:00", "FESM1", undefined, "Consumidor final", "Impoconsumo", "8 %", 1000, 80,
     ]);
     expect(dataRows(sheets[3]!)[0]!.at(-1)).toBe(25);
   });
@@ -352,6 +359,9 @@ describe("exportación", () => {
     expect(text).toContain("Impuestos detallados");
     expect(text).toContain("Retenciones que le practicaron (en ventas)");
     expect(text).toContain("ACME S.A.S.");
+    // Con hora de corte, la cabecera dice de qué hora a qué hora va cada día.
+    expect(text).toContain(I.businessDayLabel);
+    expect(text).toMatch(/De las 5:00\s?a\.\s?m\. a las 5:00\s?a\.\s?m\. del día siguiente/);
   });
 
   it("período sin impuestos: los cinco bloques con sus encabezados y «sin datos» (Excel válido) y el PDF lo dice", async () => {

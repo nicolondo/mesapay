@@ -16,6 +16,7 @@ import { paginate } from "@/lib/erp/reports/taxesDrill";
 import { allTaxesSections, auxRowsSection } from "@/lib/erp/reports/taxesExport";
 import { makeTaxesExportLabels } from "@/lib/erp/reports/taxesLabels";
 import { auxRowsForNode, loadTaxesDrillBase, taxChecks } from "@/lib/erp/reports/taxesDrillReport";
+import { businessDayStartLabel } from "@/lib/erp/reports/taxesPeriod";
 import type { ModuleSlug } from "@/lib/modules";
 
 export const dynamic = "force-dynamic";
@@ -88,11 +89,13 @@ async function GETHandler(req: Request) {
     const sections = node
       ? [auxRowsSection(t("xlsxAux"), node.rows, labels)]
       : allTaxesSections(base.drill, base.facts, taxChecks(base), labels);
+    // Con hora de corte, la cabecera dice dónde empieza y termina cada día.
+    const dayStart = businessDayStartLabel(base.tenant.cutoffHour, locale);
     const doc: ExportDoc = {
       fileBase: `impuestos-auxiliares-${period.desde}-a-${period.hasta}${node ? `-${q.nodo}` : ""}`,
       title: t("title"),
       period: reportPeriodText(tRep, locale, period),
-      filters: [],
+      filters: dayStart ? [{ label: t("businessDayLabel"), value: t("businessDayValue", { hour: dayStart }) }] : [],
       sections: fromSalesSections(sections),
     };
     return exportResponse(doc, q.format, ctx);

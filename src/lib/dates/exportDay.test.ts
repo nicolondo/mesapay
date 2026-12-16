@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { formatDate } from "@/lib/format";
 import { isoDateUtc } from "@/lib/erp/reports/period";
-import { displayDay, isUtcMidnight, taxRowDay } from "./exportDay";
+import { displayDay, isUtcMidnight, taxRowDay, taxRowTime } from "./exportDay";
 
 /** Lo que pinta una pantalla con `formatDate` (zona por defecto: Bogotá). */
 const bogotaScreen = (raw: string) => formatDate(raw, { locale: "es", dateStyle: "medium", timeStyle: undefined });
@@ -82,5 +82,36 @@ describe("discrepancias existentes entre pantallas (documentadas)", () => {
 
   it("nota crédito de venta creada de noche: los auxiliares de impuestos la fechan con el día UTC", () => {
     expect(taxRowDay("2026-11-01T01:00:00.000Z", "credit_note")).toBe("2026-11-01"); // en Bogotá era el 31/10
+  });
+});
+
+describe("taxRowTime (Excel/PDF de impuestos: la hora real al lado de la fecha, como la pantalla)", () => {
+  it("factura, pedido y compra: la hora de Bogotá; con corte 5 la de la 00:30 del 1-dic es del período de noviembre", () => {
+    // 1-dic 00:30 en Bogotá = 05:30Z: fecha 2026-12-01, hora 00:30.
+    expect(taxRowDay("2026-12-01T05:30:00.000Z", "invoice")).toBe("2026-12-01");
+    expect(taxRowTime("2026-12-01T05:30:00.000Z", "invoice")).toBe("00:30");
+    expect(taxRowTime("2026-12-01T04:30:00.000Z", "order")).toBe("23:30");
+    expect(taxRowDay("2026-12-01T02:00:00.000Z", "purchase")).toBe("2026-11-30");
+    expect(taxRowTime("2026-12-01T02:00:00.000Z", "purchase")).toBe("21:00");
+  });
+  it("cobro EXACTAMENTE a medianoche UTC (19:00:00.000 del 30-nov en Bogotá): día y hora coherentes entre sí y con la pantalla", () => {
+    const at = "2026-12-01T00:00:00.000Z";
+    for (const kind of ["invoice", "order", "purchase"]) {
+      expect(taxRowDay(at, kind), kind).toBe("2026-11-30");
+      expect(taxRowTime(at, kind), kind).toBe("19:00");
+    }
+    // Lo que pinta la pantalla (AuxiliariesPanel: formatDate en Bogotá).
+    const screen = formatDate(at, { locale: "es", dateStyle: "short", timeStyle: "short" });
+    expect(screen).toMatch(/^30\/11\/(20)?26/);
+    expect(screen).toMatch(/7:00\s?p\.\s?m\./);
+    // `displayDay` (Gastos, Libros, Cartera, Bancos, Activos) no cambia: medianoche UTC = día de calendario.
+    expect(displayDay(at)).toBe("2026-12-01");
+  });
+  it("lo demás (gastos, notas crédito, libro, devoluciones): sin hora", () => {
+    expect(taxRowTime("2026-11-30T17:00:00.000Z", "expense")).toBeNull();
+    expect(taxRowTime("2026-11-30T12:00:00.000Z", "credit_note")).toBeNull();
+    expect(taxRowTime("2026-11-30T05:00:00.000Z", null)).toBeNull();
+    expect(taxRowTime(null, "invoice")).toBeNull();
+    expect(taxRowTime("2026-11-30", "invoice")).toBeNull();
   });
 });

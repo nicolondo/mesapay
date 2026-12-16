@@ -3,7 +3,8 @@
  * y calcula con los módulos puros. Lo comparten la página y la ruta API
  * para que pantalla y JSON/CSV salgan de la misma cifra.
  */
-import { periodToUtcRange, type ReportPeriod } from "./period";
+import type { ReportPeriod } from "./period";
+import { taxPeriodRanges } from "./taxesPeriod";
 import { buildTaxCross, type CrossRow } from "./taxesCross";
 import { buildTaxesDetail, type TaxesDetail } from "./taxesDetail";
 import { aggregateDocumentTaxes, type DocumentTaxes } from "./taxesDocuments";
@@ -23,6 +24,7 @@ import {
   loadSaleTaxDocs,
   loadSupplierCreditNoteTaxDocs,
   loadTaxAccounts,
+  loadTaxCutoffHour,
   loadTaxLedgerLines,
   type RetentionConceptRow,
 } from "./taxesQueries";
@@ -53,20 +55,21 @@ export async function loadTaxesReport(
   restaurantId: string,
   period: ReportPeriod,
 ): Promise<TaxesReport> {
-  const { from, to } = periodToUtcRange(period);
-  const concepts = await loadRetentionConceptRows(restaurantId);
+  const [concepts, cutoffHour] = await Promise.all([loadRetentionConceptRows(restaurantId), loadTaxCutoffHour(restaurantId)]);
+  // Cada documento en el día en que lo asienta el motor (ver `taxesPeriod.ts`).
+  const { business: biz, calendar: cal } = taxPeriodRanges(period, cutoffHour);
   const { conceptKindByCode, codes } = conceptMaps(concepts);
   const [sales, purchases, expenses, creditNotes, refundsCents, currentTax, accounts, lines, supplierCreditNotes] =
     await Promise.all([
-      loadSaleTaxDocs(restaurantId, from, to),
-      loadPurchaseTaxDocs(restaurantId, from, to),
-      loadExpenseTaxDocs(restaurantId, from, to),
+      loadSaleTaxDocs(restaurantId, biz.from, biz.to),
+      loadPurchaseTaxDocs(restaurantId, biz.from, biz.to),
+      loadExpenseTaxDocs(restaurantId, cal.from, cal.to),
       loadCreditNoteTaxDocs(restaurantId, period.desde, period.hasta),
-      loadRefundsCents(restaurantId, from, to),
+      loadRefundsCents(restaurantId, biz.from, biz.to),
       loadCurrentSalesTax(restaurantId),
       loadTaxAccounts(restaurantId, TAX_ACCOUNT_PREFIXES, codes),
-      loadTaxLedgerLines(restaurantId, from, to, TAX_ACCOUNT_PREFIXES, codes),
-      loadSupplierCreditNoteTaxDocs(restaurantId, from, to),
+      loadTaxLedgerLines(restaurantId, cal.from, cal.to, TAX_ACCOUNT_PREFIXES, codes),
+      loadSupplierCreditNoteTaxDocs(restaurantId, { calendar: cal, business: biz }),
     ]);
   const documental = aggregateDocumentTaxes({
     sales,
@@ -96,16 +99,16 @@ export async function loadTaxesDetailReport(
   restaurantId: string,
   period: ReportPeriod,
 ): Promise<TaxesDetail> {
-  const { from, to } = periodToUtcRange(period);
-  const concepts = await loadRetentionConceptRows(restaurantId);
+  const [concepts, cutoffHour] = await Promise.all([loadRetentionConceptRows(restaurantId), loadTaxCutoffHour(restaurantId)]);
+  const { business: biz, calendar: cal } = taxPeriodRanges(period, cutoffHour);
   const { conceptsByCode, codes } = conceptMaps(concepts);
   const [sales, purchases, expenses, creditNotes, accounts, ledgerLines] = await Promise.all([
-    loadSaleTaxDocs(restaurantId, from, to),
-    loadPurchaseTaxDocs(restaurantId, from, to),
-    loadExpenseTaxDocs(restaurantId, from, to),
+    loadSaleTaxDocs(restaurantId, biz.from, biz.to),
+    loadPurchaseTaxDocs(restaurantId, biz.from, biz.to),
+    loadExpenseTaxDocs(restaurantId, cal.from, cal.to),
     loadCreditNoteTaxDocs(restaurantId, period.desde, period.hasta),
     loadTaxAccounts(restaurantId, RETENTION_PREFIXES, codes),
-    loadTaxLedgerLines(restaurantId, from, to, RETENTION_PREFIXES, codes),
+    loadTaxLedgerLines(restaurantId, cal.from, cal.to, RETENTION_PREFIXES, codes),
   ]);
   return buildTaxesDetail({ sales, purchases, expenses, ledgerLines, accounts, conceptsByCode, creditNotes });
 }

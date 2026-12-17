@@ -84,7 +84,7 @@ export function MatchStatusChip({ existing }: { existing: boolean }) {
     <span
       className={
         "px-2 h-5 inline-flex items-center rounded-full text-[10px] font-medium shrink-0 whitespace-nowrap " +
-        (existing ? "bg-[#2E7D32]/15 text-[#2E7D32]" : "bg-[#2563EB]/12 text-[#2563EB]")
+        (existing ? "bg-[#2E7D32]/15 text-[#2E7D32]" : "bg-op-info/12 text-op-info")
       }
     >
       {t(existing ? "invReviewStatusExisting" : "invReviewStatusNew")}
@@ -435,13 +435,8 @@ function StatusChips({ line: l, needsReview, compact = false }: { line: InvoiceR
   const t = useTranslations("opErp");
   return (
     <span className="inline-flex items-center gap-1 shrink-0">
-      {l.matchedBy === "ai" && !compact && (
-        <span className="px-1.5 h-5 inline-flex items-center rounded-full text-[10px] font-medium bg-[#2563EB]/12 text-[#2563EB] whitespace-nowrap">
-          {t("invDecideAiChip")}
-        </span>
-      )}
       {!l.ingredientId && !l.confirmedNew && !l.pendingDecision ? (
-        <span className="px-2 h-5 inline-flex items-center rounded-full text-[10px] font-medium border border-[#2563EB]/50 text-[#2563EB] whitespace-nowrap">
+        <span className="px-2 h-5 inline-flex items-center rounded-full text-[10px] font-medium border border-op-info/50 text-op-info whitespace-nowrap">
           {t("invNewStatus")}
         </span>
       ) : l.pendingDecision ? (

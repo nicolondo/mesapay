@@ -5,7 +5,14 @@ import { fixReviewPriceAsTotal, resolveReviewInvoice, reviewLineQtyBase, type In
 import { prefillInvoiceDiscounts } from "@/lib/erp/invoiceDiscount";
 import { applyInvoiceSupplierMatch, resetInvoiceSupplier } from "@/lib/erp/invoiceReviewAlias";
 import { prepareCatalog, type IngredientCandidate } from "@/lib/erp/ingredientCandidates";
-import { applyAiDecision, applyServerSimilar, confirmNewBlock, inNewBlock, undecidedLines } from "@/lib/erp/invoiceReviewDecision";
+import {
+  applyAiDecision,
+  applyServerSimilar,
+  confirmNewBlock,
+  inNewBlock,
+  similarNewLines,
+  undecidedLines,
+} from "@/lib/erp/invoiceReviewDecision";
 import { NewIngredientsBlock } from "./NewIngredientsBlock";
 import type { AiLineDecision } from "@/lib/erp/invoiceCandidateAiShared";
 import { initialInvoicePrice, parseInvoiceTaxPct, type InvoiceTaxBasis } from "@/lib/erp/invoiceAmounts";
@@ -1864,7 +1871,8 @@ function InvoiceReviewSheet({
   function focusNewBlock() {
     requestAnimationFrame(() => {
       const block = document.querySelector<HTMLElement>('[data-testid="new-ingredients-block"]');
-      block?.scrollIntoView({ block: "center", behavior: "smooth" });
+      // «start» + scroll-mt del bloque: queda debajo de la cabecera fija.
+      block?.scrollIntoView({ block: "start", behavior: "smooth" });
       block?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
     });
   }
@@ -1873,7 +1881,9 @@ function InvoiceReviewSheet({
   function focusDecision(key: number) {
     requestAnimationFrame(() => {
       const panel = document.querySelector<HTMLElement>(`[data-decision-key="${key}"]`);
-      panel?.scrollIntoView({ block: "center", behavior: "smooth" });
+      // «start» + scroll-mt del panel: la cabecera fija de la tabla no tapa
+      // sus botones (un panel alto centrado quedaba cortado por arriba).
+      panel?.scrollIntoView({ block: "start", behavior: "smooth" });
       panel?.querySelector<HTMLElement>("button, input")?.focus({ preventScroll: true });
     });
   }
@@ -1907,6 +1917,16 @@ function InvoiceReviewSheet({
       focusDecision(undecided[0].key);
       return;
     }
+    // Dos líneas nuevas que parecen el mismo insumo: una persona decide si es
+    // uno solo o son dos. La segunda vuelve al bloque, donde está el aviso.
+    const pairs = similarNewLines(lines);
+    if (pairs.length > 0) {
+      const back = new Set(pairs.map((p) => p.b));
+      setLines((previous) => previous.map((line) => (back.has(line.key) ? { ...line, confirmedNew: false } : line)));
+      setNewWarn(true);
+      focusNewBlock();
+      return;
+    }
     // Nada se crea en silencio: los insumos nuevos se confirman en su bloque.
     if (lines.some(inNewBlock)) {
       setNewWarn(true);
@@ -1922,6 +1942,7 @@ function InvoiceReviewSheet({
       newIngredientMeasureKind?: MeasureKind;
       confirmedNew?: boolean;
       acknowledgedCandidateIds?: string[];
+      distinctFromLines?: number[];
       qtyBase: number;
       expectedCostCents: number;
       taxPct: number;
@@ -1978,6 +1999,10 @@ function InvoiceReviewSheet({
               // «es nuevo» lo recuerda para este proveedor.
               sourceLineIndex: l.sourceLineIndex,
               ...(l.confirmedNew ? { confirmedNew: true, acknowledgedCandidateIds: (l.acknowledgedIds ?? []).slice(0, 50) } : {}),
+              // Otras líneas nuevas confirmadas como insumos distintos de esta.
+              ...(l.distinctFromKeys?.length
+                ? { distinctFromLines: l.distinctFromKeys.map((key) => payloadKeys.indexOf(key)).filter((i) => i >= 0) }
+                : {}),
               qtyBase,
               expectedCostCents: amounts.netCents,
               taxPct: l.taxPct,
@@ -2032,6 +2057,18 @@ function InvoiceReviewSheet({
             typeof item.index === "number" && payloadKeys[item.index] != null ? [payloadKeys[item.index]] : []));
           setLines((previous) => previous.map((line) => (keys.has(line.key) ? { ...line, confirmedNew: false, pendingDecision: false } : line)));
           setErr(t("invNewErrUnconfirmed"));
+          focusNewBlock();
+          return;
+        }
+        // Dos líneas nuevas parecen el mismo insumo (p. ej., otra versión de
+        // la pantalla): la segunda vuelve al bloque, con el aviso.
+        if (j?.error === "similar_new_lines" && Array.isArray(j.lines)) {
+          const keys = new Set((j.lines as { index?: unknown }[]).flatMap((item) =>
+            typeof item.index === "number" && payloadKeys[item.index] != null ? [payloadKeys[item.index]] : []));
+          setLines((previous) => previous.map((line) => (keys.has(line.key)
+            ? { ...line, confirmedNew: false, pendingDecision: false, distinctFromKeys: [] }
+            : line)));
+          setErr(t("invNewErrPairs"));
           focusNewBlock();
           return;
         }
@@ -2151,7 +2188,7 @@ function InvoiceReviewSheet({
                   </span>
                 )}
                 {matchCounts.toCreate > 0 && (
-                  <span className="px-2 h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-[#2563EB]/12 text-[#2563EB]">
+                  <span className="px-2 h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-op-info/12 text-op-info">
                     {t("invReviewSummaryNew", { count: matchCounts.toCreate })}
                   </span>
                 )}

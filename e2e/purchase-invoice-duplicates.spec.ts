@@ -182,6 +182,14 @@ test("una línea parecida queda por decidir: ver candidatos, bloqueo, elegir exi
   await dialog(page).getByRole("button", { name: t.invReviewModeDraft, exact: true }).click();
   await dialog(page).getByRole("button", { name: t.invReviewConfirm, exact: true }).click();
   await expect(dialog(page).getByRole("alert").filter({ hasText: "Faltan decidir 2 líneas" })).toBeVisible();
+  // El foco queda en la decisión pendiente, visible y no tapado por la cabecera fija de la tabla.
+  await expect.poll(() => page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null;
+    if (!el || !el.closest("[data-decision-key]")) return "sin foco en la decisión";
+    const box = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + Math.min(12, box.width / 2), box.top + Math.min(8, box.height / 2));
+    return hit && (hit === el || el.contains(hit)) ? "visible" : `tapado por ${hit?.tagName}`;
+  }), { timeout: 5_000 }).toBe("visible");
   await expect.poll(() => wine.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   expect(await db.purchaseInvoiceUpload.findUniqueOrThrow({ where: { id: upload.id } })).toMatchObject({ status: "pending" });
   await shot(page, "02-bloqueo-al-confirmar");
@@ -308,7 +316,34 @@ test("nada se crea en silencio: los insumos nuevos se confirman juntos en su blo
 
   const order = await confirm(page, upload.id);
   const created = await db.ingredient.findMany({ where: { restaurantId: f.restaurant.id, id: { in: order.items.map((i) => i.ingredientId) } }, orderBy: { name: "asc" } });
-  expect(created.map((i) => i.name)).toEqual(["Bolsa basura negra 90x110", "Huevos aa", "Toalla de cocina"]);
+  // Nombre limpio: mayúscula inicial en palabras largas, siglas cortas como venían.
+  expect(created.map((i) => i.name)).toEqual(["Bolsa Basura Negra 90X110", "Huevos AA", "Toalla de cocina"]);
   // La decisión queda recordada: la próxima factura del proveedor las empareja solas.
   expect(await db.supplierInvoiceAlias.count({ where: { supplierId: f.supplier.id } })).toBe(3);
+});
+
+test("dos líneas nuevas que parecen el mismo insumo: el bloque pregunta «uno solo o dos» antes de crear", async ({ page }) => {
+  const f = await setup(page);
+  const { upload } = await f.openInvoice(["PIMIENTA GUAYABITA", "PIMIENTA GUAYAVITA", "SAL MARINA"]);
+  const block = dialog(page).getByTestId("new-ingredients-block");
+  const pair = block.getByTestId("new-ingredients-pair");
+  await expect(pair).toHaveCount(1);
+  await expect(pair).toContainText(t.invNewPairTitle);
+  await expect(pair).toContainText("«Pimienta Guayabita»");
+  await expect(pair).toContainText("«Pimienta Guayavita»");
+  // Las dos filas en duda no salen con el botón: solo la sal.
+  await expect(block.getByTestId("new-ingredients-create")).toHaveText("Crear este insumo");
+  await pair.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await shot(page, "08-dos-lineas-iguales");
+
+  await pair.getByRole("button", { name: t.invNewPairOne, exact: true }).click();
+  await expect(block.getByTestId("new-ingredients-pair")).toHaveCount(0);
+  await expect(block.getByTestId("new-ingredients-create")).toHaveText("Crear estos 3 insumos");
+  await block.getByTestId("new-ingredients-create").click();
+  const order = await confirm(page, upload.id);
+  const ids = [...new Set(order.items.map((i) => i.ingredientId))];
+  const created = await db.ingredient.findMany({ where: { id: { in: ids } }, orderBy: { name: "asc" } });
+  // Tres líneas, dos insumos: la pimienta una sola vez.
+  expect(order.items).toHaveLength(3);
+  expect(created.map((i) => i.name)).toEqual(["Pimienta Guayabita", "Sal Marina"]);
 });

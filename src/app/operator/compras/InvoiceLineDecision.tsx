@@ -19,7 +19,7 @@ import {
   reopenDecision,
 } from "@/lib/erp/invoiceReviewDecision";
 import { chooseInvoiceIngredient } from "@/lib/erp/invoiceReviewAlias";
-import { cleanIngredientName, findIngredientCandidates } from "@/lib/erp/ingredientCandidates";
+import { cleanIngredientName, findIngredientCandidates, VISIBLE_CANDIDATES } from "@/lib/erp/ingredientCandidates";
 import { inputCls, type IngredientRef } from "./shared";
 import { ArchivedBadge, CandidateFacts, unitSymbols } from "./SimilarIngredientsNotice";
 
@@ -60,6 +60,7 @@ export function InvoiceLineDecision({ line: l, catalog, ingredients, aiBusy, onC
   const [query, setQuery] = useState("");
   const [restoring, setRestoring] = useState<string | null>(null);
   const [restoreFailed, setRestoreFailed] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const warnings = useMemo(() => newNameWarnings(l, catalog), [l, catalog]);
   const candidates = l.candidates ?? [];
   const suggestion = l.aiSuggestion;
@@ -83,7 +84,12 @@ export function InvoiceLineDecision({ line: l, catalog, ingredients, aiBusy, onC
     onChange(chooseCandidate(l, candidate));
   }
 
-  const panel = "rounded-xl border border-terracotta/40 bg-terracotta/[0.06] p-3 space-y-2";
+  // Los que evaluó la IA son los mismos que se ven: los primeros
+  // VISIBLE_CANDIDATES y el resto tras «Ver N más» (el sugerido, siempre).
+  const visible = candidates.filter((c, i) => showAll || i < VISIBLE_CANDIDATES || aiBacks(c.id));
+  const hidden = candidates.length - visible.length;
+  // scroll-mt: al llevar el foco aquí, la cabecera fija de la tabla no lo tapa.
+  const panel = "scroll-mt-28 rounded-xl border border-terracotta/40 bg-terracotta/[0.06] p-3 space-y-2";
 
   // «Es un insumo nuevo» (o un nombre nuevo que se parece a otro): nombre y avisos.
   if (!l.pendingDecision) {
@@ -140,7 +146,7 @@ export function InvoiceLineDecision({ line: l, catalog, ingredients, aiBusy, onC
       </div>
       {aiBusy && !suggestion && <p role="status" className="text-[11px] text-op-muted">{t("invDecideAiThinking")}</p>}
       <ul className="space-y-1.5">
-        {candidates.map((c) => (
+        {visible.map((c) => (
           <li key={c.id}>
             <button type="button" onClick={() => void pick(c)} disabled={restoring != null}
               data-testid="invoice-candidate"
@@ -149,7 +155,7 @@ export function InvoiceLineDecision({ line: l, catalog, ingredients, aiBusy, onC
                 <span className="text-sm font-medium break-words">{c.name}</span>
                 {!c.active && <ArchivedBadge />}
                 {aiBacks(c.id) && (
-                  <span className="px-1.5 h-5 inline-flex items-center rounded-full text-[10px] font-medium bg-[#2563EB]/12 text-[#2563EB] whitespace-nowrap">
+                  <span className="px-1.5 h-5 inline-flex items-center rounded-full text-[10px] font-medium bg-op-info/12 text-op-info whitespace-nowrap">
                     {t("invDecideAiChip")}
                   </span>
                 )}
@@ -159,12 +165,18 @@ export function InvoiceLineDecision({ line: l, catalog, ingredients, aiBusy, onC
               </span>
               <CandidateFacts candidate={c} />
               {aiBacks(c.id) && suggestion?.reason && (
-                <span className="block mt-0.5 text-[11px] leading-snug text-[#2563EB]">{suggestion.reason}</span>
+                <span className="block mt-0.5 text-[11px] leading-snug text-op-info">{suggestion.reason}</span>
               )}
             </button>
           </li>
         ))}
       </ul>
+      {hidden > 0 && (
+        <button type="button" data-testid="invoice-candidates-more" onClick={() => setShowAll(true)}
+          className="text-[11px] font-medium text-op-muted hover:text-ink min-h-[32px]">
+          {t("invDecideShowMore", { count: hidden })}
+        </button>
+      )}
       {restoreFailed && <p role="alert" className="text-xs text-danger">{t("simRestoreFailed")}</p>}
       {searching && (
         <div>

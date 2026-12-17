@@ -5,13 +5,25 @@
 // revisan el nombre limpio y la unidad y se confirman juntas con un solo
 // botón; cualquiera se puede corregir («Buscar un insumo existente»). Si una
 // línea tiene insumos del «mismo tipo de producto», se ven aquí para elegirlos.
+// Dos líneas nuevas que parecen el mismo insumo («Limon tahiti» y «Limon
+// taiti») piden decidir «uno solo o dos» antes de crear; una fila con un aviso
+// pendiente no sale con el botón.
 import { useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import type { MeasureKind } from "@/lib/erp/units";
 import type { IngredientCandidate, PreparedCatalog } from "@/lib/erp/ingredientCandidates";
 import type { InvoiceReviewLine } from "@/lib/erp/invoiceReviewLine";
 import { chooseInvoiceIngredient } from "@/lib/erp/invoiceReviewAlias";
-import { acknowledgeDistinct, chooseCandidate, inNewBlock, newNameWarnings } from "@/lib/erp/invoiceReviewDecision";
+import {
+  acknowledgeDistinct,
+  chooseCandidate,
+  inNewBlock,
+  markDistinctLines,
+  newBlockReady,
+  newNameWarnings,
+  sameAsLine,
+  similarNewLines,
+} from "@/lib/erp/invoiceReviewDecision";
 import { inputCls, type IngredientRef } from "./shared";
 import { ArchivedBadge, CandidateFacts, unitSymbols } from "./SimilarIngredientsNotice";
 import { searchIngredients } from "./InvoiceLineDecision";
@@ -29,21 +41,54 @@ type Props = {
 export function NewIngredientsBlock({ lines, catalog, ingredients, onChange, onConfirm, onRestore }: Props) {
   const t = useTranslations("opErp");
   const rows = lines.filter(inNewBlock);
+  const ready = useMemo(() => newBlockReady(lines, catalog), [lines, catalog]);
+  const rowKeys = new Set(rows.map((l) => l.key));
+  const byKey = new Map(lines.map((l) => [l.key, l]));
+  const pairs = similarNewLines(lines).filter((p) => rowKeys.has(p.a) || rowKeys.has(p.b));
   if (rows.length === 0) return null;
-  const ready = rows.filter((l) => l.ingredientName.trim());
+  const waiting = rows.length - ready.length;
   return (
     <section data-testid="new-ingredients-block" aria-labelledby="new-ingredients-title"
-      className="rounded-2xl border border-[#2563EB]/35 bg-[#2563EB]/[0.05] p-3 sm:p-4 space-y-3">
+      className="scroll-mt-28 rounded-2xl border border-op-info/35 bg-op-info/[0.05] p-3 sm:p-4 space-y-3">
       <div>
         <h3 id="new-ingredients-title" className="text-sm font-medium">{t("invNewBlockTitle", { count: rows.length })}</h3>
         <p className="text-[11px] text-op-muted">{t("invNewBlockHint")}</p>
       </div>
+      {pairs.map((p) => {
+        const a = byKey.get(p.a);
+        const b = byKey.get(p.b);
+        if (!a || !b) return null;
+        return (
+          <div key={`${p.a}-${p.b}`} role="alert" data-testid="new-ingredients-pair"
+            className="rounded-xl border border-terracotta/40 bg-terracotta/[0.06] p-2.5 space-y-2">
+            <p className="text-xs font-medium text-terracotta">{t("invNewPairTitle")}</p>
+            <ul className="text-sm space-y-0.5">
+              {[a, b].map((l) => (
+                <li key={l.key} className="break-words">
+                  «{l.ingredientName.trim()}» <span className="font-mono text-[10px] text-op-muted">{unitSymbols(l.measureKind)}</span>
+                </li>
+              ))}
+            </ul>
+            <span className="flex flex-wrap gap-1.5">
+              <button type="button" className="mp-btn mp-btn--secondary mp-btn--sm" onClick={() => onChange(b.key, sameAsLine(b, a))}>
+                {t("invNewPairOne")}
+              </button>
+              <button type="button" className="mp-btn mp-btn--secondary mp-btn--sm" onClick={() => onChange(b.key, markDistinctLines(b, a.key))}>
+                {t("invNewPairTwo")}
+              </button>
+            </span>
+          </div>
+        );
+      })}
       <ul className="space-y-2">
         {rows.map((l) => (
           <NewRow key={l.key} line={l} catalog={catalog} ingredients={ingredients}
             onChange={(changes) => onChange(l.key, changes)} onRestore={onRestore} />
         ))}
       </ul>
+      {waiting > 0 && ready.length > 0 && (
+        <p className="text-[11px] text-op-muted">{t("invNewBlockWaiting", { count: waiting })}</p>
+      )}
       <button type="button" data-testid="new-ingredients-create" disabled={ready.length === 0}
         onClick={() => onConfirm(ready.map((l) => l.key))}
         className="mp-btn mp-btn--primary w-full sm:w-auto">
@@ -131,7 +176,7 @@ function NewRow({ line: l, catalog, ingredients, onChange, onRestore }: {
                   <span className="font-mono text-[10px] text-op-muted">{unitSymbols(c.measureKind)}</span>
                   {!c.active && <ArchivedBadge />}
                   {aiBacks(c.id) && (
-                    <span className="px-1.5 h-5 inline-flex items-center rounded-full text-[10px] font-medium bg-[#2563EB]/12 text-[#2563EB] whitespace-nowrap">
+                    <span className="px-1.5 h-5 inline-flex items-center rounded-full text-[10px] font-medium bg-op-info/12 text-op-info whitespace-nowrap">
                       {t("invDecideAiChip")}
                     </span>
                   )}
@@ -139,6 +184,9 @@ function NewRow({ line: l, catalog, ingredients, onChange, onRestore }: {
               </li>
             ))}
           </ul>
+          {l.aiSuggestion?.reason && sameKind.some((c) => aiBacks(c.id)) && (
+            <p className="text-[11px] leading-snug text-op-info">{l.aiSuggestion.reason}</p>
+          )}
         </div>
       )}
       {restoreFailed && <p role="alert" className="text-xs text-danger">{t("simRestoreFailed")}</p>}

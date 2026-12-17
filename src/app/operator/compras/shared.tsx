@@ -9,6 +9,8 @@ import { useEffect, useId, useState } from "react";
 import { useTranslations } from "next-intl";
 import { BARCODE_MAX_LENGTH } from "@/lib/erp/barcode";
 import { DISPLAY_UNITS, MEASURE_KINDS, type MeasureKind } from "@/lib/erp/units";
+import type { IngredientCandidate } from "@/lib/erp/ingredientCandidates";
+import { parseSimilarCandidates, SimilarIngredientsNotice } from "./SimilarIngredientsNotice";
 
 export type SupplierRef = { id: string; name: string; taxId?: string | null };
 
@@ -212,7 +214,7 @@ export function SupplierInlineForm({
         </button>
         <button
           type="button"
-          onClick={create}
+          onClick={() => void create()}
           disabled={busy || name.trim() === ""}
           className="mp-btn mp-btn--sm mp-btn--primary"
         >
@@ -286,9 +288,11 @@ export function IngredientInlineForm({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [conflict, setConflict] = useState<IngredientConflict | null>(null);
+  // «Ya existe uno parecido» (409 similar_exists): se ofrece usarlo o crear igual.
+  const [similar, setSimilar] = useState<IngredientCandidate[] | null>(null);
   const note = categoryNote?.(category.trim()) ?? null;
 
-  async function create() {
+  async function create(similarConfirmed?: string[]) {
     const trimmed = name.trim();
     if (!trimmed) {
       setErr(t("errLineInvalid"));
@@ -296,6 +300,7 @@ export function IngredientInlineForm({
     }
     setErr(null);
     setConflict(null);
+    setSimilar(null);
     setBusy(true);
     let r: Response;
     try {
@@ -305,6 +310,7 @@ export function IngredientInlineForm({
         body: JSON.stringify({
           name: trimmed,
           measureKind,
+          ...(similarConfirmed?.length ? { similarConfirmed } : {}),
           category: category.trim() || undefined,
           // Crudo: la API es la que limpia lo que teclea el lector.
           ...(withBarcode && barcode.trim() ? { barcode } : {}),
@@ -317,7 +323,12 @@ export function IngredientInlineForm({
     }
     setBusy(false);
     if (!r.ok) {
-      const j = (await r.json().catch(() => ({}))) as { error?: string; existing?: unknown; owner?: unknown };
+      const j = (await r.json().catch(() => ({}))) as { error?: string; existing?: unknown; owner?: unknown; candidates?: unknown };
+      const candidates = j.error === "similar_exists" ? parseSimilarCandidates(j.candidates) : [];
+      if (candidates.length) {
+        setSimilar(candidates);
+        return;
+      }
       const existing = j.error === "name_taken" ? conflictIngredient(j.existing) : j.error === "barcode_taken" ? conflictIngredient(j.owner) : null;
       if (existing && conflictActions) {
         const kind = j.error === "name_taken" ? "name" : "barcode";
@@ -354,7 +365,7 @@ export function IngredientInlineForm({
         <input
           type="text"
           value={name}
-          onChange={(e) => { setName(e.target.value); setConflict(null); }}
+          onChange={(e) => { setName(e.target.value); setConflict(null); setSimilar(null); }}
           placeholder={t("namePlaceholder")}
           maxLength={120}
           className={inputCls}
@@ -407,6 +418,11 @@ export function IngredientInlineForm({
         </Field>
       )}
       {err && <div role="alert" className="text-xs text-danger">{err}</div>}
+      {similar && (
+        <SimilarIngredientsNotice candidates={similar} busy={busy}
+          onUse={(c) => onCreated({ id: c.id, name: c.name, measureKind: c.measureKind, active: true })}
+          onCreateAnyway={() => void create(similar.map((c) => c.id))} />
+      )}
       {conflict && conflictActions?.(conflict, busy)}
       <div className="flex items-center justify-end gap-2">
         <button
@@ -418,7 +434,7 @@ export function IngredientInlineForm({
         </button>
         <button
           type="button"
-          onClick={create}
+          onClick={() => void create()}
           disabled={busy || name.trim() === ""}
           className="mp-btn mp-btn--sm mp-btn--primary"
         >

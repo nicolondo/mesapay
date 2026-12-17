@@ -9784,7 +9784,7 @@
     "simRestoreFailed": "The ingredient couldn't be restored. Please try again.",
     "simPossibleVariant": "Possibly a different variant",
     "simReasonSameName": "Same name",
-    "simReasonSameCore": "Same product, without pack or size words",
+    "simReasonSameCore": "Same product, written differently",
     "simReasonSpelling": "Spelled similarly",
     "simReasonAbbreviation": "Abbreviated name",
     "simReasonExtraWords": "The invoice has extra words",

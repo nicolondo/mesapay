@@ -9784,7 +9784,7 @@
     "simRestoreFailed": "No se pudo restaurar el insumo. Inténtalo de nuevo.",
     "simPossibleVariant": "Posible variante distinta",
     "simReasonSameName": "Mismo nombre",
-    "simReasonSameCore": "Mismo producto, sin empaque ni medidas",
+    "simReasonSameCore": "Mismo producto, escrito distinto",
     "simReasonSpelling": "Se escribe parecido",
     "simReasonAbbreviation": "Nombre abreviado",
     "simReasonExtraWords": "La factura trae palabras de más",

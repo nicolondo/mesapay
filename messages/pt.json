@@ -9784,7 +9784,7 @@
     "simRestoreFailed": "Não foi possível restaurar o insumo. Tente de novo.",
     "simPossibleVariant": "Possível variante diferente",
     "simReasonSameName": "Mesmo nome",
-    "simReasonSameCore": "Mesmo produto, sem embalagem nem medidas",
+    "simReasonSameCore": "Mesmo produto, escrito diferente",
     "simReasonSpelling": "Escrita parecida",
     "simReasonAbbreviation": "Nome abreviado",
     "simReasonExtraWords": "A nota tem palavras a mais",

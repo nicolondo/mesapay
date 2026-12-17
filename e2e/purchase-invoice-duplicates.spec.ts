@@ -226,16 +226,16 @@ test("«Es un insumo nuevo»: nombre limpio, aviso si se parece a otro, crea uno
   await expect(panels(page)).toHaveCount(1);
   await panels(page).getByTestId("invoice-decide-new").click();
   const name = panels(page).getByLabel(t.invDecideNewName, { exact: true });
-  await expect(name).toHaveValue("Angelica zapata malbec reserva 750 ml");
+  await expect(name).toHaveValue("Angelica Zapata Malbec Reserva 750 ml");
   // Un nombre que se parece a otro insumo vuelve a avisar.
   await name.fill("Servilletas de mesa");
   await expect(panels(page).getByText(t.invDecideNameWarning)).toBeVisible();
   await panels(page).evaluate((el) => el.scrollIntoView({ block: "center" }));
   await shot(page, "04-aviso-al-crear");
-  await name.fill("Angelica zapata malbec reserva 750 ml");
+  await name.fill("Angelica Zapata Malbec Reserva 750 ml");
   await expect(panels(page).getByText(t.invDecideNameWarning)).toHaveCount(0);
   const order = await confirm(page, upload.id);
-  const created = await db.ingredient.findFirstOrThrow({ where: { restaurantId: f.restaurant.id, name: "Angelica zapata malbec reserva 750 ml" } });
+  const created = await db.ingredient.findFirstOrThrow({ where: { restaurantId: f.restaurant.id, name: "Angelica Zapata Malbec Reserva 750 ml" } });
   expect(order.items.map((i) => i.ingredientId)).toEqual([created.id]);
   expect(await db.ingredient.count({ where: { restaurantId: f.restaurant.id } })).toBe(6);
   expect((await db.supplierInvoiceAlias.findMany({ where: { supplierId: f.supplier.id } })).map((a) => a.ingredientId)).toEqual([created.id]);

@@ -12,6 +12,7 @@ export const API_CONFIRM_ERROR_KEYS: Record<string, string> = {
   ingredient_not_found: "invReviewErrIngredientNotFound",
   ingredient_archived: "invReviewErrIngredientArchived",
   ingredient_name_taken: "invReviewErrIngredientNameTaken",
+  similar_ingredient: "invDecideErrServer",
   no_lines: "invReviewErrNoLines",
   not_found: "invReviewErrNotFound",
   not_pending: "invReviewErrNotPending",

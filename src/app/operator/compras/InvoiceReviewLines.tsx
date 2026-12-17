@@ -13,6 +13,7 @@ import { formatMoney, numberFormatter } from "@/lib/format";
 import { MoneyInput } from "@/components/MoneyInput";
 import { sanitizeDecimalInput } from "@/lib/decimalInput";
 import { chooseInvoiceIngredient } from "@/lib/erp/invoiceReviewAlias";
+import { chooseCandidate } from "@/lib/erp/invoiceReviewDecision";
 import {
   reviewLineAmounts,
   reviewLineDiscountDetail,
@@ -29,6 +30,8 @@ import { InvoiceLineTaxToggle } from "./InvoiceLineTaxToggle";
 import { controlCls } from "./oc/cells";
 import { useMediaQuery } from "./oc/useMediaQuery";
 import { Field, inputCls, type IngredientRef } from "./shared";
+import { InvoiceLineDecision, showsDecision } from "./InvoiceLineDecision";
+import type { IngredientCandidate, PreparedCatalog } from "@/lib/erp/ingredientCandidates";
 
 /** La tabla de una fila por ítem necesita ~1.150 px. */
 export const INVOICE_TABLE_QUERY = "(min-width: 1280px)";
@@ -45,6 +48,11 @@ type Props = {
   onChange: (key: number, changes: Partial<InvoiceReviewLine>) => void;
   onRemove: (key: number) => void;
   columns: { iva: InvoiceColumnInfo; consumo: InvoiceColumnInfo };
+  /** Catálogo completo (también archivados) para avisar de parecidos. */
+  catalog: PreparedCatalog | null;
+  /** La IA está revisando las líneas por decidir. */
+  aiBusy: boolean;
+  onRestore: (candidate: IngredientCandidate) => Promise<boolean>;
 };
 
 const SCOPE_LABEL: Record<TaxCellScope, string> = {
@@ -92,7 +100,7 @@ function lineView(l: InvoiceReviewLine) {
   const validQty = Number.isFinite(quantity) && quantity > 0;
   const unitCents = l.amountKind === "unit" ? cost : cost != null && validQty ? Math.round(cost / quantity) : null;
   const lineCents = l.amountKind === "line" ? cost : cost != null && validQty ? Math.round(cost * quantity) : null;
-  const needsReview = amounts == null || l.taxBasis === "unknown" || l.taxPct == null
+  const needsReview = amounts == null || l.pendingDecision === true || l.taxBasis === "unknown" || l.taxPct == null
     || (l.incNeedsReview === true && !l.incAmount.trim())
     || (l.arithmeticDiffCents != null && l.arithmeticDiffCents !== 0)
     || l.aliasUnavailable === true || reviewLineQtyBase(l) == null
@@ -247,6 +255,15 @@ function TableRow({ line: l, index, ...props }: Props & { line: InvoiceReviewLin
           <RemoveButton onRemove={() => props.onRemove(l.key)} label={t("invReviewRemoveLine")} />
         </td>
       </tr>
+      {showsDecision(l, props.catalog) && (
+        <tr>
+          <td className="border-b border-op-border" />
+          <td colSpan={11} className="px-1 pb-3 pt-1 border-b border-op-border">
+            <InvoiceLineDecision line={l} catalog={props.catalog} ingredients={props.ingredients} aiBusy={props.aiBusy}
+              onChange={change} onRestore={props.onRestore} />
+          </td>
+        </tr>
+      )}
       {open && (
         <tr id={detailsId}>
           <td className="border-b border-op-border" />
@@ -323,6 +340,12 @@ function CompactRow({ line: l, index, ...props }: Props & { line: InvoiceReviewL
           onChange={(incAmount) => change({ incAmount })}
           className={COMPACT_INPUT + " text-right tabular-nums" + (l.incNeedsReview && !l.incAmount.trim() ? " border-terracotta/60 bg-terracotta/5" : "")} />
       </div>
+      {showsDecision(l, props.catalog) && (
+        <div className="pl-8 pt-2">
+          <InvoiceLineDecision line={l} catalog={props.catalog} ingredients={props.ingredients} aiBusy={props.aiBusy}
+            onChange={change} onRestore={props.onRestore} />
+        </div>
+      )}
       {open && (
         <div id={detailsId} className="pl-8 pt-2 pb-2">
           <LineDetails line={l} {...props} wide={false} />
@@ -412,7 +435,16 @@ function StatusChips({ line: l, needsReview, compact = false }: { line: InvoiceR
   const t = useTranslations("opErp");
   return (
     <span className="inline-flex items-center gap-1 shrink-0">
-      {needsReview || l.lowConfidence ? (
+      {l.matchedBy === "ai" && !compact && (
+        <span className="px-1.5 h-5 inline-flex items-center rounded-full text-[10px] font-medium bg-[#2563EB]/12 text-[#2563EB] whitespace-nowrap">
+          {t("invDecideAiChip")}
+        </span>
+      )}
+      {l.pendingDecision ? (
+        <span data-testid="invoice-line-pending" className="px-2 h-5 inline-flex items-center rounded-full text-[10px] font-medium bg-terracotta text-bone whitespace-nowrap">
+          {t("invDecideStatus")}
+        </span>
+      ) : needsReview || l.lowConfidence ? (
         <span className="px-2 h-5 inline-flex items-center rounded-full text-[10px] font-medium bg-terracotta/12 text-terracotta whitespace-nowrap">
           {t("invRowNeedsReview")}
         </span>
@@ -470,7 +502,7 @@ function LineDetails({
               ) : (
                 ingMatches.map((i) => (
                   <button key={i.id} type="button"
-                    onClick={() => { change(chooseInvoiceIngredient(l, i)); setPicking(false); setIngQ(""); }}
+                    onClick={() => { change(chooseCandidate(l, i)); setPicking(false); setIngQ(""); }}
                     className="w-full min-h-[40px] px-3 py-1.5 text-left text-sm hover:bg-op-bg border-b border-op-border last:border-b-0">
                     <span>{i.name}</span>
                     <span className="font-mono text-[10px] text-op-muted ml-2">{unitSymbols(i.measureKind)}</span>

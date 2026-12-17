@@ -1,4 +1,5 @@
 import { selectReviewIngredient, type InvoiceReviewLine } from "./invoiceReviewLine";
+import type { IngredientCandidate } from "./ingredientCandidates";
 
 type IngredientChoice = {
   id: string | null;
@@ -11,6 +12,8 @@ export type ReviewSupplierMatch = {
     | { kind: "suggest_create"; name: string };
   matchSource?: "alias" | "name";
   aliasUnavailable?: boolean;
+  decision?: "auto" | "decide" | "new";
+  candidates?: IngredientCandidate[];
 };
 
 /** Only an explicit choice can instruct the server to learn an association. */
@@ -43,7 +46,7 @@ export function resetInvoiceSupplier(line: InvoiceReviewLine): InvoiceReviewLine
 
 /** A late supplier response must not overwrite an operator's manual selection. */
 export function applyInvoiceSupplierMatch(line: InvoiceReviewLine, match: ReviewSupplierMatch): InvoiceReviewLine {
-  if (line.manuallySelected || line.sourceLineIndex == null) return line;
+  if (line.manuallySelected || line.confirmedNew || line.sourceLineIndex == null) return line;
   const ingredient = match.ingredient.kind === "matched" ? match.ingredient.ingredient
     : { id: null, name: match.ingredient.name, measureKind: line.measureKind };
   return {
@@ -51,5 +54,11 @@ export function applyInvoiceSupplierMatch(line: InvoiceReviewLine, match: Review
     matchSource: match.matchSource,
     aliasUnavailable: match.aliasUnavailable ?? false,
     rememberMatch: false,
+    // Con otro proveedor cambian los alias y las pistas: los parecidos y la
+    // recomendación de la IA se recalculan.
+    candidates: match.candidates ?? [],
+    pendingDecision: match.decision === "decide",
+    aiSuggestion: null,
+    matchedBy: undefined,
   };
 }

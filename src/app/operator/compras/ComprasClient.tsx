@@ -4,6 +4,9 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { fixReviewPriceAsTotal, resolveReviewInvoice, reviewLineQtyBase, type InvoiceReviewLine } from "@/lib/erp/invoiceReviewLine";
 import { prefillInvoiceDiscounts } from "@/lib/erp/invoiceDiscount";
 import { applyInvoiceSupplierMatch, resetInvoiceSupplier } from "@/lib/erp/invoiceReviewAlias";
+import { prepareCatalog, type IngredientCandidate } from "@/lib/erp/ingredientCandidates";
+import { applyAiDecision, applyServerSimilar, undecidedLines } from "@/lib/erp/invoiceReviewDecision";
+import type { AiLineDecision } from "@/lib/erp/invoiceCandidateAiShared";
 import { initialInvoicePrice, parseInvoiceTaxPct, type InvoiceTaxBasis } from "@/lib/erp/invoiceAmounts";
 import { inferPurchaseInvoiceTaxBases } from "@/lib/erp/invoiceTaxBasis";
 import { InvoiceTaxColumns, reviewableTaxColumns } from "./InvoiceTaxColumns";
@@ -1008,6 +1011,10 @@ type MatchLine = {
   sourceLineIndex?: number;
   matchSource?: "alias" | "name";
   aliasUnavailable?: boolean;
+  /** Ausentes en respuestas de una versión anterior del servidor. */
+  decision?: "auto" | "decide" | "new";
+  candidates?: IngredientCandidate[];
+  cleanName?: string;
   line: ExtractionLine;
   lowConfidence: boolean;
   ingredient: IngredientMatch;
@@ -1271,6 +1278,8 @@ function matchLineToReviewLine(m: MatchLine, index: number): InvoiceReviewLine {
     rememberMatch: false,
     matchSource: m.matchSource,
     aliasUnavailable: m.aliasUnavailable,
+    candidates: m.candidates ?? [],
+    pendingDecision: m.decision === "decide",
     ingredientId: ing.kind === "matched" ? ing.ingredient.id : null,
     ingredientName:
       ing.kind === "matched" ? ing.ingredient.name : ing.name,
@@ -1381,6 +1390,11 @@ function InvoiceReviewSheet({
 
   // Insumos existentes para el picker "usar existente" (carga diferida).
   const [ingredients, setIngredients] = useState<IngredientRef[] | null>(null);
+  // Todo el catálogo (también archivados): el aviso de parecidos al crear.
+  const [allIngredients, setAllIngredients] = useState<IngredientRef[] | null>(null);
+  const catalog = useMemo(() => allIngredients
+    ? prepareCatalog(allIngredients.map((i) => ({ id: i.id, name: i.name, measureKind: i.measureKind, active: i.active })))
+    : null, [allIngredients]);
   const [ingredientsError, setIngredientsError] = useState(false);
   const [ingredientsAttempt, setIngredientsAttempt] = useState(0);
   useEffect(() => {
@@ -1391,9 +1405,9 @@ function InvoiceReviewSheet({
         if (!r.ok) throw new Error("ingredients_unavailable");
         const j = await r.json();
         if (cancelled) return;
-        setIngredients(
-          ((j.ingredients ?? []) as IngredientRef[]).filter((i) => i.active),
-        );
+        const all = (j.ingredients ?? []) as IngredientRef[];
+        setAllIngredients(all);
+        setIngredients(all.filter((i) => i.active));
       } catch {
         if (!cancelled) setIngredientsError(true);
       }
@@ -1402,6 +1416,65 @@ function InvoiceReviewSheet({
       cancelled = true;
     };
   }, [ingredientsAttempt]);
+
+  /** «Restaurar y usar» un insumo archivado propuesto como parecido. */
+  async function restoreIngredient(candidate: IngredientCandidate): Promise<boolean> {
+    try {
+      const r = await fetch(`/api/operator/ingredients/${encodeURIComponent(candidate.id)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ active: true }),
+      });
+      if (!r.ok) return false;
+      const restored = { id: candidate.id, name: candidate.name, measureKind: candidate.measureKind, active: true };
+      setAllIngredients((all) => all?.map((i) => (i.id === candidate.id ? { ...i, active: true } : i)) ?? all);
+      setIngredients((list) => list && !list.some((i) => i.id === candidate.id) ? [...list, restored] : list);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Recomendación de la IA para las líneas por decidir (una llamada por
+  // factura y proveedor). Si falla o tarda, la revisión sigue igual.
+  const [aiBusy, setAiBusy] = useState(false);
+  const aiAsked = useRef<string | null>(null);
+  const linesRef = useRef<InvoiceReviewLine[]>([]);
+  const askAi = useEffectEvent(async (supplierId: string | null) => {
+    const indexes = linesRef.current
+      .filter((l) => l.pendingDecision && !l.manuallySelected && l.sourceLineIndex != null)
+      .map((l) => l.sourceLineIndex!);
+    const key = `${supplierId ?? ""}|${indexes.join(",")}`;
+    if (indexes.length === 0 || aiAsked.current === key) return;
+    aiAsked.current = key;
+    setAiBusy(true);
+    try {
+      const r = await fetch(`/api/operator/purchase-invoices/${uploadId}/candidates-ai`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ supplierId, sourceLineIndexes: indexes, locale }),
+      });
+      if (!r.ok || aiAsked.current !== key) return;
+      const data = await r.json() as { decisions?: AiLineDecision[] };
+      const decisions = new Map((data.decisions ?? []).map((d) => [d.sourceLineIndex, d]));
+      setLines((previous) => previous.map((line) => {
+        const decision = line.sourceLineIndex == null ? undefined : decisions.get(line.sourceLineIndex);
+        return decision ? applyAiDecision(line, decision) : line;
+      }));
+    } catch {
+      // Sin recomendación: se decide a mano, como siempre.
+    } finally {
+      if (aiAsked.current === key) setAiBusy(false);
+    }
+  });
+
+  useEffect(() => {
+    linesRef.current = lines;
+  });
+  useEffect(() => {
+    if (supplierMatchBusy || supplierMatchError) return;
+    void askAi(supplier?.id ?? null);
+  }, [supplier?.id, supplierMatchBusy, supplierMatchError]);
 
   function retryIngredients() {
     setIngredientsError(false);
@@ -1777,6 +1850,19 @@ function InvoiceReviewSheet({
     return false;
   }
 
+  // Aviso «faltan decidir N líneas»: se calcula en vivo y se va solo al decidir.
+  const [decideWarn, setDecideWarn] = useState(false);
+  const undecidedCount = useMemo(() => undecidedLines(lines, catalog).length, [lines, catalog]);
+
+  /** Lleva la vista y el foco a la decisión pendiente de una línea. */
+  function focusDecision(key: number) {
+    requestAnimationFrame(() => {
+      const panel = document.querySelector<HTMLElement>(`[data-decision-key="${key}"]`);
+      panel?.scrollIntoView({ block: "center", behavior: "smooth" });
+      panel?.querySelector<HTMLElement>("button, input")?.focus({ preventScroll: true });
+    });
+  }
+
   async function confirm() {
     if (busyRef.current || supplierMatchBusy || supplierMatchError) return;
     setErr(null);
@@ -1798,6 +1884,14 @@ function InvoiceReviewSheet({
       setErr(t("invRecAckRequired"));
       return;
     }
+    // Insumos parecidos: ninguna línea por decidir, ningún nombre nuevo que se
+    // parezca a otro sin confirmar. Foco en la primera.
+    const undecided = undecidedLines(lines, catalog);
+    if (undecided.length > 0) {
+      setDecideWarn(true);
+      focusDecision(undecided[0].key);
+      return;
+    }
     // Validación por línea: insumo, cantidad y costo.
     const payloadLines: {
       sourceLineIndex?: number;
@@ -1805,6 +1899,8 @@ function InvoiceReviewSheet({
       ingredientId: string | null;
       newIngredientName?: string;
       newIngredientMeasureKind?: MeasureKind;
+      confirmedNew?: boolean;
+      acknowledgedCandidateIds?: string[];
       qtyBase: number;
       expectedCostCents: number;
       taxPct: number;
@@ -1814,6 +1910,7 @@ function InvoiceReviewSheet({
       discountPct?: number | null;
       discountCents?: number | null;
     }[] = [];
+    const payloadKeys = lines.map((line) => line.key);
     // Con descuento viajan también lista + descuento (#393). El servidor
     // verifica que reproduzcan EXACTAMENTE el neto: nunca lo descuenta otra vez.
     const withDiscounts = resolved.discountCents > 0;
@@ -1856,6 +1953,10 @@ function InvoiceReviewSheet({
               ingredientId: null,
               newIngredientName: l.ingredientName.trim(),
               newIngredientMeasureKind: l.measureKind,
+              // El texto de la factura: la barrera de parecidos lo revisa y
+              // «es nuevo» lo recuerda para este proveedor.
+              sourceLineIndex: l.sourceLineIndex,
+              ...(l.confirmedNew ? { confirmedNew: true, acknowledgedCandidateIds: (l.acknowledgedIds ?? []).slice(0, 50) } : {}),
               qtyBase,
               expectedCostCents: amounts.netCents,
               taxPct: l.taxPct,
@@ -1902,6 +2003,23 @@ function InvoiceReviewSheet({
         const dup = parseDuplicateConflict(j);
         if (dup) {
           setConflict(dup);
+          return;
+        }
+        // Mientras se revisaba apareció un insumo parecido (otra pestaña,
+        // otra factura): esas líneas vuelven a «por decidir».
+        if (j?.error === "similar_ingredient" && Array.isArray(j.lines)) {
+          const byKey = new Map<number, IngredientCandidate[]>();
+          for (const item of j.lines as { index?: unknown; candidates?: unknown }[]) {
+            const key = typeof item.index === "number" ? payloadKeys[item.index] : undefined;
+            if (key != null && Array.isArray(item.candidates)) byKey.set(key, item.candidates as IngredientCandidate[]);
+          }
+          setLines((previous) => previous.map((line) => {
+            const candidates = byKey.get(line.key);
+            return candidates ? applyServerSimilar(line, candidates) : line;
+          }));
+          setErr(t("invDecideErrServer"));
+          const first = lines.find((line) => byKey.has(line.key));
+          if (first) focusDecision(first.key);
           return;
         }
         // Sin clave mapeada: el código crudo del servidor, nunca un error mudo.
@@ -2139,6 +2257,9 @@ function InvoiceReviewSheet({
             onChange={updateLine}
             onRemove={removeLine}
             columns={reviewLineColumns}
+            catalog={catalog}
+            aiBusy={aiBusy}
+            onRestore={restoreIngredient}
           />
 
           <button
@@ -2346,6 +2467,9 @@ function InvoiceReviewSheet({
             onClearRounding={() => setAdjustmentCents(0)}
           />
 
+          {decideWarn && undecidedCount > 0 && (
+            <div role="alert" className="text-xs text-danger">{t("invDecideErrPending", { count: undecidedCount })}</div>
+          )}
           {err && <div role="alert" className="text-xs text-danger">{err}</div>}
           {duplicate && (
             <DuplicateDocumentAlert

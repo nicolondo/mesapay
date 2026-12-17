@@ -1,0 +1,111 @@
+// Decisión sobre insumos parecidos en la revisión de una factura — LÓGICA
+// PURA (navegador y pruebas). Una línea «por decidir» no se puede confirmar
+// hasta que una persona elige un candidato, busca otro o dice «es un insumo
+// nuevo»; un nombre nuevo que se parece a otro insumo vuelve a avisar.
+import { chooseInvoiceIngredient } from "./invoiceReviewAlias";
+import { selectReviewIngredient, type InvoiceReviewLine } from "./invoiceReviewLine";
+import {
+  unacknowledgedStrongCandidates,
+  type CatalogIngredient,
+  type IngredientCandidate,
+  type PreparedCatalog,
+} from "./ingredientCandidates";
+import type { AiLineDecision } from "./invoiceCandidateAiShared";
+
+/** «Es este»: lo elige una persona → se recuerda para el proveedor. */
+export function chooseCandidate(
+  line: InvoiceReviewLine,
+  ingredient: { id: string; name: string; measureKind: InvoiceReviewLine["measureKind"] },
+): InvoiceReviewLine {
+  return { ...chooseInvoiceIngredient(line, ingredient), pendingDecision: false, confirmedNew: false, matchedBy: undefined };
+}
+
+/** «Es un insumo nuevo»: nombre limpio propuesto y los parecidos que vio, confirmados como distintos. */
+export function confirmNewIngredient(line: InvoiceReviewLine, cleanName: string): InvoiceReviewLine {
+  return {
+    ...chooseInvoiceIngredient(line, { id: null, name: cleanName, measureKind: line.measureKind }),
+    pendingDecision: false,
+    confirmedNew: true,
+    matchedBy: undefined,
+    acknowledgedIds: [...new Set([...(line.acknowledgedIds ?? []), ...(line.candidates ?? []).map((c) => c.id)])],
+  };
+}
+
+/** Volver a mostrar los parecidos (deshace «es nuevo» o una elección). */
+export function reopenDecision(line: InvoiceReviewLine): InvoiceReviewLine {
+  return {
+    ...selectReviewIngredient(line, { id: null, name: line.ingredientName, measureKind: line.measureKind }),
+    pendingDecision: true,
+    confirmedNew: false,
+    rememberMatch: false,
+    matchedBy: undefined,
+    acknowledgedIds: [],
+  };
+}
+
+/** «Es distinto» frente a un parecido del nombre nuevo. */
+export function acknowledgeDistinct(line: InvoiceReviewLine, ids: string[]): InvoiceReviewLine {
+  return { ...line, confirmedNew: true, acknowledgedIds: [...new Set([...(line.acknowledgedIds ?? []), ...ids])] };
+}
+
+/**
+ * Aplica la recomendación de la IA a una línea TODAVÍA por decidir (nunca
+ * pisa lo que una persona ya eligió). Solo con `auto` empareja sola — y no
+ * recuerda nada: recordar es una decisión humana.
+ */
+export function applyAiDecision(line: InvoiceReviewLine, decision: AiLineDecision): InvoiceReviewLine {
+  if (!line.pendingDecision || line.manuallySelected || decision.sourceLineIndex !== line.sourceLineIndex) return line;
+  const suggestion = {
+    verdict: decision.verdict, ingredientId: decision.ingredientId, confidence: decision.confidence, reason: decision.reason,
+  };
+  const candidate = decision.ingredientId ? line.candidates?.find((c) => c.id === decision.ingredientId) : undefined;
+  if (decision.auto && candidate && candidate.active && candidate.conflicts.length === 0) {
+    return {
+      ...selectReviewIngredient(line, candidate),
+      pendingDecision: false,
+      rememberMatch: false,
+      matchedBy: "ai",
+      aiSuggestion: suggestion,
+    };
+  }
+  return { ...line, aiSuggestion: candidate || decision.verdict === "none" ? suggestion : null };
+}
+
+/**
+ * Parecidos FUERTES del nombre que se va a crear (y del texto de la factura)
+ * que la persona aún no confirmó como distintos. Misma regla que la barrera
+ * del servidor, para avisar antes de enviar.
+ */
+export function newNameWarnings(
+  line: InvoiceReviewLine,
+  catalog: PreparedCatalog | CatalogIngredient[] | null,
+): IngredientCandidate[] {
+  if (!catalog || line.ingredientId || !line.ingredientName.trim()) return [];
+  const items = Array.isArray(catalog) ? catalog : catalog.items.map((entry) => entry.item);
+  // El nombre exacto se reutiliza (o choca con su propio mensaje): no es un duplicado.
+  if (items.some((item) => item.name === line.ingredientName.trim())) return [];
+  const texts = [line.ingredientName, ...(line.sourceDescription ? [line.sourceDescription] : [])];
+  return unacknowledgedStrongCandidates(texts, catalog, line.confirmedNew ? line.acknowledgedIds ?? [] : []);
+}
+
+/** Líneas que impiden confirmar: por decidir, o un nombre nuevo con parecidos sin confirmar. */
+export function undecidedLines(
+  lines: InvoiceReviewLine[],
+  catalog: PreparedCatalog | CatalogIngredient[] | null,
+): InvoiceReviewLine[] {
+  return lines.filter((line) => line.pendingDecision || newNameWarnings(line, catalog).length > 0);
+}
+
+/** El servidor encontró parecidos al confirmar (otra pestaña, otra factura): la línea vuelve a por decidir. */
+export function applyServerSimilar(line: InvoiceReviewLine, candidates: IngredientCandidate[]): InvoiceReviewLine {
+  const known = new Map((line.candidates ?? []).map((c) => [c.id, c]));
+  for (const c of candidates) known.set(c.id, c);
+  return {
+    ...line,
+    candidates: [...known.values()],
+    pendingDecision: true,
+    confirmedNew: false,
+    acknowledgedIds: [],
+    rememberMatch: false,
+  };
+}

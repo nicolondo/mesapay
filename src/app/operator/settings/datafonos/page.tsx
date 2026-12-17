@@ -6,6 +6,7 @@ import { getActiveRestaurantId } from "@/lib/activeRestaurant";
 import { resolveEnabledPaymentMethods } from "@/lib/paymentMethods";
 import { DatafonosClient } from "./DatafonosClient";
 import { env } from "@/lib/env";
+import { businessCodeProblem, maskBusinessCode } from "@/lib/payments/businessCode";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,8 @@ export default async function DatafonosSettingsPage() {
       select: {
         cloudTerminalBusinessCode: true,
         enabledPaymentMethods: true,
+        kushkiMerchantId: true,
+        kushkiPublicKey: true,
       },
     }),
     db.terminalDevice.findMany({
@@ -36,6 +39,8 @@ export default async function DatafonosSettingsPage() {
     }),
   ]);
 
+  // Esta pantalla solo aplica si el comercio tiene activado el cobro por
+  // datáfono Kushki. Si no, no hay nada que configurar acá → volver a ajustes.
   if (
     !restaurant ||
     !resolveEnabledPaymentMethods(restaurant.enabledPaymentMethods).includes(
@@ -44,11 +49,6 @@ export default async function DatafonosSettingsPage() {
   ) {
     redirect("/operator/settings");
   }
-
-  const terminalKeyConfigured = !!(
-    restaurant.cloudTerminalBusinessCode?.trim() ||
-    env.KUSHKI_BP_BUSINESS_CODE?.trim()
-  );
 
   return (
     <div className="p-6 max-w-3xl mx-auto w-full">
@@ -69,7 +69,23 @@ export default async function DatafonosSettingsPage() {
         </div>
       )}
       <DatafonosClient
-        terminalKeyConfigured={terminalKeyConfigured}
+        // El Business-Code es la clave de cada cobro: al navegador va sólo
+        // enmascarado. Sin uno propio, el cobro usa el de la plataforma
+        // (`KUSHKI_BP_BUSINESS_CODE`, igual que terminal/charge), y la
+        // pantalla lo dice en vez de mostrar el campo vacío.
+        businessCode={{
+          masked: maskBusinessCode(restaurant.cloudTerminalBusinessCode),
+          platformMasked: restaurant.cloudTerminalBusinessCode
+            ? null
+            : maskBusinessCode(env.KUSHKI_BP_BUSINESS_CODE),
+          // El que de verdad firma los cobros (el propio o el de la
+          // plataforma): si es el Merchant ID o la llave pública, cada cobro
+          // rebota con CLOUDPAYMENT_VALIDATION_ERROR, y la pantalla lo dice.
+          problem: businessCodeProblem(
+            restaurant.cloudTerminalBusinessCode || env.KUSHKI_BP_BUSINESS_CODE,
+            restaurant,
+          ),
+        }}
         initial={devices.map((d) => ({
           id: d.id,
           label: d.label,

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import type { Locale } from "@/i18n/config";
 import { formatDate } from "@/lib/format";
@@ -15,18 +16,30 @@ type Device = {
 };
 
 /**
+ * Lo que la pantalla sabe del Business-Code: NUNCA el valor entero (es la
+ * clave con la que se firma cada cobro), sólo enmascarado.
+ */
+export type BusinessCodeView = {
+  /** El del comercio, enmascarado ("••••1a2b"), o null si no cargó uno. */
+  masked: string | null;
+  /** Sin código propio, el de la plataforma que se usa en su lugar, enmascarado. */
+  platformMasked: string | null;
+  /** El guardado es en realidad otra credencial de Kushki. */
+  problem: "business_code_is_merchant_id" | "business_code_is_public_key" | null;
+};
+
+/**
  * Configuración → Datáfonos. Los datáfonos Kushki son del COMERCIO, no de
  * un mesero: cualquiera del equipo cobra con cualquiera, y al cobrar elige a
- * cuál mandar el cobro (ver lib/payments/terminalChoice.ts). La llave del
- * datáfono la configura MESAPAY; aquí solo se gestionan los equipos.
+ * cuál mandar el cobro (ver lib/payments/terminalChoice.ts). Acá sólo se
+ * cargan el Business-Code y cada equipo (nombre, serial, activo).
  */
 export function DatafonosClient({
   initial,
-  terminalKeyConfigured,
+  businessCode,
 }: {
   initial: Device[];
-  /** Si el comercio puede cobrar con datáfono (llave configurada por MESAPAY). */
-  terminalKeyConfigured: boolean;
+  businessCode: BusinessCodeView;
 }) {
   const [devices, setDevices] = useState<Device[]>(initial);
 
@@ -38,7 +51,7 @@ export function DatafonosClient({
 
   return (
     <div className="space-y-3">
-      <TerminalKeyStatusCard configured={terminalKeyConfigured} />
+      <BusinessCodeCard initial={businessCode} />
       <ul className="space-y-3">
         {devices.map((d) => (
           <DeviceCard key={d.id} device={d} onPatch={(next) => patch(d.id, next)} />
@@ -49,18 +62,125 @@ export function DatafonosClient({
   );
 }
 
-function TerminalKeyStatusCard({ configured }: { configured: boolean }) {
+const CODE_ERROR_KEY: Record<string, string> = {
+  business_code_is_merchant_id: "datafonosBusinessCodeIsMerchantId",
+  business_code_is_public_key: "datafonosBusinessCodeIsPublicKey",
+};
+
+// Business-Code del Cloud Terminal del comercio. Lo entrega Kushki para el
+// datáfono y firma cada cobro. Se muestra enmascarado; para cambiarlo se
+// escribe uno nuevo encima. "Borrar" lo quita.
+function BusinessCodeCard({ initial }: { initial: BusinessCodeView }) {
   const t = useTranslations("opSettings");
+  const router = useRouter();
+  const [view, setView] = useState<BusinessCodeView>(initial);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(
+    null,
+  );
+
+  async function save(value: string) {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/operator/terminal-business-code", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ businessCode: value }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const key = typeof j.error === "string" ? CODE_ERROR_KEY[j.error] : undefined;
+        setMsg({ kind: "error", text: t(key ?? "datafonosSaveFailed") });
+        return;
+      }
+      setView({
+        masked: typeof j.masked === "string" ? j.masked : null,
+        platformMasked: value ? null : initial.platformMasked,
+        problem: null,
+      });
+      setCode("");
+      setMsg({ kind: "ok", text: t("datafonosSaved") });
+      router.refresh();
+    } catch {
+      setMsg({ kind: "error", text: t("datafonosSaveFailed") });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="rounded-2xl border border-op-border bg-op-surface p-5">
-      <p className="text-sm font-medium" role="status">
-        {configured
-          ? t("datafonosTerminalKeyConfigured")
-          : t("datafonosTerminalKeyNotConfigured")}
+      <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-op-muted mb-2">
+        {t("datafonosBusinessCodeLabel")}
+      </div>
+      <p className="text-sm mb-3" role="status">
+        {view.masked ? (
+          <>
+            {t("datafonosBusinessCodeSaved")}{" "}
+            <span className="font-mono tabular">{view.masked}</span>
+          </>
+        ) : view.platformMasked ? (
+          <>
+            {t("datafonosBusinessCodePlatform")}{" "}
+            <span className="font-mono tabular">{view.platformMasked}</span>
+          </>
+        ) : (
+          t("datafonosBusinessCodeNone")
+        )}
       </p>
+      {view.problem && (
+        <p className="text-xs text-danger mb-3">{t(CODE_ERROR_KEY[view.problem])}</p>
+      )}
+      <div className="flex flex-col sm:flex-row gap-2">
+        <input
+          type="text"
+          value={code}
+          onChange={(e) => {
+            setCode(e.target.value);
+            setMsg(null);
+          }}
+          placeholder={
+            view.masked ? t("datafonosBusinessCodeReplacePlaceholder") : t("datafonosBusinessCodePlaceholder")
+          }
+          autoComplete="off"
+          spellCheck={false}
+          className="flex-1 h-10 px-3 rounded-lg border border-op-border bg-op-bg text-sm font-mono focus:outline-none focus:border-terracotta"
+        />
+        <button
+          type="button"
+          onClick={() => save(code.trim())}
+          disabled={busy || !code.trim()}
+          className="mp-btn mp-btn--primary mp-btn--sm"
+        >
+          {busy ? t("datafonosBusinessCodeSaving") : t("datafonosBusinessCodeBtn")}
+        </button>
+        {view.masked && (
+          <button
+            type="button"
+            onClick={() => {
+              if (window.confirm(t("datafonosBusinessCodeClearConfirm"))) void save("");
+            }}
+            disabled={busy}
+            className="mp-btn mp-btn--ghost mp-btn--sm"
+          >
+            {t("datafonosBusinessCodeClear")}
+          </button>
+        )}
+      </div>
       <p className="text-[11px] text-op-muted mt-2">
-        {t("datafonosTerminalKeyManagedByMesapay")}
+        {t("datafonosBusinessCodeHint")}
       </p>
+      {msg && (
+        <div
+          className={
+            "mt-2 text-xs " + (msg.kind === "ok" ? "text-ok" : "text-danger")
+          }
+        >
+          {msg.text}
+        </div>
+      )}
     </div>
   );
 }
@@ -147,6 +267,7 @@ function DeviceCard({
   async function save(next: Partial<Device>) {
     setBusy(true);
     setMsg(null);
+    // Optimistically reflect so the UI feels instant; revert on failure.
     const prev = { ...device };
     onPatch(next);
     const res = await fetch(`/api/operator/terminal-devices/${device.id}`, {
@@ -191,6 +312,7 @@ function DeviceCard({
         </button>
       </div>
 
+      {/* Serial físico del datáfono (Cloud Terminal API). */}
       <div>
         <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-op-muted mb-2">
           {t("datafonosSerialLabel")}

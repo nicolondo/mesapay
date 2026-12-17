@@ -25,10 +25,12 @@ const CODE_ERROR_KEY: Record<string, string> = {
 export function AdminDatafonoKushki({
   restaurantId,
   keyView: initialKeyView,
+  hasPlatformFallback,
   devices,
 }: {
   restaurantId: string;
   keyView: TerminalKeyView;
+  hasPlatformFallback: boolean;
   devices: TerminalRow[];
 }) {
   const t = useTranslations("opAdminBilling");
@@ -70,7 +72,9 @@ export function AdminDatafonoKushki({
       setKeyView(
         masked
           ? { kind: "own", masked, problem: null }
-          : { kind: "none" },
+          : hasPlatformFallback && !value.trim()
+            ? { kind: "platform" }
+            : { kind: "none" },
       );
       setCode("");
       setMsg({
@@ -78,7 +82,7 @@ export function AdminDatafonoKushki({
         text: value.trim()
           ? t("kushkiTerminalSaved")
           : t("kushkiTerminalCleared"),
-        });
+      });
       router.refresh();
     } catch {
       setMsg({
@@ -97,6 +101,11 @@ export function AdminDatafonoKushki({
     const trimmed = code.trim();
     if (trimmed) void save(trimmed);
   }
+
+  const placeholder =
+    keyView.kind === "own"
+      ? t("kushkiTerminalBusinessCodeReplacePlaceholder")
+      : t("kushkiTerminalBusinessCodePlaceholder");
 
   return (
     <div className="rounded-2xl border border-op-border bg-op-surface p-5">
@@ -121,8 +130,11 @@ export function AdminDatafonoKushki({
         </p>
       )}
 
-      <form onSubmit={onSubmit} className="flex flex-col sm:flex-row gap-2">
-        <label htmlFor={inputId} className="sr-only">
+      <form onSubmit={onSubmit} className="space-y-2">
+        <label
+          htmlFor={inputId}
+          className="block font-mono text-[10px] tracking-wider uppercase text-op-muted"
+        >
           {t("kushkiTerminalBusinessCodeLabel")}
         </label>
         <input
@@ -133,36 +145,34 @@ export function AdminDatafonoKushki({
             setCode(e.target.value);
             setMsg(null);
           }}
-          placeholder={
-            keyView.kind === "own"
-              ? t("kushkiTerminalBusinessCodeReplacePlaceholder")
-              : t("kushkiTerminalBusinessCodePlaceholder")
-          }
+          placeholder={placeholder}
           autoComplete="off"
           spellCheck={false}
-          className="flex-1 h-10 px-3 rounded-lg border border-op-border bg-op-bg text-sm font-mono focus:outline-none focus:border-terracotta"
+          className="w-full h-10 px-3 rounded-lg border border-op-border bg-op-bg text-sm font-mono focus:outline-none focus:border-terracotta"
         />
-        <button
-          type="submit"
-          disabled={busy || !code.trim()}
-          className="mp-btn mp-btn--primary mp-btn--sm"
-        >
-          {busy ? t("saving") : t("save")}
-        </button>
-        {keyView.kind === "own" && (
+        <div className="flex flex-wrap gap-2 pt-1">
           <button
-            type="button"
-            onClick={() => {
-              if (window.confirm(t("kushkiTerminalClearConfirm"))) {
-                void save("", true);
-              }
-            }}
-            disabled={busy}
-            className="mp-btn mp-btn--ghost mp-btn--sm"
+            type="submit"
+            disabled={busy || !code.trim()}
+            className="mp-btn mp-btn--primary mp-btn--sm"
           >
-            {t("kushkiTerminalClear")}
+            {busy ? t("saving") : t("save")}
           </button>
-        )}
+          {keyView.kind === "own" && (
+            <button
+              type="button"
+              onClick={() => {
+                if (window.confirm(t("kushkiTerminalClearConfirm"))) {
+                  void save("", true);
+                }
+              }}
+              disabled={busy}
+              className="mp-btn mp-btn--ghost mp-btn--sm"
+            >
+              {t("kushkiTerminalClear")}
+            </button>
+          )}
+        </div>
       </form>
 
       {msg && (

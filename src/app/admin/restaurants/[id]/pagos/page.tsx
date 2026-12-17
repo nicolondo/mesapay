@@ -170,6 +170,7 @@ export default async function AdminPagosPage({
       <section className="mb-6">
         <AdminDatafonoKushki
           restaurantId={id}
+          hasPlatformFallback={!!env.KUSHKI_BP_BUSINESS_CODE?.trim()}
           keyView={(() => {
             const own = rest.cloudTerminalBusinessCode?.trim() || null;
             if (own) {

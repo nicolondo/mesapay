@@ -133,8 +133,7 @@ export default async function SettingsPage() {
   });
   const tagCount = resolveMenuTags(tenant.menuTags).length;
   // Datáfonos del comercio: cuántos hay y cuántos pueden recibir un cobro
-  // ya (activos, con serial y llave configurada por MESAPAY). Ya no se
-  // asignan a meseros.
+  // ya (activos, con serial y Business-Code). Ya no se asignan a meseros.
   const [deviceCount, deviceReady] = await Promise.all([
     db.terminalDevice.count({ where: { restaurantId } }),
     usableTerminalDevices({ id: restaurantId, ...tenant }).then((r) => r.devices.length),

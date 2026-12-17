@@ -192,21 +192,31 @@
     {
       "slug": "datafonos",
       "title": "Set up the business's card readers",
-      "summary": "Register your Kushki card readers with a name and serial. MESAPAY configures the terminal key. They belong to the business: when charging, whoever charges picks which one to send it to. Plus, the Card reader user screen.",
+      "summary": "Register your Kushki card readers with their serial number and Card Present Private Key. They belong to the business: when charging, whoever charges picks which one to send it to. Plus, the Card reader user's screen.",
       "keywords": [
         "card reader",
-        "terminal",
+        "card terminal",
+        "datáfono",
         "Kushki",
         "Smart POS",
+        "terminal",
         "serial",
         "live tables",
-        "terminal key",
-        "Card Present"
+        "card reader user",
+        "own card terminal",
+        "charge by card",
+        "business-code",
+        "card present private key",
+        "private key",
+        "choose card reader",
+        "which card terminal",
+        "several card readers",
+        "merchant id"
       ],
       "audience": [
         "operator"
       ],
-      "body": "Kushki card readers belong to the business, not to a waiter: anyone on the team can charge with any of them. In **Card readers** you register each device with a name and serial number. MESAPAY configures the **terminal key** (Card Present private key): on that screen you only see whether it is **configured** or **not configured**. If you changed devices or Kushki gave you a new key, contact MESAPAY support.\n\nThe **Card readers** card appears in Settings only when your business has Kushki card-reader payments turned on. MESAPAY turns that payment method on.\n\n## Set up the card readers\n\n1. Go to [Settings › Card readers](/operator/settings/datafonos).\n2. Check **Terminal key** status (configured or not configured). You cannot edit it from the business account.\n3. Under **Add terminal**, type a name (for example, \"Register 1\") and the device's serial number, and tap **Add**.\n\nYou can fix the serial later in **Terminal serial**; it saves when you leave the field. Tap **Active** or **Inactive** to take a reader out of use without deleting it.\n\n## Pick the card reader when charging\n\nA reader is available when it is **Active**, has a serial, and MESAPAY configured the terminal key for the business.\n\n- **With a single available reader**, the charge goes straight to it without opening Serve.\n- **With two or more**, you see **Which card reader?** with their names. Tap the one in your hand. Each phone or tablet remembers the last one you picked for the next charge.\n\nThis applies on the checkout screen, on [Serve](/operator/serve) cards (**Requested card reader**), and **Live tables**. If only the admin may charge, waitstaff cannot send charges to the terminal.\n\n## The Card reader user\n\nIf someone mainly charges on the terminal (for example at the register), create a **Card reader** user in [Users](/operator/settings/usuarios). They see **Live tables** with table status and requests for card reader or cash.\n\n## Your own card reader\n\nIf you charge on a non-Kushki terminal, there is nothing to set up here: swipe on your device and mark **Approved** or **Declined** in Serve. MESAPAY enables that payment method too.\n\n## Common cases\n\n- **I don't see the Card readers card**: Kushki terminal payments are not enabled for your business. Contact support.\n- **\"Terminal key: not configured\"**: contact MESAPAY support so we can configure the key.\n- **\"No active terminal registered\"**: add or activate a reader with a serial.\n- **\"Kushki rejected the request…\"** when charging: check the serial in Card readers; if it looks correct, contact MESAPAY support. See [Charge with card terminal](/operator/ayuda/cobro-y-caja/cobrar-con-datafono).",
+      "body": "Kushki card readers belong to the business, not to a waiter: anyone on the team can charge with any of them. In Card readers you register them with their serial number and save the Card Present Private Key Kushki provides for them. When charging, if more than one is available, whoever charges picks which one to send it to.\n\nThe **Card readers** card appears in Settings only when your business has Kushki card-reader payments turned on. MESAPAY turns that payment method on.\n\n## Set up the card readers\n\n1. Go to [Settings › Card readers](/operator/settings/datafonos).\n2. In **Card Present Private Key**, paste the Card Present Private Key Kushki provides for the card reader and tap **Save**. It stays saved and only its last 4 characters are shown (**Saved: ••••…**).\n3. Under **Add terminal**, type a name (for example, \"Register 1\") and the device's serial number, and tap **Add**.\n\nYou can fix the serial later in **Terminal serial**; it saves when you leave the field. Tap **Active** or **Inactive** to take a card reader out of use without deleting it.\n\n> ⚠ The Card Present Private Key is NOT the Kushki Merchant ID or public key. If you paste one of those, MESAPAY doesn't save it and tells you: with them, Kushki rejects every charge during validation.\n\nTo change the Card Present Private Key, type a new one over it and tap **Save**. **Delete** removes it, and the card reader can't charge until you save another one.\n\n## Choose the card reader when charging\n\nA card reader is available when it's **Active**, has its serial number and the business has a Card Present Private Key.\n\n- **With only one card reader available**, the charge goes straight to it, without going through Floor.\n- **With two or more**, **Which card terminal?** appears with their names. Tap the one you have in hand. Each phone or tablet remembers the last one it picked and keeps it selected for the next charge; you change it with one tap.\n\nThis works on the checkout screen, on the [Floor](/operator/serve) cards (**Requested card terminal**) and in **Live tables**. If charging is reserved for the administrator, waiters can't send charges to the card reader.\n\n## The Card reader user\n\nIf one person is in charge of charging with the card reader (at the register, for example), create a user with the **Card reader** role for them in [Users](/operator/settings/usuarios). When they sign in they see **Live tables**: every table with its status and the ones that asked for a card reader (**📱 Requested terminal**) or cash (**💵 Requested cash**). From there they charge with the card reader or confirm the cash received.\n\n## Your own card terminal\n\nIf you charge with another provider's card terminal, there's nothing to set up here: you run the card on your terminal and then mark the result, **Approved** or **Declined**, on Floor. MESAPAY also turns that payment method on.\n\n## Common cases\n\n- **I don't see the Card readers card**: your business doesn't have Kushki card-reader payments turned on. Write to support.\n- **\"No active card terminal registered\"**: no card reader is **Active** with a serial number. Add one or turn one on.\n- **\"No card readers yet\"**: add the first one with **Add terminal**.\n- **\"That's the Kushki Merchant ID, not the card reader's Card Present Private Key\"**: you pasted another Kushki credential. Ask Kushki for the Card Present Private Key.\n- **\"No key of your own: charges use the platform's\"**: your business has no Card Present Private Key of its own and charges use MESAPAY's. If Kushki gave you one for your card reader, save it.\n- **\"Kushki rejected the request during validation…\"** when charging: check the Card Present Private Key and the device's serial number. See [Charge with a card reader](/operator/ayuda/cobro-y-caja/cobrar-con-datafono).",
       "links": [
         {
           "label": "Go to Card readers",
@@ -221,7 +231,7 @@
           "href": "/operator/serve"
         }
       ],
-      "updated": "2026-12-17"
+      "updated": "2026-10-31"
     },
     {
       "slug": "tablet-de-cocina-y-bar",

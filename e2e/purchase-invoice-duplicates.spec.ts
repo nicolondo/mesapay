@@ -270,6 +270,7 @@ test("el alta manual de un insumo avisa «ya existe uno parecido» y crea solo s
   const notice = page.getByTestId("similar-ingredients");
   await expect(notice).toBeVisible();
   await expect(notice).toContainText(f.napkin.name);
+  await expect(notice).toContainText(t.simLooksSame);
   expect(await db.ingredient.count({ where: { restaurantId: f.restaurant.id } })).toBe(5);
   await notice.evaluate((el) => el.scrollIntoView({ block: "center" }));
   await shot(page, "06-alta-manual-parecido");

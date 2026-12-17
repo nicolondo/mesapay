@@ -23,13 +23,13 @@ import {
 /** Lo que viaja al cliente de cada candidato (sin datos de otros comercios). */
 export type SimilarCandidateView = Pick<
   IngredientCandidate,
-  "id" | "name" | "measureKind" | "active" | "score" | "strong" | "sameCore" | "reasons" | "conflicts"
+  "id" | "name" | "measureKind" | "active" | "score" | "strong" | "sameCore" | "looksSame" | "reasons" | "conflicts"
 >;
 
 export function candidateView(c: IngredientCandidate): SimilarCandidateView {
   return {
     id: c.id, name: c.name, measureKind: c.measureKind, active: c.active, score: c.score,
-    strong: c.strong, sameCore: c.sameCore, reasons: c.reasons, conflicts: c.conflicts,
+    strong: c.strong, sameCore: c.sameCore, looksSame: c.looksSame, reasons: c.reasons, conflicts: c.conflicts,
   };
 }
 

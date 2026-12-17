@@ -229,7 +229,8 @@ describe("alta manual e importación de inventario", () => {
     const response = await post({ name: "Queso mozarela", measureKind: "mass" });
     expect(response.status).toBe(409);
     const body = await response.json();
-    expect(body).toMatchObject({ error: "similar_exists", candidates: [{ id: owner.cheese.id, name: "Queso mozzarella" }] });
+    expect(body).toMatchObject({ error: "similar_exists", candidates: [{ id: owner.cheese.id, name: "Queso mozzarella", strong: true }] });
+    expect(body.candidates[0]).toHaveProperty("looksSame");
     expect((await post({ name: "Queso mozarela", measureKind: "mass", similarConfirmed: [foreign.cheese.id] })).status).toBe(409);
     expect((await post({ name: "Queso mozarela", measureKind: "mass", similarConfirmed: [owner.cheese.id] })).status).toBe(201);
     // El nombre exacto sigue siendo name_taken, con el existente.

@@ -48,6 +48,7 @@ export default async function AdminAuditPage({
     "restaurant.identity.update",
     "restaurant.payment_methods.update",
     "restaurant.staff_policies.update",
+    "restaurant.terminal_business_code.update",
     "restaurant.reservations.update",
     "user.create",
     "user.update",

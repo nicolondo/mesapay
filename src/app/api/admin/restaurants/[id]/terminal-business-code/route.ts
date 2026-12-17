@@ -78,7 +78,10 @@ async function POSTHandler(
     },
   });
 
-  return NextResponse.json({ ok: true, masked: maskBusinessCode(code) });
+  return NextResponse.json(
+    { ok: true, masked: maskBusinessCode(code) },
+    { headers: { "Cache-Control": "no-store" } },
+  );
 }
 
 export const POST = secureApi(POSTHandler);

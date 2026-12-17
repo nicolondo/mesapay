@@ -6,7 +6,8 @@ import { fmtBogotaDateTime } from "@/lib/bogota";
 import { AdminPagosConfig } from "./AdminPagosConfig";
 import { AdminDatafonoKushki } from "./AdminDatafonoKushki";
 import { AdminBreBConfig } from "./AdminBreBConfig";
-import { maskBusinessCode } from "@/lib/payments/businessCode";
+import { businessCodeProblem, maskBusinessCode } from "@/lib/payments/businessCode";
+import { env } from "@/lib/env";
 import { getRestaurantKushkiMode } from "@/lib/platformConfig";
 import { resolveEnabledPaymentMethods } from "@/lib/paymentMethods";
 import { maskEncryptedTail, maskKeyTail } from "@/lib/payments/breB/credentials";
@@ -169,7 +170,21 @@ export default async function AdminPagosPage({
       <section className="mb-6">
         <AdminDatafonoKushki
           restaurantId={id}
-          initialMasked={maskBusinessCode(rest.cloudTerminalBusinessCode)}
+          keyView={(() => {
+            const own = rest.cloudTerminalBusinessCode?.trim() || null;
+            if (own) {
+              const masked = maskBusinessCode(own);
+              return {
+                kind: "own" as const,
+                masked: masked ?? "••••",
+                problem: businessCodeProblem(own, rest),
+              };
+            }
+            if (env.KUSHKI_BP_BUSINESS_CODE?.trim()) {
+              return { kind: "platform" as const };
+            }
+            return { kind: "none" as const };
+          })()}
           devices={terminalDevices.map((d) => ({
             id: d.id,
             label: d.label,

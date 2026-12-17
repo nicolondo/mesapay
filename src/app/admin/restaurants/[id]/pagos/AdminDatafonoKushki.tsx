@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
+import type { BusinessCodeProblem } from "@/lib/payments/businessCode";
 
 type TerminalRow = {
   id: string;
@@ -11,6 +12,11 @@ type TerminalRow = {
   active: boolean;
 };
 
+export type TerminalKeyView =
+  | { kind: "own"; masked: string; problem: BusinessCodeProblem | null }
+  | { kind: "platform" }
+  | { kind: "none" };
+
 const CODE_ERROR_KEY: Record<string, string> = {
   business_code_is_merchant_id: "kushkiTerminalIsMerchantId",
   business_code_is_public_key: "kushkiTerminalIsPublicKey",
@@ -18,23 +24,24 @@ const CODE_ERROR_KEY: Record<string, string> = {
 
 export function AdminDatafonoKushki({
   restaurantId,
-  initialMasked,
+  keyView: initialKeyView,
   devices,
 }: {
   restaurantId: string;
-  initialMasked: string | null;
+  keyView: TerminalKeyView;
   devices: TerminalRow[];
 }) {
   const t = useTranslations("opAdminBilling");
   const router = useRouter();
-  const [masked, setMasked] = useState(initialMasked);
+  const inputId = useId();
+  const [keyView, setKeyView] = useState(initialKeyView);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(
     null,
   );
 
-  async function save(value: string) {
+  async function save(value: string, isClear = false) {
     setBusy(true);
     setMsg(null);
     try {
@@ -48,25 +55,47 @@ export function AdminDatafonoKushki({
       );
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const key =
+        const errKey =
           typeof j.error === "string" ? CODE_ERROR_KEY[j.error] : undefined;
-        setMsg({ kind: "error", text: t(key ?? "kushkiTerminalSaveFailed") });
+        setMsg({
+          kind: "error",
+          text: t(
+            errKey ??
+              (isClear ? "kushkiTerminalClearFailed" : "kushkiTerminalSaveFailed"),
+          ),
+        });
         return;
       }
-      setMasked(typeof j.masked === "string" ? j.masked : null);
+      const masked = typeof j.masked === "string" ? j.masked : null;
+      setKeyView(
+        masked
+          ? { kind: "own", masked, problem: null }
+          : { kind: "none" },
+      );
       setCode("");
       setMsg({
         kind: "ok",
         text: value.trim()
           ? t("kushkiTerminalSaved")
           : t("kushkiTerminalCleared"),
-      });
+        });
       router.refresh();
     } catch {
-      setMsg({ kind: "error", text: t("kushkiTerminalSaveFailed") });
+      setMsg({
+        kind: "error",
+        text: t(
+          isClear ? "kushkiTerminalClearFailed" : "kushkiTerminalSaveFailed",
+        ),
+      });
     } finally {
       setBusy(false);
     }
+  }
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    const trimmed = code.trim();
+    if (trimmed) void save(trimmed);
   }
 
   return (
@@ -74,30 +103,38 @@ export function AdminDatafonoKushki({
       <div className="font-display text-lg mb-1">{t("kushkiTerminalTitle")}</div>
       <p className="text-xs text-op-muted mb-4">{t("kushkiTerminalIntro")}</p>
 
-      <div className="font-mono text-[10px] tracking-wider uppercase text-op-muted mb-2">
-        {t("kushkiTerminalBusinessCodeLabel")}
-      </div>
       <p className="text-sm mb-3" role="status">
-        {masked ? (
+        {keyView.kind === "own" ? (
           <>
             {t("kushkiTerminalBusinessCodeSaved")}{" "}
-            <span className="font-mono tabular">{masked}</span>
+            <span className="font-mono tabular">{keyView.masked}</span>
           </>
+        ) : keyView.kind === "platform" ? (
+          t("kushkiTerminalBusinessCodePlatform")
         ) : (
           t("kushkiTerminalBusinessCodeNone")
         )}
       </p>
+      {keyView.kind === "own" && keyView.problem && (
+        <p className="text-xs text-danger mb-3" role="alert">
+          {t(CODE_ERROR_KEY[keyView.problem])}
+        </p>
+      )}
 
-      <div className="flex flex-col sm:flex-row gap-2">
+      <form onSubmit={onSubmit} className="flex flex-col sm:flex-row gap-2">
+        <label htmlFor={inputId} className="sr-only">
+          {t("kushkiTerminalBusinessCodeLabel")}
+        </label>
         <input
-          type="text"
+          id={inputId}
+          type="password"
           value={code}
           onChange={(e) => {
             setCode(e.target.value);
             setMsg(null);
           }}
           placeholder={
-            masked
+            keyView.kind === "own"
               ? t("kushkiTerminalBusinessCodeReplacePlaceholder")
               : t("kushkiTerminalBusinessCodePlaceholder")
           }
@@ -106,18 +143,19 @@ export function AdminDatafonoKushki({
           className="flex-1 h-10 px-3 rounded-lg border border-op-border bg-op-bg text-sm font-mono focus:outline-none focus:border-terracotta"
         />
         <button
-          type="button"
-          onClick={() => void save(code.trim())}
+          type="submit"
           disabled={busy || !code.trim()}
           className="mp-btn mp-btn--primary mp-btn--sm"
         >
           {busy ? t("saving") : t("save")}
         </button>
-        {masked && (
+        {keyView.kind === "own" && (
           <button
             type="button"
             onClick={() => {
-              if (window.confirm(t("kushkiTerminalClearConfirm"))) void save("");
+              if (window.confirm(t("kushkiTerminalClearConfirm"))) {
+                void save("", true);
+              }
             }}
             disabled={busy}
             className="mp-btn mp-btn--ghost mp-btn--sm"
@@ -125,10 +163,11 @@ export function AdminDatafonoKushki({
             {t("kushkiTerminalClear")}
           </button>
         )}
-      </div>
+      </form>
 
       {msg && (
         <p
+          role={msg.kind === "error" ? "alert" : "status"}
           className={
             "mt-2 text-xs " + (msg.kind === "ok" ? "text-ok" : "text-danger")
           }

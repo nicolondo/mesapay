@@ -5,6 +5,11 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
 import { applyStockMovement, StockError } from "@/lib/erp/stock";
+import {
+  ingredientCreationGuard,
+  MAX_ACKNOWLEDGED,
+  SimilarIngredientError,
+} from "@/lib/erp/ingredientCreationGuard";
 import type { ModuleSlug } from "@/lib/modules";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +27,8 @@ const lineSchema = z.object({
   qtyBase: z.number().int().min(0).max(2_000_000_000),
   // Valor de la existencia inicial (cantidad × costo), en centavos.
   totalCostCents: z.number().int().min(0).max(2_000_000_000),
+  // «Crear de todos modos»: insumos parecidos confirmados como distintos.
+  similarConfirmed: z.array(z.string().min(1).max(64)).max(MAX_ACKNOWLEDGED).optional(),
 });
 
 const bodySchema = z.object({
@@ -54,21 +61,36 @@ async function POSTHandler(req: Request) {
       async (tx) => {
         let created = 0;
         let seeded = 0;
+        // Barrera de parecidos para las filas nuevas, bajo el candado del
+        // catálogo: se rechaza la importación entera con las filas en duda.
+        const guard = rows.some((r) => !r.matchedIngredientId)
+          ? await ingredientCreationGuard(tx, ctx.restaurantId)
+          : null;
+        if (guard) {
+          const blocked = rows.flatMap((r, index) => {
+            if (r.matchedIngredientId || guard.catalog.some((item) => item.name === r.name)) return [];
+            const candidates = guard.unconfirmed([r.name], r.similarConfirmed ?? []);
+            return candidates.length ? [{ index, candidates }] : [];
+          });
+          if (blocked.length) throw new SimilarIngredientError(blocked);
+        }
         for (const r of rows) {
           const isNew = !r.matchedIngredientId;
           let ingredientId = r.matchedIngredientId;
 
           if (isNew) {
             // Dedup exacto por (restaurantId, name) — evita chocar con el
-            // @@unique si el nombre ya existe o se repite en el archivo.
+            // @@unique si el nombre ya existe o se repite en el archivo —, y
+            // por núcleo con lo creado en esta misma importación.
             const existing = await tx.ingredient.findUnique({
               where: {
                 restaurantId_name: { restaurantId: ctx.restaurantId, name: r.name },
               },
               select: { id: true },
             });
-            if (existing) {
-              ingredientId = existing.id;
+            const sameFile = existing ? null : guard?.sameAsCreated(r.name, r.measureKind) ?? null;
+            if (existing || sameFile) {
+              ingredientId = existing?.id ?? sameFile;
             } else {
               const ing = await tx.ingredient.create({
                 data: {
@@ -80,6 +102,7 @@ async function POSTHandler(req: Request) {
                 select: { id: true },
               });
               ingredientId = ing.id;
+              guard?.remember({ id: ing.id, name: r.name, measureKind: r.measureKind });
               created++;
             }
           } else {
@@ -117,6 +140,9 @@ async function POSTHandler(req: Request) {
     );
     return NextResponse.json(result, { status: 201 });
   } catch (err) {
+    if (err instanceof SimilarIngredientError) {
+      return NextResponse.json({ error: "similar_exists", rows: err.items }, { status: 409 });
+    }
     if (err instanceof StockError) {
       return NextResponse.json({ error: err.code }, { status: 400 });
     }

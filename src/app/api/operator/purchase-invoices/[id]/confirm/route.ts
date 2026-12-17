@@ -5,6 +5,12 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
 import { InvoiceAliasError, rememberInvoiceAliases } from "@/lib/erp/invoiceAliases";
+import { PurchaseInvoiceSchema } from "@/lib/anthropic";
+import {
+  ingredientCreationGuard,
+  MAX_ACKNOWLEDGED,
+  SimilarIngredientError,
+} from "@/lib/erp/ingredientCreationGuard";
 import { discountsReproduceNet } from "@/lib/erp/purchaseDiscount";
 import { checkPrintedTotals, ROUNDING_MAX_CENTS } from "@/lib/erp/invoiceReconcile";
 import { lineTaxCents } from "@/lib/erp/purchaseTax";
@@ -42,6 +48,11 @@ const lineSchema = z.object({
   expectedIncCents: z.number().int().min(0).max(2_000_000_000).optional(),
   sourceLineIndex: z.number().int().min(0).optional(),
   rememberMatch: z.boolean().optional(),
+  // «Es un insumo nuevo» elegido por una persona frente a insumos parecidos:
+  // los que vio y confirmó como distintos. Sin esto, un parecido fuerte
+  // rechaza la creación (409 similar_ingredient) — ver ingredientCreationGuard.
+  confirmedNew: z.boolean().optional(),
+  acknowledgedCandidateIds: z.array(z.string().min(1).max(64)).max(MAX_ACKNOWLEDGED).optional(),
   // Descuento del proveedor (#393): neto de LISTA antes de descuentos y el
   // descuento de la línea (% o valor). expectedCostCents sigue siendo el
   // neto revisado; estos solo dicen cómo se llegó a él y se verifican.
@@ -103,6 +114,12 @@ async function POSTHandler(
     return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
   const b = parsed.data;
+  // Recordar un insumo NUEVO solo vale con la decisión explícita «es un
+  // insumo nuevo» (confirmedNew); sin ella es un pedido inválido (400), que
+  // nunca queda tapado por el aviso de parecidos (409).
+  if (b.lines.some((line) => line.ingredientId == null && line.rememberMatch && !line.confirmedNew)) {
+    return NextResponse.json({ error: "alias_invalid" }, { status: 400 });
+  }
   const allocatedIncCents = b.lines.reduce((sum, line) => sum + (line.expectedIncCents ?? 0), 0);
   const invoiceIncCents = b.incCents ?? allocatedIncCents;
   // Every new documentary consumption must reach its stock/expense line.
@@ -153,6 +170,10 @@ async function POSTHandler(
   const retentionsCents = (b.retefuenteCents ?? 0) + (b.reteIvaCents ?? 0) + (b.reteIcaCents ?? 0);
   const totalsUnconfirmed = !checkPrintedTotals(printedTotals(upload.extraction), { grossCents, retentionsCents }).matches
     && b.acknowledgedDifferences !== true;
+  // Descripciones ORIGINALES de la factura guardada (nunca las del cliente):
+  // la barrera de parecidos revisa también el texto del proveedor.
+  const stored = PurchaseInvoiceSchema.safeParse(upload.extraction);
+  const sourceDescriptions = stored.success ? stored.data.lines.map((line) => line.description) : [];
   const session = await auth();
   const createdById = session?.user?.id ?? null;
   // Ajuste del comercio para valorar el inventario al recibir (neto/bruto).
@@ -200,27 +221,49 @@ async function POSTHandler(
         }
       }
 
-      await rememberInvoiceAliases(tx, {
-        restaurantId: ctx.restaurantId, uploadId: id, supplierId, lines: b.lines,
-      });
-
       // 2. Insumos nuevos + líneas de la OC (cantidad en unidad base).
       // Una factura real puede traer el MISMO artículo en dos líneas (compras
-      // repetidas del mismo código): el nombre es único por comercio, así que
-      // el insumo nuevo se crea UNA vez y las demás líneas lo reutilizan. Un
+      // repetidas del mismo código): el insumo nuevo se crea UNA vez y las
+      // demás líneas lo reutilizan (mismo nombre, o mismo núcleo y medida). Un
       // nombre que ya existe activo con la misma medida también se reutiliza;
       // chocar con el índice único tumbaba toda la confirmación sin mensaje.
-      const newIngredientIds = new Map<string, string>();
+      // Antes de crear, la barrera de parecidos (bajo el candado del catálogo):
+      // un insumo parecido sin confirmar como distinto rechaza TODA la factura.
+      // Primero, que los insumos elegidos sean de este comercio: un error de
+      // validación (400) nunca queda tapado por el aviso de parecidos (409).
+      const chosenIds = [...new Set(docLines.flatMap((line) => line.ingredientId ? [line.ingredientId] : []))];
+      if (chosenIds.length && await tx.ingredient.count({
+        where: { id: { in: chosenIds }, restaurantId: ctx.restaurantId },
+      }) !== chosenIds.length) {
+        throw new PurchasingError("ingredient_not_found");
+      }
+      const creating = docLines.some((line) => !line.ingredientId);
+      const guard = creating ? await ingredientCreationGuard(tx, ctx.restaurantId) : null;
+      if (guard) {
+        const blocked = docLines.flatMap((line, index) => {
+          if (line.ingredientId || !line.newIngredientName) return [];
+          const exact = guard.catalog.find((item) => item.name === line.newIngredientName);
+          if (exact) return [];
+          const source = line.sourceLineIndex === undefined ? undefined : sourceDescriptions[line.sourceLineIndex];
+          const candidates = guard.unconfirmed(
+            [line.newIngredientName, ...(source ? [source] : [])],
+            line.confirmedNew ? line.acknowledgedCandidateIds ?? [] : [],
+          );
+          return candidates.length ? [{ index, candidates }] : [];
+        });
+        if (blocked.length) throw new SimilarIngredientError(blocked);
+      }
+      const resolvedIds: string[] = [];
       const poLines: CreatePoLine[] = [];
       // Las MISMAS líneas que se contrastaron con el Total impreso.
       for (const line of docLines) {
         let ingredientId = line.ingredientId;
         if (!ingredientId) {
-          if (!line.newIngredientName) {
+          if (!line.newIngredientName || !guard) {
             throw new PurchasingError("ingredient_not_found");
           }
           const measureKind = line.newIngredientMeasureKind ?? "count";
-          const reused = newIngredientIds.get(`${line.newIngredientName}\n${measureKind}`);
+          const reused = guard.sameAsCreated(line.newIngredientName, measureKind);
           if (reused) {
             ingredientId = reused;
           } else {
@@ -242,7 +285,7 @@ async function POSTHandler(
               },
               select: { id: true },
             })).id;
-            newIngredientIds.set(`${line.newIngredientName}\n${measureKind}`, ingredientId);
+            guard.remember({ id: ingredientId, name: line.newIngredientName, measureKind });
           }
         } else {
           const ing = await tx.ingredient.findUnique({
@@ -253,6 +296,7 @@ async function POSTHandler(
             throw new PurchasingError("ingredient_not_found");
           }
         }
+        resolvedIds.push(ingredientId);
         poLines.push({
           ingredientId,
           qtyBase: line.qtyBase,
@@ -266,6 +310,22 @@ async function POSTHandler(
           expectedIncCents: line.expectedIncCents,
         });
       }
+
+      // 2a. Lo que una persona decidió se recuerda para este proveedor: «es
+      // este» (rememberMatch) y «es un insumo nuevo» frente a parecidos
+      // (confirmedNew → el texto queda asociado al insumo creado, así la
+      // próxima factura lo empareja sola y no vuelve a dudar). Una línea nueva
+      // con rememberMatch sin esa decisión explícita sigue siendo inválida.
+      await rememberInvoiceAliases(tx, {
+        restaurantId: ctx.restaurantId, uploadId: id, supplierId,
+        lines: b.lines.map((line, index) => ({
+          ingredientId: resolvedIds[index],
+          sourceLineIndex: line.sourceLineIndex,
+          rememberMatch: line.ingredientId != null
+            ? line.rememberMatch === true
+            : line.confirmedNew === true && line.sourceLineIndex !== undefined,
+        })),
+      });
 
       // 2b. Con todo validado: el total a pagar ≠ Total impreso exige la
       // confirmación explícita. Revierte también lo creado arriba.
@@ -366,6 +426,17 @@ async function POSTHandler(
     return NextResponse.json({ order }, { status: 201 });
   } catch (err) {
     if (err instanceof DuplicateDocumentError) return duplicateDocumentResponse(err);
+    if (err instanceof SimilarIngredientError) {
+      // Índices de las líneas ENVIADAS; el cliente las vuelve a «por decidir».
+      return NextResponse.json({
+        error: "similar_ingredient",
+        lines: err.items.map((item) => ({
+          index: item.index,
+          sourceLineIndex: b.lines[item.index]?.sourceLineIndex ?? null,
+          candidates: item.candidates,
+        })),
+      }, { status: 409 });
+    }
     if (err instanceof InvoiceAliasError) {
       return NextResponse.json({ error: err.code }, { status: 400 });
     }

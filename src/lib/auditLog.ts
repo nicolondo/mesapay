@@ -39,6 +39,7 @@ export type AuditKind =
   | "restaurant.identity.update"
   | "restaurant.payment_methods.update"
   | "restaurant.staff_policies.update"
+  | "restaurant.terminal_business_code.update"
   // Usuarios del comercio
   | "user.create"
   | "user.update"
@@ -159,6 +160,7 @@ const AUDIT_KIND_LABEL: Record<string, string> = {
   "restaurant.identity.update": "Editó identidad",
   "restaurant.payment_methods.update": "Editó medios de pago",
   "restaurant.staff_policies.update": "Editó políticas de staff",
+  "restaurant.terminal_business_code.update": "Cambió la llave del datáfono",
   "restaurant.reservations.update": "Editó configuración de reservas",
   "user.create": "Creó usuario",
   "user.update": "Editó usuario",

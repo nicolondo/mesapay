@@ -4,7 +4,9 @@ import { getTranslations } from "next-intl/server";
 import { db } from "@/lib/db";
 import { fmtBogotaDateTime } from "@/lib/bogota";
 import { AdminPagosConfig } from "./AdminPagosConfig";
+import { AdminDatafonoKushki } from "./AdminDatafonoKushki";
 import { AdminBreBConfig } from "./AdminBreBConfig";
+import { maskBusinessCode } from "@/lib/payments/businessCode";
 import { getRestaurantKushkiMode } from "@/lib/platformConfig";
 import { resolveEnabledPaymentMethods } from "@/lib/paymentMethods";
 import { maskEncryptedTail, maskKeyTail } from "@/lib/payments/breB/credentials";
@@ -54,7 +56,8 @@ export default async function AdminPagosPage({
   const rest = await db.restaurant.findUnique({ where: { id } });
   if (!rest) notFound();
 
-  const [documents, webhookEvents, transactions, movements] = await Promise.all([
+  const [documents, webhookEvents, transactions, movements, terminalDevices] =
+    await Promise.all([
     db.kushkiDocument.findMany({
       where: { restaurantId: id },
       orderBy: { createdAt: "desc" },
@@ -73,6 +76,16 @@ export default async function AdminPagosPage({
       where: { restaurantId: id },
       orderBy: { occurredAt: "desc" },
       take: 20,
+    }),
+    db.terminalDevice.findMany({
+      where: { restaurantId: id },
+      orderBy: { createdAt: "asc" },
+      select: {
+        id: true,
+        label: true,
+        serialNumber: true,
+        active: true,
+      },
     }),
   ]);
 
@@ -150,6 +163,19 @@ export default async function AdminPagosPage({
             kushkiMode: rest.kushkiMode ?? "",
             card3ds: rest.kushkiCard3ds,
           }}
+        />
+      </section>
+
+      <section className="mb-6">
+        <AdminDatafonoKushki
+          restaurantId={id}
+          initialMasked={maskBusinessCode(rest.cloudTerminalBusinessCode)}
+          devices={terminalDevices.map((d) => ({
+            id: d.id,
+            label: d.label,
+            serialNumber: d.serialNumber,
+            active: d.active,
+          }))}
         />
       </section>
 

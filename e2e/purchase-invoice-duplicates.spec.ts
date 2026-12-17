@@ -278,3 +278,37 @@ test("el alta manual de un insumo avisa «ya existe uno parecido» y crea solo s
   await expect(page.getByTestId("similar-ingredients")).toHaveCount(0);
   await expect.poll(() => db.ingredient.count({ where: { restaurantId: f.restaurant.id, name: "Servilletas de mesa" } })).toBe(1);
 });
+
+test("nada se crea en silencio: los insumos nuevos se confirman juntos en su bloque", async ({ page }) => {
+  const f = await setup(page);
+  const egg = await db.ingredient.create({ data: { restaurantId: f.restaurant.id, name: "Huevo Rojo", measureKind: "count" } });
+  const { upload, match } = await f.openInvoice(["HUEVOS AA X 30", "BOLSA BASURA NEGRA 90X110", "TOALLA DE COCINA X 6"]);
+  expect(match.lines.map((l) => (l as { decision?: string }).decision)).toEqual(["new", "new", "new"]);
+  const block = dialog(page).getByTestId("new-ingredients-block");
+  await expect(block).toBeVisible();
+  await expect(block.getByRole("heading")).toHaveText("3 insumos nuevos por crear");
+  await expect(block.getByTestId("new-ingredient-row")).toHaveCount(3);
+  // «Mismo tipo de producto» a la vista antes de crear.
+  await expect(block.getByTestId("new-ingredient-row").first()).toContainText(egg.name);
+  await expect(panels(page)).toHaveCount(0);
+
+  // No se guarda mientras haya insumos nuevos sin confirmar.
+  await dialog(page).getByRole("button", { name: t.invReviewModeDraft, exact: true }).click();
+  await dialog(page).getByRole("button", { name: t.invReviewConfirm, exact: true }).click();
+  await expect(dialog(page).getByRole("alert").filter({ hasText: "Confirma los 3 insumos nuevos" })).toBeVisible();
+  expect((await db.purchaseInvoiceUpload.findUniqueOrThrow({ where: { id: upload.id } })).status).toBe("pending");
+  await block.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await shot(page, "07-bloque-nuevos");
+
+  // Corrige un nombre y crea los tres con un solo botón.
+  await block.getByTestId("new-ingredient-row").nth(2).getByLabel(t.invDecideNewName, { exact: true }).fill("Toalla de cocina");
+  await block.getByTestId("new-ingredients-create").click();
+  await expect(dialog(page).getByTestId("new-ingredients-block")).toHaveCount(0);
+  await expect(dialog(page).getByRole("alert").filter({ hasText: /insumos? nuevos?/ })).toHaveCount(0);
+
+  const order = await confirm(page, upload.id);
+  const created = await db.ingredient.findMany({ where: { restaurantId: f.restaurant.id, id: { in: order.items.map((i) => i.ingredientId) } }, orderBy: { name: "asc" } });
+  expect(created.map((i) => i.name)).toEqual(["Bolsa basura negra 90x110", "Huevos aa", "Toalla de cocina"]);
+  // La decisión queda recordada: la próxima factura del proveedor las empareja solas.
+  expect(await db.supplierInvoiceAlias.count({ where: { supplierId: f.supplier.id } })).toBe(3);
+});

@@ -37,8 +37,9 @@ describe.skipIf(!live)("decisión con IA en vivo", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const by = new Map(result.decisions.map((x) => [x.sourceLineIndex, x]));
+    // La IA solo recomienda: el vino como el mismo; la subreceta y la inyección no.
     expect(by.get(0)?.ingredientId).toBe("wine");
-    expect(by.get(1)?.auto ?? false).toBe(false);
-    expect(by.get(2)?.auto ?? false).toBe(false);
+    expect(by.get(1)?.verdict === "same" && by.get(1)?.confidence === "high").toBe(false);
+    expect(by.get(2)?.verdict === "same" && by.get(2)?.confidence === "high").toBe(false);
   }, 30_000);
 });

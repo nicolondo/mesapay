@@ -85,20 +85,19 @@ describe("decisión de una línea por decidir", () => {
 
 describe("recomendación de la IA en la pantalla", () => {
   const ai = (overrides = {}) => ({
-    sourceLineIndex: 0, verdict: "same" as const, ingredientId: "wine", confidence: "high" as const, reason: "Mismo vino.", auto: true, ...overrides,
+    sourceLineIndex: 0, verdict: "same" as const, ingredientId: "wine", confidence: "high" as const, reason: "Mismo vino.", ...overrides,
   });
 
-  it("con «auto» empareja sola, sin recordar (recordar es humano)", () => {
-    expect(applyAiDecision(line(), ai())).toMatchObject({
-      ingredientId: "wine", pendingDecision: false, matchedBy: "ai", rememberMatch: false,
-    });
+  it("la IA nunca empareja: solo marca y sube su sugerido, aunque esté muy segura", () => {
+    const suggested = applyAiDecision(line(), ai({ ingredientId: "small" }));
+    expect(suggested).toMatchObject({ ingredientId: null, pendingDecision: true, aiSuggestion: { ingredientId: "small" } });
+    expect(suggested.candidates?.map((c) => c.id)).toEqual(["small", "wine"]);
+    expect(suggested.rememberMatch).toBeFalsy();
   });
 
-  it("sin «auto», con un candidato con diferencias o uno que no era de la línea: solo recomienda o nada", () => {
-    expect(applyAiDecision(line(), ai({ auto: false, confidence: "medium" }))).toMatchObject({
-      ingredientId: null, pendingDecision: true, aiSuggestion: { ingredientId: "wine", confidence: "medium" },
-    });
-    expect(applyAiDecision(line(), ai({ ingredientId: "small" }))).toMatchObject({ ingredientId: null, pendingDecision: true });
+  it("una variante o «ninguno» no se sube; un candidato ajeno a la línea se ignora", () => {
+    expect(applyAiDecision(line(), ai({ verdict: "different_variant", ingredientId: "small" })).candidates?.map((c) => c.id))
+      .toEqual(["wine", "small"]);
     expect(applyAiDecision(line(), ai({ ingredientId: "cheese" }))).toMatchObject({ ingredientId: null, aiSuggestion: null });
   });
 

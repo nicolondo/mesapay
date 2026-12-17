@@ -20,7 +20,6 @@ vi.mock("@/lib/rateLimit", () => ({ rateLimit: m.rateLimit }));
 import { decideInvoiceCandidatesWithAi } from "./invoiceCandidateAi";
 import { allowIngredientMatchAi } from "./invoiceCandidateAiLimit";
 import {
-  aiCanAutoMatch,
   buildIngredientMatchPrompt,
   INGREDIENT_MATCH_SYSTEM,
   MAX_AI_LINES,
@@ -52,24 +51,16 @@ beforeEach(() => {
 });
 
 describe("parseIngredientMatchDecisions", () => {
-  it("traduce referencias a insumos de ESA línea y aplica la regla de automático", () => {
+  it("traduce referencias a insumos de ESA línea; la IA nunca empareja, solo recomienda", () => {
     const out = parseIngredientMatchDecisions({ decisions: [
       d("L1", "same", "C1"), d("L2", "same", "C1", "medium"), d("L3", "same", "C1"),
     ] }, LINES);
     expect(out).toEqual([
-      { sourceLineIndex: 0, verdict: "same", ingredientId: "ing-wine", confidence: "high", reason: "Mismo vino.", auto: true },
-      // Confianza media: recomendación, nunca automático.
-      { sourceLineIndex: 3, verdict: "same", ingredientId: "ing-cheese", confidence: "medium", reason: "Mismo vino.", auto: false },
-      // Archivado: nunca automático.
-      { sourceLineIndex: 5, verdict: "same", ingredientId: "ing-old", confidence: "high", reason: "Mismo vino.", auto: false },
+      { sourceLineIndex: 0, verdict: "same", ingredientId: "ing-wine", confidence: "high", reason: "Mismo vino." },
+      { sourceLineIndex: 3, verdict: "same", ingredientId: "ing-cheese", confidence: "medium", reason: "Mismo vino." },
+      { sourceLineIndex: 5, verdict: "same", ingredientId: "ing-old", confidence: "high", reason: "Mismo vino." },
     ]);
-  });
-
-  it("una variante con diferencia del buscador nunca empareja sola, aunque la IA diga «es este»", () => {
-    const [decision] = parseIngredientMatchDecisions({ decisions: [d("L1", "same", "C2")] }, LINES);
-    expect(decision).toMatchObject({ ingredientId: "ing-375", auto: false });
-    expect(aiCanAutoMatch("same_other_presentation", "high", wine)).toBe(false);
-    expect(aiCanAutoMatch("different_variant", "high", wine)).toBe(false);
+    for (const decision of out) expect(decision).not.toHaveProperty("auto");
   });
 
   it("nunca empareja con un insumo que no se envió para esa línea (ni ids crudos de otro comercio)", () => {
@@ -87,7 +78,7 @@ describe("parseIngredientMatchDecisions", () => {
       d("L1", "probably", "C1"), d("L1", "same", "C1", "certain"), null, "x", 42,
       d("L2", "none", null, "low", "No se parece."), d("L2", "same", "C1"),
     ] }, LINES);
-    expect(out).toEqual([{ sourceLineIndex: 3, verdict: "none", ingredientId: null, confidence: "low", reason: "No se parece.", auto: false }]);
+    expect(out).toEqual([{ sourceLineIndex: 3, verdict: "none", ingredientId: null, confidence: "low", reason: "No se parece." }]);
     for (const bad of [null, [], "texto", { decisions: "no" }, { otra: [] }]) {
       expect(parseIngredientMatchDecisions(bad, LINES)).toEqual([]);
     }
@@ -135,7 +126,7 @@ describe("buildIngredientMatchPrompt", () => {
     const prompt = buildIngredientMatchPrompt(LINES, "pt");
     expect(prompt).toContain("portugués");
     const data = JSON.parse(prompt.slice(prompt.indexOf("<datos>") + 7, -8));
-    expect(data[0].candidates[1].differences).toEqual(["375 ml ≠ 750 ml"]);
+    expect(data[0].candidates[1].differences).toEqual(["750 ml ≠ 375 ml"]);
     expect(data[0].candidates[0].presentations).toEqual(["Caja × 6"]);
     expect(data[2].candidates[0].archived).toBe(true);
   });
@@ -153,7 +144,7 @@ describe("decideInvoiceCandidatesWithAi", () => {
   it("una llamada por factura, uso ingredientMatch, salida estructurada y tope de 15 s sin reintentos", async () => {
     m.create.mockResolvedValue(reply({ decisions: [d("L1", "same", "C1"), d("L2", "same", "C1", "medium", "Abreviatura.")] }));
     const result = await decideInvoiceCandidatesWithAi({ lines: LINES, locale: "es" });
-    expect(result).toMatchObject({ ok: true, decisions: [{ ingredientId: "ing-wine", auto: true }, { ingredientId: "ing-cheese", auto: false }] });
+    expect(result).toMatchObject({ ok: true, decisions: [{ ingredientId: "ing-wine" }, { ingredientId: "ing-cheese" }] });
     expect(m.create).toHaveBeenCalledTimes(1);
     expect(m.usages).toEqual(["ingredientMatch"]);
     const [body, options] = m.create.mock.calls[0];

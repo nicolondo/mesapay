@@ -50,25 +50,21 @@ export function acknowledgeDistinct(line: InvoiceReviewLine, ids: string[]): Inv
 
 /**
  * Aplica la recomendación de la IA a una línea TODAVÍA por decidir (nunca
- * pisa lo que una persona ya eligió). Solo con `auto` empareja sola — y no
- * recuerda nada: recordar es una decisión humana.
+ * pisa lo que una persona ya eligió). La IA nunca empareja: solo marca y
+ * ordena el candidato que sugiere; decide una persona.
  */
 export function applyAiDecision(line: InvoiceReviewLine, decision: AiLineDecision): InvoiceReviewLine {
   if (!line.pendingDecision || line.manuallySelected || decision.sourceLineIndex !== line.sourceLineIndex) return line;
+  const candidate = decision.ingredientId ? line.candidates?.find((c) => c.id === decision.ingredientId) : undefined;
+  if (!candidate) return { ...line, aiSuggestion: null };
   const suggestion = {
     verdict: decision.verdict, ingredientId: decision.ingredientId, confidence: decision.confidence, reason: decision.reason,
   };
-  const candidate = decision.ingredientId ? line.candidates?.find((c) => c.id === decision.ingredientId) : undefined;
-  if (decision.auto && candidate && candidate.active && candidate.conflicts.length === 0) {
-    return {
-      ...selectReviewIngredient(line, candidate),
-      pendingDecision: false,
-      rememberMatch: false,
-      matchedBy: "ai",
-      aiSuggestion: suggestion,
-    };
-  }
-  return { ...line, aiSuggestion: candidate || decision.verdict === "none" ? suggestion : null };
+  // El sugerido sube al primer lugar, salvo que otro tenga el mismo nombre exacto.
+  const others = (line.candidates ?? []).filter((c) => c.id !== candidate.id);
+  const lead = decision.verdict === "same" || decision.verdict === "same_other_presentation";
+  const candidates = lead && !others.some((c) => c.sameCore) ? [candidate, ...others] : line.candidates;
+  return { ...line, aiSuggestion: suggestion, candidates };
 }
 
 /**

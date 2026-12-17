@@ -2,6 +2,9 @@
 // (sin SDK ni base de datos), seguras para el cliente y para las pruebas.
 //
 // Una sola llamada por factura con las líneas «por decidir» y sus candidatos.
+// La IA NUNCA empareja sola: solo recomienda y ordena los candidatos; la
+// decisión es de una persona la primera vez y el alias la hace automática
+// después.
 // Los textos de la factura y los nombres de insumos son DATOS DE TERCEROS: van
 // en el mensaje del usuario, dentro de un bloque JSON, y nunca en las
 // instrucciones del sistema. La IA responde con referencias cortas (L1, C2)
@@ -37,8 +40,6 @@ export type AiLineDecision = {
   ingredientId: string | null;
   confidence: AiConfidence;
   reason: string;
-  /** La regla conservadora permite emparejar sola (ver `aiCanAutoMatch`). */
-  auto: boolean;
 };
 
 export const MAX_AI_LINES = 40;
@@ -82,6 +83,16 @@ export const INGREDIENT_MATCH_SCHEMA = {
   },
 } as const;
 
+/** Una diferencia vista por el buscador, en palabras para el modelo. */
+function conflictForAi(conflict: CandidateConflict): string {
+  switch (conflict.kind) {
+    case "subrecipe": return "subreceta";
+    case "extra_text": return `la factura dice además: ${conflict.words.join(", ")}`;
+    case "extra_catalog": return `el insumo dice además: ${conflict.words.join(", ")}`;
+    default: return `${conflict.text} ≠ ${conflict.catalog}`;
+  }
+}
+
 const LOCALE_NAMES: Record<string, string> = { es: "español", en: "inglés", pt: "portugués" };
 
 function clip(text: string, max: number): string {
@@ -109,10 +120,7 @@ export function buildIngredientMatchPrompt(lines: AiLineInput[], locale?: string
       measure: c.measureKind,
       archived: !c.active,
       presentations: c.presentations.slice(0, 4).map((p) => clip(p, 60)),
-      differences: c.conflicts.map((conflict) =>
-        conflict.kind === "subrecipe" ? "subreceta"
-          : conflict.kind === "without" ? `sin ${conflict.word}`
-            : `${conflict.catalog} ≠ ${conflict.text}`),
+      differences: c.conflicts.map(conflictForAi),
     })),
   }));
   // «<» escapado: un dato no puede cerrar el bloque <datos>.
@@ -127,14 +135,6 @@ export function buildIngredientMatchPrompt(lines: AiLineInput[], locale?: string
 
 const VERDICTS = new Set<AiVerdict>(["same", "same_other_presentation", "different_variant", "none"]);
 const CONFIDENCES = new Set<AiConfidence>(["high", "medium", "low"]);
-
-/**
- * La IA solo empareja sola con «es este», confianza alta, un insumo activo y
- * sin ninguna diferencia vista por el buscador determinista.
- */
-export function aiCanAutoMatch(verdict: AiVerdict, confidence: AiConfidence, candidate: AiCandidateInput | undefined): boolean {
-  return verdict === "same" && confidence === "high" && !!candidate && candidate.active && candidate.conflicts.length === 0;
-}
 
 /**
  * Valida la respuesta: descarta lo que no es de una línea enviada, una
@@ -170,7 +170,6 @@ export function parseIngredientMatchDecisions(value: unknown, lines: AiLineInput
       ingredientId: candidate?.id ?? null,
       confidence,
       reason: typeof e.reason === "string" ? clip(e.reason, MAX_REASON) : "",
-      auto: aiCanAutoMatch(verdict, confidence, candidate),
     });
   }
   return out;

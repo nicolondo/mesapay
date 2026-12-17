@@ -2794,7 +2794,7 @@
     "terminalPostApproval": "Wait {seconds} seconds after approval to print here. You can use the register printer in the meantime.",
     "terminalCharging": "A payment is in progress on this terminal. Wait for the result to print here or use the register printer.",
     "terminalNoDevices": "There are no active card readers with a serial number: add one in Settings → Card readers.",
-    "terminalBusinessCode": "MESAPAY has not configured the terminal key needed to print on this device. Contact MESAPAY support.",
+    "terminalBusinessCode": "The business's Kushki Business-Code is missing, so it can't print on the card reader.",
     "terminalKushkiFailed": "Kushki didn't accept the print job ({reason}).",
     "terminalClosed": "Nothing to print: the bill is already closed or has no items.",
     "destinationTerminal": "Card reader",

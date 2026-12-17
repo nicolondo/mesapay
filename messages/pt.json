@@ -2794,7 +2794,7 @@
     "terminalPostApproval": "Aguarde {seconds} segundos após a aprovação para imprimir aqui. Enquanto isso, você pode usar a impressora do caixa.",
     "terminalCharging": "Há uma cobrança em andamento nesta maquininha. Aguarde o resultado para imprimir aqui ou use a impressora do caixa.",
     "terminalNoDevices": "Não há maquininhas ativas com número de série: adicione em Configurações → Maquininhas.",
-    "terminalBusinessCode": "Falta a chave da maquininha configurada pela MESAPAY para imprimir neste aparelho. Fale com o suporte MESAPAY.",
+    "terminalBusinessCode": "Falta o Business-Code da Kushki do estabelecimento para imprimir na maquininha.",
     "terminalKushkiFailed": "A Kushki não aceitou a impressão ({reason}).",
     "terminalClosed": "Não há o que imprimir: a conta já foi fechada ou não tem consumo.",
     "destinationTerminal": "Maquininha",

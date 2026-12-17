@@ -2794,7 +2794,7 @@
     "terminalPostApproval": "Espera {seconds} segundos desde la aprobación para imprimir aquí. Mientras tanto puedes usar la impresora de caja.",
     "terminalCharging": "Hay un cobro en curso en este datáfono. Espera el resultado para imprimir aquí o usa la impresora de caja.",
     "terminalNoDevices": "No hay datáfonos activos con serial: agrégalo en Configuración → Datáfonos.",
-    "terminalBusinessCode": "Falta la llave del datáfono configurada por MESAPAY para imprimir en este equipo. Escríbenos a soporte.",
+    "terminalBusinessCode": "Falta el Business-Code de Kushki del comercio para imprimir en el datáfono.",
     "terminalKushkiFailed": "Kushki no aceptó la impresión ({reason}).",
     "terminalClosed": "No hay nada que imprimir: la cuenta ya se cerró o no tiene consumo.",
     "destinationTerminal": "Datáfono",

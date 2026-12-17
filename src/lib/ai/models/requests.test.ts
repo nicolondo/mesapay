@@ -10,6 +10,7 @@ import { chooseExpenseAccountWithAi, suggestAccountWithAi } from "@/lib/erp/char
 import { claudeClient, respond, usage } from "@/lib/whatsapp/agent/client";
 import type { ToolSession } from "@/lib/whatsapp/agent/tools";
 import { judgeClient, judgeRequest } from "@/lib/whatsapp/agent/judge";
+import { decideInvoiceCandidatesWithAi } from "@/lib/erp/invoiceCandidateAi";
 import { describeModel, preferredFor, type Usage } from "./catalog";
 
 const m = vi.hoisted(() => {
@@ -68,6 +69,10 @@ const cases = [
   // Envíos que cambian respecto de main (ver sus huellas abajo).
   ["chart", () => suggestAccountWithAi({ restaurantId: "r", description: "Bancos" }), general, 4096],
   ["chartExpense", chooseExpense, general, 4096],
+  ["ingredientMatch", () => decideInvoiceCandidatesWithAi({ locale: "es", lines: [{
+    sourceLineIndex: 0, text: "ANGELICA ZAPATA MALBEC 750 ML", unit: "und",
+    candidates: [{ id: "i", name: "Vino Angelica Zapata Malbec", measureKind: "count", active: true, presentations: [], conflicts: [] }],
+  }] }), general, 4096],
   ["whatsapp", () => agent(), "claude-opus-5-5", 16000, "high"],
   ["judge", () => judgeClient(sdk)(judgeRequest({ customer: [], candidate: [], facts: "" })), "claude-haiku-5-5", 4000, "low"],
 ] as const;
@@ -102,6 +107,10 @@ const baseline: Record<string, string> = {
   // 4096. Las opciones del SDK ({ timeout: 15_000, maxRetries: 0 }) no cambian.
   // Huella de #699: bfa50245bbbf8452d0061e20ddc2259b146bca541513247684ba69db5577ebbe
   chartExpense: "1cc578b8f4a727418e5e2d4fbad0a2753e34497865cd92ea28652df8915dd499",
+  // Uso nuevo (fix/insumos-duplicados-facturas): salida estructurada con
+  // json_schema, sin tools ni tool_choice, max_tokens 4096, { timeout: 15_000,
+  // maxRetries: 0 }; textos de la factura solo en el mensaje del usuario.
+  ingredientMatch: "7e016f92338265ea808039c452beffbd2a3a78f29d2a73f9ec51e0061f249578",
   whatsapp: "98f366644f1c7ca59cceb79e7b88ff0b3467d757da6776c9696a531def3deedb",
   judge: "9e917abbb82db65933c5bd6370e3df9b20e350fbf3f70b2bacecf9f3beae2a00",
 };
@@ -126,7 +135,7 @@ for (const [name, run, id, tokens, effort] of cases) {
     // Ningún uso fuerza la herramienta: un reemplazo de la familia podría rechazarlo con 400.
     expect(["tool", "any"]).not.toContain(body.tool_choice?.type);
     expect(fingerprint(call)).toBe(baseline[name]);
-    if (name === "chartExpense") {
+    if (name === "chartExpense" || name === "ingredientMatch") {
       expect(call[0]).toBe("create");
       expect(body.tools).toBeUndefined();
       expect(body.output_config.format.type).toBe("json_schema");

@@ -24,6 +24,9 @@
      (≥ 4,5:1 sobre --op-surface: claro 6,2 y 5,9; oscuro 8,4 y 6,7). */
   --op-warn: #7F5A1F;
   --op-danger: #B23A2E;
+  /* Azul informativo (insumos nuevos, sugerencia de la IA): ≥ 4,5:1 sobre
+     --op-surface en los dos temas (claro 6,7; oscuro 10,2). */
+  --op-info: #1D4ED8;
 
   --r-sm: 8px;
   --r-md: 12px;
@@ -87,6 +90,7 @@
   --op-accent: #E07052;
   --op-warn: #D9A75A;
   --op-danger: #EE7B6B;
+  --op-info: #93C5FD;
 }
 
 @theme inline {
@@ -116,6 +120,7 @@
   --color-op-muted: var(--op-muted);
   --color-op-warn: var(--op-warn);
   --color-op-danger: var(--op-danger);
+  --color-op-info: var(--op-info);
   --color-op-accent: var(--op-accent);
 
   --font-display: 'Instrument Serif', Georgia, serif;

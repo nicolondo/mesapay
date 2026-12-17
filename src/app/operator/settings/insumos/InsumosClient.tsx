@@ -61,6 +61,8 @@ import {
 import { applyRangeSelection, selectedOutsideCount } from "@/lib/rangeSelection";
 import { BulkPartialError, splitBulkIds } from "@/lib/erp/bulkBatches";
 import { useMediaQuery } from "@/app/operator/compras/oc/useMediaQuery";
+import { parseSimilarCandidates, SimilarIngredientsNotice } from "@/app/operator/compras/SimilarIngredientsNotice";
+import type { IngredientCandidate } from "@/lib/erp/ingredientCandidates";
 
 /**
  * Desde 1024 px la lista es una tabla densa; abajo, tarjetas. Entre 768 y
@@ -1073,6 +1075,11 @@ export function InsumosClient({
               : item))
           }
           onDelete={(item) => setDeleting(item)}
+          onOpenExisting={(id) => {
+            const existing = items.find((x) => x.id === id);
+            if (existing) setSheet({ mode: "edit", item: existing });
+            else closeSheet();
+          }}
           onMovements={canSeeMovements ? openMovements : undefined}
           onArchive={(item) => {
             closeSheet();
@@ -1135,6 +1142,7 @@ function IngredientSheet({
   onDelete,
   onArchive,
   onMovements,
+  onOpenExisting,
 }: {
   editing: Ingredient | null;
   currency: string;
@@ -1151,6 +1159,8 @@ function IngredientSheet({
   onMovements?: (i: Ingredient, opener: HTMLElement) => void;
   /** «Archivar», cuando el insumo no se puede eliminar. */
   onArchive: (i: Ingredient) => void;
+  /** «Usar este» frente a un insumo parecido: abre su ficha en vez de crear otro. */
+  onOpenExisting?: (id: string) => void;
 }) {
   const t = useTranslations("opErp");
   const locale = useLocale() as Locale;
@@ -1198,6 +1208,8 @@ function IngredientSheet({
   }
 
   const [stockReset, setStockReset] = useState<StockResetSnapshot | null>(null);
+  /** «Ya existe un insumo parecido» (409 similar_exists) al crear. */
+  const [similar, setSimilar] = useState<IngredientCandidate[] | null>(null);
   /** El código digitado ya es de otro insumo: se ofrece pasárselo a este. */
   const [taken, setTaken] = useState<{ code: string; owner: BarcodeOwnerRef } | null>(null);
 
@@ -1232,9 +1244,10 @@ function IngredientSheet({
     void save(undefined, taken);
   }
 
-  async function save(resetStock?: StockResetSnapshot, take?: { code: string; owner: BarcodeOwnerRef }) {
+  async function save(resetStock?: StockResetSnapshot, take?: { code: string; owner: BarcodeOwnerRef }, similarConfirmed?: string[]) {
     if (busy) return;
     setErr(null);
+    setSimilar(null);
 
     const referencePriceCents = parseReferencePriceInput(referencePriceRaw);
     if (referencePriceCents === "invalid") {
@@ -1270,6 +1283,8 @@ function IngredientSheet({
     };
     // Con la dimensión bloqueada ni siquiera se manda el campo.
     if (!measureLocked) payload.measureKind = measureKind;
+    // «Crear de todos modos» frente a insumos parecidos (solo al crear).
+    if (!current && similarConfirmed?.length) payload.similarConfirmed = similarConfirmed;
     // El PATCH acepta el reorden directo; el POST no (se encadena abajo).
     if (current) {
       payload.reorderPointBase = reorderPointBase;
@@ -1296,6 +1311,11 @@ function IngredientSheet({
         ) {
           setStockReset(j.stockReset as StockResetSnapshot);
           setErr(j.error === "stock_reset_conflict" ? t("stockResetChanged") : null);
+          return;
+        }
+        const candidates = j.error === "similar_exists" ? parseSimilarCandidates(j.candidates) : [];
+        if (candidates.length) {
+          setSimilar(candidates);
           return;
         }
         const owner = j.error === "barcode_taken" ? barcodeTakenOwner(j) : null;
@@ -1427,7 +1447,7 @@ function IngredientSheet({
               type="text"
               required
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => { setName(e.target.value); setSimilar(null); }}
               placeholder={t("namePlaceholder")}
               maxLength={120}
               className={inputCls}
@@ -1607,6 +1627,11 @@ function IngredientSheet({
             />
           )}
 
+          {similar && (
+            <SimilarIngredientsNotice candidates={similar} busy={busy}
+              onUse={onOpenExisting ? (c) => onOpenExisting(c.id) : undefined}
+              onCreateAnyway={() => void save(undefined, undefined, similar.map((c) => c.id))} />
+          )}
           {err && <div role="alert" className="text-xs text-danger">{err}</div>}
           {taken && !stockReset && (
             <button type="button" onClick={takeBarcode} disabled={busy} className="mp-btn mp-btn--secondary mp-btn--sm">

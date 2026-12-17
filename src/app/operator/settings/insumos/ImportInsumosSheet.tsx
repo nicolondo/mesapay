@@ -13,6 +13,8 @@ import {
 import { formatMoney, pesosToCents } from "@/lib/format";
 import { MoneyInput } from "@/components/MoneyInput";
 import type { Locale } from "@/i18n/config";
+import { parseSimilarCandidates, SimilarIngredientsNotice } from "@/app/operator/compras/SimilarIngredientsNotice";
+import { similarNewEntries, type IngredientCandidate } from "@/lib/erp/ingredientCandidates";
 
 // ── Contratos de la API (LEÍDOS de src/app/api/operator/inventory-import) ──
 
@@ -72,6 +74,14 @@ type EditRow = {
   cost: string; // costo unitario en pesos (string digitado)
   presentationNote: string | null;
   lowConfidence: boolean;
+  /** Insumos parecidos que encontró el servidor al confirmar (409 similar_exists). */
+  similar?: IngredientCandidate[];
+  /** «Crear de todos modos»: parecidos confirmados como distintos. */
+  similarConfirmed?: string[];
+  /** Otra fila NUEVA del archivo que parece el mismo insumo (aviso pendiente). */
+  sameAs?: { localId: string; name: string; measureKind: MeasureKind; unit: string; exactName?: boolean };
+  /** Filas nuevas (localId) confirmadas como insumos distintos de esta. */
+  distinctFromIds?: string[];
 };
 
 // Motivo por el que una fila incluida no se puede confirmar todavía:
@@ -135,6 +145,20 @@ function rowIssueOf(r: EditRow): RowIssue | null {
 }
 
 /** Lleva a la vista la fila con problema (scroll suave al centro). */
+function sameAsOf(other: EditRow, exactName = false): NonNullable<EditRow["sameAs"]> {
+  return { localId: other.localId, name: other.name.trim(), measureKind: other.measureKind, unit: other.unit, exactName };
+}
+
+/** Filas nuevas que parecen el mismo insumo que otra anterior (misma regla que el servidor). */
+function includedPairs(included: EditRow[]): Map<string, NonNullable<EditRow["sameAs"]>> {
+  const pairs = similarNewEntries(included.map((r) => (r.matchedIngredientId ? null : {
+    name: r.name.trim(),
+    measureKind: r.measureKind,
+    distinctFrom: (r.distinctFromIds ?? []).map((id) => included.findIndex((x) => x.localId === id)).filter((i) => i >= 0),
+  })));
+  return new Map(pairs.map((p) => [included[p.index].localId, sameAsOf(included[p.otherIndex], p.exactName)]));
+}
+
 function scrollToRow(localId: string): void {
   if (typeof document === "undefined") return;
   document
@@ -321,6 +345,16 @@ export function ImportInsumosSheet({
       return;
     }
 
+    // Dos filas nuevas que parecen el mismo insumo («Limon tahiti» y «Limon
+    // taiti», o el mismo nombre con otra unidad) crearían dos: se decide antes.
+    const pending = includedPairs(included);
+    if (pending.size > 0) {
+      setRows((prev) => prev.map((r) => ({ ...r, sameAs: pending.get(r.localId) })));
+      setError(t("impSimilarRowsErr", { count: pending.size }));
+      scrollToRow([...pending.keys()][0]);
+      return;
+    }
+
     const body = {
       rows: included.map((r) => {
         const { qtyBase, totalCents } = rowNumbers(r);
@@ -331,6 +365,10 @@ export function ImportInsumosSheet({
           category: r.category.trim() || null,
           qtyBase: qtyBase ?? 0,
           totalCostCents: totalCents,
+          ...(r.matchedIngredientId == null && r.similarConfirmed?.length ? { similarConfirmed: r.similarConfirmed.slice(0, 50) } : {}),
+          ...(r.matchedIngredientId == null && r.distinctFromIds?.length
+            ? { distinctFromRows: r.distinctFromIds.map((id) => included.findIndex((x) => x.localId === id)).filter((i) => i >= 0).slice(0, 50) }
+            : {}),
         };
       }),
       updateExisting,
@@ -350,7 +388,40 @@ export function ImportInsumosSheet({
       return;
     }
     if (!res.ok) {
-      const j = (await res.json().catch(() => ({}))) as { error?: string };
+      const j = (await res.json().catch(() => ({}))) as { error?: string; rows?: { index?: unknown; candidates?: unknown }[] };
+      // Filas que se parecen a insumos existentes: cada una ofrece usar el
+      // existente o crear de todos modos. Nada se creó.
+      if (j.error === "similar_exists" && Array.isArray(j.rows)) {
+        const byId = new Map<string, IngredientCandidate[]>();
+        for (const item of j.rows) {
+          const row = typeof item.index === "number" ? included[item.index] : undefined;
+          const candidates = parseSimilarCandidates(item.candidates);
+          if (row && candidates.length) byId.set(row.localId, candidates);
+        }
+        if (byId.size > 0) {
+          setRows((prev) => prev.map((r) => (byId.has(r.localId) ? { ...r, similar: byId.get(r.localId) } : r)));
+          setError(t("impSimilarErr", { count: byId.size }));
+          setStage("review");
+          scrollToRow([...byId.keys()][0]);
+          return;
+        }
+      }
+      // Otra versión de la pantalla: el servidor también compara las filas nuevas entre sí.
+      if (j.error === "similar_rows" && Array.isArray(j.rows)) {
+        const pairs = new Map<string, NonNullable<EditRow["sameAs"]>>();
+        for (const item of j.rows as { index?: unknown; otherIndex?: unknown; exactName?: unknown }[]) {
+          const row = typeof item.index === "number" ? included[item.index] : undefined;
+          const other = typeof item.otherIndex === "number" ? included[item.otherIndex] : undefined;
+          if (row && other) pairs.set(row.localId, sameAsOf(other, item.exactName === true));
+        }
+        if (pairs.size > 0) {
+          setRows((prev) => prev.map((r) => (pairs.has(r.localId) ? { ...r, sameAs: pairs.get(r.localId) } : r)));
+          setError(t("impSimilarRowsErr", { count: pairs.size }));
+          setStage("review");
+          scrollToRow([...pairs.keys()][0]);
+          return;
+        }
+      }
       setError(t(ERR_KEY[j.error ?? ""] ?? "impInvErrInvalid"));
       setStage("review");
       return;
@@ -797,10 +868,12 @@ function TableRow({
   const t = useTranslations("opErp");
   const existing = row.matchedIngredientId != null;
   const unitOptions = DISPLAY_UNITS[row.measureKind];
+  const similar = !existing && row.similar?.length ? row.similar : null;
   const cellInput =
     "w-full min-h-[32px] px-1.5 rounded border border-transparent bg-transparent hover:border-op-border focus:border-op-text/40 focus:bg-op-bg focus:outline-none text-xs";
 
   return (
+    <>
     <tr
       id={`imp-row-${row.localId}`}
       className={
@@ -838,7 +911,7 @@ function TableRow({
       <td className="p-1.5 align-top min-w-[160px]">
         <input
           value={row.name}
-          onChange={(e) => onPatch(row.localId, { name: e.target.value })}
+          onChange={(e) => onPatch(row.localId, { name: e.target.value, similar: undefined, sameAs: undefined })}
           placeholder={t("impInvNamePlaceholder")}
           maxLength={120}
           className={cellInput + " font-medium"}
@@ -918,5 +991,53 @@ function TableRow({
         </div>
       </td>
     </tr>
+    {!existing && row.sameAs && (
+      <tr className="border-b border-op-border">
+        <td colSpan={8} className="p-1.5">
+          <div role="alert" data-testid="import-row-same-as"
+            className="rounded-lg border border-terracotta/40 bg-terracotta/[0.06] p-2.5 space-y-2">
+            <p className="text-xs font-medium text-terracotta">
+              {t(row.sameAs.exactName ? "impRowSameNameOtherUnit" : "impRowLooksLike", { name: row.sameAs.name })}
+            </p>
+            <span className="flex flex-wrap gap-1.5">
+              <button type="button" className="mp-btn mp-btn--secondary mp-btn--sm"
+                onClick={() => onPatch(row.localId, {
+                  name: row.sameAs!.name,
+                  measureKind: row.sameAs!.measureKind,
+                  ...(row.sameAs!.measureKind !== row.measureKind ? { unit: row.sameAs!.unit } : {}),
+                  sameAs: undefined,
+                })}>
+                {t("impRowSame")}
+              </button>
+              {/* Con el mismo nombre exacto no pueden ser dos: se renombra una. */}
+              {!row.sameAs.exactName && (
+                <button type="button" className="mp-btn mp-btn--secondary mp-btn--sm"
+                  onClick={() => onPatch(row.localId, {
+                    distinctFromIds: [...new Set([...(row.distinctFromIds ?? []), row.sameAs!.localId])],
+                    sameAs: undefined,
+                  })}>
+                  {t("impRowDistinct")}
+                </button>
+              )}
+            </span>
+          </div>
+        </td>
+      </tr>
+    )}
+    {similar && (
+      <tr className="border-b border-op-border">
+        <td colSpan={8} className="p-1.5">
+          <SimilarIngredientsNotice candidates={similar} useLabel={t("impUseExisting")}
+            onUse={(c) => onPatch(row.localId, {
+              matchedIngredientId: c.id, matchedIngredientName: c.name, measureKind: c.measureKind, similar: undefined,
+            })}
+            onCreateAnyway={() => onPatch(row.localId, {
+              similar: undefined,
+              similarConfirmed: [...new Set([...(row.similarConfirmed ?? []), ...similar.map((c) => c.id)])],
+            })} />
+        </td>
+      </tr>
+    )}
+    </>
   );
 }

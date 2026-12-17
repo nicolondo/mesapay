@@ -34,7 +34,14 @@ vi.mock("@/lib/erp/duplicateDocuments", async (importOriginal) => ({
 const tx = {
   purchaseInvoiceUpload: { updateMany: async () => ({ count: 1 }), update: async () => ({}) },
   supplier: { findUnique: async () => ({ restaurantId: "r1" }) },
-  ingredient: { findUnique: async () => ({ restaurantId: "r1" }) },
+  // Insumos elegidos: todos del comercio (la barrera de parecidos se prueba
+  // contra PostgreSQL en integration/ingredient-duplicates.test.ts).
+  ingredient: {
+    findUnique: async () => ({ restaurantId: "r1" }),
+    count: async (args: { where: { id: { in: string[] } } }) => args.where.id.in.length,
+    findMany: async () => [],
+  },
+  $executeRaw: async () => 0,
   purchaseOrder: { update: (...a: unknown[]) => m.orderUpdate(...a), findUniqueOrThrow: async () => ({ items: [] }) },
 };
 vi.mock("@/lib/db", () => ({

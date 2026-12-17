@@ -5,7 +5,20 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
 import { applyStockMovement, StockError } from "@/lib/erp/stock";
+import {
+  ingredientCreationGuard,
+  MAX_ACKNOWLEDGED,
+  SimilarIngredientError,
+} from "@/lib/erp/ingredientCreationGuard";
 import type { ModuleSlug } from "@/lib/modules";
+import { similarNewEntries, type SimilarNewPair } from "@/lib/erp/ingredientCandidates";
+
+/** Dos filas nuevas del archivo parecen el mismo insumo. */
+class SimilarRowsError extends Error {
+  constructor(public readonly pairs: SimilarNewPair[]) {
+    super("similar_rows");
+  }
+}
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120; // catálogos grandes → muchas filas en la tx
@@ -22,6 +35,13 @@ const lineSchema = z.object({
   qtyBase: z.number().int().min(0).max(2_000_000_000),
   // Valor de la existencia inicial (cantidad × costo), en centavos.
   totalCostCents: z.number().int().min(0).max(2_000_000_000),
+  // «Crear de todos modos»: insumos parecidos confirmados como distintos.
+  similarConfirmed: z.array(z.string().min(1).max(64)).max(MAX_ACKNOWLEDGED).optional(),
+  // Otras filas NUEVAS del archivo (índice en `rows`) confirmadas como
+  // insumos distintos de esta; sin eso, dos filas nuevas parecidas entre sí
+  // («Limon tahiti» y «Limon taiti», o el mismo nombre con otra medida)
+  // responden 409 similar_rows.
+  distinctFromRows: z.array(z.number().int().min(0).max(1000)).max(MAX_ACKNOWLEDGED).optional(),
 });
 
 const bodySchema = z.object({
@@ -54,21 +74,42 @@ async function POSTHandler(req: Request) {
       async (tx) => {
         let created = 0;
         let seeded = 0;
+        // Barrera de parecidos para las filas nuevas, bajo el candado del
+        // catálogo: se rechaza la importación entera con las filas en duda.
+        const guard = rows.some((r) => !r.matchedIngredientId)
+          ? await ingredientCreationGuard(tx, ctx.restaurantId)
+          : null;
+        if (guard) {
+          const blocked = rows.flatMap((r, index) => {
+            if (r.matchedIngredientId || guard.catalog.some((item) => item.name === r.name)) return [];
+            const candidates = guard.unconfirmed([r.name], r.similarConfirmed ?? []);
+            return candidates.length ? [{ index, candidates }] : [];
+          });
+          if (blocked.length) throw new SimilarIngredientError(blocked);
+          // Después, las filas nuevas entre sí (primero se resuelven los
+          // parecidos al catálogo: «Usar el existente» deshace muchos pares).
+          const pairs = similarNewEntries(rows.map((r) => (r.matchedIngredientId
+            ? null
+            : { name: r.name, measureKind: r.measureKind, distinctFrom: r.distinctFromRows ?? [] })));
+          if (pairs.length) throw new SimilarRowsError(pairs);
+        }
         for (const r of rows) {
           const isNew = !r.matchedIngredientId;
           let ingredientId = r.matchedIngredientId;
 
           if (isNew) {
             // Dedup exacto por (restaurantId, name) — evita chocar con el
-            // @@unique si el nombre ya existe o se repite en el archivo.
+            // @@unique si el nombre ya existe o se repite en el archivo —, y
+            // por núcleo con lo creado en esta misma importación.
             const existing = await tx.ingredient.findUnique({
               where: {
                 restaurantId_name: { restaurantId: ctx.restaurantId, name: r.name },
               },
               select: { id: true },
             });
-            if (existing) {
-              ingredientId = existing.id;
+            const sameFile = existing ? null : guard?.sameAsCreated(r.name, r.measureKind) ?? null;
+            if (existing || sameFile) {
+              ingredientId = existing?.id ?? sameFile;
             } else {
               const ing = await tx.ingredient.create({
                 data: {
@@ -80,6 +121,7 @@ async function POSTHandler(req: Request) {
                 select: { id: true },
               });
               ingredientId = ing.id;
+              guard?.remember({ id: ing.id, name: r.name, measureKind: r.measureKind });
               created++;
             }
           } else {
@@ -117,6 +159,12 @@ async function POSTHandler(req: Request) {
     );
     return NextResponse.json(result, { status: 201 });
   } catch (err) {
+    if (err instanceof SimilarIngredientError) {
+      return NextResponse.json({ error: "similar_exists", rows: err.items }, { status: 409 });
+    }
+    if (err instanceof SimilarRowsError) {
+      return NextResponse.json({ error: "similar_rows", rows: err.pairs }, { status: 409 });
+    }
     if (err instanceof StockError) {
       return NextResponse.json({ error: err.code }, { status: 400 });
     }

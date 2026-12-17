@@ -80,6 +80,7 @@ describe("concurrent confirmations of the same uploaded invoice", () => {
       newSupplierName: "Concurrent invoice supplier",
       lines: [{
         ingredientId: catalog === "existing" ? owner.selected.id : null,
+        confirmedNew: true,
         newIngredientName: "Concurrent invoice ingredient",
         newIngredientMeasureKind: "count",
         qtyBase: 3500,
@@ -236,7 +237,7 @@ function correctedReview(mode: Mode) {
     mode,
     lines: [
       { ingredientId: owner.selected.id, qtyBase: 3500, expectedCostCents: 98001, taxPct: 5 },
-      { ingredientId: null, newIngredientName: "Corrected new ingredient", newIngredientMeasureKind: "mass", qtyBase: 7250, expectedCostCents: 123457, taxPct: 19 },
+      { ingredientId: null, confirmedNew: true, newIngredientName: "Corrected new ingredient", newIngredientMeasureKind: "mass", qtyBase: 7250, expectedCostCents: 123457, taxPct: 19 },
     ],
   };
 }

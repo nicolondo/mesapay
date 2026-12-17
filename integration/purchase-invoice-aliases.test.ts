@@ -109,7 +109,11 @@ afterAll(async () => {
 describe("confirmed supplier invoice aliases", () => {
   it("stores original server-side descriptions only after confirmation and reuses them on fresh reads", async () => {
     const upload = await pending();
-    expect((await (await read(upload.id)).json()).match.lines[0].ingredient.ingredient.id).toBe(owner.guessed.id);
+    // «Gordons» (una palabra) ya no se empareja solo con «GORDONS DRY 700ML»:
+    // queda por decidir con ese candidato primero.
+    const first = (await (await read(upload.id)).json()).match.lines[0];
+    expect(first).toMatchObject({ decision: "decide", ingredient: { kind: "suggest_create" } });
+    expect(first.candidates[0].id).toBe(owner.guessed.id);
     expect(await db.supplierInvoiceAlias.count({ where: { supplierId: owner.supplier.id } })).toBe(0);
     const response = await confirm(upload.id, [line({ description: "FORGED CLIENT DESCRIPTION", sourceDescription: "FORGED CLIENT SOURCE" })]);
     expect(response.status).toBe(201);
@@ -241,7 +245,7 @@ describe("alias scope and catalog activity", () => {
     const other = await db.supplier.create({ data: { restaurantId: owner.restaurant.id, name: "Second supplier" } });
     await alias("GORDONS DRY 700ML", owner.selected.id, other.id);
     const upload = await pending();
-    expect((await (await read(upload.id)).json()).match.lines[0].matchSource).toBe("name");
+    expect((await (await read(upload.id)).json()).match.lines[0].matchSource).not.toBe("alias");
     const selected = await (await read(upload.id, other.id)).json();
     expect(selected.match.supplier.supplier.id).toBe(other.id);
     expect(selected.match.lines[0]).toMatchObject({ matchSource: "alias", ingredient: { ingredient: { id: owner.selected.id } } });

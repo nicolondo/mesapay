@@ -9830,7 +9830,10 @@
     "impSimilarRowsErr": "{count, plural, one {# linha nova parece} other {# linhas novas parecem}} o mesmo insumo que outra do arquivo. Escolha «É o mesmo» ou «São diferentes» em cada uma.",
     "impRowLooksLike": "Parece o mesmo insumo que outra linha do arquivo: «{name}».",
     "impRowSame": "É o mesmo",
-    "impRowDistinct": "São diferentes"
+    "impRowDistinct": "São diferentes",
+    "simReasonPlural": "Singular ou plural",
+    "invNewPairExactName": "Estes dois têm o mesmo nome com outra unidade e não podem ser dois insumos: use um só ou mude o nome de um.",
+    "impRowSameNameOtherUnit": "Outra linha do arquivo tem o mesmo nome («{name}») com outra unidade: use uma só ou mude o nome desta."
   },
   "opDian": {
     "title": "Faturação eletrónica DIAN",

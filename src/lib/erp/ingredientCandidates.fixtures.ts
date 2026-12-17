@@ -177,6 +177,28 @@ export const INTERPRETED: { target: string; text: string }[] = [
   { target: "Gaseosa San Pellegrino", text: "GASEOSA S.PELLEGRINO" },
 ];
 
+/**
+ * Re-verificación 2026-12-17 — el automático es literal: ni raíces, ni
+ * plurales, ni «x»/«por»/«y»/«en», ni fracciones partidas. Nunca automático.
+ */
+export const NEVER_AUTO: { target: string; text: string }[] = [
+  { target: "Agua Bote", text: "AGUA BOT" }, { target: "Leche Lite", text: "LECHE LIT" },
+  { target: "Salsa Mole", text: "SALSA MOL" }, { target: "Vino Rosé", text: "VINO ROS" },
+  { target: "Pan de Paté", text: "PAN DE PAT" }, { target: "Café", text: "CAF" },
+  { target: "Papa", text: "PAPAS" }, { target: "Tomate", text: "TOMATES" }, { target: "Sal", text: "SALES" },
+  { target: "Huevo x 30", text: "HUEVO 30" }, { target: "Caja por 12", text: "CAJA 12" },
+  { target: "Atún en aceite", text: "ATUN ACEITE" }, { target: "Ron y cola", text: "RON COLA" },
+  { target: "Leche ½ L", text: "LECHE 1 2 L" },
+];
+
+/** Misma escritura tras normalizar caracteres (NFKC, «½» = «1/2»): sí automático. */
+export const SAME_WRITING: { target: string; text: string }[] = [
+  { target: "Leche ½ L", text: "LECHE 1/2 L" }, { target: "Crema ¾ L", text: "CREMA 3/4 L" },
+  { target: "Harina 1 kg", text: "HARINA 1㎏" }, { target: "Agua 500 ml", text: "AGUA 500㎖" },
+  { target: "Harina 1 kg", text: "ＨＡＲＩＮＡ １ ＫＧ" }, { target: "Mora x kg", text: "MORA X KG" },
+  { target: "Crema de leche", text: "CREMA LECHE" },
+];
+
 /** (c) Sin relación con nada del catálogo de fondo. */
 export const UNRELATED = [
   "BOLSAS DE BASURA NEGRAS", "GUANTES DE NITRILO TALLA M", "VINAGRE BLANCO 3000 ML", "PAPEL HIGIENICO INSTITUCIONAL",

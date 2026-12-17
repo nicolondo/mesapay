@@ -39,7 +39,9 @@ describe("parseItemName", () => {
   });
   it("la llave del automático incluye todo lo escrito (también el empaque)", () => {
     expect(parseItemName("Mora x kg").identity).toBe(parseItemName("MORA X KG").identity);
-    expect(parseItemName("Limones Tahití").identity).toBe(parseItemName("LIMÓN TAHITI").identity);
+    expect(parseItemName("Limón Tahití").identity).toBe(parseItemName("LIMON TAHITI").identity);
+    // Literal: el plural ya no es el mismo nombre (sale «parece el mismo»).
+    expect(parseItemName("Limones Tahití").identity).not.toBe(parseItemName("LIMÓN TAHITI").identity);
     expect(parseItemName("Vino 750ml").identity).toBe(parseItemName("VINO 750 ML").identity);
     expect(parseItemName("Huevo x 15").identity).not.toBe(parseItemName("Huevo x 30").identity);
     expect(parseItemName("Mora").identity).not.toBe(parseItemName("Mora x kg").identity);
@@ -62,7 +64,11 @@ describe("cleanIngredientName", () => {
 describe("regla de automático", () => {
   it("solo con el mismo nombre normalizado, un único insumo y activo", () => {
     expect(findIngredientCandidates("MORA X KG", [item("m", "Mora x kg")]).auto?.id).toBe("m");
-    expect(findIngredientCandidates("LIMONES TAHITI", [item("l", "Limón tahití")]).auto?.id).toBe("l");
+    expect(findIngredientCandidates("LIMON TAHITI", [item("l", "Limón tahití")]).auto?.id).toBe("l");
+    // Singular/plural: «parece el mismo», nunca solo.
+    expect(findIngredientCandidates("LIMONES TAHITI", [item("l", "Limón tahití")])).toMatchObject({
+      auto: null, candidates: [{ id: "l", looksSame: true, reasons: ["plural"] }],
+    });
     // Abreviatura, errata, palabra de más o de menos, orden distinto: por decidir.
     for (const [name, text] of [
       ["Queso mozzarella", "QSO MOZZ"], ["Mozzarella", "MOZARELLA"], ["Leche entera", "LECHE ENTERA ALQUERIA"],

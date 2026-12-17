@@ -224,6 +224,13 @@ describe("factura: la línea por decidir", () => {
     ]);
     expect(otherMeasure.status).toBe(409);
     expect(await otherMeasure.json()).toMatchObject({ error: "similar_new_lines", lines: [{ index: 1, sameName: true }] });
+    // Mismo nombre exacto con otra unidad: «son dos» no vale (el nombre es único) → 409, nunca 400.
+    const exact = await confirm(upload.id, [
+      newLine("Limon tahiti", { newIngredientMeasureKind: "mass" }),
+      newLine("Limon tahiti", { newIngredientMeasureKind: "count", sourceLineIndex: 2, distinctFromLines: [0] }),
+    ]);
+    expect(exact.status).toBe(409);
+    expect(await exact.json()).toMatchObject({ error: "similar_new_lines", lines: [{ index: 1, otherIndex: 0, exactName: true }] });
     expect((await names()).filter((n) => /lim[oó]n/i.test(n))).toEqual([]);
     // «Son dos distintos», confirmado por una persona: se crean los dos.
     const ok = await confirm(upload.id, [
@@ -308,7 +315,9 @@ describe("alta manual e importación de inventario", () => {
     const blocked = await importRows([row("Pimienta guayabita"), row("Pimienta guayavita"), row("Pimienta guayabita", { measureKind: "count" })]);
     expect(blocked.status).toBe(409);
     expect(await blocked.json()).toEqual({
-      error: "similar_rows", rows: [{ index: 1, otherIndex: 0, sameName: false }, { index: 2, otherIndex: 0, sameName: true }],
+      error: "similar_rows", rows: [
+        { index: 1, otherIndex: 0, sameName: false, exactName: false }, { index: 2, otherIndex: 0, sameName: true, exactName: true },
+      ],
     });
     expect((await names()).filter((n) => /pimienta/i.test(n))).toEqual([]);
     const ok = await importRows([row("Pimienta guayabita"), row("Pimienta guayavita", { distinctFromRows: [0] })]);

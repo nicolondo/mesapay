@@ -16,6 +16,7 @@ export function unitSymbols(kind: MeasureKind): string {
 
 const REASON_KEYS: Record<CandidateReason, string> = {
   same_name: "simReasonSameName",
+  plural: "simReasonPlural",
   same_words: "simReasonSameWords",
   same_kind: "simReasonSameKind",
   spelling: "simReasonSpelling",

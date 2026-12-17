@@ -9830,7 +9830,10 @@
     "impSimilarRowsErr": "{count, plural, one {# fila nueva parece} other {# filas nuevas parecen}} el mismo insumo que otra del archivo. Elige «Es el mismo» o «Son distintos» en cada una.",
     "impRowLooksLike": "Parece el mismo insumo que otra fila del archivo: «{name}».",
     "impRowSame": "Es el mismo",
-    "impRowDistinct": "Son distintos"
+    "impRowDistinct": "Son distintos",
+    "simReasonPlural": "Singular o plural",
+    "invNewPairExactName": "Estas dos tienen el mismo nombre con otra unidad y no pueden ser dos insumos: usa uno solo o cambia el nombre de una.",
+    "impRowSameNameOtherUnit": "Otra fila del archivo se llama igual («{name}») con otra unidad: usa una sola o cambia el nombre de esta."
   },
   "opDian": {
     "title": "Facturación electrónica DIAN",

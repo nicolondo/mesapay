@@ -9830,7 +9830,10 @@
     "impSimilarRowsErr": "{count, plural, one {# new row looks} other {# new rows look}} like the same ingredient as another row in the file. Choose “It's the same” or “They're different” on each.",
     "impRowLooksLike": "Looks like the same ingredient as another row in the file: “{name}”.",
     "impRowSame": "It's the same",
-    "impRowDistinct": "They're different"
+    "impRowDistinct": "They're different",
+    "simReasonPlural": "Singular or plural",
+    "invNewPairExactName": "These two have the same name with another unit and can't be two ingredients: use just one or rename one of them.",
+    "impRowSameNameOtherUnit": "Another row in the file has the same name (“{name}”) with another unit: use just one or rename this one."
   },
   "opDian": {
     "title": "DIAN electronic invoicing",

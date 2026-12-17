@@ -61,7 +61,7 @@ export function NewIngredientsBlock({ lines, catalog, ingredients, onChange, onC
         return (
           <div key={`${p.a}-${p.b}`} role="alert" data-testid="new-ingredients-pair"
             className="rounded-xl border border-terracotta/40 bg-terracotta/[0.06] p-2.5 space-y-2">
-            <p className="text-xs font-medium text-terracotta">{t("invNewPairTitle")}</p>
+            <p className="text-xs font-medium text-terracotta">{t(p.exactName ? "invNewPairExactName" : "invNewPairTitle")}</p>
             <ul className="text-sm space-y-0.5">
               {[a, b].map((l) => (
                 <li key={l.key} className="break-words">
@@ -73,9 +73,12 @@ export function NewIngredientsBlock({ lines, catalog, ingredients, onChange, onC
               <button type="button" className="mp-btn mp-btn--secondary mp-btn--sm" onClick={() => onChange(b.key, sameAsLine(b, a))}>
                 {t("invNewPairOne")}
               </button>
-              <button type="button" className="mp-btn mp-btn--secondary mp-btn--sm" onClick={() => onChange(b.key, markDistinctLines(b, a.key))}>
-                {t("invNewPairTwo")}
-              </button>
+              {/* Con el mismo nombre exacto no pueden ser dos: se renombra una. */}
+              {!p.exactName && (
+                <button type="button" className="mp-btn mp-btn--secondary mp-btn--sm" onClick={() => onChange(b.key, markDistinctLines(b, a.key))}>
+                  {t("invNewPairTwo")}
+                </button>
+              )}
             </span>
           </div>
         );

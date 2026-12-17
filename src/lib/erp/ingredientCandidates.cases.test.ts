@@ -11,7 +11,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { findIngredientCandidates, parseItemName, prepareCatalog } from "./ingredientCandidates";
 import {
-  ABSURD, BACKGROUND, INTERPRETED, INVOICE_TEXTS, NOISE, REAL_DUPLICATES, REAL_VARIANTS, SAME, UNRELATED, VARIANTS, catalogOf,
+  ABSURD, BACKGROUND, INTERPRETED, INVOICE_TEXTS, NEVER_AUTO, NOISE, SAME_WRITING, REAL_DUPLICATES, REAL_VARIANTS, SAME, UNRELATED, VARIANTS, catalogOf,
 } from "./ingredientCandidates.fixtures";
 
 const summary = {
@@ -40,6 +40,17 @@ describe("(a2) hace falta interpretar: se ve, pero nunca automático", () => {
     const result = findIngredientCandidates(text, catalog);
     expect(result.auto, `${text} no debe emparejarse solo con ${target}`).toBeNull();
     expect(result.candidates.map((c) => c.id), `${text} debe mostrar ${target}`).toContain(id);
+  });
+});
+
+describe("(a3) literal: raíces, plurales, palabras que cuentan y fracciones nunca son automático", () => {
+  it.each(NEVER_AUTO)("$text ↛ $target", ({ target, text }) => {
+    const catalog = prepareCatalog(catalogOf([...BACKGROUND, target]));
+    expect(findIngredientCandidates(text, catalog).auto, `${text} no debe emparejarse solo con ${target}`).toBeNull();
+  });
+  it.each(SAME_WRITING)("$text → $target (misma escritura)", ({ target, text }) => {
+    const catalog = prepareCatalog(catalogOf([...BACKGROUND, target]));
+    expect(findIngredientCandidates(text, catalog).auto?.name).toBe(target);
   });
 });
 

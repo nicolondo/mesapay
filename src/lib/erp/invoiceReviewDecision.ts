@@ -105,7 +105,7 @@ export function confirmNewBlock(lines: InvoiceReviewLine[], keys: Set<number>): 
 }
 
 /** Dos líneas nuevas de la factura que parecen el mismo insumo (`b` va después de `a`). */
-export type SimilarNewLinePair = { a: number; b: number; sameName: boolean };
+export type SimilarNewLinePair = { a: number; b: number; sameName: boolean; exactName: boolean };
 
 /**
  * Líneas NUEVAS de la factura que parecen el mismo insumo entre sí («Limon
@@ -120,7 +120,7 @@ export function similarNewLines(lines: InvoiceReviewLine[]): SimilarNewLinePair[
     measureKind: l.measureKind,
     distinctFrom: (l.distinctFromKeys ?? []).flatMap((key) => (index.has(key) ? [index.get(key)!] : [])),
   })));
-  return pairs.map((p) => ({ a: creating[p.otherIndex].key, b: creating[p.index].key, sameName: p.sameName }));
+  return pairs.map((p) => ({ a: creating[p.otherIndex].key, b: creating[p.index].key, sameName: p.sameName, exactName: p.exactName }));
 }
 
 /** «Son dos insumos distintos»: la línea `b` deja de avisar frente a `a`. */

@@ -5,11 +5,12 @@
 // Regla de oro: un emparejamiento automático equivocado es tan grave como un
 // duplicado. Por eso:
 //   - AUTOMÁTICO solo con EL MISMO NOMBRE LITERAL: se igualan mayúsculas,
-//     acentos, puntuación, espacios («750ML» = «750 ml»), coma decimal y el
-//     plural simple; se ignoran solo de/del/la/el/los/las/y/en/x/por. Nada
-//     se interpreta: ni unidades («1 L» ≠ «1000 ml», «lt» ≠ «l»), ni
-//     fracciones, ni abreviaturas («bot», «a» = años), ni erratas. Eso puede
-//     ser «parece el mismo», nunca automático. Y un único insumo (activo).
+//     tildes, puntuación, espacios («750ML» = «750 ml») y coma decimal; se
+//     ignoran solo los artículos y «de» (de/del/la/el/los/las). Nada se
+//     interpreta: ni plurales («Papas» ≠ «Papa»), ni unidades («1 L» ≠
+//     «1000 ml»), ni fracciones, ni abreviaturas («bot», «a» = años), ni
+//     erratas. Eso puede ser «parece el mismo», nunca automático. Y un único
+//     insumo (activo) con ese nombre.
 //   - Cualquier número o medida distinto o presente en un solo lado, una
 //     palabra de presentación (media, botella, lata…) o una palabra de
 //     contenido de más o de menos es una «posible variante distinta».
@@ -41,6 +42,7 @@ export type SupplierSignals = {
 /** Por qué se parece (las diferencias van en `conflicts`). */
 export type CandidateReason =
   | "same_name"
+  | "plural"
   | "same_kind"
   | "same_words"
   | "spelling"
@@ -106,10 +108,12 @@ const STOPWORDS = new Set([
 ]);
 
 /**
- * Lo ÚNICO que se ignora en la llave del automático: no cambia el producto.
- * Cualquier otra palabra («con», «no», «sin», «semi», «light», «a»…) cuenta.
+ * Lo ÚNICO que se ignora en la llave del automático: artículos y «de», que
+ * nunca distinguen dos productos («Crema de leche» = «Crema leche»).
+ * Cualquier otra palabra cuenta: «x»/«por» (multiplican: «Huevo x 30» ≠
+ * «Huevo 30»), «y», «en», «con», «no», «sin», «a»… Ante la duda, se pregunta.
  */
-const IDENTITY_IGNORED = new Set(["de", "del", "la", "el", "los", "las", "y", "en", "x", "por"]);
+const IDENTITY_IGNORED = new Set(["de", "del", "la", "el", "los", "las"]);
 
 /** Ruido demostrable: empaque y referencias del proveedor. Nunca una diferencia. */
 const NOISE = new Set([
@@ -187,6 +191,8 @@ type Tok = {
   expanded?: string;
   dim?: string;
   raw?: number;
+  /** Palabra tal cual (sin tildes, en minúsculas), para reconocer singular/plural. */
+  word?: string;
 };
 
 export type ParsedName = {
@@ -204,20 +210,35 @@ function fold(s: string): string {
 }
 
 /**
- * Solo el plural simple, con una forma común para singular y plural:
- * «limones»/«limon», «papas»/«papa», «carnes»/«carne», «nueces»/«nuez»,
- * «dulces»/«dulce». Nada de raíces: «pulpa» ≠ «pulpo».
+ * Plural simple para PUNTUAR parecidos (nunca para el automático):
+ * «limones» → «limon», «papas» → «papa», «nueces» → «nuez». Nada de raíces:
+ * no recorta singulares («bote» ≠ «bot», «pulpa» ≠ «pulpo»). Los plurales de
+ * palabras en -e («carnes»/«carne») los iguala `isPluralPair`.
  */
 export function stemWord(word: string): string {
-  let w = word;
-  if (w.length > 4 && w.endsWith("ces")) w = w.slice(0, -3) + "z";
-  else if (w.length > 4 && /[lnrdjs]es$/.test(w)) w = w.slice(0, -2);
-  else if (w.length > 3 && /[aeiou]s$/.test(w)) w = w.slice(0, -1);
-  // La «e» final tras consonante cae en el plural («carnes» → «carn»): se
-  // quita también en el singular para que los dos coincidan.
-  if (w.length >= 4 && /[^aeiou]e$/.test(w)) w = w.slice(0, -1);
-  if (w.endsWith("z")) w = w.slice(0, -1) + "c";
-  return w;
+  if (word.length > 4 && word.endsWith("ces")) return word.slice(0, -3) + "z";
+  if (word.length > 4 && /[lnrdjs]es$/.test(word)) return word.slice(0, -2);
+  if (word.length > 3 && /[aeiou]s$/.test(word)) return word.slice(0, -1);
+  return word;
+}
+
+/**
+ * Singular y plural regulares en español, escritos tal cual: vocal + «s»
+ * («papa»/«papas»), consonante + «es» («sal»/«sales», «carne»/«carnes» no:
+ * esa es vocal + «s»), «z» → «ces» («nuez»/«nueces»).
+ */
+export function isPluralPair(a: string, b: string): boolean {
+  if (a === b || !/^\p{L}+$/u.test(a) || !/^\p{L}+$/u.test(b)) return false;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  if (short.length < 2) return false;
+  if (long === short + "s") return /[aeiou]$/.test(short);
+  if (long === short + "es") return /[^aeiouz]$/.test(short);
+  return short.endsWith("z") && long === short.slice(0, -1) + "ces";
+}
+
+/** Caracteres que NFKC deja como otro signo: «½» → «1⁄2» (barra de fracción U+2044). */
+function normalizeText(text: string): string {
+  return text.normalize("NFKC").replace(/\u2044/g, "/");
 }
 
 function formatNumber(n: number): string {
@@ -236,12 +257,12 @@ function packTok(value: number): Tok {
 /**
  * Llave LITERAL del nombre para el automático. Iguala solo lo que no cambia
  * la escritura: mayúsculas, acentos, puntuación, espacios (también entre una
- * cifra y sus letras: «750ML» = «750 ml», «J-1» = «J1»), coma decimal y el
- * plural simple. No convierte unidades ni interpreta abreviaturas o
+ * cifra y sus letras: «750ML» = «750 ml», «J-1» = «J1») y coma decimal. Sin
+ * plurales ni raíces; no convierte unidades ni interpreta abreviaturas o
  * fracciones; solo ignora IDENTITY_IGNORED.
  */
 function literalIdentity(text: string): string {
-  const prepared = fold(text.normalize("NFKC").toLowerCase()).replace(/ñ/g, "n")
+  const prepared = fold(normalizeText(text).toLowerCase()).replace(/ñ/g, "n")
     .replace(/(?<=\p{L})\.(?=\p{L})/gu, "")
     .replace(/(\d),(\d)/g, "$1.$2")
     .replace(/(\d+)\s*\/\s*(\d+)/g, "$1/$2")
@@ -250,7 +271,6 @@ function literalIdentity(text: string): string {
     .map((t) => t.replace(/^[./]+|[./]+$/g, "").replace(/(?<!\d)[./]|[./](?!\d)/g, " "))
     .flatMap((t) => t.replace(/(\d)(?=\p{L})|(\p{L})(?=\d)/gu, "$1$2 ").split(" "))
     .filter((t) => t && !IDENTITY_IGNORED.has(t))
-    .map((t) => (/\d/.test(t) ? t : stemWord(t)))
     .join(" ");
 }
 
@@ -258,7 +278,7 @@ function literalIdentity(text: string): string {
 export function parseItemName(text: string): ParsedName {
   // Se conserva la escritura original (mayúsculas) para el nombre limpio;
   // las llaves se comparan en minúsculas.
-  const prepared = text.normalize("NFKC")
+  const prepared = normalizeText(text)
     // «S.PELLEGRINO» = San Pellegrino; «S/SAL» = sin sal; «B.B.Q.» = bbq.
     .replace(/(^|[^\p{L}])s\.\s*(?=\p{L}{3,})/giu, "$1san ")
     .replace(/(^|[^\p{L}])s\s*\/\s*(?=\p{L})/giu, "$1sin ")
@@ -361,7 +381,7 @@ export function parseItemName(text: string): ParsedName {
     const prefix = negate ? "sin-" : "";
     const negWord = raw[i - 1]?.toLowerCase() ?? negate;
     push({
-      kind: "word", key: prefix + stemWord(f), display: negate ? `${negWord} ${original}` : original,
+      kind: "word", key: prefix + stemWord(f), word: prefix + f, display: negate ? `${negWord} ${original}` : original,
       ...(expanded ? { expanded: prefix + stemWord(expanded) } : {}),
     }, negate ? `${negWord} ${expanded ?? original}` : expanded ?? original);
     negate = "";
@@ -498,6 +518,7 @@ function wordLevel(a: Tok, b: Tok, catalog: PreparedCatalog): Level {
   if (a.key === b.key) return 1;
   if ((a.expanded && a.expanded === b.key) || (b.expanded && b.expanded === a.key)) return 0.85;
   if (a.kind !== "word" || b.kind !== "word") return 0;
+  if (a.word && b.word && isPluralPair(a.word, b.word)) return 1;
   const [short, long] = a.key.length <= b.key.length ? [a.key, b.key] : [b.key, a.key];
   // Sonido o errata solo si una de las dos formas no existe: no es palabra
   // común ni la usa otro insumo (la del catálogo ya está en su propio insumo).
@@ -590,6 +611,12 @@ type Comparison = {
 function compare(cat: ParsedName, txt: ParsedName, catalog: PreparedCatalog): Comparison | null {
   if (!cat.tokens.length || !txt.tokens.length) return null;
   const sameCore = cat.identity === txt.identity;
+  // El mismo nombre salvo singular/plural, palabra por palabra («Papa» y
+  // «PAPAS»): candidato fuerte «parece el mismo», NUNCA automático.
+  const idC = cat.identity.split(" ");
+  const idT = txt.identity.split(" ");
+  const samePlural = !sameCore && idC.length === idT.length
+    && idC.every((w, i) => w === idT[i] || isPluralPair(w, idT[i]));
   const cTokens = joinCodes(cat.tokens, txt.tokens);
   const tTokens = joinCodes(txt.tokens, cTokens);
   const cContent = cTokens.filter(isContent);
@@ -648,10 +675,10 @@ function compare(cat: ParsedName, txt: ParsedName, catalog: PreparedCatalog): Co
   // «DESINFECTANTE MULTIUSOS LAVANDA»): candidato, aunque el texto sea largo.
   const leading = cContent.every((c, i) => (matchedC.get(i) ?? 0) >= 0.75
     && pairs.some((p) => p.ci === i && p.ti === i && p.level === matchedC.get(i)));
-  const candidate = sameCore || (distinctive && (
+  const candidate = sameCore || samePlural || (distinctive && (
     (leading && recallT >= 0.25)
     || (recallC >= 0.5 && recallT >= 0.4 && ((topC && topT) || (recallC >= 0.7 && recallT >= 0.45)))));
-  const strong = sameCore || (candidate && score >= 0.68 && recallC >= 0.6 && recallT >= 0.45
+  const strong = sameCore || samePlural || (candidate && score >= 0.68 && recallC >= 0.6 && recallT >= 0.45
     && topC && (topT || recallT >= 0.6));
 
   // Diferencias.
@@ -714,6 +741,7 @@ function compare(cat: ParsedName, txt: ParsedName, catalog: PreparedCatalog): Co
   const levels = [...matchedC.values()];
   const reasons: CandidateReason[] = [];
   if (sameCore) reasons.push("same_name");
+  else if (samePlural) reasons.push("plural");
   else if (conflicts.length === 0 && levels.every((l) => l === 1)) reasons.push("same_words");
   if (levels.includes(0.6) || levels.includes(0.9)) reasons.push("spelling");
   if (levels.includes(0.85) || levels.includes(0.75)) reasons.push("abbreviation");
@@ -840,32 +868,46 @@ export type NewIngredientEntry = {
   distinctFrom?: Iterable<number>;
 };
 
-/** Dos entradas nuevas que parecen el mismo insumo (`index` > `otherIndex`). */
-export type SimilarNewPair = { index: number; otherIndex: number; sameName: boolean };
+/**
+ * Dos entradas nuevas que parecen el mismo insumo (`index` > `otherIndex`).
+ * `exactName`: el MISMO nombre con otra unidad de medida; no pueden ser dos
+ * insumos (el nombre es único en el comercio): una sola o se renombra una.
+ */
+export type SimilarNewPair = { index: number; otherIndex: number; sameName: boolean; exactName: boolean };
 
 /**
  * Entradas NUEVAS de una misma petición que parecen el mismo insumo entre sí
  * («Limon tahiti» y «Limon taiti», o el mismo nombre con otra medida): sin
- * esta comparación se crearían dos. El mismo nombre exacto con la misma
- * medida no es un par: se crea uno y las dos líneas lo usan. La barrera del
- * servidor y el aviso de la pantalla usan exactamente esta regla.
+ * esta comparación se crearían dos. El mismo nombre (literal) con la misma
+ * medida no es un par: se crea uno y las dos líneas lo usan, y esa segunda
+ * ya no se vuelve a comparar con nadie. La barrera del servidor y el aviso de
+ * la pantalla usan exactamente esta regla.
  */
 export function similarNewEntries(entries: (NewIngredientEntry | null)[]): SimilarNewPair[] {
   const pairs: SimilarNewPair[] = [];
   const distinct = entries.map((e) => new Set(e?.distinctFrom ?? []));
-  const sameAs = (a: NewIngredientEntry, b: NewIngredientEntry) => a.measureKind === b.measureKind
-    && (a.name.trim() === b.name.trim() || parseItemName(a.name).identity === parseItemName(b.name).identity);
+  const identity = entries.map((e) => (e?.name.trim() ? parseItemName(e.name).identity : null));
+  const merged = entries.map(() => false);
   for (let j = 0; j < entries.length; j++) {
     const b = entries[j];
     if (!b?.name.trim()) continue;
-    // Una entrada igual a otra anterior la reutiliza: sus pares son los de esa.
-    if (entries.slice(0, j).some((a) => a?.name.trim() && sameAs(a, b))) continue;
+    // Igual a otra anterior (mismo nombre literal y medida): la reutiliza.
+    if (entries.slice(0, j).some((a, i) => a?.name.trim() && a.measureKind === b.measureKind
+      && (a.name.trim() === b.name.trim() || identity[i] === identity[j]))) {
+      merged[j] = true;
+      continue;
+    }
     for (let i = 0; i < j; i++) {
       const a = entries[i];
-      if (!a?.name.trim() || distinct[j].has(i) || distinct[i].has(j)) continue;
-      const c = findIngredientCandidates(b.name, [{ id: "a", name: a.name, measureKind: a.measureKind }], { limit: 1 }).candidates[0];
-      if (!c || (!c.sameCore && !c.strong)) continue;
-      pairs.push({ index: j, otherIndex: i, sameName: c.sameCore });
+      if (!a?.name.trim() || merged[i]) continue;
+      const exactName = a.name.trim() === b.name.trim();
+      // «Son dos distintos» no vale con el mismo nombre exacto.
+      if (!exactName && (distinct[j].has(i) || distinct[i].has(j))) continue;
+      const c = exactName
+        ? null
+        : findIngredientCandidates(b.name, [{ id: "a", name: a.name, measureKind: a.measureKind }], { limit: 1 }).candidates[0];
+      if (!exactName && (!c || (!c.sameCore && !c.strong))) continue;
+      pairs.push({ index: j, otherIndex: i, sameName: exactName || !!c?.sameCore, exactName });
       break;
     }
   }

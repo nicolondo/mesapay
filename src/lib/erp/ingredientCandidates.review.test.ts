@@ -8,7 +8,6 @@ import {
   MAX_CANDIDATES,
   parseItemName,
   similarNewEntries,
-  stemWord,
   type CatalogIngredient,
 } from "./ingredientCandidates";
 import { matchInvoice } from "./invoiceMatch";
@@ -55,7 +54,7 @@ describe("B2 — la barrera también compara lo que se crea en la MISMA petició
       { name: "LIMON TAHITI", measureKind: "count" },
       { name: "Toalla de cocina", measureKind: "count" },
       { name: "Limon tahiti", measureKind: "mass" },
-    ])).toEqual([{ index: 1, otherIndex: 0, sameName: false }, { index: 2, otherIndex: 0, sameName: true }]);
+    ])).toEqual([{ index: 1, otherIndex: 0, sameName: false, exactName: false }, { index: 2, otherIndex: 0, sameName: true, exactName: false }]);
     // Confirmadas como distintas por una persona: ya no son un par.
     expect(similarNewEntries([
       { name: "Limon tahiti", measureKind: "mass" }, { name: "Limon taiti", measureKind: "mass", distinctFrom: [0] },
@@ -143,10 +142,12 @@ describe("I4 — «Usar este» en el alta rápida de OC no duplica ni borra el p
   });
 });
 
-describe("M1 — plural simple de palabras en -e", () => {
+describe("M1 — plural simple de palabras en -e (desde N2: «parece el mismo», nunca automático)", () => {
   it.each([["carnes", "carne"], ["verdes", "verde"], ["chiles", "chile"], ["bases", "base"], ["moldes", "molde"],
-    ["dulces", "dulce"], ["limones", "limon"], ["nueces", "nuez"], ["panes", "pan"]])("%s = %s", (plural, singular) => {
-    expect(stemWord(plural)).toBe(stemWord(singular));
+    ["dulces", "dulce"], ["limones", "limon"], ["nueces", "nuez"], ["panes", "pan"]])("%s ~ %s", (plural, singular) => {
+    const c = top(plural.toUpperCase(), [singular]).candidates[0];
+    expect(c).toMatchObject({ looksSame: true, sameCore: false });
+    expect(top(plural.toUpperCase(), [singular]).auto).toBeNull();
   });
 });
 

@@ -79,7 +79,7 @@ type EditRow = {
   /** «Crear de todos modos»: parecidos confirmados como distintos. */
   similarConfirmed?: string[];
   /** Otra fila NUEVA del archivo que parece el mismo insumo (aviso pendiente). */
-  sameAs?: { localId: string; name: string; measureKind: MeasureKind; unit: string };
+  sameAs?: { localId: string; name: string; measureKind: MeasureKind; unit: string; exactName?: boolean };
   /** Filas nuevas (localId) confirmadas como insumos distintos de esta. */
   distinctFromIds?: string[];
 };
@@ -145,8 +145,8 @@ function rowIssueOf(r: EditRow): RowIssue | null {
 }
 
 /** Lleva a la vista la fila con problema (scroll suave al centro). */
-function sameAsOf(other: EditRow): NonNullable<EditRow["sameAs"]> {
-  return { localId: other.localId, name: other.name.trim(), measureKind: other.measureKind, unit: other.unit };
+function sameAsOf(other: EditRow, exactName = false): NonNullable<EditRow["sameAs"]> {
+  return { localId: other.localId, name: other.name.trim(), measureKind: other.measureKind, unit: other.unit, exactName };
 }
 
 /** Filas nuevas que parecen el mismo insumo que otra anterior (misma regla que el servidor). */
@@ -156,7 +156,7 @@ function includedPairs(included: EditRow[]): Map<string, NonNullable<EditRow["sa
     measureKind: r.measureKind,
     distinctFrom: (r.distinctFromIds ?? []).map((id) => included.findIndex((x) => x.localId === id)).filter((i) => i >= 0),
   })));
-  return new Map(pairs.map((p) => [included[p.index].localId, sameAsOf(included[p.otherIndex])]));
+  return new Map(pairs.map((p) => [included[p.index].localId, sameAsOf(included[p.otherIndex], p.exactName)]));
 }
 
 function scrollToRow(localId: string): void {
@@ -409,10 +409,10 @@ export function ImportInsumosSheet({
       // Otra versión de la pantalla: el servidor también compara las filas nuevas entre sí.
       if (j.error === "similar_rows" && Array.isArray(j.rows)) {
         const pairs = new Map<string, NonNullable<EditRow["sameAs"]>>();
-        for (const item of j.rows as { index?: unknown; otherIndex?: unknown }[]) {
+        for (const item of j.rows as { index?: unknown; otherIndex?: unknown; exactName?: unknown }[]) {
           const row = typeof item.index === "number" ? included[item.index] : undefined;
           const other = typeof item.otherIndex === "number" ? included[item.otherIndex] : undefined;
-          if (row && other) pairs.set(row.localId, sameAsOf(other));
+          if (row && other) pairs.set(row.localId, sameAsOf(other, item.exactName === true));
         }
         if (pairs.size > 0) {
           setRows((prev) => prev.map((r) => (pairs.has(r.localId) ? { ...r, sameAs: pairs.get(r.localId) } : r)));
@@ -996,7 +996,9 @@ function TableRow({
         <td colSpan={8} className="p-1.5">
           <div role="alert" data-testid="import-row-same-as"
             className="rounded-lg border border-terracotta/40 bg-terracotta/[0.06] p-2.5 space-y-2">
-            <p className="text-xs font-medium text-terracotta">{t("impRowLooksLike", { name: row.sameAs.name })}</p>
+            <p className="text-xs font-medium text-terracotta">
+              {t(row.sameAs.exactName ? "impRowSameNameOtherUnit" : "impRowLooksLike", { name: row.sameAs.name })}
+            </p>
             <span className="flex flex-wrap gap-1.5">
               <button type="button" className="mp-btn mp-btn--secondary mp-btn--sm"
                 onClick={() => onPatch(row.localId, {
@@ -1007,13 +1009,16 @@ function TableRow({
                 })}>
                 {t("impRowSame")}
               </button>
-              <button type="button" className="mp-btn mp-btn--secondary mp-btn--sm"
-                onClick={() => onPatch(row.localId, {
-                  distinctFromIds: [...new Set([...(row.distinctFromIds ?? []), row.sameAs!.localId])],
-                  sameAs: undefined,
-                })}>
-                {t("impRowDistinct")}
-              </button>
+              {/* Con el mismo nombre exacto no pueden ser dos: se renombra una. */}
+              {!row.sameAs.exactName && (
+                <button type="button" className="mp-btn mp-btn--secondary mp-btn--sm"
+                  onClick={() => onPatch(row.localId, {
+                    distinctFromIds: [...new Set([...(row.distinctFromIds ?? []), row.sameAs!.localId])],
+                    sameAs: undefined,
+                  })}>
+                  {t("impRowDistinct")}
+                </button>
+              )}
             </span>
           </div>
         </td>

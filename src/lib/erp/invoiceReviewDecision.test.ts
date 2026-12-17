@@ -152,7 +152,7 @@ describe("bloque «N insumos nuevos por crear»", () => {
     const a = fresh(1, "Limon tahiti", { measureKind: "mass" });
     const b = fresh(2, "Limon taiti", { measureKind: "mass" });
     const c = fresh(3, "Toalla de cocina");
-    expect(similarNewLines([a, b, c])).toEqual([{ a: 1, b: 2, sameName: false }]);
+    expect(similarNewLines([a, b, c])).toEqual([{ a: 1, b: 2, sameName: false, exactName: false }]);
     expect(newBlockReady([a, b, c], catalog).map((l) => l.key)).toEqual([3]);
     const one = sameAsLine(b, a);
     expect(one).toMatchObject({ ingredientName: "Limon tahiti", measureKind: "mass", ingredientId: null });
@@ -161,6 +161,6 @@ describe("bloque «N insumos nuevos por crear»", () => {
     expect(similarNewLines([a, two, c])).toEqual([]);
     expect(newBlockReady([a, two, c], catalog).map((l) => l.key)).toEqual([1, 2, 3]);
     // El mismo nombre con otra medida también es un par (no se fusiona solo).
-    expect(similarNewLines([a, fresh(4, "LIMON TAHITI", { measureKind: "count" })])).toEqual([{ a: 1, b: 4, sameName: true }]);
+    expect(similarNewLines([a, fresh(4, "LIMON TAHITI", { measureKind: "count" })])).toEqual([{ a: 1, b: 4, sameName: true, exactName: false }]);
   });
 });

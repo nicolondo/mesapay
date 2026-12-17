@@ -476,6 +476,7 @@ async function POSTHandler(
           sourceLineIndex: b.lines[pair.index]?.sourceLineIndex ?? null,
           otherSourceLineIndex: b.lines[pair.otherIndex]?.sourceLineIndex ?? null,
           sameName: pair.sameName,
+          exactName: pair.exactName,
         })),
       }, { status: 409 });
     }

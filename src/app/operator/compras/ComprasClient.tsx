@@ -1709,9 +1709,11 @@ function InvoiceReviewSheet({
 
   // Resumen emparejado/nuevo: cuántos insumos ya existen vs se crearán
   // (ingredientId != null ⇒ existe). Para que el operador vea qué va a crear.
+  // Las líneas «por decidir» no son ni una cosa ni la otra todavía.
   const matchCounts = useMemo(() => {
     const existing = lines.filter((l) => l.ingredientId).length;
-    return { existing, toCreate: lines.length - existing };
+    const pending = lines.filter((l) => !l.ingredientId && l.pendingDecision).length;
+    return { existing, pending, toCreate: lines.length - existing - pending };
   }, [lines]);
 
   // Sugerir retenciones con los conceptos activos del comercio (base
@@ -2113,7 +2115,7 @@ function InvoiceReviewSheet({
           {/* Datos editables */}
           <div className="order-2 md:order-1 space-y-3">
             {/* Resumen emparejado/nuevo (F4): qué se va a crear de un vistazo */}
-            {(matchCounts.existing > 0 || matchCounts.toCreate > 0) && (
+            {(matchCounts.existing > 0 || matchCounts.toCreate > 0 || matchCounts.pending > 0) && (
               <div className="flex flex-wrap items-center gap-1.5">
                 {matchCounts.existing > 0 && (
                   <span className="px-2 h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-[#2E7D32]/15 text-[#2E7D32]">
@@ -2123,6 +2125,11 @@ function InvoiceReviewSheet({
                 {matchCounts.toCreate > 0 && (
                   <span className="px-2 h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-[#2563EB]/12 text-[#2563EB]">
                     {t("invReviewSummaryNew", { count: matchCounts.toCreate })}
+                  </span>
+                )}
+                {matchCounts.pending > 0 && (
+                  <span className="px-2 h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-terracotta text-bone">
+                    {t("invReviewSummaryPending", { count: matchCounts.pending })}
                   </span>
                 )}
               </div>

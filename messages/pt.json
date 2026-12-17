@@ -9816,7 +9816,8 @@
     "invDecideErrPending": "{count, plural, one {Falta decidir # linha} other {Faltam decidir # linhas}}: escolha o insumo ou toque em «É um insumo novo».",
     "invDecideErrServer": "Enquanto você revisava apareceu um insumo parecido. Revise as linhas marcadas «A decidir».",
     "impSimilarErr": "{count, plural, one {# linha parece} other {# linhas parecem}} com insumos que já existem. Escolha «Usar o existente» ou «Criar mesmo assim» em cada uma.",
-    "impUseExisting": "Usar o existente"
+    "impUseExisting": "Usar o existente",
+    "invReviewSummaryPending": "{count, plural, one {# a decidir} other {# a decidir}}"
   },
   "opDian": {
     "title": "Faturação eletrónica DIAN",

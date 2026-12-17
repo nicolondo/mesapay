@@ -9816,7 +9816,8 @@
     "invDecideErrPending": "{count, plural, one {# line still needs a decision} other {# lines still need a decision}}: pick the ingredient or press “It's a new ingredient”.",
     "invDecideErrServer": "A similar ingredient appeared while you were reviewing. Check the lines marked “To decide”.",
     "impSimilarErr": "{count, plural, one {# row looks} other {# rows look}} like existing ingredients. Choose “Use the existing one” or “Create anyway” on each.",
-    "impUseExisting": "Use the existing one"
+    "impUseExisting": "Use the existing one",
+    "invReviewSummaryPending": "{count, plural, one {# to decide} other {# to decide}}"
   },
   "opDian": {
     "title": "DIAN electronic invoicing",

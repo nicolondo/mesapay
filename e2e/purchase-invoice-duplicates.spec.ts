@@ -160,6 +160,9 @@ test("una línea parecida queda por decidir: ver candidatos, bloqueo, elegir exi
   expect(match.lines.map((l) => (l as { decision?: string }).decision)).toEqual(["decide", "auto", "decide"]);
 
   await expect(panels(page)).toHaveCount(2);
+  // El resumen de arriba no las cuenta como «se crearán».
+  await expect(dialog(page).getByText("2 por decidir", { exact: true })).toBeVisible();
+  await expect(dialog(page).getByText(/se crear/)).toHaveCount(0);
   const wine = panels(page).nth(0);
   await expect(wine.getByText(t.invDecideTitle)).toBeVisible();
   await expect(wine.getByTestId("invoice-candidate")).toHaveCount(2);

@@ -40,6 +40,7 @@ export type SupplierSignals = {
 /** Por qué se parece (las diferencias van en `conflicts`). */
 export type CandidateReason =
   | "same_name"
+  | "same_kind"
   | "same_words"
   | "spelling"
   | "abbreviation"
@@ -83,7 +84,10 @@ export type CandidateSearch = {
   auto: IngredientCandidate | null;
 };
 
-const MAX_CANDIDATES = 5;
+/** Candidatos que se muestran por línea (la IA puede recibir más: `limit`). */
+export const MAX_CANDIDATES = 5;
+/** Máximo de «mismo tipo de producto» por línea. */
+const MAX_SAME_KIND = 5;
 
 /* ─────────────────────────── Vocabulario ─────────────────────────── */
 
@@ -306,7 +310,11 @@ export function parseItemName(text: string): ParsedName {
     if (/^[\d.]*$/.test(f)) continue;
     if (f.length < 2) continue;
     if (f === "sin") { negate = true; continue; }
-    if (STOPWORDS.has(f)) continue;
+    if (STOPWORDS.has(f)) {
+      // En el nombre limpio se conservan («Crema de leche»), no al comparar.
+      if (cleanWords.length && raw[i + 1]) cleanWords.push(original);
+      continue;
+    }
     if (SUBRECIPE.has(f)) { subrecipe = true; continue; }
     if (NOISE.has(f)) continue;
     if (PRESENTATION[f]) {
@@ -333,7 +341,9 @@ export function parseItemName(text: string): ParsedName {
 /** Nombre limpio para un insumo nuevo: sin empaque del proveedor ni códigos largos. */
 export function cleanIngredientName(text: string): string {
   const parsed = parseItemName(text);
-  const joined = parsed.cleanWords.join(" ").replace(/\s+/g, " ").trim().slice(0, 120);
+  const words = [...parsed.cleanWords];
+  while (words.length && STOPWORDS.has(fold(words[words.length - 1]))) words.pop();
+  const joined = words.join(" ").replace(/\s+/g, " ").trim().slice(0, 120);
   if (!joined) return text.trim().slice(0, 120);
   const lower = joined.toLocaleLowerCase("es");
   return lower.charAt(0).toLocaleUpperCase("es") + lower.slice(1);
@@ -341,36 +351,75 @@ export function cleanIngredientName(text: string): string {
 
 /* ─────────────────────────── Comparación ─────────────────────────── */
 
-function within1(a: string, b: string): boolean {
-  if (a === b) return true;
-  if (Math.abs(a.length - b.length) > 1) return false;
+/** Distancia de edición (con trasposición), cortando en cuanto supera `max`. */
+function editDistance(a: string, b: string, max: number): number {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > max) return max + 1;
   const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
   for (let j = 1; j <= b.length; j++) d[0][j] = j;
   for (let i = 1; i <= a.length; i++) {
+    let rowMin = Infinity;
     for (let j = 1; j <= b.length; j++) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
       d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
       if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      rowMin = Math.min(rowMin, d[i][j]);
     }
+    if (rowMin > max) return max + 1;
   }
-  return d[a.length][b.length] <= 1;
+  return d[a.length][b.length];
 }
 
-const collapse = (w: string) => w.replace(/(.)\1+/g, "$1");
+/**
+ * Clave por sonido en español: h muda, letras dobles, z/s/c ante e-i, b/v,
+ * ll/y/i, qu/k, c/k, g/j ante e-i. «taiti» = «tahiti», «syrope» = «sirope».
+ */
+export function phoneticKey(word: string): string {
+  return word
+    .replace(/(?<!c)h/g, "")
+    .replace(/qu/g, "k")
+    .replace(/c([ei])/g, "s$1")
+    .replace(/c/g, "k")
+    .replace(/z/g, "s")
+    .replace(/v/g, "b")
+    .replace(/ll/g, "y")
+    .replace(/y/g, "i")
+    .replace(/g([ei])/g, "j$1")
+    .replace(/(.)\1+/g, "$1");
+}
 
-type Level = 1 | 0.85 | 0.75 | 0.6 | 0;
+/**
+ * Palabras distintas que suenan igual: nunca se funden. Tampoco se funden dos
+ * formas que el catálogo del comercio usa cada una en 2+ insumos (son dos
+ * palabras establecidas, no una errata).
+ */
+const HOMOPHONES = new Set([
+  "vaso|baso", "casa|caza", "cola|kola", "ola|hola", "tubo|tuvo", "sumo|zumo", "cocer|coser", "ciervo|siervo",
+  "bello|vello", "rallar|rayar", "malla|maya", "pollo|poyo", "valla|vaya", "basta|vasta", "cazo|caso", "bota|vota",
+  "botar|votar", "sabia|savia", "hierba|hierva", "haya|halla", "asar|azar", "cima|sima", "losa|loza", "masa|maza",
+  "cerrar|serrar", "ciento|siento", "bienes|vienes", "abria|habria", "hecho|echo", "hojear|ojear",
+].flatMap((pair) => [pair, pair.split("|").reverse().join("|")]));
+
+type Level = 1 | 0.9 | 0.85 | 0.75 | 0.6 | 0;
 
 /** Qué tan seguro es que dos palabras sean la misma. */
-function wordLevel(a: Tok, b: Tok, vocabulary: Set<string>): Level {
+function wordLevel(a: Tok, b: Tok, catalog: PreparedCatalog): Level {
   if (a.key === b.key) return 1;
   if ((a.expanded && a.expanded === b.key) || (b.expanded && b.expanded === a.key)) return 0.85;
   if (a.kind !== "word" || b.kind !== "word") return 0;
   const [short, long] = a.key.length <= b.key.length ? [a.key, b.key] : [b.key, a.key];
+  const established = (catalog.df.get(a.key) ?? 0) >= 2 && (catalog.df.get(b.key) ?? 0) >= 2;
+  const fusible = !HOMOPHONES.has(`${a.key}|${b.key}`) && !established;
+  // Misma palabra por sonido, escrita distinto: «taiti» = «tahiti».
+  if (fusible && short.length >= 3 && phoneticKey(a.key) === phoneticKey(b.key)) return 0.9;
   // Prefijo abreviado («sauvig» → «sauvignon»), si el prefijo no es por sí
   // mismo una palabra del catálogo («tapa» no abrevia «tapaboca»).
-  if (short.length >= 4 && long.length >= 6 && long.startsWith(short) && !vocabulary.has(short)) return 0.75;
-  // Errata: palabras largas, misma inicial, una letra (las letras dobles no cuentan).
-  if (short.length >= 6 && a.key[0] === b.key[0] && within1(collapse(a.key), collapse(b.key))) return 0.6;
+  if (short.length >= 4 && long.length >= 6 && long.startsWith(short) && !catalog.vocabulary.has(short)) return 0.75;
+  // Errata: una letra en palabras de 5+, dos en las de 9+, misma inicial.
+  if (fusible && short.length >= 5 && a.key[0] === b.key[0]) {
+    const max = short.length >= 9 ? 2 : 1;
+    if (editDistance(phoneticKey(a.key), phoneticKey(b.key), max) <= max) return 0.6;
+  }
   return 0;
 }
 
@@ -433,6 +482,8 @@ function joinCodes(tokens: Tok[], other: Tok[]): Tok[] {
 }
 
 type Comparison = {
+  /** Cuántas palabras del insumo aparecen en el texto. */
+  matchedCount: number;
   score: number;
   strong: boolean;
   candidate: boolean;
@@ -457,7 +508,7 @@ function compare(cat: ParsedName, txt: ParsedName, catalog: PreparedCatalog): Co
       if (c.kind === t.kind && c.key === t.key) pairs.push({ ci, ti, level: 1 });
       return;
     }
-    const level = wordLevel(c, t, catalog.vocabulary);
+    const level = wordLevel(c, t, catalog);
     if (level) pairs.push({ ci, ti, level });
   }));
   pairs.sort((a, b) => b.level - a.level);
@@ -569,9 +620,9 @@ function compare(cat: ParsedName, txt: ParsedName, catalog: PreparedCatalog): Co
   const reasons: CandidateReason[] = [];
   if (sameCore) reasons.push("same_name");
   else if (conflicts.length === 0 && levels.every((l) => l === 1)) reasons.push("same_words");
-  if (levels.includes(0.6)) reasons.push("spelling");
+  if (levels.includes(0.6) || levels.includes(0.9)) reasons.push("spelling");
   if (levels.includes(0.85) || levels.includes(0.75)) reasons.push("abbreviation");
-  return { score, strong, candidate, sameCore, reasons, conflicts };
+  return { matchedCount: matchedC.size, score, strong, candidate, sameCore, reasons, conflicts };
 }
 
 /**
@@ -594,6 +645,13 @@ export function findIngredientCandidates(
   }
 
   const found: IngredientCandidate[] = [];
+  // «Mismo tipo de producto»: insumos cuya palabra principal (la primera) es
+  // la del texto («HUEVOS AA X 30» → «Huevo Rojo»). Candidatos débiles: no
+  // disparan la barrera, pero se ven antes de crear. Con una palabra muy
+  // común en el catálogo (salsa, agua, bolsa…) solo si coincide otra más.
+  const head = parsed.tokens.find((t) => t.kind === "word");
+  const headGeneric = head ? (prepared.df.get(head.key) ?? 0) >= Math.max(6, Math.ceil(prepared.items.length * 0.008)) : true;
+  const sameKind: IngredientCandidate[] = [];
   for (const { item, parsed: itemParsed } of prepared.items) {
     if (exclude.has(item.id)) continue;
     let best = compare(itemParsed, parsed, prepared);
@@ -606,7 +664,18 @@ export function findIngredientCandidates(
         viaAlias = true;
       }
     }
-    if (!best?.candidate) continue;
+    if (!best?.candidate) {
+      const itemHead = itemParsed.tokens.find((t) => t.kind === "word");
+      const level = head && itemHead ? wordLevel(itemHead, head, prepared) : 0;
+      if (best && level >= 0.9 && (!headGeneric || best.matchedCount >= 2)) {
+        sameKind.push({
+          id: item.id, name: item.name, measureKind: item.measureKind, active: item.active !== false,
+          score: Math.round(best.score * 1000) / 1000, strong: false, sameCore: false, looksSame: false,
+          reasons: ["same_kind"], conflicts: best.conflicts,
+        });
+      }
+      continue;
+    }
     const reasons = [...best.reasons];
     if (viaAlias) reasons.push("supplier_alias");
     else if (supplierItems.has(item.id)) reasons.push("supplier_history");
@@ -639,7 +708,9 @@ export function findIngredientCandidates(
   // Automático: el mismo nombre normalizado, un solo insumo con ese nombre, activo.
   const top = found[0];
   const auto = top && top.sameCore && top.active && (prepared.identities.get(parsed.identity) ?? 0) === 1 ? top : null;
-  return { cleanName, candidates: found.slice(0, options.limit ?? MAX_CANDIDATES), auto };
+  sameKind.sort((a, b) => b.score - a.score || Number(b.active) - Number(a.active) || a.name.localeCompare(b.name, "es"));
+  const all = [...found, ...sameKind.slice(0, MAX_SAME_KIND)];
+  return { cleanName, candidates: all.slice(0, options.limit ?? MAX_CANDIDATES), auto };
 }
 
 /**

@@ -43,7 +43,7 @@ export type AiLineDecision = {
 };
 
 export const MAX_AI_LINES = 40;
-export const MAX_AI_CANDIDATES = 5;
+export const MAX_AI_CANDIDATES = 8;
 const MAX_TEXT = 200;
 const MAX_REASON = 160;
 

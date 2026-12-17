@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  phoneticKey,
   cleanIngredientName,
   findIngredientCandidates,
   parseItemName,
@@ -168,5 +169,52 @@ describe("unacknowledgedStrongCandidates", () => {
     const catalog = [item("v", "Vino Angelica Zapata Malbec")];
     expect(unacknowledgedStrongCandidates(["Tinto de la casa", "VINO ANGELICA ZAPATA MALBEC"], catalog).map((c) => c.id)).toEqual(["v"]);
     expect(unacknowledgedStrongCandidates(["Servilletas"], catalog)).toEqual([]);
+  });
+});
+
+describe("misma palabra por sonido y erratas", () => {
+  it("la clave por sonido iguala h muda, dobles, z/s/c, b/v, y/i, ll, qu/k, g/j", () => {
+    for (const [a, b] of [["taiti", "tahiti"], ["has", "hass"], ["mozarella", "mozzarella"], ["syrope", "sirope"],
+      ["cebiche", "ceviche"], ["queque", "keke"], ["jengibre", "gengibre"], ["yuca", "iuca"]]) {
+      expect(phoneticKey(a), `${a} = ${b}`).toBe(phoneticKey(b));
+    }
+    expect(phoneticKey("pulpa")).not.toBe(phoneticKey("pulpo"));
+  });
+  it("«LIMON TAITI» es «LIMON TAHITI» escrito distinto: fuerte, parece el mismo, nunca automático", () => {
+    const r = findIngredientCandidates("LIMON TAITI", [item("l", "LIMON TAHITI"), item("b", "LIMON TAHITI BAR")]);
+    expect(r.auto).toBeNull();
+    expect(r.candidates[0]).toMatchObject({ id: "l", strong: true, looksSame: true, reasons: expect.arrayContaining(["spelling"]) });
+  });
+  it("no funde homófonos distintos ni dos palabras que el catálogo ya usa cada una", () => {
+    expect(findIngredientCandidates("VASO", [item("b", "Baso")]).candidates).toEqual([]);
+    expect(findIngredientCandidates("CAZA", [item("c", "Casa")]).candidates).toEqual([]);
+    const established = [item("a", "Kola Roman"), item("b", "Kola Hipinto"), item("c", "Cola Postobon"), item("d", "Cola light")];
+    expect(findIngredientCandidates("KOLA", established).candidates.map((c) => c.id).sort()).toEqual(["a", "b"]);
+  });
+  it("erratas: una letra en palabras de 5+, dos en las de 9+; nunca en las cortas", () => {
+    expect(findIngredientCandidates("NARAJA COMUN", [item("n", "Naranja comun")]).candidates[0]?.id).toBe("n");
+    expect(findIngredientCandidates("CHAMPINOÑES PORTOBELO", [item("c", "Champiñones Portobello")]).candidates[0]?.id).toBe("c");
+    expect(findIngredientCandidates("CERVEZA", [item("c", "Cereza")]).candidates).toEqual([]);
+  });
+});
+
+describe("mismo tipo de producto (débil)", () => {
+  it("la palabra principal poco común propone, débil, hasta 5", () => {
+    const catalog = [item("r", "Huevo Rojo"), item("c", "Claras de Huevo"), item("x", "Servilleta de mesa")];
+    const r = findIngredientCandidates("HUEVOS AA X 30", catalog);
+    expect(r.candidates.map((c) => c.id)).toEqual(["r"]);
+    expect(r.candidates[0]).toMatchObject({ strong: false, looksSame: false, reasons: ["same_kind"] });
+    const many = [
+      ...["de lujo", "flia 550u", "elite 24x24", "elite 33x33", "coctel"].map((w, i) => item(`s${i}`, `Servilleta ${w}`)),
+      ...["Queso campesino", "Arroz blanco", "Pan tajado", "Leche entera"].map((name, i) => item(`o${i}`, name)),
+    ];
+    const r2 = findIngredientCandidates("SERVILLETAS FAMILIA X 300", many);
+    expect(r2.candidates).toHaveLength(5);
+    expect(r2.candidates.every((c) => c.id.startsWith("s") && !c.strong)).toBe(true);
+  });
+  it("con una palabra principal muy común solo si coincide otra más", () => {
+    const salsas = Array.from({ length: 8 }, (_, i) => item(`s${i}`, `Salsa casera${i}`));
+    expect(findIngredientCandidates("SALSA SOYA", salsas).candidates).toEqual([]);
+    expect(unacknowledgedStrongCandidates(["HUEVOS AA X 30"], [item("r", "Huevo Rojo")])).toEqual([]);
   });
 });

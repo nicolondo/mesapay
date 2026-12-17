@@ -133,10 +133,10 @@ describe("buildIngredientMatchPrompt", () => {
 
   it("limita líneas y candidatos por llamada", () => {
     const many = Array.from({ length: MAX_AI_LINES + 10 }, (_, i) => ({ ...LINES[0], sourceLineIndex: i,
-      candidates: Array.from({ length: 9 }, (_, j) => ({ ...wine, id: `w${j}` })) }));
+      candidates: Array.from({ length: 12 }, (_, j) => ({ ...wine, id: `w${j}` })) }));
     const data = JSON.parse(buildIngredientMatchPrompt(many).split("<datos>")[1].slice(0, -8));
     expect(data).toHaveLength(MAX_AI_LINES);
-    expect(data[0].candidates).toHaveLength(5);
+    expect(data[0].candidates).toHaveLength(8);
   });
 });
 

@@ -102,6 +102,11 @@ export const SAME: { target: string; text: string }[] = [
   { target: "Pan de hamburguesa", text: "PAN HAMBURGUESA AJONJOLI X 12" },
   { target: "Queso Azul", text: "QUESO AZUL" },
   { target: "Zanahoria", text: "ZANAHORIAS" },
+  // Antes «límites conocidos»; los recupera la clave por sonido y la errata.
+  { target: "Sal refinada", text: "SAL REFISAL 1 KG" },
+  { target: "Aguacate hass", text: "AGUACATES HAS" },
+  { target: "Limón tahití", text: "LIMON TAITI" },
+  { target: "Mozzarella", text: "QUESO MOZARELLA X KG" },
 ];
 
 /** (b) Variante distinta: el catálogo solo tiene `variant`; nunca se empareja sola. */
@@ -210,14 +215,20 @@ export const ABSURD: { other: string; text: string }[] = [
   { other: "PIÑA MIEL", text: "Miel de Abejas" },
 ];
 
+
 /**
- * Límites conocidos (se informan, no se exigen): erratas en palabras cortas
- * («TAITI», «HAS») o palabras distintas («REFISAL» no es «refinada») con una
- * palabra de más no alcanzan para proponer el insumo.
+ * Textos típicos de factura frente a un catálogo real (2026-12-17):
+ * `same` = fuerte «parece el mismo (escrito distinto)»; `variant` = propone ese
+ * insumo como variante; `kind` / `kinds` = «mismo tipo de producto» débil;
+ * `none-ok` = puede quedar sin candidatos (va al bloque de nuevos).
  */
-export const KNOWN_LIMITS: { target: string; text: string }[] = [
-  { target: "Sal refinada", text: "SAL REFISAL 1 KG" },
-  { target: "Aguacate hass", text: "AGUACATES HAS" },
-  { target: "Limón tahití", text: "LIMON TAITI" },
-  { target: "Mozzarella", text: "QUESO MOZARELLA X KG" },
+export const INVOICE_TEXTS: { text: string; catalog: string[]; expect: "same" | "variant" | "kind" | "kinds" | "none-ok"; target?: string }[] = [
+  { text: "LIMON TAITI", catalog: ["LIMON TAHITI", "LIMON TAHITI BAR", "Limonaria"], expect: "same", target: "LIMON TAHITI" },
+  { text: "QUESO MOZARELLA X KG", catalog: ["Queso Mozzarella Tajado", "Queso Crema Colanta"], expect: "variant", target: "Queso Mozzarella Tajado" },
+  { text: "AGUACATES HAS", catalog: ["AGUACATE CHOCKET"], expect: "kind", target: "AGUACATE CHOCKET" },
+  { text: "SERVILLETAS FAMILIA X 300", catalog: ["SERVILLETA DE LUJO", "SERVILLETA FLIA 550U", "SERVILLETA ELITE 24X24", "SERVILLETA ELITE 33X33"], expect: "kinds" },
+  { text: "HUEVOS AA X 30", catalog: ["Huevo Rojo", "Claras de Huevo"], expect: "kind", target: "Huevo Rojo" },
+  { text: "ARROZ DIANA 25KG", catalog: ["Arroz Federal", "Arroz Arborio"], expect: "kinds" },
+  { text: "LOMO DE RES", catalog: ["Solomo Extranjero", "Solomo Redondo Madurado x kg"], expect: "none-ok" },
+  { text: "BOLSA BASURA NEGRA 90X110", catalog: ["Bolsa Yumbo", "Bolsa Trans", "BOLSA CIERRE"], expect: "none-ok" },
 ];

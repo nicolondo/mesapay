@@ -76,9 +76,10 @@ export type LineMatch = {
   /** Presentación sugerida si el insumo emparejado ya la tiene con este proveedor. */
   suggestedPresentation: PriceListRef | null;
   /**
-   * auto = emparejado solo (alias recordado o coincidencia inequívoca);
+   * auto = emparejado solo (alias recordado o el mismo nombre);
    * decide = hay insumos parecidos y una persona debe elegir o confirmar
-   * «es nuevo»; new = nada parecido en el catálogo.
+   * «es nuevo»; new = nada parecido (o solo del mismo tipo): va al bloque de
+   * insumos nuevos, que también exige confirmación.
    */
   decision?: "auto" | "decide" | "new";
   /** Insumos parecidos (también archivados), del más al menos probable. */
@@ -164,9 +165,11 @@ function matchLine(
   supplierId: string | null,
   alias: InvoiceAliasRef | undefined,
   supplierAliases: { text: string; ingredientId: string }[],
+  candidateLimit?: number,
 ): LineMatch {
   const lowConfidence = line.confidence < LOW_CONFIDENCE;
   const search = findIngredientCandidates(line.description, catalog, {
+    limit: candidateLimit,
     supplier: supplierId == null ? undefined : {
       ingredientIds: priceList.filter((p) => p.supplierId === supplierId).map((p) => p.ingredientId),
       aliases: supplierAliases,
@@ -177,7 +180,10 @@ function matchLine(
   const aliased = alias ? ingredients.find((i) => i.id === alias.ingredientId && i.active !== false) : undefined;
   const auto = alias ? aliased : search.auto ? ingredients.find((i) => i.id === search.auto!.id) : undefined;
   if (!auto) {
-    const decision = search.candidates.length > 0 || alias ? "decide" : "new";
+    // Por decidir una a una solo con un parecido real; con nada parecido, o
+    // solo del «mismo tipo de producto», va al bloque de insumos nuevos (que
+    // también exige confirmación y muestra esos parecidos).
+    const decision = alias || search.candidates.some((c) => !c.reasons.includes("same_kind")) ? "decide" : "new";
     return {
       line,
       lowConfidence,
@@ -234,6 +240,8 @@ export function matchInvoice(
   extraction: PurchaseInvoiceExtraction,
   ctx: MatchContext,
   selectedSupplierId?: string,
+  /** Candidatos por línea (la recomendación con IA pide más). */
+  candidateLimit?: number,
 ): InvoiceMatch {
   const { match: supplier, aliasSupplierId } = matchSupplier(extraction, ctx.suppliers, selectedSupplierId);
   const supplierId = supplier.kind === "matched" ? supplier.supplier.id : null;
@@ -247,7 +255,7 @@ export function matchInvoice(
     .map(({ text, ingredientId }) => ({ text, ingredientId }));
   const lines = extraction.lines.map((line, sourceLineIndex) => ({
     ...matchLine(line, ctx.ingredients, catalog, ctx.priceList, supplierId,
-      aliases.get(normalizeInvoiceAlias(line.description)), supplierAliases),
+      aliases.get(normalizeInvoiceAlias(line.description)), supplierAliases, candidateLimit),
     sourceLineIndex,
   }));
   const computedTotalCents = lines.reduce(

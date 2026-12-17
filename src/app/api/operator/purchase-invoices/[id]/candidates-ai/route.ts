@@ -8,7 +8,7 @@ import { matchInvoice } from "@/lib/erp/invoiceMatch";
 import { loadInvoiceMatchContext } from "@/lib/erp/invoiceMatchContext";
 import { decideInvoiceCandidatesWithAi } from "@/lib/erp/invoiceCandidateAi";
 import { allowIngredientMatchAi } from "@/lib/erp/invoiceCandidateAiLimit";
-import type { AiLineInput } from "@/lib/erp/invoiceCandidateAiShared";
+import { MAX_AI_CANDIDATES, type AiLineInput } from "@/lib/erp/invoiceCandidateAiShared";
 import type { ModuleSlug } from "@/lib/modules";
 import { locales } from "@/i18n/config";
 
@@ -59,7 +59,8 @@ async function POSTHandler(req: Request, { params }: { params: Promise<{ id: str
     if (!supplier) return NextResponse.json({ error: "supplier_not_found" }, { status: 404 });
   }
   const matchCtx = await loadInvoiceMatchContext(ctx.restaurantId, extraction.data.lines.map((line) => line.description));
-  const match = matchInvoice(extraction.data, matchCtx, b.supplierId ?? undefined);
+  // La IA recibe la lista ampliada (hasta 8 por línea); sigue solo recomendando.
+  const match = matchInvoice(extraction.data, matchCtx, b.supplierId ?? undefined, MAX_AI_CANDIDATES);
   const wanted = b.sourceLineIndexes ? new Set(b.sourceLineIndexes) : null;
   const presentations = new Map<string, string[]>();
   for (const item of matchCtx.priceList) {
@@ -67,7 +68,8 @@ async function POSTHandler(req: Request, { params }: { params: Promise<{ id: str
   }
   const lines: AiLineInput[] = match.lines.flatMap((line, index) => {
     const sourceLineIndex = line.sourceLineIndex ?? index;
-    if (line.decision !== "decide" || !line.candidates?.length || (wanted && !wanted.has(sourceLineIndex))) return [];
+    // Líneas por decidir y del bloque de nuevos que tengan parecidos («mismo tipo»).
+    if (line.decision === "auto" || !line.candidates?.length || (wanted && !wanted.has(sourceLineIndex))) return [];
     return [{
       sourceLineIndex,
       text: line.line.description,

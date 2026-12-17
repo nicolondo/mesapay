@@ -11,7 +11,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { findIngredientCandidates, parseItemName, prepareCatalog } from "./ingredientCandidates";
 import {
-  ABSURD, BACKGROUND, KNOWN_LIMITS, NOISE, REAL_DUPLICATES, REAL_VARIANTS, SAME, UNRELATED, VARIANTS, catalogOf,
+  ABSURD, BACKGROUND, INVOICE_TEXTS, NOISE, REAL_DUPLICATES, REAL_VARIANTS, SAME, UNRELATED, VARIANTS, catalogOf,
 } from "./ingredientCandidates.fixtures";
 
 const summary = {
@@ -19,7 +19,6 @@ const summary = {
   variants: { total: VARIANTS.length + REAL_VARIANTS.length, shown: 0, autoLeaks: 0, hidden: [] as string[] },
   unrelated: { total: UNRELATED.length, clean: 0, noisy: [] as string[] },
   absurd: { total: ABSURD.length, strong: 0, weak: 0 },
-  knownLimits: { total: KNOWN_LIMITS.length, detected: 0 },
 };
 
 /** Catálogo con los nombres reales públicos: frecuencias más parecidas a un comercio real. */
@@ -76,13 +75,37 @@ describe("(b) variantes distintas: nunca automático; si sale, con la diferencia
   });
 });
 
-describe("(c) sin relación: sin candidatos", () => {
+describe("(c) sin relación: sin candidatos (salvo «mismo tipo de producto», débil)", () => {
   it.each(UNRELATED)("%s", (text) => {
     const result = findIngredientCandidates(text, prepareCatalog(catalogOf(BACKGROUND)));
+    const real = result.candidates.filter((c) => !c.reasons.includes("same_kind"));
     if (result.candidates.length === 0) summary.unrelated.clean++;
     else summary.unrelated.noisy.push(`${text} → ${result.candidates.map((c) => c.name).join(", ")}`);
-    expect(result.candidates.map((c) => c.name)).toEqual([]);
+    expect(real.map((c) => c.name)).toEqual([]);
+    expect(result.candidates.some((c) => c.strong)).toBe(false);
     expect(result.auto).toBeNull();
+  });
+});
+
+describe("textos típicos de factura (banco de pruebas real, marcas públicas)", () => {
+  it.each(INVOICE_TEXTS)("$text", ({ text, catalog: names, expect: kind, target }) => {
+    // Solo nombres del catálogo real (sin el fondo genérico de esta tabla).
+    const real = [...REAL_DUPLICATES.map((p) => p.target), ...REAL_VARIANTS.map((p) => p.variant), ...ABSURD.map((p) => p.other)];
+    const catalog = prepareCatalog(catalogOf([...new Set([...real, ...names])]));
+    const result = findIngredientCandidates(text, catalog);
+    const hit = target ? result.candidates.find((c) => c.name === target) : undefined;
+    expect(result.auto, `${text} no debe emparejarse solo`).toBeNull();
+    if (kind === "same") expect(hit, `${text} → ${target}`).toMatchObject({ strong: true, looksSame: true, reasons: expect.arrayContaining(["spelling"]) });
+    if (kind === "variant") expect(hit && hit.conflicts.length > 0, `${text} → ${target} como variante`).toBe(true);
+    if (kind === "kind") {
+      expect(hit, `${text} → ${target} como «mismo tipo»`).toMatchObject({ strong: false, reasons: ["same_kind"] });
+    }
+    if (kind === "kinds") {
+      const kinds = result.candidates.filter((c) => c.reasons.includes("same_kind")).map((c) => c.name);
+      expect(kinds.length, `${text}: varios del mismo tipo`).toBeGreaterThanOrEqual(2);
+      expect(result.candidates.some((c) => c.strong)).toBe(false);
+    }
+    if (kind === "none-ok") expect(result.candidates.some((c) => c.strong)).toBe(false);
   });
 });
 
@@ -110,16 +133,5 @@ describe("pares reales: duplicados que deben salir primero (o solos si es el mis
       expect(first && (first.id === id || parseItemName(first.name).identity === parseItemName(target).identity),
         `${target} debe salir primero para ${text}`).toBe(true);
     }
-  });
-});
-
-describe("límites conocidos (informativo)", () => {
-  it("se cuentan, sin exigirlos", () => {
-    for (const { target, text } of KNOWN_LIMITS) {
-      const catalog = prepareCatalog(catalogOf([...BACKGROUND, target]));
-      const id = catalog.items.find((entry) => entry.item.name === target)!.item.id;
-      if (findIngredientCandidates(text, catalog).candidates.some((c) => c.id === id)) summary.knownLimits.detected++;
-    }
-    expect(summary.knownLimits.total).toBe(KNOWN_LIMITS.length);
   });
 });

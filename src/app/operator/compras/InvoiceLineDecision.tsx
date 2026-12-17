@@ -49,7 +49,9 @@ export function InvoiceLineDecision({ line: l, catalog, ingredients, aiBusy, onC
   const warnings = useMemo(() => newNameWarnings(l, catalog), [l, catalog]);
   const candidates = l.candidates ?? [];
   const suggestion = l.aiSuggestion;
-  const suggested = suggestion?.ingredientId ? candidates.find((c) => c.id === suggestion.ingredientId) : undefined;
+  // La IA solo marca el candidato que cree que es el mismo (no elige).
+  const aiBacks = (id: string) => suggestion?.ingredientId === id
+    && (suggestion.verdict === "same" || suggestion.verdict === "same_other_presentation");
   const results = useMemo(() => {
     const needle = query.trim();
     if (!needle || !ingredients) return [];
@@ -98,12 +100,12 @@ export function InvoiceLineDecision({ line: l, catalog, ingredients, aiBusy, onC
           <div role="alert" className="space-y-1.5">
             <p className="text-xs font-medium text-terracotta">{t("invDecideNameWarning")}</p>
             {warnings.map((c) => (
-              <div key={c.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-op-border bg-op-surface p-2">
+              <div key={c.id} className="flex flex-col sm:flex-row sm:items-center gap-2 rounded-lg border border-op-border bg-op-surface p-2">
                 <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5 text-sm font-medium break-words">{c.name}{!c.active && <ArchivedBadge />}</span>
-                  <CandidateFacts candidate={c} />
+                  <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium break-words">{c.name}{!c.active && <ArchivedBadge />}</span>
+                  <CandidateFacts candidate={c} context="name" />
                 </span>
-                <span className="flex gap-1.5">
+                <span className="flex flex-wrap gap-1.5">
                   <button type="button" className="mp-btn mp-btn--secondary mp-btn--sm" disabled={restoring != null} onClick={() => void pick(c)}>
                     {c.active ? t("simUseThis") : t("simRestoreUse")}
                   </button>
@@ -132,15 +134,6 @@ export function InvoiceLineDecision({ line: l, catalog, ingredients, aiBusy, onC
         {l.sourceDescription && <p className="text-[11px] text-op-muted break-words">{t("invDecideSource", { text: l.sourceDescription })}</p>}
       </div>
       {aiBusy && !suggestion && <p role="status" className="text-[11px] text-op-muted">{t("invDecideAiThinking")}</p>}
-      {suggestion && (
-        <p role="status" className="text-[11px] leading-snug rounded-lg bg-op-surface border border-op-border px-2 py-1.5">
-          <span className="font-medium">{t("invDecideAiLabel")}{": "}</span>
-          {suggestion.verdict === "none" || !suggested ? t("invDecideAiNone")
-            : t(suggestion.verdict === "same" ? "invDecideAiSame" : suggestion.verdict === "same_other_presentation"
-              ? "invDecideAiPresentation" : "invDecideAiVariant", { name: suggested.name })}
-          {suggestion.reason && <span className="text-op-muted">{" — "}{suggestion.reason}</span>}
-        </p>
-      )}
       <ul className="space-y-1.5">
         {candidates.map((c) => (
           <li key={c.id}>
@@ -150,7 +143,7 @@ export function InvoiceLineDecision({ line: l, catalog, ingredients, aiBusy, onC
               <span className="flex flex-wrap items-center gap-1.5">
                 <span className="text-sm font-medium break-words">{c.name}</span>
                 {!c.active && <ArchivedBadge />}
-                {suggested?.id === c.id && suggestion?.verdict !== "none" && (
+                {aiBacks(c.id) && (
                   <span className="px-1.5 h-5 inline-flex items-center rounded-full text-[10px] font-medium bg-[#2563EB]/12 text-[#2563EB] whitespace-nowrap">
                     {t("invDecideAiChip")}
                   </span>
@@ -160,6 +153,9 @@ export function InvoiceLineDecision({ line: l, catalog, ingredients, aiBusy, onC
                 </span>
               </span>
               <CandidateFacts candidate={c} />
+              {aiBacks(c.id) && suggestion?.reason && (
+                <span className="block mt-0.5 text-[11px] leading-snug text-[#2563EB]">{suggestion.reason}</span>
+              )}
             </button>
           </li>
         ))}

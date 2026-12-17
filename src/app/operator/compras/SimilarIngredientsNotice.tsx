@@ -16,36 +16,46 @@ export function unitSymbols(kind: MeasureKind): string {
 
 const REASON_KEYS: Record<CandidateReason, string> = {
   same_name: "simReasonSameName",
-  same_core: "simReasonSameCore",
+  same_words: "simReasonSameWords",
   spelling: "simReasonSpelling",
   abbreviation: "simReasonAbbreviation",
-  extra_words: "simReasonExtraWords",
-  missing_words: "simReasonMissingWords",
   supplier_history: "simReasonSupplierHistory",
   supplier_alias: "simReasonSupplierAlias",
 };
 
-export function conflictText(t: T, conflict: CandidateConflict): string {
+/** De dónde viene el texto comparado: una línea de factura o un nombre escrito. */
+export type CandidateContext = "invoice" | "name";
+
+/** Una diferencia, en palabras del usuario. */
+export function conflictText(t: T, conflict: CandidateConflict, context: CandidateContext = "invoice"): string {
   switch (conflict.kind) {
-    case "measure": return t("simConflictMeasure", { catalog: conflict.catalog, text: conflict.text });
-    case "number": return t("simConflictNumber", { catalog: conflict.catalog, text: conflict.text });
-    case "variant": return t("simConflictVariant", { catalog: conflict.catalog, text: conflict.text });
-    case "subrecipe": return t("simConflictSubrecipe");
-    case "without": return t("simConflictWithout", { word: conflict.word });
+    case "extra_text":
+      return t(context === "invoice" ? "simConflictExtraInvoice" : "simConflictExtraName", { words: conflict.words.join(", ") });
+    case "extra_catalog":
+      return t("simConflictExtraCatalog", { words: conflict.words.join(", ") });
+    case "subrecipe":
+      return t("simConflictSubrecipe");
+    default:
+      return t("simConflictVersus", { text: conflict.text, catalog: conflict.catalog });
   }
 }
 
-/** Por qué se parece (y en qué difiere): una línea corta bajo el nombre. */
-export function CandidateFacts({ candidate }: { candidate: IngredientCandidate }) {
+/**
+ * «Parece el mismo» o «Posible variante distinta», por qué se parece y en
+ * qué difiere: bajo el nombre del candidato, a todo el ancho.
+ */
+export function CandidateFacts({ candidate, context = "invoice" }: { candidate: IngredientCandidate; context?: CandidateContext }) {
   const t = useTranslations("opErp");
   const reasons = candidate.reasons.slice(0, 2).map((r) => t(REASON_KEYS[r]));
   return (
     <span className="block text-[11px] leading-snug text-op-muted">
+      {candidate.looksSame && <span className="block font-medium text-ok">{t("simLooksSame")}</span>}
       <span className="font-mono">{unitSymbols(candidate.measureKind)}</span>
       {reasons.length > 0 && <>{" · "}{reasons.join(" · ")}</>}
       {candidate.conflicts.length > 0 && (
         <span className="block text-terracotta">
-          {t("simPossibleVariant")}{": "}{candidate.conflicts.map((c) => conflictText(t, c)).join(" · ")}
+          <span className="font-medium">{t("simPossibleVariant")}{": "}</span>
+          {candidate.conflicts.map((c) => conflictText(t, c, context)).join(" · ")}
         </span>
       )}
     </span>
@@ -75,7 +85,9 @@ export function SimilarIngredientsNotice({
   onUse,
   onCreateAnyway,
   useLabel,
+  context = "name",
 }: {
+  context?: CandidateContext;
   candidates: IngredientCandidate[];
   busy?: boolean;
   /** Sin esto no se ofrece «Usar este» (p. ej. si la pantalla no puede elegirlo). */
@@ -92,13 +104,13 @@ export function SimilarIngredientsNotice({
       </div>
       <ul className="space-y-1.5">
         {candidates.map((c) => (
-          <li key={c.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-op-border bg-op-surface p-2">
+          <li key={c.id} className="flex flex-col sm:flex-row sm:items-center gap-2 rounded-lg border border-op-border bg-op-surface p-2">
             <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-1.5 text-sm font-medium break-words">{c.name}{!c.active && <ArchivedBadge />}</span>
-              <CandidateFacts candidate={c} />
+              <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium break-words">{c.name}{!c.active && <ArchivedBadge />}</span>
+              <CandidateFacts candidate={c} context={context} />
             </span>
             {onUse && c.active && (
-              <button type="button" className="mp-btn mp-btn--secondary mp-btn--sm" disabled={busy} onClick={() => onUse(c)}>
+              <button type="button" className="mp-btn mp-btn--secondary mp-btn--sm self-start sm:self-auto" disabled={busy} onClick={() => onUse(c)}>
                 {useLabel ?? t("simUseThis")}
               </button>
             )}

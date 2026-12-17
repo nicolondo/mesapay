@@ -154,9 +154,9 @@ test("una línea parecida queda por decidir: ver candidatos, bloqueo, elegir exi
   const f = await setup(page);
   // Recomendación simulada (nunca la IA real): confianza media, solo sugiere.
   await page.route("**/candidates-ai", (route) => route.fulfill({ json: { decisions: [
-    { sourceLineIndex: 0, verdict: "same", ingredientId: f.wine.id, confidence: "medium", reason: "Mismo vino; la factura añade el tamaño.", auto: false },
+    { sourceLineIndex: 0, verdict: "same", ingredientId: f.wine.id, confidence: "medium", reason: "Mismo vino; la factura añade el tamaño." },
   ] } }));
-  const { upload, match } = await f.openInvoice(["ANGELICA ZAPATA MALBEC 750 ML", "SERVILLETAS DE MESA FAMILIA X 300", "QUESO AZUL X KG"]);
+  const { upload, match } = await f.openInvoice(["ANGELICA ZAPATA MALBEC 750 ML", "SERVILLETAS DE MESA", "QUESO AZUL X KG"]);
   expect(match.lines.map((l) => (l as { decision?: string }).decision)).toEqual(["decide", "auto", "decide"]);
 
   await expect(panels(page)).toHaveCount(2);
@@ -168,7 +168,13 @@ test("una línea parecida queda por decidir: ver candidatos, bloqueo, elegir exi
   await expect(wine.getByTestId("invoice-candidate")).toHaveCount(2);
   await expect(wine.getByTestId("invoice-candidate").first()).toContainText(f.wine.name);
   await expect(wine.getByTestId("invoice-candidate").nth(1)).toContainText("375 ml");
-  await expect(wine.getByText(t.invDecideAiLabel, { exact: false })).toBeVisible();
+  // La IA solo marca su sugerido dentro de la tarjeta, con el motivo; no elige.
+  const suggested = wine.getByTestId("invoice-candidate").filter({ hasText: t.invDecideAiChip });
+  await expect(suggested).toHaveCount(1);
+  await expect(suggested).toContainText(f.wine.name);
+  await expect(suggested).toContainText("Mismo vino; la factura añade el tamaño.");
+  // La variante de otro tamaño dice en qué difiere.
+  await expect(wine.getByTestId("invoice-candidate").filter({ hasText: "375 ml" })).toContainText(t.simPossibleVariant);
   await wine.evaluate((el) => el.scrollIntoView({ block: "center" }));
   await shot(page, "01-por-decidir");
 
@@ -231,9 +237,9 @@ test("«Es un insumo nuevo»: nombre limpio, aviso si se parece a otro, crea uno
   await expect(panels(page)).toHaveCount(0);
 });
 
-test("el caso normal (todo emparejado) no gana pasos; la IA con confianza alta empareja sola", async ({ page }) => {
+test("el caso normal (mismo nombre) no gana pasos; la IA, aunque esté segura, nunca elige sola", async ({ page }) => {
   const f = await setup(page);
-  const { upload } = await f.openInvoice(["SERVILLETAS DE MESA FAMILIA X 300", "LIMONES TAHITI"]);
+  const { upload } = await f.openInvoice(["SERVILLETAS DE MESA", "LIMONES TAHITI"]);
   await expect(dialog(page).getByTestId("invoice-review-line")).toHaveCount(2);
   await expect(panels(page)).toHaveCount(0);
   await shot(page, "05-caso-normal");
@@ -241,14 +247,18 @@ test("el caso normal (todo emparejado) no gana pasos; la IA con confianza alta e
   expect(order.items.map((i) => i.ingredientId).sort()).toEqual([f.napkin.id, f.lemon.id].sort());
 
   await page.route("**/candidates-ai", (route) => route.fulfill({ json: { decisions: [
-    { sourceLineIndex: 0, verdict: "same", ingredientId: f.wine.id, confidence: "high", reason: "Mismo vino.", auto: true },
+    { sourceLineIndex: 0, verdict: "same", ingredientId: f.wine.id, confidence: "high", reason: "Mismo vino." },
   ] } }));
   const second = await f.openInvoice(["ANGELICA ZAPATA MALBEC 750 ML"]);
-  await expect(panels(page)).toHaveCount(0);
+  await expect(panels(page)).toHaveCount(1);
+  const first = panels(page).getByTestId("invoice-candidate").first();
+  await expect(first).toContainText(t.invDecideAiChip);
+  await expect(first).toContainText(f.wine.name);
+  await first.click();
   const saved = await confirm(page, second.upload.id);
   expect(saved.items.map((i) => i.ingredientId)).toEqual([f.wine.id]);
-  // Lo que eligió la IA no se recuerda solo: recordar es una decisión humana.
-  expect(await db.supplierInvoiceAlias.count({ where: { supplierId: f.supplier.id } })).toBe(0);
+  // Lo eligió una persona: se recuerda para el proveedor.
+  expect(await db.supplierInvoiceAlias.count({ where: { supplierId: f.supplier.id, ingredientId: f.wine.id } })).toBe(1);
 });
 
 test("el alta manual de un insumo avisa «ya existe uno parecido» y crea solo si se confirma", async ({ page }) => {

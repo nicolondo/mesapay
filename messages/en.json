@@ -40,6 +40,7 @@
     "documents": "Document reading",
     "translation": "Content translation",
     "chart": "Chart of accounts",
+    "ingredientMatch": "Similar ingredients on invoices",
     "menu": "Menu descriptions",
     "whatsapp": "WhatsApp agent",
     "judge": "WhatsApp judge",

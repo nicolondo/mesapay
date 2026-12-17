@@ -9,8 +9,11 @@ import { GET as readInvoice } from "../src/app/api/operator/purchase-invoices/[i
 import { POST as confirmInvoice } from "../src/app/api/operator/purchase-invoices/[id]/confirm/route";
 import { POST as createIngredient } from "../src/app/api/operator/ingredients/route";
 import { POST as confirmImport } from "../src/app/api/operator/inventory-import/confirm/route";
+import { POST as askAi } from "../src/app/api/operator/purchase-invoices/[id]/candidates-ai/route";
 
-const scope = vi.hoisted(() => ({ restaurantId: "" }));
+const scope = vi.hoisted(() => ({ restaurantId: "", ai: vi.fn() }));
+// La IA SIEMPRE simulada: ninguna llamada real a Anthropic.
+vi.mock("../src/lib/erp/invoiceCandidateAi", () => ({ decideInvoiceCandidatesWithAi: scope.ai }));
 vi.mock("../src/lib/secureApi", () => ({ secureApi: (handler: unknown) => handler }));
 vi.mock("../src/auth", () => ({ auth: async () => ({ user: { role: "operator" } }) }));
 vi.mock("../src/lib/activeRestaurant", () => ({ getActiveRestaurantId: async () => scope.restaurantId }));
@@ -87,7 +90,14 @@ function importRows(rows: Line[]) {
 
 const names = async () => (await db.ingredient.findMany({ where: { restaurantId: owner.restaurant.id }, orderBy: { name: "asc" } })).map((i) => i.name);
 
+function ai(id: string, body: Record<string, unknown> = {}) {
+  return askAi(new Request(`http://localhost/api/operator/purchase-invoices/${id}/candidates-ai`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  }), { params: Promise.resolve({ id }) });
+}
+
 beforeEach(async () => {
+  scope.ai.mockReset();
   owner = await tenant();
   foreign = await tenant();
   scope.restaurantId = owner.restaurant.id;
@@ -247,5 +257,43 @@ describe("alta manual e importación de inventario", () => {
     expect(ok.status).toBe(201);
     expect(await ok.json()).toMatchObject({ created: 2 });
     expect((await names()).filter((n) => /az[uú]car/i.test(n))).toEqual(["Azúcar morena"]);
+  });
+});
+
+describe("recomendación con IA de una factura ya leída", () => {
+  it("envía solo las líneas por decidir, con candidatos del propio catálogo y sus presentaciones", async () => {
+    await db.supplierIngredient.create({ data: {
+      supplierId: owner.supplier.id, ingredientId: owner.wine.id, presentationLabel: "Caja × 6", contentQty: 6,
+    } });
+    scope.ai.mockResolvedValue({ ok: true, decisions: [
+      { sourceLineIndex: 0, verdict: "same", ingredientId: owner.wine.id, confidence: "high", reason: "Mismo vino.", auto: true },
+    ] });
+    const upload = await pending(["ANGELICA ZAPATA MALBEC 750 ML", "BOLSA DE BASURA", "QSO MOZZ X 2.5KG"]);
+    const response = await ai(upload.id, { supplierId: owner.supplier.id, sourceLineIndexes: [0, 1], locale: "en" });
+    expect(response.status).toBe(200);
+    expect((await response.json()).decisions).toEqual([expect.objectContaining({ ingredientId: owner.wine.id, auto: true })]);
+    expect(scope.ai).toHaveBeenCalledTimes(1);
+    const { lines, locale } = scope.ai.mock.calls[0][0];
+    expect(locale).toBe("en");
+    // Línea 1 (sin parecidos) y línea 2 (no pedida) no viajan.
+    expect(lines.map((l: { sourceLineIndex: number }) => l.sourceLineIndex)).toEqual([0]);
+    expect(lines[0].candidates[0]).toMatchObject({ id: owner.wine.id, presentations: ["Caja × 6"] });
+    const foreignIds = new Set([foreign.wine.id, foreign.cheese.id, foreign.archived.id]);
+    expect(lines.flatMap((l: { candidates: { id: string }[] }) => l.candidates).some((c: { id: string }) => foreignIds.has(c.id))).toBe(false);
+    // Nada se guarda.
+    expect(await db.supplierInvoiceAlias.count({ where: { supplierId: owner.supplier.id } })).toBe(0);
+  });
+
+  it("sin dudas no llama a la IA; la IA caída no rompe nada; otro comercio no puede pedirla", async () => {
+    const clean = await pending(["BOLSA DE BASURA"]);
+    expect(await (await ai(clean.id)).json()).toEqual({ decisions: [] });
+    expect(scope.ai).not.toHaveBeenCalled();
+    scope.ai.mockResolvedValue({ ok: false, error: "ai_unavailable" });
+    const doubtful = await pending();
+    expect((await ai(doubtful.id)).status).toBe(502);
+    expect((await db.purchaseInvoiceUpload.findUniqueOrThrow({ where: { id: doubtful.id } })).status).toBe("pending");
+    const theirs = await pending(["ANGELICA ZAPATA MALBEC 750 ML"], foreign.restaurant.id);
+    expect((await ai(theirs.id)).status).toBe(404);
+    expect((await ai(doubtful.id, { supplierId: foreign.supplier.id })).status).toBe(404);
   });
 });

@@ -156,7 +156,7 @@ test("una línea parecida queda por decidir: ver candidatos, bloqueo, elegir exi
   await page.route("**/candidates-ai", (route) => route.fulfill({ json: { decisions: [
     { sourceLineIndex: 0, verdict: "same", ingredientId: f.wine.id, confidence: "medium", reason: "Mismo vino; la factura añade el tamaño." },
   ] } }));
-  const { upload, match } = await f.openInvoice(["ANGELICA ZAPATA MALBEC 750 ML", "SERVILLETAS DE MESA", "QUESO AZUL X KG"]);
+  const { upload, match } = await f.openInvoice(["ANGELICA ZAPATA MALBEC 750 ML", "SERVILLETA DE MESA", "QUESO AZUL X KG"]);
   expect(match.lines.map((l) => (l as { decision?: string }).decision)).toEqual(["decide", "auto", "decide"]);
 
   await expect(panels(page)).toHaveCount(2);
@@ -247,12 +247,24 @@ test("«Es un insumo nuevo»: nombre limpio, aviso si se parece a otro, crea uno
 
 test("el caso normal (mismo nombre) no gana pasos; la IA, aunque esté segura, nunca elige sola", async ({ page }) => {
   const f = await setup(page);
-  const { upload } = await f.openInvoice(["SERVILLETAS DE MESA", "LIMONES TAHITI"]);
+  // El mismo nombre escrito igual (mayúsculas, tildes, «x KG» incluidos): se elige solo.
+  const { upload } = await f.openInvoice(["SERVILLETA DE MESA", "LIMON TAHITI"]);
   await expect(dialog(page).getByTestId("invoice-review-line")).toHaveCount(2);
   await expect(panels(page)).toHaveCount(0);
   await shot(page, "05-caso-normal");
   const order = await confirm(page, upload.id);
   expect(order.items.map((i) => i.ingredientId).sort()).toEqual([f.napkin.id, f.lemon.id].sort());
+
+  // Singular/plural: nunca solo; «parece el mismo» con el motivo a la vista.
+  const plural = await f.openInvoice(["SERVILLETAS DE MESA"]);
+  expect((plural.match.lines[0] as { decision?: string }).decision).toBe("decide");
+  await expect(panels(page).getByTestId("invoice-candidate").first()).toContainText(t.simReasonPlural);
+  await expect(panels(page).getByTestId("invoice-candidate").first()).toContainText(t.simLooksSame);
+  await panels(page).evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await shot(page, "09-singular-plural");
+  await panels(page).getByTestId("invoice-candidate").first().click();
+  const pluralOrder = await confirm(page, plural.upload.id);
+  expect(pluralOrder.items.map((i) => i.ingredientId)).toEqual([f.napkin.id]);
 
   await page.route("**/candidates-ai", (route) => route.fulfill({ json: { decisions: [
     { sourceLineIndex: 0, verdict: "same", ingredientId: f.wine.id, confidence: "high", reason: "Mismo vino." },

@@ -162,7 +162,15 @@ export function AdminDatafonoKushki({
             <button
               type="button"
               onClick={() => {
-                if (window.confirm(t("kushkiTerminalClearConfirm"))) {
+                if (
+                  window.confirm(
+                    t(
+                      hasPlatformFallback
+                        ? "kushkiTerminalClearConfirmPlatform"
+                        : "kushkiTerminalClearConfirm",
+                    ),
+                  )
+                ) {
                   void save("", true);
                 }
               }}

@@ -6119,6 +6119,7 @@
     "kushkiTerminalBusinessCodeReplacePlaceholder": "Nueva llave del datáfono",
     "kushkiTerminalClear": "Borrar",
     "kushkiTerminalClearConfirm": "¿Borrar la Llave Privada Card Present? El datáfono no podrá cobrar hasta que guardes una nueva.",
+    "kushkiTerminalClearConfirmPlatform": "¿Borrar la llave propia de este comercio? Los cobros seguirán con la llave de plataforma de MESAPAY.",
     "kushkiTerminalSaved": "Llave del datáfono guardada.",
     "kushkiTerminalCleared": "Llave del datáfono borrada.",
     "kushkiTerminalSaveFailed": "No se pudo guardar la llave del datáfono.",

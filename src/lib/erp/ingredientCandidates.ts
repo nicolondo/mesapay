@@ -224,15 +224,16 @@ export function stemWord(word: string): string {
 
 /**
  * Singular y plural regulares en español, escritos tal cual: vocal + «s»
- * («papa»/«papas»), consonante + «es» («sal»/«sales», «carne»/«carnes» no:
- * esa es vocal + «s»), «z» → «ces» («nuez»/«nueces»).
+ * («papa»/«papas»), consonante o vocal tónica + «es» («sal»/«sales»,
+ * «ají»/«ajíes», «maní»/«maníes»; sin tildes son «i»/«u» finales) y «z» →
+ * «ces» («nuez»/«nueces»).
  */
 export function isPluralPair(a: string, b: string): boolean {
   if (a === b || !/^\p{L}+$/u.test(a) || !/^\p{L}+$/u.test(b)) return false;
   const [short, long] = a.length <= b.length ? [a, b] : [b, a];
   if (short.length < 2) return false;
   if (long === short + "s") return /[aeiou]$/.test(short);
-  if (long === short + "es") return /[^aeiouz]$/.test(short);
+  if (long === short + "es") return /[^aeoz]$/.test(short);
   return short.endsWith("z") && long === short.slice(0, -1) + "ces";
 }
 
@@ -883,17 +884,28 @@ export type SimilarNewPair = { index: number; otherIndex: number; sameName: bool
  * ya no se vuelve a comparar con nadie. La barrera del servidor y el aviso de
  * la pantalla usan exactamente esta regla.
  */
+/**
+ * Dos insumos nuevos son EL MISMO (se crea uno y se reutiliza): misma unidad
+ * de medida y el mismo nombre, exacto o literal tras normalizar. La barrera
+ * del servidor (`sameAsCreated`) y `similarNewEntries` usan esta regla.
+ */
+export function sameNewEntry(
+  a: { name: string; measureKind: CandidateMeasureKind },
+  b: { name: string; measureKind: CandidateMeasureKind },
+): boolean {
+  if (a.measureKind !== b.measureKind || !a.name.trim() || !b.name.trim()) return false;
+  return a.name.trim() === b.name.trim() || parseItemName(a.name).identity === parseItemName(b.name).identity;
+}
+
 export function similarNewEntries(entries: (NewIngredientEntry | null)[]): SimilarNewPair[] {
   const pairs: SimilarNewPair[] = [];
   const distinct = entries.map((e) => new Set(e?.distinctFrom ?? []));
-  const identity = entries.map((e) => (e?.name.trim() ? parseItemName(e.name).identity : null));
   const merged = entries.map(() => false);
   for (let j = 0; j < entries.length; j++) {
     const b = entries[j];
     if (!b?.name.trim()) continue;
     // Igual a otra anterior (mismo nombre literal y medida): la reutiliza.
-    if (entries.slice(0, j).some((a, i) => a?.name.trim() && a.measureKind === b.measureKind
-      && (a.name.trim() === b.name.trim() || identity[i] === identity[j]))) {
+    if (entries.slice(0, j).some((a) => a && sameNewEntry(a, b))) {
       merged[j] = true;
       continue;
     }

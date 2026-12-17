@@ -12,8 +12,8 @@
 import type { Prisma } from "@prisma/client";
 import { lockStock } from "@/lib/orderLock";
 import {
-  findIngredientCandidates,
   prepareCatalog,
+  sameNewEntry,
   unacknowledgedStrongCandidates,
   type CandidateMeasureKind,
   type CatalogIngredient,
@@ -75,12 +75,11 @@ export async function ingredientCreationGuard(
       return unacknowledgedStrongCandidates(texts, prepared, acknowledged).slice(0, 5).map(candidateView);
     },
     sameAsCreated(name, measureKind) {
+      // La MISMA regla que el aviso «¿uno solo o dos?» (`similarNewEntries`):
+      // mismo nombre literal y misma unidad → el primero que se creó. Con otra
+      // unidad, o con otro nombre («… artesanal»), siguen siendo dos.
       const exact = created.find((c) => c.name === name && c.measureKind === measureKind);
-      if (exact) return exact.id;
-      // Solo el mismo núcleo palabra por palabra: dos líneas confirmadas como
-      // nuevas con nombres distintos («… artesanal») siguen siendo dos.
-      const auto = created.length ? findIngredientCandidates(name, created).auto : null;
-      return auto && auto.sameCore && auto.measureKind === measureKind ? auto.id : null;
+      return (exact ?? created.find((c) => sameNewEntry(c, { name, measureKind })))?.id ?? null;
     },
     remember(item) {
       created.push(item);

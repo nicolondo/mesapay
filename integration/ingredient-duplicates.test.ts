@@ -240,6 +240,17 @@ describe("factura: la línea por decidir", () => {
     expect(ok.status).toBe(201);
     expect((await names()).filter((n) => /lim[oó]n/i.test(n))).toEqual(["Limon tahiti", "Limon taiti"]);
   });
+
+  it("tres líneas nuevas: la que el aviso da por fusionada reutiliza el insumo ya creado (dos, no tres)", async () => {
+    const upload = await pending(["GUAYABA KG", "GUAYABA UND", "guayaba kg"]);
+    const response = await confirm(upload.id, [
+      newLine("Guayaba", { newIngredientMeasureKind: "mass" }),
+      newLine("GUAYABA", { newIngredientMeasureKind: "count", sourceLineIndex: 1, distinctFromLines: [0] }),
+      newLine("Guayabá", { newIngredientMeasureKind: "mass", sourceLineIndex: 2 }),
+    ]);
+    expect(response.status).toBe(201);
+    expect((await names()).filter((n) => /guayab/i.test(n)).sort()).toEqual(["GUAYABA", "Guayaba"]);
+  });
 });
 
 describe("confirmaciones simultáneas", () => {

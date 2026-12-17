@@ -189,6 +189,8 @@ export const NEVER_AUTO: { target: string; text: string }[] = [
   { target: "Huevo x 30", text: "HUEVO 30" }, { target: "Caja por 12", text: "CAJA 12" },
   { target: "Atún en aceite", text: "ATUN ACEITE" }, { target: "Ron y cola", text: "RON COLA" },
   { target: "Leche ½ L", text: "LECHE 1 2 L" },
+  // Plural de vocal tónica: «parece el mismo», nunca automático.
+  { target: "Ají", text: "AJÍES" }, { target: "Ají amarillo", text: "AJÍES AMARILLOS" }, { target: "Maní", text: "MANÍES" },
 ];
 
 /** Misma escritura tras normalizar caracteres (NFKC, «½» = «1/2»): sí automático. */

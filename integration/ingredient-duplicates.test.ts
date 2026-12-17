@@ -244,7 +244,7 @@ describe("alta manual e importación de inventario", () => {
     const row = (name: string, overrides: Line = {}): Line => ({
       matchedIngredientId: null, name, measureKind: "mass", qtyBase: 0, totalCostCents: 0, ...overrides,
     });
-    const blocked = await importRows([row("Azúcar morena"), row("Queso mozarela"), row("Queso mozarela 2")]);
+    const blocked = await importRows([row("Azúcar morena"), row("Queso mozarela"), row("QUESO MOZARELLA")]);
     expect(blocked.status).toBe(409);
     const body = await blocked.json();
     expect(body.error).toBe("similar_exists");

@@ -144,13 +144,13 @@ describe("exact supplier invoice aliases", () => {
   });
 
   it("keeps old matching contexts compatible without aliases", () => {
-    const exact = { ...guessed, name: "Gordons Dry" };
+    const exact = { ...guessed, name: "Gordons Dry 700ml" };
     const result = matchInvoice(invoice(), { suppliers: [supplier], ingredients: [exact], priceList: [] });
     expect(result.lines[0]).toMatchObject({ matchSource: "name", decision: "auto", ingredient: { kind: "matched", ingredient: exact } });
   });
 
   it("never auto-matches an archived ingredient nor exposes its active flag", () => {
-    const archived = { ...guessed, name: "Gordons Dry", active: false };
+    const archived = { ...guessed, name: "Gordons Dry 700ml", active: false };
     const result = matchInvoice(invoice(), { suppliers: [supplier], ingredients: [archived], priceList: [] });
     expect(result.lines[0]).toMatchObject({ decision: "decide", ingredient: { kind: "suggest_create" } });
     expect(result.lines[0].candidates).toEqual([expect.objectContaining({ id: archived.id, active: false })]);
@@ -167,9 +167,12 @@ describe("invoice matching compatibility", () => {
     });
   });
 
-  it("matches reordered meaningful name tokens but does not match empty or tiny tokens", () => {
+  it("proposes reordered names without auto-matching, and nothing for empty or tiny tokens", () => {
     const ingredients = [{ ...selected, name: "Aceite Oliva" }];
-    expect(matchInvoice(invoice({ lines: [line({ description: "Oliva virgen Aceite" })] }), context({ ingredients, aliases: [] })).lines[0].matchSource).toBe("name");
+    // Otro orden y una palabra de más: por decidir con ese candidato, nunca solo.
+    const reordered = matchInvoice(invoice({ lines: [line({ description: "Oliva virgen Aceite" })] }), context({ ingredients, aliases: [] })).lines[0];
+    expect(reordered).toMatchObject({ decision: "decide", ingredient: { kind: "suggest_create" } });
+    expect(reordered.candidates?.[0]?.id).toBe(selected.id);
     for (const description of ["", "a 1", "Pan blanco"]) {
       expect(matchInvoice(invoice({ lines: [line({ description })] }), context({ ingredients, aliases: [] })).lines[0].ingredient.kind).toBe("suggest_create");
     }

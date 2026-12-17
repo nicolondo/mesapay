@@ -34,75 +34,74 @@ export function catalogOf(names: string[]): CatalogIngredient[] {
   return [...new Set(names)].map((name, index) => ({ id: `ing-${index}-${name}`, name, measureKind: "count" as const }));
 }
 
-/** (a) Mismo insumo. `auto: true` = además debe emparejarse solo (mismo núcleo, sin dudas). */
-export const SAME: { target: string; text: string; auto?: boolean }[] = [
-  { target: "Angelica Zapata Malbec", text: "ANGELICA ZAPATA MALBEC 750 ML", auto: true },
+/**
+ * (a) Mismo insumo con otro nombre: debe salir como candidato. Solo se
+ * empareja solo si es EL MISMO NOMBRE normalizado (lo comprueba la prueba).
+ */
+export const SAME: { target: string; text: string }[] = [
+  { target: "Angelica Zapata Malbec", text: "ANGELICA ZAPATA MALBEC 750 ML" },
   { target: "Vino Angelica Zapata Malbec", text: "ANGELICA ZAPATA MALBEC 750 ML" },
-  { target: "Angelica Zapata Malbec 750 ml", text: "ANGELICA ZAPATA MALBEC 750ML", auto: true },
-  { target: "Limón tahití", text: "LIMONES TAHITI", auto: true },
+  { target: "Angelica Zapata Malbec 750 ml", text: "ANGELICA ZAPATA MALBEC 750ML" },
+  { target: "Limón tahití", text: "LIMONES TAHITI" },
   { target: "Queso mozzarella", text: "QSO MOZZ X 2.5KG" },
-  { target: "Tomate chonto", text: "TOMATES CHONTO X KG", auto: true },
-  { target: "Pechuga de pollo", text: "POLLO PECHUGA S/H X KG", auto: true },
+  { target: "Tomate chonto", text: "TOMATES CHONTO X KG" },
+  { target: "Pechuga de pollo", text: "POLLO PECHUGA S/H X KG" },
   { target: "Champiñón", text: "CHAMPIÑONES TAJADOS X 500G" },
-  { target: "Crema de leche", text: "CREMA LECHE ALPINA 1000ML", auto: true },
-  { target: "Mantequilla sin sal", text: "MANTEQUILLA S/SAL X 500 GR", auto: true },
-  { target: "Aguacate hass", text: "AGUACATE HASS GRANDE", auto: true },
-  { target: "Cebolla cabezona blanca", text: "CEBOLLA CABEZONA BLANCA X ARROBA", auto: true },
-  { target: "Papa pastusa", text: "PAPA PASTUSA BULTO X 50KG", auto: true },
-  { target: "Aceite de girasol", text: "ACEITE GIRASOL PREMIER 3000 ML", auto: true },
-  { target: "Azúcar refinada", text: "AZUCAR REFINADA INCAUCA X 2500 GR", auto: true },
-  { target: "Arroz blanco", text: "ARROZ BLANCO DIANA X 25 KG", auto: true },
-  { target: "Huevo AA", text: "HUEVOS AA X 30 UND", auto: true },
+  { target: "Crema de leche", text: "CREMA LECHE ALPINA 1000ML" },
+  { target: "Mantequilla sin sal", text: "MANTEQUILLA S/SAL X 500 GR" },
+  { target: "Aguacate hass", text: "AGUACATE HASS GRANDE" },
+  { target: "Cebolla cabezona blanca", text: "CEBOLLA CABEZONA BLANCA X ARROBA" },
+  { target: "Papa pastusa", text: "PAPA PASTUSA BULTO X 50KG" },
+  { target: "Aceite de girasol", text: "ACEITE GIRASOL PREMIER 3000 ML" },
+  { target: "Azúcar refinada", text: "AZUCAR REFINADA INCAUCA X 2500 GR" },
+  { target: "Arroz blanco", text: "ARROZ BLANCO DIANA X 25 KG" },
+  { target: "Huevo AA", text: "HUEVOS AA X 30 UND" },
   { target: "Cerveza Club Colombia dorada", text: "CERV CLUB COLOMBIA DORADA LATA 330ML" },
   { target: "Aguardiente Antioqueño tapa azul", text: "AGTE ANTIOQUEÑO T/AZUL 750" },
   { target: "Ginebra Gordons", text: "GORDONS DRY GIN 700ML" },
-  { target: "Whisky Old Parr 12 años", text: "WHISKY OLD PARR 12 AÑOS 750ML", auto: true },
-  { target: "Ron Viejo de Caldas 3 años", text: "RON VIEJO DE CALDAS 3 AÑOS X 750 ML", auto: true },
-  { target: "Vaso desechable 7 oz", text: "VASO DESECHABLE 7OZ X 50 UND", auto: true },
-  { target: "Servilleta de mesa", text: "SERVILLETAS DE MESA FAMILIA X 300", auto: true },
-  { target: "Tapa plástica 082", text: "TAPA PLASTICA 082 REF 204176", auto: true },
-  { target: "Papel aluminio", text: "PAPEL ALUMINIO 30 CM X 100 MT", auto: true },
-  { target: "Detergente en polvo", text: "DETERGENTE POLVO FAB 5 KG", auto: true },
+  { target: "Whisky Old Parr 12 años", text: "WHISKY OLD PARR 12 AÑOS 750ML" },
+  { target: "Ron Viejo de Caldas 3 años", text: "RON VIEJO DE CALDAS 3 AÑOS X 750 ML" },
+  { target: "Vaso desechable 7 oz", text: "VASO DESECHABLE 7OZ X 50 UND" },
+  { target: "Servilleta de mesa", text: "SERVILLETAS DE MESA FAMILIA X 300" },
+  { target: "Tapa plástica 082", text: "TAPA PLASTICA 082 REF 204176" },
+  { target: "Papel aluminio", text: "PAPEL ALUMINIO 30 CM X 100 MT" },
+  { target: "Detergente en polvo", text: "DETERGENTE POLVO FAB 5 KG" },
   { target: "Blanqueador", text: "BLANQUEADOR CLOROX GALON" },
-  { target: "Jabón líquido de manos", text: "JABON LIQUIDO MANOS 1L", auto: true },
-  { target: "Esponja de brillo", text: "ESPONJAS BRILLO X 12", auto: true },
+  { target: "Jabón líquido de manos", text: "JABON LIQUIDO MANOS 1L" },
+  { target: "Esponja de brillo", text: "ESPONJAS BRILLO X 12" },
   { target: "Desinfectante", text: "DESINFECTANTE MULTIUSOS LAVANDA" },
-  { target: "Carne molida de res", text: "CARNE DE RES MOLIDA", auto: true },
-  { target: "Costilla de cerdo", text: "COSTILLAS CERDO X KG", auto: true },
-  { target: "Lomo de res", text: "LOMO RES", auto: true },
-  { target: "Salmón fresco", text: "SALMON FRESCO FILETE", auto: true },
-  { target: "Camarón tigre", text: "CAMARONES TIGRE 16/20", auto: true },
+  { target: "Carne molida de res", text: "CARNE DE RES MOLIDA" },
+  { target: "Costilla de cerdo", text: "COSTILLAS CERDO X KG" },
+  { target: "Lomo de res", text: "LOMO RES" },
+  { target: "Salmón fresco", text: "SALMON FRESCO FILETE" },
+  { target: "Camarón tigre", text: "CAMARONES TIGRE 16/20" },
   { target: "Cilantro", text: "CILANTRO MANOJO" },
-  { target: "Lechuga crespa", text: "LECHUGA CRESPA VERDE", auto: true },
-  { target: "Zanahoria", text: "ZANAHORIA X 1 KG", auto: true },
+  { target: "Lechuga crespa", text: "LECHUGA CRESPA VERDE" },
+  { target: "Zanahoria", text: "ZANAHORIA X 1 KG" },
   { target: "Harina de trigo", text: "HNA TRIGO HAZ DE OROS X 500GR" },
   { target: "Frijol cargamanto", text: "FRIJOL CARGAMANTO ROJO" },
-  { target: "Chorizo santarrosano", text: "CHORIZO SANTARROSANO X 10 UND", auto: true },
-  { target: "Tocineta ahumada", text: "TOCINETA AHUMADA TAJADA 1KG", auto: true },
-  { target: "Queso parmesano", text: "QUESO PARMESANO RALLADO 1 KG", auto: true },
-  { target: "Yogurt griego", text: "YOGURT GRIEGO NATURAL ALPINA", auto: true },
-  { target: "Coca-Cola 400 ml", text: "COCACOLA 400ML", auto: true },
-  { target: "Mozzarella", text: "QUESO MOZARELLA X KG" },
-  { target: "Pimentón rojo", text: "PIMENTON ROJO X KG", auto: true },
-  { target: "Cebolla larga", text: "CEBOLLA LARGA JUNCA", auto: true },
-  { target: "Sal refinada", text: "SAL REFISAL 1 KG" },
-  { target: "Leche entera", text: "LECHE ENTERA ALQUERIA 1100 ML BOLSA", auto: true },
+  { target: "Chorizo santarrosano", text: "CHORIZO SANTARROSANO X 10 UND" },
+  { target: "Tocineta ahumada", text: "TOCINETA AHUMADA TAJADA 1KG" },
+  { target: "Queso parmesano", text: "QUESO PARMESANO RALLADO 1 KG" },
+  { target: "Yogurt griego", text: "YOGURT GRIEGO NATURAL ALPINA" },
+  { target: "Coca-Cola 400 ml", text: "COCACOLA 400ML" },
+  { target: "Pimentón rojo", text: "PIMENTON ROJO X KG" },
+  { target: "Cebolla larga", text: "CEBOLLA LARGA JUNCA" },
+  { target: "Leche entera", text: "LECHE ENTERA ALQUERIA 1100 ML BOLSA" },
   { target: "Leche deslactosada", text: "LECHE DESLACT ALPINA 1L" },
-  { target: "Contenedor icopor J1", text: "CONTENEDOR ICOPOR J-1 X 50", auto: true },
+  { target: "Contenedor icopor J1", text: "CONTENEDOR ICOPOR J-1 X 50" },
   { target: "Pitillo", text: "PITILLOS NEGROS X 500" },
-  { target: "Crema de leche", text: "CREMA DE LECHE 35% 1L", auto: true },
-  { target: "Papa criolla", text: "PAPAS CRIOLLAS", auto: true },
-  { target: "Aguacate hass", text: "AGUACATES HAS" },
-  { target: "Queso campesino", text: "QUESO CAMPESINO COLANTA X LIBRA", auto: true },
-  { target: "Muslo de pollo", text: "MUSLOS POLLO X KG", auto: true },
-  { target: "Cerveza Águila 330 ml", text: "CERVEZA AGUILA LATA 330ML", auto: true },
-  { target: "Salsa de tomate", text: "SALSA TOMATE FRUCO 4000G", auto: true },
+  { target: "Crema de leche", text: "CREMA DE LECHE 35% 1L" },
+  { target: "Papa criolla", text: "PAPAS CRIOLLAS" },
+  { target: "Queso campesino", text: "QUESO CAMPESINO COLANTA X LIBRA" },
+  { target: "Muslo de pollo", text: "MUSLOS POLLO X KG" },
+  { target: "Cerveza Águila 330 ml", text: "CERVEZA AGUILA LATA 330ML" },
+  { target: "Salsa de tomate", text: "SALSA TOMATE FRUCO 4000G" },
   { target: "Mayonesa", text: "MAYONESA FRUCO GALON" },
-  { target: "Jamón de cerdo", text: "JAMON CERDO ZENU X 1KG", auto: true },
-  { target: "Pan de hamburguesa", text: "PAN HAMBURGUESA AJONJOLI X 12", auto: true },
-  { target: "Queso Azul", text: "QUESO AZUL", auto: true },
-  { target: "Limón tahití", text: "LIMON TAITI" },
-  { target: "Zanahoria", text: "ZANAHORIAS" , auto: true },
+  { target: "Jamón de cerdo", text: "JAMON CERDO ZENU X 1KG" },
+  { target: "Pan de hamburguesa", text: "PAN HAMBURGUESA AJONJOLI X 12" },
+  { target: "Queso Azul", text: "QUESO AZUL" },
+  { target: "Zanahoria", text: "ZANAHORIAS" },
 ];
 
 /** (b) Variante distinta: el catálogo solo tiene `variant`; nunca se empareja sola. */
@@ -150,3 +149,75 @@ export const UNRELATED = [
   "PILAS AA", "MENTA FRESCA", "BICARBONATO DE SODIO", "PALILLOS DE DIENTES",
 ];
 
+
+/**
+ * Pares del banco de pruebas real de un comercio (2026-12-17), con marcas
+ * comerciales públicas. `first`: el insumo debe salir primero (fuerte o no);
+ * `auto`: emparejar solo (mismo nombre normalizado).
+ */
+export const REAL_DUPLICATES: { target: string; text: string; expect: "auto" | "first" }[] = [
+  { target: "MORA x kg", text: "Mora x kg", expect: "auto" },
+  { target: "Emilio Moro", text: "EMILIO MORO", expect: "auto" },
+  { target: "ANGELICA ZAPATA MALBEC 750 ML", text: "Angelica Zapata Malbec", expect: "first" },
+  { target: "Ginebra Monkey 47 500ml", text: "Monkey Gin", expect: "first" },
+  { target: "AGUA S.PELLEGRINO VIDRIO 505 ML", text: "Agua San Peregrino", expect: "first" },
+  { target: "1800 Silver Bot", text: "TEQUILA RESERVA 1800 SILVER 750ML", expect: "first" },
+  { target: "Rosaleda Cabernet Sauvignon", text: "ROSALEDA TTO CABERNET SAUVIG 750ML", expect: "first" },
+  { target: "Mil 976 Tónica", text: "MIL976 AGUA TONICA 4PACK PINK", expect: "first" },
+  { target: "Naranjada", text: "NARANJADA POSTOBON", expect: "first" },
+  { target: "Leche Deslactosada", text: "Leche Semid Deslac", expect: "first" },
+  { target: "Old Parr 12A Bot", text: "Old Parr 12a 375ml", expect: "first" },
+];
+
+/** Variantes reales que antes se emparejaban solas o salían «sin diferencia». */
+export const REAL_VARIANTS: { variant: string; text: string; mustShow?: boolean }[] = [
+  { variant: "Old Parr 12A Bot", text: "Old Parr 18 Años Bot" },
+  { variant: "Jack Daniels Nro 7 Bot", text: "Jack Daniels Honey" },
+  { variant: "Don Julio Blanco 375ML", text: "Don Julio Blanco Bot" },
+  { variant: "Buchanans 12A Bot", text: "Buchanans 12 Años 375ML" },
+  { variant: "Buchanans 12A Bot", text: "Buchanans 18 Años", mustShow: true },
+  { variant: "Hendricks Bot", text: "Hendricks 350ML" },
+  { variant: "Gordons Dry 1.5", text: "Gordons Dry 700ml" },
+  { variant: "PORTACOMIDA P1", text: "PORTACOMIDA C1" },
+  { variant: "Agua Hatsu", text: "Agua Hatsu con Gas" },
+  { variant: "PAPA CRIOLLA", text: "Papa Criolla Balín" },
+  { variant: "Bretaña", text: "Bretaña 1.5" },
+  { variant: "LIMON TAHITI", text: "LIMON TAHITI BAR" },
+  { variant: "Tapa Souffle", text: "Tapa Souffle 5.5 OZ" },
+  { variant: "Aguardiente Azul Bot", text: "Aguardiente Azul Media", mustShow: true },
+  { variant: "Smirnoff Vodka Bot", text: "Smirnoff Vodka Media", mustShow: true },
+  { variant: "Santa Ema Merlot", text: "Santa Ema Merlot Gran Reserva", mustShow: true },
+  { variant: "Sal Refisal", text: "Sal Refisal Ahumada", mustShow: true },
+  { variant: "Luis Cañas Blanco", text: "Luis Cañas Crianza", mustShow: true },
+  { variant: "BOLSA CIERRE", text: "BOLSA CIERRE 30X40 100U" },
+];
+
+/** (d) Parecidos absurdos: nunca un candidato fuerte (idealmente, ninguno). */
+export const ABSURD: { other: string; text: string }[] = [
+  { other: "Pulpo x Kg", text: "Pulpa Mango" },
+  { other: "Pulpo x Kg", text: "Pulpa Mora" },
+  { other: "Salsa B.B.Q.", text: "Salsa Soya" },
+  { other: "Agua pet x 500ml", text: "Atún Lomitos Agua" },
+  { other: "PERA", text: "Pan Perro Bimbo" },
+  { other: "MORA x kg", text: "Alma Mora Chardonnay" },
+  { other: "Posta x kg", text: "LA POSTA ARMANDO BONARDA 750" },
+  { other: "TORONJA", text: "ALTA VISTA ESTATE TORRONTÉS 375 ML" },
+  { other: "1800 Silver Bot", text: "Patron Silver" },
+  { other: "Tapaboca Plástico", text: "TAPA PLASTICA 082 (CJX500U)" },
+  { other: "Licor de Café", text: "Licor 43 Bot" },
+  { other: "Leyda Blanca", text: "CEBOLLA BLANCA" },
+  { other: "Aguardiente Verde Bot", text: "MANZANA VERDE" },
+  { other: "PIÑA MIEL", text: "Miel de Abejas" },
+];
+
+/**
+ * Límites conocidos (se informan, no se exigen): erratas en palabras cortas
+ * («TAITI», «HAS») o palabras distintas («REFISAL» no es «refinada») con una
+ * palabra de más no alcanzan para proponer el insumo.
+ */
+export const KNOWN_LIMITS: { target: string; text: string }[] = [
+  { target: "Sal refinada", text: "SAL REFISAL 1 KG" },
+  { target: "Aguacate hass", text: "AGUACATES HAS" },
+  { target: "Limón tahití", text: "LIMON TAITI" },
+  { target: "Mozzarella", text: "QUESO MOZARELLA X KG" },
+];

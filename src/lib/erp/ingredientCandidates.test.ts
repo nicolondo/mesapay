@@ -4,6 +4,7 @@ import {
   findIngredientCandidates,
   parseItemName,
   prepareCatalog,
+  stemWord,
   unacknowledgedStrongCandidates,
   type CatalogIngredient,
 } from "./ingredientCandidates";
@@ -11,116 +12,140 @@ import {
 const item = (id: string, name: string, extra: Partial<CatalogIngredient> = {}): CatalogIngredient => ({
   id, name, measureKind: "count", ...extra,
 });
+const kinds = (text: string) => parseItemName(text).tokens.map((t) => `${t.kind}:${t.key}`);
 
 describe("parseItemName", () => {
-  it("separa medidas, empaque, códigos y núcleo", () => {
-    const parsed = parseItemName("ANGELICA ZAPATA MALBEC 750ML CJ X 6 REF 204176");
-    expect(parsed.tokens.map((t) => t.norm)).toEqual(["angelica", "zapata", "malbec"]);
-    expect(parsed.measures.map((m) => [m.dim, m.base, m.pack])).toEqual([["volume", 750, false], ["count", 6, true]]);
-    expect(parsed.numbers).toEqual([]);
+  it("separa palabras, medidas, presentación, códigos y ruido del proveedor", () => {
+    expect(kinds("ANGELICA ZAPATA MALBEC 750ML CJ X 6 REF 204176")).toEqual([
+      "word:angelica", "word:zapata", "word:malbec", "measure:volume:750", "pack:pack:6",
+    ]);
+    expect(kinds("Old Parr 12A Bot")).toEqual(["word:old", "word:parr", "measure:age:12", "pres:botella"]);
+    expect(kinds("PORTACOMIDA C1")).toEqual(["word:portacomida", "code:c1"]);
+    expect(kinds("CONTENEDOR J-1")).toEqual(["word:contenedor", "code:j1"]);
+    expect(kinds("Salsa B.B.Q.")).toEqual(["word:salsa", "word:bbq"]);
+    expect(kinds("AGUA S.PELLEGRINO")).toEqual(["word:agua", "word:san", "word:pellegrino"]);
+    expect(kinds("MANTEQUILLA S/SAL")).toEqual(["word:mantequilla", "word:sin-sal"]);
+    expect(kinds("TAPA PLASTICA 083 (CJ X 325U)")).toEqual(["word:tapa", "word:plastica", "num:83", "pack:pack:325"]);
+    expect(kinds("Mora x kg")).toEqual(["word:mora"]);
   });
-  it("entiende litros, kilos, libras, fracciones, porcentajes y años", () => {
-    expect(parseItemName("LECHE 1,1 L").measures[0].base).toBe(1100);
-    expect(parseItemName("ARROZ X 50KG").measures[0]).toMatchObject({ dim: "mass", base: 50_000, pack: true });
-    expect(parseItemName("QUESO X LIBRA").measures).toEqual([]);
-    expect(parseItemName("CARNE 2 LB").measures[0].base).toBe(1000);
-    expect(parseItemName("ACEITE 1/2 L").measures[0].base).toBe(500);
-    expect(parseItemName("CREMA 35%").measures[0]).toMatchObject({ dim: "percent", base: 35 });
-    expect(parseItemName("RON 3 AÑOS").measures[0]).toMatchObject({ dim: "age", base: 3 });
+  it("solo quita el plural simple: nunca funde palabras distintas", () => {
+    expect(stemWord("limones")).toBe("limon");
+    expect(stemWord("papas")).toBe("papa");
+    expect(stemWord("nueces")).toBe("nuez");
+    for (const [a, b] of [["pulpa", "pulpo"], ["mora", "moro"], ["pera", "perro"], ["posta", "pasta"]]) {
+      expect(stemWord(a)).not.toBe(stemWord(b));
+    }
   });
-  it("marca subrecetas y negaciones", () => {
-    expect(parseItemName("Sub Salsa Queso Azul").subrecipe).toBe(true);
-    expect(parseItemName("MANTEQUILLA S/SAL").without).toEqual(["sal"]);
-    expect(parseItemName("POLLO S/H").without).toEqual([]);
+  it("la llave del automático incluye todo lo escrito (también el empaque)", () => {
+    expect(parseItemName("Mora x kg").identity).toBe(parseItemName("MORA X KG").identity);
+    expect(parseItemName("Limones Tahití").identity).toBe(parseItemName("LIMÓN TAHITI").identity);
+    expect(parseItemName("Vino 750ml").identity).toBe(parseItemName("VINO 750 ML").identity);
+    expect(parseItemName("Huevo x 15").identity).not.toBe(parseItemName("Huevo x 30").identity);
+    expect(parseItemName("Mora").identity).not.toBe(parseItemName("Mora x kg").identity);
+    expect(parseItemName("Carne molida de res").identity).not.toBe(parseItemName("Carne de res molida").identity);
   });
 });
 
 describe("cleanIngredientName", () => {
-  it("propone el núcleo con la medida del producto, sin empaque ni códigos", () => {
+  it("propone el nombre sin el empaque del proveedor ni códigos largos", () => {
     expect(cleanIngredientName("ANGELICA ZAPATA MALBEC 750 ML")).toBe("Angelica zapata malbec 750 ml");
-    expect(cleanIngredientName("ARROZ DIANA X 25 KG BULTO REF 204176")).toBe("Arroz diana");
-    expect(cleanIngredientName("QSO MOZZ X 2.5KG")).toBe("Queso mozzarella");
+    expect(cleanIngredientName("ARROZ DIANA X 25 KG BULTO REF 204176")).toBe("Arroz diana 25 kg");
+    expect(cleanIngredientName("QSO MOZZ X 2.5KG")).toBe("Queso mozzarella 2.5 kg");
     expect(cleanIngredientName("VASO DESECHABLE 7OZ CJ X 1000U")).toBe("Vaso desechable 7 oz");
     expect(cleanIngredientName("MANTEQUILLA S/SAL")).toBe("Mantequilla sin sal");
-    expect(cleanIngredientName("TAPA PLASTICA 082")).toBe("Tapa plastica 082");
+    expect(cleanIngredientName("TAPA PLASTICA 082 (CJX500U)")).toBe("Tapa plastica 082");
     expect(cleanIngredientName("   ")).toBe("");
   });
 });
 
-describe("findIngredientCandidates", () => {
-  it("reproduce la queja: el mismo vino con otro nombre ya no se propone como nuevo", () => {
-    const catalog = [item("vino", "Vino Angelica Zapata Malbec"), item("otro", "Ginebra Gordons")];
-    const result = findIngredientCandidates("ANGELICA ZAPATA MALBEC 750 ML", catalog);
-    expect(result.candidates[0]).toMatchObject({ id: "vino", strong: true });
+describe("regla de automático", () => {
+  it("solo con el mismo nombre normalizado, un único insumo y activo", () => {
+    expect(findIngredientCandidates("MORA X KG", [item("m", "Mora x kg")]).auto?.id).toBe("m");
+    expect(findIngredientCandidates("LIMONES TAHITI", [item("l", "Limón tahití")]).auto?.id).toBe("l");
+    // Abreviatura, errata, palabra de más o de menos, orden distinto: por decidir.
+    for (const [name, text] of [
+      ["Queso mozzarella", "QSO MOZZ"], ["Mozzarella", "MOZARELLA"], ["Leche entera", "LECHE ENTERA ALQUERIA"],
+      ["Angelica Zapata Malbec", "ANGELICA ZAPATA MALBEC 750 ML"], ["Carne molida de res", "CARNE DE RES MOLIDA"],
+      ["Huevo x 30", "HUEVO X 15"], ["Agua Hatsu", "Agua Hatsu con Gas"],
+    ]) {
+      const result = findIngredientCandidates(text, [item("x", name)]);
+      expect(result.auto, `${text} no debe emparejarse solo con ${name}`).toBeNull();
+      expect(result.candidates[0]?.id).toBe("x");
+    }
   });
-
-  it("un insumo archivado es candidato, marcado, y nunca se empareja solo", () => {
-    const result = findIngredientCandidates("QUESO AZUL", [item("a", "Queso azul", { active: false })]);
-    expect(result.candidates).toEqual([expect.objectContaining({ id: "a", active: false, sameCore: true })]);
-    expect(result.auto).toBeNull();
+  it("un archivado o un nombre repetido en el catálogo nunca se emparejan solos", () => {
+    const archived = findIngredientCandidates("EMILIO MORO", [item("e", "Emilio Moro", { active: false })]);
+    expect(archived.auto).toBeNull();
+    expect(archived.candidates[0]).toMatchObject({ id: "e", active: false, sameCore: true, looksSame: true });
+    const twice = findIngredientCandidates("QUESO AZUL", [item("a", "Queso azul"), item("b", "QUESO AZUL")]);
+    expect(twice.auto).toBeNull();
+    expect(twice.candidates.map((c) => c.id).sort()).toEqual(["a", "b"]);
   });
+});
 
-  it("dos insumos con el mismo núcleo (duplicado existente) no se emparejan solos", () => {
-    const result = findIngredientCandidates("QUESO MOZZARELLA X KG", [item("a", "Queso mozzarella"), item("b", "Queso Mozzarella ")]);
-    expect(result.auto).toBeNull();
-    expect(result.candidates.map((c) => c.id).sort()).toEqual(["a", "b"]);
-  });
-
-  it("con tamaños distintos en el catálogo, solo empareja el que confirma la medida", () => {
-    const catalog = [item("750", "Vino Malbec 750 ml"), item("375", "Vino Malbec 375 ml")];
-    expect(findIngredientCandidates("VINO MALBEC 750ML", catalog).auto?.id).toBe("750");
-    expect(findIngredientCandidates("VINO MALBEC", catalog).auto).toBeNull();
-    // Un genérico con una variante de tamaño: el genérico no confirma el tamaño.
-    const generic = [item("g", "Angelica Zapata Malbec"), item("375", "Angelica Zapata Malbec 375 ml")];
-    const result = findIngredientCandidates("ANGELICA ZAPATA MALBEC 750 ML", generic);
-    expect(result.auto).toBeNull();
-    expect(result.candidates.find((c) => c.id === "375")?.conflicts).toEqual([
-      { kind: "measure", catalog: "375 ml", text: "750 ml" },
+describe("diferencias legibles", () => {
+  it("medida, edad, presentación, código y palabras de un solo lado", () => {
+    const c = (text: string, name: string) => findIngredientCandidates(text, [item("x", name), item("y", "Servilleta de mesa")]).candidates[0];
+    expect(c("Aguardiente Azul Media", "Aguardiente Azul Bot").conflicts).toEqual([{ kind: "presentation", catalog: "botella", text: "media" }]);
+    expect(c("Old Parr 18 Años Bot", "Old Parr 12A Bot").conflicts).toEqual([{ kind: "measure", catalog: "12 años", text: "18 años" }]);
+    expect(c("Vino Malbec 750ML", "Vino Malbec 375 ml").conflicts).toEqual([{ kind: "measure", catalog: "375 ml", text: "750 ml" }]);
+    expect(c("TAPA PLASTICA 083", "Tapa plástica 082").conflicts).toEqual([{ kind: "number", catalog: "082", text: "083" }]);
+    expect(c("Angelica Zapata Malbec 750 ML", "Vino Angelica Zapata Malbec").conflicts).toEqual([
+      { kind: "extra_text", words: ["750 ml"] }, { kind: "extra_catalog", words: ["vino"] },
     ]);
+    expect(c("QUESO AZUL", "Sub Salsa Queso Azul")?.conflicts ?? [{ kind: "subrecipe" }]).toContainEqual({ kind: "subrecipe" });
   });
-
-  it("con la variante confirmada, empareja aunque exista la hermana", () => {
-    const catalog = [item("e", "Leche entera"), item("d", "Leche deslactosada")];
-    expect(findIngredientCandidates("LECHE ENTERA ALQUERIA 1100ML", catalog).auto?.id).toBe("e");
-    expect(findIngredientCandidates("LECHE ALQUERIA 1100ML", catalog).auto).toBeNull();
+  it("«parece el mismo» solo si no hay ninguna diferencia", () => {
+    const same = findIngredientCandidates("SYROPE DE FRUTOS ROJOS", [item("s", "Sirope de Frutos Rojos")]).candidates[0];
+    expect(same).toMatchObject({ looksSame: true, conflicts: [] });
+    const variant = findIngredientCandidates("Agua Hatsu con Gas", [item("a", "Agua Hatsu")]).candidates[0];
+    expect(variant).toMatchObject({ looksSame: false, conflicts: [{ kind: "extra_text", words: ["gas"] }] });
   });
+});
 
-  it("palabras de más que el catálogo usa en otro insumo impiden el automático", () => {
-    const catalog = [item("n", "Naranja"), item("j", "Jugo de mora")];
-    const result = findIngredientCandidates("JUGO DE NARANJA 1L", catalog);
-    expect(result.auto).toBeNull();
+describe("parecido", () => {
+  it("las palabras comunes del catálogo no bastan para un candidato fuerte", () => {
+    const catalog = prepareCatalog([
+      item("bbq", "Salsa B.B.Q."), item("s1", "Salsa de tomate"), item("s2", "Salsa rosada"), item("s3", "Salsa tártara"),
+      item("s4", "Salsa de ajo"), item("s5", "Salsa negra"), item("agua", "Agua pet x 500ml"), item("a1", "Agua con gas"),
+      item("a2", "Agua tónica"), item("a3", "Agua sin gas"), item("a4", "Agua de coco"),
+    ]);
+    expect(findIngredientCandidates("Salsa Soya", catalog).candidates.some((c) => c.strong)).toBe(false);
+    expect(findIngredientCandidates("Atún Lomitos Agua", catalog).candidates).toEqual([]);
   });
-
-  it("lo que el proveedor ya vende sube en la lista, sin emparejar solo", () => {
-    const catalog = [item("a", "Tomate chonto"), item("b", "Tomate de árbol")];
-    const plain = findIngredientCandidates("TOMATE", catalog);
-    const withSupplier = findIngredientCandidates("TOMATE", catalog, { supplier: { ingredientIds: ["b"] } });
-    expect(plain.auto).toBeNull();
-    expect(withSupplier.auto).toBeNull();
-    expect(withSupplier.candidates[0]).toMatchObject({ id: "b", reasons: expect.arrayContaining(["supplier_history"]) });
+  it("pulpa no es pulpo, pera no es perro, tapa no abrevia tapaboca", () => {
+    expect(findIngredientCandidates("Pulpa Mango", [item("p", "Pulpo x Kg")]).candidates).toEqual([]);
+    expect(findIngredientCandidates("Pan Perro Bimbo", [item("p", "PERA")]).candidates).toEqual([]);
+    expect(findIngredientCandidates("TAPA PLASTICA 082", [item("t", "Tapaboca Plástico"), item("u", "Tapa 3 divisiones")])
+      .candidates.some((c) => c.id === "t")).toBe(false);
   });
-
-  it("otro texto del mismo proveedor ya asociado es una pista, nunca un automático", () => {
-    const catalog = [item("m", "Queso mozzarella"), item("x", "Servilleta")];
-    const result = findIngredientCandidates("QSO MZLLA BLOQUE 2.5", catalog, {
-      supplier: { aliases: [{ text: "QSO MZLLA BLOQUE", ingredientId: "m" }] },
+  it("abreviaturas, prefijos, palabras pegadas y erratas largas proponen, sin emparejar", () => {
+    const first = (text: string, name: string) => {
+      const r = findIngredientCandidates(text, [item("x", name), item("y", "Servilleta de mesa")]);
+      return { id: r.candidates[0]?.id, auto: r.auto };
+    };
+    expect(first("ROSALEDA TTO CABERNET SAUVIG 750ML", "Rosaleda Cabernet Sauvignon")).toEqual({ id: "x", auto: null });
+    expect(first("MIL976 AGUA TONICA 4PACK PINK", "Mil 976 Tónica")).toEqual({ id: "x", auto: null });
+    expect(first("COCACOLA 400ML", "Coca-Cola 400 ml")).toEqual({ id: "x", auto: null });
+    expect(first("Agua San Peregrino", "AGUA S.PELLEGRINO VIDRIO 505 ML")).toEqual({ id: "x", auto: null });
+    expect(first("Monkey Gin", "Ginebra Monkey 47 500ml")).toEqual({ id: "x", auto: null });
+  });
+  it("lo que el proveedor ya vende o ya facturó con otro texto sube, sin emparejar solo", () => {
+    const catalog = [item("a", "Queso mozzarella"), item("b", "Queso mozzarella bufala")];
+    const withSupplier = findIngredientCandidates("QSO MZLLA BLOQUE 2.5", catalog, {
+      supplier: { aliases: [{ text: "QSO MZLLA BLOQUE", ingredientId: "b" }] },
     });
-    expect(result.candidates[0]).toMatchObject({ id: "m", reasons: expect.arrayContaining(["supplier_alias"]) });
-    expect(result.auto).toBeNull();
+    expect(withSupplier.auto).toBeNull();
+    expect(withSupplier.candidates[0]).toMatchObject({ id: "b", reasons: expect.arrayContaining(["supplier_alias"]) });
   });
-
-  it("excluye lo pedido y limita la cantidad", () => {
-    const catalog = Array.from({ length: 12 }, (_, i) => item(`q${i}`, `Queso ${["azul", "campesino", "costeño", "doble crema", "mozzarella", "parmesano", "cheddar", "crema", "paipa", "pera", "holandés", "sabana"][i]}`));
-    const result = findIngredientCandidates("QUESO", catalog, { exclude: ["q0"] });
+  it("excluye lo pedido, limita la cantidad y no propone nada con textos vacíos", () => {
+    const catalog = Array.from({ length: 12 }, (_, i) => item(`q${i}`, `Queso costeño ${i + 1}`));
+    const result = findIngredientCandidates("QUESO COSTEÑO", catalog, { exclude: ["q0"] });
     expect(result.candidates.length).toBeLessThanOrEqual(5);
     expect(result.candidates.some((c) => c.id === "q0")).toBe(false);
-  });
-
-  it("los textos vacíos o solo con medidas no proponen nada", () => {
     expect(findIngredientCandidates("", [item("a", "Queso")]).candidates).toEqual([]);
     expect(findIngredientCandidates("750 ML X 6", [item("a", "Queso")]).candidates).toEqual([]);
   });
-
   it("responde rápido con un catálogo real (700 insumos × 40 líneas)", () => {
     const words = ["queso", "leche", "pollo", "res", "cerdo", "tomate", "cebolla", "papa", "arroz", "aceite", "vino", "ron", "vaso", "tapa", "bolsa", "jabon", "salsa", "crema", "harina", "azucar"];
     const extras = ["azul", "blanco", "rojo", "grande", "fresco", "entero", "light", "premium", "casero", "importado"];
@@ -133,15 +158,15 @@ describe("findIngredientCandidates", () => {
 });
 
 describe("unacknowledgedStrongCandidates", () => {
-  it("lo confirmado como distinto deja de bloquear; lo demás sigue", () => {
-    const catalog = [item("a", "Queso mozzarella"), item("b", "Mozzarella bufala")];
-    const strong = unacknowledgedStrongCandidates(["Queso mozarella"], catalog);
-    expect(strong.map((c) => c.id)).toContain("a");
-    expect(unacknowledgedStrongCandidates(["Queso mozarella"], catalog, ["a", "b"])).toEqual([]);
+  it("los fuertes con o sin diferencias bloquean hasta confirmarlos como distintos", () => {
+    const catalog = [item("a", "Queso mozzarella"), item("v", "Vino Malbec 375 ml")];
+    expect(unacknowledgedStrongCandidates(["Queso Mozzarela"], catalog).map((c) => c.id)).toEqual(["a"]);
+    expect(unacknowledgedStrongCandidates(["Vino Malbec 750 ml"], catalog).map((c) => c.id)).toEqual(["v"]);
+    expect(unacknowledgedStrongCandidates(["Queso Mozzarela"], catalog, ["a"])).toEqual([]);
   });
   it("revisa el nombre nuevo y el texto de la factura", () => {
     const catalog = [item("v", "Vino Angelica Zapata Malbec")];
-    expect(unacknowledgedStrongCandidates(["Tinto de la casa", "ANGELICA ZAPATA MALBEC 750 ML"], catalog).map((c) => c.id)).toEqual(["v"]);
+    expect(unacknowledgedStrongCandidates(["Tinto de la casa", "VINO ANGELICA ZAPATA MALBEC"], catalog).map((c) => c.id)).toEqual(["v"]);
     expect(unacknowledgedStrongCandidates(["Servilletas"], catalog)).toEqual([]);
   });
 });

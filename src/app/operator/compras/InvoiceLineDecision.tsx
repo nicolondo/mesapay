@@ -12,6 +12,7 @@ import type { IngredientCandidate, PreparedCatalog } from "@/lib/erp/ingredientC
 import type { InvoiceReviewLine } from "@/lib/erp/invoiceReviewLine";
 import {
   acknowledgeDistinct,
+  inNewBlock,
   chooseCandidate,
   confirmNewIngredient,
   newNameWarnings,
@@ -36,8 +37,21 @@ type Props = {
 /** ¿La línea debe mostrar el panel? */
 export function showsDecision(line: InvoiceReviewLine, catalog: PreparedCatalog | null): boolean {
   if (line.pendingDecision) return true;
-  if (line.ingredientId) return false;
-  return (line.confirmedNew === true && (line.candidates?.length ?? 0) > 0) || newNameWarnings(line, catalog).length > 0;
+  // El bloque «insumos nuevos por crear» se ocupa de esas líneas.
+  if (line.ingredientId || inNewBlock(line)) return false;
+  const realCandidates = (line.candidates ?? []).some((c) => !c.reasons.includes("same_kind"));
+  return (line.confirmedNew === true && realCandidates) || newNameWarnings(line, catalog).length > 0;
+}
+
+/** Buscar un insumo existente: el buscador tolerante y, de respaldo, «contiene». */
+export function searchIngredients(query: string, ingredients: IngredientRef[] | null, catalog: PreparedCatalog | null): IngredientRef[] {
+  const needle = query.trim();
+  if (!needle || !ingredients) return [];
+  const found = new Set([
+    ...(catalog ? searchCatalog(needle, catalog) : []),
+    ...ingredients.filter((i) => fold(i.name).includes(fold(needle))).map((i) => i.id),
+  ]);
+  return ingredients.filter((i) => found.has(i.id)).slice(0, 8);
 }
 
 export function InvoiceLineDecision({ line: l, catalog, ingredients, aiBusy, onChange, onRestore }: Props) {
@@ -52,16 +66,7 @@ export function InvoiceLineDecision({ line: l, catalog, ingredients, aiBusy, onC
   // La IA solo marca el candidato que cree que es el mismo (no elige).
   const aiBacks = (id: string) => suggestion?.ingredientId === id
     && (suggestion.verdict === "same" || suggestion.verdict === "same_other_presentation");
-  const results = useMemo(() => {
-    const needle = query.trim();
-    if (!needle || !ingredients) return [];
-    const found = new Set(
-      // El buscador tolerante y, de respaldo, «contiene».
-      [...(catalog ? searchCatalog(needle, catalog) : []),
-        ...ingredients.filter((i) => fold(i.name).includes(fold(needle))).map((i) => i.id)],
-    );
-    return ingredients.filter((i) => found.has(i.id)).slice(0, 8);
-  }, [query, ingredients, catalog]);
+  const results = useMemo(() => searchIngredients(query, ingredients, catalog), [query, ingredients, catalog]);
 
   async function pick(candidate: IngredientCandidate) {
     if (!candidate.active) {

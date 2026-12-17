@@ -9784,7 +9784,7 @@
     "simRestoreFailed": "The ingredient couldn't be restored. Please try again.",
     "simPossibleVariant": "Possibly a different variant",
     "simReasonSameName": "Same name",
-    "simReasonSpelling": "Spelled similarly",
+    "simReasonSpelling": "Spelled differently",
     "simReasonAbbreviation": "Abbreviated name",
     "simReasonSupplierHistory": "You already buy it from this supplier",
     "simReasonSupplierAlias": "This supplier already invoiced it with similar text",
@@ -9811,7 +9811,16 @@
     "simConflictExtraInvoice": "the invoice also says “{words}”",
     "simConflictExtraName": "the new name also says “{words}”",
     "simConflictExtraCatalog": "the ingredient is also called “{words}”",
-    "simConflictVersus": "{text} vs {catalog}"
+    "simConflictVersus": "{text} vs {catalog}",
+    "simReasonSameKind": "Same kind of product",
+    "invNewBlockTitle": "{count, plural, one {# new ingredient to create} other {# new ingredients to create}}",
+    "invNewBlockHint": "They don't look like any of your ingredients. Check the name and unit: nothing is created until you confirm.",
+    "invNewBlockCreate": "{count, plural, =0 {Create ingredients} one {Create this ingredient} other {Create these # ingredients}}",
+    "invNewBlockSearch": "Search an existing ingredient",
+    "invNewBlockSameKind": "Same kind (tap one if it's this one):",
+    "invNewStatus": "New, to confirm",
+    "invNewErrPending": "{count, plural, one {Confirm the new ingredient} other {Confirm the # new ingredients}} in “new ingredients to create” before saving.",
+    "invNewErrUnconfirmed": "There are unconfirmed new ingredients. Check “new ingredients to create”."
   },
   "opDian": {
     "title": "DIAN electronic invoicing",

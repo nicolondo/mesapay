@@ -9784,7 +9784,7 @@
     "simRestoreFailed": "No se pudo restaurar el insumo. Inténtalo de nuevo.",
     "simPossibleVariant": "Posible variante distinta",
     "simReasonSameName": "Mismo nombre",
-    "simReasonSpelling": "Se escribe parecido",
+    "simReasonSpelling": "Escrito distinto",
     "simReasonAbbreviation": "Nombre abreviado",
     "simReasonSupplierHistory": "Ya se lo compras a este proveedor",
     "simReasonSupplierAlias": "Este proveedor ya lo facturó con un texto parecido",
@@ -9811,7 +9811,16 @@
     "simConflictExtraInvoice": "la factura trae además «{words}»",
     "simConflictExtraName": "el nombre nuevo trae además «{words}»",
     "simConflictExtraCatalog": "el insumo se llama además «{words}»",
-    "simConflictVersus": "{text} frente a {catalog}"
+    "simConflictVersus": "{text} frente a {catalog}",
+    "simReasonSameKind": "Mismo tipo de producto",
+    "invNewBlockTitle": "{count, plural, one {# insumo nuevo por crear} other {# insumos nuevos por crear}}",
+    "invNewBlockHint": "No se parecen a ningún insumo tuyo. Revisa el nombre y la unidad: nada se crea hasta que lo confirmes.",
+    "invNewBlockCreate": "{count, plural, =0 {Crear insumos} one {Crear este insumo} other {Crear estos # insumos}}",
+    "invNewBlockSearch": "Buscar un insumo existente",
+    "invNewBlockSameKind": "Del mismo tipo (toca uno si es este):",
+    "invNewStatus": "Nuevo, por confirmar",
+    "invNewErrPending": "{count, plural, one {Confirma el insumo nuevo} other {Confirma los # insumos nuevos}} en «insumos nuevos por crear» antes de guardar.",
+    "invNewErrUnconfirmed": "Hay insumos nuevos sin confirmar. Revisa «insumos nuevos por crear»."
   },
   "opDian": {
     "title": "Facturación electrónica DIAN",

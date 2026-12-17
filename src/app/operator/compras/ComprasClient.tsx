@@ -5,7 +5,8 @@ import { fixReviewPriceAsTotal, resolveReviewInvoice, reviewLineQtyBase, type In
 import { prefillInvoiceDiscounts } from "@/lib/erp/invoiceDiscount";
 import { applyInvoiceSupplierMatch, resetInvoiceSupplier } from "@/lib/erp/invoiceReviewAlias";
 import { prepareCatalog, type IngredientCandidate } from "@/lib/erp/ingredientCandidates";
-import { applyAiDecision, applyServerSimilar, undecidedLines } from "@/lib/erp/invoiceReviewDecision";
+import { applyAiDecision, applyServerSimilar, confirmNewBlock, inNewBlock, undecidedLines } from "@/lib/erp/invoiceReviewDecision";
+import { NewIngredientsBlock } from "./NewIngredientsBlock";
 import type { AiLineDecision } from "@/lib/erp/invoiceCandidateAiShared";
 import { initialInvoicePrice, parseInvoiceTaxPct, type InvoiceTaxBasis } from "@/lib/erp/invoiceAmounts";
 import { inferPurchaseInvoiceTaxBases } from "@/lib/erp/invoiceTaxBasis";
@@ -1442,7 +1443,8 @@ function InvoiceReviewSheet({
   const linesRef = useRef<InvoiceReviewLine[]>([]);
   const askAi = useEffectEvent(async (supplierId: string | null) => {
     const indexes = linesRef.current
-      .filter((l) => l.pendingDecision && !l.manuallySelected && l.sourceLineIndex != null)
+      .filter((l) => (l.pendingDecision || (inNewBlock(l) && (l.candidates?.length ?? 0) > 0))
+        && !l.manuallySelected && l.sourceLineIndex != null)
       .map((l) => l.sourceLineIndex!);
     const key = `${supplierId ?? ""}|${indexes.join(",")}`;
     if (indexes.length === 0 || aiAsked.current === key) return;
@@ -1855,6 +1857,17 @@ function InvoiceReviewSheet({
   // Aviso «faltan decidir N líneas»: se calcula en vivo y se va solo al decidir.
   const [decideWarn, setDecideWarn] = useState(false);
   const undecidedCount = useMemo(() => undecidedLines(lines, catalog).length, [lines, catalog]);
+  // Aviso «confirma los N insumos nuevos»: también en vivo.
+  const [newWarn, setNewWarn] = useState(false);
+  const newBlockCount = lines.filter(inNewBlock).length;
+
+  function focusNewBlock() {
+    requestAnimationFrame(() => {
+      const block = document.querySelector<HTMLElement>('[data-testid="new-ingredients-block"]');
+      block?.scrollIntoView({ block: "center", behavior: "smooth" });
+      block?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
+    });
+  }
 
   /** Lleva la vista y el foco a la decisión pendiente de una línea. */
   function focusDecision(key: number) {
@@ -1892,6 +1905,12 @@ function InvoiceReviewSheet({
     if (undecided.length > 0) {
       setDecideWarn(true);
       focusDecision(undecided[0].key);
+      return;
+    }
+    // Nada se crea en silencio: los insumos nuevos se confirman en su bloque.
+    if (lines.some(inNewBlock)) {
+      setNewWarn(true);
+      focusNewBlock();
       return;
     }
     // Validación por línea: insumo, cantidad y costo.
@@ -2005,6 +2024,15 @@ function InvoiceReviewSheet({
         const dup = parseDuplicateConflict(j);
         if (dup) {
           setConflict(dup);
+          return;
+        }
+        // Una línea nueva llegó sin la confirmación explícita: vuelve al bloque.
+        if (j?.error === "new_ingredient_unconfirmed" && Array.isArray(j.lines)) {
+          const keys = new Set((j.lines as { index?: unknown }[]).flatMap((item) =>
+            typeof item.index === "number" && payloadKeys[item.index] != null ? [payloadKeys[item.index]] : []));
+          setLines((previous) => previous.map((line) => (keys.has(line.key) ? { ...line, confirmedNew: false, pendingDecision: false } : line)));
+          setErr(t("invNewErrUnconfirmed"));
+          focusNewBlock();
           return;
         }
         // Mientras se revisaba apareció un insumo parecido (otra pestaña,
@@ -2254,6 +2282,10 @@ function InvoiceReviewSheet({
             {t("invReviewLinesSection")}
           </div>
 
+          <NewIngredientsBlock lines={lines} catalog={catalog} ingredients={ingredients}
+            onChange={updateLine} onRestore={restoreIngredient}
+            onConfirm={(keys) => setLines((previous) => confirmNewBlock(previous, new Set(keys)))} />
+
           <InvoiceReviewLines
             lines={lines}
             currency={currency}
@@ -2476,6 +2508,9 @@ function InvoiceReviewSheet({
 
           {decideWarn && undecidedCount > 0 && (
             <div role="alert" className="text-xs text-danger">{t("invDecideErrPending", { count: undecidedCount })}</div>
+          )}
+          {newWarn && newBlockCount > 0 && undecidedCount === 0 && (
+            <div role="alert" className="text-xs text-danger">{t("invNewErrPending", { count: newBlockCount })}</div>
           )}
           {err && <div role="alert" className="text-xs text-danger">{err}</div>}
           {duplicate && (

@@ -440,7 +440,11 @@ function StatusChips({ line: l, needsReview, compact = false }: { line: InvoiceR
           {t("invDecideAiChip")}
         </span>
       )}
-      {l.pendingDecision ? (
+      {!l.ingredientId && !l.confirmedNew && !l.pendingDecision ? (
+        <span className="px-2 h-5 inline-flex items-center rounded-full text-[10px] font-medium border border-[#2563EB]/50 text-[#2563EB] whitespace-nowrap">
+          {t("invNewStatus")}
+        </span>
+      ) : l.pendingDecision ? (
         <span data-testid="invoice-line-pending" className="px-2 h-5 inline-flex items-center rounded-full text-[10px] font-medium bg-terracotta text-bone whitespace-nowrap">
           {t("invDecideStatus")}
         </span>

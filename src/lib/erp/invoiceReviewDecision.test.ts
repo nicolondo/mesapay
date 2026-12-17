@@ -3,6 +3,8 @@ import { findIngredientCandidates, type CatalogIngredient } from "./ingredientCa
 import type { InvoiceReviewLine } from "./invoiceReviewLine";
 import { applyInvoiceSupplierMatch } from "./invoiceReviewAlias";
 import {
+  confirmNewBlock,
+  inNewBlock,
   acknowledgeDistinct,
   applyAiDecision,
   applyServerSimilar,
@@ -117,5 +119,28 @@ describe("recomendación de la IA en la pantalla", () => {
     expect(rematched).toMatchObject({ ingredientId: "wine", pendingDecision: false, matchSource: "alias" });
     const fresh = confirmNewIngredient(line(), search.cleanName);
     expect(applyInvoiceSupplierMatch(fresh, { ingredient: { kind: "suggest_create", name: "x" }, decision: "decide" })).toBe(fresh);
+  });
+});
+
+describe("bloque «N insumos nuevos por crear»", () => {
+  const fresh = (key: number, name: string, overrides: Partial<InvoiceReviewLine> = {}) =>
+    line({ key, ingredientName: name, pendingDecision: false, candidates: [], sourceDescription: name.toUpperCase(), ...overrides });
+
+  it("una línea nueva sin parecidos va al bloque y nada se crea sin confirmarla", () => {
+    const l = fresh(1, "Bolsa basura negra 90x110");
+    expect(inNewBlock(l)).toBe(true);
+    expect(inNewBlock({ ...l, confirmedNew: true })).toBe(false);
+    expect(inNewBlock({ ...l, pendingDecision: true })).toBe(false);
+    expect(inNewBlock({ ...l, ingredientId: "x" })).toBe(false);
+  });
+
+  it("«Crear estos N insumos» confirma las del bloque con nombre y da por vistos sus «mismo tipo»", () => {
+    const kind = { ...search.candidates[0], id: "huevo", name: "Huevo Rojo", reasons: ["same_kind" as const], strong: false };
+    const lines = [fresh(1, "Huevos aa", { candidates: [kind] }), fresh(2, ""), fresh(3, "Lomo de res"), line({ key: 4 })];
+    const next = confirmNewBlock(lines, new Set([1, 2, 3, 4]));
+    expect(next.map((l) => !!l.confirmedNew)).toEqual([true, false, true, false]);
+    expect(next[0].acknowledgedIds).toEqual(["huevo"]);
+    // La línea por decidir no se confirma desde el bloque.
+    expect(next[3].pendingDecision).toBe(true);
   });
 });

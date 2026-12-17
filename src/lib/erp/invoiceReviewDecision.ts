@@ -54,7 +54,8 @@ export function acknowledgeDistinct(line: InvoiceReviewLine, ids: string[]): Inv
  * ordena el candidato que sugiere; decide una persona.
  */
 export function applyAiDecision(line: InvoiceReviewLine, decision: AiLineDecision): InvoiceReviewLine {
-  if (!line.pendingDecision || line.manuallySelected || decision.sourceLineIndex !== line.sourceLineIndex) return line;
+  const open = line.pendingDecision || inNewBlock(line);
+  if (!open || line.manuallySelected || decision.sourceLineIndex !== line.sourceLineIndex) return line;
   const candidate = decision.ingredientId ? line.candidates?.find((c) => c.id === decision.ingredientId) : undefined;
   if (!candidate) return { ...line, aiSuggestion: null };
   const suggestion = {
@@ -84,12 +85,32 @@ export function newNameWarnings(
   return unacknowledgedStrongCandidates(texts, catalog, line.confirmedNew ? line.acknowledgedIds ?? [] : []);
 }
 
+/**
+ * Bloque «N insumos nuevos por crear»: líneas que crearían un insumo, sin
+ * parecidos que decidir una a una y todavía sin la confirmación explícita.
+ */
+export function inNewBlock(line: InvoiceReviewLine): boolean {
+  return !line.ingredientId && !line.confirmedNew && !line.pendingDecision;
+}
+
+/** «Crear estos N insumos»: confirma las líneas del bloque (y da por vistos sus «mismo tipo»). */
+export function confirmNewBlock(lines: InvoiceReviewLine[], keys: Set<number>): InvoiceReviewLine[] {
+  return lines.map((line) => (keys.has(line.key) && inNewBlock(line) && line.ingredientName.trim()
+    ? {
+      ...line,
+      confirmedNew: true,
+      rememberMatch: false,
+      acknowledgedIds: [...new Set([...(line.acknowledgedIds ?? []), ...(line.candidates ?? []).map((c) => c.id)])],
+    }
+    : line));
+}
+
 /** Líneas que impiden confirmar: por decidir, o un nombre nuevo con parecidos sin confirmar. */
 export function undecidedLines(
   lines: InvoiceReviewLine[],
   catalog: PreparedCatalog | CatalogIngredient[] | null,
 ): InvoiceReviewLine[] {
-  return lines.filter((line) => line.pendingDecision || newNameWarnings(line, catalog).length > 0);
+  return lines.filter((line) => line.pendingDecision || (!inNewBlock(line) && newNameWarnings(line, catalog).length > 0));
 }
 
 /** El servidor encontró parecidos al confirmar (otra pestaña, otra factura): la línea vuelve a por decidir. */

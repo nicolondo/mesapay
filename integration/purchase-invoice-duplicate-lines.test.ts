@@ -49,6 +49,8 @@ function newLine(
 ) {
   return {
     ingredientId: null,
+    // Nada se crea en silencio: la revisión confirma cada insumo nuevo.
+    confirmedNew: true,
     newIngredientName: name,
     newIngredientMeasureKind: fields.measure ?? "count",
     qtyBase: fields.qtyBase,

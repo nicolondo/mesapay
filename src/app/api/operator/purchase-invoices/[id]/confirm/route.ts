@@ -30,6 +30,13 @@ import {
 
 export const dynamic = "force-dynamic";
 
+/** Una línea crearía un insumo sin la confirmación explícita «nuevo». */
+class UnconfirmedNewIngredientError extends Error {
+  constructor(public readonly indexes: number[]) {
+    super("new_ingredient_unconfirmed");
+  }
+}
+
 const GATE: ModuleSlug[] = ["purchasing"];
 
 // El cliente manda la revisión final: proveedor (existente o nuevo) y
@@ -48,9 +55,10 @@ const lineSchema = z.object({
   expectedIncCents: z.number().int().min(0).max(2_000_000_000).optional(),
   sourceLineIndex: z.number().int().min(0).optional(),
   rememberMatch: z.boolean().optional(),
-  // «Es un insumo nuevo» elegido por una persona frente a insumos parecidos:
-  // los que vio y confirmó como distintos. Sin esto, un parecido fuerte
-  // rechaza la creación (409 similar_ingredient) — ver ingredientCreationGuard.
+  // «Es un insumo nuevo» confirmado por una persona (obligatorio para crear;
+  // sin él, 409 new_ingredient_unconfirmed) y los parecidos que vio y
+  // confirmó como distintos (sin ellos, un parecido fuerte responde 409
+  // similar_ingredient — ver ingredientCreationGuard).
   confirmedNew: z.boolean().optional(),
   acknowledgedCandidateIds: z.array(z.string().min(1).max(64)).max(MAX_ACKNOWLEDGED).optional(),
   // Descuento del proveedor (#393): neto de LISTA antes de descuentos y el
@@ -237,6 +245,11 @@ async function POSTHandler(
       }) !== chosenIds.length) {
         throw new PurchasingError("ingredient_not_found");
       }
+      // Nada se crea en silencio: cada insumo nuevo necesita la confirmación
+      // explícita de una persona («Crear estos N insumos» o «Es un insumo
+      // nuevo»), haya o no parecidos.
+      const unconfirmed = docLines.flatMap((line, index) => (!line.ingredientId && line.confirmedNew !== true ? [index] : []));
+      if (unconfirmed.length) throw new UnconfirmedNewIngredientError(unconfirmed);
       const creating = docLines.some((line) => !line.ingredientId);
       const guard = creating ? await ingredientCreationGuard(tx, ctx.restaurantId) : null;
       if (guard) {
@@ -426,6 +439,12 @@ async function POSTHandler(
     return NextResponse.json({ order }, { status: 201 });
   } catch (err) {
     if (err instanceof DuplicateDocumentError) return duplicateDocumentResponse(err);
+    if (err instanceof UnconfirmedNewIngredientError) {
+      return NextResponse.json({
+        error: "new_ingredient_unconfirmed",
+        lines: err.indexes.map((index) => ({ index, sourceLineIndex: b.lines[index]?.sourceLineIndex ?? null })),
+      }, { status: 409 });
+    }
     if (err instanceof SimilarIngredientError) {
       // Índices de las líneas ENVIADAS; el cliente las vuelve a «por decidir».
       return NextResponse.json({

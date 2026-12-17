@@ -59,9 +59,11 @@ type Line = Record<string, unknown>;
 const existing = (ingredientId: string, overrides: Line = {}): Line => ({
   ingredientId, qtyBase: 6, expectedCostCents: 60000, taxPct: 0, sourceLineIndex: 0, ...overrides,
 });
+// Como la arma la revisión: «nuevo» confirmado por una persona (bloque o «Es
+// un insumo nuevo»). Sin `acknowledgedCandidateIds`, no cubre ningún parecido.
 const newLine = (name: string, overrides: Line = {}): Line => ({
-  ingredientId: null, newIngredientName: name, newIngredientMeasureKind: "count", qtyBase: 6, expectedCostCents: 60000,
-  taxPct: 0, sourceLineIndex: 0, ...overrides,
+  ingredientId: null, confirmedNew: true, newIngredientName: name, newIngredientMeasureKind: "count", qtyBase: 6,
+  expectedCostCents: 60000, taxPct: 0, sourceLineIndex: 0, ...overrides,
 });
 
 function confirm(id: string, lines: Line[]) {
@@ -121,7 +123,20 @@ describe("factura: la línea por decidir", () => {
     expect(match.lines.flatMap((line) => line.candidates.map((c) => c.id)).some((id) => foreignIds.includes(id))).toBe(false);
   });
 
-  it("sin decidir (crear sin confirmar) se rechaza con los candidatos y no crea nada", async () => {
+  it("nada se crea en silencio: una línea nueva sin la confirmación explícita se rechaza, haya o no parecidos", async () => {
+    const upload = await pending(["BOLSA BASURA NEGRA 90X110"]);
+    const before = await names();
+    const response = await confirm(upload.id, [newLine("Bolsa basura negra 90x110", { confirmedNew: undefined })]);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "new_ingredient_unconfirmed", lines: [{ index: 0, sourceLineIndex: 0 }] });
+    expect(await names()).toEqual(before);
+    expect((await db.purchaseInvoiceUpload.findUniqueOrThrow({ where: { id: upload.id } })).status).toBe("pending");
+    // Confirmada, se crea y se recuerda para el proveedor.
+    expect((await confirm(upload.id, [newLine("Bolsa basura negra 90x110")])).status).toBe(201);
+    expect(await db.supplierInvoiceAlias.count({ where: { supplierId: owner.supplier.id } })).toBe(1);
+  });
+
+  it("sin decidir (crear sin ver los parecidos) se rechaza con los candidatos y no crea nada", async () => {
     const upload = await pending();
     const before = await names();
     const response = await confirm(upload.id, [newLine("Angelica zapata malbec 750 ml")]);
@@ -172,7 +187,7 @@ describe("factura: la línea por decidir", () => {
 
   it("una línea nueva con «recordar» pero sin la decisión explícita sigue siendo inválida (400)", async () => {
     const upload = await pending();
-    const response = await confirm(upload.id, [newLine("Angelica zapata malbec 750 ml", { rememberMatch: true })]);
+    const response = await confirm(upload.id, [newLine("Angelica zapata malbec 750 ml", { rememberMatch: true, confirmedNew: undefined })]);
     expect(response.status).toBe(400);
     expect((await response.json()).error).toBe("alias_invalid");
   });

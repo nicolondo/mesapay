@@ -31,11 +31,13 @@ describe("businessCodeProblem", () => {
 describe("maskBusinessCode", () => {
   it("sólo muestra los últimos 4 caracteres (es una clave)", () => {
     expect(maskBusinessCode(MERCHANT_ID)).toBe("••••5b6c");
-    expect(maskBusinessCode("  BC-55555 ")).toBe("••••5555");
+    expect(maskBusinessCode("  BC-55555-XYZ1 ")).toBe("••••XYZ1");
   });
 
-  it("uno muy corto no se muestra entero; vacío o null → null", () => {
+  it("8 caracteres o menos solo «••••»; vacío o null → null", () => {
     expect(maskBusinessCode("1234")).toBe("••••");
+    expect(maskBusinessCode("12345678")).toBe("••••");
+    expect(maskBusinessCode("123456789")).toBe("••••6789");
     expect(maskBusinessCode("")).toBeNull();
     expect(maskBusinessCode("   ")).toBeNull();
     expect(maskBusinessCode(null)).toBeNull();

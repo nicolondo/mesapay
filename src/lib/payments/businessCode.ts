@@ -36,5 +36,5 @@ export function businessCodeProblem(
 export function maskBusinessCode(code: string | null | undefined): string | null {
   const v = code?.trim();
   if (!v) return null;
-  return v.length <= 4 ? "••••" : `••••${v.slice(-4)}`;
+  return v.length <= 8 ? "••••" : `••••${v.slice(-4)}`;
 }

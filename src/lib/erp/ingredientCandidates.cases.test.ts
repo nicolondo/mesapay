@@ -11,7 +11,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { findIngredientCandidates, parseItemName, prepareCatalog } from "./ingredientCandidates";
 import {
-  ABSURD, BACKGROUND, INVOICE_TEXTS, NOISE, REAL_DUPLICATES, REAL_VARIANTS, SAME, UNRELATED, VARIANTS, catalogOf,
+  ABSURD, BACKGROUND, INTERPRETED, INVOICE_TEXTS, NOISE, REAL_DUPLICATES, REAL_VARIANTS, SAME, UNRELATED, VARIANTS, catalogOf,
 } from "./ingredientCandidates.fixtures";
 
 const summary = {
@@ -32,6 +32,16 @@ afterAll(() => {
 });
 
 const sameName = (a: string, b: string) => parseItemName(a).identity === parseItemName(b).identity;
+
+describe("(a2) hace falta interpretar: se ve, pero nunca automático", () => {
+  it.each(INTERPRETED)("$text → $target", ({ target, text }) => {
+    const catalog = prepareCatalog(catalogOf([...BACKGROUND, target]));
+    const id = catalog.items.find((entry) => entry.item.name === target)!.item.id;
+    const result = findIngredientCandidates(text, catalog);
+    expect(result.auto, `${text} no debe emparejarse solo con ${target}`).toBeNull();
+    expect(result.candidates.map((c) => c.id), `${text} debe mostrar ${target}`).toContain(id);
+  });
+});
 
 describe("(a) mismo insumo con otro nombre", () => {
   it.each(SAME)("$text → $target", ({ target, text }) => {

@@ -11,6 +11,14 @@ import {
   SimilarIngredientError,
 } from "@/lib/erp/ingredientCreationGuard";
 import type { ModuleSlug } from "@/lib/modules";
+import { similarNewEntries, type SimilarNewPair } from "@/lib/erp/ingredientCandidates";
+
+/** Dos filas nuevas del archivo parecen el mismo insumo. */
+class SimilarRowsError extends Error {
+  constructor(public readonly pairs: SimilarNewPair[]) {
+    super("similar_rows");
+  }
+}
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120; // catálogos grandes → muchas filas en la tx
@@ -29,6 +37,11 @@ const lineSchema = z.object({
   totalCostCents: z.number().int().min(0).max(2_000_000_000),
   // «Crear de todos modos»: insumos parecidos confirmados como distintos.
   similarConfirmed: z.array(z.string().min(1).max(64)).max(MAX_ACKNOWLEDGED).optional(),
+  // Otras filas NUEVAS del archivo (índice en `rows`) confirmadas como
+  // insumos distintos de esta; sin eso, dos filas nuevas parecidas entre sí
+  // («Limon tahiti» y «Limon taiti», o el mismo nombre con otra medida)
+  // responden 409 similar_rows.
+  distinctFromRows: z.array(z.number().int().min(0).max(1000)).max(MAX_ACKNOWLEDGED).optional(),
 });
 
 const bodySchema = z.object({
@@ -73,6 +86,12 @@ async function POSTHandler(req: Request) {
             return candidates.length ? [{ index, candidates }] : [];
           });
           if (blocked.length) throw new SimilarIngredientError(blocked);
+          // Después, las filas nuevas entre sí (primero se resuelven los
+          // parecidos al catálogo: «Usar el existente» deshace muchos pares).
+          const pairs = similarNewEntries(rows.map((r) => (r.matchedIngredientId
+            ? null
+            : { name: r.name, measureKind: r.measureKind, distinctFrom: r.distinctFromRows ?? [] })));
+          if (pairs.length) throw new SimilarRowsError(pairs);
         }
         for (const r of rows) {
           const isNew = !r.matchedIngredientId;
@@ -142,6 +161,9 @@ async function POSTHandler(req: Request) {
   } catch (err) {
     if (err instanceof SimilarIngredientError) {
       return NextResponse.json({ error: "similar_exists", rows: err.items }, { status: 409 });
+    }
+    if (err instanceof SimilarRowsError) {
+      return NextResponse.json({ error: "similar_rows", rows: err.pairs }, { status: 409 });
     }
     if (err instanceof StockError) {
       return NextResponse.json({ error: err.code }, { status: 400 });

@@ -59,7 +59,7 @@ async function POSTHandler(req: Request, { params }: { params: Promise<{ id: str
     if (!supplier) return NextResponse.json({ error: "supplier_not_found" }, { status: 404 });
   }
   const matchCtx = await loadInvoiceMatchContext(ctx.restaurantId, extraction.data.lines.map((line) => line.description));
-  // La IA recibe la lista ampliada (hasta 8 por línea); sigue solo recomendando.
+  // La IA recibe exactamente los candidatos que ve la pantalla; solo recomienda.
   const match = matchInvoice(extraction.data, matchCtx, b.supplierId ?? undefined, MAX_AI_CANDIDATES);
   const wanted = b.sourceLineIndexes ? new Set(b.sourceLineIndexes) : null;
   const presentations = new Map<string, string[]>();

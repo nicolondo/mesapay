@@ -21,6 +21,7 @@ import {
   type CreatePoLine,
 } from "@/lib/erp/purchasing";
 import type { ModuleSlug } from "@/lib/modules";
+import { similarNewEntries, type SimilarNewPair } from "@/lib/erp/ingredientCandidates";
 import { POSSIBLE_DUPLICATE_MODES } from "@/lib/erp/documentNumber";
 import {
   assertNotDuplicatePurchase,
@@ -34,6 +35,13 @@ export const dynamic = "force-dynamic";
 class UnconfirmedNewIngredientError extends Error {
   constructor(public readonly indexes: number[]) {
     super("new_ingredient_unconfirmed");
+  }
+}
+
+/** Dos líneas nuevas de esta misma factura parecen el mismo insumo. */
+class SimilarNewLinesError extends Error {
+  constructor(public readonly pairs: SimilarNewPair[]) {
+    super("similar_new_lines");
   }
 }
 
@@ -61,6 +69,10 @@ const lineSchema = z.object({
   // similar_ingredient — ver ingredientCreationGuard).
   confirmedNew: z.boolean().optional(),
   acknowledgedCandidateIds: z.array(z.string().min(1).max(64)).max(MAX_ACKNOWLEDGED).optional(),
+  // Otras líneas NUEVAS de esta factura (índice en `lines`) que una persona
+  // confirmó como insumos distintos de esta; sin eso, dos líneas nuevas
+  // parecidas entre sí responden 409 similar_new_lines.
+  distinctFromLines: z.array(z.number().int().min(0).max(1000)).max(200).optional(),
   // Descuento del proveedor (#393): neto de LISTA antes de descuentos y el
   // descuento de la línea (% o valor). expectedCostCents sigue siendo el
   // neto revisado; estos solo dicen cómo se llegó a él y se verifican.
@@ -266,6 +278,16 @@ async function POSTHandler(
         });
         if (blocked.length) throw new SimilarIngredientError(blocked);
       }
+      // Dos líneas nuevas de esta misma factura que parecen el mismo insumo
+      // («Limon tahiti» y «Limon taiti», o el mismo nombre con otra medida)
+      // crearían dos: una persona decide si es uno solo o son dos.
+      const newPairs = similarNewEntries(docLines.map((line) => (line.ingredientId || !line.newIngredientName ? null : {
+        name: line.newIngredientName,
+        measureKind: line.newIngredientMeasureKind ?? "count",
+        distinctFrom: line.distinctFromLines ?? [],
+      })));
+      if (newPairs.length) throw new SimilarNewLinesError(newPairs);
+
       const resolvedIds: string[] = [];
       const poLines: CreatePoLine[] = [];
       // Las MISMAS líneas que se contrastaron con el Total impreso.
@@ -443,6 +465,18 @@ async function POSTHandler(
       return NextResponse.json({
         error: "new_ingredient_unconfirmed",
         lines: err.indexes.map((index) => ({ index, sourceLineIndex: b.lines[index]?.sourceLineIndex ?? null })),
+      }, { status: 409 });
+    }
+    if (err instanceof SimilarNewLinesError) {
+      return NextResponse.json({
+        error: "similar_new_lines",
+        lines: err.pairs.map((pair) => ({
+          index: pair.index,
+          otherIndex: pair.otherIndex,
+          sourceLineIndex: b.lines[pair.index]?.sourceLineIndex ?? null,
+          otherSourceLineIndex: b.lines[pair.otherIndex]?.sourceLineIndex ?? null,
+          sameName: pair.sameName,
+        })),
       }, { status: 409 });
     }
     if (err instanceof SimilarIngredientError) {

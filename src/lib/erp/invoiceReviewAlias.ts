@@ -34,6 +34,9 @@ export function resetInvoiceSupplier(line: InvoiceReviewLine): InvoiceReviewLine
   // quantity conversion as a normal edit, keeping its price as a line total.
   const detached = selectReviewIngredient(line, { id: null, name: line.ingredientName, measureKind: line.measureKind });
   const previousAlias = line.matchSource === "alias" && !line.manuallySelected;
+  // Sin el alias, una línea con parecidos de verdad (no solo «mismo tipo»)
+  // vuelve a «por decidir»; nunca cae sola en el bloque de nuevos.
+  const decide = previousAlias && (line.candidates ?? []).some((c) => !c.reasons.every((r) => r === "same_kind"));
   return {
     ...detached,
     ingredientId: previousAlias ? null : line.ingredientId,
@@ -41,6 +44,7 @@ export function resetInvoiceSupplier(line: InvoiceReviewLine): InvoiceReviewLine
     rememberMatch: false,
     matchSource: undefined,
     aliasUnavailable: false,
+    ...(decide ? { pendingDecision: true, confirmedNew: false } : {}),
   };
 }
 
@@ -59,6 +63,5 @@ export function applyInvoiceSupplierMatch(line: InvoiceReviewLine, match: Review
     candidates: match.candidates ?? [],
     pendingDecision: match.decision === "decide",
     aiSuggestion: null,
-    matchedBy: undefined,
   };
 }

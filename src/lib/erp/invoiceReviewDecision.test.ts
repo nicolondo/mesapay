@@ -5,6 +5,10 @@ import { applyInvoiceSupplierMatch } from "./invoiceReviewAlias";
 import {
   confirmNewBlock,
   inNewBlock,
+  markDistinctLines,
+  newBlockReady,
+  sameAsLine,
+  similarNewLines,
   acknowledgeDistinct,
   applyAiDecision,
   applyServerSimilar,
@@ -49,7 +53,7 @@ describe("decisión de una línea por decidir", () => {
   it("«es nuevo» confirma como distintos los parecidos que vio y propone el nombre limpio", () => {
     const fresh = confirmNewIngredient(line(), search.cleanName);
     expect(fresh).toMatchObject({
-      ingredientId: null, ingredientName: "Angelica zapata malbec 750 ml", confirmedNew: true, pendingDecision: false,
+      ingredientId: null, ingredientName: "Angelica Zapata Malbec 750 ml", confirmedNew: true, pendingDecision: false,
       acknowledgedIds: ["wine", "small"], rememberMatch: false,
     });
     expect(newNameWarnings(fresh, catalog)).toEqual([]);
@@ -142,5 +146,21 @@ describe("bloque «N insumos nuevos por crear»", () => {
     expect(next[0].acknowledgedIds).toEqual(["huevo"]);
     // La línea por decidir no se confirma desde el bloque.
     expect(next[3].pendingDecision).toBe(true);
+  });
+
+  it("dos líneas nuevas parecidas: «es uno solo» o «son dos distintos» resuelve el par", () => {
+    const a = fresh(1, "Limon tahiti", { measureKind: "mass" });
+    const b = fresh(2, "Limon taiti", { measureKind: "mass" });
+    const c = fresh(3, "Toalla de cocina");
+    expect(similarNewLines([a, b, c])).toEqual([{ a: 1, b: 2, sameName: false }]);
+    expect(newBlockReady([a, b, c], catalog).map((l) => l.key)).toEqual([3]);
+    const one = sameAsLine(b, a);
+    expect(one).toMatchObject({ ingredientName: "Limon tahiti", measureKind: "mass", ingredientId: null });
+    expect(similarNewLines([a, one, c])).toEqual([]);
+    const two = markDistinctLines(b, 1);
+    expect(similarNewLines([a, two, c])).toEqual([]);
+    expect(newBlockReady([a, two, c], catalog).map((l) => l.key)).toEqual([1, 2, 3]);
+    // El mismo nombre con otra medida también es un par (no se fusiona solo).
+    expect(similarNewLines([a, fresh(4, "LIMON TAHITI", { measureKind: "count" })])).toEqual([{ a: 1, b: 4, sameName: true }]);
   });
 });

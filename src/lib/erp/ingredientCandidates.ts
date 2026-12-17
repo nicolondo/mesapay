@@ -4,11 +4,12 @@
 //
 // Regla de oro: un emparejamiento automático equivocado es tan grave como un
 // duplicado. Por eso:
-//   - AUTOMÁTICO solo con EL MISMO NOMBRE tras normalizar (mayúsculas,
-//     acentos, puntuación, espacios, plural simple y unidades equivalentes),
-//     palabra por palabra y número por número, sin nada de más ni de menos, y
-//     un único insumo (activo) con ese nombre. Ni abreviaturas, ni erratas,
-//     ni «palabras de más» son automáticos.
+//   - AUTOMÁTICO solo con EL MISMO NOMBRE LITERAL: se igualan mayúsculas,
+//     acentos, puntuación, espacios («750ML» = «750 ml»), coma decimal y el
+//     plural simple; se ignoran solo de/del/la/el/los/las/y/en/x/por. Nada
+//     se interpreta: ni unidades («1 L» ≠ «1000 ml», «lt» ≠ «l»), ni
+//     fracciones, ni abreviaturas («bot», «a» = años), ni erratas. Eso puede
+//     ser «parece el mismo», nunca automático. Y un único insumo (activo).
 //   - Cualquier número o medida distinto o presente en un solo lado, una
 //     palabra de presentación (media, botella, lata…) o una palabra de
 //     contenido de más o de menos es una «posible variante distinta».
@@ -84,18 +85,31 @@ export type CandidateSearch = {
   auto: IngredientCandidate | null;
 };
 
-/** Candidatos que se muestran por línea (la IA puede recibir más: `limit`). */
-export const MAX_CANDIDATES = 5;
+/**
+ * Candidatos por línea: los mismos que ve la IA y la pantalla (que enseña los
+ * primeros `VISIBLE_CANDIDATES` y el resto tras «Ver más»).
+ */
+export const MAX_CANDIDATES = 8;
+export const VISIBLE_CANDIDATES = 5;
 /** Máximo de «mismo tipo de producto» por línea. */
 const MAX_SAME_KIND = 5;
 
 /* ─────────────────────────── Vocabulario ─────────────────────────── */
 
-/** Artículos y preposiciones: no nombran nada. */
+/**
+ * Artículos y preposiciones: al COMPARAR no nombran nada. «no» y «sin» no
+ * están: niegan la palabra siguiente («no pasteurizada» ≠ «pasteurizada»).
+ */
 const STOPWORDS = new Set([
   "de", "del", "la", "las", "el", "los", "y", "e", "o", "u", "en", "con", "para", "al", "a", "por",
-  "tipo", "nro", "no", "num", "n",
+  "tipo", "nro", "num", "n",
 ]);
+
+/**
+ * Lo ÚNICO que se ignora en la llave del automático: no cambia el producto.
+ * Cualquier otra palabra («con», «no», «sin», «semi», «light», «a»…) cuenta.
+ */
+const IDENTITY_IGNORED = new Set(["de", "del", "la", "el", "los", "las", "y", "en", "x", "por"]);
 
 /** Ruido demostrable: empaque y referencias del proveedor. Nunca una diferencia. */
 const NOISE = new Set([
@@ -138,6 +152,8 @@ const UNITS: Record<string, Unit> = {
   mt: { dim: "length", factor: 1000, label: "m" }, mts: { dim: "length", factor: 1000, label: "m" },
   metros: { dim: "length", factor: 1000, label: "m" },
 };
+/** Solo pegadas al número («12a»): separada, «30 A» es más probable un calibre. */
+const GLUED_ONLY_UNITS = new Set(["a"]);
 /** Unidades de conteo: tras un número son la cantidad del empaque (ruido). */
 const COUNT_UNITS = new Set(["u", "un", "und", "unds", "unid", "unids", "unidades", "uds", "ud", "pz", "pza", "pzas"]);
 
@@ -187,12 +203,21 @@ function fold(s: string): string {
   return s.normalize("NFD").replace(/[̀-ͯ]/g, "");
 }
 
-/** Solo el plural simple: «limones» → «limon», «papas» → «papa». Nada de raíces. */
+/**
+ * Solo el plural simple, con una forma común para singular y plural:
+ * «limones»/«limon», «papas»/«papa», «carnes»/«carne», «nueces»/«nuez»,
+ * «dulces»/«dulce». Nada de raíces: «pulpa» ≠ «pulpo».
+ */
 export function stemWord(word: string): string {
-  if (word.length > 4 && word.endsWith("ces")) return word.slice(0, -3) + "z";
-  if (word.length > 4 && /[lnrdjs]es$/.test(word)) return word.slice(0, -2);
-  if (word.length > 3 && /[aeiou]s$/.test(word)) return word.slice(0, -1);
-  return word;
+  let w = word;
+  if (w.length > 4 && w.endsWith("ces")) w = w.slice(0, -3) + "z";
+  else if (w.length > 4 && /[lnrdjs]es$/.test(w)) w = w.slice(0, -2);
+  else if (w.length > 3 && /[aeiou]s$/.test(w)) w = w.slice(0, -1);
+  // La «e» final tras consonante cae en el plural («carnes» → «carn»): se
+  // quita también en el singular para que los dos coincidan.
+  if (w.length >= 4 && /[^aeiou]e$/.test(w)) w = w.slice(0, -1);
+  if (w.endsWith("z")) w = w.slice(0, -1) + "c";
+  return w;
 }
 
 function formatNumber(n: number): string {
@@ -208,61 +233,67 @@ function packTok(value: number): Tok {
   return { kind: "pack", key: `pack:${formatNumber(value)}`, display: `x ${formatNumber(value)}`, raw: value };
 }
 
+/**
+ * Llave LITERAL del nombre para el automático. Iguala solo lo que no cambia
+ * la escritura: mayúsculas, acentos, puntuación, espacios (también entre una
+ * cifra y sus letras: «750ML» = «750 ml», «J-1» = «J1»), coma decimal y el
+ * plural simple. No convierte unidades ni interpreta abreviaturas o
+ * fracciones; solo ignora IDENTITY_IGNORED.
+ */
+function literalIdentity(text: string): string {
+  const prepared = fold(text.normalize("NFKC").toLowerCase()).replace(/ñ/g, "n")
+    .replace(/(?<=\p{L})\.(?=\p{L})/gu, "")
+    .replace(/(\d),(\d)/g, "$1.$2")
+    .replace(/(\d+)\s*\/\s*(\d+)/g, "$1/$2")
+    .replace(/%/g, " pct ");
+  return prepared.split(/[^\p{L}\p{N}./]+/u)
+    .map((t) => t.replace(/^[./]+|[./]+$/g, "").replace(/(?<!\d)[./]|[./](?!\d)/g, " "))
+    .flatMap((t) => t.replace(/(\d)(?=\p{L})|(\p{L})(?=\d)/gu, "$1$2 ").split(" "))
+    .filter((t) => t && !IDENTITY_IGNORED.has(t))
+    .map((t) => (/\d/.test(t) ? t : stemWord(t)))
+    .join(" ");
+}
+
 /** Separa en piezas comparables; el ruido demostrable desaparece. */
 export function parseItemName(text: string): ParsedName {
-  const prepared = text.normalize("NFKC").toLowerCase()
+  // Se conserva la escritura original (mayúsculas) para el nombre limpio;
+  // las llaves se comparan en minúsculas.
+  const prepared = text.normalize("NFKC")
     // «S.PELLEGRINO» = San Pellegrino; «S/SAL» = sin sal; «B.B.Q.» = bbq.
-    .replace(/(^|[^\p{L}])s\.\s*(?=\p{L}{3,})/gu, "$1san ")
-    .replace(/(^|[^\p{L}])s\s*\/\s*(?=\p{L})/gu, "$1sin ")
+    .replace(/(^|[^\p{L}])s\.\s*(?=\p{L}{3,})/giu, "$1san ")
+    .replace(/(^|[^\p{L}])s\s*\/\s*(?=\p{L})/giu, "$1sin ")
     .replace(/(^|[^\p{L}])((?:\p{L}\.){2,}\p{L}?)\.?/gu, (_m, pre: string, acr: string) => `${pre}${acr.replace(/\./g, "")}`)
     // «J-1» = «J1» (código del producto).
     .replace(/(^|[^\p{L}])(\p{L})-(\d+)/gu, "$1$2$3")
     .replace(/(\d),(\d)/g, "$1.$2")
-    .replace(/(\d)\s*%/g, "$1pct")
+    .replace(/(\d)\s*%/g, "$1 pct")
     .replace(/(\d+)\s*\/\s*(\d+)/g, (_m, a: string, b: string) => {
       const value = Number(a) / Number(b);
-      return Number(b) > 0 && Number(b) <= 8 && Number(a) < Number(b) ? ` ${formatNumber(value)} ` : ` ${a} ${b} `;
-    });
-  const raw = prepared.split(/[^\p{L}\p{N}.]+/u)
+      // ½, ¼, ¾…: una medida. «1/10» queda como está (un código, no «1 10»).
+      return Number(b) > 0 && Number(b) <= 8 && Number(a) < Number(b) ? ` ${formatNumber(value)} ` : ` ${a}/${b} `;
+    })
+    .replace(/(?<!\d)\/|\/(?!\d)/g, " ");
+  const raw = prepared.split(/[^\p{L}\p{N}./]+/u)
     .map((t) => t.replace(/^\.+|\.+$/g, "").replace(/(?<!\d)\.|\.(?!\d)/g, ""))
     .filter(Boolean);
 
   const tokens: Tok[] = [];
   const cleanWords: string[] = [];
-  // La llave del automático incluye TODO lo escrito (también el empaque y los
-  // códigos): «Huevo x 15» no es «Huevo x 30». Solo se igualan mayúsculas,
-  // acentos, puntuación, espacios, plural simple y unidades equivalentes.
-  const identity: string[] = [];
-  for (let i = 0; i < raw.length; i++) {
-    const f = fold(raw[i]).replace(/ñ/g, "n");
-    const next = raw[i + 1] ? fold(raw[i + 1]) : "";
-    const glued = /^(\d+(?:\.\d+)?)([a-z]+)$/.exec(f);
-    if (/^\d+(?:\.\d+)?$/.test(f) && next && UNITS[next]) {
-      identity.push(`${formatNumber(Number(f) * UNITS[next].factor)}${UNITS[next].dim}`);
-      i++;
-    } else if (glued && UNITS[glued[2]]) {
-      identity.push(`${formatNumber(Number(glued[1]) * UNITS[glued[2]].factor)}${UNITS[glued[2]].dim}`);
-    } else if (/^\d+(?:\.\d+)?$/.test(f)) {
-      identity.push(formatNumber(Number(f)));
-    } else if (!STOPWORDS.has(f) || f === "x" || f === "sin") {
-      identity.push(/\d/.test(f) ? f : stemWord(f));
-    }
-  }
   let subrecipe = false;
-  let negate = false;
+  let negate: "" | "sin" | "no" = "";
   const push = (tok: Tok, clean: string) => {
     tokens.push(tok);
     cleanWords.push(clean);
   };
   for (let i = 0; i < raw.length; i++) {
     const original = raw[i];
-    const f = fold(original).replace(/ñ/g, "n");
-    const prev = i > 0 ? fold(raw[i - 1]) : "";
-    const next = raw[i + 1] ? fold(raw[i + 1]) : "";
+    const f = fold(original).toLowerCase().replace(/ñ/g, "n");
+    const prev = i > 0 ? fold(raw[i - 1]).toLowerCase() : "";
+    const next = raw[i + 1] ? fold(raw[i + 1]).toLowerCase() : "";
     // Número suelto (puede llevar la unidad en la pieza siguiente).
     if (/^\d+(?:\.\d+)?$/.test(f)) {
       const value = Number(f);
-      if (next && UNITS[next]) {
+      if (next && UNITS[next] && !GLUED_ONLY_UNITS.has(next)) {
         const tok = measureTok(value, UNITS[next]);
         push(tok, tok.display);
         i++;
@@ -302,14 +333,18 @@ export function parseItemName(text: string): ParsedName {
       } else tokens.push(packTok(Number(pack[1])));
       continue;
     }
-    // Letras y cifras mezcladas: un código del producto (C1, P1, J2, 30x40, mil976).
-    if (/\d/.test(f) && /[a-z]/.test(f)) {
+    // Letras y cifras mezcladas, o una fracción como «1/10»: un código del
+    // producto (C1, P1, J2, 30x40, mil976).
+    if ((/\d/.test(f) && /[a-z]/.test(f)) || /^\d+\/\d+$/.test(f)) {
       push({ kind: "code", key: f, display: original }, original);
       continue;
     }
     if (/^[\d.]*$/.test(f)) continue;
     if (f.length < 2) continue;
-    if (f === "sin") { negate = true; continue; }
+    // «sin sal», «no pasteurizada»: la palabra siguiente va negada. «no 5»
+    // (número) no niega nada.
+    if (f === "sin" || (f === "no" && next && /^\p{L}/u.test(next))) { negate = f; continue; }
+    if (f === "no") continue;
     if (STOPWORDS.has(f)) {
       // En el nombre limpio se conservan («Crema de leche»), no al comparar.
       if (cleanWords.length && raw[i + 1]) cleanWords.push(original);
@@ -324,29 +359,44 @@ export function parseItemName(text: string): ParsedName {
     }
     const expanded = ABBREVIATIONS[f];
     const prefix = negate ? "sin-" : "";
+    const negWord = raw[i - 1]?.toLowerCase() ?? negate;
     push({
-      kind: "word", key: prefix + stemWord(f), display: negate ? `sin ${original}` : original,
+      kind: "word", key: prefix + stemWord(f), display: negate ? `${negWord} ${original}` : original,
       ...(expanded ? { expanded: prefix + stemWord(expanded) } : {}),
-    }, negate ? `sin ${expanded ?? original}` : expanded ?? original);
-    negate = false;
+    }, negate ? `${negWord} ${expanded ?? original}` : expanded ?? original);
+    negate = "";
   }
   return {
     tokens,
-    identity: identity.join(" "),
+    identity: literalIdentity(text),
     subrecipe,
     cleanWords,
   };
 }
 
-/** Nombre limpio para un insumo nuevo: sin empaque del proveedor ni códigos largos. */
+/**
+ * Nombre limpio para un insumo nuevo: sin empaque del proveedor ni códigos
+ * largos, respetando cómo lo escribió la factura. Solo las palabras en
+ * MAYÚSCULAS pasan a «Mayúscula inicial» («LIMON TAITI» → «Limon Taiti»),
+ * salvo las cortas que no son una palabra común: siglas o marcas («AA», «XL»,
+ * «BBQ», «UHT»). No se inventan tildes.
+ */
 export function cleanIngredientName(text: string): string {
   const parsed = parseItemName(text);
-  const words = [...parsed.cleanWords];
-  while (words.length && STOPWORDS.has(fold(words[words.length - 1]))) words.pop();
-  const joined = words.join(" ").replace(/\s+/g, " ").trim().slice(0, 120);
+  const words = parsed.cleanWords.flatMap((w) => w.split(" ")).filter(Boolean);
+  while (words.length && STOPWORDS.has(fold(words[words.length - 1]).toLowerCase())) words.pop();
+  const cased = words.map((word) => {
+    const lower = word.toLocaleLowerCase("es");
+    const key = fold(lower).replace(/ñ/g, "n");
+    if (STOPWORDS.has(key) || key === "sin" || key === "no") return lower;
+    const letters = word.replace(/[^\p{L}]/gu, "");
+    if (!letters || letters !== letters.toLocaleUpperCase("es") || letters === letters.toLocaleLowerCase("es")) return word;
+    if (letters.length <= 3 && !BASIC_WORDS.has(stemWord(key))) return word;
+    return lower.charAt(0).toLocaleUpperCase("es") + lower.slice(1);
+  });
+  const joined = cased.join(" ").replace(/\s+/g, " ").trim().slice(0, 120);
   if (!joined) return text.trim().slice(0, 120);
-  const lower = joined.toLocaleLowerCase("es");
-  return lower.charAt(0).toLocaleUpperCase("es") + lower.slice(1);
+  return joined.charAt(0).toLocaleUpperCase("es") + joined.slice(1);
 }
 
 /* ─────────────────────────── Comparación ─────────────────────────── */
@@ -371,8 +421,9 @@ function editDistance(a: string, b: string, max: number): number {
 }
 
 /**
- * Clave por sonido en español: h muda, letras dobles, z/s/c ante e-i, b/v,
- * ll/y/i, qu/k, c/k, g/j ante e-i. «taiti» = «tahiti», «syrope» = «sirope».
+ * Clave por sonido en español: h muda, letras dobles (no la «rr»: «pera» ≠
+ * «perra»), z/s/c ante e-i, b/v, ll/y/i, qu/k, c/k, g/j ante e-i.
+ * «taiti» = «tahiti», «syrope» = «sirope».
  */
 export function phoneticKey(word: string): string {
   return word
@@ -385,36 +436,80 @@ export function phoneticKey(word: string): string {
     .replace(/ll/g, "y")
     .replace(/y/g, "i")
     .replace(/g([ei])/g, "j$1")
-    .replace(/(.)\1+/g, "$1");
+    .replace(/([^r])\1+/g, "$1");
 }
 
 /**
- * Palabras distintas que suenan igual: nunca se funden. Tampoco se funden dos
- * formas que el catálogo del comercio usa cada una en 2+ insumos (son dos
- * palabras establecidas, no una errata).
+ * Vocabulario básico de comida, bebida e insumos de restaurante, con las
+ * palabras que suenan igual que otras («tasa», «bazo», «valla», «baca»…).
+ * Una palabra de esta lista, o que ya usa otro insumo del comercio, EXISTE:
+ * dos palabras que existen nunca se funden por sonido ni por errata («taza»
+ * y «tasa» son dos cosas). Solo se funde cuando una de las dos formas no
+ * existe en ningún lado («taiti», «mozarella», «naraja»): ahí es una errata.
  */
-const HOMOPHONES = new Set([
-  "vaso|baso", "casa|caza", "cola|kola", "ola|hola", "tubo|tuvo", "sumo|zumo", "cocer|coser", "ciervo|siervo",
-  "bello|vello", "rallar|rayar", "malla|maya", "pollo|poyo", "valla|vaya", "basta|vasta", "cazo|caso", "bota|vota",
-  "botar|votar", "sabia|savia", "hierba|hierva", "haya|halla", "asar|azar", "cima|sima", "losa|loza", "masa|maza",
-  "cerrar|serrar", "ciento|siento", "bienes|vienes", "abria|habria", "hecho|echo", "hojear|ojear",
-].flatMap((pair) => [pair, pair.split("|").reverse().join("|")]));
+const BASIC_WORDS = new Set([
+  // Suenan igual (o casi) que otra palabra.
+  "taza", "tasa", "vaso", "baso", "bazo", "vaca", "baca", "baya", "valla", "vaya", "barra", "vara", "pera", "perra",
+  "pero", "perro", "poro", "porro", "taro", "tarro", "caro", "carro", "cero", "cerro", "casa", "caza", "caso",
+  "cazo", "cola", "kola", "ola", "hola", "tubo", "tuvo", "sumo", "zumo", "cocer", "coser", "ciervo", "siervo", "bello",
+  "vello", "rallar", "rayar", "rallado", "rayado", "malla", "maya", "pollo", "poyo", "basta", "vasta", "bota", "vota",
+  "sabia", "savia", "hierba", "hierva", "haya", "halla", "asar", "azar", "cima", "sima", "losa", "loza", "masa", "maza",
+  "cerrar", "serrar", "ciento", "siento", "abrasar", "abrazar", "bobina", "bovina", "botar", "votar", "graba", "grava",
+  "cien", "sien", "seta", "cocido", "cosido", "mesa", "pozo", "poso", "rosa", "roza", "tuba", "bienes", "vienes",
+  "beta", "veta", "corral", "coral", "parra", "para", "jarra", "jara", "torre", "mora", "cara", "foca", "foco", "gorra",
+  "zorro", "hecho", "echo", "hojear", "ojear",
+  // Comida y bebida.
+  "leche", "queso", "huevo", "carne", "res", "cerdo", "pescado", "arroz", "frijol", "lenteja", "garbanzo", "papa",
+  "yuca", "platano", "tomate", "cebolla", "ajo", "limon", "naranja", "mandarina", "mango", "fresa", "uva", "manzana",
+  "pina", "banano", "aguacate", "zanahoria", "lechuga", "repollo", "pepino", "pimenton", "cilantro", "perejil", "apio",
+  "maiz", "harina", "azucar", "sal", "aceite", "mantequilla", "crema", "yogur", "vino", "cerveza", "ron", "aguardiente",
+  "whisky", "vodka", "ginebra", "tequila", "agua", "gaseosa", "jugo", "cafe", "te", "chocolate", "cacao", "vainilla",
+  "canela", "pimienta", "comino", "oregano", "laurel", "tomillo", "romero", "albahaca", "salsa", "mayonesa", "mostaza",
+  "vinagre", "pan", "galleta", "pasta", "tortilla", "arepa", "atun", "salmon", "camaron", "langostino", "pulpo",
+  "pulpa", "calamar", "tocineta", "tocino", "jamon", "salchicha", "chorizo", "costilla", "lomo", "pechuga", "muslo",
+  "ala", "mozzarella", "parmesano", "cheddar", "nata", "miel", "panela", "coco", "kiwi", "melon", "sandia", "papaya",
+  "guayaba", "maracuya", "lulo", "tamarindo", "uchuva", "granadilla", "cereza", "ciruela", "durazno", "frambuesa",
+  "arandano", "champinon", "hongo", "espinaca", "brocoli", "coliflor", "berenjena", "calabacin", "ahuyama",
+  "remolacha", "rabano", "puerro", "jengibre", "aji", "chile", "jalapeno", "nuez", "almendra", "mani", "avellana",
+  "pistacho", "semilla", "avena", "trigo", "cebada", "quinoa", "soya", "tofu", "hielo", "soda", "tonica", "limonada",
+  "infusion", "aromatica", "caldo", "fondo", "consome", "gelatina", "levadura", "polvo", "bicarbonato", "maicena",
+  "fecula", "almidon", "cuajada", "kumis", "suero", "ricotta", "gouda", "azul", "blanco", "negro", "rojo", "verde",
+  "amarillo", "dulce", "salado", "picante", "fresco", "seco", "entero", "molido", "grande", "pequeno", "mediano",
+  "light", "zero", "extra", "doble", "triple", "natural", "integral", "refinado", "pasteurizado", "descremado",
+  "deslactosado", "semidescremado", "organico", "congelado", "ahumado", "tajado", "trucha", "tilapia", "mojarra",
+  "bagre", "robalo", "corvina", "pargo", "sierra", "anchoa", "sardina", "mejillon", "almeja", "ostra", "cangrejo",
+  "langosta", "pavo", "pato", "conejo", "cordero", "ternera", "chuleta", "solomillo", "punta", "anca", "falda",
+  "sobrebarriga", "molleja", "higado", "chicharron", "morcilla", "butifarra",
+  // Insumos y menaje.
+  "bolsa", "servilleta", "plato", "cuchara", "tenedor", "cuchillo", "pitillo", "tapa", "caja", "papel", "toalla",
+  "guante", "jabon", "detergente", "cloro", "desinfectante", "esponja", "botella", "lata", "copa", "bandeja",
+  "contenedor", "envase", "domo", "icopor", "aluminio", "vinipel", "film", "carton", "palillo", "mezclador", "rollo",
+  "tinta", "etiqueta", "gas", "carbon", "lena", "filtro", "trapero", "escoba", "balde", "limpiador", "ambientador",
+  "gorro", "tapaboca", "delantal", "uniforme", "hoja", "vela", "fosforo", "encendedor",
+].map(stemWord));
 
 type Level = 1 | 0.9 | 0.85 | 0.75 | 0.6 | 0;
 
-/** Qué tan seguro es que dos palabras sean la misma. */
+/**
+ * Qué tan seguro es que dos palabras sean la misma. `a` es la del insumo del
+ * catálogo y `b` la del texto (factura o nombre nuevo).
+ */
 function wordLevel(a: Tok, b: Tok, catalog: PreparedCatalog): Level {
   if (a.key === b.key) return 1;
   if ((a.expanded && a.expanded === b.key) || (b.expanded && b.expanded === a.key)) return 0.85;
   if (a.kind !== "word" || b.kind !== "word") return 0;
   const [short, long] = a.key.length <= b.key.length ? [a.key, b.key] : [b.key, a.key];
-  const established = (catalog.df.get(a.key) ?? 0) >= 2 && (catalog.df.get(b.key) ?? 0) >= 2;
-  const fusible = !HOMOPHONES.has(`${a.key}|${b.key}`) && !established;
+  // Sonido o errata solo si una de las dos formas no existe: no es palabra
+  // común ni la usa otro insumo (la del catálogo ya está en su propio insumo).
+  const knownA = BASIC_WORDS.has(a.key) || (catalog.df.get(a.key) ?? 0) >= 2;
+  const knownB = BASIC_WORDS.has(b.key) || (catalog.df.get(b.key) ?? 0) >= 1;
+  const fusible = !(knownA && knownB);
   // Misma palabra por sonido, escrita distinto: «taiti» = «tahiti».
   if (fusible && short.length >= 3 && phoneticKey(a.key) === phoneticKey(b.key)) return 0.9;
   // Prefijo abreviado («sauvig» → «sauvignon»), si el prefijo no es por sí
   // mismo una palabra del catálogo («tapa» no abrevia «tapaboca»).
-  if (short.length >= 4 && long.length >= 6 && long.startsWith(short) && !catalog.vocabulary.has(short)) return 0.75;
+  if (short.length >= 4 && long.length >= 6 && long.startsWith(short) && !catalog.vocabulary.has(short)
+    && !BASIC_WORDS.has(short)) return 0.75;
   // Errata: una letra en palabras de 5+, dos en las de 9+, misma inicial.
   if (fusible && short.length >= 5 && a.key[0] === b.key[0]) {
     const max = short.length >= 9 ? 2 : 1;
@@ -735,4 +830,44 @@ export function unacknowledgedStrongCandidates(
     }
   }
   return [...byId.values()].sort((a, b) => b.score - a.score);
+}
+
+/** Algo que se va a crear en una misma petición (líneas de factura, filas de importación). */
+export type NewIngredientEntry = {
+  name: string;
+  measureKind: CandidateMeasureKind;
+  /** Índices de otras entradas que una persona confirmó como distintas. */
+  distinctFrom?: Iterable<number>;
+};
+
+/** Dos entradas nuevas que parecen el mismo insumo (`index` > `otherIndex`). */
+export type SimilarNewPair = { index: number; otherIndex: number; sameName: boolean };
+
+/**
+ * Entradas NUEVAS de una misma petición que parecen el mismo insumo entre sí
+ * («Limon tahiti» y «Limon taiti», o el mismo nombre con otra medida): sin
+ * esta comparación se crearían dos. El mismo nombre exacto con la misma
+ * medida no es un par: se crea uno y las dos líneas lo usan. La barrera del
+ * servidor y el aviso de la pantalla usan exactamente esta regla.
+ */
+export function similarNewEntries(entries: (NewIngredientEntry | null)[]): SimilarNewPair[] {
+  const pairs: SimilarNewPair[] = [];
+  const distinct = entries.map((e) => new Set(e?.distinctFrom ?? []));
+  const sameAs = (a: NewIngredientEntry, b: NewIngredientEntry) => a.measureKind === b.measureKind
+    && (a.name.trim() === b.name.trim() || parseItemName(a.name).identity === parseItemName(b.name).identity);
+  for (let j = 0; j < entries.length; j++) {
+    const b = entries[j];
+    if (!b?.name.trim()) continue;
+    // Una entrada igual a otra anterior la reutiliza: sus pares son los de esa.
+    if (entries.slice(0, j).some((a) => a?.name.trim() && sameAs(a, b))) continue;
+    for (let i = 0; i < j; i++) {
+      const a = entries[i];
+      if (!a?.name.trim() || distinct[j].has(i) || distinct[i].has(j)) continue;
+      const c = findIngredientCandidates(b.name, [{ id: "a", name: a.name, measureKind: a.measureKind }], { limit: 1 }).candidates[0];
+      if (!c || (!c.sameCore && !c.strong)) continue;
+      pairs.push({ index: j, otherIndex: i, sameName: c.sameCore });
+      break;
+    }
+  }
+  return pairs;
 }

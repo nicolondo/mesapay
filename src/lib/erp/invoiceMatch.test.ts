@@ -130,7 +130,7 @@ describe("exact supplier invoice aliases", () => {
       aliases: [{ supplierId: supplier.id, ingredientId, normalizedDescription: "gordons dry 700ml" }],
     }));
     expect(result.lines[0]).toMatchObject({
-      aliasUnavailable: true, ingredient: { kind: "suggest_create", name: "Gordons dry 700 ml" },
+      aliasUnavailable: true, ingredient: { kind: "suggest_create", name: "Gordons DRY 700 ml" },
       suggestedPresentation: null, decision: "decide",
     });
     expect(result.lines[0].matchSource).toBeUndefined();
@@ -162,8 +162,8 @@ describe("invoice matching compatibility", () => {
     const result = matchInvoice(invoice({ supplierName: null, supplierNit: null, lines: [line({ confidence: 0.4 })] }), context({ suppliers: [], ingredients: [] }));
     expect(result.supplier).toEqual({ kind: "suggest_create", name: "", nit: null });
     expect(result.lines[0]).toMatchObject({
-      lowConfidence: true, decision: "new", candidates: [], cleanName: "Gordons dry 700 ml",
-      ingredient: { kind: "suggest_create", name: "Gordons dry 700 ml" },
+      lowConfidence: true, decision: "new", candidates: [], cleanName: "Gordons DRY 700 ml",
+      ingredient: { kind: "suggest_create", name: "Gordons DRY 700 ml" },
     });
   });
 

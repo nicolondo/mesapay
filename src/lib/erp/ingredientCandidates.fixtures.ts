@@ -143,6 +143,38 @@ export const VARIANTS: { variant: string; text: string }[] = [
   { variant: "Agua sin gas 600 ml", text: "AGUA CON GAS 600 ML" },
   { variant: "Aguardiente Antioqueño tapa azul", text: "AGUARDIENTE ANTIOQUEÑO TAPA ROJA" },
   { variant: "Queso Azul", text: "SUB SALSA QUESO AZUL" },
+  // Revisión 2026-12-17 — palabras que cambian el producto (nunca automático).
+  { variant: "Leche pasteurizada", text: "LECHE NO PASTEURIZADA" },
+  { variant: "Cerveza alcoholica", text: "CERVEZA NO ALCOHOLICA" },
+  { variant: "Envase retornable", text: "ENVASE NO RETORNABLE" },
+  { variant: "Aceite refinado", text: "ACEITE NO REFINADO" },
+  { variant: "Leche descremada", text: "LECHE SEMIDESCREMADA" },
+  { variant: "Azucar", text: "AZUCAR LIGHT" },
+  { variant: "Gaseosa cola", text: "GASEOSA COLA ZERO" },
+  { variant: "Cerveza", text: "CERVEZA 0%" },
+  { variant: "Pan", text: "PAN LIBRE DE GLUTEN" },
+  { variant: "Queso 1/10 kg", text: "QUESO 1 10 kg" },
+  // …y palabras reales que suenan igual (tampoco «parece el mismo»: ver pruebas).
+  { variant: "Taza de cafe", text: "TASA DE CAFE" },
+  { variant: "Vaso grande", text: "BAZO GRANDE" },
+  { variant: "Pera fresca", text: "PERRA FRESCA" },
+  { variant: "Barra chocolate", text: "VARA CHOCOLATE" },
+  { variant: "Mermelada de baya", text: "MERMELADA DE VALLA" },
+  { variant: "Leche de vaca", text: "LECHE DE BACA" },
+];
+
+/**
+ * Revisión 2026-12-17 — lo que exige INTERPRETAR una abreviatura, una unidad
+ * o una palabra ignorable: puede ser «parece el mismo», nunca automático.
+ */
+export const INTERPRETED: { target: string; text: string }[] = [
+  { target: "Huevo 30 años", text: "HUEVO 30 A" },
+  { target: "Aceite 1 L", text: "ACEITE 1000 ML" },
+  { target: "Leche 1 l", text: "LECHE 1 LT" },
+  { target: "Ron 12 años", text: "RON 12A" },
+  { target: "Vino botella", text: "VINO BOT" },
+  { target: "Agua gas", text: "AGUA CON GAS" },
+  { target: "Gaseosa San Pellegrino", text: "GASEOSA S.PELLEGRINO" },
 ];
 
 /** (c) Sin relación con nada del catálogo de fondo. */

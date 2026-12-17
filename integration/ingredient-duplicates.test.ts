@@ -207,6 +207,32 @@ describe("factura: la línea por decidir", () => {
     expect(response.status).toBe(201);
     expect((await names()).filter((n) => /toalla/i.test(n))).toEqual(["Toalla de cocina"]);
   });
+
+  it("dos líneas NUEVAS parecidas entre sí (o el mismo nombre con otra medida) piden decidir: uno o dos", async () => {
+    const upload = await pending(["LIMON TAHITI", "LIMON TAITI", "LIMON TAHITI UND"]);
+    const similar = await confirm(upload.id, [
+      newLine("Limon tahiti", { newIngredientMeasureKind: "mass" }),
+      newLine("Limon taiti", { newIngredientMeasureKind: "mass", sourceLineIndex: 1 }),
+    ]);
+    expect(similar.status).toBe(409);
+    expect(await similar.json()).toMatchObject({
+      error: "similar_new_lines", lines: [{ index: 1, otherIndex: 0, sourceLineIndex: 1, otherSourceLineIndex: 0, sameName: false }],
+    });
+    const otherMeasure = await confirm(upload.id, [
+      newLine("Limon tahiti", { newIngredientMeasureKind: "mass" }),
+      newLine("LIMON TAHITI", { newIngredientMeasureKind: "count", sourceLineIndex: 2 }),
+    ]);
+    expect(otherMeasure.status).toBe(409);
+    expect(await otherMeasure.json()).toMatchObject({ error: "similar_new_lines", lines: [{ index: 1, sameName: true }] });
+    expect((await names()).filter((n) => /lim[oó]n/i.test(n))).toEqual([]);
+    // «Son dos distintos», confirmado por una persona: se crean los dos.
+    const ok = await confirm(upload.id, [
+      newLine("Limon tahiti", { newIngredientMeasureKind: "mass" }),
+      newLine("Limon taiti", { newIngredientMeasureKind: "mass", sourceLineIndex: 1, distinctFromLines: [0] }),
+    ]);
+    expect(ok.status).toBe(201);
+    expect((await names()).filter((n) => /lim[oó]n/i.test(n))).toEqual(["Limon tahiti", "Limon taiti"]);
+  });
 });
 
 describe("confirmaciones simultáneas", () => {
@@ -274,6 +300,21 @@ describe("alta manual e importación de inventario", () => {
     expect(await ok.json()).toMatchObject({ created: 2 });
     expect((await names()).filter((n) => /az[uú]car/i.test(n))).toEqual(["Azúcar morena"]);
   });
+
+  it("la importación compara también las filas nuevas entre sí", async () => {
+    const row = (name: string, overrides: Line = {}): Line => ({
+      matchedIngredientId: null, name, measureKind: "mass", qtyBase: 0, totalCostCents: 0, ...overrides,
+    });
+    const blocked = await importRows([row("Pimienta guayabita"), row("Pimienta guayavita"), row("Pimienta guayabita", { measureKind: "count" })]);
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toEqual({
+      error: "similar_rows", rows: [{ index: 1, otherIndex: 0, sameName: false }, { index: 2, otherIndex: 0, sameName: true }],
+    });
+    expect((await names()).filter((n) => /pimienta/i.test(n))).toEqual([]);
+    const ok = await importRows([row("Pimienta guayabita"), row("Pimienta guayavita", { distinctFromRows: [0] })]);
+    expect(ok.status).toBe(201);
+    expect((await names()).filter((n) => /pimienta/i.test(n))).toEqual(["Pimienta guayabita", "Pimienta guayavita"]);
+  });
 });
 
 describe("recomendación con IA de una factura ya leída", () => {
@@ -282,12 +323,12 @@ describe("recomendación con IA de una factura ya leída", () => {
       supplierId: owner.supplier.id, ingredientId: owner.wine.id, presentationLabel: "Caja × 6", contentQty: 6,
     } });
     scope.ai.mockResolvedValue({ ok: true, decisions: [
-      { sourceLineIndex: 0, verdict: "same", ingredientId: owner.wine.id, confidence: "high", reason: "Mismo vino.", auto: true },
+      { sourceLineIndex: 0, verdict: "same", ingredientId: owner.wine.id, confidence: "high", reason: "Mismo vino." },
     ] });
     const upload = await pending(["ANGELICA ZAPATA MALBEC 750 ML", "BOLSA DE BASURA", "QSO MOZZ X 2.5KG"]);
     const response = await ai(upload.id, { supplierId: owner.supplier.id, sourceLineIndexes: [0, 1], locale: "en" });
     expect(response.status).toBe(200);
-    expect((await response.json()).decisions).toEqual([expect.objectContaining({ ingredientId: owner.wine.id, auto: true })]);
+    expect((await response.json()).decisions).toEqual([expect.objectContaining({ ingredientId: owner.wine.id })]);
     expect(scope.ai).toHaveBeenCalledTimes(1);
     const { lines, locale } = scope.ai.mock.calls[0][0];
     expect(locale).toBe("en");

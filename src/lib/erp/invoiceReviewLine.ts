@@ -28,10 +28,10 @@ export type InvoiceReviewLine = {
   confirmedNew?: boolean;
   /** Parecidos confirmados como distintos (viajan al servidor con «es nuevo»). */
   acknowledgedIds?: string[];
-  /** Recomendación de la IA para esta línea (solo informativa salvo «auto»). */
+  /** Recomendación de la IA para esta línea (solo informativa: decide una persona). */
   aiSuggestion?: { verdict: AiVerdict; ingredientId: string | null; confidence: AiConfidence; reason: string } | null;
-  /** Emparejado por la IA con confianza alta, no por una persona. */
-  matchedBy?: "ai";
+  /** Otras líneas nuevas (por `key`) confirmadas como insumos distintos de esta. */
+  distinctFromKeys?: number[];
   // Insumo: existente (id) o nuevo (id null + nombre + measureKind).
   ingredientId: string | null;
   ingredientName: string;

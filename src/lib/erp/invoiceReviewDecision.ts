@@ -5,6 +5,7 @@
 import { chooseInvoiceIngredient } from "./invoiceReviewAlias";
 import { selectReviewIngredient, type InvoiceReviewLine } from "./invoiceReviewLine";
 import {
+  similarNewEntries,
   unacknowledgedStrongCandidates,
   type CatalogIngredient,
   type IngredientCandidate,
@@ -17,7 +18,7 @@ export function chooseCandidate(
   line: InvoiceReviewLine,
   ingredient: { id: string; name: string; measureKind: InvoiceReviewLine["measureKind"] },
 ): InvoiceReviewLine {
-  return { ...chooseInvoiceIngredient(line, ingredient), pendingDecision: false, confirmedNew: false, matchedBy: undefined };
+  return { ...chooseInvoiceIngredient(line, ingredient), pendingDecision: false, confirmedNew: false};
 }
 
 /** «Es un insumo nuevo»: nombre limpio propuesto y los parecidos que vio, confirmados como distintos. */
@@ -26,7 +27,6 @@ export function confirmNewIngredient(line: InvoiceReviewLine, cleanName: string)
     ...chooseInvoiceIngredient(line, { id: null, name: cleanName, measureKind: line.measureKind }),
     pendingDecision: false,
     confirmedNew: true,
-    matchedBy: undefined,
     acknowledgedIds: [...new Set([...(line.acknowledgedIds ?? []), ...(line.candidates ?? []).map((c) => c.id)])],
   };
 }
@@ -38,7 +38,6 @@ export function reopenDecision(line: InvoiceReviewLine): InvoiceReviewLine {
     pendingDecision: true,
     confirmedNew: false,
     rememberMatch: false,
-    matchedBy: undefined,
     acknowledgedIds: [],
   };
 }
@@ -103,6 +102,49 @@ export function confirmNewBlock(lines: InvoiceReviewLine[], keys: Set<number>): 
       acknowledgedIds: [...new Set([...(line.acknowledgedIds ?? []), ...(line.candidates ?? []).map((c) => c.id)])],
     }
     : line));
+}
+
+/** Dos líneas nuevas de la factura que parecen el mismo insumo (`b` va después de `a`). */
+export type SimilarNewLinePair = { a: number; b: number; sameName: boolean };
+
+/**
+ * Líneas NUEVAS de la factura que parecen el mismo insumo entre sí («Limon
+ * tahiti» y «Limon taiti», o el mismo nombre con otra medida): crearían dos.
+ * Misma regla que la barrera del servidor (`similarNewEntries`).
+ */
+export function similarNewLines(lines: InvoiceReviewLine[]): SimilarNewLinePair[] {
+  const creating = lines.filter((l) => !l.ingredientId && !l.pendingDecision && l.ingredientName.trim());
+  const index = new Map(creating.map((l, i) => [l.key, i]));
+  const pairs = similarNewEntries(creating.map((l) => ({
+    name: l.ingredientName,
+    measureKind: l.measureKind,
+    distinctFrom: (l.distinctFromKeys ?? []).flatMap((key) => (index.has(key) ? [index.get(key)!] : [])),
+  })));
+  return pairs.map((p) => ({ a: creating[p.otherIndex].key, b: creating[p.index].key, sameName: p.sameName }));
+}
+
+/** «Son dos insumos distintos»: la línea `b` deja de avisar frente a `a`. */
+export function markDistinctLines(line: InvoiceReviewLine, otherKey: number): InvoiceReviewLine {
+  return { ...line, distinctFromKeys: [...new Set([...(line.distinctFromKeys ?? []), otherKey])] };
+}
+
+/** «Es uno solo»: la línea usa el nombre y la medida de la otra (se crea uno). */
+export function sameAsLine(line: InvoiceReviewLine, other: InvoiceReviewLine): InvoiceReviewLine {
+  return chooseInvoiceIngredient(line, { id: null, name: other.ingredientName, measureKind: other.measureKind });
+}
+
+/**
+ * Filas del bloque listas para «Crear estos N insumos»: con nombre, sin un
+ * parecido del catálogo sin resolver y sin otra línea nueva que parezca la
+ * misma. Las demás se quedan en el bloque, con su aviso.
+ */
+export function newBlockReady(
+  lines: InvoiceReviewLine[],
+  catalog: PreparedCatalog | CatalogIngredient[] | null,
+): InvoiceReviewLine[] {
+  const paired = new Set(similarNewLines(lines).flatMap((p) => [p.a, p.b]));
+  return lines.filter((l) => inNewBlock(l) && l.ingredientName.trim() && !paired.has(l.key)
+    && newNameWarnings(l, catalog).length === 0);
 }
 
 /** Líneas que impiden confirmar: por decidir, o un nombre nuevo con parecidos sin confirmar. */

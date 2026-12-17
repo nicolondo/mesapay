@@ -32,7 +32,7 @@ describe("parseItemName", () => {
   it("solo quita el plural simple: nunca funde palabras distintas", () => {
     expect(stemWord("limones")).toBe("limon");
     expect(stemWord("papas")).toBe("papa");
-    expect(stemWord("nueces")).toBe("nuez");
+    expect(stemWord("nueces")).toBe(stemWord("nuez"));
     for (const [a, b] of [["pulpa", "pulpo"], ["mora", "moro"], ["pera", "perro"], ["posta", "pasta"]]) {
       expect(stemWord(a)).not.toBe(stemWord(b));
     }
@@ -49,12 +49,12 @@ describe("parseItemName", () => {
 
 describe("cleanIngredientName", () => {
   it("propone el nombre sin el empaque del proveedor ni códigos largos", () => {
-    expect(cleanIngredientName("ANGELICA ZAPATA MALBEC 750 ML")).toBe("Angelica zapata malbec 750 ml");
-    expect(cleanIngredientName("ARROZ DIANA X 25 KG BULTO REF 204176")).toBe("Arroz diana 25 kg");
+    expect(cleanIngredientName("ANGELICA ZAPATA MALBEC 750 ML")).toBe("Angelica Zapata Malbec 750 ml");
+    expect(cleanIngredientName("ARROZ DIANA X 25 KG BULTO REF 204176")).toBe("Arroz Diana 25 kg");
     expect(cleanIngredientName("QSO MOZZ X 2.5KG")).toBe("Queso mozzarella 2.5 kg");
-    expect(cleanIngredientName("VASO DESECHABLE 7OZ CJ X 1000U")).toBe("Vaso desechable 7 oz");
-    expect(cleanIngredientName("MANTEQUILLA S/SAL")).toBe("Mantequilla sin sal");
-    expect(cleanIngredientName("TAPA PLASTICA 082 (CJX500U)")).toBe("Tapa plastica 082");
+    expect(cleanIngredientName("VASO DESECHABLE 7OZ CJ X 1000U")).toBe("Vaso Desechable 7 oz");
+    expect(cleanIngredientName("MANTEQUILLA S/SAL")).toBe("Mantequilla sin Sal");
+    expect(cleanIngredientName("TAPA PLASTICA 082 (CJX500U)")).toBe("Tapa Plastica 082");
     expect(cleanIngredientName("   ")).toBe("");
   });
 });
@@ -92,7 +92,7 @@ describe("diferencias legibles", () => {
     expect(c("Vino Malbec 750ML", "Vino Malbec 375 ml").conflicts).toEqual([{ kind: "measure", catalog: "375 ml", text: "750 ml" }]);
     expect(c("TAPA PLASTICA 083", "Tapa plástica 082").conflicts).toEqual([{ kind: "number", catalog: "082", text: "083" }]);
     expect(c("Angelica Zapata Malbec 750 ML", "Vino Angelica Zapata Malbec").conflicts).toEqual([
-      { kind: "extra_text", words: ["750 ml"] }, { kind: "extra_catalog", words: ["vino"] },
+      { kind: "extra_text", words: ["750 ml"] }, { kind: "extra_catalog", words: ["Vino"] },
     ]);
     expect(c("QUESO AZUL", "Sub Salsa Queso Azul")?.conflicts ?? [{ kind: "subrecipe" }]).toContainEqual({ kind: "subrecipe" });
   });
@@ -100,7 +100,7 @@ describe("diferencias legibles", () => {
     const same = findIngredientCandidates("SYROPE DE FRUTOS ROJOS", [item("s", "Sirope de Frutos Rojos")]).candidates[0];
     expect(same).toMatchObject({ looksSame: true, conflicts: [] });
     const variant = findIngredientCandidates("Agua Hatsu con Gas", [item("a", "Agua Hatsu")]).candidates[0];
-    expect(variant).toMatchObject({ looksSame: false, conflicts: [{ kind: "extra_text", words: ["gas"] }] });
+    expect(variant).toMatchObject({ looksSame: false, conflicts: [{ kind: "extra_text", words: ["Gas"] }] });
   });
 });
 

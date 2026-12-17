@@ -10,7 +10,7 @@
 // instrucciones del sistema. La IA responde con referencias cortas (L1, C2)
 // que el servidor traduce: nunca puede nombrar un insumo que no estaba entre
 // los candidatos de ESA línea (ni de otro comercio).
-import type { CandidateConflict, CandidateMeasureKind } from "./ingredientCandidates";
+import { MAX_CANDIDATES, type CandidateConflict, type CandidateMeasureKind } from "./ingredientCandidates";
 
 export type AiVerdict = "same" | "same_other_presentation" | "different_variant" | "none";
 export type AiConfidence = "high" | "medium" | "low";
@@ -43,7 +43,8 @@ export type AiLineDecision = {
 };
 
 export const MAX_AI_LINES = 40;
-export const MAX_AI_CANDIDATES = 8;
+/** La IA evalúa exactamente los candidatos que ve la pantalla. */
+export const MAX_AI_CANDIDATES = MAX_CANDIDATES;
 const MAX_TEXT = 200;
 const MAX_REASON = 160;
 

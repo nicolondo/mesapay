@@ -11,7 +11,15 @@ vi.mock("@/lib/erp/recipeData", () => ({
   loadIngredientCostViews: async () => new Map(),
   EMPTY_INGREDIENT_COST_VIEW: { costPerBase: null, costSource: null, purchaseCost: null },
 }));
-vi.mock("@/lib/db", () => ({ db: { ingredient: { findUnique: m.find, create: m.create }, ingredientBarcode: { findUnique: m.code } } }));
+vi.mock("@/lib/orderLock", () => ({ lockStock: async () => undefined }));
+vi.mock("@/lib/db", () => {
+  // La creación pasa por la barrera de parecidos (catálogo vacío en esta prueba).
+  const tx = { ingredient: { findMany: async () => [], create: m.create } };
+  return { db: {
+    ingredient: { findUnique: m.find, create: m.create }, ingredientBarcode: { findUnique: m.code },
+    $transaction: (fn: (client: typeof tx) => unknown) => fn(tx),
+  } };
+});
 
 import { POST } from "./route";
 

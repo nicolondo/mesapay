@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { buildDimensionFilterRows, countFilterResults, focusedRowIndex, selectionSummary, toggleDraft } from "./dimensionFilterRows";
+import {
+  buildDimensionFilterRows,
+  countFilterResults,
+  focusedRowIndex,
+  selectionSummary,
+  toggleDraft,
+  type FilterRow,
+} from "./dimensionFilterRows";
+
+type OptionRow = { kind: "option"; choice: import("./dimensionFilterRows").DimensionChoice; inherited: boolean; contextOnly: boolean };
+
+function optionRows(rows: FilterRow[]): OptionRow[] {
+  return rows.filter((r) => r.kind === "option") as OptionRow[];
+}
 
 describe("filas del selector con búsqueda", () => {
   const products = [
@@ -15,7 +28,7 @@ describe("filas del selector con búsqueda", () => {
       hierarchical: false,
       allLabel: "Todos",
     });
-    expect(rows.filter((r) => r.kind === "option").map((r) => r.choice.label)).toEqual(["Café Americano"]);
+    expect(optionRows(rows).map((r) => r.choice.label)).toEqual(["Café Americano"]);
   });
 
   it("mantiene seleccionados aunque no coincidan", () => {
@@ -57,6 +70,82 @@ describe("filas del selector con búsqueda", () => {
     expect(countFilterResults(rows)).toBe(0);
   });
 });
+
+describe("seleccionados aplicados arriba (sin búsqueda)", () => {
+  const products = [
+    { value: "a", label: "Arroz", parentId: null },
+    { value: "m", label: "Mango", parentId: null },
+    { value: "z", label: "Zanahoria", parentId: null },
+  ];
+  const base = { choices: products, query: "", hierarchical: false, allLabel: "Todos" as const };
+
+  it("sin selección mantiene el orden alfabético", () => {
+    const rows = buildDimensionFilterRows({ ...base, draft: [], applied: [] });
+    expect(rows.map((r) => r.kind)).toEqual(["all", "option", "option", "option"]);
+    expect(optionRows(rows).map((r) => r.choice.value)).toEqual(["a", "m", "z"]);
+  });
+
+  it("dos aplicados en medio suben tras «Todos», sin duplicar", () => {
+    const rows = buildDimensionFilterRows({ ...base, draft: ["m", "z"], applied: ["m", "z"] });
+    expect(rows.map((r) => r.kind)).toEqual(["all", "option", "option", "separator", "option"]);
+    expect(optionRows(rows).map((r) => r.choice.value)).toEqual(["m", "z", "a"]);
+  });
+
+  it("el borrador con más marcas no reordena hasta aplicar", () => {
+    const rows = buildDimensionFilterRows({ ...base, draft: ["a", "m", "z"], applied: ["m", "z"] });
+    expect(optionRows(rows).map((r) => r.choice.value)).toEqual(["m", "z", "a"]);
+  });
+
+  it("desmarcar en el borrador mantiene la fila arriba", () => {
+    const rows = buildDimensionFilterRows({ ...base, draft: ["m"], applied: ["m", "z"] });
+    expect(optionRows(rows).map((r) => r.choice.value)).toEqual(["m", "z", "a"]);
+  });
+
+  it("padre aplicado sube con hijas heredadas; hija sola sube con padre de contexto", () => {
+    const categories = [
+      { value: "parent", label: "Bebidas", parentId: null },
+      { value: "child", label: "Jugos", parentId: "parent" },
+      { value: "other", label: "Postres", parentId: null },
+    ];
+    const withParent = buildDimensionFilterRows({
+      choices: categories,
+      draft: ["parent"],
+      applied: ["parent"],
+      query: "",
+      hierarchical: true,
+      allLabel: "Todas",
+    });
+    const opts = optionRows(withParent);
+    expect(opts.map((r) => r.choice.value)).toEqual(["parent", "child", "other"]);
+    expect(opts.find((o) => o.choice.value === "child")?.inherited).toBe(true);
+
+    const withChild = buildDimensionFilterRows({
+      choices: categories,
+      draft: ["child"],
+      applied: ["child"],
+      query: "",
+      hierarchical: true,
+      allLabel: "Todas",
+    });
+    const childOpts = optionRows(withChild);
+    expect(childOpts.map((r) => r.choice.label)).toEqual(["Bebidas", "Jugos", "Postres"]);
+    expect(childOpts.find((o) => o.choice.value === "parent")?.contextOnly).toBe(true);
+    expect(withChild.some((r) => r.kind === "separator")).toBe(true);
+  });
+
+  it("con búsqueda sigue mostrando seleccionados ocultos como antes", () => {
+    const rows = buildDimensionFilterRows({
+      ...base,
+      draft: ["z"],
+      applied: ["z"],
+      query: "cafe",
+      hierarchical: false,
+      allLabel: "Todos",
+    });
+    expect(rows.some((r) => r.kind === "selected-hidden" && r.choice.value === "z")).toBe(true);
+    expect(rows.some((r) => r.kind === "separator")).toBe(false);
+  });
+});
 describe("revisión del selector", () => {
   const categories = [
     { value: "parent", label: "Bebidas", parentId: null },
@@ -74,7 +163,7 @@ describe("revisión del selector", () => {
 
   it("padre seleccionado y búsqueda de su hija: el padre sale una vez y no cuenta como resultado", () => {
     const rows = buildDimensionFilterRows({ choices: categories, draft: ["parent"], query: "jug", hierarchical: true, allLabel: "Todas" });
-    expect(rows.filter((r) => r.choice.value === "parent")).toHaveLength(1);
+    expect(optionRows(rows).filter((r) => r.choice.value === "parent")).toHaveLength(1);
     expect(rows.some((r) => r.kind === "selected-hidden")).toBe(false);
     expect(countFilterResults(rows)).toBe(1);
   });

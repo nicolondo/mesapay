@@ -64,6 +64,11 @@ async function main() {
   });
   const table = await db.table.create({ data: { restaurantId: restaurant.id, number: 1, qrToken: randomUUID() } });
   const category = await db.category.create({ data: { restaurantId: restaurant.id, slug: "fixture", label: "Fixture" } });
+  const bebidas = await db.category.create({ data: { restaurantId: restaurant.id, slug: "bebidas", label: "Bebidas" } });
+  const subJugos = await db.category.create({
+    data: { restaurantId: restaurant.id, slug: "sub-jugos", label: "Sub jugos", parentId: bebidas.id },
+  });
+  await db.category.create({ data: { restaurantId: restaurant.id, slug: "postres", label: "Postres" } });
   const menuItem = await db.menuItem.create({
     data: {
       restaurantId: restaurant.id,
@@ -73,9 +78,29 @@ async function main() {
       available: true,
     },
   });
+  const productDefs: [string, string, string][] = [
+    ["Producto Alfa", "producto-alfa", category.id],
+    ["Producto Medio", "producto-medio", category.id],
+    ["Producto Zeta", "producto-zeta", category.id],
+    ["Producto Último", "producto-ultimo", category.id],
+  ];
+  const productIds: string[] = [];
+  for (const [name, slugPart, categoryId] of productDefs) {
+    const item = await db.menuItem.create({
+      data: { restaurantId: restaurant.id, categoryId, name, priceCents: 500_000, available: true },
+    });
+    productIds.push(item.id);
+  }
   await paidOrder(restaurant.id, table.id, menuItem.id, new Date("2025-12-10T15:00:00-05:00"), 1_200_000);
   await paidOrder(restaurant.id, table.id, menuItem.id, new Date("2025-12-16T20:00:00-05:00"), 800_000);
   await paidOrder(restaurant.id, table.id, menuItem.id, new Date("2025-11-20T18:00:00-05:00"), 2_000_000);
+  await paidOrder(restaurant.id, table.id, productIds[2]!, new Date("2025-12-12T14:00:00-05:00"), 500_000);
+  await paidOrder(restaurant.id, table.id, productIds[3]!, new Date("2025-12-12T15:00:00-05:00"), 500_000);
+  await paidOrder(restaurant.id, table.id, productIds[0]!, new Date("2025-12-11T12:00:00-05:00"), 500_000);
+  const jugosItem = await db.menuItem.create({
+    data: { restaurantId: restaurant.id, categoryId: subJugos.id, name: "Jugo fixture", priceCents: 300_000, available: true },
+  });
+  await paidOrder(restaurant.id, table.id, jugosItem.id, new Date("2025-12-13T11:00:00-05:00"), 300_000);
   console.log(JSON.stringify({ email, password, restaurantId: restaurant.id, slug }));
 }
 

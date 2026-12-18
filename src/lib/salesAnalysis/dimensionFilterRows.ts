@@ -11,17 +11,67 @@ export type DimensionChoice = {
 
 export type FilterRow =
   | { kind: "all" | "option"; choice: DimensionChoice; inherited: boolean; contextOnly: boolean }
-  | { kind: "selected-hidden"; choice: DimensionChoice };
+  | { kind: "selected-hidden"; choice: DimensionChoice }
+  | { kind: "separator" };
+
+/** Opciones visibles de una sección jerárquica (orden = el de `choices`). */
+function hierarchicalOptions(choices: DimensionChoice[], draft: string[], allowed: Set<string>): FilterRow[] {
+  const result: FilterRow[] = [];
+  const byId = new Map(choices.map((c) => [c.value, c]));
+  const shownParents = new Set<string>();
+  for (const choice of choices) {
+    if (!allowed.has(choice.value)) continue;
+    if (choice.parentId !== null && !allowed.has(choice.parentId)) {
+      const parent = byId.get(choice.parentId);
+      if (parent && !shownParents.has(parent.value)) {
+        shownParents.add(parent.value);
+        result.push({
+          kind: "option",
+          choice: parent,
+          inherited: draft.includes(parent.value),
+          contextOnly: true,
+        });
+      }
+    }
+    const inherited = choice.parentId !== null && draft.includes(choice.parentId);
+    result.push({ kind: "option", choice, inherited, contextOnly: false });
+  }
+  return result;
+}
+
+function pinnedIds(applied: string[], choices: DimensionChoice[], hierarchical: boolean): {
+  pinned: Set<string>;
+  contextParents: Set<string>;
+} {
+  const appliedSet = new Set(applied);
+  const pinned = new Set<string>();
+  const contextParents = new Set<string>();
+  if (!hierarchical) {
+    for (const id of applied) pinned.add(id);
+    return { pinned, contextParents };
+  }
+  for (const choice of choices) {
+    if (appliedSet.has(choice.value)) pinned.add(choice.value);
+    if (choice.parentId && appliedSet.has(choice.parentId)) pinned.add(choice.value);
+    if (choice.parentId && appliedSet.has(choice.value) && !appliedSet.has(choice.parentId)) {
+      contextParents.add(choice.parentId);
+    }
+  }
+  return { pinned, contextParents };
+}
 
 export function buildDimensionFilterRows({
   choices,
   draft,
+  applied,
   query,
   hierarchical,
   allLabel,
 }: {
   choices: DimensionChoice[];
   draft: string[];
+  /** Selección aplicada al abrir el panel: fija el orden hasta cerrar. */
+  applied?: string[];
   query: string;
   hierarchical: boolean;
   allLabel: string;
@@ -52,6 +102,28 @@ export function buildDimensionFilterRows({
 
   if (!q) {
     result.push({ kind: "all", choice: { value: "", label: allLabel, parentId: null }, inherited: false, contextOnly: false });
+    const { pinned, contextParents } = pinnedIds(applied ?? [], choices, hierarchical);
+    if (!hierarchical) {
+      const pinnedChoices = choices.filter((c) => pinned.has(c.value));
+      const restChoices = choices.filter((c) => !pinned.has(c.value));
+      for (const choice of pinnedChoices) {
+        result.push({ kind: "option", choice, inherited: false, contextOnly: false });
+      }
+      if (pinnedChoices.length > 0 && restChoices.length > 0) result.push({ kind: "separator" });
+      for (const choice of restChoices) {
+        result.push({ kind: "option", choice, inherited: false, contextOnly: false });
+      }
+      return result;
+    }
+    const unpinned = new Set(choices.map((c) => c.value));
+    for (const id of pinned) unpinned.delete(id);
+    for (const id of contextParents) unpinned.delete(id);
+    const pinnedRows = hierarchicalOptions(choices, draft, pinned);
+    const restRows = hierarchicalOptions(choices, draft, unpinned);
+    result.push(...pinnedRows);
+    if (pinnedRows.length > 0 && restRows.length > 0) result.push({ kind: "separator" });
+    result.push(...restRows);
+    return result;
   }
 
   if (!hierarchical) {

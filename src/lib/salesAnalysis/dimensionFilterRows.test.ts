@@ -127,10 +127,74 @@ describe("seleccionados aplicados arriba (sin búsqueda)", () => {
       hierarchical: true,
       allLabel: "Todas",
     });
-    const childOpts = optionRows(withChild);
-    expect(childOpts.map((r) => r.choice.label)).toEqual(["Bebidas", "Jugos", "Postres"]);
-    expect(childOpts.find((o) => o.choice.value === "parent")?.contextOnly).toBe(true);
+    const sep = withChild.findIndex((r) => r.kind === "separator");
+    const pinned = optionRows(withChild.slice(0, sep));
+    const below = optionRows(withChild.slice(sep + 1));
+    expect(pinned.map((r) => r.choice.label)).toEqual(["Bebidas", "Jugos"]);
+    expect(pinned.find((o) => o.choice.value === "parent")?.contextOnly).toBe(true);
+    expect(below.some((o) => o.choice.value === "parent" && !o.contextOnly)).toBe(true);
+    expect(below.map((r) => r.choice.label)).toEqual(["Bebidas", "Postres"]);
     expect(withChild.some((r) => r.kind === "separator")).toBe(true);
+  });
+
+  it("hija aplicada sola: el padre sigue seleccionable abajo; padre aplicado no repite hijas abajo", () => {
+    const tree = [
+      { value: "bebidas", label: "Bebidas", parentId: null },
+      { value: "sub-jugos", label: "Sub jugos", parentId: "bebidas" },
+      { value: "sub-gaseosas", label: "Sub gaseosas", parentId: "bebidas" },
+      { value: "comidas", label: "Comidas", parentId: null },
+    ];
+    const childAlone = buildDimensionFilterRows({
+      choices: tree,
+      draft: ["sub-jugos"],
+      applied: ["sub-jugos"],
+      query: "",
+      hierarchical: true,
+      allLabel: "Todas",
+    });
+    const sep1 = childAlone.findIndex((r) => r.kind === "separator");
+    const below = childAlone.slice(sep1 + 1);
+    expect(below.some((r) => r.kind === "option" && r.choice.value === "bebidas" && !r.contextOnly)).toBe(true);
+    expect(below.filter((r) => r.kind === "option" && r.choice.value === "sub-jugos")).toHaveLength(0);
+    const keyboardSelectable = (row: FilterRow) =>
+      row.kind !== "separator" && (row.kind !== "option" || (!row.inherited && !row.contextOnly));
+    const selectableBelow = childAlone.slice(sep1 + 1).filter(keyboardSelectable);
+    expect(selectableBelow.some((r) => r.kind === "option" && r.choice.value === "bebidas")).toBe(true);
+
+    const parentApplied = buildDimensionFilterRows({
+      choices: tree,
+      draft: ["bebidas"],
+      applied: ["bebidas"],
+      query: "",
+      hierarchical: true,
+      allLabel: "Todas",
+    });
+    const sep2 = parentApplied.findIndex((r) => r.kind === "separator");
+    const belowParent = parentApplied.slice(sep2 + 1);
+    const belowParentOpts = optionRows(belowParent);
+    expect(belowParentOpts.some((r) => r.choice.value === "sub-jugos")).toBe(false);
+    expect(belowParentOpts.some((r) => r.choice.value === "bebidas")).toBe(false);
+
+    const twoBranches = [
+      { value: "bebidas", label: "Bebidas", parentId: null },
+      { value: "sub-jugos", label: "Sub jugos", parentId: "bebidas" },
+      { value: "postres", label: "Postres", parentId: null },
+      { value: "sub-tortas", label: "Sub tortas", parentId: "postres" },
+    ];
+    const twoKids = buildDimensionFilterRows({
+      choices: twoBranches,
+      draft: ["sub-jugos", "sub-tortas"],
+      applied: ["sub-jugos", "sub-tortas"],
+      query: "",
+      hierarchical: true,
+      allLabel: "Todas",
+    });
+    const sep3 = twoKids.findIndex((r) => r.kind === "separator");
+    const pinnedOpts = optionRows(twoKids.slice(0, sep3));
+    expect(pinnedOpts.map((r) => r.choice.value)).toEqual(["bebidas", "sub-jugos", "postres", "sub-tortas"]);
+    const belowTwo = optionRows(twoKids.slice(sep3 + 1));
+    expect(belowTwo.every((o) => !["sub-jugos", "sub-tortas"].includes(o.choice.value))).toBe(true);
+    expect(toggleDraft(["sub-jugos"], twoBranches[0]!, twoBranches, { hierarchical: true, max: 64 }).draft).toEqual(["bebidas"]);
   });
 
   it("con búsqueda sigue mostrando seleccionados ocultos como antes", () => {

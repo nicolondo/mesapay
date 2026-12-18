@@ -347,6 +347,7 @@ export function SearchableDimensionFilter({
             <button
               type="button"
               className="mp-btn mp-btn--secondary min-h-10"
+              onPointerDown={(e) => e.preventDefault()}
               onClick={() => {
                 setDraft([]);
                 setLimited(false);
@@ -354,7 +355,12 @@ export function SearchableDimensionFilter({
             >
               {t(clearLabelKey)}
             </button>
-            <button type="button" className="mp-btn mp-btn--primary min-h-10" onClick={apply}>
+            <button
+              type="button"
+              className="mp-btn mp-btn--primary min-h-10"
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={apply}
+            >
               {t("apply")}
             </button>
           </div>

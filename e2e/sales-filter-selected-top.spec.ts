@@ -109,7 +109,7 @@ async function ensureMoreFiltersOpen(page: import("@playwright/test").Page) {
 
 function dimensionField(page: import("@playwright/test").Page, label: "Producto" | "Categoría") {
   return salesFilters(page).locator(".mp-sales-dims .mp-sales-field").filter({
-    has: page.locator("span", { hasText: label, exact: true }),
+    has: page.getByText(label, { exact: true }),
   });
 }
 
@@ -120,13 +120,9 @@ async function pointerActivate(locator: import("@playwright/test").Locator) {
 }
 
 async function applyDimension(field: import("@playwright/test").Locator) {
-  if (test.info().project.name === "mobile") {
-    await field.locator('input[type="search"]').press("Enter");
-  } else {
-    const applyBtn = field.getByRole("button", { name: "Aplicar" });
-    await applyBtn.scrollIntoViewIfNeeded();
-    await applyBtn.click();
-  }
+  const applyBtn = field.getByRole("button", { name: "Aplicar" });
+  await applyBtn.scrollIntoViewIfNeeded();
+  await applyBtn.click();
 }
 
 test("productos y categorías aplicados quedan arriba en el desplegable", async ({ page }) => {
@@ -153,7 +149,10 @@ test("productos y categorías aplicados quedan arriba en el desplegable", async 
   };
   await pick("Producto Zeta");
   await pick("Producto Último");
-  await Promise.all([page.waitForURL(/producto=/, { timeout: 20_000 }), applyDimension(productField)]);
+  await Promise.all([
+    page.waitForURL(/producto=/, { timeout: 20_000, waitUntil: "commit" }),
+    applyDimension(productField),
+  ]);
   await expect(productTrigger).toContainText("2 productos");
 
   await pointerActivate(productTrigger);
@@ -181,7 +180,10 @@ test("productos y categorías aplicados quedan arriba en el desplegable", async 
   const categoryList = categoryField.locator("[role=listbox]");
   const subJugos = categoryList.getByRole("option", { name: /Sub jugos/ });
   await pointerActivate(subJugos);
-  await Promise.all([page.waitForURL(/categoria=/, { timeout: 20_000 }), applyDimension(categoryField)]);
+  await Promise.all([
+    page.waitForURL(/categoria=/, { timeout: 20_000, waitUntil: "commit" }),
+    applyDimension(categoryField),
+  ]);
   await pointerActivate(categoryTrigger);
   const catRows = categoryList.locator("[role=option]");
   await expect(catRows.nth(1)).toHaveAttribute("aria-selected", "true");

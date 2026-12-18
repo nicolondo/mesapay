@@ -315,6 +315,7 @@ export function MenuClient({
   const [openItem, setOpenItem] = useState<MenuItem | null>(null);
   const [showActiveSheet, setShowActiveSheet] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [quantityReviewOpen, setQuantityReviewOpen] = useState(false);
   const [layout, setLayout] = useState<MenuLayout>("list");
   const [guestName, setGuestName] = useState<string>("");
   const [showNameSheet, setShowNameSheet] = useState(false);
@@ -355,6 +356,7 @@ export function MenuClient({
   const [showPickupSheet, setShowPickupSheet] = useState(false);
   const isPickup = !!pickup;
   const maxQty = roundItemMaxQty(operatorMode && !isPickup);
+  const largeQuantityLines = cart.filter((line) => line.qty > ROUND_ITEM_MAX_QTY);
   // Counter-mode tenants (food trucks, mostrador) have no mains-together
   // semantics — items are prepared and handed over as they're ready. Hide the
   // picker and lock the mode to "asReady". Pickup orders behave the same way —
@@ -1108,7 +1110,7 @@ export function MenuClient({
     await sendToKitchen();
   }
 
-  async function sendToKitchen() {
+  async function sendToKitchen(quantitiesConfirmed = false) {
     if (readOnly || submitting || !cart.length) return;
     // También revisa carritos guardados antes de introducir este límite.
     // No recorta cantidades ni borra lo que el usuario había preparado.
@@ -1127,6 +1129,12 @@ export function MenuClient({
     if (operatorMode && staffReview && activeOrder && !reviewChoiceRef.current) {
       setReviewErr(null);
       setReviewOpen(true);
+      return;
+    }
+    // Confirmación por intento: cancelar conserva el carrito y un reintento
+    // vuelve a pedir revisión. Nunca se recuerda para cantidades futuras.
+    if (operatorMode && largeQuantityLines.length > 0 && !quantitiesConfirmed) {
+      setQuantityReviewOpen(true);
       return;
     }
     setSubmitting(true);
@@ -1793,7 +1801,7 @@ export function MenuClient({
               onRemove={removeLine}
               onNote={setLineNote}
               submitting={submitting}
-              onSend={sendToKitchen}
+              onSend={() => void sendToKitchen()}
               appendingTo={activeOrder ? displayOrderCode(activeOrder.shortCode) : null}
               split={!!activeOrder}
               servingMode={servingMode}
@@ -1857,6 +1865,61 @@ export function MenuClient({
           onChoose={chooseReview}
           onCancel={() => setReviewOpen(false)}
         />
+      )}
+
+      {quantityReviewOpen && operatorMode && !readOnly && (
+        <AppDialog
+          label={tMenu("highQuantityTitle")}
+          onClose={() => setQuantityReviewOpen(false)}
+          className="fixed inset-0 m-auto h-fit max-h-[90dvh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-3xl border border-hairline bg-paper p-0 text-ink shadow-xl"
+        >
+          <div className="p-5 sm:p-6">
+            <h3 className="font-display text-3xl tracking-[-0.015em]">
+              {tMenu("highQuantityTitle")}
+            </h3>
+            <p className="mt-2 text-sm leading-relaxed text-muted">
+              {tMenu("highQuantityBody", { max: ROUND_ITEM_MAX_QTY })}
+            </p>
+            <ul className="my-5 max-h-[40dvh] overflow-y-auto divide-y divide-hairline rounded-2xl border border-hairline bg-ivory px-4">
+              {largeQuantityLines.map((line) => {
+                const selections = formatLineSelections(line.selections, items.find((item) => item.id === line.menuItemId));
+                return (
+                  <li key={line.key} className="flex items-center justify-between gap-4 py-3">
+                    <div className="min-w-0 break-words">
+                      <div className="text-sm font-medium">{line.name}</div>
+                      {selections.length > 0 && <div className="mt-1 text-xs text-muted">{selections.join(" · ")}</div>}
+                      {line.notes && <div className="mt-1 text-xs text-muted">{line.notes}</div>}
+                    </div>
+                    <span className="shrink-0 rounded-xl bg-terracotta/10 px-3 py-2 text-sm font-semibold tabular-nums text-terracotta">
+                      {tMenu("highQuantityUnits", { qty: line.qty })}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setQuantityReviewOpen(false)}
+                className="min-h-12 flex-1 rounded-full border border-hairline px-4 text-sm font-medium"
+              >
+                {tMenu("highQuantityBack")}
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  setQuantityReviewOpen(false);
+                  void sendToKitchen(true);
+                }}
+                className="min-h-12 flex-1 rounded-full bg-terracotta px-4 text-sm font-medium text-paper disabled:opacity-60"
+              >
+                {tMenu(isCounter ? "highQuantityContinue" : "highQuantityConfirm")}
+              </button>
+            </div>
+          </div>
+        </AppDialog>
       )}
 
       {/* Pickup checkout sheet (prepay before kitchen) */}

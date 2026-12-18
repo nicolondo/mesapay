@@ -41,6 +41,10 @@ describe("opciones del análisis de ventas", () => {
       "aceites", "Ácidas", "nueces", "Ñame", "otro", "Vinos",
       "Vinos › Árabe", "Vinos › tempranillo", "Vinos blancos",
     ]);
+    for (const row of result.categoria) {
+      const src = options.categories.find((c) => c.id === row.value);
+      if (src?.parentLabel) expect(row.label).toBe(`${src.parentLabel} › ${src.label}`);
+    }
   });
 
   it("deduplica los ids para la consulta y conserva la selección explícita en el orden del enlace", () => {

@@ -19,7 +19,7 @@ function isHierarchical(choices: DimensionChoice[]): boolean {
 
 /** ¿Se puede marcar o desmarcar esta fila? (las heredadas y de contexto, no). */
 function selectable(row: FilterRow) {
-  return row.kind !== "option" || (!row.inherited && !row.contextOnly);
+  return row.kind !== "separator" && (row.kind !== "option" || (!row.inherited && !row.contextOnly));
 }
 
 /**
@@ -65,6 +65,9 @@ export function FilterOptionList({
       onKeyDown={onKeyDown}
     >
       {rows.map((row, i) => {
+        if (row.kind === "separator") {
+          return <hr key={`sep-${i}`} className="my-1 border-0 border-t border-op-border" role="presentation" />;
+        }
         const enabled = selectable(row);
         const checked = row.kind === "all" ? !draft.length
           : row.kind === "selected-hidden" ? true
@@ -158,8 +161,8 @@ export function SearchableDimensionFilter({
   });
 
   const rows = useMemo(
-    () => buildDimensionFilterRows({ choices, draft, query, hierarchical, allLabel: t(allLabelKey) }),
-    [choices, draft, hierarchical, query, t, allLabelKey],
+    () => buildDimensionFilterRows({ choices, draft, applied: selected, query, hierarchical, allLabel: t(allLabelKey) }),
+    [choices, draft, selected, hierarchical, query, t, allLabelKey],
   );
   const hiddenCount = rows.filter((r) => r.kind === "selected-hidden").length;
   const resultsCount = countFilterResults(rows);
@@ -178,6 +181,7 @@ export function SearchableDimensionFilter({
       setLimited(false);
       return;
     }
+    if (row.kind !== "option" && row.kind !== "selected-hidden") return;
     const next = toggleDraft(draft, row.choice, choices, { hierarchical, max: MAX_DIMENSION_FILTER_IDS });
     setLimited(next.limited);
     if (next.draft === draft) return;
@@ -236,7 +240,10 @@ export function SearchableDimensionFilter({
       className="mp-sales-field relative"
       ref={field}
       onBlur={(e) => {
-        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+        const next = e.relatedTarget;
+        // WebKit (iPhone/Safari) no enfoca el botón pulsado: manda el foco a un
+        // ancestro (p. ej. <main>). Cerrar aquí desmontaba el panel antes del click.
+        if (next && !e.currentTarget.contains(next) && !next.contains(e.currentTarget)) setOpen(false);
       }}
       onKeyDown={(e) => {
         if (open && e.key === "Escape") {
@@ -263,10 +270,16 @@ export function SearchableDimensionFilter({
             setActiveIndex(null);
             setLimited(false);
             setOpen(true);
-            queueMicrotask(() => searchRef.current?.focus());
+            queueMicrotask(() => {
+              searchRef.current?.focus();
+              if (listRef.current) listRef.current.scrollTop = 0;
+            });
             // En el celular el panel puede quedar por debajo del borde:
             // traerlo a la vista con «Limpiar» y «Aplicar».
-            requestAnimationFrame(() => panelRef.current?.scrollIntoView({ block: "nearest" }));
+            requestAnimationFrame(() => {
+              panelRef.current?.scrollIntoView({ block: "nearest" });
+              if (listRef.current) listRef.current.scrollTop = 0;
+            });
             return;
           }
           setOpen(false);

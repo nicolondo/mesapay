@@ -1,5 +1,7 @@
 "use client";
 import { displayOrderCode } from "@/lib/orderCode";
+import { ROUND_ITEM_MAX_QTY, roundItemMaxQty } from "@/lib/orders/roundLimits";
+import { orderSubmissionErrorKey } from "@/lib/orders/submissionError";
 import { startTransition } from "react";
 import { useApplePaySupport } from "@/lib/browser/capabilities";
 import { useChargeDeclineText } from "@/lib/useChargeDeclineText";
@@ -352,6 +354,7 @@ export function MenuClient({
   );
   const [showPickupSheet, setShowPickupSheet] = useState(false);
   const isPickup = !!pickup;
+  const maxQty = roundItemMaxQty(operatorMode && !isPickup);
   // Counter-mode tenants (food trucks, mostrador) have no mains-together
   // semantics — items are prepared and handed over as they're ready. Hide the
   // picker and lock the mode to "asReady". Pickup orders behave the same way —
@@ -920,6 +923,10 @@ export function MenuClient({
     const priceCents = effectiveItemPrice(item, selections);
     const key =
       item.id + "::" + JSON.stringify(selections) + "::" + (notes ?? "");
+    if ((cart.find((line) => line.key === key)?.qty ?? 0) + qty > maxQty) {
+      alert(tMenu("quantityLimit", { max: maxQty }));
+      return;
+    }
     setCart((prev) => {
       const ix = prev.findIndex((l) => l.key === key);
       if (ix >= 0) {
@@ -969,6 +976,10 @@ export function MenuClient({
     setCart((prev) => prev.filter((l) => l.key !== key));
   }
   function setQty(key: string, qty: number) {
+    if (qty > maxQty) {
+      alert(tMenu("quantityLimit", { max: maxQty }));
+      return;
+    }
     setCart((prev) =>
       prev
         .map((l) => (l.key === key ? { ...l, qty } : l))
@@ -1098,7 +1109,13 @@ export function MenuClient({
   }
 
   async function sendToKitchen() {
-    if (readOnly || !cart.length) return;
+    if (readOnly || submitting || !cart.length) return;
+    // También revisa carritos guardados antes de introducir este límite.
+    // No recorta cantidades ni borra lo que el usuario había preparado.
+    if (cart.some((line) => line.qty > maxQty)) {
+      alert(tMenu("quantityLimit", { max: maxQty }));
+      return;
+    }
     if (isPickup) {
       setShowPickupSheet(true);
       return;
@@ -1137,13 +1154,14 @@ export function MenuClient({
         }),
       });
       if (!res.ok) {
-        const j = (await res.json().catch(() => ({}))) as { error?: string };
+        const raw: unknown = await res.json().catch(() => null);
+        const j = raw && typeof raw === "object" ? raw as { error?: string; maxQty?: number } : {};
         // Cuenta ya facturada (factura antes de cobrar): no se le suman
         // platos. El staff la cobra y abre otra; el comensal le avisa.
         alert(
-          j.error === "order_invoiced"
-            ? tMenu(operatorMode ? "orderInvoicedStaff" : "orderInvoicedDiner")
-            : tMenu("sendError"),
+          j.error === "quantity_limit_exceeded"
+            ? tMenu("quantityLimit", { max: typeof j.maxQty === "number" ? j.maxQty : maxQty })
+            : tMenu(orderSubmissionErrorKey(res.status, j.error, operatorMode)),
         );
         return;
       }
@@ -1718,6 +1736,7 @@ export function MenuClient({
           // `item` (ver el useEffect de reset adentro); la imagen se intercambia
           // in situ, sin recarga visible → transición smooth.
           item={openItem}
+          maxQty={maxQty}
           readOnly={readOnly}
           hasPrev={!!prevItem}
           hasNext={!!nextItem}
@@ -1766,6 +1785,7 @@ export function MenuClient({
           {cart.length > 0 && (
             <CartBar
               lines={cart}
+              maxQty={maxQty}
               menuItems={items}
               subtotal={subtotal}
               totalQty={totalQty}
@@ -1870,6 +1890,7 @@ export function MenuClient({
 
 export function CartBar({
   lines,
+  maxQty = ROUND_ITEM_MAX_QTY,
   menuItems,
   subtotal,
   totalQty,
@@ -1888,6 +1909,7 @@ export function CartBar({
   onOpen,
 }: {
   lines: CartLine[];
+  maxQty?: number;
   // Used to resolve modifier labels for each line — `selections` only
   // carries IDs and option labels, not the human-friendly group name
   // ("Adicion") that we want to render in the cart.
@@ -2044,10 +2066,12 @@ export function CartBar({
                       >
                         −
                       </button>
-                      <span className="font-mono w-4 text-center">{l.qty}</span>
+                      <span className="font-mono min-w-4 text-center tabular-nums">{l.qty}</span>
                       <button
                         onClick={() => onQty(l.key, l.qty + 1)}
-                        className="w-7 h-7 rounded-full bg-ivory border border-hairline"
+                        disabled={l.qty >= maxQty}
+                        title={l.qty >= maxQty ? t("quantityLimit", { max: maxQty }) : undefined}
+                        className="w-7 h-7 rounded-full bg-ivory border border-hairline disabled:opacity-40"
                       >
                         +
                       </button>
@@ -2565,6 +2589,7 @@ function ItemCardEditorial({
 
 function ItemSheet({
   item,
+  maxQty = ROUND_ITEM_MAX_QTY,
   readOnly = false,
   hasPrev,
   hasNext,
@@ -2575,6 +2600,7 @@ function ItemSheet({
 }: {
   readOnly?: boolean;
   item: MenuItem;
+  maxQty?: number;
   hasPrev: boolean;
   hasNext: boolean;
   onPrev: () => void;
@@ -3077,8 +3103,10 @@ function ItemSheet({
               </button>
               <div className="font-mono w-6 text-center tabular">{qty}</div>
               <button
-                onClick={() => setQty((q) => q + 1)}
-                className="w-8 h-8 rounded-full hover:bg-cream"
+                onClick={() => setQty((q) => Math.min(maxQty, q + 1))}
+                disabled={qty >= maxQty}
+                title={qty >= maxQty ? t("quantityLimit", { max: maxQty }) : undefined}
+                className="w-8 h-8 rounded-full hover:bg-cream disabled:opacity-40"
               >
                 +
               </button>

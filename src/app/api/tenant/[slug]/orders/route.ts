@@ -21,14 +21,15 @@ import {
 } from "@/lib/modifiers";
 import { dinerBenefit } from "@/lib/dinerDiscount";
 import { applyCustomerDiscount } from "@/lib/customerDiscount";
-import { ROUND_ITEM_MAX_QTY } from "@/lib/orders/roundLimits";
+import { roundItemMaxQty } from "@/lib/orders/roundLimits";
+import { freeLineFits } from "@/lib/freeLineLimit";
 import { posAccess, posDenied } from "@/lib/pos/posPolicy";
 import { roundBodyHash } from "@/lib/pos/posRoundToken";
 import { ORDER_INVOICED, OrderInvoicedError } from "@/lib/orders/orderInvoicedError";
 
-const itemSchema = z.object({
+const itemSchema = (maxQty: number) => z.object({
   menuItemId: z.string().min(1),
-  qty: z.number().int().min(1).max(ROUND_ITEM_MAX_QTY),
+  qty: z.number().int().min(1).max(maxQty),
   // A radio modifier's value is the chosen option label (string).
   // A checkbox modifier's value is an array of zero or more labels.
   // The server validates types and ignores unknown options.
@@ -38,9 +39,9 @@ const itemSchema = z.object({
   notes: z.string().max(240).optional(),
 });
 
-const createSchema = z.object({
+const createSchema = (maxQty: number) => z.object({
   tableId: z.string().min(1),
-  items: z.array(itemSchema).min(1).max(100),
+  items: z.array(itemSchema(maxQty)).min(1).max(100),
   // If omitted, create a new order. Otherwise add a new round to an existing order.
   orderId: z.string().optional(),
   // Display name of the guest sending the round. Shown in the shared bill
@@ -92,8 +93,15 @@ async function POSTHandler(
   const placedBy = resolvePlacedBy(await getActiveContext(), tenant.id);
 
   const body = await req.json().catch(() => null);
-  const parsed = createSchema.safeParse(body);
+  const maxQty = roundItemMaxQty(placedBy !== null);
+  const parsed = createSchema(maxQty).safeParse(body);
   if (!parsed.success) {
+    const quantityExceeded = parsed.error.issues.some(
+      (issue) => issue.code === "too_big" && issue.path[0] === "items" && issue.path[2] === "qty",
+    );
+    if (quantityExceeded) {
+      return NextResponse.json({ error: "quantity_limit_exceeded", maxQty }, { status: 400 });
+    }
     return NextResponse.json({ error: "invalid payload" }, { status: 400 });
   }
 
@@ -227,6 +235,13 @@ async function POSTHandler(
   if (menuById.size !== menuIds.length) {
     return NextResponse.json(marked({ error: "invalid items" }, "attempt"), { status: 400 });
   }
+  // Precio real del catálogo y modificadores, nunca el total del navegador.
+  const pricedItems = parsed.data.items.map((item) => {
+    const menuItem = menuById.get(item.menuItemId)!;
+    const delta = computeSelectionsPriceDelta(normalizeModifiers(menuItem.modifiers), item.selections);
+    return { ...item, effectivePrice: Math.max(0, menuItem.priceCents + delta) };
+  });
+  const addedAmountCents = pricedItems.reduce((sum, item) => sum + item.effectivePrice * item.qty, 0);
 
   /**
    * LA FACTURA YA EMITIDA es un rechazo DEFINITIVO y posterior a la
@@ -281,6 +296,16 @@ async function POSTHandler(
     // Cuenta ya facturada (factura antes de cobrar): no se le suman platos.
     // 409 `order_invoiced` (secureApi) — lo nuevo va en otra cuenta.
     if (order) await assertOrderNotInvoicedInTx(tx, order.id);
+    // Mismo techo cobrable que las líneas libres, incluida la reserva para
+    // propina. Se comprueba bajo el bloqueo de la cuenta y ANTES de crear
+    // la orden/ronda: cantidades altas no pueden desbordar los Int de la DB.
+    if (!freeLineFits({
+      subtotalCents: order?.subtotalCents ?? 0,
+      taxCents: order?.taxCents ?? 0,
+      tipCents: order?.tipCents ?? 0,
+    }, { amountCents: addedAmountCents, taxKind: null, taxPct: null })) {
+      return "amount_limit" as const;
+    }
     // Se pacta una sola vez, al abrir. Otra ronda no sustituye al titular,
     // no relee la tasa ni reinstala un descuento retirado por el personal.
     const benefit = !order && diner
@@ -332,7 +357,7 @@ async function POSTHandler(
       },
     });
 
-    for (const it of parsed.data.items) {
+    for (const it of pricedItems) {
       const mi = menuById.get(it.menuItemId)!;
       // En una factura manual nadie prepara nada: estación "counter", el
       // mismo sello técnico que una línea libre (order-items/route.ts).
@@ -353,9 +378,6 @@ async function POSTHandler(
           : null;
       // Effective price = base + sum of selected modifier deltas. We
       // recompute server-side so a tampered cart can't undercharge.
-      const liveMods = normalizeModifiers(mi.modifiers);
-      const delta = computeSelectionsPriceDelta(liveMods, it.selections);
-      const effectivePrice = Math.max(0, mi.priceCents + delta);
       await tx.orderItem.create({
         data: {
           orderId: order.id,
@@ -363,7 +385,7 @@ async function POSTHandler(
           menuItemId: mi.id,
           qty: it.qty,
           nameSnapshot: mi.name,
-          priceCentsSnapshot: effectivePrice,
+          priceCentsSnapshot: it.effectivePrice,
           categoryKind: mi.category.kind,
           station,
           barSubStation,
@@ -451,6 +473,9 @@ async function POSTHandler(
     throw error;
   }
 
+  if (result === "amount_limit") {
+    return NextResponse.json(marked({ error: "order_amount_limit_exceeded" }, "attempt"), { status: 400 });
+  }
   if (result === "token_conflict") {
     return NextResponse.json(marked({ error: "round_token_conflict" }, "final"), { status: 409 });
   }

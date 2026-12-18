@@ -30,6 +30,8 @@ export type OpStep = "open" | "rename" | "round" | "total" | "discard";
 export const REJECT_CODES = [
   "invalid payload",
   "invalid items",
+  "quantity_limit_exceeded",
+  "order_amount_limit_exceeded",
   "invalid",
   "round_token_conflict",
   "pos_ticket_required",
@@ -182,6 +184,8 @@ export function classifyResponse(
 /** El mensaje que le toca a cada rechazo. Claves de `opPos`. */
 export function rejectMessageKey(code: string): string {
   if (code === "invalid items") return "errorItemsRejected";
+  if (code === "quantity_limit_exceeded") return "errorQuantityLimit";
+  if (code === "order_amount_limit_exceeded") return "errorAmountLimit";
   if (code === "round_token_conflict") return "errorSendConflict";
   if (code === "order_invoiced") return "errorInvoiced";
   if (code === "pos_disabled") return "errorPosOff";

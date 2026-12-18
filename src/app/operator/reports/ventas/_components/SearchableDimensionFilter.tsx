@@ -240,7 +240,10 @@ export function SearchableDimensionFilter({
       className="mp-sales-field relative"
       ref={field}
       onBlur={(e) => {
-        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+        const next = e.relatedTarget;
+        // WebKit (iPhone/Safari) no enfoca el botón pulsado: manda el foco a un
+        // ancestro (p. ej. <main>). Cerrar aquí desmontaba el panel antes del click.
+        if (next && !e.currentTarget.contains(next) && !next.contains(e.currentTarget)) setOpen(false);
       }}
       onKeyDown={(e) => {
         if (open && e.key === "Escape") {
@@ -347,7 +350,6 @@ export function SearchableDimensionFilter({
             <button
               type="button"
               className="mp-btn mp-btn--secondary min-h-10"
-              onPointerDown={(e) => e.preventDefault()}
               onClick={() => {
                 setDraft([]);
                 setLimited(false);
@@ -355,12 +357,7 @@ export function SearchableDimensionFilter({
             >
               {t(clearLabelKey)}
             </button>
-            <button
-              type="button"
-              className="mp-btn mp-btn--primary min-h-10"
-              onPointerDown={(e) => e.preventDefault()}
-              onClick={apply}
-            >
+            <button type="button" className="mp-btn mp-btn--primary min-h-10" onClick={apply}>
               {t("apply")}
             </button>
           </div>

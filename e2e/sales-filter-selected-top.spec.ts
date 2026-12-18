@@ -122,7 +122,19 @@ async function pointerActivate(locator: import("@playwright/test").Locator) {
 async function applyDimension(field: import("@playwright/test").Locator) {
   const applyBtn = field.getByRole("button", { name: "Aplicar" });
   await applyBtn.scrollIntoViewIfNeeded();
-  await applyBtn.click();
+  await pointerActivate(applyBtn);
+}
+
+async function tapPanelFooterGap(page: import("@playwright/test").Page, field: import("@playwright/test").Locator) {
+  const clear = field.getByRole("button", { name: "Limpiar" });
+  const apply = field.getByRole("button", { name: "Aplicar" });
+  const c = await clear.boundingBox();
+  const a = await apply.boundingBox();
+  if (!c || !a) throw new Error("footer buttons not visible");
+  const x = (c.x + c.width + a.x) / 2;
+  const y = c.y + c.height / 2;
+  if (test.info().project.name === "mobile") await page.touchscreen.tap(x, y);
+  else await page.mouse.click(x, y);
 }
 
 test("productos y categorías aplicados quedan arriba en el desplegable", async ({ page }) => {
@@ -154,6 +166,20 @@ test("productos y categorías aplicados quedan arriba en el desplegable", async 
     applyDimension(productField),
   ]);
   await expect(productTrigger).toContainText("2 productos");
+
+  await pointerActivate(productTrigger);
+  const clearBtn = productField.getByRole("button", { name: "Limpiar" });
+  await pointerActivate(clearBtn);
+  await expect(productField.locator("[role=dialog]")).toBeVisible();
+  await expect(productList.getByRole("option", { name: /Producto Zeta/ })).toHaveAttribute("aria-selected", "false");
+  await pick("Producto Zeta");
+  await tapPanelFooterGap(page, productField);
+  await expect(productField.locator("[role=dialog]")).toBeVisible();
+  await expect(productList.getByRole("option", { name: /Producto Zeta/ })).toHaveAttribute("aria-selected", "true");
+  await pointerActivate(page.getByText("Período", { exact: true }));
+  await expect(productField.locator("[role=dialog]")).toBeHidden();
+  await expect(productTrigger).toContainText("2 productos");
+  await page.keyboard.press("Escape");
 
   await pointerActivate(productTrigger);
   const productRows = productList.locator("[role=option]");

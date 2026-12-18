@@ -138,6 +138,79 @@ test("QR guest can order; forged access, demo payment and closed-order edits are
   expect(errors).toEqual([]);
 });
 
+test("staff sends large quantities once and preserves the cart after HTTP rejections", async ({ page }, testInfo) => {
+  const table = await db.table.create({
+    data: { restaurantId, number: 2, qrToken: randomUUID() },
+  });
+  await page.goto("/signin");
+  await page.locator('input[type="email"]').fill(email);
+  await page.locator('input[type="password"]').fill(password);
+  await page.locator('button[type="submit"]').first().click();
+  await page.waitForURL((u) => !u.pathname.startsWith("/signin"));
+
+  // Precio válido por unidad, pero el total no cabe: no se guarda ni una
+  // orden vacía y no se alcanza el marchado/impresión de cocina.
+  const expensiveItem = await db.menuItem.create({
+    data: {
+      restaurantId,
+      categoryId: (await db.menuItem.findUniqueOrThrow({ where: { id: menuItemId } })).categoryId,
+      name: "Producto para comprobar límite", priceCents: 3_200_000,
+    },
+  });
+  const tooLarge = await page.request.post(`/api/tenant/${slug}/orders`, {
+    data: { tableId: table.id, items: [{ menuItemId: expensiveItem.id, qty: 999 }] },
+  });
+  expect(tooLarge.status()).toBe(400);
+  expect(await tooLarge.json()).toMatchObject({ error: "order_amount_limit_exceeded" });
+  expect(await db.order.count({ where: { tableId: table.id } })).toBe(0);
+
+  const quantities = [35, 30, 19, 25];
+  const cartKey = `mesapay.cart.${table.id}`;
+  const cart = quantities.map((qty, i) => ({
+    key: `fixture-${i}`, menuItemId, name: "Plato de prueba", priceCents: 1_000_000,
+    qty, selections: {}, notes: `Grupo ${i + 1}`,
+  }));
+  await page.evaluate(({ key, lines }) => {
+    localStorage.setItem(key, JSON.stringify({ t: Date.now(), cart: lines }));
+  }, { key: cartKey, lines: cart });
+  await page.goto(`/t/${slug}/menu?table=${table.qrToken}&op=1`);
+  await page.getByRole("button", { name: /Ver y enviar pedido/ }).click();
+  const send = page.getByRole("button", { name: "Marchar orden", exact: true });
+  const apiPath = `**/api/tenant/${slug}/orders`;
+
+  for (const failure of [
+    { status: 400, body: { error: "quantity_limit_exceeded", maxQty: 20 }, message: "hasta 20 unidades" },
+    { status: 500, body: { error: "internal_error" }, message: "El servidor no confirmó" },
+  ]) {
+    await page.route(apiPath, (route) => route.fulfill({
+      status: failure.status, contentType: "application/json", body: JSON.stringify(failure.body),
+    }));
+    const dialogPromise = page.waitForEvent("dialog");
+    const clickPromise = send.click();
+    const dialog = await dialogPromise;
+    expect(dialog.message()).toContain(failure.message);
+    await dialog.accept();
+    await clickPromise;
+    await expect(send).toBeEnabled();
+    expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).cart.map((line: { qty: number }) => line.qty), cartKey)).toEqual(quantities);
+    expect(await db.order.count({ where: { tableId: table.id } })).toBe(0);
+    await page.unroute(apiPath);
+  }
+
+  await page.screenshot({ path: testInfo.outputPath("large-cart.png"), fullPage: true });
+  const responsePromise = page.waitForResponse((r) => r.url().endsWith(`/api/tenant/${slug}/orders`) && r.request().method() === "POST");
+  await send.click();
+  const response = await responsePromise;
+  expect(response.status()).toBe(200);
+  const { orderId } = await response.json();
+  const saved = await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { items: true, rounds: true } });
+  expect(saved.items.map((item) => item.qty).sort((a, b) => a - b)).toEqual([...quantities].sort((a, b) => a - b));
+  expect(saved.rounds).toHaveLength(1);
+  expect(saved.subtotalCents).toBe(109_000_000);
+  expect(saved.totalCents).toBe(109_000_000);
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), cartKey)).toBeNull();
+});
+
 test("operator records one verified reconciliation from the payment detail", async ({
   page,
 }, testInfo) => {

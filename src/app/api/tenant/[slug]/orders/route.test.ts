@@ -105,6 +105,7 @@ vi.mock("@/lib/orderReviewNotify", () => ({ notifyMeserosIfReviewNeeded: h.revie
 
 import { POST } from "./route";
 import { OrderInvoicedError } from "@/lib/orders/orderInvoicedError";
+import { ROUND_ITEM_MAX_QTY, STAFF_ROUND_ITEM_MAX_QTY } from "@/lib/orders/roundLimits";
 
 const send = () =>
   POST(
@@ -124,6 +125,103 @@ beforeEach(() => {
   h.created.items.length = 0;
   h.created.rounds.length = 0;
   h.activeContext.mockResolvedValue(null);
+});
+
+describe("POST /api/tenant/[slug]/orders — cantidades de grupos y eventos", () => {
+  const sendQuantities = (quantities: number[], extra: Record<string, unknown> = {}) => POST(
+    new Request("http://localhost/api/tenant/chefburger/orders?op=1", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ...extra,
+        tableId: "table-x",
+        items: quantities.map((qty, i) => ({ menuItemId: "item-lomo", qty, notes: `grupo ${i + 1}` })),
+      }),
+    }),
+    { params: Promise.resolve({ slug: "chefburger" }) },
+  );
+  const staff = (role: string, restaurantId: string | null = "rest-1") => ({
+    session: { user: { id: "staff-1", name: "Personal", email: "staff@example.test", role } },
+    restaurantId,
+    impersonating: role === "platform_admin",
+    groupId: null,
+  });
+  beforeEach(() => {
+    h.table.mockResolvedValue({ id: "table-x", restaurantId: "rest-1", number: 1, kind: "standard" });
+  });
+
+  it.each(["operator", "mesero", "platform_admin"])("%s puede enviar las cantidades de la captura sin recortarlas", async (role) => {
+    h.activeContext.mockResolvedValue(staff(role));
+    const res = await sendQuantities([35, 30, 19, 25]);
+    expect(res.status).toBe(200);
+    expect(h.created.items.map((item) => item.qty)).toEqual([35, 30, 19, 25]);
+    expect(h.created.rounds).toHaveLength(1);
+    expect(h.recompute).toHaveBeenCalledTimes(1);
+  });
+
+  it("el comensal conserva su máximo y recibe un motivo específico", async () => {
+    const res = await sendQuantities([35], { operatorMode: true, isStaff: true });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "quantity_limit_exceeded", maxQty: ROUND_ITEM_MAX_QTY });
+    expect(h.created.items).toHaveLength(0);
+    expect(h.created.rounds).toHaveLength(0);
+    expect(h.tickets).not.toHaveBeenCalled();
+  });
+
+  it.each(["rest-2", null])("la sesión de personal fuera del comercio (%s) no amplía el límite", async (restaurantId) => {
+    h.activeContext.mockResolvedValue(staff("operator", restaurantId));
+    const res = await sendQuantities([35]);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "quantity_limit_exceeded", maxQty: ROUND_ITEM_MAX_QTY });
+    expect(h.created.rounds).toHaveLength(0);
+  });
+
+  it("sigue aceptando el máximo del comensal", async () => {
+    const res = await sendQuantities([ROUND_ITEM_MAX_QTY]);
+    expect(res.status).toBe(200);
+    expect(h.created.items[0].qty).toBe(ROUND_ITEM_MAX_QTY);
+  });
+
+  it("el personal también tiene un máximo explícito, sin guardado parcial", async () => {
+    h.activeContext.mockResolvedValue(staff("operator"));
+    const res = await sendQuantities([35, STAFF_ROUND_ITEM_MAX_QTY + 1]);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "quantity_limit_exceeded", maxQty: STAFF_ROUND_ITEM_MAX_QTY });
+    expect(h.created.items).toHaveLength(0);
+    expect(h.created.rounds).toHaveLength(0);
+  });
+
+  it("rechaza importes fuera del techo cobrable antes de crear la orden o imprimir", async () => {
+    h.activeContext.mockResolvedValue(staff("operator"));
+    const res = await sendQuantities([STAFF_ROUND_ITEM_MAX_QTY]);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "order_amount_limit_exceeded" });
+    expect(h.tx.order.create).not.toHaveBeenCalled();
+    expect(h.created.items).toHaveLength(0);
+    expect(h.created.rounds).toHaveLength(0);
+    expect(h.tickets).not.toHaveBeenCalled();
+  });
+
+  it("el límite de importe considera el saldo previo, los impuestos y la propina", async () => {
+    h.activeContext.mockResolvedValue(staff("operator"));
+    h.tx.order.findUnique.mockResolvedValueOnce({
+      id: "order-1", restaurantId: "rest-1", tableId: "table-x", status: "placed",
+      subtotalCents: 1_400_000_000, taxCents: 80_000_000, tipCents: 10_000_000,
+    });
+    const res = await sendQuantities([35], { orderId: "order-1" });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "order_amount_limit_exceeded" });
+    expect(h.created.rounds).toHaveLength(0);
+    expect(h.recompute).not.toHaveBeenCalled();
+  });
+
+  it.each([0, -1, 1.5])("rechaza la cantidad inválida %s aunque sea personal", async (qty) => {
+    h.activeContext.mockResolvedValue(staff("operator"));
+    const res = await sendQuantities([qty]);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "invalid payload" });
+    expect(h.created.items).toHaveLength(0);
+  });
 });
 
 /**

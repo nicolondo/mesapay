@@ -93,13 +93,21 @@ describe("filtros desde la URL", () => {
 });
 
 describe("eje de tiempo (hora del pedido / hora del pago)", () => {
-  it("por defecto es la hora del pedido y no ensucia la URL", () => {
+  it("por defecto es la hora del pedido; salesHref escribe periodo=mes si no hay más params", () => {
     expect(parse("").axis).toBe("pedido");
     expect(parse("tiempo=pedido").axis).toBe("pedido");
-    expect(salesHref(parse("tiempo=pedido"))).toBe("/operator/reports/ventas");
-    expect(salesHref(parse(""))).toBe("/operator/reports/ventas");
+    expect(salesHref(parse("tiempo=pedido"))).toBe("/operator/reports/ventas?periodo=mes");
+    expect(salesHref(parse(""))).toBe("/operator/reports/ventas?periodo=mes");
     expect(salesHref(parse("periodo=30d"))).toBe("/operator/reports/ventas?periodo=30d");
-    expect(salesHref(parse("periodo=mes"))).toBe("/operator/reports/ventas");
+    expect(salesHref(parse("periodo=mes"))).toBe("/operator/reports/ventas?periodo=mes");
+  });
+
+  it("PeriodMemory: volver a valores por defecto debe dejar consulta (no ruta vacía)", () => {
+    const fromPago = parse("periodo=mes&tiempo=pago");
+    const reset = parseSalesFilters(new URLSearchParams(salesHref({ ...fromPago, axis: "pedido" }).split("?")[1] ?? ""));
+    expect(reset).toMatchObject({ period: "mes", axis: "pedido" });
+    expect(salesHref(reset)).toBe("/operator/reports/ventas?periodo=mes");
+    expect(salesHref(reset)).not.toBe("/operator/reports/ventas");
   });
 
   it("la hora del pago queda recordada en la URL y sobrevive a filtros, drill y migas", () => {
@@ -178,8 +186,8 @@ describe("drill-down y migas", () => {
     const crumbs = breadcrumbs(f);
     expect(crumbs.map((c) => c.kind)).toEqual(["root", "period", "period", "categoria", "producto"]);
     expect(crumbs.map((c) => c.href)).toEqual([
-      "/operator/reports/ventas",
-      "/operator/reports/ventas",
+      "/operator/reports/ventas?periodo=mes",
+      "/operator/reports/ventas?periodo=mes",
       "/operator/reports/ventas?periodo=rango&desde=2026-10-14&hasta=2026-10-14&origen=mes",
       "/operator/reports/ventas?periodo=rango&desde=2026-10-14&hasta=2026-10-14&origen=mes&categoria=c1",
       "/operator/reports/ventas?periodo=rango&desde=2026-10-14&hasta=2026-10-14&origen=mes&categoria=c1&producto=p1",

@@ -47,6 +47,7 @@ describe("sales period memory", () => {
 
   it("leaves any explicit URL and the default selection alone", () => {
     expect(restoredPeriodHref("comparar=no", save("periodo=mes"), now)).toBeNull();
+    expect(restoredPeriodHref("periodo=mes", save("tiempo=pago"), now)).toBeNull();
     expect(restoredPeriodHref("", save("periodo=30d"), now)).toBeNull();
     expect(restoredPeriodHref("", save(""), now)).toBeNull();
   });

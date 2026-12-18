@@ -34,10 +34,11 @@ describe("filtros desde la URL", () => {
     expect(hasItemFilter(parse("categoria="))).toBe(false);
   });
 
-  it("sin parámetros: últimos 30 días contra el período anterior, granularidad automática, por hora del pedido", () => {
+  it("sin parámetros: mes en curso contra el período anterior, granularidad automática, por hora del pedido", () => {
     const f = parse("");
-    expect(f).toMatchObject({ period: "30d", compare: "anterior", granularity: "auto", axis: "pedido", dims: {}, dimOrder: [] });
-    expect(resolveRange(f, "2026-10-31")).toEqual({ from: "2026-10-02", to: "2026-10-31" });
+    expect(f).toMatchObject({ period: "mes", compare: "anterior", granularity: "auto", axis: "pedido", dims: {}, dimOrder: [] });
+    expect(parseSalesFilters({})).toMatchObject({ period: "mes" });
+    expect(resolveRange(f, "2026-10-31")).toEqual({ from: "2026-10-01", to: "2026-10-31" });
   });
 
   it("lee presets, rango, comparación, granularidad y dimensiones", () => {
@@ -74,11 +75,11 @@ describe("filtros desde la URL", () => {
 
   it("descarta lo que no valida en vez de romper", () => {
     const f = parse("periodo=siempre&comparar=nunca&agrupar=minuto&canal=domicilio&pago=bitcoin&dia=8&hora=24&mesero=<script>&mesa=a%20b");
-    expect(f).toMatchObject({ period: "30d", compare: "anterior", granularity: "auto", dims: {}, dimOrder: [] });
+    expect(f).toMatchObject({ period: "mes", compare: "anterior", granularity: "auto", dims: {}, dimOrder: [] });
   });
 
   it("un rango inválido cae al período por defecto; uno al revés se ordena; uno enorme se acota", () => {
-    expect(parse("desde=2026-02-30&hasta=2026-03-01").period).toBe("30d");
+    expect(parse("desde=2026-02-30&hasta=2026-03-01").period).toBe("mes");
     expect(normalizeRange("2026-10-31", "2026-10-01")).toEqual({ from: "2026-10-01", to: "2026-10-31" });
     expect(normalizeRange("2020-01-01", "2026-10-31")).toEqual({ from: "2024-10-30", to: "2026-10-31" });
   });
@@ -95,13 +96,16 @@ describe("eje de tiempo (hora del pedido / hora del pago)", () => {
   it("por defecto es la hora del pedido y no ensucia la URL", () => {
     expect(parse("").axis).toBe("pedido");
     expect(parse("tiempo=pedido").axis).toBe("pedido");
-    expect(salesHref(parse("tiempo=pedido"))).toBe("/operator/reports/ventas?periodo=30d");
+    expect(salesHref(parse("tiempo=pedido"))).toBe("/operator/reports/ventas");
+    expect(salesHref(parse(""))).toBe("/operator/reports/ventas");
+    expect(salesHref(parse("periodo=30d"))).toBe("/operator/reports/ventas?periodo=30d");
+    expect(salesHref(parse("periodo=mes"))).toBe("/operator/reports/ventas");
   });
 
   it("la hora del pago queda recordada en la URL y sobrevive a filtros, drill y migas", () => {
     const f = parse("tiempo=pago&periodo=mes");
     expect(f.axis).toBe("pago");
-    expect(salesHref(f)).toBe("/operator/reports/ventas?periodo=mes&tiempo=pago");
+    expect(salesHref(f)).toBe("/operator/reports/ventas?tiempo=pago");
     expect(withDimension(f, "hora", 21).axis).toBe("pago");
     expect(drillToRange(f, { from: "2026-10-14", to: "2026-10-14" }).axis).toBe("pago");
     expect(breadcrumbs(withDimension(f, "mesero", "u1")).every((c) => c.href.includes("tiempo=pago"))).toBe(true);
@@ -134,7 +138,7 @@ describe("filtros hacia la URL", () => {
 
   it("cambiar de período limpia el drill y la granularidad, pero deja las dimensiones", () => {
     const f = withPeriod(parse("periodo=rango&desde=2026-10-14&hasta=2026-10-14&origen=30d&agrupar=hora&mesero=u1"), "mes");
-    expect(salesHref(f)).toBe("/operator/reports/ventas?periodo=mes&mesero=u1");
+    expect(salesHref(f)).toBe("/operator/reports/ventas?mesero=u1");
   });
 
   it("detecta los filtros por línea (producto o categoría)", () => {
@@ -149,7 +153,7 @@ describe("drill-down y migas", () => {
     const base = parse("periodo=mes&mesero=u1");
     const day = drillToRange(base, { from: "2026-10-14", to: "2026-10-14" });
     expect(salesHref(day)).toBe("/operator/reports/ventas?periodo=rango&desde=2026-10-14&hasta=2026-10-14&origen=mes&mesero=u1");
-    expect(salesHref(backToOrigin(day)!)).toBe("/operator/reports/ventas?periodo=mes&mesero=u1");
+    expect(salesHref(backToOrigin(day)!)).toBe("/operator/reports/ventas?mesero=u1");
   });
 
   it("un drill dentro de otro conserva el origen más alto", () => {
@@ -174,8 +178,8 @@ describe("drill-down y migas", () => {
     const crumbs = breadcrumbs(f);
     expect(crumbs.map((c) => c.kind)).toEqual(["root", "period", "period", "categoria", "producto"]);
     expect(crumbs.map((c) => c.href)).toEqual([
-      "/operator/reports/ventas?periodo=30d",
-      "/operator/reports/ventas?periodo=mes",
+      "/operator/reports/ventas",
+      "/operator/reports/ventas",
       "/operator/reports/ventas?periodo=rango&desde=2026-10-14&hasta=2026-10-14&origen=mes",
       "/operator/reports/ventas?periodo=rango&desde=2026-10-14&hasta=2026-10-14&origen=mes&categoria=c1",
       "/operator/reports/ventas?periodo=rango&desde=2026-10-14&hasta=2026-10-14&origen=mes&categoria=c1&producto=p1",

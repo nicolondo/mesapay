@@ -1,9 +1,10 @@
-import { parsePeriodToken, parseSalesFilters, periodToken, salesHref, DEFAULT_PERIOD, DEFAULT_TIME_AXIS, TIME_AXES, type SalesFilters } from "./filters";
+import { parseSalesFilters, salesHref, DEFAULT_PERIOD, DEFAULT_TIME_AXIS, TIME_AXES, type SalesFilters } from "./filters";
 
 const MAX_AGE = 30 * 86_400_000;
 
 export function serializePeriod(filters: SalesFilters, now: number): string {
-  return JSON.stringify({ period: periodToken(filters), axis: filters.axis, categories: filters.dims.categoria, savedAt: now });
+  // El período no se persiste: al volver sin query en la URL siempre queda el mes en curso.
+  return JSON.stringify({ axis: filters.axis, categories: filters.dims.categoria, savedAt: now });
 }
 
 export function restoredPeriodHref(search: string, stored: string | null, now: number, categoryIds: readonly string[] = []): string | null {
@@ -11,17 +12,17 @@ export function restoredPeriodHref(search: string, stored: string | null, now: n
   try {
     const value = JSON.parse(stored);
     if (!value || !Number.isSafeInteger(value.savedAt) || value.savedAt > now ||
-        now - value.savedAt > MAX_AGE || !TIME_AXES.includes(value.axis) ||
-        typeof value.period !== "string") return null;
-    const selection = parsePeriodToken(value.period);
-    if (!selection || periodToken(selection) !== value.period) return null;
+        now - value.savedAt > MAX_AGE || !TIME_AXES.includes(value.axis)) return null;
     const available = new Set(categoryIds);
     const categories = Array.isArray(value.categories)
       ? value.categories.filter((id: unknown): id is string => typeof id === "string" && available.has(id))
       : [];
-    const filters = parseSalesFilters({ categoria: categories });
-    if (!filters.dims.categoria && selection.period === DEFAULT_PERIOD && value.axis === DEFAULT_TIME_AXIS) return null;
-    return salesHref({ ...filters, ...selection, axis: value.axis });
+    if (value.axis === DEFAULT_TIME_AXIS && categories.length === 0) return null;
+    const filters = parseSalesFilters({
+      categoria: categories.length ? categories : undefined,
+      tiempo: value.axis !== DEFAULT_TIME_AXIS ? value.axis : undefined,
+    });
+    return salesHref({ ...filters, period: DEFAULT_PERIOD, desde: null, hasta: null, origen: null });
   } catch {
     return null;
   }

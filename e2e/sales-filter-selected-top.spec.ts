@@ -73,7 +73,7 @@ test.beforeAll(async () => {
     data: { restaurantId, slug: "sub-jugos", label: "Sub jugos", parentId: bebidas.id },
   });
   const names = ["Producto Alfa", "Producto Medio", "Producto Zeta", "Producto Último"];
-  const paidAt = new Date("2025-12-12T12:00:00-05:00");
+  const paidAt = new Date("2026-12-12T12:00:00-05:00");
   for (const name of names) {
     const item = await db!.menuItem.create({
       data: { restaurantId, categoryId: category.id, name, priceCents: 500_000, available: true },
@@ -93,6 +93,42 @@ test.afterAll(async () => {
   }
 });
 
+function salesFilters(page: import("@playwright/test").Page) {
+  return page.locator("section.mp-sales-filters").first();
+}
+
+async function ensureMoreFiltersOpen(page: import("@playwright/test").Page) {
+  const section = salesFilters(page);
+  await expect(section).toBeVisible({ timeout: 30_000 });
+  const dims = section.locator(".mp-sales-dims");
+  if (await dims.isHidden()) {
+    await page.getByRole("button", { name: /Más filtros/ }).click();
+  }
+  await expect(dims).toBeVisible({ timeout: 15_000 });
+}
+
+function dimensionField(page: import("@playwright/test").Page, label: "Producto" | "Categoría") {
+  return salesFilters(page).locator(".mp-sales-dims .mp-sales-field").filter({
+    has: page.locator("span", { hasText: label, exact: true }),
+  });
+}
+
+async function pointerActivate(locator: import("@playwright/test").Locator) {
+  await locator.scrollIntoViewIfNeeded();
+  if (test.info().project.name === "mobile") await locator.tap();
+  else await locator.click();
+}
+
+async function applyDimension(field: import("@playwright/test").Locator) {
+  if (test.info().project.name === "mobile") {
+    await field.locator('input[type="search"]').press("Enter");
+  } else {
+    const applyBtn = field.getByRole("button", { name: "Aplicar" });
+    await applyBtn.scrollIntoViewIfNeeded();
+    await applyBtn.click();
+  }
+}
+
 test("productos y categorías aplicados quedan arriba en el desplegable", async ({ page }) => {
   test.skip(!isolated || !email || !password, "Requires local app, validation DB and credentials");
   test.setTimeout(180_000);
@@ -104,45 +140,52 @@ test("productos y categorías aplicados quedan arriba en el desplegable", async 
   });
   expect(response.ok()).toBe(true);
   await page.goto(sales);
+  await ensureMoreFiltersOpen(page);
 
-  const productField = page.locator(".mp-sales-field", { has: page.getByText("Producto", { exact: true }) });
+  const productField = dimensionField(page, "Producto");
   const productTrigger = productField.getByRole("button").first();
-  await productTrigger.click();
+  await pointerActivate(productTrigger);
   const productList = productField.locator("[role=listbox]");
-  await productList.locator("[role=option]", { hasText: "Producto Zeta" }).click();
-  await productList.locator("[role=option]", { hasText: "Producto Último" }).click();
-  await productField.getByRole("button", { name: "Aplicar" }).click();
-  await expect(page).toHaveURL(/producto=/);
+  const pick = async (name: string) => {
+    const row = productList.getByRole("option", { name: new RegExp(name) });
+    await pointerActivate(row);
+    await expect(row).toHaveAttribute("aria-selected", "true");
+  };
+  await pick("Producto Zeta");
+  await pick("Producto Último");
+  await Promise.all([page.waitForURL(/producto=/, { timeout: 20_000 }), applyDimension(productField)]);
   await expect(productTrigger).toContainText("2 productos");
 
-  await productTrigger.click();
+  await pointerActivate(productTrigger);
   const productRows = productList.locator("[role=option]");
   await expect(productRows.nth(1)).toContainText("Producto Último");
   await expect(productRows.nth(2)).toContainText("Producto Zeta");
-  await productList.locator("[role=option]", { hasText: "Producto Alfa" }).click();
+  await pointerActivate(productList.getByRole("option", { name: /Producto Alfa/ }));
   await expect(productRows.nth(1)).toContainText("Producto Último");
-  await productField.getByRole("button", { name: "Aplicar" }).click();
+  await applyDimension(productField);
   await expect(productTrigger).toContainText("3 productos");
-  await productTrigger.click();
+  await pointerActivate(productTrigger);
   await expect(productRows.nth(1)).toContainText("Producto Alfa");
   await expect(productRows.nth(2)).toContainText("Producto Último");
   await expect(productRows.nth(3)).toContainText("Producto Zeta");
-  await productField.getByRole("button", { name: "Aplicar" }).click();
+  await applyDimension(productField);
 
-  await productTrigger.click();
+  await pointerActivate(productTrigger);
   await page.keyboard.press("ArrowDown");
   await expect(productList.locator("[role=option][tabindex='0']")).toBeVisible();
   await page.keyboard.press("Escape");
 
-  const categoryField = page.locator(".mp-sales-field", { has: page.getByText("Categoría", { exact: true }) });
+  const categoryField = dimensionField(page, "Categoría");
   const categoryTrigger = categoryField.getByRole("button").first();
-  await categoryTrigger.click();
+  await pointerActivate(categoryTrigger);
   const categoryList = categoryField.locator("[role=listbox]");
-  await categoryList.locator("[role=option]", { hasText: "Sub jugos" }).click();
-  await categoryField.getByRole("button", { name: "Aplicar" }).click();
-  await categoryTrigger.click();
+  const subJugos = categoryList.getByRole("option", { name: /Sub jugos/ });
+  await pointerActivate(subJugos);
+  await Promise.all([page.waitForURL(/categoria=/, { timeout: 20_000 }), applyDimension(categoryField)]);
+  await pointerActivate(categoryTrigger);
   const catRows = categoryList.locator("[role=option]");
-  await expect(catRows.nth(1)).toContainText("Bebidas");
-  await expect(catRows.nth(2)).toContainText("Sub jugos");
+  await expect(catRows.nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(catRows.nth(1)).toContainText("Sub jugos");
+  await expect(catRows.nth(1)).not.toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");
 });

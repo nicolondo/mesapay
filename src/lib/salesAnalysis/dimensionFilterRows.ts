@@ -39,25 +39,29 @@ function hierarchicalOptions(choices: DimensionChoice[], draft: string[], allowe
   return result;
 }
 
-function pinnedIds(applied: string[], choices: DimensionChoice[], hierarchical: boolean): {
-  pinned: Set<string>;
-  contextParents: Set<string>;
-} {
+function pinnedIds(applied: string[], choices: DimensionChoice[], hierarchical: boolean): Set<string> {
   const appliedSet = new Set(applied);
   const pinned = new Set<string>();
-  const contextParents = new Set<string>();
   if (!hierarchical) {
     for (const id of applied) pinned.add(id);
-    return { pinned, contextParents };
+    return pinned;
   }
   for (const choice of choices) {
     if (appliedSet.has(choice.value)) pinned.add(choice.value);
     if (choice.parentId && appliedSet.has(choice.parentId)) pinned.add(choice.value);
-    if (choice.parentId && appliedSet.has(choice.value) && !appliedSet.has(choice.parentId)) {
-      contextParents.add(choice.parentId);
-    }
   }
-  return { pinned, contextParents };
+  return pinned;
+}
+
+/** Sección superior sin búsqueda: sólo aplicadas (sin padres de contexto). */
+function flatPinnedOptions(choices: DimensionChoice[], draft: string[], pinned: Set<string>): FilterRow[] {
+  const result: FilterRow[] = [];
+  for (const choice of choices) {
+    if (!pinned.has(choice.value)) continue;
+    const inherited = choice.parentId !== null && draft.includes(choice.parentId);
+    result.push({ kind: "option", choice, inherited, contextOnly: false });
+  }
+  return result;
 }
 
 export function buildDimensionFilterRows({
@@ -102,7 +106,7 @@ export function buildDimensionFilterRows({
 
   if (!q) {
     result.push({ kind: "all", choice: { value: "", label: allLabel, parentId: null }, inherited: false, contextOnly: false });
-    const { pinned } = pinnedIds(applied ?? [], choices, hierarchical);
+    const pinned = pinnedIds(applied ?? [], choices, hierarchical);
     if (!hierarchical) {
       const pinnedChoices = choices.filter((c) => pinned.has(c.value));
       const restChoices = choices.filter((c) => !pinned.has(c.value));
@@ -118,7 +122,7 @@ export function buildDimensionFilterRows({
     const unpinned = new Set(choices.map((c) => c.value));
     for (const id of pinned) unpinned.delete(id);
     // Los padres de contexto en la zona superior siguen siendo opciones normales abajo.
-    const pinnedRows = hierarchicalOptions(choices, draft, pinned);
+    const pinnedRows = flatPinnedOptions(choices, draft, pinned);
     const restRows = hierarchicalOptions(choices, draft, unpinned);
     result.push(...pinnedRows);
     if (pinnedRows.length > 0 && restRows.length > 0) result.push({ kind: "separator" });

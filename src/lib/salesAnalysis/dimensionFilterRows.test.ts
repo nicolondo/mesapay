@@ -101,10 +101,10 @@ describe("seleccionados aplicados arriba (sin búsqueda)", () => {
     expect(optionRows(rows).map((r) => r.choice.value)).toEqual(["m", "z", "a"]);
   });
 
-  it("padre aplicado sube con hijas heredadas; hija sola sube con padre de contexto", () => {
+  it("padre aplicado sube con hijas heredadas; hija sola sólo sube la hija", () => {
     const categories = [
       { value: "parent", label: "Bebidas", parentId: null },
-      { value: "child", label: "Jugos", parentId: "parent" },
+      { value: "child", label: "Bebidas › Jugos", parentId: "parent" },
       { value: "other", label: "Postres", parentId: null },
     ];
     const withParent = buildDimensionFilterRows({
@@ -130,8 +130,8 @@ describe("seleccionados aplicados arriba (sin búsqueda)", () => {
     const sep = withChild.findIndex((r) => r.kind === "separator");
     const pinned = optionRows(withChild.slice(0, sep));
     const below = optionRows(withChild.slice(sep + 1));
-    expect(pinned.map((r) => r.choice.label)).toEqual(["Bebidas", "Jugos"]);
-    expect(pinned.find((o) => o.choice.value === "parent")?.contextOnly).toBe(true);
+    expect(pinned.map((r) => r.choice.value)).toEqual(["child"]);
+    expect(pinned.every((o) => !o.contextOnly)).toBe(true);
     expect(below.some((o) => o.choice.value === "parent" && !o.contextOnly)).toBe(true);
     expect(below.map((r) => r.choice.label)).toEqual(["Bebidas", "Postres"]);
     expect(withChild.some((r) => r.kind === "separator")).toBe(true);
@@ -140,8 +140,8 @@ describe("seleccionados aplicados arriba (sin búsqueda)", () => {
   it("hija aplicada sola: el padre sigue seleccionable abajo; padre aplicado no repite hijas abajo", () => {
     const tree = [
       { value: "bebidas", label: "Bebidas", parentId: null },
-      { value: "sub-jugos", label: "Sub jugos", parentId: "bebidas" },
-      { value: "sub-gaseosas", label: "Sub gaseosas", parentId: "bebidas" },
+      { value: "sub-jugos", label: "Bebidas › Sub jugos", parentId: "bebidas" },
+      { value: "sub-gaseosas", label: "Bebidas › Sub gaseosas", parentId: "bebidas" },
       { value: "comidas", label: "Comidas", parentId: null },
     ];
     const childAlone = buildDimensionFilterRows({
@@ -153,6 +153,8 @@ describe("seleccionados aplicados arriba (sin búsqueda)", () => {
       allLabel: "Todas",
     });
     const sep1 = childAlone.findIndex((r) => r.kind === "separator");
+    const pinnedAlone = optionRows(childAlone.slice(0, sep1));
+    expect(pinnedAlone.map((r) => r.choice.value)).toEqual(["sub-jugos"]);
     const below = childAlone.slice(sep1 + 1);
     expect(below.some((r) => r.kind === "option" && r.choice.value === "bebidas" && !r.contextOnly)).toBe(true);
     expect(below.filter((r) => r.kind === "option" && r.choice.value === "sub-jugos")).toHaveLength(0);
@@ -177,9 +179,9 @@ describe("seleccionados aplicados arriba (sin búsqueda)", () => {
 
     const twoBranches = [
       { value: "bebidas", label: "Bebidas", parentId: null },
-      { value: "sub-jugos", label: "Sub jugos", parentId: "bebidas" },
+      { value: "sub-jugos", label: "Bebidas › Sub jugos", parentId: "bebidas" },
       { value: "postres", label: "Postres", parentId: null },
-      { value: "sub-tortas", label: "Sub tortas", parentId: "postres" },
+      { value: "sub-tortas", label: "Postres › Sub tortas", parentId: "postres" },
     ];
     const twoKids = buildDimensionFilterRows({
       choices: twoBranches,
@@ -191,7 +193,7 @@ describe("seleccionados aplicados arriba (sin búsqueda)", () => {
     });
     const sep3 = twoKids.findIndex((r) => r.kind === "separator");
     const pinnedOpts = optionRows(twoKids.slice(0, sep3));
-    expect(pinnedOpts.map((r) => r.choice.value)).toEqual(["bebidas", "sub-jugos", "postres", "sub-tortas"]);
+    expect(pinnedOpts.map((r) => r.choice.value)).toEqual(["sub-jugos", "sub-tortas"]);
     const belowTwo = optionRows(twoKids.slice(sep3 + 1));
     expect(belowTwo.every((o) => !["sub-jugos", "sub-tortas"].includes(o.choice.value))).toBe(true);
     expect(toggleDraft(["sub-jugos"], twoBranches[0]!, twoBranches, { hierarchical: true, max: 64 }).draft).toEqual(["bebidas"]);

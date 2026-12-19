@@ -2,7 +2,19 @@ import { Prisma, type WaEffort } from "@prisma/client";
 import { z } from "zod";
 import { encrypt, tryDecrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
-import { followUpApiStatus, lockFollowUpSettings, resetFollowUpApiFailures, updateFollowUpSettings } from "../agent/followUpPolicy";
+import { followUpApiStatus, lockFollowUpSettings, resetFollowUpApiFailures, storedSales, updateFollowUpSettings } from "../agent/followUpPolicy";
+import { clearAllSummaries, hasSummaryTriggers, SUMMARY_DAILY_MAX, summaryChats, summaryUsage } from "../agent/summary";
+import { lockChatIds } from "../store/locks";
+import { hasSalesTrigger, salesWindows, salesWindowsSchema } from "../agent/salesPolicy";
+import { reschedules, salesChanges } from "../agent/salesConfig";
+
+const salesSchema = z.object({
+  enabled: z.boolean(), opening: z.boolean(), halfOpen: z.boolean(),
+  days: z.array(z.number().int().min(1).max(60)).min(1).max(3), close: z.boolean(), closeDay: z.number().int().min(2).max(120),
+  windows: salesWindowsSchema, dailyCap: z.number().int().min(1).max(50),
+  spacingMin: z.number().int().min(1).max(60), spacingMax: z.number().int().min(1).max(60),
+}).strict();
+
 import { readConnection, writeConnection } from "../store/connection";
 import { HEARTBEAT_STALE_MS } from "./connectionState";
 import { PanelError, rethrowStoreError } from "./errors";
@@ -76,14 +88,34 @@ export const settingsSchema = z.object({
   followUpNeedsApproval: z.boolean().optional(),
   followUpBase: followUpBaseSchema.optional(),
   confirmAutoSend: z.literal(true).optional(),
+  // Opcionales: una pestaña anterior a los resúmenes no los cambia.
+  summariesEnabled: z.boolean().optional(),
+  summaryDailyLimit: z.number().int().min(0).max(SUMMARY_DAILY_MAX).optional(),
+  // Venta proactiva (apagada). Opcional: una pestaña anterior no la cambia.
+  // El panel la manda sólo si el dueño la cambió, con `salesBase` (lo que vio):
+  // si lo guardado ya es otro, 409 sin escribir nada.
+  sales: salesSchema.optional(),
+  salesBase: salesSchema.optional(),
+  /** Confirmación explícita de los riesgos; la primera vez que se activa. */
+  confirmSalesRisk: z.literal(true).optional(),
 }).strict().refine(value => value.maxDebounceSeconds >= value.debounceSeconds, { path: ["maxDebounceSeconds"] });
 
 type ParsedSettings = z.infer<typeof settingsSchema>;
-export type SettingsInput = Omit<ParsedSettings, "followUpDays" | "followUpNeedsApproval" | "followUpBase" | "confirmAutoSend"> & {
+export type SettingsInput = Omit<ParsedSettings, "followUpDays" | "followUpNeedsApproval" | "followUpBase" | "confirmAutoSend"
+  | "summariesEnabled" | "summaryDailyLimit"> & {
   followUpDays: number[];
   followUpNeedsApproval: boolean;
+  /** Resumen cifrado por chat para el agente (apagado por defecto). */
+  summariesEnabled: boolean;
+  summaryDailyLimit: number;
 };
+export type SalesView = z.infer<typeof salesSchema> & { riskAccepted: boolean;
+  /** «missing»: falta el disparador ampliado a venta; no se programa ni envía nada. */
+  trigger: "ok" | "missing" };
 export type AgentSettings = SettingsInput & {
+  sales: SalesView;
+  /** Contactos de venta pendientes (propuestos o en cola sin enviar) que cancelaría cambiar el calendario. */
+  pendingSales: number;
   /** Estado del agente para seguimientos (p. ej. «api_4xx»: detenidos por errores del servicio de IA). */
   followUpApi: FollowUpApiStatus;
   followUpBlockedAt: string | null;
@@ -92,6 +124,10 @@ export type AgentSettings = SettingsInput & {
   approvedFactsVersion: number;
   agentEnabled: boolean;
   agentAvailable: boolean;
+  /** Resúmenes actualizados hoy (día del negocio). */
+  summariesToday: number;
+  /** «missing»: faltan los disparadores del resumen; los resúmenes no se usan. */
+  summaryTriggers: "ok" | "missing";
 };
 
 async function ensureSettings() {
@@ -124,18 +160,21 @@ function editable(row: SettingsRow): SettingsInput {
     // Una lista guardada fuera de rango la trata el agente como apagada.
     followUpDays: followUpDaysSchema.safeParse(row.followUpDays).success ? row.followUpDays : [],
     followUpNeedsApproval: row.followUpNeedsApproval,
+    summariesEnabled: row.summariesEnabled,
+    summaryDailyLimit: row.summaryDailyLimit,
   };
 }
 
-/** Lo mismo que cancela el agente al cambiar las esperas o reanudar (restartSilence). */
+/** Lo mismo que cancela el agente al cambiar las esperas o reanudar (restartSilence: sólo soporte). */
 function pendingFollowUpCount() {
   return db.waOutbox.count({
-    where: { status: { in: ["proposed", "queued"] }, socketWriteAt: null, agentRun: { trigger: "followup" } },
+    where: { status: { in: ["proposed", "queued"] }, socketWriteAt: null, agentRun: { trigger: "followup", mode: "support" } },
   });
 }
 
 export async function readSettings(): Promise<AgentSettings> {
   const [row, connection, pending] = await Promise.all([ensureSettings(), readConnection(), pendingFollowUpCount()]);
+  const summaries = await summaryUsage();
   return {
     ...editable(row),
     followUpApi: await followUpApiStatus(row),
@@ -144,6 +183,17 @@ export async function readSettings(): Promise<AgentSettings> {
     approvedFactsVersion: row.approvedFactsVersion,
     agentEnabled: connection.agentEnabled,
     agentAvailable: WHATSAPP_AGENT_AVAILABLE,
+    summariesToday: summaries.today,
+    summaryTriggers: await hasSummaryTriggers() ? "ok" : "missing",
+    sales: {
+      enabled: row.salesFollowUpEnabled, riskAccepted: !!row.salesRiskAcceptedAt, opening: row.salesOpening,
+      halfOpen: row.salesHalfOpen, days: row.salesFollowUpDays, close: row.salesClose, closeDay: row.salesCloseDay,
+      windows: salesWindows(row.salesWindows), dailyCap: row.salesDailyCap,
+      spacingMin: row.salesSpacingMinMinutes, spacingMax: row.salesSpacingMaxMinutes,
+      trigger: await hasSalesTrigger(db) ? "ok" : "missing",
+    },
+    pendingSales: await db.waOutbox.count({ where: { status: { in: ["proposed", "queued", "sending"] }, socketWriteAt: null,
+      agentRun: { trigger: "followup", mode: "sales" } } }),
   };
 }
 
@@ -173,13 +223,18 @@ export function invalidFields(error: z.ZodError): string[] {
 export async function updateSettings(input: unknown) {
   const parsed = settingsSchema.safeParse(input);
   if (!parsed.success) throw new PanelError("invalid", invalidFields(parsed.error));
-  const { confirmAutoSend, followUpBase, followUpDays: daysIn, followUpNeedsApproval: approvalIn, ...data } = parsed.data;
+  const { confirmAutoSend, followUpBase, followUpDays: daysIn, followUpNeedsApproval: approvalIn, sales, salesBase, confirmSalesRisk,
+    ...data } = parsed.data;
   const touchesFollowUp = daysIn !== undefined || approvalIn !== undefined;
   if (touchesFollowUp && !followUpBase) throw new PanelError("invalid", ["followUpBase"]);
   await ensureSettings();
   const changed = await storeTransaction(async tx => {
     await lockFollowUpSettings(tx);
-    const current = editable(await tx.waAgentSettings.findUniqueOrThrow({ where: { id: "platform" } }));
+    const row = await tx.waAgentSettings.findUniqueOrThrow({ where: { id: "platform" } });
+    const current = editable(row);
+    // Venta: otra pestaña la cambió después de que el dueño la leyera.
+    if (salesBase && salesChanges(storedSales(row), salesBase).length) throw new PanelError("settings_conflict");
+    const salesReschedules = !!sales && reschedules(salesChanges(storedSales(row), sales));
     const followUpChange: { followUpDays?: number[]; followUpNeedsApproval?: boolean } = {};
     if (touchesFollowUp && followUpBase) {
       // Otra pestaña o un formulario viejo: no pisar lo que el dueño ve distinto.
@@ -195,11 +250,43 @@ export async function updateSettings(input: unknown) {
       if (!sameDays(days, current.followUpDays)) followUpChange.followUpDays = days;
       if (needsApproval !== current.followUpNeedsApproval) followUpChange.followUpNeedsApproval = needsApproval;
     }
-    const next = { ...data, agentName: data.agentName || null };
+    const next = {
+      ...data, agentName: data.agentName || null,
+      summariesEnabled: data.summariesEnabled ?? current.summariesEnabled,
+      summaryDailyLimit: data.summaryDailyLimit ?? current.summaryDailyLimit,
+    };
     const others = (Object.keys(next) as (keyof typeof next)[])
       .filter(key => JSON.stringify(next[key]) !== JSON.stringify(current[key]));
-    // Sólo updateFollowUpSettings del agente escribe los dos campos de seguimiento.
-    if (Object.keys(followUpChange).length) await updateFollowUpSettings(tx, followUpChange);
+    const toggled = current.summariesEnabled !== next.summariesEnabled;
+    const disabling = current.summariesEnabled && !next.summariesEnabled;
+    // locks.ts: antes de escribir, bloquear en orden de id la UNIÓN de todos
+    // los chats que tocarán el reinicio de seguimientos y el borrado de
+    // resúmenes. Dos conjuntos bloqueados por separado se cruzaban con una
+    // fusión (40P01).
+    const sets = [
+      ...(followUpChange.followUpDays ? [Prisma.sql`(c."agentMode" = 'support' OR EXISTS (SELECT 1 FROM "WaOutbox" o
+        WHERE o."chatId" = c.id AND o.status IN ('proposed', 'queued') AND o."socketWriteAt" IS NULL
+          AND EXISTS (SELECT 1 FROM "WaAgentRun" r WHERE r.id = o."agentRunId" AND r.trigger = 'followup')))`] : []),
+      ...(disabling ? [summaryChats] : []),
+      // Los mismos chats que reinicia restartSales (venta con fecha o con un contacto sin enviar).
+      ...(salesReschedules ? [Prisma.sql`((c."agentMode" = 'sales' AND c."nextFollowUpAt" IS NOT NULL) OR EXISTS (SELECT 1 FROM "WaOutbox" o
+        WHERE o."chatId" = c.id AND o.status IN ('proposed', 'queued', 'sending') AND o."socketWriteAt" IS NULL
+          AND EXISTS (SELECT 1 FROM "WaAgentRun" r WHERE r.id = o."agentRunId" AND r.trigger = 'followup' AND r.mode = 'sales')))`] : []),
+    ];
+    // Una sola selección de padres; lo posterior se limita a `locked` (locks.ts).
+    const locked = sets.length ? await lockChatIds(tx, Prisma.join(sets, " OR ")) : [];
+    // Sólo updateFollowUpSettings del agente escribe los campos de seguimiento y de venta.
+    let salesChanged = false;
+    if (Object.keys(followUpChange).length || sales) {
+      try {
+        ({ salesChanged } = await updateFollowUpSettings(tx,
+          { ...followUpChange, ...(sales ? { sales: { ...sales, acceptRisk: confirmSalesRisk } } : {}) }, locked));
+      } catch (error) {
+        if (error instanceof RangeError && error.message === "WA_SALES_RISK_NOT_ACCEPTED") throw new PanelError("invalid", ["salesRisk"]);
+        if (error instanceof RangeError && error.message === "WA_INVALID_SALES_SETTINGS") throw new PanelError("invalid", ["sales"]);
+        throw error;
+      }
+    }
     if (others.length) {
       const { businessHours: hours, approvedFacts, ...rest } = next;
       await tx.waAgentSettings.update({
@@ -209,10 +296,14 @@ export async function updateSettings(input: unknown) {
           approvedFactsEnc: approvedFacts ? encrypt(approvedFacts) : null,
           businessHours: hours as Prisma.InputJsonValue,
           ...(others.includes("approvedFacts") ? { approvedFactsVersion: { increment: 1 } } : {}),
+          // Nueva época: ningún trabajo de resumen anterior al cambio se guarda.
+          ...(toggled ? { summaryGeneration: { increment: 1 } } : {}),
         },
       });
+      // Apagar los resúmenes borra los guardados (minimización de datos).
+      if (disabling) await clearAllSummaries(tx, locked);
     }
-    return [...others, ...Object.keys(followUpChange)] as string[];
+    return [...others, ...Object.keys(followUpChange), ...(salesChanged ? ["sales"] : [])] as string[];
   });
   return { changed, settings: await readSettings() };
 }

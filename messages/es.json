@@ -50,7 +50,8 @@
     "incompatibleDetail": "Respuesta del proveedor: {detail}",
     "missingEmail": "{usage} no puede usar {preferred}. No hay una alternativa compatible de la misma familia.",
     "waWarning": "Repite la evaluación de WhatsApp antes de confiar en el nuevo modelo.",
-    "reviewEmail": "Revisa los modelos de IA en la configuración de plataforma de Admin."
+    "reviewEmail": "Revisa los modelos de IA en la configuración de plataforma de Admin.",
+    "whatsappSummary": "Resúmenes de WhatsApp"
   },
   "restaurantWelcome": {
     "createdTitle": "Tu restaurante está creado",
@@ -13437,7 +13438,12 @@
       "followUpStopped": "Seguimientos detenidos: revísalos en Ajustes",
       "followUpInFlight": "Seguimiento en camino",
       "excludeHint": "Deja de guardar este chat en MESAPAY: borra aquí sus mensajes guardados, cancela lo pendiente y apaga el agente. En WhatsApp no cambia nada ni se avisa al contacto; puedes volver a incluirlo desde el filtro «Excluido».",
-      "noPhone": "Este chat aún no tiene número: el agente no puede responderlo hasta que WhatsApp lo entregue."
+      "noPhone": "Este chat aún no tiene número: el agente no puede responderlo hasta que WhatsApp lo entregue.",
+      "salesNext": "Próximo contacto de venta ({kind}): {date}",
+      "salesPending": "Contacto de venta ({kind}) esperando tu aprobación en Propuestas",
+      "salesInFlight": "Contacto de venta en camino",
+      "salesClosed": "Sin más contactos de venta hasta que el cliente escriba",
+      "salesNone": "Sin contactos de venta programados"
     },
     "author": {
       "contact": "Contacto",
@@ -13544,7 +13550,16 @@
       "followUpBadge": "Seguimiento",
       "followUpSilence": "{days, plural, =0 {Sin mensajes desde hoy} one {Lleva # día sin mensajes} other {Lleva # días sin mensajes}}",
       "followUpRejectHelp": "Si lo descartas, no se le volverá a proponer un seguimiento hasta que el cliente escriba.",
-      "followUpRejected": "Seguimiento descartado. No se le volverá a proponer hasta que el cliente escriba."
+      "followUpRejected": "Seguimiento descartado. No se le volverá a proponer hasta que el cliente escriba.",
+      "sales": {
+        "sales_opening": "Primer contacto",
+        "sales_half_open": "Conversación a medias",
+        "sales_no_reply": "Sin respuesta",
+        "sales_close": "Cierre",
+        "rejected": "Propuesta descartada. No se volverá a proponer otro contacto de venta hasta que el cliente escriba.",
+        "rejectHelp": "Si la descartas, no se propondrá otro contacto de venta hasta que el cliente escriba.",
+        "editHelp": "El texto que edites sale tal cual, sin las comprobaciones automáticas de venta: no incluyas precios, porcentajes ni otros enlaces."
+      }
     },
     "settings": {
       "title": "Ajustes del agente",
@@ -13678,7 +13693,63 @@
         "madrid": "hora de España (Madrid)",
         "utc": "hora universal (UTC)"
       },
-      "mediaFull": "Los audios e imágenes guardados llegaron al límite de {limit} GB: el historial ya no se descarga solo. Lo que llega en vivo y lo que pidas desde un chat sí se descarga."
+      "mediaFull": "Los audios e imágenes guardados llegaron al límite de {limit} GB: el historial ya no se descarga solo. Lo que llega en vivo y lo que pidas desde un chat sí se descarga.",
+      "summaries": {
+        "title": "Resumen de cada cliente",
+        "help": "El agente guarda un resumen cifrado de cada chat largo (quién es, su negocio, qué necesita, dudas, pendientes y último tema) y lo lee en lugar de los mensajes antiguos. Así gasta menos y no olvida lo que se habló hace tiempo. Se actualiza cada 20 mensajes nuevos, solo en chats con más de 40 mensajes y con el agente en venta o soporte. Si un resumen falla, el agente usa el hilo como siempre.",
+        "toggle": "Resumir los chats largos",
+        "offNote": "Al desactivarlos se borran los resúmenes guardados.",
+        "limit": "Resúmenes por día",
+        "limitHelp": "Máximo de actualizaciones de resúmenes en un día. Con 0 no se actualizan.",
+        "today": "Hoy: {count, plural, =0 {ningún resumen actualizado} one {# resumen actualizado} other {# resúmenes actualizados}}",
+        "installIssue": "Los resúmenes están detenidos: falta una protección de la base de datos que se instala al desplegar. El agente sigue respondiendo con el hilo completo. Avisa al equipo técnico."
+      },
+      "sales": {
+        "title": "Seguimiento en venta",
+        "help": "El agente puede escribir a los chats en modo venta: un primer mensaje al pasar el chat a venta, retomar una pregunta nuestra que quedó sin respuesta y hasta tres contactos si el cliente no responde, más un cierre. Solo a quien ya te escribió alguna vez, dentro de las franjas y con tope diario. Cualquier respuesta del cliente reinicia la cuenta.",
+        "risksTitle": "Antes de activarlo, ten en cuenta dos riesgos",
+        "riskLine": "La línea se conecta con un cliente de WhatsApp no oficial. Escribir a quien no responde aumenta los reportes y el riesgo de que WhatsApp bloquee el número.",
+        "riskLaw": "Escribir con fines comerciales puede requerir la autorización del contacto según la Ley 1581 de 2012 de protección de datos. Está pendiente de revisión legal: confirma con tu asesor antes de usarlo.",
+        "toggle": "Escribir de forma proactiva a los chats en venta",
+        "approval": "Pedir mi aprobación antes de enviar (obligatorio)",
+        "approvalHelp": "Cada mensaje de venta llega primero a Propuestas y solo sale si lo apruebas. En esta versión no hay envío automático.",
+        "opening": "Primer mensaje al pasar un chat a venta",
+        "halfOpen": "Retomar al día hábil siguiente una pregunta nuestra que quedó sin respuesta",
+        "daysLabel": "Contactos si no responde",
+        "daysHelp": "Días sin respuesta para cada contacto (hasta 3, crecientes, de 1 a 60). Retomar una pregunta pendiente cuenta como el primero.",
+        "dayLabel": "Contacto {n}: días sin respuesta",
+        "close": "Enviar un mensaje breve de cierre",
+        "closeDay": "Día del cierre",
+        "closeDayHelp": "Después ya no se escribe hasta que el cliente responda y el CRM recibe una nota de lead frío.",
+        "dailyCap": "Contactos de venta por día",
+        "dailyCapHelp": "Separado del límite de seguimientos de soporte. De 1 a 50.",
+        "spacing": "Separación entre envíos (minutos)",
+        "spacingMin": "Separación mínima en minutos",
+        "spacingMax": "Separación máxima en minutos",
+        "spacingHelp": "Se elige al azar entre los dos valores.",
+        "windows": "Franjas de envío",
+        "windowsHelp": "Días y horas, en la zona horaria del negocio, en que pueden salir los mensajes de venta.",
+        "weekday": {
+          "1": "Lun",
+          "2": "Mar",
+          "3": "Mié",
+          "4": "Jue",
+          "5": "Vie",
+          "6": "Sáb",
+          "7": "Dom"
+        },
+        "rangeStart": "Inicio de la franja {n}",
+        "rangeEnd": "Fin de la franja {n}",
+        "addRange": "Añadir otra franja",
+        "pending": "{count, plural, one {Hay # contacto de venta pendiente: cambiar el calendario lo cancela.} other {Hay # contactos de venta pendientes: cambiar el calendario los cancela.}}",
+        "confirmTitle": "¿Activar el seguimiento en venta?",
+        "confirmBody": "Confirmo que entiendo los riesgos: el cliente de WhatsApp no es oficial y el número puede ser bloqueado, y el uso comercial puede requerir la autorización de cada contacto (Ley 1581, pendiente de revisión legal). Todos los mensajes llegarán primero a Propuestas.",
+        "confirmLabel": "Entiendo los riesgos y quiero activarlo",
+        "installIssue": "El seguimiento en venta está detenido: falta una protección de la base de datos que se instala al desplegar. No se propone ni envía ningún contacto de venta. Avisa al equipo técnico.",
+        "stopped": "El {date} el seguimiento se detuvo por un error del servicio de IA, también el de venta: no se propone ningún contacto. Cuando el servicio funcione de nuevo, reanúdalo. Reanudar no cancela los contactos de venta que ya están en Propuestas.",
+        "cancelTitle": "¿Cancelar los contactos de venta pendientes?",
+        "cancelSaveBody": "Cambiar el calendario, las franjas o el interruptor cancela {count, plural, one {el contacto de venta pendiente} other {los # contactos de venta pendientes}} (en Propuestas o por enviar). Las fechas se recalculan con la nueva configuración."
+      }
     },
     "help": "Cómo funciona",
     "modeShort": {
@@ -13750,6 +13821,22 @@
         "old": "Es del historial antiguo: no se descarga solo.",
         "expired": "WhatsApp ya no lo tiene en sus servidores: se lo pediremos a tu teléfono.",
         "retry_later": "Se pidieron muchos archivos al teléfono en la última hora. Inténtalo más tarde."
+      }
+    },
+    "summary": {
+      "title": "Resumen del cliente",
+      "updated": "Actualizado: {time}",
+      "empty": "Aún sin resumen. Se crea cuando el chat supera los 40 mensajes.",
+      "note": "Lo redacta la IA a partir del chat. Puede contener errores y no aprueba precios ni compromisos.",
+      "fields": {
+        "quien": "Quién es",
+        "negocio": "Negocio",
+        "necesidad": "Qué necesita",
+        "objeciones": "Dudas u objeciones",
+        "pendienteNuestro": "Pendiente nuestro",
+        "pendienteCliente": "Pendiente del cliente",
+        "estado": "Estado",
+        "ultimoTema": "Último tema"
       }
     }
   },

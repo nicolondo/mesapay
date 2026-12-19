@@ -5,7 +5,7 @@ const base: SettingsForm = {
   agentName: "", effort: "medium", maxRunsPerHour: "12", maxRepliesPerWindow: "5", loopWindowMinutes: "10",
   debounceSeconds: "20", maxDebounceSeconds: "90", pauseHoursAfterHuman: "", dailyBudgetRuns: "300",
   start: "07:00", end: "22:00", timeZone: "America/Bogota", markReadOnReply: true, approvedFacts: "",
-  followUpOn: false, followUpDays: [], followUpNeedsApproval: true,
+  followUpOn: false, followUpDays: [], followUpNeedsApproval: true, summariesEnabled: false, summaryDailyLimit: "100",
 };
 
 describe("validación de Ajustes por campo", () => {
@@ -28,6 +28,18 @@ describe("validación de Ajustes por campo", () => {
       .toEqual({ ok: false, errors: { maxRepliesPerWindow: "range", loopWindowMinutes: "range", maxDebounceSeconds: "maxBelowMin", start: "required", end: "time", agentName: "tooLong" } });
     expect(validateSettingsForm({ ...base, maxRunsPerHour: "0", agentName: "Laura\tX" }))
       .toEqual({ ok: false, errors: { maxRunsPerHour: "range", agentName: "singleLine" } });
+  });
+});
+
+describe("resúmenes por chat", () => {
+  it("apagados por defecto y con el tope diario como número", () => {
+    expect(validateSettingsForm(base)).toEqual({ ok: true, value: expect.objectContaining({ summariesEnabled: false, summaryDailyLimit: 100 }) });
+    expect(validateSettingsForm({ ...base, summariesEnabled: true, summaryDailyLimit: "0" })).toEqual({ ok: true,
+      value: expect.objectContaining({ summariesEnabled: true, summaryDailyLimit: 0 }) });
+  });
+  it("el tope diario es obligatorio y está acotado como en el servidor", () => {
+    expect(validateSettingsForm({ ...base, summaryDailyLimit: "" })).toEqual({ ok: false, errors: { summaryDailyLimit: "required" } });
+    expect(validateSettingsForm({ ...base, summaryDailyLimit: "1001" })).toEqual({ ok: false, errors: { summaryDailyLimit: "range" } });
   });
 });
 

@@ -7,7 +7,7 @@ import type { Locale } from "@/i18n/config";
 import type { WaEffort } from "@prisma/client";
 import { ApiError, api, errorCode, type AgentSettings, type AgentUsage } from "./client";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { FOLLOW_UP_MAX, followUpSave, validateSettingsForm, validFollowUpDay, type FollowUpBase, type SettingsField, type SettingsForm } from "./settingsForm";
+import { FOLLOW_UP_MAX, followUpSave, salesSave, validateSalesForm, validateSettingsForm, validFollowUpDay, type FollowUpBase, type SalesField, type SalesForm, type SettingsField, type SettingsForm } from "./settingsForm";
 
 // Zonas horarias ofrecidas, con su nombre legible en el catálogo (el
 // servidor acepta cualquier zona IANA válida).
@@ -21,7 +21,7 @@ const EFFORTS: WaEffort[] = ["low", "medium", "high", "xhigh", "max"];
 
 const FIELD_ORDER: SettingsField[] = [
   "agentName", "approvedFacts", "start", "end", "timeZone", "debounceSeconds", "maxDebounceSeconds", "pauseHoursAfterHuman",
-  "maxRunsPerHour", "maxRepliesPerWindow", "loopWindowMinutes", "dailyBudgetRuns", "followUpDays",
+  "maxRunsPerHour", "maxRepliesPerWindow", "loopWindowMinutes", "dailyBudgetRuns", "summaryDailyLimit", "followUpDays",
 ];
 // Primer intervalo que se propone al encender el seguimiento.
 const DEFAULT_FOLLOW_UP_DAY = "3";
@@ -31,7 +31,17 @@ const inputId = (field: SettingsField) => `wa-${field}`;
 type MediaStorage = { usedBytes: number; limitBytes: number; full: boolean };
 type Loaded = AgentSettings & { usage: AgentUsage; media?: MediaStorage };
 type ErrorKey = SettingsField | "followUpNeedsApproval" | "followUpBase";
-type SaveFlags = { auto: boolean; cancel: boolean };
+type ResumeSection = "sales" | "support";
+type SaveFlags = { auto: boolean; cancel: boolean; salesRisk?: boolean; salesCancel?: boolean };
+const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const;
+
+function toSalesForm(s: AgentSettings["sales"]): SalesForm {
+  return {
+    enabled: s.enabled, opening: s.opening, halfOpen: s.halfOpen, days: s.days.map(String), close: s.close,
+    closeDay: String(s.closeDay), weekdays: s.windows.days, ranges: s.windows.ranges.map(r => ({ ...r })),
+    dailyCap: String(s.dailyCap), spacingMin: String(s.spacingMin), spacingMax: String(s.spacingMax),
+  };
+}
 
 /**
  * Aviso de la sección de seguimiento según el estado que da el agente.
@@ -69,6 +79,8 @@ function toForm(s: AgentSettings): SettingsForm {
     followUpOn: s.followUpDays.length > 0,
     followUpDays: s.followUpDays.length ? s.followUpDays.map(String) : [DEFAULT_FOLLOW_UP_DAY],
     followUpNeedsApproval: s.followUpNeedsApproval,
+    summariesEnabled: s.summariesEnabled,
+    summaryDailyLimit: String(s.summaryDailyLimit),
   };
 }
 
@@ -91,16 +103,18 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
   const [switchError, setSwitchError] = useState<string | null>(null);
   // Diálogos de confirmación: envío automático (desde la casilla o al guardar) y
   // cancelación de seguimientos pendientes (al guardar otras esperas o al reanudar).
-  const [confirm, setConfirm] = useState<null | { kind: "auto-checkbox" } | { kind: "auto-save" | "cancel-save"; flags: SaveFlags } | { kind: "cancel-resume" }>(null);
+  const [confirm, setConfirm] = useState<null | { kind: "auto-checkbox" } | { kind: "auto-save" | "cancel-save" | "sales-risk" | "sales-cancel-save"; flags: SaveFlags } | { kind: "cancel-resume"; section: ResumeSection }>(null);
+  const [sales, setSales] = useState<SalesForm | null>(null);
+  const [salesErrors, setSalesErrors] = useState<Partial<Record<SalesField, string>>>({});
   // El dueño ya confirmó el envío automático en este formulario (casilla o guardado).
   const [autoConfirmed, setAutoConfirmed] = useState(false);
   const [resuming, setResuming] = useState(false);
-  const [resumeNotice, setResumeNotice] = useState<string | null>(null);
+  const [resumeNotice, setResumeNotice] = useState<{ section: ResumeSection; text: string } | null>(null);
 
   useEffect(() => {
     let active = true;
     api<Loaded>("settings")
-      .then(value => { if (active) { setSettings(value); setForm(toForm(value)); } })
+      .then(value => { if (active) { setSettings(value); setForm(toForm(value)); setSales(toSalesForm(value.sales)); } })
       .catch(e => { if (active) setError(t(`errors.${errorCode(e)}`)); });
     return () => { active = false; };
   }, [t]);
@@ -147,16 +161,37 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
       return;
     }
     const { followUpDays, followUpNeedsApproval, ...core } = result.value;
+    // Venta: apagada y sin tocar, se reenvía lo guardado aunque el formulario oculto no valide.
+    const salesResult = sales && sales.enabled ? validateSalesForm(sales) : null;
+    if (salesResult && !salesResult.ok) {
+      setSalesErrors(Object.fromEntries(Object.entries(salesResult.errors).map(([k, code]) => [k, t(`settings.errors.${code}`)])));
+      setError(t("settings.fixErrors"));
+      requestAnimationFrame(() => document.getElementById(`wa-sales-${Object.keys(salesResult.errors)[0]}`)?.focus());
+      return;
+    }
+    const saved = settings.sales;
+    const riskAccepted = saved.riskAccepted;
+    const stored = { enabled: saved.enabled, opening: saved.opening, halfOpen: saved.halfOpen, days: saved.days, close: saved.close,
+      closeDay: saved.closeDay, windows: saved.windows, dailyCap: saved.dailyCap, spacingMin: saved.spacingMin, spacingMax: saved.spacingMax };
+    const salesValue = salesResult?.ok ? salesResult.value : { ...stored, enabled: false };
+    // Sólo si cambió de valor (B1): guardar otro ajuste nunca toca la venta.
+    const salesPlan = salesSave(salesValue, stored, settings.pendingSales);
+    // Primera activación: confirmar los riesgos de forma explícita.
+    if (salesValue.enabled && !riskAccepted && !flags.salesRisk) { setConfirm({ kind: "sales-risk", flags }); return; }
     const plan = followUpSave({ followUpDays, followUpNeedsApproval }, base);
     // Antes de guardar: confirmar el envío automático y, si hay, la cancelación de lo pendiente.
     if (plan.needsAutoConfirm && !flags.auto) { setConfirm({ kind: "auto-save", flags }); return; }
     if (plan.daysChanged && settings.pendingFollowUps > 0 && !flags.cancel) { setConfirm({ kind: "cancel-save", flags }); return; }
+    if (salesPlan.needsCancelConfirm && !flags.salesCancel) { setConfirm({ kind: "sales-cancel-save", flags }); return; }
     setSaving(true); setError(null); setSaved(false); setErrors({});
     try {
-      const body = { ...core, ...plan.body, ...(plan.needsAutoConfirm ? { confirmAutoSend: true } : {}) };
+      const body = { ...core, ...plan.body, ...(plan.needsAutoConfirm ? { confirmAutoSend: true } : {}),
+        ...salesPlan.body, ...(flags.salesRisk ? { confirmSalesRisk: true } : {}) };
       const value = await api<AgentSettings>("settings", { method: "PUT", body });
       setSettings(current => current && { ...current, ...value });
       setForm(toForm(value));
+      setSales(toSalesForm(value.sales));
+      setSalesErrors({});
       setAutoConfirmed(false);
       setSaved(true);
     } catch (e) {
@@ -175,14 +210,20 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
   }
 
   // Reanudar los seguimientos detenidos por el servicio de IA (acción aparte de Guardar).
-  async function resumeFollowUps() {
+  function requestResume(section: ResumeSection) {
+    if (settings && settings.pendingFollowUps > 0) setConfirm({ kind: "cancel-resume", section });
+    else void resumeFollowUps(section);
+  }
+
+  async function resumeFollowUps(section: ResumeSection) {
     setResuming(true); setResumeNotice(null);
     try {
       const value = await api<AgentSettings>("settings/follow-up", { method: "POST", body: { action: "resume" } });
-      setSettings(current => current && { ...current, followUpApi: value.followUpApi, followUpBlockedAt: value.followUpBlockedAt, pendingFollowUps: value.pendingFollowUps });
-      setResumeNotice(t("settings.followUp.resumed"));
+      setSettings(current => current && { ...current, followUpApi: value.followUpApi, followUpBlockedAt: value.followUpBlockedAt,
+        pendingFollowUps: value.pendingFollowUps, pendingSales: value.pendingSales });
+      setResumeNotice({ section, text: t("settings.followUp.resumed") });
     } catch (e) {
-      setResumeNotice(t(`errors.${errorCode(e)}`));
+      setResumeNotice({ section, text: t(`errors.${errorCode(e)}`) });
     } finally {
       setResuming(false);
     }
@@ -354,6 +395,164 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
         <p id="wa-read-help" className="text-sm text-op-muted">{t("settings.markReadHelp")}</p>
       </section>
 
+      <section className="wa-card space-y-3" aria-labelledby="wa-summaries-title">
+        <div>
+          <h3 id="wa-summaries-title" className="font-medium">{t("settings.summaries.title")}</h3>
+          <p className="mt-1 text-sm text-op-muted" id="wa-summaries-help">{t("settings.summaries.help")}</p>
+        </div>
+        <label className="wa-check-label">
+          <input id="wa-summariesEnabled" type="checkbox" className="wa-check" checked={form.summariesEnabled}
+            aria-describedby="wa-summaries-help wa-summaries-note" onChange={e => set("summariesEnabled", e.target.checked)} />
+          <span>{t("settings.summaries.toggle")}</span>
+        </label>
+        <p id="wa-summaries-note" className="text-sm text-op-muted">{t("settings.summaries.offNote")}</p>
+        <div className="wa-grid">
+          {NumberInput("summaryDailyLimit", t("settings.summaries.limit"), t("settings.summaries.limitHelp"))}
+        </div>
+        {settings.summariesEnabled && settings.summaryTriggers === "missing" && (
+          <div className="wa-banner wa-banner--warn wa-followup-stopped" role="status">
+            <p>{t("settings.summaries.installIssue")}</p>
+          </div>
+        )}
+        {settings.summariesEnabled && (
+          <p className="text-xs text-op-muted" role="status">{t("settings.summaries.today", { count: settings.summariesToday })}</p>
+        )}
+      </section>
+
+      {sales && (
+        <section className="wa-card wa-sales space-y-3" aria-labelledby="wa-sales-title">
+          <div>
+            <h3 id="wa-sales-title" className="font-medium">{t("settings.sales.title")}</h3>
+            <p className="mt-1 text-sm text-op-muted" id="wa-sales-help">{t("settings.sales.help")}</p>
+          </div>
+          <div className="wa-banner wa-banner--warn wa-followup-stopped" role="note" id="wa-sales-risks">
+            <div className="space-y-1">
+              <p className="font-medium">{t("settings.sales.risksTitle")}</p>
+              <p>{t("settings.sales.riskLine")}</p>
+              <p>{t("settings.sales.riskLaw")}</p>
+            </div>
+          </div>
+          {settings.sales.enabled && settings.sales.trigger === "missing" && (
+            <div className="wa-banner wa-banner--warn wa-followup-stopped" role="status">
+              <p>{t("settings.sales.installIssue")}</p>
+            </div>
+          )}
+          {/* Los errores del servicio de IA detienen soporte y venta a la vez: el mismo aviso y la misma reanudación. */}
+          {settings.sales.enabled && followUpNotice(settings.followUpApi) === "stopped" && (
+            <div className="wa-banner wa-banner--warn wa-followup-stopped" role="status">
+              <p>{t("settings.sales.stopped", {
+                date: settings.followUpBlockedAt ? formatDate(settings.followUpBlockedAt, { locale: locale as Locale, dateStyle: "medium", timeStyle: "short" }) : "—",
+              })}</p>
+              <button type="button" className="mp-btn mp-btn--sm mp-btn--secondary" disabled={resuming} aria-busy={resuming}
+                onClick={() => requestResume("sales")}>
+                {resuming ? t("working") : t("settings.followUp.resume")}
+              </button>
+            </div>
+          )}
+          {resumeNotice?.section === "sales" && <p role="status" className="text-sm text-op-muted">{resumeNotice.text}</p>}
+          <label className="wa-check-label">
+            <input id="wa-sales-enabled" type="checkbox" className="wa-check" checked={sales.enabled}
+              aria-describedby="wa-sales-help wa-sales-risks"
+              onChange={e => { setSales({ ...sales, enabled: e.target.checked }); setSaved(false); }} />
+            <span>{t("settings.sales.toggle")}</span>
+          </label>
+          {sales.enabled && (
+            <>
+              <label className="wa-check-label">
+                <input type="checkbox" className="wa-check" checked disabled aria-describedby="wa-sales-approval-help" />
+                <span>{t("settings.sales.approval")}</span>
+              </label>
+              <p id="wa-sales-approval-help" className="text-sm text-op-muted">{t("settings.sales.approvalHelp")}</p>
+              <label className="wa-check-label">
+                <input type="checkbox" className="wa-check" checked={sales.opening} onChange={e => setSales({ ...sales, opening: e.target.checked })} />
+                <span>{t("settings.sales.opening")}</span>
+              </label>
+              <label className="wa-check-label">
+                <input type="checkbox" className="wa-check" checked={sales.halfOpen} onChange={e => setSales({ ...sales, halfOpen: e.target.checked })} />
+                <span>{t("settings.sales.halfOpen")}</span>
+              </label>
+              <fieldset className="wa-field" aria-describedby="wa-sales-days-help">
+                <legend className="text-sm font-medium">{t("settings.sales.daysLabel")}</legend>
+                <p id="wa-sales-days-help" className="text-xs text-op-muted">{t("settings.sales.daysHelp")}</p>
+                <div className="wa-sales-days">
+                  {sales.days.map((value, index) => (
+                    <input key={index} id={index === 0 ? "wa-sales-days" : undefined} className="wa-input" inputMode="numeric" value={value}
+                      aria-label={t("settings.sales.dayLabel", { n: index + 1 })} aria-invalid={!!salesErrors.days}
+                      onChange={e => setSales({ ...sales, days: sales.days.map((d, i) => i === index ? e.target.value.replace(/[^\d]/g, "") : d) })} />
+                  ))}
+                </div>
+                {salesErrors.days && <p className="wa-field-error" role="alert">{salesErrors.days}</p>}
+              </fieldset>
+              <label className="wa-check-label">
+                <input type="checkbox" className="wa-check" checked={sales.close} onChange={e => setSales({ ...sales, close: e.target.checked })} />
+                <span>{t("settings.sales.close")}</span>
+              </label>
+              <div className="wa-grid">
+                <div className="wa-field">
+                  <label htmlFor="wa-sales-closeDay">{t("settings.sales.closeDay")}</label>
+                  <input id="wa-sales-closeDay" className="wa-input" inputMode="numeric" value={sales.closeDay} aria-invalid={!!salesErrors.closeDay}
+                    aria-describedby="wa-sales-closeDay-help" onChange={e => setSales({ ...sales, closeDay: e.target.value.replace(/[^\d]/g, "") })} />
+                  {salesErrors.closeDay && <p className="wa-field-error" role="alert">{salesErrors.closeDay}</p>}
+                  <p id="wa-sales-closeDay-help">{t("settings.sales.closeDayHelp")}</p>
+                </div>
+                <div className="wa-field">
+                  <label htmlFor="wa-sales-dailyCap">{t("settings.sales.dailyCap")}</label>
+                  <input id="wa-sales-dailyCap" className="wa-input" inputMode="numeric" value={sales.dailyCap} aria-invalid={!!salesErrors.dailyCap}
+                    onChange={e => setSales({ ...sales, dailyCap: e.target.value.replace(/[^\d]/g, "") })} />
+                  {salesErrors.dailyCap && <p className="wa-field-error" role="alert">{salesErrors.dailyCap}</p>}
+                  <p>{t("settings.sales.dailyCapHelp")}</p>
+                </div>
+                <div className="wa-field">
+                  <label htmlFor="wa-sales-spacingMin">{t("settings.sales.spacing")}</label>
+                  <div className="wa-sales-spacing">
+                    <input id="wa-sales-spacingMin" className="wa-input" inputMode="numeric" value={sales.spacingMin} aria-invalid={!!salesErrors.spacingMin}
+                      aria-label={t("settings.sales.spacingMin")} onChange={e => setSales({ ...sales, spacingMin: e.target.value.replace(/[^\d]/g, "") })} />
+                    <span aria-hidden="true">–</span>
+                    <input id="wa-sales-spacingMax" className="wa-input" inputMode="numeric" value={sales.spacingMax} aria-invalid={!!salesErrors.spacingMax}
+                      aria-label={t("settings.sales.spacingMax")} onChange={e => setSales({ ...sales, spacingMax: e.target.value.replace(/[^\d]/g, "") })} />
+                  </div>
+                  {(salesErrors.spacingMin || salesErrors.spacingMax) && <p className="wa-field-error" role="alert">{salesErrors.spacingMin ?? salesErrors.spacingMax}</p>}
+                  <p>{t("settings.sales.spacingHelp")}</p>
+                </div>
+              </div>
+              <fieldset className="wa-field">
+                <legend className="text-sm font-medium">{t("settings.sales.windows")}</legend>
+                <p className="text-xs text-op-muted">{t("settings.sales.windowsHelp")}</p>
+                <div className="wa-days" id="wa-sales-weekdays">
+                  {WEEKDAYS.map(day => (
+                    <label key={day} className={sales.weekdays.includes(day) ? "is-active" : undefined}>
+                      <input type="checkbox" checked={sales.weekdays.includes(day)}
+                        onChange={e => setSales({ ...sales, weekdays: e.target.checked ? [...sales.weekdays, day] : sales.weekdays.filter(d => d !== day) })} />
+                      <span>{t(`settings.sales.weekday.${day}`)}</span>
+                    </label>
+                  ))}
+                </div>
+                {salesErrors.weekdays && <p className="wa-field-error" role="alert">{salesErrors.weekdays}</p>}
+                {sales.ranges.map((range, index) => (
+                  <div key={index} className="wa-sales-range" id={index === 0 ? "wa-sales-ranges" : undefined}>
+                    <input type="time" className="wa-input" value={range.start} aria-label={t("settings.sales.rangeStart", { n: index + 1 })}
+                      onChange={e => setSales({ ...sales, ranges: sales.ranges.map((r, i) => i === index ? { ...r, start: e.target.value } : r) })} />
+                    <span aria-hidden="true">–</span>
+                    <input type="time" className="wa-input" value={range.end} aria-label={t("settings.sales.rangeEnd", { n: index + 1 })}
+                      onChange={e => setSales({ ...sales, ranges: sales.ranges.map((r, i) => i === index ? { ...r, end: e.target.value } : r) })} />
+                    {sales.ranges.length > 1 && (
+                      <button type="button" className="mp-btn mp-btn--sm mp-btn--ghost"
+                        onClick={() => setSales({ ...sales, ranges: sales.ranges.filter((_, i) => i !== index) })}>{t("settings.followUp.remove")}</button>
+                    )}
+                  </div>
+                ))}
+                {sales.ranges.length < 2 && (
+                  <button type="button" className="mp-btn mp-btn--sm mp-btn--secondary"
+                    onClick={() => setSales({ ...sales, ranges: [...sales.ranges, { start: "15:00", end: "17:30" }] })}>{t("settings.sales.addRange")}</button>
+                )}
+                {salesErrors.ranges && <p className="wa-field-error" role="alert">{salesErrors.ranges}</p>}
+              </fieldset>
+              {settings.pendingSales > 0 && <p className="text-xs text-op-muted">{t("settings.sales.pending", { count: settings.pendingSales })}</p>}
+            </>
+          )}
+        </section>
+      )}
+
       <section className="wa-card space-y-3" aria-labelledby="wa-followup-title">
         <div>
           <h3 id="wa-followup-title" className="font-medium" tabIndex={-1}>{t("settings.followUp.title")}</h3>
@@ -365,7 +564,7 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
               date: settings.followUpBlockedAt ? formatDate(settings.followUpBlockedAt, { locale: locale as Locale, dateStyle: "medium", timeStyle: "short" }) : "—",
             })}</p>
             <button type="button" className="mp-btn mp-btn--sm mp-btn--secondary" disabled={resuming} aria-busy={resuming}
-              onClick={() => settings.pendingFollowUps > 0 ? setConfirm({ kind: "cancel-resume" }) : void resumeFollowUps()}>
+              onClick={() => requestResume("support")}>
               {resuming ? t("working") : t("settings.followUp.resume")}
             </button>
           </div>
@@ -375,7 +574,7 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
             <p>{t("settings.followUp.installIssue")}</p>
           </div>
         )}
-        {resumeNotice && <p role="status" className="text-sm text-op-muted">{resumeNotice}</p>}
+        {resumeNotice?.section === "support" && <p role="status" className="text-sm text-op-muted">{resumeNotice.text}</p>}
         {/* Otra pestaña cambió esta sección: siempre visible, aunque esté plegada. */}
         {errorText("followUpBase")}
         <label className="wa-check-label">
@@ -466,7 +665,37 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
             const current = confirm;
             setConfirm(null);
             if (current.kind === "cancel-save") void attemptSave({ ...current.flags, cancel: true });
-            else void resumeFollowUps();
+            else if (current.kind === "cancel-resume") void resumeFollowUps(current.section);
+          }}
+          onClose={() => setConfirm(null)}
+        />
+      )}
+
+      {confirm?.kind === "sales-cancel-save" && (
+        <ConfirmDialog
+          title={t("settings.sales.cancelTitle")}
+          body={t("settings.sales.cancelSaveBody", { count: settings.pendingSales })}
+          confirmLabel={t("settings.followUp.cancelConfirm")}
+          danger
+          onConfirm={() => {
+            const current = confirm;
+            setConfirm(null);
+            void attemptSave({ ...current.flags, salesCancel: true });
+          }}
+          onClose={() => setConfirm(null)}
+        />
+      )}
+
+      {confirm?.kind === "sales-risk" && (
+        <ConfirmDialog
+          title={t("settings.sales.confirmTitle")}
+          body={t("settings.sales.confirmBody")}
+          confirmLabel={t("settings.sales.confirmLabel")}
+          danger
+          onConfirm={() => {
+            const current = confirm;
+            setConfirm(null);
+            void attemptSave({ ...current.flags, salesRisk: true });
           }}
           onClose={() => setConfirm(null)}
         />

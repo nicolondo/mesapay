@@ -43,7 +43,8 @@ it("sólo Admin consulta, comprueba y guarda modelos de la familia y llave corre
   expect(list).not.toHaveBeenCalled();
   authState.role = "platform_admin";
   const initial = await (await GET(req("GET"))).json();
-  expect(initial.rows).toHaveLength(8);
+  expect(initial.rows).toHaveLength(9);
+  expect(initial.rows).toContainEqual(expect.objectContaining({ usage: "whatsappSummary", preferred: ids[1] }));
   expect(initial.rows[0].status).toBe("unchecked");
   expect(list).not.toHaveBeenCalled();
   const checked = await (await POST(req("POST"))).json();

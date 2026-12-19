@@ -15,7 +15,7 @@ type Response = Pick<Anthropic.Message, "content" | "stop_reason"> & {
   model?: string;
   usage: Pick<Anthropic.Usage, "input_tokens" | "output_tokens" | "cache_creation_input_tokens" | "cache_read_input_tokens">;
 };
-export type JudgeClient = (request: JudgeRequest, signal?: AbortSignal) => Promise<Response>;
+export type JudgeClient = (request: JudgeRequest, signal?: AbortSignal, gate?: () => Promise<void>) => Promise<Response>;
 export type Decision = { veredicto: WaJudgeVerdict; motivo: WaJudgeReason };
 type Trace = { layer: "deterministic" | "judge"; verdict: WaJudgeVerdict; reason: string };
 
@@ -40,10 +40,11 @@ Permite la prueba gratis de 30 días, una demo de 30 minutos y la propina sugeri
 
 export function judgeClient(injected?: Anthropic): JudgeClient {
   let client = injected;
-  return async (request, signal) => {
+  return async (request, signal, gate) => {
     client ??= new Anthropic({ apiKey: requireAnthropicKey(), logLevel: "off" });
     const sdk = client;
-    return withModel(sdk, "judge", model => {
+    return withModel(sdk, "judge", async model => {
+      await gate?.();
       const params = limits(model, request.max_tokens, request.output_config?.effort);
       const body = {
         ...request, ...params,
@@ -56,12 +57,13 @@ export function judgeClient(injected?: Anthropic): JudgeClient {
   };
 }
 
-export type JudgeInput = { customer: string[]; previous?: string[]; candidate: string[]; facts: string; followUp?: boolean };
+export type JudgeInput = { customer: string[]; previous?: string[]; candidate: string[]; facts: string; followUp?: boolean; sales?: boolean };
+const salesNote = "Este es un contacto de venta programado por la plataforma y revisado por el dueño antes de enviarse. Permite ofrecer MESAPAY y la demostración de 30 minutos tal como constan en la ficha, recordar lo que contó el cliente y ofrecer dejar de escribirle. Bloquea como dato_no_respaldado la presión, la urgencia, insistir tras una negativa, cualquier contacto después de una petición de baja y toda afirmación no respaldada. Los precios, descuentos, plazos y garantías siguen bloqueados con su motivo.";
 export function judgeRequest(input: JudgeInput): JudgeRequest {
   return {
     model: judgeModel(), max_tokens: 4000,
     system: [instructions + "\n\nFicha de producto\n" + product, "Datos aprobados\n" + (input.facts || "Sin datos adicionales."),
-      ...(input.followUp ? ["Este es un seguimiento de soporte. Permite sólo una consulta breve y respetuosa sobre cómo va el servicio, en el idioma del cliente. Bloquea como dato_no_respaldado cualquier venta, precio, oferta, presión o contacto después de una petición de baja, aunque el producto o el importe consten en la ficha."] : [])]
+      ...(input.sales ? [salesNote] : input.followUp ? ["Este es un seguimiento de soporte. Permite sólo una consulta breve y respetuosa sobre cómo va el servicio, en el idioma del cliente. Bloquea como dato_no_respaldado cualquier venta, precio, oferta, presión o contacto después de una petición de baja, aunque el producto o el importe consten en la ficha."] : [])]
       .map(text => ({ type: "text" as const, text, cache_control: { type: "ephemeral" as const, ttl: "1h" as const } })),
     messages: [{ role: "user", content: JSON.stringify({
       ultimos_mensajes_del_cliente: input.customer.slice(-5),
@@ -85,6 +87,7 @@ export function judgeUsage() {
 // cuando la segunda candidata recibe un veredicto distinto de la primera.
 export async function judge(args: JudgeInput & {
   client: JudgeClient; signal?: AbortSignal; active?: () => Promise<boolean>; totals: ReturnType<typeof judgeUsage>;
+  gate?: () => Promise<void>;
 }): Promise<Decision> {
   const { client, signal, totals } = args;
   const request = judgeRequest(args);
@@ -99,7 +102,7 @@ export async function judge(args: JudgeInput & {
   try {
     const response = await retry(async () => {
       if (signal?.aborted || args.active && !await args.active()) throw new Error("WA_CANCELLED");
-      return client(request, signal);
+      return client(request, signal, args.gate);
     }, signal);
     const { stop_reason: reason, usage: u } = response;
     totals.judgeModel = response.model ?? request.model;

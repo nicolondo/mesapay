@@ -42,6 +42,11 @@ async function POSTHandler(req: Request) {
   const summary = await sweepUnconsumedOrders();
   await db.rateLimitBucket.deleteMany({ where: { expiresAt: { lt: new Date() } } });
   await db.platformEvent.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 7 * 86400_000) } } });
+  // El original puede contener PII. Conservar estado e idempotencia, nunca el cuerpo indefinidamente.
+  await db.rappiEvent.updateMany({
+    where: { rawEnc: { not: null }, receivedAt: { lt: new Date(Date.now() - 7 * 86400_000) } },
+    data: { rawEnc: null },
+  }).catch(() => console.error("rappi_purge_failed"));
   await purgeCrmCredentials().catch(error => {
     console.error("crm_oauth_purge_failed", { error: error instanceof Error ? error.name : "unknown" });
   });

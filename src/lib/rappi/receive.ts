@@ -18,7 +18,8 @@ async function storeFor(storeId: string) {
 type Store = NonNullable<Awaited<ReturnType<typeof storeFor>>>;
 type Envelope = NonNullable<ReturnType<typeof envelope>>;
 
-export async function receive(raw: Buffer, signature: string | null, injected?: RappiClient) {
+type Schedule = (work: () => Promise<void>) => void;
+export async function receive(raw: Buffer, signature: string | null, injected?: RappiClient, schedule?: Schedule) {
   if (!signature || !signatureParts(signature)) throw new RappiError("unauthorized", 401);
   let body: unknown;
   try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw)); }
@@ -28,11 +29,12 @@ export async function receive(raw: Buffer, signature: string | null, injected?: 
   const [store, platform] = await Promise.all([storeFor(meta.storeId), platformSecrets()]);
   if (!authenticate(raw, signature, meta.kind, platform, store) || !store)
     throw new RappiError("unauthorized", 401);
-  await record(store, meta, body, raw.toString("utf8"), injected);
-  return meta.kind === "PING";
+  if (meta.kind === "PING") return true;
+  await record(store, meta, body, raw.toString("utf8"), injected, false, schedule);
+  return false;
 }
 
-async function record(store: Store, meta: Envelope, body: unknown, raw: string, injected?: RappiClient, poll = false) {
+async function record(store: Store, meta: Envelope, body: unknown, raw: string, injected?: RappiClient, poll = false, schedule?: Schedule) {
   const { externalId, kind } = meta;
   const storeKey = store.id;
   const restaurantId = store.restaurantId;
@@ -102,13 +104,19 @@ async function record(store: Store, meta: Envelope, body: unknown, raw: string, 
   });
 
   if (created && store.autoAccept) {
-    try {
-      await act(restaurantId, created.id, { action: "accept", minutes: minutesFor(created, store.cookingMinutes) }, injected);
-      await mark("accepted");
-    } catch (err) {
-      // La entrega sí quedó guardada; el intento fallido se resuelve en la bandeja.
-      await mark(err instanceof RappiError ? err.code : "failed");
-    }
+    const auto = async () => {
+      try {
+        const current = await storeFor(store.storeId);
+        if (!current?.autoAccept || current.id !== storeKey) return;
+        await act(restaurantId, created.id, { action: "accept", minutes: minutesFor(created, current.cookingMinutes) }, injected);
+        await mark("accepted");
+      } catch (err) {
+        // El pedido sigue en bandeja aunque falle la comunicación o se corte after().
+        await mark(err instanceof RappiError ? err.code : "failed");
+      }
+    };
+    if (schedule) schedule(auto);
+    else await auto();
   }
 }
 

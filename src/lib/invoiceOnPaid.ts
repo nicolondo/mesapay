@@ -143,9 +143,9 @@ export async function issueInvoiceOnPaid(
     if (!order || order.restaurantId !== opts.tenantId) {
       return { status: "skipped", reason: "not_found" };
     }
+    if (order.isRappi && !RAPPI_POLICY.invoice) return { status: "skipped", reason: "not_billable" };
     // Todavía no está pagada (cobro parcial, cuenta compartida a medias):
     // la solicitud queda guardada y el próximo riel que la cierre la emite.
-    if (order.isRappi && !RAPPI_POLICY.invoice) return { status: "skipped", reason: "not_billable" };
     if (order.status !== "paid") return { status: "skipped", reason: "not_paid" };
 
     // La personalizada manda sobre la genérica: si el comensal cargó sus

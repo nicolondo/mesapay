@@ -26,6 +26,7 @@ vi.mock("@/lib/db", () => ({
     crmMcpGrant: { deleteMany: vi.fn() },
     crmMcpClient: { deleteMany: vi.fn() },
     rateLimitBucket: { deleteMany: vi.fn(async () => ({ count: 0 })) },
+    rappiEvent: { updateMany: vi.fn(async () => ({ count: 0 })) },
     platformEvent: { deleteMany: vi.fn(async () => ({ count: 0 })) },
     $transaction: (cb: never) => h.fake.$transaction(cb),
   },
@@ -41,6 +42,12 @@ vi.mock("@/lib/activeRestaurant", () => ({ getActiveContext: async () => null })
 import { db } from "@/lib/db";
 import { POST } from "./route";
 
+it("retira originales Rappi antiguos sin borrar el registro de recepción", async () => {
+  await sweep();
+  expect(db.rappiEvent.updateMany).toHaveBeenCalledWith({
+    where: { rawEnc: { not: null }, receivedAt: { lt: expect.any(Date) } }, data: { rawEnc: null },
+  });
+});
 const NOW = Date.now();
 const OLD = new Date(NOW - 45 * 60_000);
 const RECENT = new Date(NOW - 5 * 60_000);

@@ -104,8 +104,10 @@ export async function sendNext(
       if (!await lockActiveLease(tx, epoch) || signal.aborted) return false;
       const current = await tx.waConnection.findUniqueOrThrow({ where: { id: "platform" } });
       const where = { id: row.id, attempts: row.attempts, status: "sending" as const, leaseEpoch: epoch };
-      if (followUp) {
-        await lockFollowUps(tx);
+      if (followUp) await lockFollowUps(tx);
+      // También la respuesta ordinaria debe leer el modo bajo el candado
+      // del chat antes de marcar el hijo. La red queda fuera de la transacción.
+      if (followUp || row.author === "agent") {
         await tx.$queryRaw`SELECT id FROM "WaChat" WHERE id = ${row.chatId} FOR UPDATE`;
       }
       const pending = await tx.waOutbox.findFirst({ where, include: { chat: true, agentRun: true } });

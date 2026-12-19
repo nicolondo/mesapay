@@ -1,6 +1,8 @@
 // Regresiones de la revisión crítica de la etapa 1 (sondas P1–P13 de Codex).
 // Cada caso reproduce el defecto encontrado con la aserción invertida: falla
 // con 8f254668 y pasa con la corrección. Dobles del proveedor; sin red.
+import { FakeTransport } from "../src/lib/whatsapp/fakeTransport";
+import { sendNext } from "../src/worker/whatsapp/outbound";
 import { checkedFake } from "../evals/whatsapp/fakeRequest";
 import Anthropic from "@anthropic-ai/sdk";
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
@@ -714,3 +716,50 @@ it("R18 salta un candidato bloqueado y lo recupera al liberarlo sin cobrar dos v
   expect((await summaryUsage()).today).toBe(2);
   expect(h.aborts).toEqual([]);
 });
+
+it.each(["parallel", "panel", "bulk", "store", "merge"] as const)(
+  "R26 %s: apagar el chat durante el tecleo invalida una respuesta normal incluso al reactivar", async source => {
+    await configure({ summariesEnabled: false });
+    const c = await chat();
+    await recordMessage({ chatId: c.id, fromMe: false, source: "live", waMessageId: randomUUID(),
+      text: "consulta", sentAt: await databaseNow() }, { pauseOnOwner: true, epoch });
+    expect(await turn()).toBe(true);
+    const row = await db.waOutbox.findFirstOrThrow({ where: { chatId: c.id, status: "queued" } });
+    await db.waOutbox.update({ where: { id: row.id }, data: { notBefore: new Date(0) } });
+    const socket = new FakeTransport();
+    const typing = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+    const sending = sendNext(epoch, socket, new AbortController().signal, async () => {
+      typing.resolve();
+      await resume.promise;
+    });
+    await typing.promise;
+    try {
+      if (source === "parallel") {
+        await db.$transaction(async tx => {
+          // Antes, la última lectura veía el modo anterior y la marca de
+          // escritura esperaba al hijo. Tras el commit ya estaba apagado.
+          await tx.waChat.update({ where: { id: c.id }, data: { agentMode: "off", version: { increment: 1 } } });
+          await tx.$queryRaw`SELECT id FROM "WaOutbox" WHERE id = ${row.id} FOR UPDATE`;
+          resume.resolve();
+          await blocked("%");
+        }, { timeout: 10000 });
+      } else {
+        const version = (await current(c.id)).version;
+        if (source === "panel") await setChatMode(c.id, version, "off");
+        else if (source === "bulk") await bulkChats([c.id], "off");
+        else if (source === "merge") {
+          const other = await lid();
+          await history(other.id, 0, 1);
+          await resolveChat({ jid: c.jid, altJid: other.jid });
+        } else expect(await transitionChat(c.id, version, { agentMode: "off" })).toBe(true);
+        expect((await current(c.id)).agentMode).toBe("off");
+        await setChatMode(c.id, (await current(c.id)).version, "sales");
+      }
+    } finally {
+      resume.resolve();
+      await sending;
+    }
+    expect(socket.sent).toEqual([]);
+    expect(await db.waOutbox.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ status: "cancelled", socketWriteAt: null });
+    expect(h.aborts).toEqual([]);
+  });

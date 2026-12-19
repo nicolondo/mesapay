@@ -49,7 +49,7 @@ function cancelSalesFollowUps(tx: Tx, chatIds: string[]) {
 
 function cancelAgentOutbox(tx: Tx, chatIds: string[]) {
   return tx.waOutbox.updateMany({
-    where: { chatId: { in: chatIds }, author: "agent", status: { in: ["proposed", "queued"] } },
+    where: { chatId: { in: chatIds }, author: "agent", status: { in: ["proposed", "queued", "sending"] }, socketWriteAt: null },
     data: { status: "cancelled", cancelReason: "owner_panel" },
   });
 }

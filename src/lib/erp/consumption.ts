@@ -150,6 +150,8 @@ export async function consumeStockInTx(
       restaurantId: true,
       status: true,
       stockConsumedAt: true,
+      isRappi: true,
+      rappiOrder: { select: { consumeStock: true } },
       restaurant: {
         select: { enabledModules: true, inventoryExcludedCategories: true },
       },
@@ -160,6 +162,7 @@ export async function consumeStockInTx(
   if (order.stockConsumedAt) return { status: "already" };
 
   const modulesOn =
+    (!order.isRappi || order.rappiOrder?.consumeStock === true) &&
     isModuleEnabled(order.restaurant.enabledModules, "inventory") &&
     isModuleEnabled(order.restaurant.enabledModules, "recipes");
 
@@ -247,7 +250,7 @@ export async function consumeStockInTx(
 
   // Claim idempotente: si otro worker ya marcó, no tocamos nada.
   const claim = await tx.order.updateMany({
-    where: { id: orderId, stockConsumedAt: null },
+    where: { id: orderId, status: expectedStatus, stockConsumedAt: null },
     data: { stockConsumedAt: new Date() },
   });
   if (claim.count === 0) return { status: "already" as const };

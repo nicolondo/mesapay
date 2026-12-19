@@ -1,3 +1,4 @@
+import { RAPPI_POLICY } from "@/lib/rappi/policy";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { NOT_MANUAL_INVOICE } from "@/lib/manualInvoice";
@@ -55,7 +56,7 @@ export async function loadDashboardSales(
     LEFT JOIN "SimpleInvoice" i ON i."orderId" = o."id"
       AND i."restaurantId" = o."restaurantId"
     WHERE o."restaurantId" = ${restaurantId}
-      AND o."status" = 'paid'
+      AND o."status" = 'paid' AND (${RAPPI_POLICY.summary} OR NOT o."isRappi")
       AND o."paidAt" >= ${range.from} AND o."paidAt" < ${range.to}
   `);
   const uninvoicedIds = embedsMenuTax(currentTax)

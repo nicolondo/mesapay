@@ -360,7 +360,7 @@ export async function loadFilterOptions(client: SalesDb, restaurantId: string): 
     // después lo apagó).
     client.restaurant.findUnique({
       where: { id: restaurantId },
-      select: { posEnabled: true },
+      select: { posEnabled: true, rappiStores: { select: { id: true }, where: { orders: { some: { orderId: { not: null } } } }, take: 1 } },
     }),
     client.table.findFirst({
       where: { restaurantId, kind: "pos" },
@@ -376,6 +376,7 @@ export async function loadFilterOptions(client: SalesDb, restaurantId: string): 
     categories: categories.map((c) => ({ id: c.id, label: c.label, parentId: c.parentId, parentLabel: c.parent?.label ?? null })),
     products,
     tables,
+    rappiChannel: !!tenant?.rappiStores?.length,
     posChannel: tenant?.posEnabled === true || posTable !== null,
   };
 }

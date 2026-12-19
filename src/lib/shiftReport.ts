@@ -1,3 +1,4 @@
+import { shiftOrders } from "@/lib/rappi/policy";
 // Helper que arma el reporte contable de un turno cerrado. Lo
 // consume /operator/shifts/[id] (vista web imprimible) y se podría
 // reusar en futuras exportaciones (CSV, PDF, email al admin).
@@ -149,9 +150,9 @@ export async function buildShiftReport(
   //    shiftId.
   const paymentWhere =
     shift.userId == null
-      ? { shiftId: shift.id, status: "approved" as const, order: { restaurantId: shift.restaurantId } }
+      ? { shiftId: shift.id, status: "approved" as const, order: { restaurantId: shift.restaurantId, ...shiftOrders } }
       : {
-          order: { restaurantId: shift.restaurantId },
+          order: { restaurantId: shift.restaurantId, ...shiftOrders },
           collectedByUserId: shift.userId,
           status: "approved" as const,
           settledAt: {
@@ -444,4 +445,5 @@ export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
   reservation_deposit: "Abono de reserva",
   voucher: "Bono empresarial",
   customer_credit: "Crédito a cliente",
+  rappi: "Rappi",
 };

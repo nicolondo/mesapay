@@ -1,3 +1,4 @@
+import { shiftOrders } from "@/lib/rappi/policy";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
@@ -61,7 +62,7 @@ async function GETHandler(req: Request) {
     where: {
       status: "approved",
       createdAt: { gte: start, lt: end },
-      order: { restaurantId },
+      order: { restaurantId, ...shiftOrders },
     },
     include: {
       order: {

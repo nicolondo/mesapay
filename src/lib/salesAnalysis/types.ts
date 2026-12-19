@@ -123,6 +123,7 @@ export type FilterOptions = {
    * esto, TODOS los comercios verían un filtro que no les aplica.
    */
   posChannel: boolean;
+  rappiChannel?: boolean;
 };
 
 export type SalesAnalysis = {

@@ -5891,6 +5891,8 @@
     "module_production_desc": "Lotes de sub-receitas (semiprontos) e transferências de estoque entre unidades.",
     "module_staff_label": "Equipe e horários",
     "module_staff_desc": "Planejamento de turnos, presença e custo de mão de obra por turno.",
+    "module_rappi_label": "Rappi",
+    "module_rappi_desc": "Receba e gerencie pedidos das lojas Rappi vinculadas.",
     "module_vouchers_label": "Vales empresariais",
     "module_vouchers_desc": "Emissão de vales de valor fixo para empresas (pré-pagos por link de pagamento ou a crédito com fechamento), resgate no pagamento e relatório de uso.",
     "paymentMethodsTitle": "Meios de pagamento",
@@ -10140,6 +10142,7 @@
       "demo_card": "Cartão (demo)",
       "reservation_deposit": "Sinal da reserva",
       "voucher": "Vale",
+      "rappi": "Rappi",
       "customer_credit": "Crédito",
       "other": "Outro meio de pagamento",
       "kushki_bre_b": "Bre-B"
@@ -11219,6 +11222,7 @@
       "pago": "Hora do pagamento"
     },
     "channel": {
+      "rappi": "Rappi",
       "salon": "Salão",
       "counter": "Balcão",
       "llevar": "Para viagem",
@@ -11249,6 +11253,7 @@
       "kushki_card": "Cartão online",
       "reservation_deposit": "Sinal de reserva",
       "voucher": "Voucher corporativo",
+      "rappi": "Rappi",
       "customer_credit": "Crédito a cliente",
       "kushki_bre_b": "Bre-B"
     },

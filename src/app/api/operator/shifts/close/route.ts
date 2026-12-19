@@ -1,3 +1,4 @@
+import { shiftOrders } from "@/lib/rappi/policy";
 import { secureApi } from "@/lib/secureApi";
 import { openOrderLegacyLabel, openOrderPlace } from "@/lib/orders/openOrderPlace";
 import { NextResponse } from "next/server";
@@ -127,7 +128,7 @@ async function POSTHandler(req: Request) {
         status: "approved",
         shiftId: null,
         createdAt: { gte: shift.openedAt },
-        order: { restaurantId },
+        order: { restaurantId, ...shiftOrders },
       },
       data: { shiftId: shift.id },
     });

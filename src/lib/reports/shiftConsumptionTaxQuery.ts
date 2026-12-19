@@ -1,3 +1,4 @@
+import { shiftOrders } from "@/lib/rappi/policy";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import {
@@ -24,7 +25,7 @@ export async function loadShiftConsumptionTax(
   if (!orderIds.length) return selected;
   const [payments, invoices] = await Promise.all([
     db.payment.findMany({
-      where: { orderId: { in: orderIds }, order: { restaurantId }, status: { in: ["approved", "refunded"] } },
+      where: { orderId: { in: orderIds }, order: { restaurantId, ...shiftOrders }, status: { in: ["approved", "refunded"] } },
       select: { id: true, orderId: true, amountCents: true, tipCents: true, settledAt: true, createdAt: true },
     }),
     db.$queryRaw<InvoiceProjection[]>(Prisma.sql`
@@ -66,7 +67,7 @@ export async function loadShiftPaymentSummaries(
   }));
   if (globalIds.length) windows.push({ shiftId: { in: globalIds } });
   const payments = await db.payment.findMany({
-    where: { order: { restaurantId }, status: "approved", OR: windows },
+    where: { order: { restaurantId, ...shiftOrders }, status: "approved", OR: windows },
     select: { id: true, orderId: true, shiftId: true, collectedByUserId: true, settledAt: true, amountCents: true, tipCents: true },
   });
   const tax = await loadShiftConsumptionTax(restaurantId, payments);

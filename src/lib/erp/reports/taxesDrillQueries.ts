@@ -1,3 +1,4 @@
+import { RAPPI_POLICY } from "@/lib/rappi/policy";
 /**
  * Capa de BASE DE DATOS del despliegue de impuestos (`taxesDrillReport.ts`
  * la compone con `taxesQueries.ts`; los módulos `taxesDrill`,
@@ -150,7 +151,7 @@ export async function loadEngineOrders(
            ${ORDER_FREE_LINES} AS "freeLines"
     FROM "Order" o
     LEFT JOIN "SimpleInvoice" s ON s."orderId" = o."id"
-    WHERE o."restaurantId" = ${restaurantId}
+    WHERE o."restaurantId" = ${restaurantId} AND (${RAPPI_POLICY.taxes} OR NOT o."isRappi")
       AND o."paidAt" >= ${from}
       AND o."paidAt" < ${to}
     ORDER BY o."paidAt" ASC

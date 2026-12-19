@@ -8,6 +8,8 @@ datasource db {
 }
 
 model Restaurant {
+  rappiStores RappiStore[]
+  rappiMappings RappiMapping[]
   creditNotes CreditNote[]
   supportDocuments SupportDocument[]
 
@@ -1539,6 +1541,7 @@ model Category {
 }
 
 model MenuItem {
+  rappiMappings RappiMapping[]
   id           String     @id @default(cuid())
   restaurantId String
   restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
@@ -1599,6 +1602,8 @@ enum OrderType {
 }
 
 model Order {
+  isRappi Boolean @default(false)
+  rappiOrder RappiOrder?
   stockConsumptionAttempts Int @default(0)
   stockConsumptionRetryAt DateTime?
   id           String     @id @default(cuid())
@@ -1929,6 +1934,7 @@ model DishRating {
 }
 
 enum PaymentMethod {
+  rappi
   demo_card
   demo_cash
   wompi_card
@@ -6240,4 +6246,105 @@ model AiModelEvent {
   sentAt     DateTime?
 
   @@index([createdAt])
+}
+
+/// Vinculación exclusiva por store.internal_id. No se reutiliza entre comercios.
+model RappiStore {
+  id                 String @id @default(cuid())
+  restaurantId       String
+  restaurant         Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  storeId            String @unique
+  webhookSecretEnc   String
+  enabled            Boolean @default(true)
+  autoAccept         Boolean @default(false)
+  pollEnabled        Boolean @default(false)
+  consumeStock       Boolean @default(false)
+  deadlineMinutes    Int @default(4)
+  cookingMinutes     Int @default(15)
+  lastPollAt         DateTime?
+  orders             RappiOrder[]
+  events             RappiEvent[]
+  @@index([restaurantId])
+}
+
+enum RappiState {
+  scheduled
+  pending
+  taking
+  rejecting
+  taken
+  accepted
+  notifying
+  ready
+  rejected
+  cancelled
+  expired
+}
+
+/// taken = confirmación remota durable, falta crear el pedido local.
+model RappiOrder {
+  id               String @id @default(cuid())
+  storeKey         String
+  store            RappiStore @relation(fields: [storeKey], references: [id], onDelete: Cascade)
+  externalId       String
+  state            RappiState
+  orderId          String? @unique
+  order            Order? @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  deadlineAt       DateTime?
+  takenAt          DateTime?
+  readyAt          DateTime?
+  cancelledAt      DateTime?
+  rejectedAt       DateTime?
+  cancellation     String?
+  cookingMinutes   Int?
+  rejection        String?
+  attempt          String?
+  attemptedAt      DateTime?
+  lastError        String?
+  readyAttempts    Int @default(0)
+  consumeStock     Boolean @default(false)
+  deliveryMethod   String?
+  paymentMethod    String?
+  restaurantCash   Boolean @default(false)
+  totals           Json?
+  discounts        Json?
+  deliveryDiscount Json?
+  items            Json?
+  placeAt          String?
+  minMinutes       Int?
+  maxMinutes       Int?
+  @@unique([storeKey, externalId])
+  @@index([storeKey, state, updatedAt])
+}
+
+/// Una fila por recepción autenticada, incluso repetida. Crudo cifrado (puede incluir PII).
+model RappiEvent {
+  id           String @id @default(cuid())
+  storeKey     String
+  store        RappiStore @relation(fields: [storeKey], references: [id], onDelete: Cascade)
+  externalId   String?
+  kind         String
+  rawEnc       String
+  receivedAt   DateTime @default(now())
+  result       String
+  @@index([storeKey, externalId, receivedAt])
+}
+
+model RappiMapping {
+  id           String @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  kind         String
+  by           String
+  value        String
+  /// Para toppings el mismo SKU puede aparecer en varios platos.
+  scope        String @default("")
+  menuItemId   String
+  menuItem     MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+  modifierId   String?
+  optionLabel  String?
+  @@unique([restaurantId, kind, scope, by, value])
+  @@index([menuItemId])
 }

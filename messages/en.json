@@ -5891,6 +5891,8 @@
     "module_production_desc": "Sub-recipe batches (semi-prepared items) and inventory transfers between locations.",
     "module_staff_label": "Staff & scheduling",
     "module_staff_desc": "Shift planning, attendance and labor cost per shift.",
+    "module_rappi_label": "Rappi",
+    "module_rappi_desc": "Receive and manage orders from linked Rappi stores.",
     "module_vouchers_label": "Corporate vouchers",
     "module_vouchers_desc": "Fixed-value vouchers issued to companies (prepaid via payment link or on credit with statements), redemption at checkout and usage report.",
     "paymentMethodsTitle": "Payment methods",
@@ -10140,6 +10142,7 @@
       "demo_card": "Card (demo)",
       "reservation_deposit": "Reservation deposit",
       "voucher": "Voucher",
+      "rappi": "Rappi",
       "customer_credit": "Credit",
       "other": "Other payment method",
       "kushki_bre_b": "Bre-B"
@@ -11219,6 +11222,7 @@
       "pago": "Payment time"
     },
     "channel": {
+      "rappi": "Rappi",
       "salon": "Dining room",
       "counter": "Counter",
       "llevar": "Takeout",
@@ -11249,6 +11253,7 @@
       "kushki_card": "Online card",
       "reservation_deposit": "Reservation deposit",
       "voucher": "Corporate voucher",
+      "rappi": "Rappi",
       "customer_credit": "Customer credit",
       "kushki_bre_b": "Bre-B"
     },

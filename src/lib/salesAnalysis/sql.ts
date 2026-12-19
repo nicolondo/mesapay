@@ -258,7 +258,7 @@ export function salesCtes(scope: SalesScope, universe: Universe = { kind: "range
   const line = slotOf(Prisma.sql`ln."at"`, scope.cutoffHour);
   return Prisma.sql`WITH
 "o0" AS MATERIALIZED (
-  SELECT o."id", o."shortCode", o."paidAt", o."createdAt", o."placedAt", o."orderType", o."tableId",
+  SELECT o."id", o."shortCode", o."paidAt", o."createdAt", o."placedAt", o."isRappi", o."orderType", o."tableId",
     o."diners", o."subtotalCents", o."taxCents", o."tipCents", o."totalCents", o."discountCents",
     o."compedAt", o."compAmountCents", o."commissionWaiterId", o."commissionCents",
     t."kind"::text AS "tableKind", t."number" AS "tableNumber", t."label" AS "tableLabel",
@@ -281,7 +281,8 @@ export function salesCtes(scope: SalesScope, universe: Universe = { kind: "range
     ${account.bizDate} AS "bizDate",
     ${account.hour} AS "hour",
     ${account.dow} AS "dow",
-    CASE WHEN o0."orderType"::text = 'pickup' THEN 'llevar'
+    CASE WHEN o0."isRappi" THEN 'rappi'
+      WHEN o0."orderType"::text = 'pickup' THEN 'llevar'
       WHEN o0."tableKind" = 'manual' THEN 'manual'
       WHEN o0."tableKind" = 'pos' THEN 'caja' ELSE 'salon' END AS "channel",
     COALESCE(o0."commissionWaiterId", pw."userId") AS "waiterId"

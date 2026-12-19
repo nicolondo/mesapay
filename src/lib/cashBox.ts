@@ -1,3 +1,4 @@
+import { shiftOrders } from "@/lib/rappi/policy";
 // Saldo de caja en vivo — NO se persiste, se calcula a partir de:
 //   base inicial del turno general
 //   + efectivo cobrado en la caja general (no por meseros)
@@ -162,7 +163,7 @@ export async function buildCashSnapshot(
     where: {
       status: "approved",
       settledAt: { gte: since },
-      order: { restaurantId },
+      order: { restaurantId, ...shiftOrders },
     },
     select: {
       method: true,

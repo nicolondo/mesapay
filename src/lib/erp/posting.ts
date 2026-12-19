@@ -1,3 +1,4 @@
+import { accountingStock } from "@/lib/rappi/policy";
 // Motor de asientos (Fase 2). Genera comprobantes de doble partida a partir
 // de la operación. Dos ritmos:
 //
@@ -94,6 +95,7 @@ export type GenResult = { source: string; totalCents: number };
 
 /** Método de pago → cuenta de caja/banco/pasarela (débito de la venta). */
 function cashAccountForMethod(method: string): string {
+  if (method === "rappi") throw new Error("rappi_account_undefined");
   if (isCashMethod(method)) return ENGINE.CAJA; // Caja (cash o el histórico demo_cash)
   if (method === "external_terminal") return ENGINE.BANCOS; // Banco (datáfono propio)
   // Bono empresarial: no entra plata en la mesa — baja el pasivo "bonos por
@@ -231,6 +233,7 @@ async function buildMonthEntries(
       db.stockMovement.findMany({
         where: {
           restaurantId,
+          ...accountingStock,
           kind: { in: ["sale_consumption", "waste"] },
           createdAt: tsRange,
         },

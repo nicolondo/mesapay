@@ -674,3 +674,22 @@ it.each(["approve", "reject"] as const)(
     } else expect((await outbox(c.id))[0]).toMatchObject({ status: "cancelled", cancelReason: "rejected" });
     expect(h.aborts).toEqual([]);
   });
+
+it("G2 el chat indica el aplazamiento horario aunque ya se esté dentro de la franja", async () => {
+  await enable();
+  const c = await prospect();
+  const later = new Date(+await databaseNow() + 120_000);
+  await db.waChat.update({ where: { id: c.id }, data: { nextFollowUpAt: later } });
+  expect(await run()).toBe(false);
+  expect((await chatAgent(c.id)).sales).toMatchObject({ inFlight: false, next: later.toISOString() });
+});
+
+it("G3 sin cruce de horarios se reintenta, pero el chat no promete fecha", async () => {
+  await enable({ windows: { days: [2, 3], ranges: [{ start: "09:30", end: "11:30" }] } });
+  await db.waAgentSettings.update({ where: { id: "platform" }, data: { businessHours: { start: "13:00", end: "17:00" } } });
+  const c = await prospect();
+  expect(await run()).toBe(false);
+  expect((await current(c.id)).nextFollowUpAt).not.toBeNull();
+  expect(send).not.toHaveBeenCalled();
+  expect((await chatAgent(c.id)).sales).toMatchObject({ inFlight: false, next: null });
+});

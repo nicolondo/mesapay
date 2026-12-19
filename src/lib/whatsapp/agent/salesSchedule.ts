@@ -16,9 +16,9 @@ type Tx = Prisma.TransactionClient;
 /**
  * Primer instante desde `date` que cae a la vez en una franja de venta (sin
  * festivos) y en el horario de respuesta del negocio, como el soporte. Si no
- * se cruzan nunca, dos semanas después: falla cerrado y se vuelve a mirar entonces.
+ * se encuentra un cruce, el panel no puede prometer una fecha.
  */
-export function nextSalesSlot(date: Date, config: Pick<WaAgentSettings, "salesWindows" | "businessHours">): Date {
+export function scheduledSalesSlot(date: Date, config: Pick<WaAgentSettings, "salesWindows" | "businessHours">): Date | null {
   const zone = businessZone(config.businessHours);
   const windows = salesWindows(config.salesWindows);
   let at = date;
@@ -28,7 +28,13 @@ export function nextSalesSlot(date: Date, config: Pick<WaAgentSettings, "salesWi
     if (+open === +slot) return slot;
     at = open;
   }
-  return new Date(+date + 14 * 86_400_000);
+  return null;
+}
+
+// El trabajador reevalúa dentro de dos semanas si no hay franja común.
+// Esta fecha interna de reintento nunca se anuncia como contacto.
+export function nextSalesSlot(date: Date, config: Pick<WaAgentSettings, "salesWindows" | "businessHours">): Date {
+  return scheduledSalesSlot(date, config) ?? new Date(+date + 14 * 86_400_000);
 }
 
 /**

@@ -4,7 +4,7 @@ import { agentAvailability } from "../agent/availability";
 import { followUpDue, silenceSince } from "../agent/followUpPolicy";
 import { readSummary, type SummaryFields } from "../agent/summary";
 import { salesDone } from "../agent/salesPolicy";
-import { nextSalesSlot, salesCandidateSql, salesNext, salesRunning } from "../agent/salesSchedule";
+import { scheduledSalesSlot, salesCandidateSql, salesNext, salesRunning } from "../agent/salesSchedule";
 import { readConnection } from "../store/connection";
 import { summaryAllowedSql } from "../store/chats";
 import { agentStatus, startOfDayIn, type AgentStatus } from "./agentStatus";
@@ -170,12 +170,14 @@ async function salesPlan(chat: WaChat, now: Date) {
   const [candidate] = await db.$queryRaw<{ ok: boolean }[]>`
     SELECT EXISTS (SELECT 1 FROM "WaChat" c WHERE c.id = ${chat.id} AND ${salesCandidateSql(done)}) AS ok`;
   if (!candidate?.ok) return none;
-  const next = await salesNext(db, chat, config, now, running.notBefore);
+  // El barrido omite también los aplazados por tope horario o anti-bucle.
+  const earliest = new Date(Math.max(+running.notBefore, +(chat.nextFollowUpAt ?? 0)));
+  const next = await salesNext(db, chat, config, now, earliest);
   if (!next) return none;
   if (next.action === "close" || next.kind === "finish") return { ...none, closed: true };
   // Ya toca: lo recoge la vuelta siguiente del barrido.
   if (next.action === "contact") return { ...none, inFlight: true, kind: next.kind };
   // La fecha que guardó el barrido manda si es posterior (p. ej. una reserva fallida).
-  const at = new Date(Math.max(+next.until, +(chat.nextFollowUpAt ?? 0), +running.notBefore));
-  return { ...none, next: nextSalesSlot(at, config).toISOString(), kind: next.kind };
+  const at = new Date(Math.max(+next.until, +earliest));
+  return { ...none, next: scheduledSalesSlot(at, config)?.toISOString() ?? null, kind: next.kind };
 }

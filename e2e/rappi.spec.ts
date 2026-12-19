@@ -67,7 +67,10 @@ const action = (page:Page,id:string,name:string)=>press(card(page,id).getByRole(
 const inbox = "/operator/rappi";
 const state = (page:Page,id:string,value:string)=>expect(card(page,id)).toHaveAttribute("data-state",value,{timeout:18000});
 
-async function login(page:Page,role:string) {
+async function login(target:Page,role:string) {
+  // El inicio de sesión redirige dos veces en WebKit. Darle una pestaña
+  // propia evita que esa segunda navegación interrumpa el flujo en prueba.
+  const page=await target.context().newPage();
   await page.context().route("**/*",route=>{
     const url = new URL(route.request().url());
     return ["localhost","127.0.0.1"].includes(url.hostname) ? route.continue() : route.abort();
@@ -79,6 +82,8 @@ async function login(page:Page,role:string) {
   await page.locator('input[type="password"]').fill(password);
   await press(page.locator('button[type="submit"]').first());
   await page.waitForURL(u=>role==="admin"?u.pathname==="/admin/restaurants":u.pathname.startsWith("/operator"),{timeout:15000});
+  await page.close();
+  await target.bringToFront();
 }
 
 async function inspect(page:Page,name:string,target?:Locator) {
@@ -405,3 +410,22 @@ test("Historial paginado, ventas, teclado y catálogos en inglés y portugués",
   await simulate("cancel","825741");
 });
 
+test("Busca, edita y quita una equivalencia de producto",async({page})=>{
+  await login(page,"operator");
+  const value="Café con leche";
+  const res=await page.request.put("/api/operator/rappi/mappings",{data:{kind:"product",by:"name",value,menuItemId:menuId}});
+  expect(res.ok()).toBe(true);
+  await page.goto(inbox+"/equivalencias");
+  await page.getByRole("searchbox",{name:t.search}).fill(value);
+  const row=page.locator(".rp-card").filter({hasText:value});
+  await expect(row).toHaveCount(1);
+  await press(row.getByRole("button",{name:t.edit}));
+  await dialog(page).locator("select").last().selectOption({label:"Limonada de coco"});
+  await submit(page);
+  await expect(row).toContainText("Limonada de coco");
+  await press(row.getByRole("button",{name:t.remove}));
+  await expect(dialog(page)).toContainText(t.removeHint);
+  await submit(page);
+  await expect(row).toHaveCount(0);
+  expect(await db.rappiMapping.count({where:{restaurantId,value}})).toBe(0);
+});

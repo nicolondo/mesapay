@@ -39,6 +39,14 @@ export function visibleState(row: Omit<RappiOrder, "storeKey">, now: Date) {
   return row.state;
 }
 
+// La cancelación sustituye al aviso anterior. El acuse nunca cambia el
+// estado operativo ni impide terminar la preparación en otra terminal.
+export function noticeFor(row: Omit<RappiOrder, "storeKey">, now: Date) {
+  const state = visibleState(row, now);
+  if (state==="expired" || state==="cancelled" || state==="rejected") return state;
+  return row.orderId && row.takenAt ? "accepted" : null;
+}
+
 function assertReview(row: RappiOrder, action: Review) {
   const state = visibleState(row, new Date());
   if (row.attempt !== action.attempt || !(state.endsWith("_review") || state === "ready_manual"))
@@ -49,7 +57,7 @@ function assertReview(row: RappiOrder, action: Review) {
     throw new RappiError("in_flight");
 }
 
-async function reconcile(restaurantId: string, id: string, action: Review, injected: RappiClient | undefined, actor: string | null) {
+async function reconcile(restaurantId: string, id: string, action: Review, injected: RappiClient | undefined, actor: string | null, device: string | null) {
   const row = await db.rappiOrder.findFirst({
     where: { id, store: { restaurantId } },
     include: { store: { include: { restaurant: { select: tenantSelect } } } },
@@ -83,7 +91,10 @@ async function reconcile(restaurantId: string, id: string, action: Review, injec
     const manual = !confirmed && current.state === "notifying" && current.readyAttempts >= 3;
     if (cancelled) await cancel(tx, restaurantId, current, cancelled);
     else await tx.rappiOrder.update({ where: { id }, data: {
-      ...data, actedBy: actor, attempt: manual ? randomUUID() : null,
+      ...data, actedBy: actor,
+      ...(current.state==="taking" || current.state==="rejecting"
+        ? { decisionActor: actor, decisionDevice: device } : {}),
+      attempt: manual ? randomUUID() : null,
       lastError: manual ? "ready_limit" : null,
     } });
     const outcome = cancelled ? "cancelled" : current.state === "taking" ? (confirmed ? "taken" : "untaken")
@@ -106,7 +117,7 @@ async function resultOf(id: string) {
   return { id, state: visibleState(row, new Date()), orderId: row.orderId };
 }
 
-async function claim(restaurantId: string, id: string, action: Transition, actor: string | null, version?: string | null) {
+async function claim(restaurantId: string, id: string, action: Transition, actor: string | null, version: string | null | undefined, device: string | null) {
   return db.$transaction(async tx => {
     const match = await tx.rappiOrder.findFirst({ where: { id, store: { restaurantId } }, select: { storeKey: true } });
     if (!match) throw new RappiError("not_found", 404);
@@ -116,6 +127,13 @@ async function claim(restaurantId: string, id: string, action: Transition, actor
     if (!active(store)) throw new RappiError("not_found", 404);
     const row = await locked(tx, id);
     if (version && version !== row.updatedAt.toISOString()) throw new RappiError("conflict");
+    if (action.action === "ack") {
+      if (row.noticeAck===action.notice || noticeFor(row,new Date())!==action.notice)
+        throw new RappiError("conflict");
+      await tx.rappiOrder.update({ where: { id }, data: { noticeAck: action.notice } });
+      await changed(tx, restaurantId, id);
+      return { store, row, attempt: null };
+    }
     if (action.action === "discard") {
       if (visibleState(row, new Date()) !== "unreadable" || !row.externalId.startsWith("missing:"))
         throw new RappiError("conflict");
@@ -154,6 +172,7 @@ async function claim(restaurantId: string, id: string, action: Transition, actor
     const data: Prisma.RappiOrderUpdateInput = { state, attempt, attemptedAt: now, lastError: null, actedBy: actor };
     // Reservar antes del POST: un reinicio en vuelo también consume el cupo.
     if (ready) data.readyAttempts = { increment: 1 };
+    else { data.decisionDevice = device; data.decisionActor = actor; }
     if (action.action === "accept") {
       if (retry && row.cookingMinutes !== action.minutes) throw new RappiError("conflict");
       data.cookingMinutes = action.minutes;
@@ -170,11 +189,11 @@ async function claim(restaurantId: string, id: string, action: Transition, actor
 }
 
 export async function act(restaurantId: string, id: string, action: Action, injected?: RappiClient,
-  actor: string | null = null, version?: string | null):
+  actor: string | null = null, version?: string | null, device: string | null = null):
   ReturnType<typeof resultOf> {
   if (action.action === "resolve" || action.action === "check")
-    return reconcile(restaurantId, id, action, injected, actor);
-  const claimed = await claim(restaurantId, id, action, actor, version);
+    return reconcile(restaurantId, id, action, injected, actor, device);
+  const claimed = await claim(restaurantId, id, action, actor, version, device);
   if (!claimed) throw new RappiError("expired");
   const { store, row, attempt } = claimed;
   if (attempt) {

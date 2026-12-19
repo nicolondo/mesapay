@@ -776,3 +776,43 @@ it("R-3 sólo producción de cocina sobre un Rappi pagado, nunca anulación ni c
   await cancel("930010");
   expect((await line({served:true})).status).toBe(409);
 });
+it("R-2 vence a la vista, acuse único y cancelación posterior independiente",async()=>{
+  const row=await pending("930011");
+  await db.rappiOrder.update({where:{id:row.id},data:{deadlineAt:new Date(0)}});
+  const read=async()=>((await (await inbox(req(api+"orders?notices=1"))).json()).orders as {id:string;notice:string}[]).find(o=>o.id===row.id);
+  const ack=(notice:string)=>decision(row.id,{action:"ack",notice});
+  expect(await read()).toMatchObject({state:"expired",notice:"expired"});
+  expect((await ack("cancelled")).status).toBe(409);
+  expect((await Promise.all([ack("expired"),ack("expired")])).map(r=>r.status).sort()).toEqual([200,409]);
+  expect(await read()).toBeUndefined();
+  await cancel("930011");
+  expect(await read()).toMatchObject({state:"cancelled",notice:"cancelled"});
+  expect((await ack("expired")).status).toBe(409);
+  expect((await ack("cancelled")).status).toBe(200);
+  expect(await read()).toBeUndefined();
+});
+
+it.each(["accept","reject"])("R-2 una decisión %s se avisa sólo en los demás dispositivos",async(action)=>{
+  const row=await pending(action==="accept"?"930012":"930013");
+  const key=randomUUID();
+  const post=req(api+"orders/"+row.id,action==="accept"?accept:reject,"POST");
+  post.headers.set("X-Rappi-Device",key);
+  const read=async(device:string)=>{
+    const request=req(api+"orders?notices=1");
+    request.headers.set("X-Rappi-Device",device);
+    const result=await (await inbox(request)).json();
+    expect(JSON.stringify(result)).not.toContain(key);
+    return result.orders.find((o:{id:string})=>o.id===row.id);
+  };
+  expect((await decide(post,ctx(row.id))).status).toBe(200);
+  const notice=action==="accept"?"accepted":"rejected";
+  expect((await read(key))?.notice).toBeFalsy();
+  expect(await read(randomUUID())).toMatchObject({notice,decisionActor:"fake"});
+  if(action==="accept") {
+    await act(restaurantId,row.id,{action:"ready"},client(),"otra persona");
+    expect(await read(randomUUID())).toMatchObject({state:"ready",notice,decisionActor:"fake"});
+  }
+  expect((await decision(row.id,{action:"ack",notice})).status).toBe(200);
+  expect(await read(randomUUID())).toBeUndefined();
+  expect((await load(row.externalId)).state).toBe(action==="accept"?"ready":"rejected");
+});

@@ -39,7 +39,12 @@ const rejection = z.discriminatedUnion("reason", [
   }),
 ]);
 
+export function deviceId(req: Request) {
+  return z.uuid().safeParse(req.headers.get("X-Rappi-Device")).data ?? null;
+}
+
 export const actionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("ack"), notice: z.enum(["accepted","rejected","expired","cancelled"]) }),
   z.object({ action: z.literal("accept"), minutes: z.number().int().min(1).max(360) }),
   z.object({ action: z.literal("reject"), rejection }),
   z.object({ action: z.literal("ready") }),

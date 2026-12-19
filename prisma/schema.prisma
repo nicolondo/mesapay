@@ -6377,6 +6377,11 @@ model RappiOrder {
   deliveryMethod   String?
   paymentMethod    String?
   actedBy          String?
+  // Listo puede ser obra de otra persona. Conservar la decisión original
+  // y reconocer el aviso por tipo para no ocultar una cancelación posterior.
+  decisionActor    String?
+  decisionDevice   String?
+  noticeAck        String @default("")
   firstNameEnc     String?
   partialItems     String[] @default([])
   restaurantCash   Boolean @default(false)

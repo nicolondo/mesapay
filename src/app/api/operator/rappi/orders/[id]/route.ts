@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { platformClient } from "@/lib/rappi/client";
 import { secureApi } from "@/lib/secureApi";
 import { input, operator, respond } from "@/lib/rappi/api";
-import { actionSchema, RappiError } from "@/lib/rappi/contract";
+import { actionSchema, deviceId, RappiError } from "@/lib/rappi/contract";
 import { act } from "@/lib/rappi/orders";
 
 export const GET = secureApi(async (_req: Request, ctx: { params: Promise<{ id: string }> }) =>
@@ -26,5 +26,5 @@ export const POST = secureApi(async (req: Request, ctx: { params: Promise<{ id: 
     const user = (await auth())?.user;
     if (!user) throw new RappiError("forbidden", 403);
     return act(restaurantId, (await ctx.params).id, parsed.data, undefined, user.name || user.email || user.id,
-      req.headers.get("X-Rappi-Version"));
+      req.headers.get("X-Rappi-Version"), deviceId(req));
   }));

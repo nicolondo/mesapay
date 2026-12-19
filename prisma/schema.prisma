@@ -662,6 +662,7 @@ model PlanConfig {
 /// necesidad de redeploy, pero está pensado para crecer (otros
 /// toggles plataforma-wide). La fila usa id="singleton" como pk.
 model PlatformConfig {
+  rappiSecretsEnc String?
   crmMcpSalesEnabled Boolean @default(false)
   id                            String   @id @default("singleton")
   /// "mock" | "sandbox" | "production". Usamos String en vez de enum
@@ -1603,6 +1604,9 @@ enum OrderType {
 
 model Order {
   isRappi Boolean @default(false)
+  /// Sólo análisis de gestión. El total técnico conserva total_order.
+  rappiProductsCents Int?
+  rappiPartnerCents Int?
   rappiOrder RappiOrder?
   stockConsumptionAttempts Int @default(0)
   stockConsumptionRetryAt DateTime?
@@ -6259,7 +6263,8 @@ model RappiStore {
   restaurantId       String
   restaurant         Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   storeId            String @unique
-  webhookSecretEnc   String
+  webhookSecretEnc   String?
+  eventSecretsEnc    String?
   enabled            Boolean @default(true)
   autoAccept         Boolean @default(false)
   pollEnabled        Boolean @default(false)
@@ -6284,6 +6289,7 @@ enum RappiState {
   rejected
   cancelled
   expired
+  unreadable
 }
 
 /// taken = confirmación remota durable, falta crear el pedido local.
@@ -6312,6 +6318,7 @@ model RappiOrder {
   consumeStock     Boolean @default(false)
   deliveryMethod   String?
   paymentMethod    String?
+  partialItems     String[] @default([])
   restaurantCash   Boolean @default(false)
   totals           Json?
   discounts        Json?
@@ -6331,10 +6338,11 @@ model RappiEvent {
   store        RappiStore @relation(fields: [storeKey], references: [id], onDelete: Cascade)
   externalId   String?
   kind         String
-  rawEnc       String
+  rawEnc       String?
   receivedAt   DateTime @default(now())
   result       String
   @@index([storeKey, externalId, receivedAt])
+  @@index([receivedAt])
 }
 
 model RappiMapping {

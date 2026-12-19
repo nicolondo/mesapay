@@ -46,12 +46,14 @@ export async function loadMappings(tx: Tx, restaurantId: string) {
     const mods = normalizeModifiers(menu?.modifiers);
     const selections = new Map<string, string[]>();
     const extra: string[] = [];
+    let unmapped = !menu;
     function topping(child: Item, multiplier: number): Item {
       const qty = multiplier * child.quantity;
       const row = menu && find(child, menu.id);
       const mod = mods.find(m => m.id === row?.modifierId && m.opts.some(o => o.label === row.optionLabel));
       const label = row?.optionLabel;
       const mapped = !!(mod && label);
+      if (!mapped) unmapped = true;
       if (mod && label) {
         const chosen = selections.get(mod.id) ?? [];
         chosen.push(...Array<string>(qty).fill(label));
@@ -66,7 +68,7 @@ export async function loadMappings(tx: Tx, restaurantId: string) {
       };
     }
     const snapshot = { ...item, mapped: !!menu, menuItemId: menu?.id, subitems: item.subitems.map(x => topping(x, 1)) };
-    return { menu, snapshot, selections: Object.fromEntries(selections), extra };
+    return { menu, snapshot, selections: Object.fromEntries(selections), extra, unmapped };
   };
 }
 
@@ -105,10 +107,10 @@ export async function toKitchen(id: string, store: RappiStore) {
     const round = await tx.round.create({ data: { orderId, seq: 1, status: "placed" } });
     const map = await loadMappings(tx, restaurantId);
     const lines = (row.items as Item[]).map(map);
-    const items = lines.map(({ menu, snapshot, selections, extra }) => {
+    const items = lines.map(({ menu, snapshot, selections, extra, unmapped }) => {
       const station = menu ? resolveStation(menu.prepStation, menu.category.prepStation) : "kitchen";
       const auto = isAutoReadyStation(station, tenant.hasBar);
-      const notes = [!menu && t("rappiUnmapped"), snapshot.comments, ...extra].filter(Boolean).join(" · ");
+      const notes = [unmapped && t("rappiUnmapped"), snapshot.comments, ...extra].filter(Boolean).join(" · ");
       return {
         orderId, roundId: round.id, menuItemId: menu?.id, qty: snapshot.quantity,
         nameSnapshot: snapshot.name, priceCentsSnapshot: cents(snapshot.price),

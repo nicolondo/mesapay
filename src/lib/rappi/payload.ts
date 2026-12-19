@@ -89,21 +89,25 @@ const detailSchema = z.object({
     totals: z.looseObject({ total_order: money }),
     discounts: z.array(z.unknown()).nullish(), delivery_discount: z.unknown(),
     place_at: z.string().nullish(),
-    min_cooking_time: z.number().int().nullish(), max_cooking_time: z.number().int().nullish(),
-    cooking_time: z.number().int().nullish(), items: z.array(z.unknown()),
+    min_cooking_time: z.number().int().min(0).max(360).nullish(), max_cooking_time: z.number().int().min(0).max(360).nullish(),
+    cooking_time: z.number().int().min(0).max(360).nullish(), items: z.array(z.unknown()),
   }),
 });
 
 export function parseOrder(value: unknown, scheduled = false) {
   const d = detailSchema.parse(value).order_detail;
   let left = 500;
+  let unitsLeft = 10000;
   function parseLine(raw: unknown, depth: number, units: number): Item {
     if (depth > 10 || --left < 0) throw new RappiError("invalid", 400);
     const item = line.parse(raw);
     const count = item.quantity * units;
-    if (count > 10000) throw new RappiError("invalid", 400);
+    unitsLeft -= count;
+    if (unitsLeft < 0) throw new RappiError("invalid", 400);
     return { ...item, subitems: (item.subitems ?? []).map(x => parseLine(x, depth + 1, count)) };
   }
+  if (d.max_cooking_time && d.min_cooking_time && d.min_cooking_time > d.max_cooking_time)
+    throw new RappiError("invalid", 400);
   if (!scheduled && !d.items.length) throw new RappiError("invalid", 400);
   return {
     deliveryMethod: d.delivery_method ?? null,

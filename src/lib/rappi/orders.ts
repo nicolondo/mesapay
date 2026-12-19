@@ -49,11 +49,17 @@ async function claim(restaurantId: string, id: string, action: Action) {
       throw new RappiError("invalid_minutes", 400);
     const attempt = randomUUID();
     const data: Prisma.RappiOrderUpdateInput = { state, attempt, attemptedAt: now, lastError: null };
+    // Reservar antes del POST: un reinicio en vuelo también consume el cupo.
+    if (ready) data.readyAttempts = { increment: 1 };
     if (action.action === "accept") {
+      if (retry && row.cookingMinutes !== action.minutes) throw new RappiError("conflict");
       data.cookingMinutes = action.minutes;
       data.consumeStock = store.consumeStock;
     }
-    if (action.action === "reject") data.rejection = action.rejection.reason;
+    if (action.action === "reject") {
+      if (retry && row.rejection !== action.rejection.reason) throw new RappiError("conflict");
+      data.rejection = action.rejection.reason;
+    }
     await tx.rappiOrder.update({ where: { id }, data });
     await changed(tx, restaurantId, id);
     return { store, row, attempt };
@@ -86,8 +92,8 @@ export async function act(restaurantId: string, id: string, action: Action, inje
       : action.action === "accept" ? { state: "taken", takenAt: now }
       : ready ? { state: "ready", readyAt: now }
       : { state: "rejected", rejectedAt: now };
-    if (ready && failure?.code !== "rappi_not_configured" && failure?.code !== "rappi_auth")
-      data.readyAttempts = { increment: 1 };
+    if (ready && (failure?.code === "rappi_not_configured" || failure?.code === "rappi_auth"))
+      data.readyAttempts = { decrement: 1 };
     const applied = await db.$transaction(async tx => {
       const result = await tx.rappiOrder.updateMany({
         where: { id, attempt, state: { in: ["taking", "rejecting", "notifying"] } }, data,

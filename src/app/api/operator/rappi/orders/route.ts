@@ -21,13 +21,12 @@ export const GET = secureApi(async (req: Request) => respond(async () => {
         ] }),
         ...(cursor ? { id: { lt: cursor } } : {}),
       },
-      orderBy: { id: "desc" }, take: 51, include: { store: { select: { storeId: true } } },
+      orderBy: { id: "desc" }, take: 51, omit: { storeKey: true, attempt: true },
+      include: { store: { select: { storeId: true } } },
     }),
     loadMappings(db, restaurantId),
   ]);
-  const orders = rows.slice(0, 50).map(({ store, storeKey, attempt, ...o }) => {
-    void storeKey;
-    void attempt;
+  const orders = rows.slice(0, 50).map(({ store, ...o }) => {
     return {
       ...o, storeId: store.storeId,
       state: o.state === "pending" && o.deadlineAt && o.deadlineAt <= now ? "expired" : o.state,

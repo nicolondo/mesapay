@@ -22,6 +22,8 @@ export type ConsumableItem = {
   roundCancelled: boolean;
   /** Selección de modificadores del comensal (OrderItem.modifierSelections). */
   modifierSelections?: unknown;
+  /** Rappi especifica cantidad por topping. En salón/pickup la selección es un conjunto. */
+  repeatedOptions?: boolean;
 };
 
 /** Delta de insumo de UNA opción de modificador (qtyBase con signo). */
@@ -50,7 +52,11 @@ const optKey = (modifierId: string, optLabel: string): string =>
  * checkbox: string[]). Labels vacíos/no-string se ignoran.
  */
 export function selectedOptionKeys(selections: unknown): Set<string> {
-  const keys = new Set<string>();
+  return new Set(optionQuantities(selections).keys());
+}
+
+function optionQuantities(selections: unknown) {
+  const keys = new Map<string, number>();
   if (!selections || typeof selections !== "object" || Array.isArray(selections)) {
     return keys;
   }
@@ -58,7 +64,8 @@ export function selectedOptionKeys(selections: unknown): Set<string> {
     const labels = typeof v === "string" ? [v] : Array.isArray(v) ? v : [];
     for (const lab of labels) {
       if (typeof lab === "string" && lab.trim()) {
-        keys.add(optKey(modId, lab.trim()));
+        const key = optKey(modId, lab.trim());
+        keys.set(key, (keys.get(key) ?? 0) + 1);
       }
     }
   }
@@ -99,13 +106,14 @@ export function explodeOrderConsumption(
       perPortion.set(line.ingredientId, (perPortion.get(line.ingredientId) ?? 0) + g);
     }
     if (recipe.modifierItems.length > 0) {
-      const selected = selectedOptionKeys(it.modifierSelections);
+      const selected = optionQuantities(it.modifierSelections);
       if (selected.size > 0) {
         for (const m of recipe.modifierItems) {
-          if (!selected.has(optKey(m.modifierId, m.optLabel))) continue;
+          const units = selected.get(optKey(m.modifierId, m.optLabel));
+          if (!units) continue;
           // qtyBase puede ser negativo (quitar) → bruto también.
           const g = Math.round(grossQty(m.qtyBase, m.wastePct));
-          perPortion.set(m.ingredientId, (perPortion.get(m.ingredientId) ?? 0) + g);
+          perPortion.set(m.ingredientId, (perPortion.get(m.ingredientId) ?? 0) + g * (it.repeatedOptions ? units : 1));
         }
       }
     }
@@ -229,6 +237,7 @@ export async function consumeStockInTx(
         cancellationKind: i.cancellationKind,
         roundCancelled: i.round?.status === "cancelled",
         modifierSelections: i.modifierSelections,
+        repeatedOptions: order.isRappi,
       })),
       recipeMap,
     );

@@ -1,3 +1,4 @@
+import { tryDecrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { secureApi } from "@/lib/secureApi";
 import { operator, respond } from "@/lib/rappi/api";
@@ -23,14 +24,15 @@ export const GET = secureApi(async (req: Request) => respond(async () => {
         ...(cursor ? { id: { lt: cursor } } : {}),
       },
       orderBy: { id: "desc" }, take: 51, omit: { storeKey: true },
-      include: { store: { select: { storeId: true } } },
+      include: { store: { select: { storeId: true, cookingMinutes: true } } },
     }),
     loadMappings(db, restaurantId),
   ]);
   const orders = rows.slice(0, 50).map(({ store, ...o }) => {
     const state = visibleState(o, now);
     return {
-      ...o, storeId: store.storeId, externalId: o.externalId.startsWith("missing:") ? null : o.externalId,
+      ...o, firstNameEnc: undefined, firstName: history ? null : tryDecrypt(o.firstNameEnc),
+      defaultMinutes: store.cookingMinutes, storeId: store.storeId, externalId: o.externalId.startsWith("missing:") ? null : o.externalId,
       state, attempt: state.endsWith("_review") || state === "ready_manual" ? o.attempt : null,
       retryAt: o.attemptedAt && ["taking", "rejecting", "notifying"].includes(o.state)
         ? new Date(o.attemptedAt.getTime() + leaseMs) : null,

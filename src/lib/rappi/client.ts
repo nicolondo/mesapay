@@ -1,3 +1,4 @@
+import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { externalId, RappiError, type Rejection } from "./contract";
 
@@ -5,6 +6,7 @@ export interface RappiClient {
   take(store: string, order: string, minutes: number): Promise<void>;
   reject(store: string, order: string, rejection: Rejection): Promise<void>;
   ready(store: string, order: string): Promise<void>;
+  handoff(store: string, order: string): Promise<string>;
   events(order: string): Promise<string[]>;
   orders(store: string): Promise<unknown[]>;
 }
@@ -103,6 +105,15 @@ export function httpClient(cfg: Config, send: typeof fetch): RappiClient {
     async ready(store, order) {
       await request("POST", store, path(order) + "/ready-for-pickup");
     },
+    // rp_en_api-reference_orders-rests-api_.txt:1235-1322
+    async handoff(store, order) {
+      const response = await request("GET", store, path(order) + "/handoff");
+      const data = await response.json().catch(() => null);
+      if (String(data?.order_id) !== order || String(data?.store_id) !== store
+        || typeof data?.product_confirmation_code !== "string" || !data.product_confirmation_code
+        || data.product_confirmation_code.length > 64) throw new RappiError("rappi_bad_response", 502);
+      return data.product_confirmation_code;
+    },
     async events(order) {
       const host = cfg.mode === "dev" ? "microservices.dev.rappi.com" : historyDomains[cfg.country.toUpperCase()];
       if (!host) throw new RappiError("rappi_not_configured", 503);
@@ -123,10 +134,12 @@ export function httpClient(cfg: Config, send: typeof fetch): RappiClient {
 }
 
 const clients = new Map<string, RappiClient>();
-export function platformClient(country: string | null): RappiClient {
+export async function platformClient(country: string | null): Promise<RappiClient> {
+  if ((await db.platformConfig.findUnique({ where: { id: "singleton" }, select: { rappiPaused: true } }))?.rappiPaused)
+    throw new RappiError("rappi_not_configured", 503);
   const mode = env.RAPPI_MODE;
   if (mode === "mock" && env.NODE_ENV !== "production") {
-    return { async take() {}, async reject() {}, async ready() {}, async events() { return []; }, async orders() { return []; } };
+    return { async take() {}, async reject() {}, async ready() {}, async handoff() { return "0375"; }, async events() { return []; }, async orders() { return []; } };
   }
   if (env.NODE_ENV !== "production" || mode === "mock" || mode === "off" || !country)
     throw new RappiError("rappi_not_configured", 503);

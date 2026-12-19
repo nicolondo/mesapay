@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
@@ -98,7 +99,9 @@ async function record(store: Store, meta: Envelope, body: unknown, raw: string, 
       await changed(tx, restaurantId, next.id);
       result = next.state;
     } else if (parsed && (!row || (!scheduled && (row.state === "scheduled" || row.state === "unreadable")))) {
+      const customer = z.object({ customer: z.object({ first_name: z.string().trim().min(1).max(100) }) }).safeParse(body);
       const data = {
+        firstNameEnc: customer.success ? encrypt(customer.data.customer.first_name) : null,
         ...parsed, totals: json(parsed.totals), items: json(parsed.items), discounts: json(parsed.discounts),
         deliveryDiscount: parsed.deliveryDiscount == null ? Prisma.DbNull : json(parsed.deliveryDiscount),
         state: scheduled ? "scheduled" as const : "pending" as const,
@@ -139,7 +142,7 @@ async function record(store: Store, meta: Envelope, body: unknown, raw: string, 
 export async function pollStore(storeId: string, injected?: RappiClient) {
   const store = await storeFor(storeId);
   if (!store?.pollEnabled) throw new RappiError("poll_disabled");
-  const client = injected ?? platformClient(store.restaurant.country);
+  const client = injected ?? await platformClient(store.restaurant.country);
   const claim = await db.rappiStore.updateMany({
     where: { id: store.id, enabled: true, pollEnabled: true,
       OR: [{ lastPollAt: null }, { lastPollAt: { lte: new Date(Date.now() - 45000) } }] },

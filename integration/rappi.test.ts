@@ -17,7 +17,7 @@ import { PUT as configure, GET as listStores } from "@/app/api/admin/restaurants
 import { PUT as map, DELETE as forget } from "@/app/api/operator/rappi/mappings/route";
 import { GET as inbox } from "@/app/api/operator/rappi/orders/route";
 import { GET as cancellations } from "@/app/api/operator/rappi/cancellations/route";
-import { POST as decide } from "@/app/api/operator/rappi/orders/[id]/route";
+import { GET as handoff, POST as decide } from "@/app/api/operator/rappi/orders/[id]/route";
 import { issueInvoiceOnPaid } from "@/lib/invoiceOnPaid";
 import { computeOpenShiftMetrics } from "@/lib/shift";
 import { computeTaxSummary, loadSalesPostingOrders } from "@/lib/erp/accountingData";
@@ -81,7 +81,7 @@ const cancel = (order_id: string) => send(JSON.stringify({ event: "canceled_with
 const accept = { action: "accept", minutes: 12 } as const;
 const reject = { action: "reject", rejection: { reason: "STORE_CLOSED", additional_info: {} } } as const;
 const client = (): RappiClient => ({ take: vi.fn(async () => {}), reject: vi.fn(async () => {}),
-  ready: vi.fn(async () => {}), events: vi.fn(async () => []), orders: vi.fn(async () => []) });
+  ready: vi.fn(async () => {}), handoff: vi.fn(async () => "0375"), events: vi.fn(async () => []), orders: vi.fn(async () => []) });
 const setup = (settings: object) => configure(req("admin/restaurants/" + restaurantId + "/rappi", { storeId, ...settings }, "PUT"), ctx(restaurantId));
 const update = (data: object) => db.rappiStore.update({ where: { storeId }, data });
 const decision = (id: string, body: unknown) => decide(req(api + "orders/" + id, body, "POST"), ctx(id));
@@ -285,8 +285,17 @@ describe("Rappi en PostgreSQL", () => {
     await send(raw);
     const row = await load("12");
     expect(row).toMatchObject({ restaurantCash: true, discounts: ref.order_detail.discounts, totals: order.order_detail.totals });
+    const displayed = await listed(row.id);
+    expect(displayed.firstName).toBe("John");
+    expect(displayed.firstNameEnc).toBeUndefined();
+    expect(displayed.defaultMinutes).toBe(15);
+    expect((await decide(new Request("http://localhost/api/operator/rappi/orders/" + row.id, {
+      method: "POST", headers: { "X-Rappi-Version": "stale" }, body: JSON.stringify(accept),
+    }), ctx(row.id))).status).toBe(409);
     expect((await decision(row.id, { action: "accept", minutes: 21 })).status).toBe(400);
     expect((await decision(row.id, accept)).status).toBe(200);
+    expect(await (await handoff(req(api + "orders/" + row.id), ctx(row.id))).json()).toEqual({ code: "0375" });
+    expect((await load("12")).actedBy).toBe("fake");
     const orderId = (await load("12")).orderId!;
     const local = await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { items: true, payments: true } });
     expect(local).toMatchObject({ status: "paid", isRappi: true, totalCents: 20418037, payments: [{ method: "rappi", amountCents: 20418037 }] });
@@ -563,7 +572,7 @@ it("I-2 el secreto de plataforma firma sólo su evento y sirve a varias tiendas 
   try {
     const res = await put({ PING: key });
     expect(await res.json()).toEqual({ configuredEvents: ["PING"] });
-    expect(await (await GET(req("admin/rappi"))).json()).toEqual({ configuredEvents: ["PING"] });
+    expect(await (await GET(req("admin/rappi"))).json()).toMatchObject({ configuredEvents: ["PING"], mode: "mock" });
     const saved = await db.platformConfig.findUniqueOrThrow({ where: { id: "singleton" } });
     expect(saved.rappiSecretsEnc).not.toContain(key);
     expect((await configure(req("admin/restaurants/" + other + "/rappi", { storeId: otherId }, "PUT"), ctx(other))).status).toBe(200);

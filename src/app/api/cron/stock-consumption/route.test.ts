@@ -26,6 +26,7 @@ vi.mock("@/lib/db", () => ({
     crmMcpGrant: { deleteMany: vi.fn() },
     crmMcpClient: { deleteMany: vi.fn() },
     rateLimitBucket: { deleteMany: vi.fn(async () => ({ count: 0 })) },
+    rappiOrder: { updateMany: vi.fn(async () => ({ count: 0 })) },
     rappiEvent: { updateMany: vi.fn(async () => ({ count: 0 })) },
     platformEvent: { deleteMany: vi.fn(async () => ({ count: 0 })) },
     $transaction: (cb: never) => h.fake.$transaction(cb),

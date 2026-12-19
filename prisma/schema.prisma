@@ -663,6 +663,7 @@ model PlanConfig {
 /// toggles plataforma-wide). La fila usa id="singleton" como pk.
 model PlatformConfig {
   rappiSecretsEnc String?
+  rappiPaused Boolean @default(false)
   crmMcpSalesEnabled Boolean @default(false)
   id                            String   @id @default("singleton")
   /// "mock" | "sandbox" | "production". Usamos String en vez de enum
@@ -6376,6 +6377,7 @@ model RappiOrder {
   deliveryMethod   String?
   paymentMethod    String?
   actedBy          String?
+  firstNameEnc     String?
   partialItems     String[] @default([])
   restaurantCash   Boolean @default(false)
   totals           Json?

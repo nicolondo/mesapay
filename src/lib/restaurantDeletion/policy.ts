@@ -246,6 +246,7 @@ export const FOREIGN_UPLOAD_COLUMNS: readonly { model: string; field: string }[]
 export const ARCHIVE_REDACTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
   RappiStore: ["webhookSecretEnc", "eventSecretsEnc"],
   RappiEvent: ["rawEnc"],
+  RappiOrder: ["firstNameEnc"],
   Restaurant: [
     "kushkiPrivateKeyEnc",
     "kushkiWebhookSecretEnc",

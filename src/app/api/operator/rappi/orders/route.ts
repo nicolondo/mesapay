@@ -1,0 +1,40 @@
+import { db } from "@/lib/db";
+import { secureApi } from "@/lib/secureApi";
+import { operator, respond } from "@/lib/rappi/api";
+import { loadMappings } from "@/lib/rappi/kitchen";
+import { type Item } from "@/lib/rappi/payload";
+import { leaseMs } from "@/lib/rappi/orders";
+
+export const GET = secureApi(async (req: Request) => respond(async () => {
+  const query = new URL(req.url).searchParams;
+  const restaurantId = await operator();
+  const cursor = query.get("cursor");
+  const history = query.get("history") === "1";
+  const now = new Date();
+  const [rows, map] = await Promise.all([
+    db.rappiOrder.findMany({
+      where: {
+        store: { restaurantId, enabled: true },
+        ...(history ? {} : { OR: [
+          { state: { in: ["scheduled", "taking", "rejecting", "taken", "accepted", "notifying"] } },
+          { state: "pending", deadlineAt: { gt: now } },
+        ] }),
+        ...(cursor ? { id: { lt: cursor } } : {}),
+      },
+      orderBy: { id: "desc" }, take: 51, include: { store: { select: { storeId: true } } },
+    }),
+    loadMappings(db, restaurantId),
+  ]);
+  const orders = rows.slice(0, 50).map(({ store, storeKey, attempt, ...o }) => {
+    void storeKey;
+    void attempt;
+    return {
+      ...o, storeId: store.storeId,
+      state: o.state === "pending" && o.deadlineAt && o.deadlineAt <= now ? "expired" : o.state,
+      retryAt: o.attemptedAt && ["taking", "rejecting", "notifying"].includes(o.state)
+        ? new Date(o.attemptedAt.getTime() + leaseMs) : null,
+      items: o.orderId ? o.items : ((o.items ?? []) as Item[]).map(line => map(line).snapshot),
+    };
+  });
+  return { orders, now, next: rows.length > 50 ? orders[49].id : null };
+}));

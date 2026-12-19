@@ -192,6 +192,7 @@ export default async function ReportsPage({
   const dishesTotalQty = paidItems.reduce((s, i) => s + i.qty, 0);
 
   const cancelledCount = (await commercialCancellations(restaurantId, {
+    ...summaryOrders,
     createdAt: { gte: start, lt: end },
   })).length;
 

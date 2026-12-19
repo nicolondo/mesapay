@@ -16,6 +16,7 @@ import { permanentApiError } from "./retry";
 import type { JudgeClient } from "./judge";
 import { conversation, factsOf, messageText } from "./prompt";
 import { nextOpening, settings } from "./schedule";
+import { providerGate } from "./providerGate";
 import { summariesUsable, withSummary } from "./summary";
 import {
   hasSalesTrigger, nextLocalDay, salesActive, salesBlocked, salesDone, salesEligible,
@@ -143,7 +144,8 @@ async function runJob(epoch: number, job: Job, client: ClaudeClient, judge: Judg
     const silence = Math.floor((+now - +job.since) / 86_400_000);
     const context = withSummary(chat, thread, await summariesUsable(config.summariesEnabled));
     const result = await respond({ client, judge, customer, previous: previous.map(messageText),
-      model: run.model, effort: config.effort, facts: factsOf(config), session: null, proactive: kind, gate,
+      model: run.model, effort: config.effort, facts: factsOf(config), session: null, proactive: kind,
+      gate: gate ?? providerGate(epoch, job.owner, chat, run.id, unchanged, context.summary ? config.summaryGeneration : undefined),
       messages: conversation(context.thread, chat, config, now, silence, context.summary, kind), totals, active, signal });
     // Venta: uno o dos mensajes validados, en una sola propuesta.
     text = kind ? result.messages?.join("\n\n") : result.messages?.[0];

@@ -17,6 +17,7 @@ import { type ClaudeClient, modelName, respond, usage } from "./client";
 import type { JudgeClient } from "./judge";
 import { conversation, factsOf, messageText } from "./prompt";
 import { nextOpening, replyAfterGrouping, settings } from "./schedule";
+import { providerGate } from "./providerGate";
 import { summariesUsable, withSummary } from "./summary";
 import { salesActive } from "./salesPolicy";
 import { loadScope, ToolSession, type Escalation } from "./tools";
@@ -282,6 +283,7 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
       // Nunca lanza: ante cualquier problema el agente sigue con el hilo.
       const context = withSummary(chat, thread, await summariesUsable(config.summariesEnabled));
       result = await respond({ client, judge, customer, previous: previous.map(messageText),
+        gate: providerGate(epoch, link.userId, chat, run.id, c => allowed(c, job), context.summary ? config.summaryGeneration : undefined),
         model: run.model, effort: config.effort, facts: factsOf(config),
         messages: conversation(context.thread, chat, config, job.now, undefined, context.summary), session, totals, signal, active });
     } catch { failed = true; }

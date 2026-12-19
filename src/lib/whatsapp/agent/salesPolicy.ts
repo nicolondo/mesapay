@@ -120,7 +120,7 @@ export function salesActive(config: Pick<WaAgentSettings, "salesFollowUpEnabled"
 
 /**
  * La venta proactiva exige la versión del disparador wa_anchor_follow_up que
- * también ancla la entrada en venta (migración 20261216140000). Con la de
+ * también ancla la entrada en venta (migración 20261219140000). Con la de
  * #685 (sólo soporte) o sin disparador, falla cerrado: nada de venta.
  */
 export async function hasSalesTrigger(tx: Prisma.TransactionClient) {

@@ -43,10 +43,14 @@ export async function recordIncompatible(client: Anthropic, usage: Usage, model:
   if (!selection || selection.effective !== model || selection.preferred === model || selection.verified) return false;
   // La época de la selección: un reemplazo nuevo (o el mismo, elegido otra vez) puede volver a avisar.
   const dedupeKey = `incompatible:${scope}:${usage}:${model}:${selection.changedAt}`;
+  // El proveedor puede reflejar texto de la conversación en error.message.
+  // Para WhatsApp, el tipo ya validado basta para el registro y el aviso.
+  const detail = usage === "whatsapp" || usage === "judge" || usage === "whatsappSummary"
+    ? "invalid_request_error" : providerDetail(error);
   const { count } = await db.aiModelEvent.createMany({
     data: [{
       scope, usage, preferred: selection.preferred, effective: model,
-      kind: "incompatible", detail: providerDetail(error), dedupeKey,
+      kind: "incompatible", detail, dedupeKey,
     }],
     skipDuplicates: true,
   });

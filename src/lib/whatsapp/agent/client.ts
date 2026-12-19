@@ -25,7 +25,7 @@ type Response = Pick<Anthropic.Beta.BetaMessage, "stop_reason" | "model" | "cont
     & { iterations?: { type: string }[] | null };
 };
 /**
- * `gate` (sólo contactos de venta) se ejecuta dentro del callback de cada
+ * `gate` se ejecuta dentro del callback de cada
  * envío físico (withModel), ya resuelto el modelo e inmediatamente antes de
  * messages.create, también en el reenvío por 404. Si lanza, no se envía.
  */

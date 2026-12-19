@@ -27,7 +27,7 @@ export async function lockChat(tx: Tx, chatId: string) {
  */
 /**
  * La ÚNICA condición «resumible» (función SQL wa_summary_allowed de la
- * migración 20261216130000). Se usa para generar, guardar y mostrar; los
+ * migración 20261219130000). Se usa para generar, guardar y mostrar; los
  * disparadores de WaChat borran el resumen de cualquier chat que deje de
  * cumplirla en la misma escritura.
  */

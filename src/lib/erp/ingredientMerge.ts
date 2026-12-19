@@ -6,6 +6,7 @@ import { lockStock } from "@/lib/orderLock";
 import { EXPENSE_TX_OPTS } from "./expenseLocks";
 import { runExpenseTx } from "./expenseTxRetry";
 import { mergeEvents } from "./ingredientMergeHistory";
+import type { Snapshot as CountSnapshot } from "./stockCounts";
 import { grossQty } from "./recipes";
 import { effectiveCountParts, isValidCountParts } from "./stockCountParts";
 
@@ -70,6 +71,27 @@ function combineCount(a: StockCountItem, b: StockCountItem) {
   if (!isValidCountParts(result.countedQty, result.countedParts)
     || !isValidCountParts(result.preliminaryQty, result.preliminaryParts)) throw new MergeError("limit");
   return result;
+}
+
+// A closed recount freezes quantities and reasons at the start of the
+// final count. Combine that snapshot, never the current stock levels.
+function combineRecount(value: Prisma.JsonValue, source: string, target: string) {
+  const snapshot = value as Partial<CountSnapshot> & { reasons?: CountSnapshot["recount"] };
+  for (const reasons of [snapshot.recount, snapshot.reasons]) {
+    if (!reasons?.[source]) continue;
+    reasons[target] = [...new Set([...reasons[source], ...(reasons[target] ?? [])])];
+    delete reasons[source];
+  }
+  const from = snapshot.ingredients?.find((i) => i.id === source);
+  if (from && snapshot.ingredients) {
+    const to = snapshot.ingredients.find((i) => i.id === target);
+    if (to) {
+      to.qtyBase += from.qtyBase;
+      to.totalValueCents += from.totalValueCents;
+      snapshot.ingredients = snapshot.ingredients.filter((i) => i !== from);
+    } else from.id = target;
+  }
+  return snapshot;
 }
 
 const byId = { id: "asc" } as const;
@@ -200,6 +222,16 @@ async function applyPlan(tx: Tx, a: Row, b: Row, plan: ReturnType<typeof planMer
     if (qtyBase) await tx.modifierRecipeItem.update({ where: { id: other.id }, data: { qtyBase } });
     else await tx.modifierRecipeItem.delete({ where: { id: other.id } });
     await tx.modifierRecipeItem.delete({ where: { id: line.id } });
+  }
+  if (a.stockCountItems.length) {
+    const closed = await tx.stockCount.findMany({
+      where: { restaurantId: a.restaurantId, status: "closed", items: { some: where },
+        recountSnapshot: { not: Prisma.AnyNull } },
+      select: { id: true, recountSnapshot: true }, orderBy: byId,
+    });
+    for (const { id, recountSnapshot } of closed) {
+      await tx.stockCount.update({ where: { id }, data: { recountSnapshot: combineRecount(recountSnapshot, a.id, b.id) } });
+    }
   }
   for (const c of plan.counts) {
     await tx.stockCountItem.update({ where: { id: c.other.id }, data: c.data });

@@ -14,6 +14,7 @@ import { readLedgerInSnapshot } from "../src/lib/erp/movementLedger";
 import { consumeOrderStock } from "../src/lib/erp/consumption";
 import { receivePurchaseOrder } from "../src/lib/erp/purchasing";
 import { applyStockMovement } from "../src/lib/erp/stock";
+import { parseRecountPlan } from "../src/lib/erp/recountPlan";
 import { mergeIngredient } from "../src/lib/erp/ingredientMerge";
 import type { PurchaseInvoiceExtraction } from "../src/lib/anthropic";
 import { type Ingredient, Prisma } from "@prisma/client";
@@ -182,6 +183,30 @@ describe("ingredient merge in PostgreSQL", () => {
     const result = await execute(await review());
     expect(result.preview.result).toEqual({ qtyBase: qa + qb, totalValueCents: va + vb });
     expect(await db.stockLevel.findMany({ where: { restaurantId: scope.id } })).toMatchObject([{ ingredientId: b.id, ...result.preview.result }]);
+  });
+
+  it("combines closed recount stock and reasons without losing unrelated entries", async () => {
+    const c = await ingredient("Salsa de mora");
+    const entry = (id: string, qtyBase: number) => ({ id, qtyBase, totalValueCents: qtyBase * 4800,
+      trackInventory: true, measureKind: "volume" });
+    const closed = async (ids: string[], recountSnapshot: Prisma.InputJsonObject) => db.stockCount.create({
+      data: { restaurantId: scope.id, status: "closed", closedAt: new Date(), recountStartedAt: new Date(),
+        items: { create: ids.map((ingredientId) => ({ ingredientId, expectedQty: 100, countedQty: 100 })) },
+        recountSnapshot },
+    });
+    const shared = await closed([a.id, b.id, c.id], {
+      movementCount: 5, full: false, ingredients: [entry(a.id, 750), entry(b.id, 200), entry(c.id, 250)],
+      recount: { [a.id]: ["difference", "moved"], [b.id]: ["moved"], [c.id]: ["uncounted"] },
+    });
+    const single = await closed([a.id], { ingredients: [entry(a.id, 600)], recount: { [a.id]: ["moved"] }, full: true });
+    const legacy = await closed([a.id], { reasons: { [a.id]: ["difference"] } });
+    expect((await execute(await review())).ok).toBe(true);
+    const read = async (id: string) => (await db.stockCount.findUniqueOrThrow({ where: { id } })).recountSnapshot;
+    const snapshot = await read(shared.id);
+    expect(snapshot).toMatchObject({ movementCount: 5, ingredients: [entry(b.id, 950), entry(c.id, 250)] });
+    expect(parseRecountPlan(snapshot)).toEqual({ full: false, reasons: { [b.id]: ["difference", "moved"], [c.id]: ["uncounted"] } });
+    expect(await read(single.id)).toEqual({ ingredients: [entry(b.id, 600)], recount: { [b.id]: ["moved"] }, full: true });
+    expect(await read(legacy.id)).toEqual({ reasons: { [b.id]: ["difference"] } });
   });
 
   it("keeps former identities through a second merge, promotes the primary and honors supplier decisions", async () => {

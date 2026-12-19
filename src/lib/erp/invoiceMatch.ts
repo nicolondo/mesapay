@@ -47,6 +47,7 @@ export type IngredientRef = {
   measureKind: "mass" | "volume" | "count";
   /** false = archivado: solo se propone como candidato, nunca se empareja solo. */
   active?: boolean;
+  formerNames?: string[];
 };
 /** Presentación de un insumo para un proveedor (lista de precios A0/A2). */
 export type PriceListRef = {
@@ -249,13 +250,36 @@ export function matchInvoice(
     (ctx.aliases ?? []).filter((alias) => alias.supplierId === aliasSupplierId)
       .map((alias) => [alias.normalizedDescription, alias]),
   );
+  // A reviewed supplier mapping always wins. A former catalog name
+  // applies to this merchant only, on an exact, unambiguous match. Never
+  // turn a similar size or spelling into an automatic invoice selection.
+  const former = new Map<string, InvoiceAliasRef>();
+  for (const item of ctx.ingredients) {
+    for (const name of item.formerNames ?? []) {
+      const key = normalizeInvoiceAlias(name);
+      const previous = former.get(key);
+      const ambiguous = previous && previous.ingredientId !== item.id;
+      former.set(key, { supplierId: "", normalizedDescription: key,
+        ingredientId: ambiguous || item.active === false ? null : item.id });
+    }
+  }
   const catalog = prepareCatalog(ctx.ingredients);
+  for (const { item, parsed, former: parsedNames } of catalog.items) {
+    const name = normalizeInvoiceAlias(item.name);
+    const conflict = former.get(name);
+    if (conflict && conflict.ingredientId !== item.id) conflict.ingredientId = null;
+    for (const [i, old] of (item.formerNames ?? []).entries()) {
+      const entry = former.get(normalizeInvoiceAlias(old))!;
+      const identity = parsedNames[i].identity;
+      if (identity && (catalog.identities.get(identity) ?? 0) > Number(parsed.identity === identity)) entry.ingredientId = null;
+    }
+  }
   const supplierAliases = (ctx.supplierAliases ?? [])
     .filter((alias) => alias.supplierId === supplierId)
     .map(({ text, ingredientId }) => ({ text, ingredientId }));
   const lines = extraction.lines.map((line, sourceLineIndex) => ({
     ...matchLine(line, ctx.ingredients, catalog, ctx.priceList, supplierId,
-      aliases.get(normalizeInvoiceAlias(line.description)), supplierAliases, candidateLimit),
+      aliases.get(normalizeInvoiceAlias(line.description)) ?? former.get(normalizeInvoiceAlias(line.description)), supplierAliases, candidateLimit),
     sourceLineIndex,
   }));
   const computedTotalCents = lines.reduce(

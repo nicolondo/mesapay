@@ -1,4 +1,5 @@
 import { Prisma, type StockMovementKind } from "@prisma/client";
+import { mergeEvents } from "./ingredientMergeHistory";
 import { z } from "zod";
 import { isModuleEnabled } from "@/lib/modules";
 
@@ -163,7 +164,7 @@ export async function loadLedgerPage(client: LedgerClient, args: LedgerArgs) {
   const ingredient = await client.ingredient.findFirst({
     where: { id: ingredientId, restaurantId },
     select: {
-      id: true, name: true, measureKind: true, trackInventory: true,
+      id: true, name: true, measureKind: true, trackInventory: true, mergeHistory: true,
       stockLevel: { select: { qtyBase: true, totalValueCents: true } },
     },
   });
@@ -194,6 +195,7 @@ export async function loadLedgerPage(client: LedgerClient, args: LedgerArgs) {
       name: ingredient.name,
       measureKind: ingredient.measureKind,
       trackInventory: ingredient.trackInventory,
+      merges: mergeEvents(ingredient.mergeHistory).map(({ sourceName, targetName, at, actor }) => ({ sourceName, targetName, at, actor })),
       qtyBase: ingredient.stockLevel?.qtyBase ?? 0,
       totalValueCents: ingredient.stockLevel?.totalValueCents ?? 0,
     },

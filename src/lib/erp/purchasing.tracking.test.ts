@@ -5,6 +5,7 @@ vi.mock("@/lib/erp/stock", () => ({ applyStockMovement: movement }));
 import { receivePurchaseOrder } from "./purchasing";
 function fixture() {
   const tx = {
+    $executeRaw: vi.fn(),
     purchaseOrder: {
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       findUniqueOrThrow: vi.fn().mockResolvedValue({ supplier: { paymentTermsDays: null }, items: [{ id: "line", ingredientId: "i", taxPct: 19, receivedQtyBase: 0, receivedCostCents: 0, supplierItemId: null }] }),

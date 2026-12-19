@@ -40,6 +40,7 @@ export type MovementDocumentRef = {
 
 /** Cabecera del kardex: el insumo y su existencia en el momento de la consulta. */
 export type LedgerHead = {
+  merges?: { sourceName: string; targetName: string; actor: string; at: string }[];
   id: string;
   name: string;
   measureKind: MeasureKind;

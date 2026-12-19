@@ -1,0 +1,334 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { db } from "../src/lib/db";
+import { POST } from "../src/app/api/operator/ingredients/[id]/merge/route";
+import { PATCH as editPrice } from "../src/app/api/operator/supplier-items/[id]/route";
+import { POST as openCount } from "../src/app/api/operator/stock/counts/route";
+import { loadInvoiceMatchContext } from "../src/lib/erp/invoiceMatchContext";
+import { matchInvoice, normalizeInvoiceAlias } from "../src/lib/erp/invoiceMatch";
+import { ingredientCreationGuard } from "../src/lib/erp/ingredientCreationGuard";
+import { loadCostContext } from "../src/lib/erp/recipeData";
+import { costRecipeItems } from "../src/lib/erp/recipes";
+import { readLedgerInSnapshot } from "../src/lib/erp/movementLedger";
+import { consumeOrderStock } from "../src/lib/erp/consumption";
+import { receivePurchaseOrder } from "../src/lib/erp/purchasing";
+import { applyStockMovement } from "../src/lib/erp/stock";
+import { mergeIngredient } from "../src/lib/erp/ingredientMerge";
+import type { PurchaseInvoiceExtraction } from "../src/lib/anthropic";
+import { type Ingredient, Prisma } from "@prisma/client";
+
+const url = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
+if (!["127.0.0.1", "localhost"].includes(url.hostname) || !/^\/mesapay_.*(?:test|validation)$/.test(url.pathname)) {
+  throw new Error("Isolated local database required");
+}
+const scope = vi.hoisted(() => ({ id: "", role: "operator", userId: "" }));
+vi.mock("../src/lib/secureApi", () => ({ secureApi: (h: unknown) => h }));
+vi.mock("../src/lib/activeRestaurant", () => ({ getActiveRestaurantId: async () => scope.id }));
+vi.mock("../src/auth", () => ({ auth: async () => ({ user: { role: scope.role, id: scope.userId } }) }));
+vi.mock("next-intl/server", () => ({ getTranslations: async () => (_: string, v: { source: string; target: string }) => [v.source, v.target].join(" → ") }));
+
+const tenants: string[] = [];
+let a: Ingredient, b: Ingredient, supplierId: string;
+async function tenant() {
+  const r = await db.restaurant.create({ data: { name: "Café La Huerta", slug: randomUUID(), enabledModules: ["inventory", "purchasing", "recipes"] } });
+  tenants.push(r.id);
+  return r.id;
+}
+const ingredient = (name: string, data: Partial<Prisma.IngredientUncheckedCreateInput> = {}) =>
+  db.ingredient.create({ data: { name, measureKind: "volume", restaurantId: scope.id, ...data } });
+const stock = (ingredientId: string, qtyBase: number, totalCostCents: number) => db.$transaction((tx) =>
+  applyStockMovement(tx, { restaurantId: scope.id, ingredientId, qtyBase, totalCostCents, kind: "purchase_in" }));
+async function dish() {
+  const restaurantId = scope.id;
+  const category = await db.category.create({ data: { restaurantId, label: "Bebidas", slug: randomUUID() } });
+  const item = await db.menuItem.create({ data: { restaurantId, categoryId: category.id, name: "Latte de avellana", priceCents: 1150000 } });
+  return db.recipe.create({ data: { restaurantId, menuItemId: item.id } });
+}
+const listing = (ingredientId: string, contentQty = 750, price = 3600000) => db.supplierIngredient.create({
+  data: { supplierId, ingredientId, contentQty, presentationLabel: "Botella", lastPriceCents: price, preferred: true },
+});
+const request = (body: unknown) => new Request("http://localhost/api/operator/ingredients", { method: "POST", body: JSON.stringify(body) });
+async function post(sourceId: string, targetId: string, token?: string) {
+  const response = await POST(request(token ? { action: "confirm", targetId, irreversible: true, token }
+    : { action: "preview", targetId }), { params: Promise.resolve({ id: sourceId }) });
+  return { status: response.status, ...await response.json() };
+}
+async function review(from = a.id, to = b.id) {
+  const response = await post(from, to);
+  expect(response.status).toBe(200);
+  return response.preview.token as string;
+}
+const execute = (token: string) => post(a.id, b.id, token);
+
+beforeEach(async () => {
+  scope.role = "operator";
+  scope.id = await tenant();
+  scope.userId = (await db.user.create({ data: { restaurantId: scope.id, name: "Lina", email: randomUUID() + "@example.test", role: "operator", passwordHash: "unused" } })).id;
+  supplierId = (await db.supplier.create({ data: { restaurantId: scope.id, name: "Cafés del Huila", taxId: "900112233" } })).id;
+  a = await ingredient("Syrope Avellana 750 ml", { barcode: "7701234567890", reorderPointBase: 1000 });
+  b = await ingredient("Sirope de avellana", { barcode: "7701234567891" });
+});
+afterAll(async () => {
+  const where = { restaurantId: { in: tenants } };
+  await db.order.deleteMany({ where });
+  await db.supplierCreditNote.deleteMany({ where });
+  await db.productionBatch.deleteMany({ where });
+  await db.purchaseOrder.deleteMany({ where });
+  await db.recipe.deleteMany({ where });
+  await db.auditEvent.deleteMany({ where });
+  await db.user.deleteMany({ where });
+  await db.restaurant.deleteMany({ where: { id: { in: tenants } } });
+  await db.$disconnect();
+});
+
+describe("ingredient merge in PostgreSQL", () => {
+  it("flags new foreign keys that need a merge rule", () => {
+    const refs = Prisma.dmmf.datamodel.models.flatMap((model) =>
+      model.fields.filter((field) => field.kind === "object" && field.type === "Ingredient"
+        && field.relationFromFields?.length).map((f) => model.name + "." + f.relationFromFields!.join(",")));
+    expect(refs.sort()).toEqual([
+      "IngredientBarcode.ingredientId", "ModifierRecipeItem.ingredientId", "ProductionBatch.outputIngredientId",
+      "PurchaseOrderItem.ingredientId", "Recipe.outputIngredientId", "RecipeItem.ingredientId", "StockCountItem.ingredientId",
+      "StockLevel.ingredientId", "StockMovement.ingredientId", "SupplierCreditNoteLine.ingredientId",
+      "SupplierIngredient.ingredientId", "SupplierInvoiceAlias.ingredientId",
+    ].sort());
+  });
+
+  it("consolidates every relation in one location, preserving receipts, costs, aliases and ledger", async () => {
+    const restaurantId = scope.id;
+    const shared = await dish();
+    const separate = await dish();
+    const output = await ingredient("Base latte");
+    const sub = await db.recipe.create({ data: { restaurantId, outputIngredientId: output.id, outputQtyBase: 1000 } });
+    const session = await db.stockCount.create({ data: { restaurantId, status: "closed", closedAt: new Date() } });
+    const purchase = await db.purchaseOrder.create({ data: { restaurantId, supplierId, status: "received", number: 7, supplierInvoiceNumber: "AC-572" } });
+    const credit = await db.supplierCreditNote.create({ data: { restaurantId, supplierId, number: "NC-10", date: new Date(), totalCents: 120000, kind: "return" } });
+    const left = await listing(a.id, 750, 3300000);
+    const right = await listing(b.id);
+    for (const [i, row] of [a, b].entries()) {
+      const ingredientId = row.id;
+      const qty = (i + 1) * 750;
+      const supplierItemId = i ? right.id : left.id;
+      const orderLine = await db.purchaseOrderItem.create({ data: { ingredientId, supplierItemId, purchaseOrderId: purchase.id,
+        qtyOrderedBase: qty, receivedQtyBase: qty, expectedCostCents: qty * 4800, receivedCostCents: qty * 4800 } });
+      await db.supplierCreditNoteLine.create({ data: { ingredientId, creditNoteId: credit.id, purchaseOrderItemId: orderLine.id,
+        qtyBase: 10, valueCents: 60000, costCents: 60000 } });
+      await db.$transaction((tx) => applyStockMovement(tx, { restaurantId, ingredientId, kind: "purchase_in",
+        qtyBase: qty, totalCostCents: qty * 4800, purchaseOrderId: purchase.id }));
+      await db.recipeItem.create({ data: { recipeId: shared.id, ingredientId, qtyBase: 10 + i } });
+      await db.modifierRecipeItem.create({ data: { recipeId: shared.id, ingredientId, qtyBase: 5 + i, optLabel: "Extra", modifierId: "jarabe" } });
+      await db.stockCountItem.create({ data: { countId: session.id, ingredientId, expectedQty: qty, countedQty: qty,
+        preliminaryQty: qty, preliminaryParts: [qty], finalExpectedQty: qty, countedParts: [500, qty - 500] } });
+      await db.supplierPriceHistory.create({ data: { supplierItemId, source: "manual", priceCents: 3300000 + 300000 * i } });
+      const text = "JARABE AV " + i;
+      await db.supplierInvoiceAlias.create({ data: { supplierId, ingredientId, sourceDescription: text, normalizedDescription: normalizeInvoiceAlias(text) } });
+    }
+    await db.recipeItem.createMany({ data: [separate, sub].map((r) => ({ recipeId: r.id, ingredientId: a.id, qtyBase: 25 })) });
+    await db.ingredientBarcode.create({ data: { restaurantId, ingredientId: a.id, barcode: "7701234567892" } });
+    const costs = async () => {
+      const { ctx } = await loadCostContext(restaurantId);
+      return Promise.all([shared, separate, sub].map(async (r) => costRecipeItems(ctx, await db.recipeItem.findMany({ where: { recipeId: r.id } })).costCents));
+    };
+    const oldCosts = await costs();
+    const purchaseRows = await db.purchaseOrderItem.findMany({ where: { purchaseOrderId: purchase.id }, orderBy: { id: "asc" } });
+    const movements = await db.stockMovement.findMany({ where: { restaurantId }, orderBy: { id: "asc" } });
+    const { preview } = await post(a.id, b.id);
+    expect(preview.moved).toEqual({ movements: 1, recipes: 3, dishes: 2, purchases: 1, invoices: 1, credits: 1, counts: 1, prices: 1, aliases: 1, barcodes: 2 });
+    expect(preview.result).toEqual({ qtyBase: 2250, totalValueCents: 10800000 });
+    expect(await execute(preview.token)).toMatchObject({ status: 200, replay: false });
+    expect(await execute(preview.token)).toMatchObject({ status: 200, replay: true });
+    expect(await db.ingredient.findUnique({ where: { id: a.id } })).toBeNull();
+    expect(await db.ingredient.findUnique({ where: { id: b.id } })).toMatchObject({ barcode: b.barcode, reorderPointBase: 1000 });
+    const where = { ingredientId: b.id };
+    expect(await db.stockLevel.findMany({ where: { restaurantId } })).toMatchObject([preview.result]);
+    expect(await db.stockMovement.findMany({ where: { restaurantId }, orderBy: { id: "asc" } })).toEqual(movements.map((r) => ({ ...r, ...where })));
+    const ledger = await readLedgerInSnapshot(db, { restaurantId, ingredientId: b.id });
+    expect(ledger).toMatchObject({ ingredient: { qtyBase: 2250, merges: [{ actor: "Lina", sourceName: a.name }] },
+      movements: [{ balanceAfterBase: 2250 }, { balanceAfterBase: 750 }] });
+    expect(await db.recipeItem.findMany({ where: { recipeId: shared.id } })).toMatchObject([{ ...where, qtyBase: 21 }]);
+    expect(await db.modifierRecipeItem.findMany({ where })).toMatchObject([{ qtyBase: 11 }]);
+    expect(await costs()).toEqual(oldCosts);
+    expect(await db.purchaseOrderItem.findMany({ where: { purchaseOrderId: purchase.id }, orderBy: { id: "asc" } }))
+      .toEqual(purchaseRows.map((r) => ({ ...r, ...where, supplierItemId: right.id })));
+    expect(await db.supplierCreditNoteLine.findMany({ where })).toMatchObject([{ costCents: 60000 }, { costCents: 60000 }]);
+    expect(await db.stockCountItem.findMany({ where })).toMatchObject([{ expectedQty: 2250, countedQty: 2250, countedParts: [500, 250, 500, 1000],
+      preliminaryQty: 2250, preliminaryParts: [750, 1500], finalExpectedQty: 2250 }]);
+    expect(await db.supplierIngredient.findMany({ where })).toMatchObject([{ id: right.id, preferred: true, lastPriceCents: 3600000 }]);
+    expect(await db.supplierPriceHistory.findMany({ where: { supplierItemId: right.id }, orderBy: { priceCents: "asc" } }))
+      .toMatchObject([{ priceCents: 3300000 }, { priceCents: 3600000 }]);
+    expect(await db.ingredientBarcode.findMany({ where, orderBy: { barcode: "asc" } })).toMatchObject([{ barcode: a.barcode }, { barcode: b.barcode }, { barcode: "7701234567892" }]);
+    expect(await db.supplierInvoiceAlias.count({ where })).toBe(2);
+    const descriptions = [a.name, "JARABE AV 0", "JARABE AV 1"];
+    const ctx = await loadInvoiceMatchContext(restaurantId, descriptions);
+    const invoice = { supplierNit: "900112233", lines: descriptions.map((description) => ({ description, quantity: 1, confidence: 1 })) } as PurchaseInvoiceExtraction;
+    const result = matchInvoice(invoice, ctx);
+    for (const line of result.lines) expect(line).toMatchObject({ matchSource: "alias", ingredient: { kind: "matched", ingredient: { id: b.id } } });
+    expect(await db.$transaction(async (tx) => (await ingredientCreationGuard(tx, restaurantId)).unconfirmed([a.name]))).toEqual(expect.arrayContaining([expect.objectContaining({ id: b.id })]));
+    expect(await db.auditEvent.findMany({ where: { restaurantId } })).toMatchObject([{ actorUserId: scope.userId, kind: "ingredient.merge",
+      diff: { after: { sourceId: a.id, targetId: b.id, sourceName: a.name, targetName: b.name, moved: preview.moved } } }]);
+    expect(await db.journalEntry.count({ where: { restaurantId } })).toBe(0);
+  });
+
+  it.each([
+    [0, 0, 0, 0], [100, 0, 100, 0], [100, 501, 200, 1000],
+    [500, 1250, -100, -250], [-50, -125, -100, -250], [-50, -125, 50, 125],
+  ])("preserves exact signed stock and cents %i/%i plus %i/%i", async (qa, va, qb, vb) => {
+    for (const [row, qtyBase, valueCents] of [[a, qa, va], [b, qb, vb]] as const) {
+      const key = { ingredientId: row.id, restaurantId: scope.id, qtyBase };
+      await db.stockLevel.create({ data: { ...key, totalValueCents: valueCents } });
+      if (qtyBase) await db.stockMovement.create({ data: { ...key, valueCents, kind: "count_adjust" } });
+    }
+    const result = await execute(await review());
+    expect(result.preview.result).toEqual({ qtyBase: qa + qb, totalValueCents: va + vb });
+    expect(await db.stockLevel.findMany({ where: { restaurantId: scope.id } })).toMatchObject([{ ingredientId: b.id, ...result.preview.result }]);
+  });
+
+  it("keeps former identities through a second merge, promotes the primary and honors supplier decisions", async () => {
+    const c = await ingredient("Jarabe de nuez");
+    const d = await ingredient("Concentrado de nuez");
+    await listing(a.id);
+    await stock(a.id, 100, 800);
+    expect((await execute(await review())).ok).toBe(true);
+    expect((await post(b.id, c.id, await review(b.id, c.id))).ok).toBe(true);
+    const survivor = await db.ingredient.findFirstOrThrow({ where: { restaurantId: scope.id,
+      mergeHistory: { array_contains: [{ sourceId: a.id }] } }, include: { supplierItems: true, stockLevel: true, barcodes: true } });
+    expect(survivor).toMatchObject({ id: c.id, barcode: b.barcode, supplierItems: [{ preferred: true }], stockLevel: { qtyBase: 100 } });
+    expect(survivor.barcodes).toHaveLength(2);
+    const invoice = { supplierNit: "900112233", lines: [{ description: a.name, quantity: 1, confidence: 1 }] } as PurchaseInvoiceExtraction;
+    const matched = async () => matchInvoice(invoice, await loadInvoiceMatchContext(scope.id, [a.name])).lines[0];
+    expect(await matched()).toMatchObject({ matchSource: "alias", ingredient: { ingredient: { id: c.id } } });
+    await db.supplierInvoiceAlias.create({ data: { supplierId, ingredientId: d.id, sourceDescription: a.name, normalizedDescription: normalizeInvoiceAlias(a.name) } });
+    expect(await matched()).toMatchObject({ matchSource: "alias", ingredient: { ingredient: { id: d.id } } });
+    await expect(db.ingredientBarcode.create({ data: { restaurantId: scope.id, ingredientId: d.id, barcode: a.barcode! } })).rejects.toMatchObject({ code: "P2002" });
+    await expect(db.supplierInvoiceAlias.create({ data: { supplierId, ingredientId: c.id, sourceDescription: a.name,
+      normalizedDescription: normalizeInvoiceAlias(a.name) } })).rejects.toMatchObject({ code: "P2002" });
+  });
+
+  it.each(["same", "units", "tracking", "excluded", "prepared", "inactive", "count", "missing", "recipe", "pack", "tax", "ownership", "ledger", "limit", "valuation"])("rejects %s before writing", async (code) => {
+    const restaurantId = scope.id;
+    let id = b.id;
+    const update = (data: Prisma.IngredientUpdateInput) => db.ingredient.update({ where: { id }, data });
+    switch (code) {
+      case "same": id = a.id; break;
+      case "units": await update({ measureKind: "count" }); break;
+      case "tracking": await update({ trackInventory: false }); break;
+      case "excluded":
+        await db.restaurant.update({ where: { id: restaurantId }, data: { inventoryExcludedCategories: ["Servicios"] } });
+        await update({ category: "Servicios" }); break;
+      case "prepared": await db.recipe.create({ data: { restaurantId, outputIngredientId: b.id, outputQtyBase: 750 } }); break;
+      case "inactive": await update({ active: false }); break;
+      case "count": await db.stockCount.create({ data: { restaurantId, items: { create: { ingredientId: b.id, expectedQty: 0 } } } }); break;
+      case "missing": id = (await ingredient("Ajeno", { restaurantId: await tenant() })).id; break;
+      case "ownership": await db.stockMovement.create({ data: { restaurantId: await tenant(), ingredientId: a.id, qtyBase: 1, valueCents: 0, kind: "adjust_in" } }); break;
+      case "recipe": {
+        const recipeId = (await dish()).id;
+        await db.recipeItem.createMany({ data: [a,b].map((r, i) => ({ recipeId, ingredientId: r.id, qtyBase: 10, wastePct: i })) }); break;
+      }
+      case "pack": await listing(a.id); await listing(b.id, 500); break;
+      case "tax": await db.purchaseOrder.create({ data: { restaurantId, supplierId, number: 1,
+        items: { create: [a,b].map((r) => ({ ingredientId: r.id, qtyOrderedBase: 100, expectedCostCents: 5000, taxPct: 19 })) } } }); break;
+      case "ledger": await db.stockLevel.create({ data: { restaurantId, ingredientId: a.id, qtyBase: 1, totalValueCents: 0 } }); break;
+      case "limit": await stock(a.id, 100, 1500000000); await stock(b.id, 100, 1500000000); break;
+      case "valuation": await stock(a.id, 100, 1000); await db.$transaction((tx) => applyStockMovement(tx, {
+        restaurantId, ingredientId: b.id, kind: "adjust_out", qtyBase: 100 })); break;
+    }
+    expect(await post(a.id, id)).toMatchObject({ status: code === "missing" ? 404 : 409, error: code === "excluded" ? "tracking" : code });
+    expect(await db.ingredient.count({ where: { restaurantId } })).toBe(2);
+    expect(await db.auditEvent.count({ where: { restaurantId } })).toBe(0);
+  });
+
+  it("rejects unauthorized actors, missing acknowledgment, stale previews and foreign sources", async () => {
+    const token = await review();
+    scope.role = "waiter";
+    expect((await execute(token)).status).toBe(401);
+    scope.role = "operator";
+    expect((await POST(request({ action: "confirm", token, targetId: b.id }), { params: Promise.resolve({ id: a.id }) })).status).toBe(400);
+    expect((await post((await ingredient("Ajeno", { restaurantId: await tenant() })).id, b.id)).status).toBe(404);
+    await stock(a.id, 1500, 4400000);
+    expect(await execute(token)).toMatchObject({ status: 409, error: "stale" });
+  });
+
+  it("rolls everything back if the audit summary fails after reassignment", async () => {
+    await stock(a.id, 10, 200);
+    const token = await review();
+    await expect(mergeIngredient({ restaurantId: scope.id, sourceId: a.id, targetId: b.id,
+      confirm: { userId: scope.userId, token, summary() { throw new Error("audit-offline"); } } })).rejects.toThrow("audit-offline");
+    expect(await db.stockLevel.findUnique({ where: { ingredientId: a.id } })).toMatchObject({ qtyBase: 10 });
+    expect(await db.ingredientBarcode.count({ where: { ingredientId: a.id } })).toBe(1);
+    expect(await db.stockMovement.count({ where: { ingredientId: a.id } })).toBe(1);
+  });
+
+  it("retains only one preferred supplier, even when the moved listing is edited", async () => {
+    const left = await listing(a.id);
+    supplierId = (await db.supplier.create({ data: { restaurantId: scope.id, name: "Dulces del Norte" } })).id;
+    const right = await listing(b.id);
+    const token = await review();
+    const [result, response] = await Promise.all([execute(token),
+      editPrice(request({ preferred: true, lastPriceCents: 4500000 }), { params: Promise.resolve({ id: left.id }) })]);
+    expect(response.status).toBe(200);
+    if (!result.ok) {
+      expect(result.error).toBe("stale");
+      expect((await execute(await review())).ok).toBe(true);
+    }
+    const listings = await db.supplierIngredient.findMany({ where: { ingredientId: b.id } });
+    expect(listings).toHaveLength(2);
+    expect(listings.find((l) => l.id === left.id)?.lastPriceCents).toBe(4500000);
+    expect(listings.filter((l) => l.preferred)).toHaveLength(1);
+    expect(listings.find((l) => l.preferred)?.id).toBe(result.ok ? left.id : right.id);
+  });
+
+  it("preserves the consumption of matching modifiers and removes a zero delta", async () => {
+    const recipeId = (await dish()).id;
+    await db.modifierRecipeItem.createMany({ data: [a, b].map((r, i) => ({
+      recipeId, ingredientId: r.id, qtyBase: i ? 25 : -25, modifierId: "dulzor", optLabel: "Menos dulce",
+    })) });
+    expect((await post(a.id, b.id)).error).toBe("recipe");
+    await db.recipeItem.create({ data: { recipeId, ingredientId: a.id, qtyBase: 30 } });
+    expect((await execute(await review())).ok).toBe(true);
+    expect(await db.modifierRecipeItem.count({ where: { recipeId } })).toBe(0);
+  });
+
+  it.each(["reverse", "fork", "repeat"])("serializes competing confirms: %s", async (mode) => {
+    await stock(a.id, 750, 3500000);
+    await stock(b.id, 1500, 7600000);
+    const [from, to] = mode === "reverse" ? [b.id, a.id] : [a.id, mode === "fork" ? (await ingredient("Jarabe")).id : b.id];
+    const token = await review();
+    const other = await review(from, to);
+    const results = await Promise.all([execute(token), post(from, to, other)]);
+    expect(results.filter((r) => r.ok && !r.replay)).toHaveLength(1);
+    expect(results.map((r) => r.status).sort()).toEqual([200, mode === "repeat" ? 200 : 404]);
+    const where = { restaurantId: scope.id };
+    expect(await db.auditEvent.count({ where })).toBe(1);
+    expect((await db.stockLevel.aggregate({ where, _sum: { qtyBase: true, totalValueCents: true } }))._sum).toEqual({ qtyBase: 2250, totalValueCents: 11100000 });
+  });
+
+  it.each(["sale", "receipt", "count"])("serializes a merge with a real %s", async (mode) => {
+    const restaurantId = scope.id;
+    await stock(a.id, 1000, 5000000);
+    await stock(b.id, 500, 2000000);
+    const recipe = await dish();
+    await db.recipeItem.create({ data: { recipeId: recipe.id, ingredientId: a.id, qtyBase: 25 } });
+    const table = await db.table.create({ data: { restaurantId, number: 1, qrToken: randomUUID() } });
+    const order = await db.order.create({ data: { restaurantId, status: "paid", tableId: table.id, shortCode: randomUUID().slice(0, 8),
+      items: { create: { menuItemId: recipe.menuItemId, nameSnapshot: "Latte", priceCentsSnapshot: 1200000, qty: 2 } } } });
+    const po = await db.purchaseOrder.create({ data: { restaurantId, supplierId, number: 1, status: "sent",
+      items: { create: { ingredientId: a.id, qtyOrderedBase: 100, expectedCostCents: 500000 } } }, include: { items: true } });
+    const token = await review();
+    const other = async () => {
+      if (mode === "sale") await consumeOrderStock(order.id);
+      if (mode === "receipt") await db.$transaction((tx) => receivePurchaseOrder(tx, { restaurantId, purchaseOrderId: po.id,
+        lines: [{ itemId: po.items[0].id, qtyBase: 100, costCents: 500000 }] }));
+      if (mode === "count") expect((await openCount(request({}))).status).toBe(201);
+    };
+    const [result] = await Promise.all([execute(token), other()]);
+    if (!result.ok) expect(result.error).toBe(mode === "count" ? "count" : "stale");
+    const levels = await db.stockLevel.findMany({ where: { restaurantId } });
+    const sum = levels.reduce((n, l) => n + l.qtyBase, 0);
+    expect(sum).toBe(mode === "sale" ? 1450 : mode === "receipt" ? 1600 : 1500);
+    if (mode === "count") expect((await db.stockCountItem.aggregate({ where: { count: { restaurantId } }, _sum: { expectedQty: true } }))._sum.expectedQty).toBe(sum);
+    for (const l of levels) {
+      const totals = await db.stockMovement.aggregate({ where: { ingredientId: l.ingredientId }, _sum: { qtyBase: true, valueCents: true } });
+      expect(totals._sum).toEqual({ qtyBase: l.qtyBase, valueCents: l.totalValueCents });
+    }
+  });
+});

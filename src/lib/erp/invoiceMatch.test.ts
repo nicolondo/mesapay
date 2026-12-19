@@ -194,3 +194,26 @@ describe("invoice matching compatibility", () => {
     expect(lineTotalCents(line({ lineTotalCents: null, unitPriceCents: null }))).toBe(0);
   });
 });
+
+describe("former ingredient names", () => {
+  const merged = { ...selected, formerNames: ["Gordons Dry 700ml"] };
+  it("uses exact former names without a supplier, never a similar pack size", () => {
+    const ctx = context({ suppliers: [], aliases: [], ingredients: [merged] });
+    expect(matchInvoice(invoice(), ctx).lines[0]).toMatchObject({
+      matchSource: "alias", ingredient: { kind: "matched", ingredient: { id: selected.id } },
+    });
+    const different = invoice({ lines: [line({ description: "Gordons Dry 350ml" })] });
+    expect(matchInvoice(different, ctx).lines[0].decision).not.toBe("auto");
+  });
+  it("requires review when an old name is archived, ambiguous or reused", () => {
+    for (const ingredients of [
+      [{ ...merged, active: false }],
+      [merged, { ...guessed, formerNames: merged.formerNames }],
+      [merged, { ...guessed, name: "Gordons Dry 700 ml" }],
+    ]) {
+      expect(matchInvoice(invoice(), context({ ingredients, aliases: [] })).lines[0]).toMatchObject({
+        aliasUnavailable: true, decision: "decide", ingredient: { kind: "suggest_create" },
+      });
+    }
+  });
+});

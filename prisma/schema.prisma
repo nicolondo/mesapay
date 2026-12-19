@@ -2237,6 +2237,8 @@ model Ingredient {
   createdAt        DateTime    @default(now())
   updatedAt        DateTime    @updatedAt
 
+  /// Identidades anteriores, incluidos sus nombres para facturas y enlaces antiguos.
+  mergeHistory        Json @default("[]")
   supplierItems       SupplierIngredient[]
   barcodes            IngredientBarcode[]
   supplierInvoiceAliases SupplierInvoiceAlias[]

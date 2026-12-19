@@ -5,7 +5,7 @@ import { useLocale, useTranslations } from "next-intl";
 import type { Locale } from "@/i18n/config";
 import { AppDialog } from "@/components/ui/AppDialog";
 import { scrollDialogBodyScroll, scrollDialogStickyHeaderOp } from "@/components/ui/scrollDialogStickyHeader";
-import { formatMoney } from "@/lib/format";
+import { formatDate, formatMoney } from "@/lib/format";
 import { formatBaseQty } from "@/lib/erp/units";
 import { REFERENCE_PRICE_QTY_BASE, referencePriceUnit } from "@/lib/erp/ingredientPrice";
 import { MovementList } from "../../inventario/MovementList";
@@ -22,10 +22,12 @@ import type { Ingredient } from "./types";
 export function IngredientMovementsPanel({
   ingredient,
   currency,
+  onMerge,
   onClose,
 }: {
   ingredient: Ingredient;
   currency: string;
+  onMerge: () => void;
   onClose: () => void;
 }) {
   const t = useTranslations("opErp");
@@ -84,6 +86,15 @@ export function IngredientMovementsPanel({
         </div>
 
         <div className={`${scrollDialogBodyScroll} space-y-3 pt-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pl-[calc(1.25rem+env(safe-area-inset-left))] pr-[calc(1.25rem+env(safe-area-inset-right))]`}>
+          {ingredient.active && (
+            <button type="button" className="mp-btn mp-btn--secondary" onClick={onMerge}>{t("mergeAction")}</button>
+          )}
+          {head?.merges?.map(({ sourceName, targetName, actor, at }, index) => (
+            <div key={index} className="rounded-xl border border-op-border bg-op-bg p-3 text-sm [overflow-wrap:anywhere]">
+              <p>{t("mergeHistory", { source: sourceName, target: targetName, actor })}</p>
+              <time dateTime={at} className="text-xs text-op-muted whitespace-nowrap">{formatDate(at, { locale })}</time>
+            </div>
+          ))}
           {!tracked && (
             <p className="rounded-xl border border-op-border bg-op-bg px-3 py-2 text-xs text-op-muted">{t("insMovUntracked")}</p>
           )}

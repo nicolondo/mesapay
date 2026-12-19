@@ -31,6 +31,7 @@ const inputId = (field: SettingsField) => `wa-${field}`;
 type MediaStorage = { usedBytes: number; limitBytes: number; full: boolean };
 type Loaded = AgentSettings & { usage: AgentUsage; media?: MediaStorage };
 type ErrorKey = SettingsField | "followUpNeedsApproval" | "followUpBase";
+type ResumeSection = "sales" | "support";
 type SaveFlags = { auto: boolean; cancel: boolean; salesRisk?: boolean; salesCancel?: boolean };
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const;
 
@@ -102,13 +103,13 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
   const [switchError, setSwitchError] = useState<string | null>(null);
   // Diálogos de confirmación: envío automático (desde la casilla o al guardar) y
   // cancelación de seguimientos pendientes (al guardar otras esperas o al reanudar).
-  const [confirm, setConfirm] = useState<null | { kind: "auto-checkbox" } | { kind: "auto-save" | "cancel-save" | "sales-risk" | "sales-cancel-save"; flags: SaveFlags } | { kind: "cancel-resume" }>(null);
+  const [confirm, setConfirm] = useState<null | { kind: "auto-checkbox" } | { kind: "auto-save" | "cancel-save" | "sales-risk" | "sales-cancel-save"; flags: SaveFlags } | { kind: "cancel-resume"; section: ResumeSection }>(null);
   const [sales, setSales] = useState<SalesForm | null>(null);
   const [salesErrors, setSalesErrors] = useState<Partial<Record<SalesField, string>>>({});
   // El dueño ya confirmó el envío automático en este formulario (casilla o guardado).
   const [autoConfirmed, setAutoConfirmed] = useState(false);
   const [resuming, setResuming] = useState(false);
-  const [resumeNotice, setResumeNotice] = useState<string | null>(null);
+  const [resumeNotice, setResumeNotice] = useState<{ section: ResumeSection; text: string } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -209,15 +210,20 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
   }
 
   // Reanudar los seguimientos detenidos por el servicio de IA (acción aparte de Guardar).
-  async function resumeFollowUps() {
+  function requestResume(section: ResumeSection) {
+    if (settings && settings.pendingFollowUps > 0) setConfirm({ kind: "cancel-resume", section });
+    else void resumeFollowUps(section);
+  }
+
+  async function resumeFollowUps(section: ResumeSection) {
     setResuming(true); setResumeNotice(null);
     try {
       const value = await api<AgentSettings>("settings/follow-up", { method: "POST", body: { action: "resume" } });
       setSettings(current => current && { ...current, followUpApi: value.followUpApi, followUpBlockedAt: value.followUpBlockedAt,
         pendingFollowUps: value.pendingFollowUps, pendingSales: value.pendingSales });
-      setResumeNotice(t("settings.followUp.resumed"));
+      setResumeNotice({ section, text: t("settings.followUp.resumed") });
     } catch (e) {
-      setResumeNotice(t(`errors.${errorCode(e)}`));
+      setResumeNotice({ section, text: t(`errors.${errorCode(e)}`) });
     } finally {
       setResuming(false);
     }
@@ -438,11 +444,12 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
                 date: settings.followUpBlockedAt ? formatDate(settings.followUpBlockedAt, { locale: locale as Locale, dateStyle: "medium", timeStyle: "short" }) : "—",
               })}</p>
               <button type="button" className="mp-btn mp-btn--sm mp-btn--secondary" disabled={resuming} aria-busy={resuming}
-                onClick={() => settings.pendingFollowUps > 0 ? setConfirm({ kind: "cancel-resume" }) : void resumeFollowUps()}>
+                onClick={() => requestResume("sales")}>
                 {resuming ? t("working") : t("settings.followUp.resume")}
               </button>
             </div>
           )}
+          {resumeNotice?.section === "sales" && <p role="status" className="text-sm text-op-muted">{resumeNotice.text}</p>}
           <label className="wa-check-label">
             <input id="wa-sales-enabled" type="checkbox" className="wa-check" checked={sales.enabled}
               aria-describedby="wa-sales-help wa-sales-risks"
@@ -557,7 +564,7 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
               date: settings.followUpBlockedAt ? formatDate(settings.followUpBlockedAt, { locale: locale as Locale, dateStyle: "medium", timeStyle: "short" }) : "—",
             })}</p>
             <button type="button" className="mp-btn mp-btn--sm mp-btn--secondary" disabled={resuming} aria-busy={resuming}
-              onClick={() => settings.pendingFollowUps > 0 ? setConfirm({ kind: "cancel-resume" }) : void resumeFollowUps()}>
+              onClick={() => requestResume("support")}>
               {resuming ? t("working") : t("settings.followUp.resume")}
             </button>
           </div>
@@ -567,7 +574,7 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
             <p>{t("settings.followUp.installIssue")}</p>
           </div>
         )}
-        {resumeNotice && <p role="status" className="text-sm text-op-muted">{resumeNotice}</p>}
+        {resumeNotice?.section === "support" && <p role="status" className="text-sm text-op-muted">{resumeNotice.text}</p>}
         {/* Otra pestaña cambió esta sección: siempre visible, aunque esté plegada. */}
         {errorText("followUpBase")}
         <label className="wa-check-label">
@@ -658,7 +665,7 @@ export function SettingsPanel({ connectionOpen, onOpenConnection }: { connection
             const current = confirm;
             setConfirm(null);
             if (current.kind === "cancel-save") void attemptSave({ ...current.flags, cancel: true });
-            else void resumeFollowUps();
+            else if (current.kind === "cancel-resume") void resumeFollowUps(current.section);
           }}
           onClose={() => setConfirm(null)}
         />

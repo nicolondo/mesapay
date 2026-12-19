@@ -81,6 +81,10 @@ export default async function InsumosSettingsPage({
     // Con qué impuesto se compró cada uno la última vez: es lo que la columna
     // «Impuesto» muestra atenuado mientras el insumo no tenga el suyo.
     lastPurchaseTaxByIngredient(db, restaurantId)]);
+  const editId = typeof editar === "string" && !ingredients.some((i) => i.id === editar)
+    ? (await db.ingredient.findFirst({
+      where: { restaurantId, mergeHistory: { array_contains: [{ sourceId: editar }] } }, select: { id: true },
+    }))?.id : editar;
   const initial = ingredients.map(ingredient => ({
     ...ingredient,
     ...(costs.get(ingredient.id) ?? { costPerBase: null, costSource: null, purchaseCost: null }),
@@ -111,7 +115,7 @@ export default async function InsumosSettingsPage({
         // «Movimientos» de cada insumo lee el libro de Inventario (su API exige el módulo).
         canSeeMovements={canImport}
         // «Editar insumo» desde el menú ⋯ de Inventario abre su ficha.
-        initialEditId={typeof editar === "string" ? editar : null}
+        initialEditId={typeof editId === "string" ? editId : null}
         deletableIds={deletableIds}
       />
     </div>

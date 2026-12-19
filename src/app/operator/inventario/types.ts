@@ -25,6 +25,8 @@ export type MovementRow = {
   createdAt: string;
   ingredient: { id: string; name: string; measureKind: MeasureKind };
   createdBy: { id: string; name: string | null } | null;
+  /** Nombre del insumo al que pertenecía antes de la fusión. */
+  originName?: string;
   /** Kardex (`ledger=1`): existencia después de este movimiento, en unidad base. */
   balanceAfterBase?: number | null;
   /** Kardex: documento que lo originó (ver `movementDocument`). */
@@ -40,6 +42,7 @@ export type MovementDocumentRef = {
 
 /** Cabecera del kardex: el insumo y su existencia en el momento de la consulta. */
 export type LedgerHead = {
+  merges?: { sourceName: string; targetName: string; actor: string; at: string }[];
   id: string;
   name: string;
   measureKind: MeasureKind;

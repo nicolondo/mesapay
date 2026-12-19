@@ -183,7 +183,7 @@ test("a click on «Movimientos» shows the item's kardex with balances, document
       // Archivar y Eliminar están en «⋯» (Eliminar solo donde hoy aparece, en rojo).
       await page.getByRole("button", { name: `Acciones de ${EMPTY_NAME}`, exact: true }).click();
       const menu = page.getByRole("menu");
-      await expect(menu.getByRole("menuitem")).toHaveText([t.archiveIngredient, t.deleteIngredient]);
+      await expect(menu.getByRole("menuitem")).toHaveText([t.mergeAction, t.archiveIngredient, t.deleteIngredient]);
       await expect(menu.getByRole("menuitem", { name: t.deleteIngredient, exact: true })).toHaveClass(/mp-rowmenu__item--danger/);
       await expectMenuInView(page);
       await shot(page, "07-celular-menu-abierto");
@@ -191,7 +191,7 @@ test("a click on «Movimientos» shows the item's kardex with balances, document
       await expect(menu).toHaveCount(0);
       await expect(page.getByRole("button", { name: `Acciones de ${EMPTY_NAME}`, exact: true })).toBeFocused();
       await page.getByRole("button", { name: `Acciones de ${HISTORY_NAME}`, exact: true }).click();
-      await expect(menu.getByRole("menuitem")).toHaveText([t.archiveIngredient]);
+      await expect(menu.getByRole("menuitem")).toHaveText([t.mergeAction, t.archiveIngredient]);
       await page.keyboard.press("Escape");
     }
     await shot(page, "01-lista-con-accion");
@@ -401,7 +401,7 @@ test("tablets get cards and desktops a one-line table, never scrolling sideways"
       const trigger = page.getByRole("button", { name: `Acciones de ${UNTRACKED_NAME}`, exact: true });
       await trigger.click();
       const menu = page.getByRole("menu");
-      await expect(menu.getByRole("menuitem")).toHaveText([t.archiveIngredient, t.deleteIngredient]);
+      await expect(menu.getByRole("menuitem")).toHaveText([t.mergeAction, t.archiveIngredient, t.deleteIngredient]);
       await expectMenuInView(page);
       await shot(page, `06-lista-${width}-menu-abierto`);
       await page.keyboard.press("Escape");
@@ -422,7 +422,7 @@ test("tablets get cards and desktops a one-line table, never scrolling sideways"
       const trigger = page.getByRole("button", { name: `Acciones de ${name}`, exact: true });
       await trigger.click();
       const menu = page.getByRole("menu");
-      await expect(menu.getByRole("menuitem")).toHaveText([t.archiveIngredient, t.deleteIngredient]);
+      await expect(menu.getByRole("menuitem")).toHaveText([t.mergeAction, t.archiveIngredient, t.deleteIngredient]);
       await expect(menu.getByRole("menuitem", { name: t.deleteIngredient, exact: true })).toHaveClass(/mp-rowmenu__item--danger/);
       await expectMenuInView(page);
       await shot(page, `06-lista-1280-menu-${label}`);
@@ -436,9 +436,9 @@ test("tablets get cards and desktops a one-line table, never scrolling sideways"
         await expect(menu).toHaveCount(0);
       }
     }
-    // El insumo con historial no se puede eliminar: su menú solo ofrece Archivar.
+    // El insumo con historial no se puede eliminar: su menú ofrece Fusionar y Archivar.
     await page.getByRole("button", { name: `Acciones de ${HISTORY_NAME}`, exact: true }).click();
-    await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText([t.archiveIngredient]);
+    await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText([t.mergeAction, t.archiveIngredient]);
     await page.keyboard.press("Escape");
 
     // El panel a un ancho de tableta sigue legible.

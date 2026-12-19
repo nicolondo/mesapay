@@ -109,6 +109,7 @@ export function InsumosTable({
   onExpand,
   onEdit,
   onMovements,
+  onMerge,
   onArchive,
   onDelete,
 }: {
@@ -131,6 +132,7 @@ export function InsumosTable({
   onEdit: (i: Ingredient) => void;
   /** «Movimientos»: el kardex del insumo (solo con el módulo Inventario). */
   onMovements?: (i: Ingredient, opener: HTMLElement) => void;
+  onMerge: (i: Ingredient) => void;
   onArchive: (i: Ingredient) => void;
   onDelete: (i: Ingredient) => void;
 }) {
@@ -291,7 +293,7 @@ export function InsumosTable({
                   </button>
                   <RowActionsMenu
                     label={t("rowActionsLabel", { name: i.name })}
-                    items={ingredientMenuItems(i, { t, togglingId, busy, deletable, onArchive, onDelete })}
+                    items={ingredientMenuItems(i, { t, togglingId, busy, deletable, onMerge, onArchive, onDelete })}
                     className="h-6! w-7! align-middle"
                   />
                 </td>

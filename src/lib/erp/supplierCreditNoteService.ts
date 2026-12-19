@@ -3,6 +3,7 @@
 // pagar del proveedor (supplierPayables.ts). La lógica de montos, cuentas y
 // reparto es pura (supplierCreditNotes.ts, supplierCreditAllocation.ts).
 import type { Prisma } from "@prisma/client";
+import { lockStock } from "@/lib/orderLock";
 import { db } from "@/lib/db";
 import { isMonthClosed } from "./cierre";
 import { lockSupplierDocument, sameSupplierIds } from "./duplicateDocuments";
@@ -287,6 +288,11 @@ export async function createSupplierCreditNote(
     });
     if (dup) throw new SupplierCreditError("duplicate_credit_note", 409, { duplicate: dup });
 
+    // Documento → cuentas por pagar → inventario. Tomarlo antes de
+    // leer las líneas y crear sus FK evita que una fusión retire el
+    // insumo entre esa lectura y el movimiento de devolución.
+    if (input.kind === "return") await lockStock(tx, restaurantId);
+
     // Facturas relacionadas: compras de ESTE proveedor en el comercio.
     const relatedIds = [...new Set(input.relatedPurchaseIds)];
     const related = relatedIds.length
@@ -310,7 +316,14 @@ export async function createSupplierCreditNote(
       : [];
     const tracked = new Map(ingredients.map((i) => [i.id, i.trackInventory !== false]));
     for (const l of lineRows) {
-      if (!tracked.has(l.ingredientId)) throw new SupplierCreditError("ingredient_not_found", 404);
+      if (!tracked.has(l.ingredientId)) {
+        const merged = await tx.ingredient.findFirst({
+          where: { restaurantId, mergeHistory: { array_contains: [{ sourceId: l.ingredientId }] } },
+          select: { id: true },
+        });
+        if (merged) throw new SupplierCreditError("ingredient_merged", 409);
+        throw new SupplierCreditError("ingredient_not_found", 404);
+      }
       if (!Number.isInteger(l.qtyBase) || l.qtyBase <= 0) throw new SupplierCreditError("line_invalid");
       if (l.purchaseOrderItemId && itemOwner.get(l.purchaseOrderItemId) !== l.ingredientId) {
         throw new SupplierCreditError("line_invalid");

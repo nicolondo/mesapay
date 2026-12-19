@@ -10,6 +10,7 @@
 // candidatos. Con el candado, dos confirmaciones simultáneas del mismo
 // producto nuevo se ordenan: la segunda ve el insumo que creó la primera.
 import type { Prisma } from "@prisma/client";
+import { withFormerNames } from "./ingredientMergeHistory";
 import { lockStock } from "@/lib/orderLock";
 import {
   prepareCatalog,
@@ -63,10 +64,11 @@ export async function ingredientCreationGuard(
   restaurantId: string,
 ): Promise<CreationGuard> {
   await lockStock(tx, restaurantId);
-  const catalog = await tx.ingredient.findMany({
+  const rows = await tx.ingredient.findMany({
     where: { restaurantId },
-    select: { id: true, name: true, measureKind: true, active: true },
+    select: { id: true, name: true, measureKind: true, active: true, mergeHistory: true },
   });
+  const catalog = rows.map(withFormerNames);
   const prepared = prepareCatalog(catalog);
   const created: CatalogIngredient[] = [];
   return {

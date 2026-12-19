@@ -57,7 +57,8 @@ function subscribe(url: string, setup: (es: Listeners) => void, resume: () => vo
  *
  * `setup` y `onResume` se leen siempre por ref, así que podés pasar
  * closures nuevas en cada render sin provocar reconexiones — las únicas
- * dependencias que reabren la conexión son `url` y `enabled`.
+ * dependencias de suscripción son `url`, `enabled` y `scope`.
+ * `scope` renueva los filtros locales cuando cambia la vista.
  *
  * `opts.enabled` (default true): cuando es false no se abre conexión
  * alguna — útil para gates como "esta estación no imprime acá".
@@ -66,9 +67,10 @@ export function useVisibleEventSource(
   url: string,
   setup: (es: Listeners) => void,
   onResume?: () => void,
-  opts?: { enabled?: boolean },
+  opts?: { enabled?: boolean; scope?: string },
 ) {
   const enabled = opts?.enabled ?? true;
+  const scope = opts?.scope;
   const setupRef = useRef(setup);
   const resumeRef = useRef(onResume);
 
@@ -106,5 +108,5 @@ export function useVisibleEventSource(
       document.removeEventListener("visibilitychange", onVisibility);
       close();
     };
-  }, [url, enabled]);
+  }, [url, enabled, scope]);
 }

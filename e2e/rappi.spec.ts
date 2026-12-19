@@ -673,3 +673,35 @@ test("Importes de dos platos, búsqueda y preselección en carta grande",async({
   await expect(page.locator(".rp-card").filter({hasText:"Especial de la casa 298"})).toHaveCount(1);
   await simulate("cancel","825751");
 });
+
+test("Al cambiar de subestación el canal compartido deja de imprimir la anterior",async({page})=>{
+  await db.restaurant.update({where:{id:restaurantId},data:{barPrintEnabled:true,barSubStations:["Jugos","Café"]}});
+  await login(page,"operator");
+  await page.addInitScript(()=>{
+    window.EventSource=class extends EventSource{
+      constructor(url:string|URL,options?:EventSourceInit) {
+        super(url,options);
+        if(!String(url).endsWith("/events"))return;
+        window.addEventListener("test-ticket",event=>{
+          if(this.readyState!==1)return;
+          const sub=(event as CustomEvent).detail;
+          const data=JSON.stringify({type:"ticket.printable",station:"bar",roundId:"prueba-"+sub,barSubStation:sub});
+          this.dispatchEvent(new MessageEvent("message",{data}));
+        });
+      }
+    };
+  });
+  const tickets:string[]=[];
+  await page.route("**/api/operator/print/ticket?*",route=>{
+    tickets.push(new URL(route.request().url()).searchParams.get("barSubStation")!);
+    return route.fulfill({status:404});
+  });
+  await page.goto("/operator/print/bar?sub=Jugos");
+  await expect(page.getByText(es.opPrint.listening,{exact:true})).toBeVisible();
+  await press(page.getByRole("link",{name:"Café",exact:true}));
+  await expect(page.locator("span").filter({hasText:/^Café$/}).first()).toBeVisible();
+  await page.evaluate(()=>{
+    for(const detail of ["Jugos","Café"]) window.dispatchEvent(new CustomEvent("test-ticket",{detail}));
+  });
+  await expect.poll(()=>tickets).toEqual(["Café"]);
+});

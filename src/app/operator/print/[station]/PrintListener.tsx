@@ -86,40 +86,42 @@ export function PrintListener({
   const recentlyPrintedRef = useRef<Set<string>>(new Set());
 
   useVisibleEventSource(`/api/tenant/${tenantSlug}/events`, es => {
-      es.addEventListener("error", () => setConnected(false));
-      es.addEventListener("message", (msg) => {
-        try {
-          const data = JSON.parse(msg.data);
-          if (data?.type === "order.round_cancelled" && data.rappi) {
-            const original = printedRappi.current.get(data.roundId);
-            remember(data.roundId, null);
-            if (original) renderAndPrint(original, tr("cancelPrint"));
-            return;
-          }
-          if (data?.type !== "ticket.printable") return;
-          if (data.station !== station) return;
-          // Sub-station filter: when this printer is bound to a specific
-          // sub, only fire on matching events. When this printer is the
-          // "all bar" view (no sub configured here), fire on everything.
-          if (barSubStation !== null && data.barSubStation !== barSubStation)
-            return;
-          const dedupeKey = `${data.roundId}-${station}-${data.barSubStation ?? ""}`;
-          if (recentlyPrintedRef.current.has(dedupeKey)) return;
-          recentlyPrintedRef.current.add(dedupeKey);
-          // Forget the dedupe key after a few seconds — long enough to
-          // swallow SSE duplicates, short enough that reordering a kitchen
-          // ticket later still prints.
-          setTimeout(
-            () => recentlyPrintedRef.current.delete(dedupeKey),
-            15_000,
-          );
-          printTicket(data.roundId, data.barSubStation);
-        } catch {
-          /* ignore malformed events */
+    es.addEventListener("error", () => setConnected(false));
+    es.addEventListener("message", (msg) => {
+      try {
+        const data = JSON.parse(msg.data);
+        if (data?.type === "order.round_cancelled" && data.rappi) {
+          const original = printedRappi.current.get(data.roundId);
+          remember(data.roundId, null);
+          if (original) renderAndPrint(original, tr("cancelPrint"));
+          return;
         }
-      });
-  }, () => setConnected(true), {enabled:stationEnabled});
-
+        if (data?.type !== "ticket.printable") return;
+        if (data.station !== station) return;
+        // Sub-station filter: when this printer is bound to a specific
+        // sub, only fire on matching events. When this printer is the
+        // "all bar" view (no sub configured here), fire on everything.
+        if (barSubStation !== null && data.barSubStation !== barSubStation)
+          return;
+        const dedupeKey = `${data.roundId}-${station}-${data.barSubStation ?? ""}`;
+        if (recentlyPrintedRef.current.has(dedupeKey)) return;
+        recentlyPrintedRef.current.add(dedupeKey);
+        // Forget the dedupe key after a few seconds — long enough to
+        // swallow SSE duplicates, short enough that reordering a kitchen
+        // ticket later still prints.
+        setTimeout(
+          () => recentlyPrintedRef.current.delete(dedupeKey),
+          15_000,
+        );
+        printTicket(data.roundId, data.barSubStation);
+      } catch {
+        /* ignore malformed events */
+      }
+    });
+  }, () => setConnected(true), {
+    enabled: stationEnabled,
+    scope: JSON.stringify([station,barSubStation]),
+  });
 
   function remember(id: string, ticket: Ticket | null) {
     const cache = printedRappi.current;

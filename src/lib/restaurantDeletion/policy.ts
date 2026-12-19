@@ -243,6 +243,8 @@ export const FOREIGN_UPLOAD_COLUMNS: readonly { model: string; field: string }[]
  * `passwordHash`/`tokenHash`/`…Enc` de una tabla archivada esté acá.
  */
 export const ARCHIVE_REDACTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  RappiStore: ["webhookSecretEnc"],
+  RappiEvent: ["rawEnc"],
   Restaurant: [
     "kushkiPrivateKeyEnc",
     "kushkiWebhookSecretEnc",

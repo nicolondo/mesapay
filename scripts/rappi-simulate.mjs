@@ -6,8 +6,8 @@ const [variant = "sandbox", store, id] = process.argv.slice(2);
 const port = Number(process.env.RAPPI_SIM_PORT || 3300);
 const secret = process.env.RAPPI_SIM_SECRET;
 if (!secret || !Number.isInteger(port) || port < 1 || port > 65535 ||
-    !["sandbox", "reference", "cash", "scheduled", "unschedule", "cancel", "ping", "unreadable", "bistro", "missing"].includes(variant))
-  throw new Error("RAPPI_SIM_SECRET=... node scripts/rappi-simulate.mjs sandbox|reference|cash|scheduled|unschedule|cancel|ping|unreadable|bistro|missing [store] [order]");
+    !["sandbox", "reference", "cash", "scheduled", "unschedule", "cancel", "ping", "unreadable", "bistro", "double", "missing"].includes(variant))
+  throw new Error("RAPPI_SIM_SECRET=... node scripts/rappi-simulate.mjs sandbox|reference|cash|scheduled|unschedule|cancel|ping|unreadable|bistro|double|missing [store] [order]");
 const fixture = variant === "reference" ? "get-orders" : "sandbox-dev";
 const file = new URL("../integration/fixtures/rappi/anexo-pedido-" + fixture + ".json", import.meta.url);
 const sample = JSON.parse(await readFile(file, "utf8"));
@@ -28,7 +28,7 @@ if (variant === "scheduled") {
   payload.order_detail.totals = { total_order: 0, total_to_pay: 0, charges: {}, other_totals: { tip: 0 } };
   payload.order_detail.items = [{ price: 0, name: "Prueba 1", quantity: 1, sku: null }];
 }
-if (variant === "bistro" || variant === "missing") {
+if (variant === "double" || variant === "bistro" || variant === "missing") {
   payload.customer = { first_name: "Lucía" };
   Object.assign(payload.order_detail, {
     order_id: variant === "missing" ? null : orderId, discounts: [], delivery_method: "delivery", payment_method: "cc",
@@ -40,6 +40,10 @@ if (variant === "bistro" || variant === "missing") {
       { id: "53274", sku: "BEB-04", name: "Limonada de coco", quantity: 1, price: 9000 },
     ],
   });
+}
+if (variant === "double") {
+  payload.order_detail.items[0].quantity = 2;
+  payload.order_detail.totals.total_products = payload.order_detail.totals.total_order = 72000;
 }
 if (variant === "unreadable") payload.order_detail.items[0].quantity = 0;
 if (variant === "cash") {

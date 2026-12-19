@@ -10,12 +10,38 @@ type Kind = "product" | "topping";
 type Suggestion = { key: string; kind: Kind; id?: string; sku?: string; name: string; parent?: string; menuItemId?: string };
 type Mapping = { id: string; kind: Kind; by: By; value: string; menuItemId: string; modifierId?: string; optionLabel?: string };
 type Menu = { id: string; name: string; modifiers: { id: string; label: string; opts: { label: string }[] }[] };
-type Data = { mappings: Mapping[]; menu: Menu[]; pending: Suggestion[] };
-type Selection = { item?: Suggestion; current?: Mapping; remove?: boolean };
+type Data = { selected: string|null; requiresParent:boolean; mappings: Mapping[]; menu: Menu[]; pending: Suggestion[] };
+type Selection = { requiresParent?:boolean; item?: Suggestion; current?: Mapping; remove?: boolean };
 const url = "/api/operator/rappi/mappings";
 const keys: By[] = ["id","sku","name"];
 
-function Editor({ data, selection: { item, current, remove }, close, saved }: {
+function normalize(value:string) {
+  return value.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().trim();
+}
+
+function DishPicker({menu,selected,choose,locked}:{menu:Menu[];selected?:Menu;choose:(id:string)=>void;locked:boolean}) {
+  const t=useTranslations("rappi");
+  const [query,setQuery]=useState("");
+  const [limit,setLimit]=useState(8);
+  const matches=menu.filter(m=>normalize(m.name).includes(normalize(query)));
+  if(selected) return <div className="rp-picker">
+    <small>{t("menu")}</small>
+    <strong>{selected.name}</strong>
+    {!locked && <button type="button" className="rp-link" onClick={()=>choose("")}>{t("differentDish")}</button>}
+  </div>;
+  return <div className="rp-picker">
+    <label>{t("menu")}<input type="search" placeholder={t("searchDish")} value={query}
+      onChange={e=>{setQuery(e.target.value);setLimit(8);}}/></label>
+    <div className="rp-results">
+      {matches.slice(0,limit).map(m=>
+        <button key={m.id} type="button" onClick={()=>choose(m.id)}>{m.name}</button>)}
+      {!matches.length && <p role="status">{t("noResults")}</p>}
+      {matches.length>limit && <button className="rp-link" type="button" onClick={()=>setLimit(n=>n+8)}>{t("nextDishes")}</button>}
+    </div>
+  </div>;
+}
+
+function Editor({ data, selection: { item, current, remove, requiresParent }, close, saved }: {
   data: Data; selection: Selection; close: () => void; saved: () => void;
 }) {
   const t = useTranslations("rappi");
@@ -30,6 +56,7 @@ function Editor({ data, selection: { item, current, remove }, close, saved }: {
     value: JSON.stringify([m.id,o.label]), label: m.label+" · "+o.label,
   }))) ?? [];
   async function submit(form: FormData) {
+    if (!remove && !menu) return;
     const value = String(form.get("value") ?? "").trim();
     if (!current && data.mappings.some(m=>m.kind===kind && m.by===by && m.value===value && (!topping || m.menuItemId===target))) {
       setError(t("exists")); return;
@@ -47,9 +74,10 @@ function Editor({ data, selection: { item, current, remove }, close, saved }: {
   }
   return <Dialog title={t(remove?"removeMap":current?"edit":"newMap")} busy={busy} close={close} submit={submit}
     footer={<><button type="button" className="rp-btn" disabled={busy} onClick={close}>{t("cancel")}</button>
-      <button type="submit" className={"rp-btn "+(remove?"danger":"primary")} disabled={busy}>{t(remove?"remove":"save")}</button></>}>
+      <button type="submit" className={"rp-btn "+(remove?"danger":"primary")} disabled={busy || (!remove && !menu)}>{t(remove?"remove":"save")}</button></>}>
     {remove ? <><strong>{current?.value} → {menu?.name} {current?.optionLabel}</strong><p>{t("removeHint")}</p></> :
       <>
+        {requiresParent && <p className="rp-warning">{t("firstMap")}</p>}
         {item && <strong>{item.name}</strong>}
         {item || current ? <p>{t(kind)}</p> : <div className="rp-actions">{(["product","topping"] as const).map(k=>
           <button type="button" className="rp-btn" key={k} aria-pressed={kind===k} onClick={()=>setKind(k)}>{t(k)}</button>)}</div>}
@@ -57,9 +85,7 @@ function Editor({ data, selection: { item, current, remove }, close, saved }: {
           {keys.filter(k=>!item || item[k]).map(k=><option value={k} key={k}>{t(k)}</option>)}
         </select></label>
         <label>{t("value")}<input required key={by} name="value" defaultValue={current?.value ?? item?.[by]} readOnly={!!current || !!item}/></label>
-        <label>{t("menu")}<select required value={target} disabled={topping && (!!current || !!item)} onChange={e=>setTarget(e.target.value)}>
-          <option value="">{t("choose")}</option>{data.menu.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}
-        </select></label>
+        <DishPicker menu={data.menu} selected={menu} locked={topping && (!!current || !!item)} choose={setTarget}/>
         {topping && <label>{t("modifier")}<select required key={target} name="opt" defaultValue={current?JSON.stringify([current.modifierId,current.optionLabel]):""}>
           <option value="">{t("choose")}</option>{opts.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}
         </select></label>}
@@ -76,17 +102,28 @@ export default function Equivalencias() {
   const [query,setQuery] = useState("");
   const [error,setError] = useState(false);
   const [saved,setSaved] = useState(false);
+  const [missing,setMissing] = useState(false);
   const load = useCallback(async (signal?: AbortSignal)=>{
     try {
-      const res = await fetch(url,{signal,cache:"no-store"});
+      const source=/^#([a-z0-9]+):([0-9.]+)$/i.exec(location.hash);
+      const path=source ? url+"?order="+source[1]+"&line="+source[2] : url;
+      const res = await fetch(path,{signal,cache:"no-store"});
       if (!res.ok) throw new Error();
-      const next = await res.json();
-      if (!signal?.aborted) { setData(next); setError(false); }
+      const next:Data = await res.json();
+      if(signal?.aborted) return;
+      setData(next);
+      setError(false);
+      if(source) {
+        const item=next.pending.find(i=>i.key===next.selected);
+        if(item) setSelection({item,requiresParent:next.requiresParent});
+        setMissing(!item);
+        window.history.replaceState(null,"",location.pathname);
+      }
     } catch { if (!signal?.aborted) setError(true); }
   },[]);
   const version = feed?.orders.map(o=>o.updatedAt).join();
   useEffect(()=>{ const ac=new AbortController(); const timer=setTimeout(()=>void load(ac.signal),0); return ()=>{clearTimeout(timer);ac.abort();}; },[load,version]);
-  const search = (...args: unknown[])=>args.join(" ").toLowerCase().includes(query.trim().toLowerCase());
+  const search = (...args: unknown[])=>normalize(args.join(" ")).includes(normalize(query));
   const menu = new Map(data?.menu.map(m=>[m.id,m.name]));
   const pending = data?.pending.filter(i=>search(i.name,i.sku,i.id,i.parent)) ?? [];
   const mapped = data?.mappings.filter(m=>search(m.value,menu.get(m.menuItemId),m.optionLabel)) ?? [];
@@ -96,6 +133,7 @@ export default function Equivalencias() {
     <header className="rp-head rp-row"><h1>{t("map")}</h1><button className="rp-btn primary" onClick={()=>setSelection({})}>{t("newMap")}</button></header>
     <p>{t("mapHint")}</p><p className="rp-meta">{t("mapWindow")}</p>
     <input type="search" className="mt-4" aria-label={t("search")} placeholder={t("search")} value={query} onChange={e=>setQuery(e.target.value)}/>
+    {missing && <p className="rp-warning" role="status">{t("mappedElsewhere")}</p>}
     {error ? <button className="rp-btn" onClick={()=>load()}>{t("retry")}</button> : saved && <p role="status" className="rp-message">{t("saved")}</p>}
     {!data ? <p>{t("loading")}</p> : <>
       <section><h2>{t("unmapped")} <span>{pending.length}</span></h2>

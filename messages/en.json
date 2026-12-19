@@ -35,7 +35,7 @@
     "noId": "No ID",
     "automatic": "Automatic",
     "actor": "Last action by {name}",
-    "total": "Order total",
+    "total": "Restaurant total",
     "tip": "Tip",
     "shipping": "Delivery fee",
     "discount": "Discounts",
@@ -198,7 +198,15 @@
     "noticeFraud": "Automatic security cancellation.",
     "noticeOther": "Rappi gave no further reason.",
     "noticeCount": "{n, plural, one {# update} other {# updates}}",
-    "ackHint": "Mark the update as read on all devices"
+    "ackHint": "Mark the update as read on all devices",
+    "outsideTotal": "Outside the total",
+    "insideTotal": "Included in the total",
+    "discountInfo": "Discounts reported by Rappi",
+    "lineDetails": "Products and extras",
+    "searchDish": "Search dishes by name",
+    "differentDish": "Change dish",
+    "mappedElsewhere": "This item is already linked or is no longer available. Check the list.",
+    "nextDishes": "More dishes"
   },
   "aiModels": {
     "catalogSubject": "MESAPAY · AI model check failed",

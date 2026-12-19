@@ -69,6 +69,12 @@ async function simulate(variant:string,id:string) {
 const card = (page:Page,id:string)=>page.getByTestId("rappi-order").filter({hasText:"#"+id});
 const press = (l:Locator)=>test.info().project.name==="mobile" ? l.tap() : l.click();
 const dialog = (p:Page)=>p.locator("dialog[open].rp-modal");
+async function dish(page:Page,name:string) {
+  const change=dialog(page).getByRole("button",{name:t.differentDish});
+  if(await change.isVisible()) await press(change);
+  await dialog(page).getByRole("searchbox").fill(name);
+  await press(dialog(page).getByRole("button",{name,exact:true}));
+}
 const submit = (p:Page)=>press(dialog(p).locator('button[type=submit]'));
 const action = (page:Page,id:string,name:string)=>press(card(page,id).getByRole("button",{name,exact:true}));
 const inbox = "/operator/rappi";
@@ -150,11 +156,12 @@ test("Bandeja, sonido, equivalencias, decisiones y cancelación por SSE",async({
   if (await dialog(page).isVisible()) await press(dialog(page).locator("header button"));
   await expect(dialog(page)).toBeHidden();
   await press(card(page,"825731").locator(".rp-unmapped").first());
-  await expect(page.locator(".rp-card").first()).toBeVisible();
+  await expect(dialog(page)).toContainText("Hamburguesa de la casa");
+  await press(dialog(page).locator("header button"));
   await inspect(page,"equivalencias");
   const map = (name:string)=>press(page.locator(".rp-card").filter({hasText:name}).getByRole("button",{name:t.mapLine}));
   await map("Hamburguesa de la casa");
-  await dialog(page).locator("select").last().selectOption(menuId);
+  await dish(page,"Hamburguesa artesanal");
   await submit(page);
   await map("Queso costeño");
   await dialog(page).locator("select").last().selectOption({index:1});
@@ -165,8 +172,8 @@ test("Bandeja, sonido, equivalencias, decisiones y cancelación por SSE",async({
   await state(page,"825731","pending");
   await expect(card(page,"825731").locator(".rp-unmapped")).toHaveCount(1);
   await press(card(page,"825731").locator(".rp-unmapped"));
-  await map("Limonada de coco");
-  await dialog(page).locator("select").last().selectOption({label:"Limonada de coco"});
+  await expect(dialog(page)).toContainText("Limonada de coco");
+  await dish(page,"Limonada de coco");
   await submit(page);
   await expect(page.getByText(t.noMatches)).toBeVisible();
   await page.goto(inbox);
@@ -246,7 +253,7 @@ test("Bandeja, sonido, equivalencias, decisiones y cancelación por SSE",async({
   await expect(banner).toContainText(t.soon);
   await state(page,"825736","expired");
   await expect(banner).toContainText(t.noticeExpired);
-  await inspect(page,"vencido",card(page,"825736"));
+  await inspect(page,"vencido",card(page,"825736").locator(".rp-notice"));
   await action(page,"825736",t.ack);
   await expect(card(page,"825736")).toHaveCount(0,{timeout:10000});
   await press(page.getByRole("button",{name:t.history}));
@@ -360,7 +367,7 @@ test("La pestaña de impresión recibe la comanda y el aviso de cancelación",as
 });
 
 
-test("Al reconectar se recupera el pedido y el aviso sonoro se repite hasta atenderlo",async({page,context})=>{
+test("Al reconectar se recupera el pedido y se oye su primer recordatorio",async({page,context})=>{
   await page.addInitScript(()=>{
     const create=AudioContext.prototype.createOscillator;
     AudioContext.prototype.createOscillator=function(){
@@ -438,7 +445,7 @@ test("Busca, edita y quita una equivalencia de producto",async({page})=>{
   const row=page.locator(".rp-card").filter({hasText:value});
   await expect(row).toHaveCount(1);
   await press(row.getByRole("button",{name:t.edit}));
-  await dialog(page).locator("select").last().selectOption({label:"Limonada de coco"});
+  await dish(page,"Limonada de coco");
   await submit(page);
   await expect(row).toContainText("Limonada de coco");
   await press(row.getByRole("button",{name:t.remove}));
@@ -603,6 +610,7 @@ test("Audio suspendido y cancelación prohibida en cocina",async({page})=>{
   await expect.soft(page.getByText(es.kitchen.soundOn,{exact:true})).toHaveCount(0);
   await expect.soft(page.getByText(t.soundBlocked,{exact:true})).toHaveCount(1);
   await inspect(page,"cocina-audio");
+  await inspect(page,"cocina-protegida",page.getByText(t.kitchenManaged,{exact:true}).first());
   await page.goto(inbox);
   await expect(page.locator(".rp-sound")).toHaveAccessibleName(t.soundBlocked);
   await inspect(page,"audio-bloqueado");
@@ -631,4 +639,37 @@ test("El aviso repite sólo tres veces y sigue visible",async({page})=>{
   expect(await beeps()).toBe(12);
   await expect(page.getByTestId("rappi-alert")).toBeVisible();
   await simulate("cancel","825765");
+});
+test("Importes de dos platos, búsqueda y preselección en carta grande",async({page})=>{
+  await login(page,"operator");
+  const {categoryId}=await db.menuItem.findUniqueOrThrow({where:{id:menuId}});
+  await db.menuItem.createMany({data:Array.from({length:300},(_,n)=>({restaurantId,categoryId,name:"Especial de la casa "+(n+1),priceCents:3250000}))});
+  await db.rappiMapping.deleteMany({where:{restaurantId}});
+  await simulate("double","825751");
+  await page.goto(inbox);
+  const row=card(page,"825751");
+  await state(page,"825751","pending");
+  await expect.soft(row.locator(".rp-sub .rp-money")).toContainText(/7[.,]000/);
+  await expect.soft(row.locator(".rp-totals")).not.toContainText(t.tip);
+  await expect.soft(row.locator(".rp-totals")).not.toContainText(t.shipping);
+  await expect.soft(row.locator(".rp-totals")).toContainText(/72[.,]000/);
+  await expect(row.locator(".rp-extras")).toContainText(t.outsideTotal);
+  await inspect(page,"importes",row.locator(".rp-totals"));
+  await press(row.getByRole("button",{name:t.lineDetails}));
+  await expect(row.locator(".rp-lines")).toHaveCount(0);
+  await expect(row.getByRole("button",{name:t.accept,exact:true})).toBeVisible();
+  await inspect(page,"compacto");
+  await press(row.getByRole("button",{name:t.lineDetails}));
+  // El adicional sigue sin padre. Ofrecer primero el plato correspondiente.
+  await press(row.locator(".rp-sub .rp-unmapped").first());
+  await expect(dialog(page)).toContainText(t.firstMap);
+  await expect(dialog(page)).toContainText("Hamburguesa de la casa");
+  await dialog(page).getByRole("searchbox").fill("casa 298",{timeout:3000});
+  await expect(dialog(page).locator(".rp-results button")).toHaveCount(1);
+  await inspect(page,"buscador");
+  await press(dialog(page).getByRole("button",{name:"Especial de la casa 298",exact:true}));
+  await submit(page);
+  await expect(dialog(page)).toBeHidden();
+  await expect(page.locator(".rp-card").filter({hasText:"Especial de la casa 298"})).toHaveCount(1);
+  await simulate("cancel","825751");
 });

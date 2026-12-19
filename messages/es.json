@@ -35,7 +35,7 @@
     "noId": "Sin identificador",
     "automatic": "Automático",
     "actor": "Última acción de {name}",
-    "total": "Total del pedido",
+    "total": "Total para el restaurante",
     "tip": "Propina",
     "shipping": "Envío",
     "discount": "Descuentos",
@@ -198,7 +198,15 @@
     "noticeFraud": "Cancelación automática de seguridad.",
     "noticeOther": "Rappi no indicó otro motivo.",
     "noticeCount": "{n, plural, one {# cambio} other {# cambios}}",
-    "ackHint": "Marcar el aviso como leído en todos los dispositivos"
+    "ackHint": "Marcar el aviso como leído en todos los dispositivos",
+    "outsideTotal": "Por fuera del total",
+    "insideTotal": "Incluidos en el total",
+    "discountInfo": "Descuentos informados por Rappi",
+    "lineDetails": "Productos y adicionales",
+    "searchDish": "Buscar plato por nombre",
+    "differentDish": "Cambiar plato",
+    "mappedElsewhere": "La línea ya tiene equivalencia o dejó de estar disponible. Revisa la lista.",
+    "nextDishes": "Más platos"
   },
   "aiModels": {
     "catalogSubject": "MESAPAY · No se pudo comprobar el catálogo de IA",

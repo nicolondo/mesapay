@@ -12,19 +12,19 @@ import { Decision, type Choice } from "./Decision";
 
 type Open = (order: Order, action: Choice) => void;
 
-function Lines({ lines, money, nested = false, history }: {
-  lines: Item[]; money: (n: number) => string; nested?: boolean; history: boolean;
+function Lines({ lines, money, multiplier=1, path="", history, id }: {
+  lines: Item[]; money: (n: number) => string; multiplier?:number; path?:string; history: boolean; id:string;
 }) {
   const t = useTranslations("rappi");
-  return <ul className={nested ? "rp-sub" : "rp-lines"}>{lines.map((item,i)=>
+  return <ul className={path ? "rp-sub" : "rp-lines"}>{lines.map((item,i)=>
     <li key={i}>
       <div className="rp-row">
-        <span><b>{item.quantity} × </b>{item.name}</span>
-        <span className="rp-money">{money(item.price * item.quantity)}</span>
+        <span><b>{multiplier * item.quantity} × </b>{item.name}</span>
+        <span className="rp-money">{money(item.price * multiplier * item.quantity)}</span>
       </div>
       {item.comments && <p className="rp-note">{item.comments}</p>}
-      {!item.mapped && !history && <Link prefetch={false} href="/operator/rappi/equivalencias" className="rp-unmapped">{t("unmapped")} ↗</Link>}
-      {!!item.subitems.length && <Lines lines={item.subitems} nested money={money} history={history}/>}
+      {!item.mapped && !history && <Link prefetch={false} href={"/operator/rappi/equivalencias#"+id+":"+path+i} className="rp-unmapped">{t("unmapped")} ↗</Link>}
+      {!!item.subitems.length && <Lines lines={item.subitems} id={id} path={path+i+"."} multiplier={multiplier*item.quantity} money={money} history={history}/>}
     </li>)}</ul>;
 }
 
@@ -88,7 +88,8 @@ function OrderCard({ order:o, currency, history, open }: { order: Order; currenc
   const name = (key:string|null) => key && (["cash","cc","pickup","delivery","marketplace"].includes(key) ? t(key) : key);
   const button = (action: Choice, variant="") => <button type="button" className={"rp-btn "+variant} disabled={feed.offline}
     onClick={()=>open(o,action)}>{t(action)}</button>;
-  const extras = [["shipping",o.totals?.charges?.shipping],["tip",o.totals?.other_totals?.tip],["discount",o.totals?.total_discounts]] as const;
+  const extras = [["shipping",o.totals?.charges?.shipping],["tip",o.totals?.other_totals?.tip]] as const;
+  const [expanded,setExpanded]=useState(true);
   async function handoff() {
     setLoading(true);
     try {
@@ -114,10 +115,20 @@ function OrderCard({ order:o, currency, history, open }: { order: Order; currenc
     {hint && !history && <p className="rp-warning">{t(hint)}</p>}
     {o.restaurantCash && !["cancelled","expired","rejected"].includes(state) && <p className="rp-warning">{t("restaurantCash")}</p>}
     {o.partialItems.map((s,i)=><p key={i}>{s}</p>)}
-    <Lines lines={o.items ?? []} money={money} history={history}/>
+    {!history && state==="pending" && <button className="rp-link rp-detail" type="button" aria-expanded={expanded}
+      onClick={()=>setExpanded(!expanded)}>{t("lineDetails")} <span aria-hidden>{expanded?"−":"+"}</span></button>}
+    {(state!=="pending" || expanded) && <Lines id={o.id} lines={o.items ?? []} money={money} history={history}/>}
     {o.totals && <div className="rp-totals">
-      {extras.map(([label,n])=> typeof n==="number" && n>0 ? <div className="rp-row" key={label}><span>{t(label)}</span><span className="rp-money">{money(n)}</span></div>:null)}
+      {typeof o.totals.total_discounts==="number" && o.totals.total_discounts>0 && <div className="rp-row">
+        <small>{t("discountInfo")}</small><span className="rp-money">{money(o.totals.total_discounts)}</span>
+      </div>}
       <div className="rp-row"><strong>{t("total")}</strong><strong className="rp-money">{money(o.totals.total_order)}</strong></div>
+    </div>}
+    {expanded && extras.some(([,n])=>typeof n==="number" && n>0) && <div className="rp-extras">
+      <strong>{t(o.deliveryMethod==="marketplace" ? "insideTotal":"outsideTotal")}</strong>
+      {extras.map(([label,n])=>typeof n==="number" && n>0 ? <div className="rp-row" key={label}>
+        <span>{t(label)}</span><span className="rp-money">{money(n)}</span>
+      </div>:null)}
     </div>}
     {history && (o.actedBy || o.orderId) && <small>{t("actor",{name:o.actedBy || t("automatic")})}</small>}
     {["accepted","ready"].includes(state) && <div>

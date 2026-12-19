@@ -35,7 +35,7 @@
     "noId": "Sem identificação",
     "automatic": "Automático",
     "actor": "Última ação de {name}",
-    "total": "Total do pedido",
+    "total": "Total do restaurante",
     "tip": "Gorjeta",
     "shipping": "Entrega",
     "discount": "Descontos",
@@ -198,7 +198,15 @@
     "noticeFraud": "Cancelamento automático de segurança.",
     "noticeOther": "O Rappi não informou outro motivo.",
     "noticeCount": "{n, plural, one {# alteração} other {# alterações}}",
-    "ackHint": "Marcar o aviso como lido em todos os dispositivos"
+    "ackHint": "Marcar o aviso como lido em todos os dispositivos",
+    "outsideTotal": "Fora do total",
+    "insideTotal": "Incluídos no total",
+    "discountInfo": "Descontos informados pelo Rappi",
+    "lineDetails": "Produtos e adicionais",
+    "searchDish": "Buscar prato por nome",
+    "differentDish": "Trocar prato",
+    "mappedElsewhere": "O item já foi vinculado ou não está mais disponível. Confira a lista.",
+    "nextDishes": "Mais pratos"
   },
   "aiModels": {
     "catalogSubject": "MESAPAY · Falha ao verificar os modelos de IA",

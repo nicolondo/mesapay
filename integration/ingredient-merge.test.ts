@@ -251,14 +251,32 @@ describe("ingredient merge in PostgreSQL", () => {
         await db.recipeItem.createMany({ data: [a,b].map((r, i) => ({ recipeId, ingredientId: r.id, qtyBase: 10, wastePct: i })) }); break;
       }
       case "pack": await listing(a.id); await listing(b.id, 500); break;
-      case "tax": await db.purchaseOrder.create({ data: { restaurantId, supplierId, number: 1,
-        items: { create: [a,b].map((r) => ({ ingredientId: r.id, qtyOrderedBase: 100, expectedCostCents: 5000, taxPct: 19 })) } } }); break;
-      case "ledger": await db.stockLevel.create({ data: { restaurantId, ingredientId: a.id, qtyBase: 1, totalValueCents: 0 } }); break;
+      case "tax":
+        for (const number of [1, 2, 3]) {
+          await db.purchaseOrder.create({ data: { restaurantId, supplierId, number,
+            createdAt: new Date("2026-11-12T16:00:00Z"),
+            items: { create: [a,b].map((r, index) => ({ ingredientId: r.id, qtyOrderedBase: 100,
+              expectedCostCents: 5000, taxPct: number === 3 || index > number - 1 ? 0 : 19 })) } } });
+        }
+        break;
+      case "ledger":
+        await stock(b.id, 500, 480000);
+        await db.stockLevel.update({ where: { ingredientId: b.id }, data: { qtyBase: 499, totalValueCents: 479040 } });
+        break;
       case "limit": await stock(a.id, 100, 1500000000); await stock(b.id, 100, 1500000000); break;
       case "valuation": await stock(a.id, 100, 1000); await db.$transaction((tx) => applyStockMovement(tx, {
         restaurantId, ingredientId: b.id, kind: "adjust_out", qtyBase: 100 })); break;
     }
-    expect(await post(a.id, id)).toMatchObject({ status: code === "missing" ? 404 : 409, error: code === "excluded" ? "tracking" : code });
+    const response = await post(a.id, id);
+    expect(response).toMatchObject({ status: code === "missing" ? 404 : 409, error: code === "excluded" ? "tracking" : code });
+    if (code === "ledger") expect(response.details).toEqual({ kind: code, name: b.name,
+      measureKind: "volume", qtyDiffBase: -1, valueDiffCents: -960 });
+    if (code === "pack") expect(response.details).toEqual({ kind: code, supplierName: "Cafés del Huila",
+      measureKind: "volume", canViewSuppliers: true, source: { label: "Botella", contentQty: 750 },
+      target: { label: "Botella", contentQty: 500 } });
+    if (code === "tax") expect(response.details).toEqual({ kind: code,
+      purchases: [1, 2].map((number) => ({ number, createdAt: "2026-11-12T16:00:00.000Z" })) });
+    if (code === "ownership" || code === "missing") expect(response.details).toBeUndefined();
     expect(await db.ingredient.count({ where: { restaurantId } })).toBe(2);
     expect(await db.auditEvent.count({ where: { restaurantId } })).toBe(0);
   });

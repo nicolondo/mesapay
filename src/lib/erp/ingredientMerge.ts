@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { Prisma, type StockCountItem } from "@prisma/client";
 import { db } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/auditLog";
+import { isModuleEnabled } from "@/lib/modules";
+import type { MeasureKind } from "./units";
 import { lockStock } from "@/lib/orderLock";
 import { EXPENSE_TX_OPTS } from "./expenseLocks";
 import { runExpenseTx } from "./expenseTxRetry";
@@ -17,9 +19,16 @@ type Args = {
   targetId: string;
   confirm?: { token: string; userId: string; summary: (source: string, target: string) => string };
 };
+type Pack = { label: string; contentQty: number };
+export type MergeBlockDetails =
+  | { kind: "pack"; supplierName: string; measureKind: MeasureKind; source: Pack; target: Pack; canViewSuppliers: boolean }
+  | { kind: "tax"; purchases: { number: number; createdAt: string }[] }
+  | { kind: "ledger"; name: string; measureKind: MeasureKind; qtyDiffBase: number; valueDiffCents: number };
+
 export class MergeError extends Error {
   constructor(readonly code: "same" | "missing" | "inactive" | "units" | "tracking" | "prepared" |
-    "count" | "recipe" | "pack" | "limit" | "valuation" | "tax" | "stale" | "ownership" | "actor" | "ledger") {
+    "count" | "recipe" | "pack" | "limit" | "valuation" | "tax" | "stale" | "ownership" | "actor" | "ledger",
+    readonly details?: MergeBlockDetails) {
     super(code);
   }
 }
@@ -98,12 +107,12 @@ const byId = { id: "asc" } as const;
 const owner = { select: { restaurantId: true } } as const;
 const recipe = { select: { restaurantId: true, menuItemId: true } } as const;
 const include = {
-  restaurant: { select: { name: true, inventoryExcludedCategories: true } },
+  restaurant: { select: { name: true, enabledModules: true, inventoryExcludedCategories: true } },
   stockLevel: true, recipe: { select: { id: true } },
   _count: { select: { productionBatches: true } },
   barcodes: { orderBy: byId },
   supplierInvoiceAliases: { orderBy: byId, include: { supplier: owner } },
-  supplierItems: { orderBy: byId, include: { supplier: owner } },
+  supplierItems: { orderBy: byId, include: { supplier: { select: { restaurantId: true, name: true } } } },
   stockCountItems: { orderBy: byId, include: { count: { select: { status: true, restaurantId: true } } } },
   recipeItems: { orderBy: byId, include: { recipe } },
   modifierRecipeItems: { orderBy: byId, include: { recipe } },
@@ -111,7 +120,7 @@ const include = {
   purchaseOrderItems: { orderBy: byId, include: {
     supplierItem: { select: { ingredientId: true, supplierId: true } },
     purchaseOrder: {
-      select: { restaurantId: true, supplierId: true, supplierInvoiceNumber: true, _count: { select: { invoiceUploads: true } } },
+      select: { restaurantId: true, supplierId: true, number: true, createdAt: true, supplierInvoiceNumber: true, _count: { select: { invoiceUploads: true } } },
     },
   } },
 } satisfies Prisma.IngredientInclude;
@@ -152,8 +161,6 @@ function checkDeductions(row: Row, other: Row) {
 }
 
 function planMerge(a: Row, b: Row, movements: number) {
-  validate(a);
-  validate(b);
   if (a.measureKind !== b.measureKind) throw new MergeError("units");
   const excluded = (r: Row) => !!r.category && r.restaurant.inventoryExcludedCategories.includes(r.category);
   if (a.trackInventory !== b.trackInventory || excluded(a) !== excluded(b)) throw new MergeError("tracking");
@@ -173,15 +180,28 @@ function planMerge(a: Row, b: Row, movements: number) {
     const other = b.supplierItems.find((r) => r.supplierId === line.supplierId);
     if (!other) return [];
     // Price history is per presentation. It cannot be combined across sizes.
-    if (other.contentQty !== line.contentQty) throw new MergeError("pack");
+    if (other.contentQty !== line.contentQty) throw new MergeError("pack", {
+      kind: "pack", supplierName: line.supplier.name, measureKind: a.measureKind,
+      source: { label: line.presentationLabel, contentQty: line.contentQty },
+      target: { label: other.presentationLabel, contentQty: other.contentQty },
+      canViewSuppliers: isModuleEnabled(a.restaurant.enabledModules, "purchasing"),
+    });
     return [{ line, other }];
   });
   // purchaseTax.capitalizedInventoryVatByLine groups by purchase + ingredient.
   // Do not change that partition on a common order with VAT.
   const orders = new Set(a.purchaseOrderItems.map((l) => l.purchaseOrderId));
   const shared = new Set(b.purchaseOrderItems.filter((l) => orders.has(l.purchaseOrderId)).map((l) => l.purchaseOrderId));
-  if ([...a.purchaseOrderItems, ...b.purchaseOrderItems].some((l) => shared.has(l.purchaseOrderId)
-    && (l.taxPct || l.expectedTaxCents || l.nonInventoryReceivedNonDeductibleTaxCents))) throw new MergeError("tax");
+  const taxable = new Map<string, { number: number; createdAt: string }>();
+  for (const line of [...a.purchaseOrderItems, ...b.purchaseOrderItems]) {
+    if (!shared.has(line.purchaseOrderId)
+      || !(line.taxPct || line.expectedTaxCents || line.nonInventoryReceivedNonDeductibleTaxCents)) continue;
+    const { number, createdAt } = line.purchaseOrder;
+    taxable.set(line.purchaseOrderId, { number, createdAt: createdAt.toISOString() });
+  }
+  if (taxable.size) throw new MergeError("tax", {
+    kind: "tax", purchases: [...taxable.values()].sort((x, y) => x.number - y.number),
+  });
 
   const lines = [...a.recipeItems, ...a.modifierRecipeItems];
   const invoices = a.purchaseOrderItems.filter(({ purchaseOrder: p }) => p.supplierInvoiceNumber || p._count.invoiceUploads);
@@ -300,6 +320,8 @@ async function transact(tx: Tx, { restaurantId, sourceId, targetId, confirm }: A
     }
     throw new MergeError("missing");
   }
+  validate(a);
+  validate(b);
   const movements = await tx.stockMovement.groupBy({
     by: ["restaurantId", "ingredientId"], where: { ingredientId: { in: ids } }, _count: { _all: true },
     _sum: { qtyBase: true, valueCents: true },
@@ -311,8 +333,11 @@ async function transact(tx: Tx, { restaurantId, sourceId, targetId, confirm }: A
   ))) throw new MergeError("ownership");
   for (const row of rows) {
     const sum = movements.find((r) => r.ingredientId === row.id)?._sum;
-    if ((sum?.qtyBase ?? 0) !== (row.stockLevel?.qtyBase ?? 0)
-      || (sum?.valueCents ?? 0) !== (row.stockLevel?.totalValueCents ?? 0)) throw new MergeError("ledger");
+    const qtyDiffBase = (row.stockLevel?.qtyBase ?? 0) - (sum?.qtyBase ?? 0);
+    const valueDiffCents = (row.stockLevel?.totalValueCents ?? 0) - (sum?.valueCents ?? 0);
+    if (qtyDiffBase || valueDiffCents) throw new MergeError("ledger", {
+      kind: "ledger", name: row.name, measureKind: row.measureKind, qtyDiffBase, valueDiffCents,
+    });
   }
   const plan = planMerge(a, b, movements.find((r) => r.ingredientId === sourceId)?._count._all ?? 0);
   const { preview } = plan;

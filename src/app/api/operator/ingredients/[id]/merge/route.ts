@@ -29,7 +29,7 @@ async function POSTHandler(req: Request, { params }: { params: Promise<{ id: str
     });
     return Response.json(result);
   } catch (err) {
-    if (err instanceof MergeError) return Response.json({ error: err.code }, { status: err.code === "missing" ? 404 : 409 });
+    if (err instanceof MergeError) return Response.json({ error: err.code, details: err.details }, { status: err.code === "missing" ? 404 : 409 });
     if (err instanceof ExpenseBusyError) return Response.json({ error: "busy" }, { status: 409 });
     throw err;
   }

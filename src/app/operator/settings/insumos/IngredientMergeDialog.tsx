@@ -4,9 +4,9 @@ import { useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { AppDialog } from "@/components/ui/AppDialog";
 import type { Locale } from "@/i18n/config";
-import { formatMoney, numberFormatter } from "@/lib/format";
+import { formatDate, formatMoney, numberFormatter } from "@/lib/format";
 import { findIngredientCandidates } from "@/lib/erp/ingredientCandidates";
-import type { MergePreview } from "@/lib/erp/ingredientMerge";
+import type { MergeBlockDetails, MergePreview } from "@/lib/erp/ingredientMerge";
 import { ingredientMatchesSearch } from "@/lib/erp/ingredientSearch";
 import { referencePriceUnit } from "@/lib/erp/ingredientPrice";
 import type { Ingredient } from "./types";
@@ -24,7 +24,7 @@ export function IngredientMergeDialog({ source, items, currency, onClose }: {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [checked, setChecked] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<MergeBlockDetails | string>("");
   const title = useRef<HTMLHeadingElement>(null);
   const pending = useRef(false);
 
@@ -52,7 +52,7 @@ export function IngredientMergeDialog({ source, items, currency, onClose }: {
       const data = await res.json();
       if (!res.ok || (confirmation ? !data.ok : !data.preview)) {
         const code = String(data.error);
-        setError(t.has(`errors_${code}`) ? t(`errors_${code}`) : t("errors_failed"));
+        setError(data.details?.kind === code ? data.details : t.has(`errors_${code}`) ? t(`errors_${code}`) : t("errors_failed"));
         if (res.status === 409 || res.status === 404) setPreview(null);
       } else if (confirmation) setDone(true);
       else setPreview(data.preview);
@@ -67,8 +67,40 @@ export function IngredientMergeDialog({ source, items, currency, onClose }: {
   }
 
   const unit = referencePriceUnit(preview?.source.measureKind ?? source.measureKind);
-  const qty = (n: number) => `${numberFormatter(locale, { maximumFractionDigits: 3 }).format(n / 1000)} ${unit}`;
+  const qty = (n: number, suffix = unit) => `${numberFormatter(locale, { maximumFractionDigits: 3 }).format(n / 1000)} ${suffix}`;
   const money = (n: number) => formatMoney(n, { locale, currency, fractionDigits: 2 });
+  function blockMessage(details: MergeBlockDetails) {
+    if (details.kind === "tax") return (
+      <>
+        <p>{t("errors_tax")}</p>
+        <ul className="mt-1 text-xs font-medium">
+          {details.purchases.map((p) => <li key={p.number}>{t("taxPurchase", {
+            number: String(p.number).padStart(4, "0"), date: formatDate(p.createdAt, { locale, timeStyle: undefined }),
+          })}</li>)}
+        </ul>
+      </>
+    );
+    const suffix = referencePriceUnit(details.measureKind);
+    if (details.kind === "pack") {
+      const pack = (p: typeof details.source) => `${p.label} (${qty(p.contentQty, suffix).replace(" ", "\u00a0")})`;
+      return (
+        <>
+          <p>{t("packDetail", { supplier: details.supplierName, source: pack(details.source), target: pack(details.target) })} {t("errors_pack")}</p>
+          {details.canViewSuppliers && (
+            <a className="mt-1 inline-flex min-h-11 items-center font-medium underline" href="/operator/settings/proveedores" target="_blank" rel="noreferrer">
+              {t("suppliers")}
+            </a>
+          )}
+        </>
+      );
+    }
+    const difference = [
+      details.qtyDiffBase && qty(details.qtyDiffBase, suffix),
+      details.valueDiffCents && formatMoney(details.valueDiffCents, { locale, currency, fractionDigits: "auto" }),
+    ].filter(Boolean).join(" · ");
+    return <p>{t("ledgerDetail", { name: details.name, difference })} {t("errors_ledger")}</p>;
+  }
+
   const close = () => { if (!pending.current) onClose(done); };
   const heading = t(done ? "done" : preview ? "review" : "title");
   return (
@@ -80,7 +112,9 @@ export function IngredientMergeDialog({ source, items, currency, onClose }: {
           <button type="button" disabled={busy} aria-label={t("close")} className="size-11 rounded-xl text-lg" onClick={close}>{"✕"}</button>
         </header>
         <div className="min-h-0 space-y-3 overflow-y-auto overscroll-contain p-4" key={done ? "done" : preview ? "review" : "select"}>
-          {error && <p role="alert" className="rounded-xl border border-danger px-3 py-2 text-danger">{error}</p>}
+          {error && <div role="alert" className="rounded-xl border border-danger px-3 py-2 text-danger">
+            {typeof error === "string" ? error : blockMessage(error)}
+          </div>}
           {!preview ? (
             <>
               <p>{t("choose", { source: source.name })}</p>

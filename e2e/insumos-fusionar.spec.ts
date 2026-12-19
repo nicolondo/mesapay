@@ -28,7 +28,7 @@ for (const width of [1280, 820, 390]) {
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     const shot = async (stage: string) => {
       const name = `${stage}-${width}.png`;
-      await page.screenshot({ path: process.env.FUSION_SHOTS ? `${process.env.FUSION_SHOTS}/${name}` : info.outputPath(name), animations: "disabled" });
+      await page.screenshot({ path: process.env.FUSION_SHOTS ? `${process.env.FUSION_SHOTS}/${name}` : info.outputPath(name), animations: "disabled", scale: "css" });
     };
     const token = randomUUID();
     const location = await db.restaurant.create({ data: { name: "Café Laurel · Chapinero", slug: "laurel-" + token,
@@ -45,8 +45,19 @@ for (const width of [1280, 820, 390]) {
       const a = await db.ingredient.create({ data: { restaurantId, name: source, measureKind: "volume", barcode: "7701234567890" } });
       const b = await db.ingredient.create({ data: { restaurantId, name: target, measureKind: "volume", barcode: "7701234567891" } });
       await db.ingredient.create({ data: { restaurantId, name: "Azúcar morena", measureKind: "mass" } });
+      const other = (name: string) => db.ingredient.create({ data: { restaurantId, name, measureKind: "volume" } });
+      const pack = await other("Jarabe de vainilla");
+      const tax = await other("Esencia de vainilla");
+      const ledger = await other("Extracto de vainilla");
+      await db.supplierIngredient.create({ data: { ingredientId: pack.id, supplierId: supplier.id,
+        presentationLabel: "Botella", contentQty: 1000, lastPriceCents: 4400000 } });
+      await db.purchaseOrder.create({ data: { restaurantId, supplierId: supplier.id, number: 126,
+        createdAt: new Date("2026-11-12T16:00:00Z"), items: { create: [a, tax].map(({ id }) => ({
+          ingredientId: id, qtyOrderedBase: 750, expectedCostCents: 3300000, taxPct: 19,
+        })) } } });
+      await db.stockLevel.create({ data: { restaurantId, ingredientId: ledger.id, qtyBase: 250, totalValueCents: 1100000 } });
       if (width === 1280) {
-        await db.ingredient.createMany({ data: Array.from({ length: 716 }, (_, i) => ({
+        await db.ingredient.createMany({ data: Array.from({ length: 713 }, (_, i) => ({
           restaurantId, name: "Té en hojas · referencia " + (i + 1), measureKind: "mass" as const,
         })) });
       }
@@ -84,6 +95,20 @@ for (const width of [1280, 820, 390]) {
       await expect(dialog.getByRole("button").nth(1)).toContainText(target);
       await press(dialog.getByRole("button", { name: /Azúcar/ }));
       await expect(dialog.getByRole("alert")).toHaveText(t.errors_units);
+      const alert = dialog.getByRole("alert");
+      await press(dialog.getByRole("button", { name: /Jarabe de vainilla/ }));
+      await expect(alert).toContainText(supplier.name);
+      await expect(alert).toContainText("0.75 L");
+      await expect(alert).toContainText("1 L");
+      await expect(alert.getByRole("link")).toHaveAttribute("href", "/operator/settings/proveedores");
+      await shot("pack");
+      await press(dialog.getByRole("button", { name: /Esencia de vainilla/ }));
+      await expect(alert).toContainText("0126");
+      await expect(alert).toContainText("2026");
+      await press(dialog.getByRole("button", { name: /Extracto de vainilla/ }));
+      await expect(alert).toContainText(ledger.name);
+      await expect(alert).toContainText("0.25 L");
+      await expect(alert).toContainText("11,000");
       await dialog.getByRole("searchbox").fill("vainilla");
       await press(dialog.getByRole("button", { name: /Sirope de vainilla/ }));
       const review = page.getByRole("dialog", { name: t.review });

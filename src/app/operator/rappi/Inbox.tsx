@@ -1,0 +1,159 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useLocale, useTranslations } from "next-intl";
+import { formatDate, formatMoney } from "@/lib/format";
+import type { Locale } from "@/i18n/config";
+import type { Item } from "@/lib/rappi/payload";
+import { Icon } from "@/components/ui/Icon";
+import { useFeed, clock, remaining, due, needsHelp, endpoint, Sound, type Order, type Batch } from "./live";
+import { Decision, type Choice } from "./Decision";
+
+type Open = (order: Order, action: Choice) => void;
+
+function Lines({ lines, money, nested = false, history }: {
+  lines: Item[]; money: (n: number) => string; nested?: boolean; history: boolean;
+}) {
+  const t = useTranslations("rappi");
+  return <ul className={nested ? "rp-sub" : "rp-lines"}>{lines.map((item,i)=>
+    <li key={i}>
+      <div className="rp-row">
+        <span><b>{item.quantity} × </b>{item.name}</span>
+        <span className="rp-money">{money(item.price * item.quantity)}</span>
+      </div>
+      {item.comments && <p className="rp-note">{item.comments}</p>}
+      {!item.mapped && !history && <Link prefetch={false} href="/operator/rappi/equivalencias" className="rp-unmapped">{t("unmapped")} ↗</Link>}
+      {!!item.subitems.length && <Lines lines={item.subitems} nested money={money} history={history}/>}
+    </li>)}</ul>;
+}
+
+function OrderCard({ order:o, currency, history, open }: { order: Order; currency: string; history: boolean; open: Open }) {
+  const t = useTranslations("rappi");
+  const locale = useLocale() as Locale;
+  const feed = useFeed()!;
+  const [code,setCode] = useState("");
+  const [failed,setFailed] = useState(false);
+  const [loading,setLoading] = useState(false);
+  const money = (n: number) => formatMoney(Math.round(n*100),{ locale,currency,fractionDigits:"auto" });
+  const seconds = remaining(o,feed.now);
+  const state = o.state;
+  const kind = state === "take_review" ? "Take" : state === "reject_review" ? "Reject" : "Ready";
+  const review = state.endsWith("_review") || state==="ready_manual";
+  const hint = state==="unreadable" ? (o.externalId ? "brokenHint" : "missingHint") :
+    state==="taken" ? "takenHint" : state==="ready_manual" ? "manualHint" : review ? "reviewHint" : null;
+  const name = (key:string|null) => key && (["cash","cc","pickup","delivery","marketplace"].includes(key) ? t(key) : key);
+  const button = (action: Choice, variant="") => <button type="button" className={"rp-btn "+variant} disabled={feed.offline}
+    onClick={()=>open(o,action)}>{t(action)}</button>;
+  const extras = [["shipping",o.totals?.charges?.shipping],["tip",o.totals?.other_totals?.tip],["discount",o.totals?.total_discounts]] as const;
+  async function handoff() {
+    setLoading(true);
+    try {
+      const r = await fetch(endpoint+"/"+o.id,{cache:"no-store"});
+      if(!r.ok) throw new Error();
+      setCode((await r.json()).code); setFailed(false);
+    } catch {setFailed(true);} finally {setLoading(false);}
+  }
+  return <article data-testid="rappi-order" data-state={state} className={"rp-card " + (seconds<=60 ? "late" : needsHelp(o) ? "review" : "")}>
+    <header>
+      <div className="rp-row">
+        <strong className="rp-code">{o.externalId ? "#"+o.externalId : t("noId")}</strong>
+        {!history && due(o) ? <time className="rp-time" aria-label={t("remaining")}>{clock(seconds)}</time> :
+          <span className="rp-state">{t(state)}</span>}
+      </div>
+      <div className="rp-meta">{[o.firstName,t("store",{id:o.storeId}),formatDate(o.createdAt,{locale,dateStyle:history?"short":undefined,timeStyle:"short"})].filter(Boolean).join(" · ")}</div>
+      {o.placeAt && state==="scheduled" && <strong>{o.placeAt}</strong>}
+      <div className="rp-method">{[name(o.deliveryMethod),name(o.paymentMethod)].filter(Boolean).join(" · ")}</div>
+    </header>
+    {hint && <p className="rp-warning">{t(hint)}</p>}
+    {o.restaurantCash && <p className="rp-warning">{t("restaurantCash")}</p>}
+    {o.partialItems.map((s,i)=><p key={i}>{s}</p>)}
+    <Lines lines={o.items ?? []} money={money} history={history}/>
+    {o.totals && <div className="rp-totals">
+      {extras.map(([label,n])=> typeof n==="number" && n>0 ? <div className="rp-row" key={label}><span>{t(label)}</span><span className="rp-money">{money(n)}</span></div>:null)}
+      <div className="rp-row"><strong>{t("total")}</strong><strong className="rp-money">{money(o.totals.total_order)}</strong></div>
+    </div>}
+    {history && state==="rejected" && o.rejection && <p>{t(o.rejection)}</p>}
+    {history && (o.actedBy || o.orderId) && <small>{t("actor",{name:o.actedBy || t("automatic")})}</small>}
+    {["accepted","ready"].includes(state) && <div>
+      {code ? <strong>{t("code")} · {code}</strong> :
+        <button type="button" disabled={loading} onClick={handoff} className="rp-link">{t("handoff")}</button>}
+      {failed && <p role="alert">{t("error")}</p>}
+    </div>}
+    {!history && <div className="rp-actions rp-decide">
+      {state==="pending" && <>{button("reject","negative")}{button("accept","primary")}</>}
+      {state==="accepted" && button("ready","primary")}
+      {state==="taken" && button("sync","primary")}
+      {state==="unreadable" && !!o.deadlineAt && (o.externalId ? button("reject","negative") : button("discard"))}
+      {review && <>{button("check","primary")}{button(("yes"+kind) as Choice)}
+        {state!=="ready_manual" && button(("no"+kind) as Choice)}</>}
+    </div>}
+  </article>;
+}
+
+function History({currency,open,tenant}:{currency:string; open:Open; tenant:string}) {
+  const t = useTranslations("rappi");
+  const locale = useLocale() as Locale;
+  const [rows,setRows] = useState<Order[]>([]);
+  const [next,setNext] = useState<string|null>("");
+  const [busy,setBusy] = useState(false);
+  const [failed,setFailed] = useState(false);
+  async function load(cursor: string) {
+    setBusy(true);
+    try {
+      const res = await fetch(endpoint+"?history=1&cursor="+encodeURIComponent(cursor), {cache:"no-store"});
+      if (!res.ok) throw new Error();
+      const batch: Batch = await res.json();
+      if (batch.restaurantId!==tenant) throw new Error();
+      setRows(prev => cursor ? [...prev,...batch.orders] : batch.orders);
+      setNext(batch.next); setFailed(false);
+    } catch {setFailed(true);} finally {setBusy(false);}
+  }
+  useEffect(()=>{ const timer=setTimeout(()=>void load(""),0); return ()=>clearTimeout(timer); },[tenant]); // eslint-disable-line react-hooks/exhaustive-deps
+  const date = (value:string|number) => formatDate(value,{locale,dateStyle:"medium",timeStyle:undefined});
+  const today = date(Date.now());
+  return <>
+    {Object.entries(Object.groupBy(rows,o=>date(o.createdAt))).map(([day,orders])=>
+      <section key={day}><h2>{day===today?t("today"):day}</h2>
+        <div className="rp-grid">{orders?.map(o=><OrderCard key={o.id} order={o} open={open} history currency={currency}/>)}</div>
+      </section>)}
+    {failed && <p role="alert">{t("error")}</p>}
+    {next!==null && <button className="rp-btn" disabled={busy} onClick={()=>load(next)}>{t(busy?"checking":failed?"retry":"more")}</button>}
+    {!busy && next===null && !rows.length && <p>{t("noHistory")}</p>}
+  </>;
+}
+
+export function Inbox({ currency }: { currency:string }) {
+  const t = useTranslations("rappi");
+  const feed = useFeed();
+  const [history,setHistory] = useState(false);
+  const [dialog,setDialog] = useState<{order:Order; choice:Choice}|null>(null);
+  const [message,setMessage] = useState("");
+  if (!feed) return <p className="p-5">{t("noAccess")}</p>;
+  const open: Open = (order,choice)=>{setMessage(""); setDialog({order,choice});};
+  const group = (o:Order) => needsHelp(o) ? "attention" : o.state==="pending" ? "waiting" : o.state==="scheduled" ? "scheduled" : "preparing";
+  return <div className="rp-page">
+    <header className="rp-row rp-head">
+      <h1>{t("inbox")}</h1>
+      <div className="rp-actions"><Sound/><Link className="rp-btn" prefetch={false} href="/operator/rappi/equivalencias"><Icon name="menu"/>{t("map")}</Link></div>
+    </header>
+    <nav className="rp-tabs">
+      <button aria-pressed={!history} onClick={()=>setHistory(false)}>{t("active")} <b>{feed.orders.length}</b></button>
+      <button aria-pressed={history} onClick={()=>setHistory(true)}>{t("history")}</button>
+    </nav>
+    {message && <div role="status" className="rp-message rp-row">{message}<button type="button" aria-label={t("close")} onClick={()=>setMessage("")}><Icon name="close"/></button></div>}
+    {feed.offline && <p role="alert" className="rp-warning">{t("offline")} <button className="rp-link" onClick={feed.refresh}>{t("retry")}</button></p>}
+    {history ? <History currency={currency} open={open} tenant={feed.restaurantId}/> : <>
+      {["waiting","attention","preparing","scheduled"].map(key=>{
+        const orders = feed.orders.filter(o=>group(o)===key);
+        return orders.length ? <section key={key}>
+          <h2>{t(key)} <span>{orders.length}</span></h2>
+          <div className="rp-grid">{orders.map(o=><OrderCard key={o.id} order={o} open={open} currency={currency} history={false}/>)}</div>
+        </section> : null;
+      })}
+      {!feed.orders.length && <div className="rp-empty"><Icon name="orders" width={36} height={36}/>
+        <h2>{t(feed.loading?"loading":"empty")}</h2><p>{t("wait")}</p></div>}
+    </>}
+    {dialog && <Decision {...dialog} close={()=>setDialog(null)} report={setMessage}/>}
+  </div>;
+}

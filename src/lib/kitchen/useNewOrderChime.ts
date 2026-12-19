@@ -169,6 +169,13 @@ export function useNewOrderChime({
     if (chime && enabled) controller.announce();
   }, [idsKey, scope, enabled, controller]);
 
+  const ringing = board === "rappi" && enabled && !!idsKey;
+  useEffect(() => {
+    if (!ringing) return;
+    const interval = window.setInterval(() => controller.announce(), 15000);
+    return () => window.clearInterval(interval);
+  }, [ringing, controller]);
+
   const toggle = useCallback(() => {
     const next = !getPref(board);
     setPref(board, next);

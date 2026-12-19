@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useLockBodyScroll } from "@/lib/useLockBodyScroll";
+import { RappiBadge } from "./rappi/live";
 import { BoardDot, BOARD_BY_HREF, useAnyBoardAlert } from "./BoardDot";
 import type { BoardActivity } from "./boardActivity";
 import { useActiveNav } from "./useActiveNav";
@@ -221,6 +222,7 @@ function DrawerLink({
     >
       <span className="relative">
         {children}
+        {href === "/operator/rappi" && <RappiBadge />}
         {board && boardActivity && (
           <BoardDot
             boardKey={board}

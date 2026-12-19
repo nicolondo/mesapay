@@ -39,5 +39,5 @@ export const GET = secureApi(async (req: Request) => respond(async () => {
       items: o.orderId ? o.items : ((o.items ?? []) as Item[]).map(line => map(line).snapshot),
     };
   });
-  return { orders, now, next: rows.length > 50 ? orders[49].id : null };
+  return { orders, now, restaurantId, next: rows.length > 50 ? orders[49].id : null };
 }));

@@ -5,6 +5,11 @@ import { OPERATOR_ROLES } from "@/lib/staffAccess";
 import { RappiError } from "./contract";
 import { readBounded } from "./payload";
 
+export async function hasRappi(tenant?: { id: string; suspended: boolean; enabledModules: unknown } | null) {
+  if (!tenant || tenant.suspended || !isModuleEnabled(tenant.enabledModules, "rappi")) return false;
+  return !!await db.rappiStore.findFirst({ where: { restaurantId: tenant.id, enabled: true }, select: { id: true } });
+}
+
 export async function operator(kds = false) {
   const ctx = await getActiveContext();
   const role = ctx?.session.user.role;

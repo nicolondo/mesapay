@@ -1,3 +1,5 @@
+import { hasRappi } from "@/lib/rappi/api";
+import { RappiProvider, RappiBanner, RappiBadge } from "./rappi/live";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import Link from "next/link";
@@ -184,7 +186,9 @@ async function OperatorLayoutContent({
   // ── Nav: fuente única para ambos shells (clásico + cockpit) ──────────────
   // El armado (módulos → grupos, orden, hrefs) vive en `@/lib/operatorNav`;
   // acá sólo se traducen las claves del namespace `operator`.
+  const rappi = await hasRappi(tenant);
   const navItems: NavEntry[] = buildOperatorNav({
+    rappi,
     enabledModules: tenant?.enabledModules,
     hasBar: tenant?.hasBar ?? false,
     counterMode: tenant?.serviceMode === "counter",
@@ -264,6 +268,7 @@ async function OperatorLayoutContent({
   // Banners (impersonación + membresía) — compartidos por ambos shells.
   const banners = (
     <>
+      {rappi && <RappiBanner />}
       {tenant?.slug && COLLECTOR_ROLES.includes(session.user.role) && <TerminalHealthBanner key={tenant.slug} slug={tenant.slug} />}
       {impersonating && (
         <ImpersonationBar
@@ -311,8 +316,10 @@ async function OperatorLayoutContent({
   // (vía ?to=classic) para volver al shell anterior si hiciera falta.
   const shellClassic =
     (await cookies()).get("mp_shell")?.value === "classic";
+  const wrap = (node: React.ReactNode) => rappi && tenant
+    ? <RappiProvider key={tenant.id} slug={tenant.slug} restaurantId={tenant.id}>{node}</RappiProvider> : node;
   if (!shellClassic) {
-    return (
+    return wrap(
       <>
       {billAlert}
       <OperatorCockpit
@@ -335,7 +342,7 @@ async function OperatorLayoutContent({
     );
   }
 
-  return (
+  return wrap(
     <div className="op-app-shell flex flex-col bg-op-bg text-op-text overflow-hidden">
       {billAlert}
       {banners}
@@ -427,6 +434,7 @@ function NavLink({
     >
       <span className="relative">
         {children}
+        {href === "/operator/rappi" && <RappiBadge />}
         {board && boardActivity && (
           <BoardDot
             boardKey={board}

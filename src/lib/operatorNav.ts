@@ -14,6 +14,7 @@ export type OperatorNavInput = {
   /** `Restaurant.enabledModules` crudo (Json de DB). */
   enabledModules: unknown;
   hasBar: boolean;
+  rappi?: boolean;
   /** `serviceMode === "counter"` → "Mostrador" en vez de "Mesas". */
   counterMode: boolean;
   reservationsEnabled: boolean;
@@ -121,6 +122,7 @@ export function buildOperatorNav(input: OperatorNavInput): NavEntryDef[] {
     ...(input.posEnabled ? [leaf("/operator/caja", "navPos")] : []),
     leaf("/operator/kitchen", "navKitchen"),
     ...(input.hasBar ? [leaf("/operator/bar", "navBar")] : []),
+    ...(input.rappi && on("rappi") ? [leaf("/operator/rappi", "navRappi")] : []),
     leaf("/operator/serve", "navHall"),
     leaf("/operator/tables", input.counterMode ? "navCounter" : "navTables"),
     ...(input.reservationsEnabled ? [leaf("/operator/reservas", "navReservations")] : []),

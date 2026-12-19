@@ -167,7 +167,7 @@ export function playNewOrderChime(ctx: ChimeAudioContext): {
 
 // ── Preferencia por dispositivo ──────────────────────────────────────────
 
-export type ChimeBoard = "kitchen" | "bar";
+export type ChimeBoard = "kitchen" | "bar" | "rappi";
 
 export const CHIME_STORAGE_PREFIX = "mesapay.newOrderChime.";
 
@@ -181,7 +181,7 @@ export function chimeStorageKey(board: ChimeBoard): string {
  * aparece pero arranca silenciado.
  */
 export function chimeDefaultEnabled(board: ChimeBoard): boolean {
-  return board === "kitchen";
+  return board === "kitchen" || board === "rappi";
 }
 
 type ReadableStorage = Pick<Storage, "getItem">;

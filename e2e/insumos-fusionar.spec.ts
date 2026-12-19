@@ -93,19 +93,30 @@ for (const width of [1280, 820, 390]) {
       await press(button(es.opErp.mergeAction));
       const dialog = page.getByRole("dialog", { name: t.title });
       await expect(dialog.getByRole("button").nth(1)).toContainText(target);
-      await press(dialog.getByRole("button", { name: /Azúcar/ }));
-      await expect(dialog.getByRole("alert")).toHaveText(t.errors_units);
+      await expect(dialog.getByRole("button", { name: /Azúcar/ })).toHaveCount(0);
+      const checkLayout = async (modal: Locator) => {
+        expect(await modal.evaluate((root) => {
+          const r = root.getBoundingClientRect();
+          return r.left >= 0 && r.right <= innerWidth + 1 && r.top >= 0 && r.bottom <= innerHeight + 1
+            && [...root.querySelectorAll("div,span,button,dt,dd,p,a")].every((el) => el.scrollWidth <= el.clientWidth + 1 || !el.clientWidth)
+            && [...root.querySelectorAll("button")].every((btn) => btn.scrollHeight <= btn.clientHeight + 1);
+        })).toBe(true);
+      };
       const alert = dialog.getByRole("alert");
       await press(dialog.getByRole("button", { name: /Jarabe de vainilla/ }));
       await expect(alert).toContainText(supplier.name);
       await expect(alert).toContainText("0.75 L");
       await expect(alert).toContainText("1 L");
       await expect(alert.getByRole("link")).toHaveAttribute("href", "/operator/settings/proveedores");
+      await expect(alert).toContainText(t.errors_pack);
+      await checkLayout(dialog);
       await shot("pack");
       await press(dialog.getByRole("button", { name: /Esencia de vainilla/ }));
+      await expect(alert).toContainText(t.errors_tax);
       await expect(alert).toContainText("0126");
       await expect(alert).toContainText("2026");
       await press(dialog.getByRole("button", { name: /Extracto de vainilla/ }));
+      await expect(alert).toContainText(t.errors_ledger);
       await expect(alert).toContainText(ledger.name);
       await expect(alert).toContainText("0.25 L");
       await expect(alert).toContainText("11,000");
@@ -114,15 +125,11 @@ for (const width of [1280, 820, 390]) {
       const review = page.getByRole("dialog", { name: t.review });
       await expect(review).toContainText("2.25 L");
       await expect(review).toContainText(/Repostería.*Bebidas.*totales/);
+      await expect(review.getByText(t.resultLabel, { exact: true })).toHaveCount(1);
+      await expect(review.getByText(t.counts_credits, { exact: true })).toHaveCount(0);
+      const total = await review.getByText(t.value, { exact: true }).locator("..").locator("span").last().innerText();
+      const avg = await review.getByText(t.average, { exact: true }).locator("..").locator("span").last().innerText();
       await expect(button(t.confirm)).toBeDisabled();
-      const checkLayout = async (modal: Locator) => {
-        expect(await modal.evaluate((root) => {
-          const r = root.getBoundingClientRect();
-          return r.left >= 0 && r.right <= innerWidth + 1 && r.top >= 0 && r.bottom <= innerHeight + 1
-            && [...root.querySelectorAll("div,span,button,dt,dd")].every((el) => el.scrollWidth <= el.clientWidth + 1 || !el.clientWidth)
-            && [...root.querySelectorAll("button")].every((btn) => btn.scrollHeight <= btn.clientHeight + 1);
-        })).toBe(true);
-      };
       await checkLayout(review);
       await shot("resumen");
       const check = review.getByRole("checkbox");
@@ -136,6 +143,8 @@ for (const width of [1280, 820, 390]) {
       await press(button(t.confirm));
       const result = page.getByRole("dialog", { name: t.done });
       await expect(result).toBeVisible();
+      await expect(result.getByText(t.resultLabel, { exact: true })).toHaveCount(1);
+      await expect(result.locator("dd").filter({ hasText: /^0$/ })).toHaveCount(0);
       await checkLayout(result);
       await shot("resultado");
       await press(button(t.finish));
@@ -145,6 +154,9 @@ for (const width of [1280, 820, 390]) {
       await expect(page.locator("[data-movement-row]")).toHaveCount(2);
       await expect(page.locator("[data-movement-row]").filter({ hasText: source })).toHaveCount(1);
       await expect(page.locator("[data-ledger-stock]")).toHaveText("2.25 L");
+      const panel = page.locator("dl").filter({ has: page.locator("[data-ledger-stock]") });
+      await expect(panel.getByText(avg, { exact: true })).toBeVisible();
+      await expect(panel.getByText(total, { exact: true })).toBeVisible();
       await shot("historial");
       await page.goto(`/operator/settings/insumos?editar=${a.id}`);
       await expect(page.getByRole("dialog").locator("input").first()).toHaveValue(target);

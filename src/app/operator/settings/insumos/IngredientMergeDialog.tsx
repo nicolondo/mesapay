@@ -30,7 +30,7 @@ export function IngredientMergeDialog({ source, items, currency, onClose }: {
   const pending = useRef(false);
 
   const ranked = useMemo(() => {
-    const choices = items.filter((i) => i.id !== source.id && i.active);
+    const choices = items.filter((i) => i.id !== source.id && i.active && i.measureKind === source.measureKind);
     const { candidates } = findIngredientCandidates(source.name, choices);
     const rank = new Map(candidates.map((c, i) => [c.id, i]));
     return choices.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)
@@ -69,7 +69,12 @@ export function IngredientMergeDialog({ source, items, currency, onClose }: {
 
   const unit = referencePriceUnit(preview?.source.measureKind ?? source.measureKind);
   const qty = (n: number, suffix = unit) => `${numberFormatter(locale, { maximumFractionDigits: 3 }).format(n / 1000)} ${suffix}`;
-  const money = (n: number) => formatMoney(n, { locale, currency, fractionDigits: 2 });
+  const moved = preview ? Object.entries(preview.moved).filter(([, n]) => n > 0) : [];
+  const money = (n: number) => (n < 0 ? "−" : "") + formatMoney(Math.abs(n), { locale, currency });
+  const { qtyBase = 0, totalValueCents = 0 } = preview?.result ?? {};
+  const avg = qtyBase > 0 && totalValueCents >= 0
+    ? `${formatMoney(Math.round((totalValueCents / qtyBase) * 1000), { currency, locale, fractionDigits: 2 })}/${unit}`
+    : t("noCost");
   function blockMessage(details: MergeBlockDetails) {
     if (details.kind === "tax") return (
       <>
@@ -145,28 +150,31 @@ export function IngredientMergeDialog({ source, items, currency, onClose }: {
                   </div>
                 ))}
                 <div className="flex flex-wrap justify-between gap-x-2 border-t border-op-border pt-2 font-semibold">
-                  <span className="min-w-0 grow basis-1/2">{preview.target.name}</span>
-                  <span className="whitespace-nowrap tabular-nums">{qty(preview.result.qtyBase)}</span>
+                  <span className="min-w-0 grow basis-1/2"><span className="text-op-muted">{t("resultLabel")} </span>{preview.target.name}</span>
+                  <span className="whitespace-nowrap tabular-nums">{qty(qtyBase)}</span>
                 </div>
                 <div className="flex flex-wrap justify-between gap-x-2">
                   <span>{t("average")}</span>
-                  <span className="whitespace-nowrap tabular-nums">{preview.result.qtyBase > 0
-                    ? `${money(Math.round(preview.result.totalValueCents * 1000 / preview.result.qtyBase))}/${unit}` : t("noCost")}</span>
+                  <span className="whitespace-nowrap tabular-nums">{avg}</span>
                 </div>
                 <div className="flex flex-wrap justify-between gap-x-2">
                   <span>{t("value")}</span>
-                  <span className="whitespace-nowrap tabular-nums">{money(preview.result.totalValueCents)}</span>
+                  <span className="whitespace-nowrap tabular-nums">{money(totalValueCents)}</span>
                 </div>
               </div>
-              <h3 className="font-semibold">{t(done ? "moved" : "move", { source: preview.source.name })}</h3>
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
-                {Object.entries(preview.moved).map(([key, n]) => (
-                  <div key={key} className="flex items-baseline justify-between gap-1">
-                    <dt className="text-op-muted">{t(`counts_${key}`)}</dt>
-                    <dd className="font-semibold tabular-nums">{n}</dd>
-                  </div>
-                ))}
-              </dl>
+              {moved.length > 0 && (
+                <>
+                  <h3 className="font-semibold">{t(done ? "moved" : "move", { source: preview.source.name })}</h3>
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+                    {moved.map(([key, n]) => (
+                      <div key={key} className="flex items-baseline justify-between gap-1">
+                        <dt className="text-op-muted">{t(`counts_${key}`)}</dt>
+                        <dd className="font-semibold tabular-nums">{n}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </>
+              )}
               <p className="text-xs text-op-muted">{t("alias", { name: preview.source.name })}</p>
               {!done && (
                 <>

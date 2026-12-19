@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useRef, useEffect, useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { formatDate, formatMoney } from "@/lib/format";
@@ -150,24 +150,50 @@ function OrderCard({ order:o, currency, history, open }: { order: Order; currenc
 function History({currency,open,tenant}:{currency:string; open:Open; tenant:string}) {
   const t = useTranslations("rappi");
   const locale = useLocale() as Locale;
-  const [rows,setRows] = useState<Order[]>([]);
-  const [next,setNext] = useState<string|null>("");
-  const [busy,setBusy] = useState(false);
-  const [failed,setFailed] = useState(false);
-  const load = useCallback(async (cursor: string) => {
-    setBusy(true);
-    try {
-      const res = await fetch(endpoint+"?history=1&cursor="+encodeURIComponent(cursor), {cache:"no-store"});
-      if (!res.ok) throw new Error();
-      const batch: Batch = await res.json();
-      if (batch.restaurantId!==tenant) throw new Error();
-      setRows(prev => cursor ? [...prev,...batch.orders] : batch.orders);
-      setNext(batch.next); setFailed(false);
-    } catch {setFailed(true);} finally {setBusy(false);}
-  },[tenant]);
-  useEffect(()=>{ const timer=setTimeout(()=>void load(""),0); return ()=>clearTimeout(timer); },[load]);
+  const feed=useFeed()!;
+  const version=feed.loading ? null : feed.orders.map(o=>o.id+o.updatedAt+o.state).join();
+  const [pages,setPages]=useState(1);
+  const [retry,setRetry]=useState(0);
+  const [busy,setBusy]=useState(true);
+  const [failed,setFailed]=useState(false);
+  const [result,setResult]=useState<{rows:Order[];next:string|null}>({rows:[],next:null});
+  const loaded=useRef<{version:string;rows:Order[];next:string|null;pages:number}|null>(null);
+
+  // Mantener la profundidad de lectura ante rappi.updated, aun cuando la
+  // primera consulta de pedidos activos termina después del historial.
+  useEffect(()=>{
+    if(version===null) return;
+    const ac=new AbortController();
+    async function read() {
+      setBusy(true);
+      try {
+        const prev=loaded.current;
+        const append=prev && prev.version===version;
+        const rows=append ? [...prev.rows] : [];
+        let cursor=append ? prev.next : "";
+        let count=append ? prev.pages : 0;
+        while(cursor!==null && count<pages) {
+          const res=await fetch(endpoint+"?history=1&cursor="+encodeURIComponent(cursor),{cache:"no-store",signal:ac.signal});
+          if(!res.ok) throw new Error();
+          const batch:Batch=await res.json();
+          if(batch.restaurantId!==tenant || batch.next===cursor) throw new Error();
+          rows.push(...batch.orders);
+          cursor=batch.next;
+          count++;
+        }
+        if(ac.signal.aborted || version===null) return;
+        loaded.current={version,rows,next:cursor,pages:count};
+        setResult(loaded.current);
+        setFailed(false);
+      } catch {if(!ac.signal.aborted) setFailed(true);}
+      finally {if(!ac.signal.aborted) setBusy(false);}
+    }
+    const timer=setTimeout(()=>void read(),0);
+    return ()=>{ clearTimeout(timer); ac.abort(); };
+  },[pages,tenant,version,retry]);
+  const {rows,next}=result;
   const date = (value:string|number) => formatDate(value,{locale,dateStyle:"medium",timeStyle:undefined});
-  const today = date(useFeed()!.now);
+  const today = date(feed.now);
   const groups = new Map<string, Order[]>();
   for (const row of rows) {
     const day = date(row.createdAt);
@@ -181,7 +207,7 @@ function History({currency,open,tenant}:{currency:string; open:Open; tenant:stri
         <div className="rp-grid">{orders?.map(o=><OrderCard key={o.id} order={o} open={open} history currency={currency}/>)}</div>
       </section>)}
     {failed && <p role="alert">{t("error")}</p>}
-    {next!==null && <button className="rp-btn" disabled={busy} onClick={()=>load(next)}>{t(busy?"checking":failed?"retry":"more")}</button>}
+    {(failed || next!==null) && <button className="rp-btn" disabled={busy} onClick={()=>failed?setRetry(n=>n+1):setPages(n=>n+1)}>{t(busy?"checking":failed?"retry":"more")}</button>}
     {!busy && next===null && !rows.length && <p>{t("noHistory")}</p>}
   </>;
 }
@@ -219,7 +245,7 @@ export function Inbox({ currency }: { currency:string }) {
     </nav>
     {message && <div role={warning?"alert":"status"} className={"rp-message rp-row"+(warning?" issue":"")}>{message}<button type="button" aria-label={t("close")} onClick={()=>setMessage("")}><Icon name="close"/></button></div>}
     {feed.offline && <p role="alert" className="rp-warning">{t("offline")} <button className="rp-link" onClick={feed.refresh}>{t("retry")}</button></p>}
-    {history ? <History key={feed.orders.map(o=>o.updatedAt).join()} currency={currency} open={open} tenant={feed.restaurantId}/> : <>
+    {history ? <History key={feed.restaurantId} currency={currency} open={open} tenant={feed.restaurantId}/> : <>
       {["waiting","attention","notices","preparing","scheduled"].map(key=>{
         const orders = feed.orders.filter(o=>group(o)===key);
         return orders.length ? <section key={key}>

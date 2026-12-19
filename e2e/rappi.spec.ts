@@ -417,6 +417,9 @@ test("Historial paginado, ventas, teclado y catálogos en inglés y portugués",
   await expect(card(page,"600000")).toContainText("Andrea");
   await expect(card(page,"600050")).toContainText(t.STORE_CLOSED);
   await simulate("bistro","825741");
+  // Un cambio en vivo no debe quitar la segunda página ya consultada.
+  await state(page,"825741","pending");
+  await expect(card(page,"600000")).toContainText("Andrea");
   for (const [locale,catalog] of [["en",en],["pt",pt]] as const) {
     await context.addCookies([{name:"MESAPAY_LOCALE",value:locale,url:base.href}]);
     await page.goto(inbox);

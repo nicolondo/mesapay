@@ -63,7 +63,8 @@ it("keeps the WhatsApp and worker graph importable by standalone Node", () => ve
 it("keeps Baileys out of the entire Next application graph", () => verifyGraph(true), 30_000);
 
 function directFollowUpWrites(file: string, code: string) {
-  const fields = /\bfollowUp(?:Days|NeedsApproval)\b/;
+  // También la configuración de venta proactiva (un solo escritor).
+  const fields = /\b(?:followUp(?:Days|NeedsApproval)|sales(?:FollowUpEnabled|Opening|HalfOpen|FollowUpDays|Close|CloseDay|Windows|DailyCap|SpacingMinMinutes|SpacingMaxMinutes))\b/;
   const errors: string[] = [];
   if (!fields.test(code) || !code.includes("waAgentSettings")) return errors;
   const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest);
@@ -95,6 +96,7 @@ it("routes all writes of the followup settings through updateFollowUpSettings", 
   expect(directFollowUpWrites(panel, "tx.waAgentSettings.update({data: {followUpDays: []}})")).toHaveLength(1);
   expect(directFollowUpWrites(panel, "const data = {followUpNeedsApproval}; db.waAgentSettings.upsert({update: data})"))
     .toHaveLength(1);
+  expect(directFollowUpWrites(panel, "tx.waAgentSettings.update({data: {salesWindows: {}}})")).toHaveLength(1);
   const files = ["src", "evals", "integration", "scripts", "prisma"].flatMap(dir =>
     ts.sys.readDirectory(dir, [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"]));
   expect(files).toContain(panel);

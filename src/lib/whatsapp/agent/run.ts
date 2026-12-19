@@ -6,7 +6,7 @@ import { encrypt } from "@/lib/crypto";
 import { sendPushToUser, type PushPayload } from "@/lib/push";
 import { ensureLeadForChat } from "../crm";
 import { ownerText } from "../ownerText";
-import { cancelForOptOut, lockChat } from "../store/chats";
+import { cancelForOptOut, dropSummaries, lockChat } from "../store/chats";
 import { databaseNow } from "../store/clock";
 import { activeConnection, lockActiveLease, sessionCanResume, sessionOpen } from "../store/connection";
 import { readPreviousReplies, readThread } from "../store/messages";
@@ -17,6 +17,9 @@ import { type ClaudeClient, modelName, respond, usage } from "./client";
 import type { JudgeClient } from "./judge";
 import { conversation, factsOf, messageText } from "./prompt";
 import { nextOpening, replyAfterGrouping, settings } from "./schedule";
+import { providerGate } from "./providerGate";
+import { summariesUsable, withSummary } from "./summary";
+import { salesActive } from "./salesPolicy";
 import { loadScope, ToolSession, type Escalation } from "./tools";
 
 type Tx = Prisma.TransactionClient;
@@ -143,7 +146,7 @@ async function claim(epoch: number) {
         data: { ...idle, pausedAt: null, pausedReason: null, version },
       });
     }
-    if (!candidate) return config.followUpDays.length && !config.followUpBlockedAt ? "followup" as const : undefined;
+    if (!candidate) return (config.followUpDays.length || salesActive(config)) && !config.followUpBlockedAt ? "followup" as const : undefined;
     const where = { id: candidate.id, version: candidate.version, agentState: "pending" as const };
     const next = nextOpening(now, config.businessHours);
     if (+next > +now) {
@@ -275,9 +278,14 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
       // El agente agrupa turnos consecutivos. El límite del juez se aplica
       // sobre los mensajes individuales antes de agruparlos.
       const customer = thread.filter(m => !m.fromMe && m.author === "contact" && !m.revokedAt).slice(-5).map(messageText);
+      // El juez y el validador siguen viendo la ventana completa. Sólo el
+      // contexto del agente cambia la parte antigua por el resumen.
+      // Nunca lanza: ante cualquier problema el agente sigue con el hilo.
+      const context = withSummary(chat, thread, await summariesUsable(config.summariesEnabled));
       result = await respond({ client, judge, customer, previous: previous.map(messageText),
+        gate: providerGate(epoch, link.userId, chat, run.id, c => allowed(c, job), context.summary ? config.summaryGeneration : undefined),
         model: run.model, effort: config.effort, facts: factsOf(config),
-        messages: conversation(thread, chat, config, job.now), session, totals, signal, active });
+        messages: conversation(context.thread, chat, config, job.now, undefined, context.summary), session, totals, signal, active });
     } catch { failed = true; }
   }
 
@@ -310,6 +318,7 @@ export async function runNext(epoch: number, client: ClaudeClient, judge: JudgeC
       await tx.waChat.update({ where: { id: c.id }, data: {
         ...idle, agentState: "opted_out", optedOutAt: now, nextFollowUpAt: null, version,
       } });
+      await dropSummaries(tx, [c.id]);
       if (!expired && result.messages && !signal?.aborted && sessionOpen(state)) {
         await queueReply(tx, job, result.messages.slice(0, 1), now);
         return finish(session.escalation ? "escalated" : "replied");

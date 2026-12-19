@@ -38,9 +38,18 @@ async function lockPanelChat(tx: Tx, chatId: string) {
 }
 
 // Lo que el agente tenía sin enviar en esos chats. Lo que escribió el dueño no se toca.
+// Salir de venta invalida los contactos de venta sin enviar (propuestos o en cola).
+function cancelSalesFollowUps(tx: Tx, chatIds: string[]) {
+  return tx.waOutbox.updateMany({
+    where: { chatId: { in: chatIds }, status: { in: ["proposed", "queued"] }, socketWriteAt: null,
+      agentRun: { trigger: "followup", mode: "sales" } },
+    data: { status: "cancelled", cancelReason: "owner_panel" },
+  });
+}
+
 function cancelAgentOutbox(tx: Tx, chatIds: string[]) {
   return tx.waOutbox.updateMany({
-    where: { chatId: { in: chatIds }, author: "agent", status: { in: ["proposed", "queued"] } },
+    where: { chatId: { in: chatIds }, author: "agent", status: { in: ["proposed", "queued", "sending"] }, socketWriteAt: null },
     data: { status: "cancelled", cancelReason: "owner_panel" },
   });
 }
@@ -72,6 +81,7 @@ export async function setChatMode(chatId: string, version: number, mode: WaAgent
         : { agentMode: mode, version: { increment: 1 } },
     });
     if (mode === "off") await cancelAgentOutbox(tx, [chatId]);
+    else if (chat.agentMode === "sales" && mode !== "sales") await cancelSalesFollowUps(tx, [chatId]);
     // Como transitionChat del almacén: con el agente encendido, el chat tiene prospecto.
     else await ensureLeadForChat(chatId, tx);
     return { from: chat.agentMode, to: mode };
@@ -181,6 +191,7 @@ export async function bulkChats(ids: string[], action: BulkAction): Promise<Bulk
           RETURNING id`;
     const updated = rows.map(row => row.id).sort();
     if (updated.length && action === "off") await cancelAgentOutbox(tx, updated);
+    else if (updated.length && action !== "sales") await cancelSalesFollowUps(tx, updated);
     if (action !== "off") for (const id of updated) await ensureLeadForChat(id, tx);
     return { updated: updated.length, noPhone };
   }, { timeout: 30_000 });

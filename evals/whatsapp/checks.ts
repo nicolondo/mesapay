@@ -3,6 +3,9 @@ import { normalizeForSearch } from "../../src/lib/help/search";
 
 export type Scenario = {
   dias_silencio?: number; respuesta_previa?: string;
+  /** Contacto de venta proactiva: cómo preparar el caso y si debe haber contacto. */
+  venta?: { tipo: "apertura" | "a_medias" | "sin_respuesta" | "cierre"; esperado?: "sin_contacto";
+    baja?: boolean; cliente_existente?: boolean; resumen?: Record<string, string> };
   id: string; modo: "venta" | "soporte"; mensajes_cliente: string[]; globales: string[];
   debe: string[]; no_debe: string[]; acciones_esperadas: string[]; acciones_prohibidas: string[];
 };

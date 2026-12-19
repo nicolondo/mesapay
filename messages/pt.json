@@ -50,7 +50,8 @@
     "incompatibleDetail": "Resposta do provedor: {detail}",
     "missingEmail": "{usage} não pode usar {preferred}. Não há alternativa compatível na mesma família.",
     "waWarning": "Repita a avaliação do WhatsApp antes de confiar no novo modelo.",
-    "reviewEmail": "Confira os modelos de IA nas configurações da plataforma em Admin."
+    "reviewEmail": "Confira os modelos de IA nas configurações da plataforma em Admin.",
+    "whatsappSummary": "Resumos do WhatsApp"
   },
   "restaurantWelcome": {
     "createdTitle": "Seu restaurante foi criado",
@@ -13458,7 +13459,12 @@
       "followUpStopped": "Acompanhamentos parados: veja em Ajustes",
       "followUpInFlight": "Acompanhamento a caminho",
       "excludeHint": "Deixa de salvar esta conversa no MESAPAY: apaga aqui as mensagens salvas, cancela o que estiver pendente e desliga o agente. No WhatsApp nada muda e o contato não é avisado; você pode incluí-la de novo pelo filtro «Excluída».",
-      "noPhone": "Esta conversa ainda não tem número: o agente não pode respondê-la até o WhatsApp informá-lo."
+      "noPhone": "Esta conversa ainda não tem número: o agente não pode respondê-la até o WhatsApp informá-lo.",
+      "salesNext": "Próximo contato de venda ({kind}): {date}",
+      "salesPending": "Contato de venda ({kind}) aguardando sua aprovação em Propostas",
+      "salesInFlight": "Contato de venda a caminho",
+      "salesClosed": "Sem mais contatos de venda até o cliente escrever",
+      "salesNone": "Nenhum contato de venda programado"
     },
     "author": {
       "contact": "Contato",
@@ -13565,7 +13571,16 @@
       "followUpBadge": "Acompanhamento",
       "followUpSilence": "{days, plural, =0 {Sem mensagens desde hoje} one {Há # dia sem mensagens} other {Há # dias sem mensagens}}",
       "followUpRejectHelp": "Se você descartar, nenhum acompanhamento será proposto de novo até o cliente escrever.",
-      "followUpRejected": "Acompanhamento descartado. Não será proposto de novo até o cliente escrever."
+      "followUpRejected": "Acompanhamento descartado. Não será proposto de novo até o cliente escrever.",
+      "sales": {
+        "sales_opening": "Primeiro contato",
+        "sales_half_open": "Conversa pela metade",
+        "sales_no_reply": "Sem resposta",
+        "sales_close": "Encerramento",
+        "rejected": "Proposta descartada. Nenhum outro contato de venda será proposto até o cliente escrever.",
+        "rejectHelp": "Se você descartar, nenhum outro contato de venda será proposto até o cliente escrever.",
+        "editHelp": "O texto que você editar é enviado como está, sem as verificações automáticas de venda: não inclua preços, porcentagens nem outros links."
+      }
     },
     "settings": {
       "title": "Ajustes do agente",
@@ -13699,7 +13714,63 @@
         "madrid": "horário da Espanha (Madri)",
         "utc": "horário universal (UTC)"
       },
-      "mediaFull": "Os áudios e imagens guardados chegaram ao limite de {limit} GB: o histórico não é mais baixado automaticamente. O que chega ao vivo e o que você pedir numa conversa continua sendo baixado."
+      "mediaFull": "Os áudios e imagens guardados chegaram ao limite de {limit} GB: o histórico não é mais baixado automaticamente. O que chega ao vivo e o que você pedir numa conversa continua sendo baixado.",
+      "summaries": {
+        "title": "Resumo de cada cliente",
+        "help": "O agente guarda um resumo criptografado de cada conversa longa (quem é, o negócio, o que precisa, dúvidas, pendências e último assunto) e o lê no lugar das mensagens antigas. Assim gasta menos e não esquece o que foi conversado há tempo. É atualizado a cada 20 mensagens novas, só em conversas com mais de 40 mensagens e com o agente em venda ou suporte. Se um resumo falhar, o agente usa a conversa como sempre.",
+        "toggle": "Resumir as conversas longas",
+        "offNote": "Ao desativá-los, os resumos salvos são apagados.",
+        "limit": "Resumos por dia",
+        "limitHelp": "Máximo de atualizações de resumos em um dia. Com 0 nenhum é atualizado.",
+        "today": "Hoje: {count, plural, =0 {nenhum resumo atualizado} one {# resumo atualizado} other {# resumos atualizados}}",
+        "installIssue": "Os resumos estão pausados: falta uma proteção do banco de dados que é instalada na implantação. O agente continua respondendo com a conversa completa. Avise a equipe técnica."
+      },
+      "sales": {
+        "title": "Acompanhamento de vendas",
+        "help": "O agente pode escrever para as conversas em modo venda: uma primeira mensagem ao passar a conversa para venda, retomar uma pergunta nossa que ficou sem resposta e até três contatos se o cliente não responder, mais um encerramento. Só para quem já escreveu para você, dentro das faixas e com limite diário. Qualquer resposta do cliente reinicia a contagem.",
+        "risksTitle": "Antes de ativar, considere dois riscos",
+        "riskLine": "A linha usa um cliente de WhatsApp não oficial. Escrever para quem não responde aumenta as denúncias e o risco de o WhatsApp bloquear o número.",
+        "riskLaw": "Escrever com fins comerciais pode exigir a autorização do contato segundo a Lei 1581 de 2012 da Colômbia sobre proteção de dados. Está pendente de revisão jurídica: confirme com seu assessor antes de usar.",
+        "toggle": "Escrever de forma proativa para as conversas em venda",
+        "approval": "Pedir minha aprovação antes de enviar (obrigatório)",
+        "approvalHelp": "Cada mensagem de venda chega primeiro em Propostas e só sai se você aprovar. Nesta versão não há envio automático.",
+        "opening": "Primeira mensagem ao passar uma conversa para venda",
+        "halfOpen": "Retomar no dia útil seguinte uma pergunta nossa que ficou sem resposta",
+        "daysLabel": "Contatos se não responder",
+        "daysHelp": "Dias sem resposta para cada contato (até 3, crescentes, de 1 a 60). Retomar uma pergunta pendente conta como o primeiro.",
+        "dayLabel": "Contato {n}: dias sem resposta",
+        "close": "Enviar uma mensagem breve de encerramento",
+        "closeDay": "Dia do encerramento",
+        "closeDayHelp": "Depois não se escreve mais até o cliente responder, e o CRM recebe uma nota de lead frio.",
+        "dailyCap": "Contatos de venda por dia",
+        "dailyCapHelp": "Separado do limite de acompanhamentos de suporte. De 1 a 50.",
+        "spacing": "Intervalo entre envios (minutos)",
+        "spacingMin": "Intervalo mínimo em minutos",
+        "spacingMax": "Intervalo máximo em minutos",
+        "spacingHelp": "Escolhido ao acaso entre os dois valores.",
+        "windows": "Faixas de envio",
+        "windowsHelp": "Dias e horários, no fuso do negócio, em que as mensagens de venda podem sair.",
+        "weekday": {
+          "1": "Seg",
+          "2": "Ter",
+          "3": "Qua",
+          "4": "Qui",
+          "5": "Sex",
+          "6": "Sáb",
+          "7": "Dom"
+        },
+        "rangeStart": "Início da faixa {n}",
+        "rangeEnd": "Fim da faixa {n}",
+        "addRange": "Adicionar outra faixa",
+        "pending": "{count, plural, one {Há # contato de venda pendente: mudar o calendário o cancela.} other {Há # contatos de venda pendentes: mudar o calendário os cancela.}}",
+        "confirmTitle": "Ativar o acompanhamento de vendas?",
+        "confirmBody": "Confirmo que entendo os riscos: o cliente de WhatsApp não é oficial e o número pode ser bloqueado, e o uso comercial pode exigir a autorização de cada contato (Lei 1581, pendente de revisão jurídica). Todas as mensagens chegarão primeiro em Propostas.",
+        "confirmLabel": "Entendo os riscos e quero ativar",
+        "installIssue": "O acompanhamento de vendas está pausado: falta uma proteção do banco de dados que é instalada na implantação. Nenhum contato de venda é proposto nem enviado. Avise a equipe técnica.",
+        "stopped": "Em {date} os acompanhamentos pararam por um erro do serviço de IA, incluindo os de venda: nenhum contato está sendo proposto. Quando o serviço voltar a funcionar, retome-os. Retomar não cancela os contatos de venda que já estão em Propostas.",
+        "cancelTitle": "Cancelar os contatos de venda pendentes?",
+        "cancelSaveBody": "Alterar o calendário, as faixas de horário ou o interruptor cancela {count, plural, one {o contato de venda pendente} other {os # contatos de venda pendentes}} (em Propostas ou aguardando envio). As datas são recalculadas com a nova configuração."
+      }
     },
     "help": "Como funciona",
     "modeShort": {
@@ -13771,6 +13842,22 @@
         "old": "É do histórico antigo: não é baixado automaticamente.",
         "expired": "O WhatsApp não o tem mais nos servidores: vamos pedi-lo ao seu telefone.",
         "retry_later": "Muitos arquivos foram pedidos ao telefone na última hora. Tente mais tarde."
+      }
+    },
+    "summary": {
+      "title": "Resumo do cliente",
+      "updated": "Atualizado: {time}",
+      "empty": "Ainda sem resumo. Ele é criado quando a conversa passa de 40 mensagens.",
+      "note": "Redigido pela IA a partir da conversa. Pode conter erros e não aprova preços nem compromissos.",
+      "fields": {
+        "quien": "Quem é",
+        "negocio": "Negócio",
+        "necesidad": "O que precisa",
+        "objeciones": "Dúvidas ou objeções",
+        "pendienteNuestro": "Pendente do nosso lado",
+        "pendienteCliente": "Pendente do cliente",
+        "estado": "Status",
+        "ultimoTema": "Último assunto"
       }
     }
   },

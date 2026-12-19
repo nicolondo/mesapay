@@ -13,6 +13,8 @@ export const registry = {
   menu: general,
   whatsapp: { family: "opus", env: "WHATSAPP_AGENT_MODEL", model: defaults.whatsapp, needs: ["structured_outputs"] },
   judge: { family: "haiku", env: "WHATSAPP_JUDGE_MODEL", model: defaults.judge, needs: ["structured_outputs"] },
+  // Resumen incremental de cada chat: la familia más económica.
+  whatsappSummary: { family: "haiku", env: "WHATSAPP_SUMMARY_MODEL", model: defaults.whatsappSummary, needs: ["structured_outputs"] },
 } as const;
 
 export type Usage = keyof typeof registry;

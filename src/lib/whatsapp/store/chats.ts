@@ -6,7 +6,7 @@ import { databaseNow } from "./clock";
 import { ensureLeadForChat } from "../crm";
 import { Prisma, type WaChat } from "@prisma/client";
 import { db } from "@/lib/db";
-import { decrypt, encrypt } from "@/lib/crypto";
+import { decrypt, encrypt, tryDecrypt } from "@/lib/crypto";
 import { chatKind, normalizeJid, phoneFromJid } from "./jid";
 
 type Tx = Prisma.TransactionClient;
@@ -17,6 +17,30 @@ export async function lockChat(tx: Tx, chatId: string) {
   const [chat] = await tx.$queryRaw<WaChat[]>`SELECT * FROM "WaChat" WHERE id = ${chatId} FOR UPDATE`;
   if (!chat) throw new Error("WA_CHAT_NOT_FOUND");
   return chat;
+}
+
+/**
+ * Borra el resumen de estos chats e invalida sus trabajos en curso, en la
+ * misma transacción que el cambio que lo exige (baja, exclusión, revocación,
+ * fusión, desactivación o historial anterior al corte). El llamador ya tiene
+ * los chats bloqueados.
+ */
+/**
+ * La ÚNICA condición «resumible» (función SQL wa_summary_allowed de la
+ * migración 20261219130000). Se usa para generar, guardar y mostrar; los
+ * disparadores de WaChat borran el resumen de cualquier chat que deje de
+ * cumplirla en la misma escritura.
+ */
+export const summaryAllowedSql = (alias = "c") => Prisma.sql`wa_summary_allowed(${Prisma.raw(alias)}.kind::text,
+  ${Prisma.raw(alias)}.storage::text, ${Prisma.raw(alias)}."optedOutAt", ${Prisma.raw(alias)}."agentState"::text,
+  ${Prisma.raw(alias)}."agentMode"::text, ${Prisma.raw(alias)}."identityConflictAt")`;
+
+export async function dropSummaries(tx: Tx, chatIds: string[], clear = true) {
+  if (!chatIds.length) return;
+  // Filas hijas en orden de id, como la limpieza de vencidos y el disparador.
+  await tx.$executeRaw`UPDATE "WaSummaryRun" SET outcome = 'superseded', "finishedAt" = ${await databaseNow(tx)}
+    WHERE id IN (SELECT id FROM "WaSummaryRun" WHERE "chatId" = ANY(${chatIds}::text[]) AND outcome IS NULL ORDER BY id FOR UPDATE)`;
+  if (clear) await tx.waChat.updateMany({ where: { id: { in: chatIds } }, data: { summaryEnc: null, summaryUpToMessageId: null } });
 }
 
 async function purgeContent(tx: Tx, chat: WaChat, other?: WaChat) {
@@ -37,6 +61,7 @@ async function purgeContent(tx: Tx, chat: WaChat, other?: WaChat) {
   });
   await tx.waOutbox.updateMany({ where: { chatId }, data: { textEnc: null, lastError: null } });
   await tx.waAgentRun.updateMany({ where: { chatId }, data: { lastInboundMessageId: null, toolCallsEnc: null } });
+  await dropSummaries(tx, [chatId, ...(other ? [other.id] : [])]);
 }
 
 const excluded = {
@@ -116,15 +141,18 @@ export async function transitionChat(chatId: string, version: number, changes: T
       where: { id: chatId, version, storage: "full", kind: "individual", leadId: chat.leadId, contactId: chat.contactId },
       data: {
         ...fields, version: { increment: 1 },
-        ...(state === "opted_out" ? { optedOutAt: changes.optedOutAt ?? chat.optedOutAt ?? await databaseNow(tx) } : {}),
+        // Una baja borra también el resumen: ya no se va a usar.
+        ...(state === "opted_out" ? { optedOutAt: changes.optedOutAt ?? chat.optedOutAt ?? await databaseNow(tx),
+          summaryEnc: null, summaryUpToMessageId: null } : {}),
         escalationNoteEnc: escalationNote === undefined ? undefined : escalationNote === null ? null : encrypt(escalationNote),
       },
     });
     if (count && changes.agentMode && changes.agentMode !== "off") await ensureLeadForChat(chatId, tx);
+    if (count && state === "opted_out") await dropSummaries(tx, [chatId]);
     if (count && (changes.agentMode === "off" || state === "opted_out" || state === "paused_human")) {
       if (state === "opted_out") await cancelForOptOut(tx, chatId);
       else await tx.waOutbox.updateMany({
-        where: { chatId, author: "agent", status: { in: ["proposed", "queued"] } },
+        where: { chatId, author: "agent", status: { in: ["proposed", "queued", "sending"] }, socketWriteAt: null },
         data: { status: "cancelled", cancelReason: "manual" },
       });
       await tx.waChat.update({ where: { id: chatId }, data: {
@@ -138,6 +166,18 @@ export async function transitionChat(chatId: string, version: number, changes: T
 
 function latest(a: Date | null, b: Date | null) {
   return a && b ? (a > b ? a : b) : a ?? b;
+}
+
+// Carga de resumen (agent/summary.ts) con el corte trasladado. undefined: no
+// es una carga de resumen reconocible y se deja como está.
+function rewriteSummaryCut(summaryEnc: string | null, id: string, at: Date) {
+  const raw = summaryEnc && tryDecrypt(summaryEnc);
+  if (!raw) return undefined;
+  try {
+    const payload = JSON.parse(raw) as { v?: number; upTo?: { id: string; at: string } };
+    if (payload?.v !== 1 || !payload.upTo) return undefined;
+    return encrypt(JSON.stringify({ ...payload, upTo: { id, at: at.toISOString() } }));
+  } catch { return undefined; }
 }
 
 async function mergeMessages(tx: Tx, keep: string, remove: string) {
@@ -154,9 +194,19 @@ async function mergeMessages(tx: Tx, keep: string, remove: string) {
   await tx.$executeRaw`
     UPDATE "WaAgentRun" r SET "lastInboundMessageId" = p.survivor
     FROM (${pairs}) p WHERE r."chatId" IN (${keep}, ${remove}) AND r."lastInboundMessageId" = p.duplicate`;
+  // El corte del resumen sigue al mensaje superviviente (#684) y la carga
+  // cifrada se reescribe con el mismo corte: puntero y carga siempre coinciden.
+  const moved = await tx.$queryRaw<{ id: string; summaryEnc: string | null; survivor: string; at: Date }[]>`
+    SELECT c.id, c."summaryEnc", p.survivor, a."sentAt" AS at FROM "WaChat" c
+      JOIN (${pairs}) p ON c."summaryUpToMessageId" = p.duplicate JOIN "WaMessage" a ON a.id = p.survivor
+     WHERE c.id IN (${keep}, ${remove})`;
   await tx.$executeRaw`
     UPDATE "WaChat" c SET "summaryUpToMessageId" = p.survivor
     FROM (${pairs}) p WHERE c.id IN (${keep}, ${remove}) AND c."summaryUpToMessageId" = p.duplicate`;
+  for (const row of moved) {
+    const payload = rewriteSummaryCut(row.summaryEnc, row.survivor, row.at);
+    if (payload !== undefined) await tx.waChat.update({ where: { id: row.id }, data: { summaryEnc: payload } });
+  }
   await tx.$executeRaw`
     UPDATE "WaMessage" a SET "revokedAt" = coalesce(a."revokedAt", b."revokedAt"),
       "textEnc" = CASE WHEN a."revokedAt" IS NULL AND b."revokedAt" IS NULL THEN coalesce(a."textEnc", b."textEnc") END,
@@ -224,7 +274,16 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
   const recent = lid.lastMessageAt && (!pn.lastMessageAt || lid.lastMessageAt > pn.lastMessageAt) ? lid : pn;
 
   await tx.waAgentRun.updateMany({ where: { chatId: lid.id }, data: { chatId: pn.id } });
+  // Conservar el consumo del día (el borrado en cascada devolvía cupo) e
+  // invalidar los trabajos en curso de ambos alias: la fusión cambia la autorización.
+  await tx.waSummaryRun.updateMany({ where: { chatId: lid.id }, data: { chatId: pn.id } });
+  await dropSummaries(tx, [pn.id], false);
   await tx.waOutbox.updateMany({ where: { chatId: lid.id }, data: { chatId: pn.id } });
+  // La fusión cambia la autorización: cancelar los contactos de venta sin enviar.
+  await tx.waOutbox.updateMany({
+    where: { chatId: pn.id, status: { in: ["proposed", "queued"] }, socketWriteAt: null, agentRun: { trigger: "followup", mode: "sales" } },
+    data: { status: "cancelled", cancelReason: "superseded" },
+  });
   // Antes de mover filas, comprobar si un mensaje ausente del resumen
   // quedaría detrás de su cursor. Un duplicado ya estaba cubierto.
   if (!hidden && all.some(c => c.summaryUpToMessageId)) {
@@ -247,7 +306,7 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
     if (optedOut) await cancelForOptOut(tx, pn.id);
     else if (!active) {
       await tx.waOutbox.updateMany({
-        where: { chatId: pn.id, author: "agent", status: { in: ["proposed", "queued"] } },
+        where: { chatId: pn.id, author: "agent", status: { in: ["proposed", "queued", "sending"] }, socketWriteAt: null },
         data: { status: "cancelled", cancelReason: "merged_inactive" },
       });
     }
@@ -255,7 +314,8 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
   const revoked = !hidden && await tx.waMessage.findFirst({
     where: { chatId: pn.id, revokedAt: { not: null } }, select: { id: true },
   });
-  const summary = hidden || revoked ? null : await tx.waChat.findFirst({
+  // Nunca copiar un resumen a un chat que no puede tenerlo.
+  const summary = hidden || revoked || optedOut ? null : await tx.waChat.findFirst({
     where: { id: { in: [pn.id, lid.id] }, summaryUpToMessageId: { not: null } },
     orderBy: [{ lastMessageAt: { sort: "desc", nulls: "last" } }, { id: "asc" }],
     select: { summaryEnc: true, summaryUpToMessageId: true },
@@ -309,7 +369,13 @@ export async function resolveChat(input: Identity, onConflict: "throw" | "mark" 
     // También bloquea alias aún sin fila. El orden es el mismo con jid/alt invertidos.
     for (const key of ids) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}), 872)`;
     // Sólo un par de alias puede fusionar o ampliar un chat excluido.
-    if (ids.length === 2) await lockHistoryPurge(tx);
+    if (ids.length === 2) {
+      await lockHistoryPurge(tx);
+      // Una fusión traslada resúmenes, propuestas y pertenencia entre chats:
+      // nunca se solapa con guardar ajustes (FOR UPDATE de la misma fila), que
+      // así barre el conjunto completo con una sola selección (locks.ts).
+      await tx.$queryRaw`SELECT id FROM "WaAgentSettings" WHERE id = 'platform' FOR SHARE`;
+    }
     const rows = await tx.$queryRaw<WaChat[]>`
       SELECT * FROM "WaChat" WHERE jid = ${jid} OR "lidJid" = ${lidJid ?? null}
         OR "pnJid" = ${pnJid ?? null} ORDER BY id FOR UPDATE`;

@@ -1,8 +1,12 @@
-import { Prisma, type WaChat, type WaRunOutcome } from "@prisma/client";
+import { Prisma, type WaChat, type WaFollowUpKind, type WaRunOutcome } from "@prisma/client";
 import { db } from "@/lib/db";
 import { agentAvailability } from "../agent/availability";
 import { followUpDue, silenceSince } from "../agent/followUpPolicy";
+import { readSummary, type SummaryFields } from "../agent/summary";
+import { salesDone } from "../agent/salesPolicy";
+import { scheduledSalesSlot, salesCandidateSql, salesNext, salesRunning } from "../agent/salesSchedule";
 import { readConnection } from "../store/connection";
+import { summaryAllowedSql } from "../store/chats";
 import { agentStatus, startOfDayIn, type AgentStatus } from "./agentStatus";
 import { deriveConnectionState } from "./connectionState";
 import { PanelError } from "./errors";
@@ -19,6 +23,17 @@ export type AgentSummary = {
    * lectura); `pending`, un seguimiento esperando tu aprobación.
    */
   followUp: { enabled: boolean; next: string | null; pending: boolean; inFlight: boolean; stopped: boolean } | null;
+  /**
+   * Resumen del cliente para el dueño, sólo con los resúmenes activados.
+   * `fields` nulo: aún no hay resumen (chat corto o pendiente de crear).
+   */
+  summary: { at: string | null; fields: SummaryFields | null } | null;
+  /**
+   * Venta proactiva (sólo chats en venta con la función activa). `next` es
+   * la primera fecha posible ya ajustada a las franjas; `closed`, la racha
+   * terminó (cierre, negativa o cliente existente) hasta que el cliente escriba.
+   */
+  sales: { next: string | null; kind: WaFollowUpKind | null; pending: boolean; inFlight: boolean; closed: boolean } | null;
 };
 
 /** Estado y resumen del agente en un chat. Sin tokens ni costes. */
@@ -54,8 +69,17 @@ export async function chatAgent(chatId: string, now = new Date()): Promise<Agent
   const support = chat.agentMode === "support" && chat.storage === "full" && !chat.optedOutAt && chat.agentState !== "opted_out";
   const days = settings.followUpDays;
   const plan = support && days.length ? await followUpPlan(chat, days, now) : { pending: false, inFlight: false, next: null };
+  // La misma condición «resumible» que generar y guardar (summaryAllowedSql);
+  // y sólo una carga que corresponde al corte vigente.
+  const [allowed] = await db.$queryRaw<{ ok: boolean }[]>`SELECT ${summaryAllowedSql("c")} AS ok FROM "WaChat" c WHERE c.id = ${chat.id}`;
+  const visible = settings.summariesEnabled && settings.summaryTriggers === "ok" && !!allowed?.ok;
+  const payload = visible ? readSummary(chat.summaryEnc) : null;
+  const saved = payload && payload.upTo.id === chat.summaryUpToMessageId ? payload : null;
   return {
     status,
+    summary: visible ? { at: saved?.at ?? null, fields: saved?.fields ?? null } : null,
+    sales: chat.agentMode === "sales" && chat.storage === "full" && !chat.optedOutAt && chat.agentState !== "opted_out"
+      ? await salesPlan(chat, now) : null,
     lastReply: lastReply ? { at: lastReply.sentAt.toISOString() } : null,
     lastRun: lastRun ? { at: lastRun.startedAt.toISOString(), outcome: lastRun.outcome } : null,
     followUp: support ? {
@@ -119,4 +143,41 @@ export async function agentUsage(now = new Date()): Promise<AgentUsage> {
   const count = (since: Date, outcome: WaRunOutcome) => db.waAgentRun.count({ where: { startedAt: { gte: since }, outcome } });
   const [tr, te, wr, we] = await Promise.all([count(today, "replied"), count(today, "escalated"), count(week, "replied"), count(week, "escalated")]);
   return { today: { replies: tr, escalations: te }, week: { replies: wr, escalations: we } };
+}
+
+/**
+ * Próximo contacto de venta: la MISMA decisión que el barrido
+ * (salesSchedule.ts: salesRunning, salesCandidateSql y salesNext). Sin fecha
+ * si el barrido no programaría nada (función detenida, propuesta descartada,
+ * exclusión, negativa, cliente existente…); nunca una fecha pasada.
+ */
+async function salesPlan(chat: WaChat, now: Date) {
+  const [config, state] = await Promise.all([db.waAgentSettings.findUnique({ where: { id: "platform" } }), readConnection()]);
+  const running = config && await salesRunning(db, config, state, now);
+  if (!config || !running) return null;
+  const none = { next: null, kind: null, pending: false, inFlight: false, closed: false };
+  const [outbox, openRun] = await Promise.all([
+    db.waOutbox.findMany({ where: { chatId: chat.id, status: { in: ["proposed", "queued", "sending"] } },
+      select: { status: true, agentRun: { select: { trigger: true, mode: true, followUpKind: true } } } }),
+    db.waAgentRun.findFirst({ where: { chatId: chat.id, outcome: null }, select: { trigger: true, mode: true } }),
+  ]);
+  const sales = outbox.filter(o => o.agentRun?.trigger === "followup" && o.agentRun.mode === "sales");
+  const proposed = sales.find(o => o.status === "proposed");
+  if (proposed) return { ...none, pending: true, kind: proposed.agentRun?.followUpKind ?? null };
+  if (sales.length || openRun?.trigger === "followup") return { ...none, inFlight: true };
+  const done = salesDone(config);
+  if (chat.followUpCount >= done) return { ...none, closed: true };
+  const [candidate] = await db.$queryRaw<{ ok: boolean }[]>`
+    SELECT EXISTS (SELECT 1 FROM "WaChat" c WHERE c.id = ${chat.id} AND ${salesCandidateSql(done)}) AS ok`;
+  if (!candidate?.ok) return none;
+  // El barrido omite también los aplazados por tope horario o anti-bucle.
+  const earliest = new Date(Math.max(+running.notBefore, +(chat.nextFollowUpAt ?? 0)));
+  const next = await salesNext(db, chat, config, now, earliest);
+  if (!next) return none;
+  if (next.action === "close" || next.kind === "finish") return { ...none, closed: true };
+  // Ya toca: lo recoge la vuelta siguiente del barrido.
+  if (next.action === "contact") return { ...none, inFlight: true, kind: next.kind };
+  // La fecha que guardó el barrido manda si es posterior (p. ej. una reserva fallida).
+  const at = new Date(Math.max(+next.until, +earliest));
+  return { ...none, next: scheduledSalesSlot(at, config)?.toISOString() ?? null, kind: next.kind };
 }

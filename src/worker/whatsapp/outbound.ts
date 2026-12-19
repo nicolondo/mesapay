@@ -5,13 +5,20 @@ import { databaseNow } from "@/lib/whatsapp/store/clock";
 import { setTimeout as wait } from "node:timers/promises";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
-import { followUpBlockedUntil, followUpDue, hasFollowUpTrigger, readyForFollowUp } from "@/lib/whatsapp/agent/followUpPolicy";
+import { followUpBlockedUntil, followUpDue, hasFollowUpTrigger, readyForFollowUp, salesPace } from "@/lib/whatsapp/agent/followUpPolicy";
+import { hasSalesTrigger, localDayStart, nextLocalDay, salesBlocked, salesDone, salesEligible } from "@/lib/whatsapp/agent/salesPolicy";
+import { nextSalesSlot } from "@/lib/whatsapp/agent/salesSchedule";
+import { businessZone } from "@/lib/whatsapp/agent/businessZone";
+import { recordSalesCold } from "@/lib/whatsapp/agent/followUp";
 import { lockFollowUps, lockQueue } from "@/lib/whatsapp/store/locks";
 import { decrypt } from "@/lib/crypto";
 import { activeConnection, lockActiveLease, sessionOpen } from "@/lib/whatsapp/store/connection";
 import { recordMessage } from "@/lib/whatsapp/store/messages";
 import { claimNext, markFailed, markUncertain } from "@/lib/whatsapp/store/outbox";
 import type { Transport } from "@/lib/whatsapp/transport";
+
+/** El envío de un cierre de venta no se marcó: deshacer la nota de lead frío de la misma transacción. */
+class SalesCloseLost extends Error {}
 
 export async function recoverSending(epoch: number) {
   await storeTransaction(async tx => {
@@ -97,8 +104,10 @@ export async function sendNext(
       if (!await lockActiveLease(tx, epoch) || signal.aborted) return false;
       const current = await tx.waConnection.findUniqueOrThrow({ where: { id: "platform" } });
       const where = { id: row.id, attempts: row.attempts, status: "sending" as const, leaseEpoch: epoch };
-      if (followUp) {
-        await lockFollowUps(tx);
+      if (followUp) await lockFollowUps(tx);
+      // También la respuesta ordinaria debe leer el modo bajo el candado
+      // del chat antes de marcar el hijo. La red queda fuera de la transacción.
+      if (followUp || row.author === "agent") {
         await tx.$queryRaw`SELECT id FROM "WaChat" WHERE id = ${row.chatId} FOR UPDATE`;
       }
       const pending = await tx.waOutbox.findFirst({ where, include: { chat: true, agentRun: true } });
@@ -138,31 +147,59 @@ export async function sendNext(
           readId = message?.waMessageId;
         }
         let earliest = now;
+        const sales = followUp && run?.mode === "sales";
+        const zone = businessZone(config?.businessHours ?? null);
         if (followUp) {
           if (!config || !run || run.trigger !== "followup" || run.chatId !== c.id || run.chatVersionAtStart !== c.version ||
               !current.ownerUserId || !await tx.user.findUnique({ where: { id: current.ownerUserId, role: "platform_admin" }, select: { id: true } }) ||
-              !readyForFollowUp(c, config.followUpDays, now) || !run.lastInboundMessageId || !await hasFollowUpTrigger(tx) ||
-              (config.followUpNeedsApproval && row.idempotencyKey.endsWith(":auto")) ||
+              !(sales ? salesEligible(c, config) && run.mode === c.agentMode : readyForFollowUp(c, config.followUpDays, now)) ||
+              !run.lastInboundMessageId || !await hasFollowUpTrigger(tx) ||
+              ((sales || config.followUpNeedsApproval) && row.idempotencyKey.endsWith(":auto")) ||
               !await tx.waMessage.findUnique({ where: { id: run.lastInboundMessageId, chatId: c.id, revokedAt: null,
                 fromMe: false, author: "contact" }, select: { id: true } })) return cancel("superseded");
-          earliest = await followUpBlockedUntil(tx, now, "send", config.businessHours) ?? now;
+          // Venta: revalidar exclusiones bajo el candado del chat justo antes de escribir.
+          if (sales && (await salesBlocked(tx, c) || !await hasSalesTrigger(tx))) return cancel("superseded");
+          earliest = await followUpBlockedUntil(tx, now, "send", config.businessHours, sales ? "sales" : "support",
+            sales ? salesPace(config) : undefined) ?? now;
+          // Un solo contacto nuestro por día hábil en el chat.
+          if (sales) {
+            const today = localDayStart(now, zone);
+            const other = c.lastHumanOutAt && +c.lastHumanOutAt >= +today || await tx.waOutbox.findFirst({
+              where: { chatId: c.id, id: { not: row.id }, socketWriteAt: { gte: today }, agentRun: { trigger: "followup" } }, select: { id: true } });
+            if (other) earliest = new Date(Math.max(+earliest, +nextLocalDay(now, zone)));
+          }
         }
-        const next = nextOpening(earliest, config?.businessHours ?? null);
+        // Venta: franja (sin festivos) y horario del negocio a la vez, como al programarla.
+        const next = sales ? nextSalesSlot(earliest, config!) : nextOpening(earliest, config?.businessHours ?? null);
         if (+next > +now) {
           await tx.waOutbox.updateMany({ where, data: { status: "queued", notBefore: next, leaseEpoch: null, attempts: { decrement: 1 } } });
           return false;
         }
       }
       if (!mark && pending.typingAt) return true;
+      const run = pending.agentRun;
+      // Cierre de venta: la nota de lead frío (CRM) va antes que los hijos
+      // (locks.ts). Si al final no se marca el envío, la excepción la deshace.
+      const closing = mark && followUp && !!config && run?.mode === "sales" && run.followUpKind === "sales_close" && !!current.ownerUserId;
+      if (closing) await recordSalesCold(tx, c, current.ownerUserId!, now);
       const { count } = await tx.waOutbox.updateMany({ where, data: mark ? { socketWriteAt: now } : { typingAt: now } });
+      if (closing && count !== 1) throw new SalesCloseLost();
       if (count && mark && followUp && config) {
         // El socket puede perder el acuse. Contar ya este contacto para
         // no duplicarlo al reiniciar. El ACK ajusta la fecha si llega después.
-        await tx.waChat.update({ where: { id: c.id }, data: {
+        if (run?.mode === "sales") {
+          // La ranura siguiente la calcula el barrido; el cierre termina la racha.
+          await tx.waChat.update({ where: { id: c.id }, data: closing
+            ? { followUpCount: salesDone(config), nextFollowUpAt: null }
+            : { followUpCount: { increment: 1 }, nextFollowUpAt: null } });
+        } else await tx.waChat.update({ where: { id: c.id }, data: {
           followUpCount: { increment: 1 }, nextFollowUpAt: followUpDue(now, c.followUpCount + 1, config.followUpDays),
         } });
       }
       return count === 1;
+    }).catch(error => {
+      if (error instanceof SalesCloseLost) return false;
+      throw error;
     });
     if (!await check(false)) {
       await requeueUnwritten(row);

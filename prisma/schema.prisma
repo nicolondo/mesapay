@@ -5947,6 +5947,7 @@ model WaChat {
   messages             WaMessage[]
   outbox               WaOutbox[]
   runs                 WaAgentRun[]
+  summaryRuns          WaSummaryRun[]
 
   @@index([agentState, replyDueAt])
   @@index([nextFollowUpAt])
@@ -6147,6 +6148,7 @@ model WaAgentRun {
   chatId               String
   chat                 WaChat         @relation(fields: [chatId], references: [id], onDelete: Cascade)
   trigger              WaRunTrigger
+  followUpKind         WaFollowUpKind?
   mode                 WaAgentMode
   regenerations        Int            @default(0)
   fallbackUsed         Boolean        @default(false)
@@ -6197,7 +6199,61 @@ model WaAgentSettings {
   followUpNeedsApproval Boolean  @default(true)
   followUpApiFailures   Int      @default(0)
   followUpBlockedAt     DateTime?
+  // Resumen cifrado por chat para el contexto del agente. Apagado por defecto.
+  summariesEnabled      Boolean  @default(false)
+  summaryDailyLimit     Int      @default(100)
+  // Época de activación: cada encendido o apagado invalida los trabajos en curso.
+  summaryGeneration     Int      @default(0)
+  // Venta proactiva: apagada. Sólo updateFollowUpSettings escribe estos campos.
+  // Días absolutos desde el inicio del silencio; las franjas, en la zona del negocio.
+  salesFollowUpEnabled  Boolean  @default(false)
+  salesRiskAcceptedAt   DateTime?
+  // Última activación: la racha nunca empieza antes ni cuenta chats que ya estaban en venta.
+  salesEnabledAt        DateTime?
+  salesOpening          Boolean  @default(true)
+  salesHalfOpen         Boolean  @default(true)
+  salesFollowUpDays     Int[]    @default([2, 5, 12])
+  salesClose            Boolean  @default(true)
+  salesCloseDay         Int      @default(30)
+  salesWindows          Json?
+  salesDailyCap         Int      @default(20)
+  salesSpacingMinMinutes Int     @default(2)
+  salesSpacingMaxMinutes Int     @default(6)
   updatedAt             DateTime @updatedAt
+}
+
+// Tipo de contacto proactivo en venta. Los seguimientos de soporte no lo usan.
+enum WaFollowUpKind {
+  sales_opening
+  sales_half_open
+  sales_no_reply
+  sales_close
+}
+
+enum WaSummaryOutcome {
+  updated
+  failed
+  superseded
+}
+
+// Una fila por actualización del resumen de un chat: tope diario, espera
+// tras un fallo y consumo. Sin texto de la conversación ni del resumen.
+model WaSummaryRun {
+  id               String            @id @default(cuid())
+  chatId           String
+  chat             WaChat            @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  model            String
+  outcome          WaSummaryOutcome?
+  messagesIn       Int               @default(0)
+  inputTokens      Int               @default(0)
+  outputTokens     Int               @default(0)
+  cacheReadTokens  Int               @default(0)
+  cacheWriteTokens Int               @default(0)
+  startedAt        DateTime          @default(now())
+  finishedAt       DateTime?
+
+  @@index([chatId, startedAt])
+  @@index([startedAt])
 }
 
 // Bandeja durable hasta confirmar recordMessage de TODO el bloque.

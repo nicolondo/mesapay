@@ -6,6 +6,7 @@ import { generateMenuDescriptions } from "@/lib/menuDescribe";
 import { getContentTranslations } from "@/lib/translateContent";
 import { claudeClient } from "@/lib/whatsapp/agent/client";
 import { judgeClient, judgeRequest } from "@/lib/whatsapp/agent/judge";
+import { summaryClient, summaryRequest } from "@/lib/whatsapp/agent/summary";
 
 const mock = vi.hoisted(() => {
   const send = vi.fn();
@@ -35,6 +36,7 @@ const cases = {
   translation: () => getContentTranslations("en", [{ entityType: "MenuItem", entityId: "i", field: "name", text: "A" }], { generateMissing: true }),
   whatsapp: () => claudeClient(client)({ model: "old", max_tokens: 16000, messages: [], fallbacks: "default" }),
   judge: () => judgeClient(client)(judgeRequest({ customer: [], candidate: [], facts: "" })),
+  whatsappSummary: () => summaryClient(client)(summaryRequest(null, [], "America/Bogota")),
 };
 beforeEach(() => {
   mock.resolve.mockReset().mockResolvedValueOnce({ id: "old", maxTokens: 64000, efforts: ["medium"] })

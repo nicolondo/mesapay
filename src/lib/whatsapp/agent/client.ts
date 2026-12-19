@@ -9,7 +9,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { MessageCreateParamsNonStreaming } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { setTimeout as wait } from "node:timers/promises";
 import { requireAnthropicKey } from "@/lib/env";
-import type { WaAgentSettings } from "@prisma/client";
+import type { WaAgentSettings, WaFollowUpKind } from "@prisma/client";
 import { systemBlocks, type Turn } from "./prompt";
 import { tools, ToolSession } from "./tools";
 import { checkReply, correction, format } from "./validate";
@@ -24,14 +24,21 @@ type Response = Pick<Anthropic.Beta.BetaMessage, "stop_reason" | "model" | "cont
   usage: Pick<Anthropic.Beta.BetaUsage, "input_tokens" | "output_tokens" | "cache_read_input_tokens" | "cache_creation_input_tokens">
     & { iterations?: { type: string }[] | null };
 };
-export type ClaudeClient = (request: Request, signal?: AbortSignal) => Promise<Response>;
+/**
+ * `gate` se ejecuta dentro del callback de cada
+ * envío físico (withModel), ya resuelto el modelo e inmediatamente antes de
+ * messages.create, también en el reenvío por 404. Si lanza, no se envía.
+ */
+export type SendGate = () => Promise<void>;
+export type ClaudeClient = (request: Request, signal?: AbortSignal, gate?: SendGate) => Promise<Response>;
 
 export function claudeClient(injected?: Anthropic): ClaudeClient {
   let client = injected;
-  return async (request, signal) => {
+  return async (request, signal, gate) => {
     client ??= new Anthropic({ apiKey: requireAnthropicKey(), logLevel: "off" });
     const sdk = client;
-    return withModel(sdk, "whatsapp", model => {
+    return withModel(sdk, "whatsapp", async model => {
+      await gate?.();
       const params = limits(model, request.max_tokens, request.output_config?.effort);
       const body = {
         ...request, ...params,
@@ -53,6 +60,10 @@ export async function respond(args: {
   client: ClaudeClient; model: string; effort: WaAgentSettings["effort"]; facts: string;
   messages: Turn[]; session: ToolSession | null; judge: JudgeClient; customer: string[]; previous: string[];
   totals: ReturnType<typeof usage>; signal?: AbortSignal; active: () => Promise<boolean>;
+  /** Contacto de venta programado (sólo seguimientos, sin herramientas). */
+  proactive?: WaFollowUpKind;
+  /** Autorización y cupo de cada envío físico, al agente y al juez. */
+  gate?: SendGate;
 }) {
   const { client, model, effort, facts, session, totals, signal } = args;
   // Un seguimiento no recibe herramientas ni puede modificar el CRM.
@@ -72,7 +83,7 @@ export async function respond(args: {
     const res = await retry(async () => {
       if (signal?.aborted || !await args.active()) throw new Error("WA_CANCELLED");
       if (regenerate) totals.regenerations = 1;
-      return client({ ...base, messages }, signal);
+      return client({ ...base, messages }, signal, args.gate);
     }, signal);
     const { stop_reason: reason, usage: u } = res;
     totals.inputTokens += u.input_tokens;
@@ -95,15 +106,15 @@ export async function respond(args: {
       const text = res.content.map(b => b.type === "text" ? b.text : "").join("");
       let value: unknown;
       try { value = JSON.parse(text); } catch { value = null; }
-      const reply = checkReply(value, facts, followUp);
+      const reply = checkReply(value, facts, followUp && args.proactive ? "sales" : followUp);
       let instruction: string;
       let code: "pricing" | "other";
       if (reply.messages) {
         // El juez ve exactamente lo que podría recibir el cliente. Al
         // escalar se permite un solo aviso, sin el resto del borrador.
         const candidate = session?.escalation ? reply.messages.slice(0, 1) : reply.messages;
-        const decision = await judge({ client: args.judge, customer: args.customer, previous: args.previous, candidate,
-          facts, followUp, totals, signal, active: args.active });
+        const decision = await judge({ client: args.judge, gate: args.gate, customer: args.customer, previous: args.previous, candidate,
+          facts, followUp, ...(args.proactive ? { sales: true } : {}), totals, signal, active: args.active });
         if (decision.veredicto === "permitir") return { messages: candidate };
         instruction = judgeCorrection(decision.motivo);
         code = escalationFor(decision.motivo);

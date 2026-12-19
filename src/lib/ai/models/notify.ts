@@ -22,7 +22,7 @@ export async function alertMessage(
       ? t("replacedEmail", { usage, preferred: event.preferred, effective: event.effective })
       : t("missingEmail", { usage, preferred: event.preferred }),
     ...(incompatible && event.detail ? [t("incompatibleDetail", { detail: event.detail })] : []),
-    ...(event.usage === "whatsapp" || event.usage === "judge" ? [t("waWarning")] : []),
+    ...(event.usage === "whatsapp" || event.usage === "judge" || event.usage === "whatsappSummary" ? [t("waWarning")] : []),
     t("reviewEmail"),
   ];
   return { subject, text: parts.join("\n\n"), html: parts.map(s => `<p>${escapeHtml(s)}</p>`).join("") };

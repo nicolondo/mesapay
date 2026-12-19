@@ -68,10 +68,12 @@ async function restartSilence(tx: Prisma.TransactionClient, within?: string[]) {
 }
 
 // Venta: cancelar sus propuestas sin enviar y recalcular la próxima fecha.
+// Incluye el tecleo (sending sin socketWriteAt). El aviso 876 y el chat
+// serializan la cancelación con la última comprobación antes de escribir.
 // No mueve el ancla: cambiar los ajustes no abre conversaciones nuevas.
 async function restartSales(tx: Prisma.TransactionClient, within?: string[]) {
   const { chatIds, outboxIds } = await lockQueue(tx, Prisma.sql`
-    o.status IN ('proposed', 'queued') AND o."socketWriteAt" IS NULL
+    o.status IN ('proposed', 'queued', 'sending') AND o."socketWriteAt" IS NULL
     AND EXISTS (SELECT 1 FROM "WaAgentRun" r WHERE r.id = o."agentRunId" AND r.trigger = 'followup' AND r.mode = 'sales')
   `, Prisma.sql`c."agentMode" = 'sales' AND c."nextFollowUpAt" IS NOT NULL`, within);
   if (chatIds.length) await tx.waChat.updateMany({ where: { id: { in: chatIds } }, data: { nextFollowUpAt: null } });

@@ -34,7 +34,7 @@ vi.mock("@/lib/whatsapp/store/retry", async importOriginal => {
 import { db } from "../src/lib/db";
 import { decrypt } from "../src/lib/crypto";
 import { excludeChat, resolveChat, transitionChat } from "../src/lib/whatsapp/store/chats";
-import { acquire } from "../src/lib/whatsapp/store/connection";
+import { acquire, release } from "../src/lib/whatsapp/store/connection";
 import { databaseNow } from "../src/lib/whatsapp/store/clock";
 import { recordMessage } from "../src/lib/whatsapp/store/messages";
 import { storeTransaction } from "../src/lib/whatsapp/store/retry";
@@ -49,7 +49,7 @@ import { approveProposal, rejectProposal } from "../src/lib/whatsapp/panel/propo
 import { chatAgent } from "../src/lib/whatsapp/panel/agent";
 import { setChatMode } from "../src/lib/whatsapp/panel/actions";
 import { readSettings, resumeFollowUps, updateSettings } from "../src/lib/whatsapp/panel/settings";
-import { acknowledge, sendNext } from "../src/worker/whatsapp/outbound";
+import { acknowledge, recoverSending, sendNext } from "../src/worker/whatsapp/outbound";
 
 const url = new URL(process.env.DATABASE_URL ?? "postgres://localhost/invalid");
 if (!["localhost", "127.0.0.1"].includes(url.hostname) || !/^\/[a-z_]*(test|validation)$/.test(url.pathname))
@@ -607,3 +607,70 @@ it("también respeta el horario de respuesta del negocio, como el soporte (franj
   expect(+next).toBeGreaterThan(Date.now() + 3600_000);
   expect((await chatAgent(c.id)).sales?.next).toBe(next.toISOString());
 });
+
+it.each(["calendar", "toggle", "exclude", "off"] as const)(
+  "R24 %s durante el tecleo cancela la venta antes de escribir al socket", async action => {
+    await enable();
+    const c = await prospect();
+    await run();
+    const [row] = await proposals(c.id);
+    await approveProposal(row.id);
+    await db.waOutbox.update({ where: { id: row.id }, data: { notBefore: new Date(0) } });
+    const socket = new FakeTransport();
+    let pending: number | undefined;
+    await sendNext(epoch, socket, new AbortController().signal, async () => {
+      pending = (await readSettings()).pendingSales;
+      if (action === "exclude") await excludeChat(c.id);
+      else if (action === "off") await setChatMode(c.id, (await current(c.id)).version, "off");
+      else if (action === "toggle") {
+        await storeTransaction(tx => updateFollowUpSettings(tx, { sales: sales({ enabled: false }) }));
+        await storeTransaction(tx => updateFollowUpSettings(tx, { sales: sales() }));
+      } else {
+        const base = (await panelBody()).sales as Record<string, unknown>;
+        await updateSettings(await panelBody({ sales: { ...base, opening: false }, salesBase: base }));
+      }
+    });
+    expect(socket.sent).toHaveLength(0);
+    expect(pending).toBe(1);
+    const after = await db.waOutbox.findUniqueOrThrow({ where: { id: row.id } });
+    expect(after.socketWriteAt).toBeNull();
+    expect(["cancelled", "uncertain"]).toContain(after.status);
+    expect(h.aborts).toEqual([]);
+  });
+
+it.each(["approve", "reject"] as const)(
+  "R25 %s con dos trabajadores y relevo sin acuse nunca duplica el contacto", async action => {
+    await enable();
+    const c = await prospect();
+    expect((await Promise.all([run(), run()])).filter(Boolean)).toHaveLength(1);
+    const [row] = await proposals(c.id);
+    await pastSpacing();
+    const [result] = await Promise.all([
+      action === "approve" ? approveProposal(row.id) : rejectProposal(row.id), run(), run(),
+    ]);
+    expect(result.chatId).toBe(c.id);
+    expect(send).toHaveBeenCalledOnce();
+    expect(review).toHaveBeenCalledOnce();
+    expect(await outbox(c.id)).toHaveLength(1);
+    await db.waOutbox.update({ where: { id: row.id }, data: { notBefore: new Date(0) } });
+    const first = new FakeTransport(), second = new FakeTransport();
+    const signal = new AbortController().signal;
+    const flush = () => Promise.all([first, second].map(socket => sendNext(epoch, socket, signal, async () => {})));
+    await flush();
+    expect([...first.sent, ...second.sent].map(m => m.messageId)).toEqual(action === "approve" ? [row.waMessageId] : []);
+    expect(await release(owner, epoch)).toBe(true);
+    const next = await Promise.all([acquire("one"), acquire("two")]);
+    expect(next.filter(Boolean)).toHaveLength(1);
+    epoch = next.find(Boolean)!;
+    await recoverSending(epoch);
+    await flush();
+    expect([...first.sent, ...second.sent]).toHaveLength(action === "approve" ? 1 : 0);
+    if (action === "approve") {
+      expect((await outbox(c.id))[0].status).toBe("uncertain");
+      await Promise.all([acknowledge(row.waMessageId, epoch), acknowledge(row.waMessageId, epoch)]);
+      expect((await outbox(c.id))[0].status).toBe("sent");
+      expect(await db.waMessage.count({ where: { chatId: c.id, outboxId: row.id } })).toBe(1);
+      expect((await current(c.id)).followUpCount).toBe(1);
+    } else expect((await outbox(c.id))[0]).toMatchObject({ status: "cancelled", cancelReason: "rejected" });
+    expect(h.aborts).toEqual([]);
+  });

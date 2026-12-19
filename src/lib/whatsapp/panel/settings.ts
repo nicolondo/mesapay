@@ -192,7 +192,7 @@ export async function readSettings(): Promise<AgentSettings> {
       spacingMin: row.salesSpacingMinMinutes, spacingMax: row.salesSpacingMaxMinutes,
       trigger: await hasSalesTrigger(db) ? "ok" : "missing",
     },
-    pendingSales: await db.waOutbox.count({ where: { status: { in: ["proposed", "queued"] }, socketWriteAt: null,
+    pendingSales: await db.waOutbox.count({ where: { status: { in: ["proposed", "queued", "sending"] }, socketWriteAt: null,
       agentRun: { trigger: "followup", mode: "sales" } } }),
   };
 }
@@ -270,7 +270,7 @@ export async function updateSettings(input: unknown) {
       ...(disabling ? [summaryChats] : []),
       // Los mismos chats que reinicia restartSales (venta con fecha o con un contacto sin enviar).
       ...(salesReschedules ? [Prisma.sql`((c."agentMode" = 'sales' AND c."nextFollowUpAt" IS NOT NULL) OR EXISTS (SELECT 1 FROM "WaOutbox" o
-        WHERE o."chatId" = c.id AND o.status IN ('proposed', 'queued') AND o."socketWriteAt" IS NULL
+        WHERE o."chatId" = c.id AND o.status IN ('proposed', 'queued', 'sending') AND o."socketWriteAt" IS NULL
           AND EXISTS (SELECT 1 FROM "WaAgentRun" r WHERE r.id = o."agentRunId" AND r.trigger = 'followup' AND r.mode = 'sales')))`] : []),
     ];
     // Una sola selección de padres; lo posterior se limita a `locked` (locks.ts).

@@ -9875,6 +9875,7 @@
     "insMovEmpty": "Este insumo ainda não tem movimentações.",
     "insMovEmptyKind": "Este insumo não tem movimentações deste tipo.",
     "insMovUntracked": "Este insumo não controla estoque: não registra novas entradas nem saídas. Aqui você vê as que teve enquanto controlava.",
+    "insMovOrigin": "Antes da mesclagem · {name}",
     "insMovListLabel": "Movimentações, da mais recente à mais antiga",
     "insMovDocPurchaseOrder": "Pedido de compra {ref}",
     "insMovDocCreditNote": "Nota de crédito {ref}",

@@ -147,6 +147,8 @@ describe("ingredient merge in PostgreSQL", () => {
     const ledger = await readLedgerInSnapshot(db, { restaurantId, ingredientId: b.id });
     expect(ledger).toMatchObject({ ingredient: { qtyBase: 2250, merges: [{ actor: "Lina", sourceName: a.name }] },
       movements: [{ balanceAfterBase: 2250 }, { balanceAfterBase: 750 }] });
+    if (!ledger || ledger === "invalid_cursor") throw new Error("Missing ledger");
+    expect(ledger.movements.map((m) => m.originName)).toEqual([undefined, a.name]);
     expect(await db.recipeItem.findMany({ where: { recipeId: shared.id } })).toMatchObject([{ ...where, qtyBase: 21 }]);
     expect(await db.modifierRecipeItem.findMany({ where })).toMatchObject([{ qtyBase: 11 }]);
     expect(await costs()).toEqual(oldCosts);
@@ -214,11 +216,16 @@ describe("ingredient merge in PostgreSQL", () => {
     const d = await ingredient("Concentrado de nuez");
     await listing(a.id);
     await stock(a.id, 100, 800);
+    await stock(b.id, 200, 1600);
+    await stock(c.id, 300, 2400);
     expect((await execute(await review())).ok).toBe(true);
     expect((await post(b.id, c.id, await review(b.id, c.id))).ok).toBe(true);
     const survivor = await db.ingredient.findFirstOrThrow({ where: { restaurantId: scope.id,
       mergeHistory: { array_contains: [{ sourceId: a.id }] } }, include: { supplierItems: true, stockLevel: true, barcodes: true } });
-    expect(survivor).toMatchObject({ id: c.id, barcode: b.barcode, supplierItems: [{ preferred: true }], stockLevel: { qtyBase: 100 } });
+    expect(survivor).toMatchObject({ id: c.id, barcode: b.barcode, supplierItems: [{ preferred: true }], stockLevel: { qtyBase: 600 } });
+    const ledger = await readLedgerInSnapshot(db, { restaurantId: scope.id, ingredientId: c.id });
+    if (!ledger || ledger === "invalid_cursor") throw new Error("Missing ledger");
+    expect(ledger.movements.map((m) => [m.qtyBase, m.originName])).toEqual([[300, undefined], [200, b.name], [100, a.name]]);
     expect(survivor.barcodes).toHaveLength(2);
     const invoice = { supplierNit: "900112233", lines: [{ description: a.name, quantity: 1, confidence: 1 }] } as PurchaseInvoiceExtraction;
     const matched = async () => matchInvoice(invoice, await loadInvoiceMatchContext(scope.id, [a.name])).lines[0];

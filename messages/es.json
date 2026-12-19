@@ -9875,6 +9875,7 @@
     "insMovEmpty": "Este insumo aún no tiene movimientos.",
     "insMovEmptyKind": "Este insumo no tiene movimientos de este tipo.",
     "insMovUntracked": "Este insumo no lleva inventario: no registra entradas ni salidas nuevas. Aquí ves las que tuvo mientras lo llevaba.",
+    "insMovOrigin": "Antes de la fusión · {name}",
     "insMovListLabel": "Movimientos, del más reciente al más antiguo",
     "insMovDocPurchaseOrder": "Orden de compra {ref}",
     "insMovDocCreditNote": "Nota crédito {ref}",

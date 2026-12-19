@@ -142,6 +142,7 @@ for (const width of [1280, 820, 390]) {
       await press(button(`Ver los movimientos de ${target}`));
       await expect(page.getByText(/Lucía Ríos fusionó/)).toBeVisible();
       await expect(page.locator("[data-movement-row]")).toHaveCount(2);
+      await expect(page.locator("[data-movement-row]").filter({ hasText: source })).toHaveCount(1);
       await expect(page.locator("[data-ledger-stock]")).toHaveText("2.25 L");
       await shot("historial");
       await page.goto(`/operator/settings/insumos?editar=${a.id}`);

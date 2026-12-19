@@ -42,8 +42,8 @@ for (const width of [1280, 820, 390]) {
       const category = await db.category.create({ data: { restaurantId, label: "Café", slug: "cafe" } });
       const item = await db.menuItem.create({ data: { restaurantId, categoryId: category.id, name: "Latte de vainilla", priceCents: 1290000 } });
       const recipe = await db.recipe.create({ data: { restaurantId, menuItemId: item.id } });
-      const a = await db.ingredient.create({ data: { restaurantId, name: source, measureKind: "volume", barcode: "7701234567890" } });
-      const b = await db.ingredient.create({ data: { restaurantId, name: target, measureKind: "volume", barcode: "7701234567891" } });
+      const a = await db.ingredient.create({ data: { restaurantId, name: source, category: "Repostería", measureKind: "volume", barcode: "7701234567890" } });
+      const b = await db.ingredient.create({ data: { restaurantId, name: target, category: "Bebidas", measureKind: "volume", barcode: "7701234567891" } });
       await db.ingredient.create({ data: { restaurantId, name: "Azúcar morena", measureKind: "mass" } });
       const other = (name: string) => db.ingredient.create({ data: { restaurantId, name, measureKind: "volume" } });
       const pack = await other("Jarabe de vainilla");
@@ -113,6 +113,7 @@ for (const width of [1280, 820, 390]) {
       await press(dialog.getByRole("button", { name: /Sirope de vainilla/ }));
       const review = page.getByRole("dialog", { name: t.review });
       await expect(review).toContainText("2.25 L");
+      await expect(review).toContainText(/Repostería.*Bebidas.*totales/);
       await expect(button(t.confirm)).toBeDisabled();
       const checkLayout = async (modal: Locator) => {
         expect(await modal.evaluate((root) => {

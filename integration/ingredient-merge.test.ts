@@ -187,6 +187,20 @@ describe("ingredient merge in PostgreSQL", () => {
     expect(await db.stockLevel.findMany({ where: { restaurantId: scope.id } })).toMatchObject([{ ingredientId: b.id, ...result.preview.result }]);
   });
 
+  it("warns about reclassification with both categories and keeps the destination category", async () => {
+    const setCategory = (id: string, category: string) => db.ingredient.update({ where: { id }, data: { category } });
+    expect((await post(a.id, b.id)).preview.warnings.category).toBe(false);
+    await setCategory(a.id, "Repostería");
+    const first = await post(a.id, b.id);
+    expect(first.preview).toMatchObject({ warnings: { category: true }, source: { category: "Repostería" }, target: { category: null } });
+    await setCategory(b.id, "Bebidas");
+    expect(await execute(first.preview.token)).toMatchObject({ status: 409, error: "stale" });
+    const { preview } = await post(a.id, b.id);
+    expect(preview).toMatchObject({ warnings: { category: true }, source: { category: "Repostería" }, target: { category: "Bebidas" } });
+    expect((await execute(preview.token)).ok).toBe(true);
+    expect((await db.ingredient.findUniqueOrThrow({ where: { id: b.id } })).category).toBe("Bebidas");
+  });
+
   it("combines closed recount stock and reasons without losing unrelated entries", async () => {
     const c = await ingredient("Salsa de mora");
     const entry = (id: string, qtyBase: number) => ({ id, qtyBase, totalValueCents: qtyBase * 4800,

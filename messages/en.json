@@ -7494,6 +7494,7 @@
     "warnings_prices": "For shared suppliers, the target price and both histories are kept. The target’s preferred supplier takes priority.",
     "warnings_recipes": "Duplicate recipe quantities are added. The new cost may change dish costs.",
     "warnings_negative": "There is negative stock. Check quantity and value before continuing.",
+    "warnings_category": "In the ledgers by category, this ingredient’s past movements will move from “{source}” to “{target}”. Totals stay the same.",
     "warnings_settings": "The target keeps its details. Only missing notes, price, SKU, tax and reorder settings are filled in.",
     "errors_same": "Choose a different target ingredient.",
     "errors_missing": "One ingredient is unavailable at this location. Refresh the list.",

@@ -7494,6 +7494,7 @@
     "warnings_prices": "Para o mesmo fornecedor, ficam o preço do destino e os dois históricos. O fornecedor preferencial do destino tem prioridade.",
     "warnings_recipes": "Quantidades repetidas nas receitas são somadas. O novo custo pode alterar o custo dos pratos.",
     "warnings_negative": "Há estoque negativo. Confira o saldo e o valor antes de continuar.",
+    "warnings_category": "Nos livros por categoria, as movimentações anteriores deste insumo passarão de “{source}” para “{target}”. Os totais não mudam.",
     "warnings_settings": "São mantidos os dados do destino. Só se completam notas, preço, SKU, imposto e reposição ausentes.",
     "errors_same": "Escolha outro insumo como destino.",
     "errors_missing": "Um dos insumos não está disponível neste estabelecimento. Atualize a lista.",

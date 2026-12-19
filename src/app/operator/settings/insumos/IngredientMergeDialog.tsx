@@ -18,6 +18,7 @@ export function IngredientMergeDialog({ source, items, currency, onClose }: {
   onClose: (done: boolean) => void;
 }) {
   const t = useTranslations("opIngredientMerge");
+  const tErp = useTranslations("opErp");
   const locale = useLocale() as Locale;
   const [query, setQuery] = useState("");
   const [preview, setPreview] = useState<MergePreview | null>(null);
@@ -170,7 +171,10 @@ export function IngredientMergeDialog({ source, items, currency, onClose }: {
               {!done && (
                 <>
                   {Object.entries(preview.warnings).map(([key, show]) => show && (
-                    <p key={key} className="text-xs">{t(`warnings_${key}`)}</p>
+                    <p key={key} className="text-xs">{key === "category" ? t("warnings_category", {
+                      source: preview.source.category || tErp("noCategory"),
+                      target: preview.target.category || tErp("noCategory"),
+                    }) : t(`warnings_${key}`)}</p>
                   ))}
                   <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border border-op-border px-3 py-2 font-medium">
                     <input type="checkbox" className="size-5 shrink-0" checked={checked} disabled={busy} onChange={(e) => setChecked(e.target.checked)} />

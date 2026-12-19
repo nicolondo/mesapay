@@ -141,7 +141,7 @@ function validate(row: Row) {
 
 function describe(row: Row) {
   return {
-    id: row.id, name: row.name, measureKind: row.measureKind,
+    id: row.id, name: row.name, measureKind: row.measureKind, category: row.category,
     qtyBase: row.stockLevel?.qtyBase ?? 0, totalValueCents: row.stockLevel?.totalValueCents ?? 0,
   };
 }
@@ -221,6 +221,7 @@ function planMerge(a: Row, b: Row, movements: number) {
     prices: prices.length > 0 || (a.supplierItems.some((r) => r.preferred) && b.supplierItems.some((r) => r.preferred)),
     recipes: lines.length + b.recipeItems.length + b.modifierRecipeItems.length > 0,
     negative: source.qtyBase < 0 || target.qtyBase < 0,
+    category: source.category !== target.category,
     settings: a.reorderPointBase !== null || a.purchaseTaxIvaPct !== null || a.referencePriceCents !== null || !!a.sku || !!a.notes,
   };
   const preview = { source, target, result, location: b.restaurant.name, moved, warnings };
@@ -371,7 +372,7 @@ async function transact(tx: Tx, { restaurantId, sourceId, targetId, confirm }: A
     summary: confirm.summary(a.name, b.name),
     diff: {
       before: {
-        source: { ...preview.source, category: a.category, sku: a.sku, notes: a.notes,
+        source: { ...preview.source, sku: a.sku, notes: a.notes,
           reorderPointBase: a.reorderPointBase, reorderQtyBase: a.reorderQtyBase,
           referencePriceCents: a.referencePriceCents, purchaseTaxIvaPct: a.purchaseTaxIvaPct, purchaseTaxInc: a.purchaseTaxInc },
         target: preview.target, counts: plan.counts, recipes: plan.recipes, modifiers: plan.modifiers,

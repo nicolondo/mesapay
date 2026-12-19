@@ -2,10 +2,16 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { externalId, RappiError } from "./contract";
 
-export function validSignature(raw: Buffer, header: string | null, secret: string, now = Date.now()) {
+export function signatureParts(header: string | null, now = Date.now()) {
   // /en/webhook-events/. Política local: época Unix en segundos, ±5 minutos.
   const match = /^t=(\d{10}),\s*sign=([0-9a-f]{64})$/i.exec(header ?? "");
   if (!match || Math.abs(now - Number(match[1]) * 1000) > 300000) return false;
+  return match;
+}
+
+export function validSignature(raw: Buffer, header: string | null, secret: string, now = Date.now()) {
+  const match = signatureParts(header, now);
+  if (!match) return false;
   const mac = createHmac("sha256", secret).update(match[1] + ".").update(raw).digest();
   return timingSafeEqual(mac, Buffer.from(match[2], "hex"));
 }

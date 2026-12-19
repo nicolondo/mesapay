@@ -538,6 +538,33 @@ it("m2 limita ráfagas sin autenticar antes de leer los cuerpos", async () => {
   expect((await sendUnsigned()).status).toBe(429);
 });
 
+it("I-2 el secreto de plataforma firma sólo su evento y sirve a varias tiendas sin llave propia", async () => {
+  const { PUT, GET } = await import("@/app/api/admin/rappi/route");
+  const put = (eventSecrets: object) => PUT(req("admin/rappi", { eventSecrets }, "PUT"));
+  const key = randomUUID();
+  expect((await put({ PING: key })).status).toBe(403);
+  session.role = "platform_admin";
+  const otherId = storeId + "2";
+  try {
+    const res = await put({ PING: key });
+    expect(await res.json()).toEqual({ configuredEvents: ["PING"] });
+    expect(await (await GET(req("admin/rappi"))).json()).toEqual({ configuredEvents: ["PING"] });
+    const saved = await db.platformConfig.findUniqueOrThrow({ where: { id: "singleton" } });
+    expect(saved.rappiSecretsEnc).not.toContain(key);
+    expect((await configure(req("admin/restaurants/" + other + "/rappi", { storeId: otherId }, "PUT"), ctx(other))).status).toBe(200);
+    for (const store_id of [storeId, otherId]) {
+      const ping = JSON.stringify({ store_id });
+      expect((await send(ping, signedWith(ping, key))).status).toBe(200);
+    }
+    const raw = JSON.stringify(sample("110"));
+    expect((await send(raw, signedWith(raw, key))).status).toBe(401);
+    expect((await put({ UNKNOWN: key })).status).toBe(400);
+  } finally {
+    await put({ PING: null });
+    session.role = "operator";
+  }
+});
+
 it("HTTP contra un servidor local de Rappi, con 401, rechazo 202 y GET consumidor", async () => {
   const paths: string[] = [];
   let tokens = 0;

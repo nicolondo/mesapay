@@ -1,11 +1,12 @@
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
-import { encrypt, tryDecrypt } from "@/lib/crypto";
+import { encrypt } from "@/lib/crypto";
 import { type RappiClient, platformClient } from "./client";
 import { RappiError } from "./contract";
 import { cancel, changed, json, locked } from "./kitchen";
 import { act, active, minutesFor, tenantSelect } from "./orders";
-import { envelope, parseOrder, validSignature } from "./payload";
+import { envelope, parseOrder, signatureParts } from "./payload";
+import { authenticate, platformSecrets } from "./secrets";
 
 async function storeFor(storeId: string) {
   const store = await db.rappiStore.findUnique({
@@ -18,13 +19,14 @@ type Store = NonNullable<Awaited<ReturnType<typeof storeFor>>>;
 type Envelope = NonNullable<ReturnType<typeof envelope>>;
 
 export async function receive(raw: Buffer, signature: string | null, injected?: RappiClient) {
+  if (!signature || !signatureParts(signature)) throw new RappiError("unauthorized", 401);
   let body: unknown;
   try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw)); }
-  catch { throw new RappiError("invalid", 400); }
+  catch { throw new RappiError("unauthorized", 401); }
   const meta = envelope(body);
-  const store = meta && await storeFor(meta.storeId);
-  const secret = store && tryDecrypt(store.webhookSecretEnc);
-  if (!meta || !store || !secret || !validSignature(raw, signature, secret))
+  if (!meta) throw new RappiError("unauthorized", 401);
+  const [store, platform] = await Promise.all([storeFor(meta.storeId), platformSecrets()]);
+  if (!authenticate(raw, signature, meta.kind, platform, store) || !store)
     throw new RappiError("unauthorized", 401);
   await record(store, meta, body, raw.toString("utf8"), injected);
   return meta.kind === "PING";

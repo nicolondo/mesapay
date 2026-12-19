@@ -263,7 +263,7 @@ function packTok(value: number): Tok {
  * plurales ni raíces; no convierte unidades ni interpreta abreviaturas o
  * fracciones; solo ignora IDENTITY_IGNORED.
  */
-function literalIdentity(text: string): string {
+export function literalIdentity(text: string): string {
   const prepared = fold(normalizeText(text).toLowerCase()).replace(/ñ/g, "n")
     .replace(/(?<=\p{L})\.(?=\p{L})/gu, "")
     .replace(/(\d),(\d)/g, "$1.$2")

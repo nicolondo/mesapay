@@ -6,6 +6,7 @@
 import type { PurchaseInvoiceExtraction, PurchaseInvoiceLineType } from "@/lib/anthropic";
 import {
   findIngredientCandidates,
+  literalIdentity,
   prepareCatalog,
   type IngredientCandidate,
   type PreparedCatalog,
@@ -164,7 +165,7 @@ function matchLine(
   catalog: PreparedCatalog,
   priceList: PriceListRef[],
   supplierId: string | null,
-  alias: InvoiceAliasRef | undefined,
+  alias: Pick<InvoiceAliasRef, "ingredientId"> | undefined,
   supplierAliases: { text: string; ingredientId: string }[],
   candidateLimit?: number,
 ): LineMatch {
@@ -250,28 +251,16 @@ export function matchInvoice(
     (ctx.aliases ?? []).filter((alias) => alias.supplierId === aliasSupplierId)
       .map((alias) => [alias.normalizedDescription, alias]),
   );
-  // A reviewed supplier mapping always wins. A former catalog name
-  // applies to this merchant only, on an exact, unambiguous match. Never
-  // turn a similar size or spelling into an automatic invoice selection.
-  const former = new Map<string, InvoiceAliasRef>();
-  for (const item of ctx.ingredients) {
-    for (const name of item.formerNames ?? []) {
-      const key = normalizeInvoiceAlias(name);
-      const previous = former.get(key);
-      const ambiguous = previous && previous.ingredientId !== item.id;
-      former.set(key, { supplierId: "", normalizedDescription: key,
-        ingredientId: ambiguous || item.active === false ? null : item.id });
-    }
-  }
   const catalog = prepareCatalog(ctx.ingredients);
-  for (const { item, parsed, former: parsedNames } of catalog.items) {
-    const name = normalizeInvoiceAlias(item.name);
-    const conflict = former.get(name);
-    if (conflict && conflict.ingredientId !== item.id) conflict.ingredientId = null;
-    for (const [i, old] of (item.formerNames ?? []).entries()) {
-      const entry = former.get(normalizeInvoiceAlias(old))!;
-      const identity = parsedNames[i].identity;
-      if (identity && (catalog.identities.get(identity) ?? 0) > Number(parsed.identity === identity)) entry.ingredientId = null;
+  // Un nombre actual sigue las reglas normales del catálogo. Si varios
+  // insumos comparten un nombre anterior, solo se sugieren como candidatos.
+  const former = new Map<string, { ingredientId: string } | null>();
+  for (const { item, former: names } of catalog.items) {
+    for (const { identity } of names) {
+      if (!identity || catalog.identities.has(identity)) continue;
+      const previous = former.get(identity);
+      former.set(identity, previous === undefined || previous?.ingredientId === item.id
+        ? { ingredientId: item.id } : null);
     }
   }
   const supplierAliases = (ctx.supplierAliases ?? [])
@@ -279,7 +268,8 @@ export function matchInvoice(
     .map(({ text, ingredientId }) => ({ text, ingredientId }));
   const lines = extraction.lines.map((line, sourceLineIndex) => ({
     ...matchLine(line, ctx.ingredients, catalog, ctx.priceList, supplierId,
-      aliases.get(normalizeInvoiceAlias(line.description)) ?? former.get(normalizeInvoiceAlias(line.description)), supplierAliases, candidateLimit),
+      aliases.get(normalizeInvoiceAlias(line.description)) ?? former.get(literalIdentity(line.description)) ?? undefined,
+      supplierAliases, candidateLimit),
     sourceLineIndex,
   }));
   const computedTotalCents = lines.reduce(

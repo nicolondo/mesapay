@@ -244,12 +244,11 @@ export const CHIME_UNLOCK_GRACE_MS = 350;
  */
 export class NewOrderChimeController {
   private ctx: ChimeContext | null = null;
-  private needsUnlock = false;
   private busyUntil = 0;
   private waiting = false;
   private readonly listeners = new Set<() => void>();
 
-  constructor(private readonly createContext: () => ChimeContext | null) {}
+  constructor(private readonly createContext: () => ChimeContext | null, private needsUnlock = false) {}
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -268,6 +267,7 @@ export class NewOrderChimeController {
       this.setNeedsUnlock(false);
       return;
     }
+    this.setNeedsUnlock(true);
     void this.whenRunning(ctx);
   }
 
@@ -327,9 +327,7 @@ export class NewOrderChimeController {
     const created = ctx;
     try {
       created.addEventListener("statechange", () => {
-        if (created === this.ctx && created.state === "running") {
-          this.setNeedsUnlock(false);
-        }
+        if (created === this.ctx) this.setNeedsUnlock(created.state !== "running");
       });
     } catch {
       // Sin eventos de estado: `whenRunning` igual limpia el aviso.
@@ -352,7 +350,7 @@ export class NewOrderChimeController {
         settled = true;
         clearTimeout(timer);
         const running = ctx.state === "running";
-        if (running && ctx === this.ctx) this.setNeedsUnlock(false);
+        if (ctx === this.ctx) this.setNeedsUnlock(!running);
         resolve(running);
       };
       const timer = setTimeout(finish, CHIME_UNLOCK_GRACE_MS);

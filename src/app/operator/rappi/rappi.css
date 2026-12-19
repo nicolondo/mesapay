@@ -113,3 +113,10 @@ input.rp-min[type=number]{text-align:center;font-size:24px!important;font-weight
 .rp-update{font-weight:600;overflow-wrap:anywhere}
 .rp-banner strong{overflow-wrap:anywhere}
 .rp-banner .rp-sound{flex:none}
+.rp-sound.locked span{display:inline;white-space:normal}
+.rp-sound.locked{max-width:190px}
+@media(max-width:600px){
+  .rp-banner .rp-sound.locked span,.rp-page .rp-inbox-head .rp-sound.locked span{display:inline}
+  .rp-banner .rp-sound.locked{max-width:135px;gap:4px;padding:6px}
+  .rp-page .rp-inbox-head .rp-actions{flex-wrap:wrap}
+}

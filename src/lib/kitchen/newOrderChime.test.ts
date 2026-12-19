@@ -349,6 +349,21 @@ describe("NewOrderChimeController", () => {
     vi.useRealTimers();
   });
 
+  it("una prueba bloqueada o un audio suspendido dejan de figurar como activos",async()=>{
+    const ctx=new FakeAudioContext();
+    const c=new NewOrderChimeController(()=>ctx);
+    c.unlock();
+    ctx.setState("suspended");
+    expect.soft(c.getNeedsUnlock()).toBe(true);
+    ctx.resumeBehavior="hang";
+    const test=c.test();
+    await vi.runAllTimersAsync();
+    await test;
+    expect(c.getNeedsUnlock()).toBe(true);
+    ctx.setState("running");
+    expect(c.getNeedsUnlock()).toBe(false);
+  });
+
   it("no crea el AudioContext hasta que hace falta y reutiliza uno solo", () => {
     const created: FakeAudioContext[] = [];
     const c = new NewOrderChimeController(() => {

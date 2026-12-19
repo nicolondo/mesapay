@@ -178,6 +178,7 @@ function History({currency,open,tenant}:{currency:string; open:Open; tenant:stri
 export function Inbox({ currency }: { currency:string }) {
   const t = useTranslations("rappi");
   const feed = useFeed();
+  const k=useTranslations("kitchen");
   const [history,setHistory] = useState(false);
   const [dialog,setDialog] = useState<{order:Order; choice:Choice}|null>(null);
   const [message,setMessage] = useState("");
@@ -197,7 +198,9 @@ export function Inbox({ currency }: { currency:string }) {
   return <div className="rp-page">
     <header className="rp-row rp-head rp-inbox-head">
       <h1>{t("inbox")}</h1>
-      <div className="rp-actions">{!feed.urgent.length && !feed.offline && <Sound/>}<Link className="rp-btn" prefetch={false} href="/operator/rappi/equivalencias"><Icon name="menu"/>{t("map")}</Link></div>
+      <div className="rp-actions">{!feed.urgent.length && !feed.offline && <Sound/>}
+        {feed.chime.supported && <button type="button" className="rp-btn" onClick={feed.chime.test}>{k("soundTest")}</button>}
+        <Link className="rp-btn" prefetch={false} href="/operator/rappi/equivalencias"><Icon name="menu"/>{t("map")}</Link></div>
     </header>
     <nav className="rp-tabs">
       <button aria-pressed={!history} onClick={()=>setHistory(false)}>{t("active")} <b>{feed.orders.length}</b></button>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useFeed, Sound } from "../rappi/live";
 import type { ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import type { ChimeBoard } from "@/lib/kitchen/newOrderChime";
@@ -26,7 +27,14 @@ export function NewOrderChime({
   actions?: ReactNode;
 }) {
   const tr = useTranslations("kitchen");
-  const chime = useNewOrderChime({ board, itemIds, scope });
+  const shared = useFeed()?.chime;
+  const chime = useNewOrderChime({ board, itemIds, scope, shared });
+  if (shared) return <div className="px-6 pt-4 flex flex-wrap items-center justify-end gap-2">
+    {actions && <div className="mr-auto">{actions}</div>}
+    <Sound/>
+    {shared.supported && <button type="button" onClick={shared.test}
+      className="min-h-11 px-3 rounded-lg border border-op-border text-xs font-medium">{tr("soundTest")}</button>}
+  </div>;
 
   return (
     <>

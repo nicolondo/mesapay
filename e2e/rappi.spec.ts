@@ -587,3 +587,48 @@ test("Decisión de otra terminal, acuse persistente y cancelación posterior",as
   await action(page,"825760",t.ack);
   await expect(card(page,"825760")).toHaveCount(0);
 });
+test("Audio suspendido y cancelación prohibida en cocina",async({page})=>{
+  await page.addInitScript(()=>{
+    Object.defineProperty(AudioContext.prototype,"state",{get:()=>"suspended"});
+    AudioContext.prototype.resume=()=>Promise.reject(new Error("autoplay"));
+  });
+  await login(page,"operator");
+  await simulate("bistro","825752");
+  await simulate("bistro","825753");
+  const row=await db.rappiOrder.findFirstOrThrow({where:{storeKey,externalId:"825752"}});
+  expect((await page.request.post("/api/operator/rappi/orders/"+row.id,{data:{action:"accept",minutes:15}})).ok()).toBe(true);
+  await page.goto("/operator/kitchen");
+  await expect(page.getByText(/Rappi #825752/i).first()).toBeVisible();
+  await expect.soft(page.getByRole("button",{name:es.kitchen.cancel,exact:true})).toHaveCount(0);
+  await expect.soft(page.getByText(es.kitchen.soundOn,{exact:true})).toHaveCount(0);
+  await expect.soft(page.getByText(t.soundBlocked,{exact:true})).toHaveCount(1);
+  await inspect(page,"cocina-audio");
+  await page.goto(inbox);
+  await expect(page.locator(".rp-sound")).toHaveAccessibleName(t.soundBlocked);
+  await inspect(page,"audio-bloqueado");
+  await simulate("cancel","825752");
+  await simulate("cancel","825753");
+});
+
+test("El aviso repite sólo tres veces y sigue visible",async({page})=>{
+  await page.addInitScript(()=>{
+    const create=AudioContext.prototype.createOscillator;
+    AudioContext.prototype.createOscillator=function(){
+      const root=document.documentElement;
+      root.dataset.beeps=String(Number(root.dataset.beeps||0)+1);
+      return create.call(this);
+    };
+    const interval=window.setInterval.bind(window);
+    window.setInterval=((handler:TimerHandler,ms:number,...args:unknown[])=>interval(handler,ms===15000?1400:ms,...args)) as typeof window.setInterval;
+  });
+  await login(page,"operator");
+  await page.goto(inbox);
+  await press(page.locator(".rp-page h1"));
+  await simulate("bistro","825765");
+  const beeps=()=>page.evaluate(()=>Number(document.documentElement.dataset.beeps||0));
+  await expect.poll(beeps,{timeout:15000}).toBeGreaterThanOrEqual(12);
+  await page.waitForTimeout(2200);
+  expect(await beeps()).toBe(12);
+  await expect(page.getByTestId("rappi-alert")).toBeVisible();
+  await simulate("cancel","825765");
+});

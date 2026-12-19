@@ -1,4 +1,5 @@
 "use client";
+import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
@@ -163,7 +164,7 @@ export function Sound() {
   if (!chime) return null;
   if (!chime.supported) return <span>{k("soundUnsupported")}</span>;
   const label = t(chime.needsUnlock ? "soundBlocked" : chime.enabled ? "soundOn" : "soundOff");
-  return <button type="button" className="rp-sound" aria-label={label} title={label} aria-pressed={chime.enabled}
+  return <button type="button" className={"rp-sound"+(chime.needsUnlock?" locked":"")} aria-label={label} title={label} aria-pressed={chime.enabled && !chime.needsUnlock}
     onClick={chime.needsUnlock ? chime.unlock : chime.toggle}>
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
       <path d="M3 9h4l5-4v14l-5-4H3z" strokeLinejoin="round"/>
@@ -174,6 +175,7 @@ export function Sound() {
 }
 
 export function RappiBanner() {
+  const station=["/operator/kitchen","/operator/bar"].includes(usePathname());
   const feed = useFeed();
   const t = useTranslations("rappi");
   if (!feed || (!feed.urgent.length && !feed.offline)) return null;
@@ -195,6 +197,6 @@ export function RappiBanner() {
       </span>}
       <span className="rp-banner-open">{t("open")}</span><span aria-hidden>→</span>
     </Link>
-    {feed.offline ? <button type="button" className="rp-sound" onClick={feed.refresh}>{t("retry")}</button> : <Sound />}
+    {feed.offline ? <button type="button" className="rp-sound" onClick={feed.refresh}>{t("retry")}</button> : !station && <Sound />}
   </aside>;
 }

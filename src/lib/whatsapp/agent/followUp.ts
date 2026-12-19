@@ -16,6 +16,7 @@ import { permanentApiError } from "./retry";
 import type { JudgeClient } from "./judge";
 import { conversation, factsOf, messageText } from "./prompt";
 import { nextOpening, settings } from "./schedule";
+import { providerGate } from "./providerGate";
 import { summariesUsable, withSummary } from "./summary";
 
 async function claimFollowUp(epoch: number) {
@@ -105,6 +106,7 @@ export async function runFollowUp(epoch: number, client: ClaudeClient, judge: Ju
     const silence = Math.floor((+now - +job.since) / 86_400_000);
     const context = withSummary(chat, thread, await summariesUsable(config.summariesEnabled));
     const result = await respond({ client, judge, customer, previous: previous.map(messageText),
+      gate: providerGate(epoch, job.owner, chat, run.id, unchanged, context.summary ? config.summaryGeneration : undefined),
       model: run.model, effort: config.effort, facts: factsOf(config), session: null,
       messages: conversation(context.thread, chat, config, now, silence, context.summary), totals, active, signal });
     text = result.messages?.[0];

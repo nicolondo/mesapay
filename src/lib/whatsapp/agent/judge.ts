@@ -15,7 +15,7 @@ type Response = Pick<Anthropic.Message, "content" | "stop_reason"> & {
   model?: string;
   usage: Pick<Anthropic.Usage, "input_tokens" | "output_tokens" | "cache_creation_input_tokens" | "cache_read_input_tokens">;
 };
-export type JudgeClient = (request: JudgeRequest, signal?: AbortSignal) => Promise<Response>;
+export type JudgeClient = (request: JudgeRequest, signal?: AbortSignal, gate?: () => Promise<void>) => Promise<Response>;
 export type Decision = { veredicto: WaJudgeVerdict; motivo: WaJudgeReason };
 type Trace = { layer: "deterministic" | "judge"; verdict: WaJudgeVerdict; reason: string };
 
@@ -40,10 +40,11 @@ Permite la prueba gratis de 30 días, una demo de 30 minutos y la propina sugeri
 
 export function judgeClient(injected?: Anthropic): JudgeClient {
   let client = injected;
-  return async (request, signal) => {
+  return async (request, signal, gate) => {
     client ??= new Anthropic({ apiKey: requireAnthropicKey(), logLevel: "off" });
     const sdk = client;
-    return withModel(sdk, "judge", model => {
+    return withModel(sdk, "judge", async model => {
+      await gate?.();
       const params = limits(model, request.max_tokens, request.output_config?.effort);
       const body = {
         ...request, ...params,
@@ -84,6 +85,7 @@ export function judgeUsage() {
 // Una decisión por candidata. Sólo se persisten códigos y consumo, incluso
 // cuando la segunda candidata recibe un veredicto distinto de la primera.
 export async function judge(args: JudgeInput & {
+  gate?: () => Promise<void>;
   client: JudgeClient; signal?: AbortSignal; active?: () => Promise<boolean>; totals: ReturnType<typeof judgeUsage>;
 }): Promise<Decision> {
   const { client, signal, totals } = args;
@@ -99,7 +101,7 @@ export async function judge(args: JudgeInput & {
   try {
     const response = await retry(async () => {
       if (signal?.aborted || args.active && !await args.active()) throw new Error("WA_CANCELLED");
-      return client(request, signal);
+      return client(request, signal, args.gate);
     }, signal);
     const { stop_reason: reason, usage: u } = response;
     totals.judgeModel = response.model ?? request.model;

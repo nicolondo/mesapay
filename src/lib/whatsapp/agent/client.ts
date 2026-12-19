@@ -24,14 +24,15 @@ type Response = Pick<Anthropic.Beta.BetaMessage, "stop_reason" | "model" | "cont
   usage: Pick<Anthropic.Beta.BetaUsage, "input_tokens" | "output_tokens" | "cache_read_input_tokens" | "cache_creation_input_tokens">
     & { iterations?: { type: string }[] | null };
 };
-export type ClaudeClient = (request: Request, signal?: AbortSignal) => Promise<Response>;
+export type ClaudeClient = (request: Request, signal?: AbortSignal, gate?: () => Promise<void>) => Promise<Response>;
 
 export function claudeClient(injected?: Anthropic): ClaudeClient {
   let client = injected;
-  return async (request, signal) => {
+  return async (request, signal, gate) => {
     client ??= new Anthropic({ apiKey: requireAnthropicKey(), logLevel: "off" });
     const sdk = client;
-    return withModel(sdk, "whatsapp", model => {
+    return withModel(sdk, "whatsapp", async model => {
+      await gate?.();
       const params = limits(model, request.max_tokens, request.output_config?.effort);
       const body = {
         ...request, ...params,
@@ -52,6 +53,7 @@ export function usage() {
 export async function respond(args: {
   client: ClaudeClient; model: string; effort: WaAgentSettings["effort"]; facts: string;
   messages: Turn[]; session: ToolSession | null; judge: JudgeClient; customer: string[]; previous: string[];
+  gate?: () => Promise<void>;
   totals: ReturnType<typeof usage>; signal?: AbortSignal; active: () => Promise<boolean>;
 }) {
   const { client, model, effort, facts, session, totals, signal } = args;
@@ -72,7 +74,7 @@ export async function respond(args: {
     const res = await retry(async () => {
       if (signal?.aborted || !await args.active()) throw new Error("WA_CANCELLED");
       if (regenerate) totals.regenerations = 1;
-      return client({ ...base, messages }, signal);
+      return client({ ...base, messages }, signal, args.gate);
     }, signal);
     const { stop_reason: reason, usage: u } = res;
     totals.inputTokens += u.input_tokens;
@@ -102,7 +104,7 @@ export async function respond(args: {
         // El juez ve exactamente lo que podría recibir el cliente. Al
         // escalar se permite un solo aviso, sin el resto del borrador.
         const candidate = session?.escalation ? reply.messages.slice(0, 1) : reply.messages;
-        const decision = await judge({ client: args.judge, customer: args.customer, previous: args.previous, candidate,
+        const decision = await judge({ client: args.judge, gate: args.gate, customer: args.customer, previous: args.previous, candidate,
           facts, followUp, totals, signal, active: args.active });
         if (decision.veredicto === "permitir") return { messages: candidate };
         instruction = judgeCorrection(decision.motivo);

@@ -32,7 +32,7 @@ vi.mock("@/lib/whatsapp/store/retry", async importOriginal => {
 });
 
 import { db } from "../src/lib/db";
-import { encrypt } from "../src/lib/crypto";
+import { decrypt, encrypt } from "../src/lib/crypto";
 import { excludeChat, resolveChat, transitionChat } from "../src/lib/whatsapp/store/chats";
 import { acquire } from "../src/lib/whatsapp/store/connection";
 import { databaseNow } from "../src/lib/whatsapp/store/clock";
@@ -42,8 +42,8 @@ import { storeTransaction } from "../src/lib/whatsapp/store/retry";
 import { updateFollowUpSettings } from "../src/lib/whatsapp/agent/followUpPolicy";
 import { runNext } from "../src/lib/whatsapp/agent/run";
 import { readSummary, runSummary, SUMMARY_FIELDS, summaryClient, summaryUsage, type SummaryClient, type SummaryFields } from "../src/lib/whatsapp/agent/summary";
-import type { ClaudeClient } from "../src/lib/whatsapp/agent/client";
-import type { JudgeClient } from "../src/lib/whatsapp/agent/judge";
+import { claudeClient, type ClaudeClient } from "../src/lib/whatsapp/agent/client";
+import { judgeClient, type JudgeClient } from "../src/lib/whatsapp/agent/judge";
 import { checkReply } from "../src/lib/whatsapp/agent/validate";
 import { readSettings, updateSettings } from "../src/lib/whatsapp/panel/settings";
 import { chatAgent } from "../src/lib/whatsapp/panel/agent";
@@ -194,7 +194,7 @@ it("P3 guardar ajustes mientras se fusionan chats no se interbloquea", async () 
   }, { timeout: 10_000 });
   const settled = await Promise.allSettled([merge, save]);
   expect(settled.map(x => x.status)).toEqual(["fulfilled", "fulfilled"]);
-  expect(h.aborts.filter(code => code === "P2034" || code === "40P01")).toEqual([]);
+  expect(h.aborts).toEqual([]);
   expect(await db.waChat.count({ where: { id: a.id, summaryEnc: { not: null } } })).toBe(0);
 });
 
@@ -239,8 +239,8 @@ it("P5b el juez falla cerrado ante un descuento sin cifras que llegara al borrad
   review.mockResolvedValue(verdict("bloquear", "descuento_o_gratis"));
   await turn();
   const queued = await db.waOutbox.findMany({ where: { chatId: c.id, status: { in: ["queued", "proposed"] } } });
-  // Sólo el aviso de espera del escalado; nunca el borrador con el descuento.
-  expect(queued.every(row => !JSON.stringify(row).includes("descuento"))).toBe(true);
+  // El borrador rechazado no se encola, tampoco cifrado.
+  expect(queued.map(row => decrypt(row.textEnc!))).toEqual([]);
   expect((await current(c.id)).agentState).toBe("escalated");
   // Un error del juez también bloquea.
   const d = await chat();
@@ -248,7 +248,7 @@ it("P5b el juez falla cerrado ante un descuento sin cifras que llegara al borrad
     sentAt: await databaseNow() }, { pauseOnOwner: true, epoch });
   review.mockRejectedValue(new Anthropic.BadRequestError(400, {}, "x", new Headers()));
   await turn();
-  expect(await db.waOutbox.count({ where: { chatId: d.id, status: { in: ["queued", "proposed"] } } })).toBeLessThanOrEqual(1);
+  expect(await db.waOutbox.count({ where: { chatId: d.id, status: { in: ["queued", "proposed"] } } })).toBe(0);
   expect((await current(d.id)).agentState).toBe("escalated");
 });
 
@@ -418,7 +418,7 @@ it("R19 guardar ajustes mientras otro chat pasa a soporte y se fusionan alias no
   }, { timeout: 10_000 });
   const settled = await Promise.allSettled([save, merge]);
   expect(settled.map(r => r.status)).toEqual(["fulfilled", "fulfilled"]);
-  expect(h.aborts.filter(code => code === "P2034" || code === "40P01")).toEqual([]);
+  expect(h.aborts).toEqual([]);
   // El chat que entró en soporte después lo ancló el disparador, no el barrido.
   expect((await current(a.id)).nextFollowUpAt).toBeNull();
 });
@@ -445,7 +445,7 @@ it("estrés: entrantes, turnos, guardado del panel, fusiones y cambios de modo c
       transitionChat(support[1].id, support[1].version, { agentMode: "sales" }), save(2),
     ]);
   }
-  expect(h.aborts.filter(code => code === "P2034" || code === "40P01")).toEqual([]);
+  expect(h.aborts).toEqual([]);
 }, 300_000);
 
 // --- Tercera ronda (re-verificación de fab16c6a): R20–R22 ---
@@ -470,7 +470,7 @@ it("R20 una fusión simultánea a desactivar los resúmenes no conserva ningún 
   expect(await current(p.id)).toMatchObject({ summaryEnc: null, summaryUpToMessageId: null });
   await panelSave({ summariesEnabled: true });
   expect((await chatAgent(p.id)).summary?.fields).toBeNull();
-  expect(h.aborts.filter(code => code === "P2034" || code === "40P01")).toEqual([]);
+  expect(h.aborts).toEqual([]);
 });
 
 it("R21 una cancelación antes del envío físico no consume cupo", async () => {
@@ -506,7 +506,7 @@ it("R22 con resúmenes apagados, una propuesta de soporte trasladada por una fus
   expect((await Promise.allSettled([merge, save])).map(r => r.status)).toEqual(["fulfilled", "fulfilled"]);
   const row = await db.waOutbox.findFirstOrThrow({ where: { agentRunId: run.id } });
   expect(row).toMatchObject({ chatId: p.id, status: "cancelled", cancelReason: "superseded" });
-  expect(h.aborts.filter(code => code === "P2034" || code === "40P01")).toEqual([]);
+  expect(h.aborts).toEqual([]);
 });
 
 // --- Cuarta ronda (pasada intermedia sobre b58c3ace): I1–I3 ---
@@ -649,7 +649,68 @@ it("M2 la limpieza de trabajos vencidos no se interbloquea con una transacción 
   }, { timeout: 15_000 }).catch(error => { failure = error; });
   await cleanup;
   expect(failure).toBeUndefined();
-  expect(h.aborts.filter(code => code === "P2034" || code === "40P01")).toEqual([]);
+  expect(h.aborts).toEqual([]);
   expect((await db.waSummaryRun.findUniqueOrThrow({ where: { id: low.id } })).outcome).toBe("failed");
   expect((await db.waSummaryRun.findUniqueOrThrow({ where: { id: high.id } })).outcome).toBe("superseded");
 }, 20_000);
+
+// El agente normal y el seguimiento de soporte también pueden llevar la ficha.
+// Pasar por los adaptadores de producción, incluida la selección de modelo.
+it.each(["reply", "judge", "support", "404", "control"] as const)(
+  "R23 %s: revalidar el chat después del catálogo y en el reemplazo", async path => {
+    const c = await chat();
+    if (path === "support") await transitionChat(c.id, c.version, { agentMode: "support" });
+    const rows = await history(c.id, 0, 45, () => "consulta privada");
+    await summary();
+    if (path === "support") {
+      await storeTransaction(tx => updateFollowUpSettings(tx, { followUpDays: [1] }));
+      await db.waChat.update({ where: { id: c.id }, data: { followUpAnchorAt: new Date(base),
+        lastInboundAt: rows[44].sentAt, lastMessageAt: rows[44].sentAt } });
+    } else {
+      await recordMessage({ chatId: c.id, fromMe: false, source: "live", waMessageId: randomUUID(),
+        text: "consulta privada", sentAt: await databaseNow() }, { pauseOnOwner: true, epoch });
+    }
+    const stop = vi.fn(async () => {
+      if (path === "judge" || path === "support") {
+        await transitionChat(c.id, (await current(c.id)).version, { agentMode: "off" });
+      } else await excludeChat(c.id);
+    });
+    const create = vi.fn(async (body: Sent) => {
+      if (path === "404" && create.mock.calls.length === 1) {
+        await stop();
+        throw { status: 404, error: { error: { type: "not_found_error", message: "model: " + body.model } } };
+      }
+      return answer("¿Te ayudo?");
+    });
+    const agent = { apiKey: randomUUID(), models: { list: async function* () {
+      if (path === "reply" || path === "support") await stop();
+      yield* [{ id: "claude-opus-5-5" }, { id: "claude-opus-5-6" }];
+    } }, beta: { messages: { create } } } as unknown as Anthropic;
+    const judge = { apiKey: randomUUID(), models: { list: async function* () {
+      if (path === "judge") await stop();
+      yield* models;
+    } }, messages: { create: review } } as unknown as Anthropic;
+    expect(await runNext(epoch, claudeClient(agent), judgeClient(judge), async () => {})).toBe(true);
+    expect(stop).toHaveBeenCalledTimes(path === "control" ? 0 : 1);
+    expect(create).toHaveBeenCalledTimes(path === "reply" || path === "support" ? 0 : 1);
+    expect(review).toHaveBeenCalledTimes(path === "control" ? 1 : 0);
+    expect(await db.waOutbox.count({ where: { chatId: c.id, status: { in: ["queued", "proposed"] } } }))
+      .toBe(path === "control" ? 1 : 0);
+  });
+
+it("R18 salta un candidato bloqueado y lo recupera al liberarlo sin cobrar dos veces", async () => {
+  const a = await chat(), b = await chat();
+  await history(a.id, 0, 45);
+  await history(b.id, 0, 45);
+  await db.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM "WaChat" WHERE id = ${a.id} FOR UPDATE`;
+    expect(await summary()).toBe(true);
+    expect(await runs(a.id)).toHaveLength(0);
+    expect((await runs(b.id))[0].outcome).toBe("updated");
+    expect((await summaryUsage()).today).toBe(1);
+  });
+  expect(await summary()).toBe(true);
+  expect((await runs(a.id))[0].outcome).toBe("updated");
+  expect((await summaryUsage()).today).toBe(2);
+  expect(h.aborts).toEqual([]);
+});

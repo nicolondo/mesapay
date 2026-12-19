@@ -180,7 +180,8 @@
     "pausedHint": "Stops outgoing actions. Signed events still arrive. Environment and credentials are configured on the server.",
     "secret_required": "Set a signing secret for this store or the platform.",
     "store_conflict": "This store ID is unavailable.",
-    "removeSecret": "Delete on save"
+    "removeSecret": "Delete on save",
+    "kitchenManaged": "Use the Rappi inbox for rejections or changes."
   },
   "aiModels": {
     "catalogSubject": "MESAPAY · AI model check failed",

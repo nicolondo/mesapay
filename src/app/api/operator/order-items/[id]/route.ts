@@ -100,6 +100,10 @@ async function PATCHHandler(
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
 
+  if (item.order.isRappi && (parsed.data.cancel || item.order.status === "cancelled")) {
+    return NextResponse.json({ error: "rappi_managed" }, { status: 409 });
+  }
+
   // "No cobrar" (kind=comp) es plata que entró y no se registra: sólo los
   // roles que el comercio eligió en /operator/settings/staff-policies
   // pueden hacerlo (Restaurant.compAllowedRoles, default: sólo el
@@ -126,6 +130,10 @@ async function PATCHHandler(
     // A concurrent table transfer can move this item after the first read.
     // Retry against its new order rather than mutate under the old lock.
     if (currentItem.orderId !== item.orderId) throw new Error("operation_conflict");
+
+    // El webhook puede haber cancelado mientras esperábamos el bloqueo.
+    if (currentItem.order.isRappi && (currentItem.order.status === "cancelled" || currentItem.cancelledAt))
+      throw new Error("order_closed");
 
     if (parsed.data.cancel) {
       await requireMutableOrderInTx(tx, currentItem.orderId);
@@ -342,10 +350,14 @@ async function PATCHHandler(
       freshSiblings.length > 0 &&
       freshSiblings.every((i) => !!i.servedAt);
     if (allServed) {
-      await db.round.update({
-        where: { id: item.roundId },
-        data: { status: "served" },
-      });
+      if (item.order.isRappi) {
+        // Un webhook concurrente tiene prioridad sobre el cierre del pase.
+        await db.round.updateMany({
+          where: { id: item.roundId, status: { not: "cancelled" } }, data: { status: "served" },
+        });
+      } else {
+        await db.round.update({ where: { id: item.roundId }, data: { status: "served" } });
+      }
       // Order entera servida si TODOS los rounds (no cancelados)
       // están servidos.
       const freshRounds = await db.round.findMany({

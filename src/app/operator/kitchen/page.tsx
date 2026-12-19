@@ -70,6 +70,7 @@ export default async function KitchenPage() {
           tableKind: r.order.table.kind,
           servingMode: r.order.servingMode,
           orderType: r.order.orderType as "dineIn" | "pickup",
+          isRappi: r.order.isRappi,
           pickupName: r.order.pickupName,
           customerName: r.order.customerName,
           etaMinutes: r.order.etaMinutes,

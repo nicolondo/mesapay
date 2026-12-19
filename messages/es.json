@@ -180,7 +180,8 @@
     "pausedHint": "Detiene las acciones salientes. Los eventos firmados siguen llegando. El entorno y las credenciales se configuran en el servidor.",
     "secret_required": "Configura un secreto de firma para esta tienda o en la plataforma.",
     "store_conflict": "Ese ID de tienda no está disponible.",
-    "removeSecret": "Eliminar al guardar"
+    "removeSecret": "Eliminar al guardar",
+    "kitchenManaged": "Para rechazar o gestionar cambios, usa la bandeja de Rappi."
   },
   "aiModels": {
     "catalogSubject": "MESAPAY · No se pudo comprobar el catálogo de IA",

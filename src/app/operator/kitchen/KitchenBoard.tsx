@@ -63,6 +63,7 @@ type Round = {
     tableKind?: string;
     servingMode: "asReady" | "together";
     orderType: "dineIn" | "pickup";
+    isRappi?: boolean;
     pickupName: string | null;
     /** Nombre con el que se llama al cliente (POS de mostrador). */
     customerName?: string | null;
@@ -128,6 +129,7 @@ export function KitchenBoard({
   viewerRole?: string | null;
 }) {
   const tr = useTranslations("kitchen");
+  const trRappi = useTranslations("rappi");
   const COLUMNS = boardMode === "bar" ? COLUMNS_BAR : COLUMNS_KITCHEN;
   const router = useRouter();
   const [, startTx] = useTransition();
@@ -443,6 +445,7 @@ export function KitchenBoard({
                         de la mesa y el código, un punto más grande que el
                         encabezado para leerlo desde el pase. El nombre del
                         comensal sigue yendo por plato. */}
+                    {r.order.isRappi && <p className="mt-2 text-xs text-op-muted">{trRappi("kitchenManaged")}</p>}
                     <PlacedByLine
                       name={r.placedByName}
                       role={r.placedByRole}
@@ -483,6 +486,7 @@ export function KitchenBoard({
                                 status === "in_kitchen"
                               }
                               nowMs={nowMs}
+                              rappiManaged={r.order.isRappi}
                               cancelLocked={cancellationRequiresAdmin(viewerRole, {
                                 ...i,
                                 kitchenStatus: status,
@@ -597,6 +601,7 @@ function ItemRow({
   showCountdown,
   nowMs,
   cancelOpen,
+  rappiManaged,
   cancelLocked,
   onCancelOpen,
   onCancelClose,
@@ -612,6 +617,7 @@ function ItemRow({
   showCountdown: boolean;
   nowMs: number;
   cancelOpen: boolean;
+  rappiManaged?: boolean;
   cancelLocked: boolean;
   onCancelOpen: () => void;
   onCancelClose: () => void;
@@ -709,12 +715,12 @@ function ItemRow({
     </div>
     {/* Cancelar POR PRODUCTO: cada plato tiene su propio control (presets +
         motivo + "no disponible"). Los ya servidos no se cancelan acá. */}
-    {!served && cancelLocked && (
+    {!served && !rappiManaged && cancelLocked && (
       <p className="mt-1 text-[11px] leading-snug text-op-muted">
         {tr("preparedCancellationAdminOnly")}
       </p>
     )}
-    {!served && !cancelLocked && (
+    {!served && !rappiManaged && !cancelLocked && (
       <CancelControl
         cardKey={item.id}
         open={cancelOpen}

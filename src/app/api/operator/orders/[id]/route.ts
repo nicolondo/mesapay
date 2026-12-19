@@ -50,6 +50,7 @@ async function PATCHHandler(
   if (order.restaurantId !== activeId) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
+  if (order.isRappi) return NextResponse.json({ error: "rappi_managed" }, { status: 409 });
   if (order.status === "paid") {
     return NextResponse.json({ error: "order already paid" }, { status: 409 });
   }

@@ -180,7 +180,8 @@
     "pausedHint": "Interrompe as ações de saída. Os eventos assinados continuam chegando. O ambiente e as credenciais são definidos no servidor.",
     "secret_required": "Configure um segredo de assinatura nesta loja ou na plataforma.",
     "store_conflict": "Esse ID de loja não está disponível.",
-    "removeSecret": "Excluir ao salvar"
+    "removeSecret": "Excluir ao salvar",
+    "kitchenManaged": "Use a caixa de pedidos do Rappi para recusar ou gerenciar alterações."
   },
   "aiModels": {
     "catalogSubject": "MESAPAY · Falha ao verificar os modelos de IA",

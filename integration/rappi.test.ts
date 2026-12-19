@@ -8,6 +8,13 @@ import { createBackup } from "@/lib/backups/service";
 import { restoreSnapshot } from "@/lib/backups/restore";
 import { db } from "@/lib/db";
 import { decrypt } from "@/lib/crypto";
+import { POST as requestInvoice } from "@/app/api/tenant/[slug]/orders/[orderId]/invoice-request/route";
+import { POST as lookupCustomer } from "@/app/api/tenant/[slug]/orders/[orderId]/invoice-customer/route";
+import { POST as moveOrder } from "@/app/api/operator/orders/[id]/move/route";
+import { removeOrderDiscount } from "@/lib/dinerDiscount";
+import { PATCH as patchItem } from "@/app/api/operator/order-items/[id]/route";
+import { PATCH as patchRound } from "@/app/api/operator/rounds/[id]/route";
+import { PATCH as patchOrder } from "@/app/api/operator/orders/[id]/route";
 import { act } from "@/lib/rappi/orders";
 import { pollStore, receive } from "@/lib/rappi/receive";
 import { RappiError } from "@/lib/rappi/contract";
@@ -38,6 +45,7 @@ const session = vi.hoisted(() => {
 });
 vi.mock("@/auth", () => ({ auth: async () => ({ user: session }) }));
 vi.mock("@/lib/activeRestaurant", () => ({
+  getActiveRestaurantId: async () => session.restaurantId,
   getActiveContext: async () => ({ restaurantId: session.restaurantId, session: { user: session } }),
 }));
 vi.mock("next-intl/server", async () => {
@@ -737,4 +745,34 @@ it("HTTP contra un servidor local de Rappi, con 401, rechazo 202 y GET consumido
     expect(await fake.events("2")).toEqual(["taken_visible_order"]);
     expect(paths.at(-1)).toBe("GET /api/v2/restaurants-integrations-public-api/orders/2/events");
   } finally { server.close(); }
+});
+
+it("R-3 sólo producción de cocina sobre un Rappi pagado, nunca anulación ni cortesía local", async()=>{
+  const row = await pending("930010");
+  const {orderId} = await act(restaurantId,row.id,accept,client());
+  const item = await db.orderItem.findFirstOrThrow({where:{orderId:orderId!}});
+  const line = (data:object)=>patchItem(req("operator/order-items/"+item.id,data,"PATCH"),ctx(item.id));
+  const reason="Sin existencias";
+  const {slug}=await db.restaurant.findUniqueOrThrow({where:{id:restaurantId}});
+  const context={params:Promise.resolve({slug,orderId:orderId!})};
+  const base="tenant/"+slug+"/orders/"+orderId+"/";
+  const lookup=req(base+"invoice-customer",{docType:"CC",docNumber:"12345678"},"POST");
+  expect.soft((await requestInvoice(req(base+"invoice-request",{},"POST"),context)).status).toBe(409);
+  expect.soft((await lookupCustomer(lookup,context)).status).toBe(409);
+  expect((await moveOrder(req("operator/orders/"+orderId+"/move",{targetTableId:"otra"},"POST"),ctx(orderId!))).status).toBe(409);
+  expect(await removeOrderDiscount({orderId:orderId!,restaurantId})).toBe(false);
+  for(const r of [
+    await line({cancel:{kind:"cancel",reason,markUnavailable:true}}),
+    await line({cancel:{kind:"comp",reason}}),
+    await patchRound(req("operator/rounds/"+item.roundId,{status:"cancelled",reason},"PATCH"),ctx(item.roundId!)),
+    await patchOrder(req("operator/orders/"+orderId,{status:"cancelled"},"PATCH"),ctx(orderId!)),
+  ]) {
+    expect.soft(r.status).toBe(409);
+    expect.soft(await r.json()).toMatchObject({error:"rappi_managed"});
+  }
+  expect((await line({kitchenStatus:"ready"})).status).toBe(200);
+  expect(await db.orderItem.findUnique({where:{id:item.id}})).toMatchObject({cancelledAt:null,kitchenStatus:"ready"});
+  expect(await db.order.findUnique({where:{id:orderId!}})).toMatchObject({status:"paid",isRappi:true});
+  await cancel("930010");
+  expect((await line({served:true})).status).toBe(409);
 });

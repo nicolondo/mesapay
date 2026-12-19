@@ -62,6 +62,10 @@ async function PATCHHandler(
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
 
+  if (round.order.isRappi && (parsed.data.status === "cancelled" || round.order.status === "cancelled")) {
+    return NextResponse.json({ error: "rappi_managed" }, { status: 409 });
+  }
+
   const blocked = await db.$transaction(async (tx) => {
     await lockOrder(tx, round.orderId);
     const current = await tx.round.findUniqueOrThrow({ where: { id: round.id }, include: { order: { include: { table: { select: { kind: true } } } } } });

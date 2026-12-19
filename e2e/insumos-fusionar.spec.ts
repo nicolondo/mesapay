@@ -94,6 +94,14 @@ for (const width of [1280, 820, 390]) {
       const dialog = page.getByRole("dialog", { name: t.title });
       await expect(dialog.getByRole("button").nth(1)).toContainText(target);
       await expect(dialog.getByRole("button", { name: /Azúcar/ })).toHaveCount(0);
+      const search = dialog.getByRole("searchbox");
+      await search.fill("azucar");
+      const differentUnit = dialog.getByRole("button", { name: /Azúcar morena/ });
+      await expect(differentUnit).toBeDisabled();
+      await expect(differentUnit).toContainText(/otra unidad.*kg/i);
+      await expect(dialog.getByRole("status")).not.toHaveText(t.empty);
+      await shot("unidad");
+      await search.clear();
       const checkLayout = async (modal: Locator) => {
         expect(await modal.evaluate((root) => {
           const r = root.getBoundingClientRect();
@@ -109,6 +117,7 @@ for (const width of [1280, 820, 390]) {
       await expect(alert).toContainText("1 L");
       await expect(alert.getByRole("link")).toHaveAttribute("href", "/operator/settings/proveedores");
       await expect(alert).toContainText(t.errors_pack);
+      await expect(alert).toContainText(/elimina.*historial de precios/i);
       await checkLayout(dialog);
       await shot("pack");
       await press(dialog.getByRole("button", { name: /Esencia de vainilla/ }));
@@ -117,10 +126,12 @@ for (const width of [1280, 820, 390]) {
       await expect(alert).toContainText("2026");
       await press(dialog.getByRole("button", { name: /Extracto de vainilla/ }));
       await expect(alert).toContainText(t.errors_ledger);
+      await expect(alert).toContainText(/soporte de MESAPAY/i);
       await expect(alert).toContainText(ledger.name);
       await expect(alert).toContainText("0.25 L");
       await expect(alert).toContainText("11,000");
-      await dialog.getByRole("searchbox").fill("vainilla");
+      await shot("ledger");
+      await search.fill("vainilla");
       await press(dialog.getByRole("button", { name: /Sirope de vainilla/ }));
       const review = page.getByRole("dialog", { name: t.review });
       await expect(review).toContainText("2.25 L");

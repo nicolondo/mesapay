@@ -37,6 +37,10 @@ export function IngredientMergeDialog({ source, items, currency, onClose }: {
       || a.name.localeCompare(b.name, locale));
   }, [items, source, locale]);
   const matches = ranked.filter((i) => ingredientMatchesSearch(i, query));
+  // A specific search should also explain why a known item cannot be
+  // chosen. Keep the initial suggestions and all compatible hits first.
+  const otherUnits = query.trim() ? items.filter((i) =>
+    i.active && i.measureKind !== source.measureKind && ingredientMatchesSearch(i, query)) : [];
 
   async function request(targetId: string, confirmation?: MergePreview) {
     if (pending.current || (confirmation && !checked)) return;
@@ -127,13 +131,20 @@ export function IngredientMergeDialog({ source, items, currency, onClose }: {
               <input type="search" className="w-full rounded-xl border border-op-border bg-op-bg px-3 py-3 text-base"
                 value={query} aria-label={t("search")} placeholder={t("search")} disabled={busy}
                 onChange={(e) => { setQuery(e.target.value); setError(""); }} />
-              <p role="status" className="text-xs text-op-muted">{t(busy ? "loading" : matches.length ? "hint" : "empty")}</p>
+              <p role="status" className="text-xs text-op-muted">{t(busy ? "loading" : matches.length || otherUnits.length ? "hint" : "empty")}</p>
               <div className="max-h-[45dvh] divide-y divide-op-border overflow-y-auto overscroll-contain">
                 {matches.map((i) => (
                   <button key={i.id} type="button" disabled={busy} onClick={() => void request(i.id)}
                     className="flex min-h-12 w-full items-center justify-between gap-3 px-2 py-2 text-left hover:bg-op-bg focus-visible:outline-offset-[-2px]">
                     <span className="font-medium">{i.name}</span>
                     <span className="shrink-0 text-op-muted">{referencePriceUnit(i.measureKind)}</span>
+                  </button>
+                ))}
+                {otherUnits.map((i) => (
+                  <button key={i.id} type="button" disabled
+                    className="flex min-h-12 w-full cursor-not-allowed flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2 py-2 text-left text-op-muted">
+                    <span className="font-medium">{i.name}</span>
+                    <span className="text-xs">{t("otherUnit", { unit: referencePriceUnit(i.measureKind) })}</span>
                   </button>
                 ))}
               </div>

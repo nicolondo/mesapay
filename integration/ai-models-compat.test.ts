@@ -219,3 +219,23 @@ it("M1: muchas respuestas correctas a la vez, en dos procesos, verifican con una
   await Promise.all(incompatibleChecks);
   expect(await selectionOf(second, "insights")).toMatchObject({ verified: true });
 });
+
+it.each(["whatsapp", "judge", "whatsappSummary"] as const)(
+  "%s: un 400 que refleja el chat no guarda ni reenvía su texto", async usage => {
+    const replacement = usage === "whatsapp" ? "claude-opus-5-6" : "claude-haiku-5-6";
+    const { client } = fake(() => [replacement]);
+    await resolveUses(client, [usage]);
+    mail.mockClear();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const marker = "contenido confidencial de prueba";
+      const reflected = { status: 400, error: { error: { type: "invalid_request_error", message: marker } } };
+      await expect(withModel(client, usage, async () => { throw reflected; })).rejects.toBe(reflected);
+      await Promise.all(incompatibleChecks);
+      const event = await db.aiModelEvent.findFirstOrThrow({ where: { scope: scopeFor(client), usage, kind: "incompatible" } });
+      expect(mail).toHaveBeenCalledOnce();
+      expect(JSON.stringify([event, mail.mock.calls, log.mock.calls])).not.toContain(marker);
+    } finally {
+      log.mockRestore();
+    }
+  });

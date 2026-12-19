@@ -86,6 +86,8 @@ export async function toKitchen(id: string, store: RappiStore) {
   const locale = staffLocaleForCountry(tenant.country);
   const t = await getTranslations({ locale, namespace: "kitchen" });
   const result = await db.$transaction(async tx => {
+    // Sólo restauración toma el lock exclusivo. No serializar pedidos entre sí.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${restaurantId}), 947)`;
     const row = await locked(tx, id);
     if (row.storeKey !== store.id || row.state !== "taken" || row.orderId) throw new RappiError("conflict");
     const now = new Date();

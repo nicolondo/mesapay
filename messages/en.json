@@ -4208,6 +4208,7 @@
     "errorNotFound": "That backup no longer exists.",
     "errorGeneric": "The operation could not be completed. Please try again.",
     "footNote": "Backups are kept for 7 days (automatic and manual). The automatic one runs every day at 4:00 a.m. This copy lives inside the same database: it undoes a mistake in the venue, it does not replace the server backup.",
+    "errorRappiHistoryProtected": "This backup lacks data needed to preserve Rappi orders. Select a more recent backup.",
     "errorFiscalHistoryProtected": "This backup cannot be restored because the business has fiscal credit notes. Their history and numbering must be preserved."
   },
   "opExogena": {

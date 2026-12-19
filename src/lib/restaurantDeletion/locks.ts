@@ -43,7 +43,7 @@ export function parentModels(): TenantModel[] {
   const byName = new Map(models.map((m) => [m.name, m]));
   // Padres antes que hijos: el mismo orden en que los toma cualquier otro
   // proceso que inserte (primero valida el padre), para no cruzarse.
-  return topologicalOrder()
+  return topologicalOrder(true)
     .insert.filter((n) => parents.has(n))
     .map((n) => byName.get(n)!);
 }

@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { BackupError } from "./errors";
 import { serializeRow, type SnapshotRow } from "./serialize";
-import { ownerWhere, restaurantFields, tenantModels, type TenantModel } from "./tables";
+import { LIVE_ONLY, ownerWhere, restaurantFields, tenantModels, type TenantModel } from "./tables";
 
 export const SNAPSHOT_VERSION = 1 as const;
 /** Filas por consulta al leer cada tabla. */
@@ -71,13 +71,14 @@ export async function readModelRows(
  * de tables.ts, como JSON puro (fechas ISO, Decimal/BigInt como string,
  * Bytes en base64, Json tal cual). No toca archivos en disco.
  */
-export async function takeSnapshot(restaurantId: string, client: Client = db): Promise<Snapshot> {
+export async function takeSnapshot(restaurantId: string, client: Client = db, archive = false): Promise<Snapshot> {
   const restaurant = await client.restaurant.findUnique({ where: { id: restaurantId } });
   if (!restaurant) throw new BackupError("restaurant_not_found");
 
   const tables: Record<string, SnapshotRow[]> = {};
   const tableCounts: Record<string, number> = {};
   for (const model of tenantModels()) {
+    if (!archive && LIVE_ONLY.has(model.name)) continue;
     const rows = await readModelRows(client, model, restaurantId);
     tables[model.name] = rows;
     tableCounts[model.name] = rows.length;

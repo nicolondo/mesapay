@@ -497,6 +497,9 @@ it("m1 y m3 JSON inválido siempre da 401 y PING no acumula originales", async (
 
 it("I-3 restaurar no rebobina tienda, pedidos, impresión, eventos ni claves", async () => {
   const row = await pending("107");
+  const sku = sample("107").order_detail.items[0];
+  await db.rappiMapping.create({ data: { restaurantId, kind: "product", by: "name", value: sku.name, menuItemId } });
+  await update({ consumeStock: true });
   const backup = await createBackup({ restaurantId, kind: "manual" });
   const rotated = randomUUID();
   session.role = "platform_admin";
@@ -504,10 +507,20 @@ it("I-3 restaurar no rebobina tienda, pedidos, impresión, eventos ni claves", a
   session.role = "operator";
   try {
     const { orderId } = await act(restaurantId, row.id, accept, client());
+    const movement = await db.stockMovement.findFirstOrThrow({ where: { orderId } });
+    const level = await db.stockLevel.findUniqueOrThrow({ where: { ingredientId: movement.ingredientId } });
+    const acceptedBackup = await createBackup({ restaurantId, kind: "manual" });
     const after = JSON.stringify(sample("108"));
     expect((await send(after, signedWith(after, rotated))).status).toBe(200);
     await restoreSnapshot({ restaurantId, backupId: backup.id });
-    expect.soft(await load("107")).toMatchObject({ state: "accepted", orderId });
+    expect(await load("107")).toMatchObject({ state: "accepted", orderId });
+    await act(restaurantId, row.id, { action: "ready" }, client());
+    await restoreSnapshot({ restaurantId, backupId: acceptedBackup.id });
+    expect.soft(await db.stockMovement.findUnique({ where: { id: movement.id } })).toEqual(movement);
+    expect.soft(await db.stockLevel.findUnique({ where: { ingredientId: movement.ingredientId } }))
+      .toMatchObject({ qtyBase: level.qtyBase, totalValueCents: level.totalValueCents });
+    expect.soft(await db.orderItem.count({ where: { orderId: orderId!, menuItemId } })).toBeGreaterThan(0);
+    expect.soft(await load("107")).toMatchObject({ state: "ready", orderId });
     expect.soft(await db.payment.count({ where: { orderId: orderId! } })).toBe(1);
     expect.soft(await db.printJob.count({ where: { orderId: orderId! } })).toBeGreaterThan(0);
     expect.soft(await db.round.count({ where: { orderId: orderId! } })).toBe(1);

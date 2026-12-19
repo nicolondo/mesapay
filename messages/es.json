@@ -4208,6 +4208,7 @@
     "errorNotFound": "Esa copia ya no existe.",
     "errorGeneric": "No se pudo completar la operación. Intentá de nuevo.",
     "footNote": "Las copias se conservan 7 días (automáticas y manuales). La automática corre todos los días a las 4:00 a. m. Esta copia vive dentro de la misma base de datos: sirve para deshacer un error del comercio, no reemplaza el respaldo del servidor.",
+    "errorRappiHistoryProtected": "Esta copia no contiene todos los datos necesarios para conservar los pedidos de Rappi. Selecciona una copia más reciente.",
     "errorFiscalHistoryProtected": "No se puede restaurar esta copia porque el comercio tiene notas crédito fiscales. Se debe conservar su historial y numeración."
   },
   "opExogena": {

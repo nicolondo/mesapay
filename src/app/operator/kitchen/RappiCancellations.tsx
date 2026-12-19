@@ -45,7 +45,7 @@ export function RappiCancellations({ slug, station, sub }: { slug: string; stati
   }
   return <>
     {offline && <p role="alert" className="p-3 font-bold text-red-700">{t("offline")}</p>}
-    {rows.map(c=>{
+    <div className="sticky top-0 z-30 shrink-0 max-h-[50dvh] overflow-y-auto empty:hidden">{rows.map(c=>{
       const items = c.order.items.filter(i=>i.station===station && (!sub || sub===i.barSubStation));
       return items.length ? <aside key={c.orderId} role="alert" className="m-3 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-red-800 p-5 text-white">
         <div>
@@ -56,6 +56,6 @@ export function RappiCancellations({ slug, station, sub }: { slug: string; stati
         </div>
         <button onClick={()=>ack(c.orderId)} className="rounded-lg border border-white px-4 py-3 font-semibold">{t("ack")}</button>
       </aside>:null;
-    })}
+    })}</div>
   </>;
 }

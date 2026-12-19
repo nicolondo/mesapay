@@ -47,7 +47,7 @@ function Editor({ data, selection: { item, current, remove }, close, saved }: {
   }
   return <Dialog title={t(remove?"removeMap":current?"edit":"newMap")} busy={busy} close={close} submit={submit}
     footer={<><button type="button" className="rp-btn" disabled={busy} onClick={close}>{t("cancel")}</button>
-      <button className={"rp-btn "+(remove?"danger":"primary")} disabled={busy}>{t(remove?"remove":"save")}</button></>}>
+      <button type="submit" className={"rp-btn "+(remove?"danger":"primary")} disabled={busy}>{t(remove?"remove":"save")}</button></>}>
     {remove ? <><strong>{current?.value} → {menu?.name} {current?.optionLabel}</strong><p>{t("removeHint")}</p></> :
       <>
         {item && <strong>{item.name}</strong>}
@@ -85,7 +85,7 @@ export default function Equivalencias() {
     } catch { if (!signal?.aborted) setError(true); }
   },[]);
   const version = feed?.orders.map(o=>o.updatedAt).join();
-  useEffect(()=>{ const ac=new AbortController(); void load(ac.signal); return ()=>ac.abort(); },[load,version]);
+  useEffect(()=>{ const ac=new AbortController(); const timer=setTimeout(()=>void load(ac.signal),0); return ()=>{clearTimeout(timer);ac.abort();}; },[load,version]);
   const search = (...args: unknown[])=>args.join(" ").toLowerCase().includes(query.trim().toLowerCase());
   const menu = new Map(data?.menu.map(m=>[m.id,m.name]));
   const pending = data?.pending.filter(i=>search(i.name,i.sku,i.id,i.parent)) ?? [];

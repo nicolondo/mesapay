@@ -5,7 +5,6 @@ import { useTranslations } from "next-intl";
 import { useVisibleEventSource } from "@/lib/useVisibleEventSource";
 import { useNewOrderChime } from "@/lib/kitchen/useNewOrderChime";
 import type { Item } from "@/lib/rappi/payload";
-import "./rappi.css";
 
 export type Order = {
   id: string; storeId: string; externalId: string | null; state: string; firstName: string | null;
@@ -40,8 +39,12 @@ export function RappiProvider({ slug, restaurantId, children }: { slug: string; 
   const [denied, setDenied] = useState(false);
   const drift = useRef(0);
   const request = useRef<AbortController | null>(null);
-  const refresh = useCallback(async () => {
-    request.current?.abort();
+  // El SSE puede entregar varios cambios juntos al volver a primer plano.
+  // Terminar la lectura actual y agrupar el resto en una única lectura posterior.
+  const dirty = useRef(false);
+  const refresh = useCallback(async function reload() {
+    if (request.current && !request.current.signal.aborted) { dirty.current=true; return; }
+    dirty.current=false;
     const ac = new AbortController();
     request.current = ac;
     const all: Order[] = [];
@@ -62,6 +65,12 @@ export function RappiProvider({ slug, restaurantId, children }: { slug: string; 
       setData(all);
       setOffline(false);
     } catch { if (!ac.signal.aborted) setOffline(true); }
+    finally {
+      if (request.current===ac) {
+        request.current=null;
+        if (!ac.signal.aborted && dirty.current) void reload();
+      }
+    }
   }, [restaurantId]);
   useVisibleEventSource("/api/tenant/" + slug + "/events", es => {
     es.addEventListener("message", event => {
@@ -76,6 +85,18 @@ export function RappiProvider({ slug, restaurantId, children }: { slug: string; 
     const tick = window.setInterval(() => setNow(Date.now() + drift.current), 1000);
     return () => { clearTimeout(first); clearInterval(fallback); clearInterval(tick); request.current?.abort(); };
   }, [refresh, denied]);
+  useEffect(() => {
+    // Una reserva abandonada puede pasar a revisión sin evento SSE.
+    const now = Date.now() + drift.current;
+    const next = Math.min(...(data ?? []).flatMap(o => {
+      if (!["taking","rejecting","notifying"].includes(o.state)) return [];
+      return [o.retryAt, o.state==="notifying" ? null : o.deadlineAt]
+        .flatMap(value=>value && Date.parse(value)>now ? [Date.parse(value)] : []);
+    }));
+    if (!Number.isFinite(next)) return;
+    const timer = setTimeout(refresh, next-now+100);
+    return ()=>clearTimeout(timer);
+  },[data,refresh]);
   const orders = useMemo(() => (data ?? []).filter(o => !due(o) || remaining(o,now)>0)
     .sort((a,b) => (due(a)?remaining(a,now):Infinity)-(due(b)?remaining(b,now):Infinity)), [data,now]);
   const urgent = orders.filter(o => due(o) || needsHelp(o));
@@ -119,7 +140,7 @@ export function RappiBanner() {
       <strong role="status">{first ? t("new",{n:feed.urgent.length}) : t("offline")}
         {soon && <span> · {t("soon")}</span>}</strong>
       {seconds !== null && <time>{clock(seconds)}</time>}
-      <span className="rp-banner-open">{t("open")} →</span>
+      <span className="rp-banner-open">{t("open")}</span><span aria-hidden>→</span>
     </Link>
     <Sound />
   </aside>;

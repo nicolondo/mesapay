@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "./workspace.css";
 @import "./floor-plan.css";
+@import "./operator/rappi/rappi.css";
 
 :root {
   /* Radio de TODOS los botones del equipo (operador, admin, mesero, CRM):

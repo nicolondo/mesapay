@@ -64,7 +64,7 @@
 .rp-modal header{align-items:center}
 .rp-modal h2{flex:1}
 .rp-close{padding:10px;width:44px}
-.rp-modal footer{justify-content:flex-end}
+.rp-modal footer{justify-content:flex-end;margin-inline:0;flex-shrink:0}
 .rp-body{padding:18px;display:flex;flex-direction:column;gap:16px;overscroll-behavior:contain}
 .rp-body>*{flex-shrink:0}
 :is(.rp-body,.rp-page,.rp-admin) label{font-weight:600;display:grid;gap:6px;min-width:0}
@@ -72,10 +72,36 @@
 :is(.rp-body,.rp-page,.rp-admin) input[type=checkbox]{accent-color:#993e1c;flex:none;width:20px;height:20px}
 :is(.rp-body,.rp-admin) label.rp-check{display:flex;gap:11px;align-items:center;min-height:44px;cursor:pointer}
 .rp-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.rp-body .rp-min{text-align:center;font-size:24px!important;font-weight:650!important}
+.rp-quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+input.rp-min[type=number]{text-align:center;font-size:24px!important;font-weight:650!important}
 .rp-modal header,.rp-modal footer{padding:12px 18px}
 .rp-admin small{display:block;font-weight:400}
 .rp-admin details summary{cursor:pointer;font-weight:600;min-height:40px}
 @media(max-width:480px){.rp-page{padding:14px}.rp-card,.rp-admin{padding:14px}.rp-head .rp-actions{width:100%;justify-content:space-between}.rp-btn,.rp-page .rp-sound{font-size:13px;padding:9px 12px}.rp-modal footer{padding-inline:12px}.rp-grid{gap:12px}.rp-modal footer .rp-btn{flex:auto}.rp-decision{white-space:normal}}
 @media print{.rp-banner{display:none}}
+
+
+.rp-admin{--op-bg:#fafaf9;--op-surface:white;--op-text:#252421;--op-muted:#635f56;--op-border:#dedcd4;--op-border-2:#cac8c0;scroll-margin-top:90px}
+.rp-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:14px;align-items:start}
+.rp-fields.switches{grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr))}
+.rp-fields.switches .rp-check{align-items:start;padding:12px;border:1px solid var(--line);border-radius:10px;height:100%}
+.rp-fields.switches small{margin-top:4px}
+.rp-admin .rp-btn[aria-pressed]{white-space:normal;overflow-wrap:anywhere}
+
+
+.rp-modal select,.rp-page select,.rp-admin select{height:46px}
+.rp-page .rp-link:focus-visible,.rp-btn:focus-visible,.rp-banner a:focus-visible,.rp-sound:focus-visible{outline:3px solid currentColor;outline-offset:3px}
+@media(max-width:600px){
+  .rp-page .rp-inbox-head{gap:6px;margin-bottom:6px}
+  .rp-page .rp-inbox-head h1{font-size:23px}
+  .rp-page .rp-inbox-head .rp-actions{width:auto;gap:6px}
+  .rp-page .rp-inbox-head .rp-btn{padding-inline:9px}
+  .rp-page .rp-inbox-head .rp-sound span{display:none}
+  .rp-page section{margin-block:12px}
+  .rp-tabs{margin-bottom:10px}
+  .rp-card{gap:10px}
+  .rp-card .rp-decide{position:sticky;bottom:0;background:var(--surface);padding-block:6px}
+  .rp-card.review .rp-decide{display:grid;grid-template-columns:1fr}
+  .rp-card.review .rp-decide .rp-btn{white-space:normal}
+}
 

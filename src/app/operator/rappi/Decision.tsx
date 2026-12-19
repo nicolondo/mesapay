@@ -89,7 +89,7 @@ export function Decision({ order: o, choice, close, report }: {
       <p>{t("acceptHint")}</p>
       <label>{t("prepare")}<input type="number" inputMode="numeric" className="rp-min" required value={minutes}
         min={min} max={max} onChange={e=>setMinutes(e.target.value)}/></label>
-      <div className="rp-actions">{[...new Set([min,10,15,20,30,45,max].filter(n=>n>=min && n<=max && n<=60))].sort((a,b)=>a-b)
+      <div className="rp-quick">{[...new Set([min,10,15,20,30,45,max].filter(n=>n>=min && n<=max && n<=60))].sort((a,b)=>a-b)
         .map(n=><button type="button" aria-pressed={Number(minutes)===n} className="rp-btn" key={n} onClick={()=>setMinutes(String(n))}>{t("minutes",{n})}</button>)}</div>
       <small>{t("limits",{min,max})}</small>
     </>}

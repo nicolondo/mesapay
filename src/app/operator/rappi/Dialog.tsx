@@ -15,7 +15,7 @@ export function Dialog({ title, close, children, footer, submit, busy }: {
     node.showModal();
     return () => node.close();
   }, []);
-  return <dialog aria-label={title} ref={dialog} className="rp-modal" onCancel={e => {
+  return <dialog aria-label={title} ref={dialog} className="rp-modal overflow-hidden" onCancel={e => {
     e.preventDefault(); if (!busy) close();
   }}>
     <form className={scrollDialogShell} onSubmit={e => {

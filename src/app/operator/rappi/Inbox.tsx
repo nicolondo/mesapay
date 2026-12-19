@@ -54,18 +54,20 @@ function OrderCard({ order:o, currency, history, open }: { order: Order; currenc
       setCode((await r.json()).code); setFailed(false);
     } catch {setFailed(true);} finally {setLoading(false);}
   }
-  return <article data-testid="rappi-order" data-state={state} className={"rp-card " + (seconds<=60 ? "late" : needsHelp(o) ? "review" : "")}>
+  return <article data-testid="rappi-order" data-state={state} className={"rp-card " + (due(o) && seconds<=60 ? "late" : needsHelp(o) ? "review" : "")}>
     <header>
       <div className="rp-row">
         <strong className="rp-code">{o.externalId ? "#"+o.externalId : t("noId")}</strong>
         {!history && due(o) ? <time className="rp-time" aria-label={t("remaining")}>{clock(seconds)}</time> :
           <span className="rp-state">{t(state)}</span>}
       </div>
-      <div className="rp-meta">{[o.firstName,t("store",{id:o.storeId}),formatDate(o.createdAt,{locale,dateStyle:history?"short":undefined,timeStyle:"short"})].filter(Boolean).join(" · ")}</div>
+      <div className="rp-meta">{[o.firstName,t("store",{id:o.storeId})].filter(Boolean).join(" · ")} ·{" "}
+        <time className="whitespace-nowrap">{formatDate(o.createdAt,{locale,dateStyle:history?"short":undefined,timeStyle:"short"})}</time></div>
       {o.placeAt && state==="scheduled" && <strong>{o.placeAt}</strong>}
       <div className="rp-method">{[name(o.deliveryMethod),name(o.paymentMethod)].filter(Boolean).join(" · ")}</div>
     </header>
-    {hint && <p className="rp-warning">{t(hint)}</p>}
+    {state==="unreadable" && !history && <strong>{t("unreadable")}</strong>}
+    {hint && !history && <p className="rp-warning">{t(hint)}</p>}
     {o.restaurantCash && <p className="rp-warning">{t("restaurantCash")}</p>}
     {o.partialItems.map((s,i)=><p key={i}>{s}</p>)}
     <Lines lines={o.items ?? []} money={money} history={history}/>
@@ -111,7 +113,7 @@ function History({currency,open,tenant}:{currency:string; open:Open; tenant:stri
   }
   useEffect(()=>{ const timer=setTimeout(()=>void load(""),0); return ()=>clearTimeout(timer); },[tenant]); // eslint-disable-line react-hooks/exhaustive-deps
   const date = (value:string|number) => formatDate(value,{locale,dateStyle:"medium",timeStyle:undefined});
-  const today = date(Date.now());
+  const today = date(useFeed()!.now);
   return <>
     {Object.entries(Object.groupBy(rows,o=>date(o.createdAt))).map(([day,orders])=>
       <section key={day}><h2>{day===today?t("today"):day}</h2>
@@ -133,9 +135,9 @@ export function Inbox({ currency }: { currency:string }) {
   const open: Open = (order,choice)=>{setMessage(""); setDialog({order,choice});};
   const group = (o:Order) => needsHelp(o) ? "attention" : o.state==="pending" ? "waiting" : o.state==="scheduled" ? "scheduled" : "preparing";
   return <div className="rp-page">
-    <header className="rp-row rp-head">
+    <header className="rp-row rp-head rp-inbox-head">
       <h1>{t("inbox")}</h1>
-      <div className="rp-actions"><Sound/><Link className="rp-btn" prefetch={false} href="/operator/rappi/equivalencias"><Icon name="menu"/>{t("map")}</Link></div>
+      <div className="rp-actions">{!feed.urgent.length && !feed.offline && <Sound/>}<Link className="rp-btn" prefetch={false} href="/operator/rappi/equivalencias"><Icon name="menu"/>{t("map")}</Link></div>
     </header>
     <nav className="rp-tabs">
       <button aria-pressed={!history} onClick={()=>setHistory(false)}>{t("active")} <b>{feed.orders.length}</b></button>

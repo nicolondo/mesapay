@@ -301,6 +301,8 @@ describe("preferencia de sonido por dispositivo", () => {
   it("por defecto: activado en cocina, silenciado en bar", () => {
     expect(chimeDefaultEnabled("kitchen")).toBe(true);
     expect(chimeDefaultEnabled("bar")).toBe(false);
+    expect(chimeDefaultEnabled("rappi")).toBe(true);
+    expect(chimeStorageKey("rappi")).not.toBe(chimeStorageKey("kitchen"));
     expect(readChimePref(new MemoryStorage(), "kitchen")).toBe(true);
     expect(readChimePref(new MemoryStorage(), "bar")).toBe(false);
   });

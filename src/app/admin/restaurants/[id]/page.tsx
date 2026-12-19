@@ -33,6 +33,7 @@ import { RestaurantNameEditor } from "./RestaurantNameEditor";
 import { RestaurantCountryEditor } from "./RestaurantCountryEditor";
 import { getEnabledCountries, getCurrencyForCountry } from "@/lib/billing/countries";
 import { PaymentMethodsPanel } from "./PaymentMethodsPanel";
+import { RappiSettings } from "../../RappiSettings";
 import { ModulesPanel } from "./ModulesPanel";
 import { DianRecoveryPanel } from "./DianRecoveryPanel";
 import { resolveEnabledModules } from "@/lib/modules";
@@ -429,6 +430,7 @@ export default async function RestaurantDetail({
         restaurantId={id}
         initialEnabled={resolveEnabledModules(rest.enabledModules)}
       />
+      <RappiSettings restaurantId={id}/>
 
       {/* Facturas DIAN rechazadas por causas ya corregidas: revisar y
           recuperar en lote (sólo con facturación electrónica activa). */}

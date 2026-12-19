@@ -80,6 +80,7 @@ const ERROR_KEYS: Record<string, string> = {
   supplier_not_found: "errSupplier",
   purchase_not_found: "errInvoice",
   return_needs_invoice: "errReturnNeedsInvoice",
+  ingredient_merged: "errIngredientMerged",
   ingredient_not_found: "errLine",
   line_invalid: "errLine",
   total_invalid: "errTotal",

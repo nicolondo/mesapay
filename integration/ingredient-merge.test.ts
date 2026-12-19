@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { db } from "../src/lib/db";
 import { POST } from "../src/app/api/operator/ingredients/[id]/merge/route";
 import { PATCH as editPrice } from "../src/app/api/operator/supplier-items/[id]/route";
+import { POST as returnCredit } from "../src/app/api/operator/supplier-credit-notes/route";
 import { POST as openCount } from "../src/app/api/operator/stock/counts/route";
 import { loadInvoiceMatchContext } from "../src/lib/erp/invoiceMatchContext";
 import { matchInvoice, normalizeInvoiceAlias } from "../src/lib/erp/invoiceMatch";
@@ -300,6 +301,52 @@ describe("ingredient merge in PostgreSQL", () => {
     const where = { restaurantId: scope.id };
     expect(await db.auditEvent.count({ where })).toBe(1);
     expect((await db.stockLevel.aggregate({ where, _sum: { qtyBase: true, totalValueCents: true } }))._sum).toEqual({ qtyBase: 2250, totalValueCents: 11100000 });
+  });
+
+  it("serializes a supplier return behind a merge and accepts a retry on the surviving line", async () => {
+    const restaurantId = scope.id;
+    const po = await db.purchaseOrder.create({ data: { restaurantId, supplierId, number: 9, status: "received",
+      receivedAt: new Date(), supplierInvoiceNumber: "FV-1", items: { create: { ingredientId: a.id,
+        qtyOrderedBase: 1000, receivedQtyBase: 1000, expectedCostCents: 400000, receivedCostCents: 400000 } } },
+      include: { items: true } });
+    await stock(a.id, 1000, 400000);
+    await stock(b.id, 500, 200000);
+    const credit = (ingredientId: string) => returnCredit(request({
+      supplierId, number: "NC-7", date: new Date().toISOString().slice(0, 10), kind: "return",
+      totalCents: 40000, relatedPurchaseIds: [po.id],
+      lines: [{ ingredientId, purchaseOrderItemId: po.items[0].id, qtyBase: 100, valueCents: 40000 }],
+    }));
+    const token = await review();
+    let merge!: ReturnType<typeof execute>, note!: ReturnType<typeof credit>;
+    // Hold the destination until the merge has the stock lock and the
+    // return is waiting behind it. No timing assumptions or mocked locks.
+    await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Ingredient" WHERE id = ${b.id} FOR UPDATE`;
+      merge = execute(token);
+      const waitFor = async (blocked: number) => {
+        await vi.waitFor(async () => {
+          const [row] = await tx.$queryRaw<{ n: number }[]>`
+            WITH owner AS (
+              SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted
+                AND classid::bigint = (hashtext(${restaurantId})::bigint & 4294967295) AND objid = 731
+            )
+            SELECT count(DISTINCT l.pid)::int AS n FROM pg_locks l, owner
+            WHERE NOT l.granted AND (l.pid = owner.pid OR owner.pid = ANY(pg_blocking_pids(l.pid)))`;
+          expect(row.n).toBe(blocked);
+        }, { interval: 10, timeout: 2000 });
+      };
+      await waitFor(1);
+      note = credit(a.id);
+      await waitFor(2);
+    });
+    const [result, response] = await Promise.all([merge, note]);
+    expect(result.ok).toBe(true);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "ingredient_merged" });
+    expect(await db.supplierCreditNote.count({ where: { restaurantId } })).toBe(0);
+    expect((await credit(b.id)).status).toBe(201);
+    expect(await db.stockLevel.findMany({ where: { restaurantId } })).toMatchObject([{ ingredientId: b.id, qtyBase: 1400, totalValueCents: 560000 }]);
+    expect(await db.supplierCreditNoteLine.count({ where: { ingredientId: b.id } })).toBe(1);
   });
 
   it.each(["sale", "receipt", "count"])("serializes a merge with a real %s", async (mode) => {

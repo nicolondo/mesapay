@@ -12947,6 +12947,7 @@
     "errSupplier": "Elige un proveedor de la lista.",
     "errInvoice": "Una de las facturas elegidas ya no está disponible.",
     "errReturnNeedsInvoice": "Una devolución debe relacionar la factura de donde sale.",
+    "errIngredientMerged": "Se fusionó un insumo de la devolución. Vuelve a abrir la compra, selecciona el insumo que quedó e inténtalo de nuevo.",
     "errLine": "Revisa los insumos devueltos.",
     "errTotal": "El valor de la nota debe ser mayor que cero.",
     "errTax": "Los impuestos no pueden ser negativos.",

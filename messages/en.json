@@ -12947,6 +12947,7 @@
     "errSupplier": "Pick a supplier from the list.",
     "errInvoice": "One of the chosen invoices is no longer available.",
     "errReturnNeedsInvoice": "A return must reference the invoice it comes from.",
+    "errIngredientMerged": "An ingredient in this return was merged. Reopen the purchase, select the remaining ingredient and try again.",
     "errLine": "Check the returned items.",
     "errTotal": "The note amount must be greater than zero.",
     "errTax": "Taxes can't be negative.",

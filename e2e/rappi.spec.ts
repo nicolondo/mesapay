@@ -1,8 +1,8 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
 import { execFile } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import bcrypt from "bcryptjs";
 import { encrypt } from "../src/lib/crypto";
@@ -19,7 +19,7 @@ test.skip(!local,"Sólo simulador y PostgreSQL local aislado");
 test.setTimeout(240000);
 test.use({locale:process.env.RAPPI_BROWSER_LOCALE ?? "es-CO",actionTimeout:15000,navigationTimeout:30000});
 const db = new PrismaClient();
-const storeId = String(Date.now()).slice(-7);
+const storeId = String(randomInt(1000000,10000000));
 const secret = randomUUID();
 const password = "Fixture-"+randomUUID();
 const email = (role:string)=>role+storeId+"@example.invalid";
@@ -80,15 +80,22 @@ const action = (page:Page,id:string,name:string)=>press(card(page,id).getByRole(
 const inbox = "/operator/rappi";
 const state = (page:Page,id:string,value:string)=>expect(card(page,id)).toHaveAttribute("data-state",value,{timeout:18000});
 
+// Un inicio real por rol y worker. Reutilizar sólo la cookie efímera de
+// sesión en memoria, sin agotar el cupo de autenticaciones de la aplicación.
+const sessions=new Map<string,Awaited<ReturnType<BrowserContext["cookies"]>>>();
 async function login(target:Page,role:string) {
   await target.context().addCookies([{name:"MESAPAY_LOCALE",value:"es",url:base.href}]);
-  // El inicio de sesión redirige dos veces en WebKit. Darle una pestaña
-  // propia evita que esa segunda navegación interrumpa el flujo en prueba.
-  const page=await target.context().newPage();
-  await page.context().route("**/*",route=>{
+  await target.context().route("**/*",route=>{
     const url = new URL(route.request().url());
     return ["localhost","127.0.0.1"].includes(url.hostname) ? route.continue() : route.abort();
   });
+  const saved=sessions.get(role);
+  if(saved) {
+    await target.context().addCookies(saved);
+    return;
+  }
+  // Aislar las dos redirecciones de WebKit del recorrido bajo prueba.
+  const page=await target.context().newPage();
   const hydrated = page.waitForResponse(r=>r.url().endsWith("/api/auth/session"));
   await page.goto("/signin");
   await hydrated;
@@ -96,6 +103,9 @@ async function login(target:Page,role:string) {
   await page.locator('input[type="password"]').fill(password);
   await press(page.locator('button[type="submit"]').first());
   await page.waitForURL(u=>role==="admin"?u.pathname==="/admin/restaurants":u.pathname.startsWith("/operator"),{timeout:15000});
+  const cookies=(await page.context().cookies()).filter(c=>c.name.includes("authjs.session-token"));
+  expect(cookies.length).toBeGreaterThan(0);
+  sessions.set(role,cookies);
   await page.close();
   await target.bringToFront();
 }
@@ -111,7 +121,7 @@ async function inspect(page:Page,name:string,target?:Locator) {
     await page.waitForTimeout(180);
     const overflow = await page.evaluate(()=>({
       page:Math.max(0,document.documentElement.scrollWidth-window.innerWidth),
-      controls:[...document.querySelectorAll(".rp-money,.rp-btn,.rp-time,.rp-sound")].filter(e=>
+      controls:[...document.querySelectorAll(".rp-money,.rp-btn,.rp-time,.rp-sound,[data-rappi-code]")].filter(e=>
         e.clientWidth && (e.scrollWidth>e.clientWidth+2 || (e.closest('dialog[open]') && e.getBoundingClientRect().right>e.closest('dialog')!.getBoundingClientRect().right))).map(e=>e.className),
     }));
     expect.soft(overflow,name+" "+width).toEqual({page:0,controls:[]});
@@ -605,12 +615,17 @@ test("Audio suspendido y cancelación prohibida en cocina",async({page})=>{
   const row=await db.rappiOrder.findFirstOrThrow({where:{storeKey,externalId:"825752"}});
   expect((await page.request.post("/api/operator/rappi/orders/"+row.id,{data:{action:"accept",minutes:15}})).ok()).toBe(true);
   await page.goto("/operator/kitchen");
-  await expect(page.getByText(/Rappi #825752/i).first()).toBeVisible();
+  const heading=page.getByText(/Rappi #825752/i).first();
+  await expect(heading).toBeVisible();
+  const alerts=page.locator('aside[role=alert]').getByRole("button",{name:t.ack,exact:true});
+  for(let n=await alerts.count();n>0;n--) await press(alerts.first());
   await expect.soft(page.getByRole("button",{name:es.kitchen.cancel,exact:true})).toHaveCount(0);
   await expect.soft(page.getByText(es.kitchen.soundOn,{exact:true})).toHaveCount(0);
   await expect.soft(page.getByText(t.soundBlocked,{exact:true})).toHaveCount(1);
   await inspect(page,"cocina-audio");
-  await inspect(page,"cocina-protegida",page.getByText(t.kitchenManaged,{exact:true}).first());
+  await inspect(page,"cocina-protegida",heading);
+  expect(await heading.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  await expect(heading.locator("xpath=ancestor::li[1]")).toContainText(t.kitchenManaged);
   await page.goto(inbox);
   await expect(page.locator(".rp-sound")).toHaveAccessibleName(t.soundBlocked);
   await inspect(page,"audio-bloqueado");

@@ -414,7 +414,7 @@ export function KitchenBoard({
                     key={r.id + "-" + col.key}
                     className={"rounded-xl border-2 bg-op-bg p-3 " + col.tint}
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className={"flex items-center justify-between gap-2"+(r.order.isRappi?" flex-wrap":"")}>
                       <RoundHeading
                         round={r}
                         serviceMode={serviceMode}
@@ -857,9 +857,13 @@ function RoundHeading({
     pickupName: round.order.pickupName,
     shortCode: round.order.shortCode,
   });
-  // Recogida y mesa quedan EXACTAMENTE como estaban: este PR sólo agrega
-  // el titular para la venta de caja, que es la que no tenía dónde poner
-  // el nombre del cliente.
+  // En una columna angosta, pasar los tiempos a otra fila antes que
+  // recortar el identificador que necesita la estación para despachar.
+  if (round.order.isRappi && round.order.pickupName) {
+    return <strong data-rappi-code className="text-lg text-op-text leading-tight [overflow-wrap:anywhere]">
+      {round.order.pickupName}
+    </strong>;
+  }
   if (place.kind === "pickup") {
     return (
       <div className="font-mono text-[11px] tracking-wider text-op-muted uppercase truncate">

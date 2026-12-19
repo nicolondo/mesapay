@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
+import { useBatchedRefresh } from "@/lib/useBatchedRefresh";
 import { useVisibleEventSource } from "@/lib/useVisibleEventSource";
 import { useNewOrderChime } from "@/lib/kitchen/useNewOrderChime";
 import type { Item } from "@/lib/rappi/payload";
@@ -72,12 +73,13 @@ export function RappiProvider({ slug, restaurantId, children }: { slug: string; 
       }
     }
   }, [restaurantId]);
+  const batch = useBatchedRefresh(refresh,slug,!denied);
   useVisibleEventSource("/api/tenant/" + slug + "/events", es => {
     es.addEventListener("message", event => {
-      try { if (JSON.parse(event.data).type === "rappi.updated") void refresh(); } catch { /* trama incompleta */ }
+      try { if (JSON.parse(event.data).type === "rappi.updated") batch(); } catch { /* trama incompleta */ }
     });
     es.addEventListener("error", () => setOffline(true));
-  }, refresh, { enabled: !denied });
+  }, batch, { enabled: !denied });
   useEffect(() => {
     if (denied) return;
     const first = window.setTimeout(refresh, 0);
@@ -136,7 +138,7 @@ export function RappiBanner() {
   const seconds = first && due(first) ? remaining(first, feed.now) : null;
   const soon = seconds !== null && seconds <= 60;
   return <aside className={"rp-banner print:hidden" + (soon ? " is-late" : "")} data-testid="rappi-alert">
-    <Link href="/operator/rappi" prefetch={false}>
+    <Link href="/operator/rappi" prefetch={false} onClick={()=>window.dispatchEvent(new Event("rappi.inbox"))}>
       <strong role="status">{first ? t("new",{n:feed.urgent.length}) : t("offline")}
         {soon && <span> · {t("soon")}</span>}</strong>
       {seconds !== null && <time>{clock(seconds)}</time>}

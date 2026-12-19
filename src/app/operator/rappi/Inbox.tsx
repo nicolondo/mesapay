@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { formatDate, formatMoney } from "@/lib/format";
@@ -100,7 +100,7 @@ function History({currency,open,tenant}:{currency:string; open:Open; tenant:stri
   const [next,setNext] = useState<string|null>("");
   const [busy,setBusy] = useState(false);
   const [failed,setFailed] = useState(false);
-  async function load(cursor: string) {
+  const load = useCallback(async (cursor: string) => {
     setBusy(true);
     try {
       const res = await fetch(endpoint+"?history=1&cursor="+encodeURIComponent(cursor), {cache:"no-store"});
@@ -110,12 +110,19 @@ function History({currency,open,tenant}:{currency:string; open:Open; tenant:stri
       setRows(prev => cursor ? [...prev,...batch.orders] : batch.orders);
       setNext(batch.next); setFailed(false);
     } catch {setFailed(true);} finally {setBusy(false);}
-  }
-  useEffect(()=>{ const timer=setTimeout(()=>void load(""),0); return ()=>clearTimeout(timer); },[tenant]); // eslint-disable-line react-hooks/exhaustive-deps
+  },[tenant]);
+  useEffect(()=>{ const timer=setTimeout(()=>void load(""),0); return ()=>clearTimeout(timer); },[load]);
   const date = (value:string|number) => formatDate(value,{locale,dateStyle:"medium",timeStyle:undefined});
   const today = date(useFeed()!.now);
+  const groups = new Map<string, Order[]>();
+  for (const row of rows) {
+    const day = date(row.createdAt);
+    const group = groups.get(day) ?? [];
+    group.push(row);
+    groups.set(day, group);
+  }
   return <>
-    {Object.entries(Object.groupBy(rows,o=>date(o.createdAt))).map(([day,orders])=>
+    {Array.from(groups).map(([day,orders])=>
       <section key={day}><h2>{day===today?t("today"):day}</h2>
         <div className="rp-grid">{orders?.map(o=><OrderCard key={o.id} order={o} open={open} history currency={currency}/>)}</div>
       </section>)}
@@ -131,6 +138,16 @@ export function Inbox({ currency }: { currency:string }) {
   const [history,setHistory] = useState(false);
   const [dialog,setDialog] = useState<{order:Order; choice:Choice}|null>(null);
   const [message,setMessage] = useState("");
+  const [warning,setWarning] = useState(false);
+  useEffect(()=>{
+    function showCurrent() {
+      setHistory(false);
+      setMessage("");
+      document.querySelector(".rp-inbox-head")?.scrollIntoView({block:"start"});
+    }
+    window.addEventListener("rappi.inbox",showCurrent);
+    return ()=>window.removeEventListener("rappi.inbox",showCurrent);
+  },[]);
   if (!feed) return <p className="p-5">{t("noAccess")}</p>;
   const open: Open = (order,choice)=>{setMessage(""); setDialog({order,choice});};
   const group = (o:Order) => needsHelp(o) ? "attention" : o.state==="pending" ? "waiting" : o.state==="scheduled" ? "scheduled" : "preparing";
@@ -143,9 +160,9 @@ export function Inbox({ currency }: { currency:string }) {
       <button aria-pressed={!history} onClick={()=>setHistory(false)}>{t("active")} <b>{feed.orders.length}</b></button>
       <button aria-pressed={history} onClick={()=>setHistory(true)}>{t("history")}</button>
     </nav>
-    {message && <div role="status" className="rp-message rp-row">{message}<button type="button" aria-label={t("close")} onClick={()=>setMessage("")}><Icon name="close"/></button></div>}
+    {message && <div role={warning?"alert":"status"} className={"rp-message rp-row"+(warning?" issue":"")}>{message}<button type="button" aria-label={t("close")} onClick={()=>setMessage("")}><Icon name="close"/></button></div>}
     {feed.offline && <p role="alert" className="rp-warning">{t("offline")} <button className="rp-link" onClick={feed.refresh}>{t("retry")}</button></p>}
-    {history ? <History currency={currency} open={open} tenant={feed.restaurantId}/> : <>
+    {history ? <History key={feed.orders.map(o=>o.updatedAt).join()} currency={currency} open={open} tenant={feed.restaurantId}/> : <>
       {["waiting","attention","preparing","scheduled"].map(key=>{
         const orders = feed.orders.filter(o=>group(o)===key);
         return orders.length ? <section key={key}>
@@ -156,6 +173,6 @@ export function Inbox({ currency }: { currency:string }) {
       {!feed.orders.length && <div className="rp-empty"><Icon name="orders" width={36} height={36}/>
         <h2>{t(feed.loading?"loading":"empty")}</h2><p>{t("wait")}</p></div>}
     </>}
-    {dialog && <Decision {...dialog} close={()=>setDialog(null)} report={setMessage}/>}
+    {dialog && <Decision {...dialog} close={()=>setDialog(null)} report={(text,warn)=>{setMessage(text);setWarning(warn);}}/>}
   </div>;
 }

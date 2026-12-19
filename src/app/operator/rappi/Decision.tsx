@@ -39,7 +39,7 @@ function rejection(form: FormData, lines: Item[]) {
 }
 
 export function Decision({ order: o, choice, close, report }: {
-  order: Order; choice: Choice; close: () => void; report: (message: string) => void;
+  order: Order; choice: Choice; close: () => void; report: (message: string, warning: boolean) => void;
 }) {
   const feed = useFeed()!;
   const t = useTranslations("rappi");
@@ -55,6 +55,7 @@ export function Decision({ order: o, choice, close, report }: {
   const resolving = choice.startsWith("yes") || choice.startsWith("no");
   const label = choice === "accept" ? "confirmAccept" : choice === "reject" ? "confirmReject" : resolving ? "confirm" : choice;
   async function submit(form: FormData) {
+    if (changed || expired || feed.offline) return;
     const rejected = choice === "reject" && rejection(form, lines);
     if (rejected === null) { setError("selectItem"); return; }
     const body = resolving ? { action: "resolve", attempt: o.attempt, confirmed: choice.startsWith("yes") }
@@ -65,9 +66,9 @@ export function Decision({ order: o, choice, close, report }: {
         "content-type":"application/json","X-Rappi-Version":o.updatedAt,
       }, body: JSON.stringify(body) });
       const data = await res.json();
-      if (res.ok) report(t(data.state));
+      if (res.ok) report(t(data.state), false);
       else if (res.status === 400) { setError("invalid"); return; }
-      else report(t(["inconclusive","rappi_not_configured","conflict","expired","in_flight"].includes(data.error) ? data.error : "error"));
+      else report(t(["inconclusive","rappi_not_configured","conflict","expired","in_flight"].includes(data.error) ? data.error : "error"), true);
       close();
     } catch { setError("error"); }
     finally { setBusy(false); await feed.refresh(); }
@@ -95,7 +96,7 @@ export function Decision({ order: o, choice, close, report }: {
     </>}
     {choice==="reject" && <>
       <label>{t("reason")}<select name="reason" value={reason} required onChange={e=>{setReason(e.target.value); setError("");}}>
-        <option value="">{t("choose")}</option>{reasons.map(r=><option key={r} value={r}>{t(r)}</option>)}
+        <option value="">{t("choose")}</option>{reasons.map(r=><option key={r} value={r} disabled={r.startsWith("ITEM_") && !lines.some(item=>item.sku || item.id)}>{t(r)}</option>)}
       </select></label>
       {reason.startsWith("ITEM_") && <fieldset><legend>{t("affected")}</legend>
         {lines.map((line,index)=><div key={index}><label className="rp-check">

@@ -9,9 +9,9 @@ export const GET = secureApi(async () => respond(async () => {
     select: {
       externalId: true, orderId: true, cancelledAt: true, cancellation: true,
       store: { select: { storeId: true } },
-      order: { select: { shortCode: true, items: { select: { station: true, nameSnapshot: true, qty: true } } } },
+      order: { select: { shortCode: true, items: { select: { station: true, barSubStation: true, nameSnapshot: true, qty: true } } } },
     },
     orderBy: { cancelledAt: "desc" }, take: 50,
   });
-  return { cancellations };
+  return { cancellations, now: new Date() };
 }));

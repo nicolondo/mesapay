@@ -3,6 +3,7 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getActiveRestaurantId } from "@/lib/activeRestaurant";
 import { formatItemSelections } from "@/lib/modifiers";
+import { hasRappi } from "@/lib/rappi/api";
 import { KitchenBoard } from "./KitchenBoard";
 
 export const dynamic = "force-dynamic";
@@ -50,6 +51,7 @@ export default async function KitchenPage() {
   return (
     <KitchenBoard
       viewerRole={session?.user?.role ?? null}
+      rappi={await hasRappi(tenant)}
       tenantSlug={tenant!.slug}
       serverNow={serverNowMs}
       serviceMode={tenant!.serviceMode}

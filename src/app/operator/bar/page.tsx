@@ -5,6 +5,7 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getActiveRestaurantId } from "@/lib/activeRestaurant";
 import { formatItemSelections } from "@/lib/modifiers";
+import { hasRappi } from "@/lib/rappi/api";
 import { KitchenBoard } from "../kitchen/KitchenBoard";
 import { BarSubTabs } from "./BarSubTabs";
 
@@ -100,6 +101,7 @@ export default async function BarPage({
         serverNow={serverNowMs}
         soundScope={activeSub ?? ""}
         barSubStation={activeSub}
+        rappi={await hasRappi(tenant)}
         tenantSlug={tenant.slug}
         serviceMode={tenant.serviceMode}
         rounds={rounds.map((r) => ({

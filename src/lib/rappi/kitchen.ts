@@ -140,10 +140,34 @@ export async function toKitchen(id: string, store: RappiStore) {
     return { orderId, rounds: [{ roundId: round.id, groups }], consumeStock: row.consumeStock };
   });
   await notifyAutoFiredTickets({ restaurantId, ...result });
+  // Una cancelación puede llegar mientras se encolan las comandas tras el commit.
+  if (await db.rappiOrder.count({ where: { id, state: "cancelled" } })) {
+    await printCancellation(db, restaurantId, result.orderId);
+  }
   if (result.consumeStock) {
     // Si falla, el barrido normal de órdenes pagadas lo reintenta.
     await consumeOrderStock(result.orderId).catch(() => {});
   }
+}
+
+async function printCancellation(tx: Tx, restaurantId: string, orderId: string) {
+  const originals = await tx.printJob.findMany({
+    where: { restaurantId, orderId, kind: "kitchen_ticket", printer: { active: true, restaurantId },
+      NOT: { dedupeKey: { startsWith: "rappi_cancel:" } } },
+    select: { id: true, printerId: true, roundId: true, payload: true, restaurant: { select: { country: true } } },
+  });
+  if (!originals.length) return;
+  const t = await getTranslations({ locale: staffLocaleForCountry(originals[0].restaurant.country), namespace: "rappi" });
+  // Misma estación, destino y ancho de papel que cada comanda emitida.
+  await tx.printJob.createMany({ skipDuplicates: true, data: originals.map(job => {
+    const payload = job.payload as { v: number; ticket: object };
+    return {
+      restaurantId, printerId: job.printerId, roundId: job.roundId, orderId,
+      kind: "kitchen_ticket", dedupeKey: "rappi_cancel:" + job.id,
+      payload: json({ ...payload, ticket: { ...payload.ticket, stationLine: t("cancelPrint"),
+        noticeLine: t("stopPrep"), orderNote: t("stopPrep") } }),
+    };
+  }) });
 }
 
 export async function cancel(tx: Tx, restaurantId: string, row: RappiOrder, reason: string) {
@@ -155,6 +179,7 @@ export async function cancel(tx: Tx, restaurantId: string, row: RappiOrder, reas
   if (!orderId) return;
   await lockOrder(tx, orderId);
   await tx.order.update({ where: { id: orderId, restaurantId, isRappi: true }, data: { status: "cancelled" } });
+  await printCancellation(tx, restaurantId, orderId);
   const cancelled = { cancelledAt: now, cancellationReason: reason };
   const round = await tx.round.update({
     where: { orderId_seq: { orderId, seq: 1 } }, data: { status: "cancelled", ...cancelled },

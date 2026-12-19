@@ -318,6 +318,13 @@ describe("Rappi en PostgreSQL", () => {
     expect(repeat.status).toBe(409);
     expect(await repeat.json()).toEqual({ error: "conflict" });
     await cancel("12");
+    await cancel("12");
+    const notices = await db.printJob.findMany({ where: { orderId, dedupeKey: { startsWith: "rappi_cancel:" } } });
+    expect(notices).toHaveLength(2);
+    for (const notice of notices) expect(notice.payload).toMatchObject({ ticket: {
+      destinationLine: expect.stringContaining("12"), stationLine: expect.stringMatching(/CANCEL/i),
+      noticeLine: expect.any(String),
+    } });
     expect(await db.round.findFirst({ where: { orderId } })).toMatchObject({ status: "cancelled" });
     expect(await db.orderItem.count({ where: { orderId, cancelledAt: null } })).toBe(0);
     session.role = "kitchen";

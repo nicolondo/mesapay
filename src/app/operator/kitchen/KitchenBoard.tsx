@@ -9,6 +9,7 @@ import { useVisibleEventSource } from "@/lib/useVisibleEventSource";
 import { useBatchedRefresh } from "@/lib/useBatchedRefresh";
 import { isRefreshMessage } from "@/lib/liveRefresh";
 import { PlacedByLine } from "@/components/PlacedByLine";
+import { RappiCancellations } from "./RappiCancellations";
 import { NewOrderChime } from "./NewOrderChime";
 import { ServeAllControl, type ServeAllOutcome } from "./ServeAllControl";
 import { cancellationRequiresAdmin } from "@/lib/orders/cancellationPolicy";
@@ -99,6 +100,7 @@ const NEXT_STATUS: Record<KitchenStatus, KitchenStatus | null> = {
 };
 
 export function KitchenBoard({
+  rappi = false,
   tenantSlug,
   serviceMode,
   rounds,
@@ -108,6 +110,7 @@ export function KitchenBoard({
   barSubStation = null,
   viewerRole = null,
 }: {
+  rappi?: boolean;
   tenantSlug: string;
   serviceMode: "table" | "counter";
   rounds: Round[];
@@ -150,9 +153,10 @@ export function KitchenBoard({
   useVisibleEventSource(
     `/api/tenant/${tenantSlug}/events`,
     (es) => es.addEventListener("message", (event) => {
+      if (rappi && event.data.includes("order.round_cancelled")) window.dispatchEvent(new Event("rappi.cancelled"));
       if (isRefreshMessage(event.data)) refreshBoard();
     }),
-    refreshBoard,
+    () => { refreshBoard(); if (rappi) window.dispatchEvent(new Event("rappi.cancelled")); },
   );
 
   async function advanceItems(itemIds: string[], to: KitchenStatus) {
@@ -561,6 +565,7 @@ export function KitchenBoard({
     <>
       {/* Pitido agudo cuando entra un pedido nuevo (ronda nunca vista en
           esta página) + control para activarlo/silenciarlo y probarlo. */}
+      {rappi && <RappiCancellations slug={tenantSlug} station={boardMode} sub={barSubStation}/>}
       <NewOrderChime
         board={boardMode}
         itemIds={rounds.flatMap((r) => r.items.map((i) => i.id))}

@@ -1,7 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
+import { SortHeaderButton } from "@/components/table/SortableTh";
+import { useClientTableSort } from "@/hooks/useClientTableSort";
+import { CHART_SORT_COLUMNS, sortChartHierarchy, type ChartSortColumn } from "@/lib/erp/chartHierarchySort";
+import { MobileTableSort } from "@/components/table/MobileTableSort";
+import { CHART_TYPE_KEY, filterChartTree } from "@/lib/erp/chartLabels";
+import { ExportMenu } from "@/components/export/ExportMenu";
+import { writeSortParams } from "@/lib/tableSort";
 
 type ImportIssue = {
   line: number;
@@ -46,10 +53,11 @@ const EMPTY_FORM: NewAccountForm = { parentCode: "", code: "", name: "" };
  * Plan de cuentas (PUC NIIF Grupo 2): catálogo jerárquico del comercio con
  * alta y edición de cuentas una por una (auxiliares con traslado de
  * movimientos), sugerencia con IA, importación del PUC del contador (CSV
- * pegado, aditivo) y export CSV reimportable.
+ * pegado, aditivo) y exportación a Excel (reimportable) o PDF.
  */
 export function PlanCuentasTab() {
   const t = useTranslations("opErp");
+  const locale = useLocale();
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [err, setErr] = useState(false);
   const [q, setQ] = useState("");
@@ -300,23 +308,37 @@ export function PlanCuentasTab() {
   }
 
   // Filtro por código/nombre que conserva las agrupadoras padres del match.
+  const { sort, setSort, toggle: toggleSort } = useClientTableSort<ChartSortColumn>();
+  const chartSortCols = useMemo(
+    () =>
+      CHART_SORT_COLUMNS.map((key) => ({
+        key,
+        label: {
+          code: t("chartCodeLabel"),
+          name: t("chartNameLabel"),
+          type: t("chartColType"),
+        }[key],
+      })),
+    [t],
+  );
+  const chartSortColsMobile = useMemo(() => chartSortCols.filter((c) => c.key !== "type"), [chartSortCols]);
   const filtered = useMemo(() => {
     if (!accounts) return [];
-    const term = q.trim().toLowerCase();
-    if (!term) return accounts;
-    const keep = new Set<string>();
-    for (const a of accounts) {
-      if (a.code.includes(term) || a.name.toLowerCase().includes(term)) {
-        keep.add(a.code);
-        let p = a.parentCode;
-        while (p) {
-          keep.add(p);
-          p = byCode.get(p)?.parentCode ?? null;
-        }
-      }
-    }
-    return accounts.filter((a) => keep.has(a.code));
-  }, [accounts, q, byCode]);
+    const base = filterChartTree(accounts, q);
+    // «Tipo» se ordena por la etiqueta que se lee, en el idioma activo.
+    return sortChartHierarchy(base, sort, {
+      locale,
+      typeLabel: (type) => t(TYPE_KEY[type] ?? "ctypeOther"),
+    });
+  }, [accounts, q, sort, locale, t]);
+  // El archivo sale con la búsqueda y el orden de la tabla.
+  const exportHref = useMemo(() => {
+    const sp = new URLSearchParams();
+    if (q.trim()) sp.set("q", q.trim());
+    writeSortParams(sp, sort);
+    const qs = sp.toString();
+    return `${CHART_URL}/export${qs ? `?${qs}` : ""}`;
+  }, [q, sort]);
 
   if (err) {
     return <div className="text-sm text-danger">{t("cuentasError")}</div>;
@@ -352,13 +374,7 @@ export function PlanCuentasTab() {
         >
           {t("chartImportOpen")}
         </button>
-        <a
-          href={`${CHART_URL}/export`}
-          download="plan-de-cuentas.csv"
-          className="mp-btn mp-btn--ghost mp-btn--sm"
-        >
-          {t("chartExportCta")}
-        </a>
+        <ExportMenu href={exportHref} align="start" />
       </div>
 
       {notice && <p className="text-xs text-op-text">{notice}</p>}
@@ -576,6 +592,29 @@ export function PlanCuentasTab() {
         className="w-full min-h-[44px] px-4 rounded-full border border-op-border bg-op-surface text-sm focus:outline-none focus:border-op-text/40"
       />
       <div className="rounded-2xl border border-op-border bg-op-surface overflow-hidden">
+        {/* El plan es un árbol con sangría, no una tabla: no hay columnas que
+            alinear. En sm+ una barra «Ordenar por» con los tres criterios; en
+            el celular el selector, sin «Tipo» (ahí la etiqueta no se ve). */}
+        <MobileTableSort sort={sort} columns={chartSortColsMobile} hideAbove="sm" onSortChange={setSort} />
+        <div
+          role="group"
+          aria-labelledby="chart-sort-label"
+          className="hidden sm:flex flex-wrap items-center gap-2 px-3 py-2 border-b border-op-border bg-op-bg/80"
+        >
+          <span id="chart-sort-label" className="font-mono text-[10px] uppercase tracking-wider text-op-muted">
+            {t("tableSortMobileLabel")}
+          </span>
+          {chartSortCols.map((c) => (
+            <SortHeaderButton
+              key={c.key}
+              variant="chip"
+              column={c.key}
+              label={c.label}
+              sort={sort}
+              onSort={toggleSort}
+            />
+          ))}
+        </div>
         <ul className="divide-y divide-op-border/50">
           {filtered.map((a) => {
             const typeLabel = t(TYPE_KEY[a.type] ?? "ctypeOther");
@@ -741,11 +780,4 @@ const AI_WARN_KEY: Record<string, string> = {
   parent_postable: "chartAiWarn_parent_postable",
 };
 
-const TYPE_KEY: Record<string, string> = {
-  activo: "ctypeActivo",
-  pasivo: "ctypePasivo",
-  patrimonio: "ctypePatrimonio",
-  ingreso: "ctypeIngreso",
-  gasto: "ctypeGasto",
-  costo: "ctypeCosto",
-};
+const TYPE_KEY = CHART_TYPE_KEY;

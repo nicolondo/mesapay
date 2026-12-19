@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import {
   PAYMENT_METHOD_CATALOG,
+  opAdminPaymentMethodDescription,
+  opAdminPaymentMethodLabel,
   type PaymentMethodSlug,
 } from "@/lib/paymentMethods";
 
@@ -100,8 +102,6 @@ export function PaymentMethodsPanel({
           const on = enabled.has(m.slug);
           // Los medios nuevos traen sus textos en el catálogo de idiomas
           // (`opAdmin.pm_<slug>_*`); los de siempre, en PAYMENT_METHOD_CATALOG.
-          const labelKey = `pm_${m.slug}_label`;
-          const descriptionKey = `pm_${m.slug}_description`;
           // Bre-B exige las llaves de su comercio: sin ellas no se prende
           // (apagarlo siempre se puede).
           const locked = m.requires === "bre_b_credentials" && !breBCredentials && !on;
@@ -112,7 +112,7 @@ export function PaymentMethodsPanel({
             >
               <div className="min-w-0 flex-1">
                 <div className="text-sm font-medium flex flex-wrap items-center gap-2">
-                  <span>{t.has(labelKey) ? t(labelKey) : m.label}</span>
+                  <span>{opAdminPaymentMethodLabel(t, m)}</span>
                   {m.defaultOff && (
                     <span className="px-2 h-5 inline-flex items-center rounded-full bg-[#C98A2E]/20 text-[#8F6828] text-[10px] font-medium">
                       {t("pmBetaBadge")}
@@ -120,7 +120,7 @@ export function PaymentMethodsPanel({
                   )}
                 </div>
                 <div className="text-[12px] text-op-muted mt-0.5">
-                  {t.has(descriptionKey) ? t(descriptionKey) : m.description}
+                  {opAdminPaymentMethodDescription(t, m)}
                 </div>
                 {m.requires === "bre_b_credentials" && !breBCredentials && (
                   <div className="text-[12px] text-op-muted mt-1">
@@ -135,7 +135,7 @@ export function PaymentMethodsPanel({
                 type="button"
                 role="switch"
                 aria-checked={on}
-                aria-label={t.has(labelKey) ? t(labelKey) : m.label}
+                aria-label={opAdminPaymentMethodLabel(t, m)}
                 disabled={locked}
                 onClick={() => toggle(m.slug)}
                 className={

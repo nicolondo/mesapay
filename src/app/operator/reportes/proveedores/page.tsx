@@ -24,7 +24,7 @@ import { fmtIsoDate } from "../_components/fmt";
 import { PrintButton } from "../_components/PrintButton";
 import { CardFacts, CardTotal, ReportCards, ReportTable } from "../_components/ReportCards";
 import { EmptyNote, FilterField, ReportFilterForm, ReportShell, StatTile } from "../_components/ReportShell";
-import { SplitDownload } from "../_components/SplitDownload";
+import { ExportMenu } from "@/components/export/ExportMenu";
 import { PeriodFields } from "./PeriodFields";
 
 export const dynamic = "force-dynamic";
@@ -237,11 +237,7 @@ export default async function SupplierReportPage({ searchParams }: { searchParam
       }
       actions={
         <>
-          <SplitDownload
-            main={{ href: `${API}${qs({ ...exportParams, format: "xlsx" })}`, label: t("downloadExcel") }}
-            items={[{ label: t("downloadCsv"), href: `${API}${qs({ ...exportParams, format: "csv" })}` }]}
-            moreLabel={t("downloadMore")}
-          />
+          <ExportMenu href={`${API}${qs(exportParams)}`} />
           <PrintButton />
         </>
       }

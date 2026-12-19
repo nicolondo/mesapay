@@ -11,8 +11,8 @@ import { fmtIsoDate } from "../_components/fmt";
 import { PrintButton } from "../_components/PrintButton";
 import { ReportPeriod } from "../_components/ReportPeriod";
 import {
-  CsvButton,
-  csvHref,
+  ExportButton,
+  reportExportHref,
   EmptyNote,
   FilterField,
   ReportCheck,
@@ -114,7 +114,7 @@ export default async function LibroMayorPage({ searchParams }: { searchParams: S
       }
       actions={
         <>
-          <CsvButton href={csvHref("/api/operator/reports/general-ledger", filterParams)} />
+          <ExportButton href={reportExportHref("/api/operator/reports/general-ledger", filterParams)} />
           <PrintButton />
         </>
       }

@@ -81,10 +81,13 @@ export function InventarioClient({
   initial,
   currency,
   initialTab = "stock",
+  initialMovementIngredient = null,
 }: {
   initial: StockRow[];
   currency: string;
   initialTab?: Tab;
+  /** `?insumo=<id>`, ya validado por la página (con su nombre): filtro inicial de Movimientos. */
+  initialMovementIngredient?: { id: string; name: string } | null;
 }) {
   const t = useTranslations("opErp");
   const router = useRouter();
@@ -104,7 +107,7 @@ export function InventarioClient({
 
   // Movimientos: filtro por insumo (lo fija «Ver movimientos») y versión
   // para invalidar lo cargado cuando se registra algo nuevo.
-  const [movementIngredient, setMovementIngredient] = useState<string | null>(null);
+  const [movementIngredient, setMovementIngredient] = useState<string | null>(initialMovementIngredient?.id ?? null);
   const [movementsVersion, setMovementsVersion] = useState(0);
 
   // Conteos.
@@ -324,7 +327,16 @@ export function InventarioClient({
             key={movementIngredient ?? "all"}
             ingredients={rows}
             ingredientId={movementIngredient}
-            onIngredientChange={setMovementIngredient}
+            ingredientName={initialMovementIngredient?.id === movementIngredient ? initialMovementIngredient.name : null}
+            onIngredientChange={(id) => {
+              setMovementIngredient(id);
+              // El filtro que llegó por `?insumo=` deja de valer al cambiarlo.
+              const url = new URL(window.location.href);
+              if (url.searchParams.has("insumo")) {
+                url.searchParams.delete("insumo");
+                window.history.replaceState(null, "", url);
+              }
+            }}
             version={movementsVersion}
             currency={currency}
           />

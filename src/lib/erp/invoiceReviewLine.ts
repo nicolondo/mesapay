@@ -2,6 +2,8 @@ import { DEFAULT_INPUT_UNIT, DISPLAY_UNITS, toBaseQty, type MeasureKind } from "
 import { invoiceLineAmounts, type InvoiceAmountKind, type InvoiceTaxBasis } from "./invoiceAmounts";
 import { discountAmountCents, hasDiscount, parseDiscountInput, resolveOrderDiscounts, toPersistedDiscount, type DiscountInput } from "./purchaseDiscount";
 import { lineTaxCents } from "./purchaseTax";
+import type { IngredientCandidate } from "./ingredientCandidates";
+import type { AiConfidence, AiVerdict } from "./invoiceCandidateAiShared";
 
 type SuggestedPresentation = {
   supplierItemId: string;
@@ -18,6 +20,18 @@ export type InvoiceReviewLine = {
   manuallySelected?: boolean;
   matchSource?: "alias" | "name";
   aliasUnavailable?: boolean;
+  /** Insumos parecidos que propuso el buscador (también archivados). */
+  candidates?: IngredientCandidate[];
+  /** Hay parecidos: una persona debe elegir uno, buscar otro o decir «es nuevo». */
+  pendingDecision?: boolean;
+  /** «Es un insumo nuevo» elegido explícitamente frente a parecidos. */
+  confirmedNew?: boolean;
+  /** Parecidos confirmados como distintos (viajan al servidor con «es nuevo»). */
+  acknowledgedIds?: string[];
+  /** Recomendación de la IA para esta línea (solo informativa: decide una persona). */
+  aiSuggestion?: { verdict: AiVerdict; ingredientId: string | null; confidence: AiConfidence; reason: string } | null;
+  /** Otras líneas nuevas (por `key`) confirmadas como insumos distintos de esta. */
+  distinctFromKeys?: number[];
   // Insumo: existente (id) o nuevo (id null + nombre + measureKind).
   ingredientId: string | null;
   ingredientName: string;

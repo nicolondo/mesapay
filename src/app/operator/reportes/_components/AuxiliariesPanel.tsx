@@ -1,5 +1,7 @@
 "use client";
 
+import { ExportMenu } from "@/components/export/ExportMenu";
+import { isInstantDocKind, taxRowDay } from "@/lib/dates/exportDay";
 import Link from "next/link";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
@@ -29,7 +31,7 @@ import { StatusIcon } from "./StatusBadge";
  *    cifra del renglón padre: cuadra ✓ o no cuadra (no debería pasar).
  *  · Enlaces: el número del documento abre el documento fuente; el
  *    comprobante abre el asiento del libro.
- *  · Descarga CSV / Excel de las filas del renglón.
+ *  · Exportar (Excel o PDF) de las filas del renglón.
  */
 type AuxResponse = {
   kind: "docs" | "ledger" | "check";
@@ -136,10 +138,10 @@ export function AuxiliariesPanel({
     if (!r.dateIso) return "—";
     // Instantes (factura, pedido, compra): fecha y hora de Bogotá. Días
     // (asientos, notas por fecha fiscal, gastos): el día tal cual.
-    if (r.kind === "doc" && (r.docKind === "invoice" || r.docKind === "order" || r.docKind === "purchase")) {
+    if (r.kind === "doc" && isInstantDocKind(r.docKind)) {
       return formatDate(r.dateIso, { locale, dateStyle: "medium", timeStyle: "short" });
     }
-    return fmtIsoDate(r.dateIso.length === 10 ? r.dateIso : r.dateIso.slice(0, 10), locale);
+    return fmtIsoDate(taxRowDay(r.dateIso)!, locale);
   };
   const flags = (r: AuxRow) =>
     r.flags?.length ? (
@@ -381,12 +383,7 @@ export function AuxiliariesPanel({
               </button>
             </>
           )}
-          <a className="mp-btn mp-btn--ghost mp-btn--sm" href={`${endpoint}?${qs({ ...query, nodo: nodeId, format: "xlsx" })}`} download>
-            {t("exportXlsx")}
-          </a>
-          <a className="mp-btn mp-btn--ghost mp-btn--sm" href={`${endpoint}?${qs({ ...query, nodo: nodeId, format: "csv" })}`} download>
-            {t("exportCsv")}
-          </a>
+          <ExportMenu href={`${endpoint}?${qs({ ...query, nodo: nodeId })}`} />
         </span>
       </div>
     </div>

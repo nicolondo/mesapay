@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { formatMoney } from "@/lib/format";
 import type { Locale } from "@/i18n/config";
 import { JournalLineCard } from "./DiarioTab";
+import { ExportMenu } from "@/components/export/ExportMenu";
 
 type Line = { code: string; name: string; amountCents: number };
 type TrialRow = {
@@ -82,7 +83,10 @@ export function EstadosTab({
 
   return (
     <div className="space-y-4">
-      <p className="text-xs text-op-muted">{t("stIntro")}</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <p className="min-w-0 flex-1 text-xs text-op-muted">{t("stIntro")}</p>
+        <ExportMenu href={`/api/operator/accounting/statements/export?month=${month}`} />
+      </div>
 
       {/* Estado de Resultados */}
       <Section title={t("stIncome")}>

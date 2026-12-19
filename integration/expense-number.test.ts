@@ -5,7 +5,8 @@ import path from "node:path";
 import { db } from "../src/lib/db";
 import { GET as listExpenses, POST as createExpense } from "../src/app/api/operator/expenses/route";
 import { DELETE as deleteExpense, GET as getExpense, PATCH as patchExpense } from "../src/app/api/operator/expenses/[id]/route";
-import { GET as exportCsv } from "../src/app/api/operator/accounting/export/route";
+import { GET as exportBook } from "../src/app/api/operator/accounting/export/route";
+import { dataRows, headerRow, xlsxSheets } from "../src/test/exportResponse";
 import { POST as runRecurring } from "../src/app/api/cron/recurring-expenses/route";
 import { loadExpenseList, parseExpenseListParams } from "../src/lib/erp/expenseList";
 import { ensureChartOfAccounts } from "../src/lib/erp/ledger";
@@ -24,7 +25,10 @@ vi.mock("../src/lib/erp/access", () => ({
   getErpContext: async () => ({ restaurantId: scope.restaurantId, country: "CO", userId: null }),
   isDenied: () => false,
 }));
-vi.mock("next-intl/server", () => ({ getTranslations: async () => (key: string) => key }));
+vi.mock("next-intl/server", () => ({
+  getLocale: async () => "es",
+  getTranslations: async () => Object.assign((key: string) => key, { has: () => false }),
+}));
 const database = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
 if (!["localhost", "127.0.0.1"].includes(database.hostname) || !/^\/mesapay_.*(?:test|validation)$/.test(database.pathname)) {
   throw new Error("Isolated local database required");
@@ -292,14 +296,14 @@ describe("lista filtrada: búsqueda, filtros, páginas y totales en el servidor"
     expect([...dates].sort((a, b) => b - a)).toEqual(dates);
   });
 
-  it("el CSV de la lista filtrada trae el consecutivo y sólo lo filtrado", async () => {
-    const res = await exportCsv(new Request(`http://localhost/api/operator/accounting/export?book=expenses&fechas=todas&supplier=${cerezos}`));
+  it("el Excel de la lista filtrada trae el consecutivo y sólo lo filtrado", async () => {
+    const res = await exportBook(new Request(`http://localhost/api/operator/accounting/export?book=expenses&fechas=todas&supplier=${cerezos}&format=xlsx`));
     expect(res.status).toBe(200);
-    const text = await res.text();
-    const lines = text.replace(/^﻿/, "").trim().split(/\r?\n/);
-    expect(lines[0]!.startsWith("csvExpenseNumber")).toBe(true);
-    expect(lines).toHaveLength(3);
-    expect(lines.slice(1).every((l) => /^G-\d{4}/.test(l) && l.includes("Inmobiliaria Los Cerezos"))).toBe(true);
-    expect(res.headers.get("content-disposition")).toContain("mesapay-expenses.csv");
+    expect(res.headers.get("content-disposition")).toMatch(/filename="[a-z0-9-]+\.xlsx"/);
+    const [sheet] = await xlsxSheets(res);
+    expect(headerRow(sheet!)[0]).toBe("csvExpenseNumber");
+    const rows = dataRows(sheet!).filter((r) => typeof r[0] === "string" && /^G-\d{4}/.test(r[0] as string));
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => r.includes("Inmobiliaria Los Cerezos"))).toBe(true);
   });
 });

@@ -72,9 +72,13 @@ describe("exact supplier invoice aliases", () => {
   it("never carries an alias across suppliers", () => {
     const second = { id: "supplier-2", name: "Otro proveedor", nit: "123" };
     const result = matchInvoice(invoice({ supplierNit: "123", supplierName: second.name }), context({ suppliers: [supplier, second] }));
+    // «Gordons» (una palabra) frente a «GORDONS DRY 700ML» ya no se empareja
+    // solo: queda por decidir con ese candidato primero.
     expect(result.lines[0]).toMatchObject({
-      matchSource: "name", ingredient: { kind: "matched", ingredient: guessed }, suggestedPresentation: null,
+      decision: "decide", ingredient: { kind: "suggest_create" }, suggestedPresentation: null,
     });
+    expect(result.lines[0].matchSource).toBeUndefined();
+    expect(result.lines[0].candidates?.[0]?.id).toBe(guessed.id);
   });
 
   it.each([
@@ -82,8 +86,9 @@ describe("exact supplier invoice aliases", () => {
     { supplierNit: "999999999", supplierName: supplier.name },
   ])("does not learn or apply aliases from fuzzy or contradictory supplier evidence: %j", (evidence) => {
     const result = matchInvoice(invoice(evidence), context());
-    expect(result.lines[0].matchSource).toBe("name");
-    expect(result.lines[0].ingredient).toEqual({ kind: "matched", ingredient: guessed });
+    expect(result.lines[0].matchSource).not.toBe("alias");
+    expect(result.lines[0].decision).toBe("decide");
+    expect(result.lines[0].candidates?.[0]?.id).toBe(guessed.id);
   });
 
   it("does not apply an alias when the NIT identifies multiple suppliers", () => {
@@ -116,7 +121,8 @@ describe("exact supplier invoice aliases", () => {
     const result = matchInvoice(invoice({ lines: [line({ description: "GORDONS DRY 1.2 L" })] }), context({
       aliases: [{ supplierId: supplier.id, ingredientId: selected.id, normalizedDescription: "gordons dry 1/2 l" }],
     }));
-    expect(result.lines[0].matchSource).toBe("name");
+    expect(result.lines[0].matchSource).not.toBe("alias");
+    expect(result.lines[0].ingredient.kind).toBe("suggest_create");
   });
 
   it.each([null, "archived-or-foreign-id"])("suppresses heuristic fallback for an unusable saved ingredient: %s", (ingredientId) => {
@@ -124,8 +130,8 @@ describe("exact supplier invoice aliases", () => {
       aliases: [{ supplierId: supplier.id, ingredientId, normalizedDescription: "gordons dry 700ml" }],
     }));
     expect(result.lines[0]).toMatchObject({
-      aliasUnavailable: true, ingredient: { kind: "suggest_create", name: "GORDONS DRY 700ML" },
-      suggestedPresentation: null,
+      aliasUnavailable: true, ingredient: { kind: "suggest_create", name: "Gordons DRY 700 ml" },
+      suggestedPresentation: null, decision: "decide",
     });
     expect(result.lines[0].matchSource).toBeUndefined();
   });
@@ -138,8 +144,16 @@ describe("exact supplier invoice aliases", () => {
   });
 
   it("keeps old matching contexts compatible without aliases", () => {
-    const result = matchInvoice(invoice(), { suppliers: [supplier], ingredients: [guessed], priceList: [] });
-    expect(result.lines[0]).toMatchObject({ matchSource: "name", ingredient: { kind: "matched", ingredient: guessed } });
+    const exact = { ...guessed, name: "Gordons Dry 700ml" };
+    const result = matchInvoice(invoice(), { suppliers: [supplier], ingredients: [exact], priceList: [] });
+    expect(result.lines[0]).toMatchObject({ matchSource: "name", decision: "auto", ingredient: { kind: "matched", ingredient: exact } });
+  });
+
+  it("never auto-matches an archived ingredient nor exposes its active flag", () => {
+    const archived = { ...guessed, name: "Gordons Dry 700ml", active: false };
+    const result = matchInvoice(invoice(), { suppliers: [supplier], ingredients: [archived], priceList: [] });
+    expect(result.lines[0]).toMatchObject({ decision: "decide", ingredient: { kind: "suggest_create" } });
+    expect(result.lines[0].candidates).toEqual([expect.objectContaining({ id: archived.id, active: false })]);
   });
 });
 
@@ -147,12 +161,18 @@ describe("invoice matching compatibility", () => {
   it("suggests new suppliers and ingredients while flagging low confidence", () => {
     const result = matchInvoice(invoice({ supplierName: null, supplierNit: null, lines: [line({ confidence: 0.4 })] }), context({ suppliers: [], ingredients: [] }));
     expect(result.supplier).toEqual({ kind: "suggest_create", name: "", nit: null });
-    expect(result.lines[0]).toMatchObject({ lowConfidence: true, ingredient: { kind: "suggest_create", name: "GORDONS DRY 700ML" } });
+    expect(result.lines[0]).toMatchObject({
+      lowConfidence: true, decision: "new", candidates: [], cleanName: "Gordons DRY 700 ml",
+      ingredient: { kind: "suggest_create", name: "Gordons DRY 700 ml" },
+    });
   });
 
-  it("matches reordered meaningful name tokens but does not match empty or tiny tokens", () => {
+  it("proposes reordered names without auto-matching, and nothing for empty or tiny tokens", () => {
     const ingredients = [{ ...selected, name: "Aceite Oliva" }];
-    expect(matchInvoice(invoice({ lines: [line({ description: "Oliva virgen Aceite" })] }), context({ ingredients, aliases: [] })).lines[0].matchSource).toBe("name");
+    // Otro orden y una palabra de más: por decidir con ese candidato, nunca solo.
+    const reordered = matchInvoice(invoice({ lines: [line({ description: "Oliva virgen Aceite" })] }), context({ ingredients, aliases: [] })).lines[0];
+    expect(reordered).toMatchObject({ decision: "decide", ingredient: { kind: "suggest_create" } });
+    expect(reordered.candidates?.[0]?.id).toBe(selected.id);
     for (const description of ["", "a 1", "Pan blanco"]) {
       expect(matchInvoice(invoice({ lines: [line({ description })] }), context({ ingredients, aliases: [] })).lines[0].ingredient.kind).toBe("suggest_create");
     }

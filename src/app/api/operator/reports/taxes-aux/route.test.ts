@@ -84,18 +84,15 @@ vi.mock("@/lib/erp/reports/taxesDrillQueries", () => ({
   loadDianCreditNotes: vi.fn(async () => []),
   loadSaleTaxTrendDocs: vi.fn(async () => []),
 }));
-vi.mock("next-intl/server", () => ({
-  getLocale: vi.fn(async () => "es"),
-  getTranslations: vi.fn(async (ns: string) => {
-    const t = (key: string, params?: Record<string, unknown>) =>
-      params ? `[${ns}.${key} ${Object.values(params).join("|")}]` : `[${ns}.${key}]`;
-    t.has = () => true;
-    return t;
-  }),
-}));
+// Catálogo REAL: una clave que no exista en messages/es.json hace fallar la prueba.
+vi.mock("next-intl/server", async () => (await import("@/test/strictIntl")).strictIntlServer());
+
+vi.mock("@/lib/db", () => ({ db: { restaurant: { findUnique: async () => exportTenant } } }));
 
 import { clearTaxesDrillCache } from "@/lib/erp/reports/taxesDrillReport";
+import { dataRows, exportTenant, headerRow, pdfText, xlsxSheets } from "@/test/exportResponse";
 import { GET } from "./route";
+import es from "../../../../../../messages/es.json";
 
 function get(query: string): Promise<Response> {
   const req = new Request(`http://localhost/api/operator/reports/taxes-aux${query}`);
@@ -159,7 +156,7 @@ describe("gate y validación", () => {
     "?desde=2026-02-31&nodo=inc-ventas-8",
     "?desde=2026-08-01&hasta=2026-08-31&nodo=inc-ventas-8&size=500",
     "?desde=2026-08-01&hasta=2026-08-31&nodo=inc-ventas-8&page=0",
-    "?desde=2026-08-01&hasta=2026-08-31&nodo=inc-ventas-8&format=pdf",
+    "?desde=2026-08-01&hasta=2026-08-31&nodo=inc-ventas-8&format=docx",
     "?desde=2026-08-01&hasta=2026-08-31&nodo=todo",
     "?desde=2026-08-31&hasta=2026-08-01&nodo=inc-ventas-8",
   ])("400 con %s", async (q) => {
@@ -224,13 +221,15 @@ describe("JSON paginado", () => {
     expect(j.rows).toHaveLength(1);
   });
 
-  it("el período llega a las consultas: ventas y compras hasta el fin del último día de negocio", async () => {
+  it("el período llega a las consultas: ventas y compras por día de negocio (del 1 a las 05:00 al 1 siguiente a las 05:00), el libro por día calendario", async () => {
     await get("?desde=2026-08-01&hasta=2026-08-31&nodo=inc-ventas-8");
-    expect(h.state.calls.find((c) => c.fn === "sales")).toEqual({
-      fn: "sales",
-      from: "2026-08-01T00:00:00.000Z",
-      to: "2026-09-01T10:00:00.000Z",
-    });
+    for (const fn of ["sales", "purchases"]) {
+      expect(h.state.calls.find((c) => c.fn === fn)).toEqual({
+        fn,
+        from: "2026-08-01T10:00:00.000Z",
+        to: "2026-09-01T10:00:00.000Z",
+      });
+    }
     expect(h.state.calls.find((c) => c.fn === "ledger")).toEqual({
       fn: "ledger",
       from: "2026-08-01T00:00:00.000Z",
@@ -257,34 +256,68 @@ describe("JSON paginado", () => {
 });
 
 describe("exportación", () => {
-  it("CSV de un renglón con BOM, `;` y coma decimal", async () => {
+  it("CSV retirado: 410 explícito", async () => {
     const r = await get("?desde=2026-08-01&hasta=2026-08-31&nodo=inc-ventas-8&format=csv");
+    expect(r.status).toBe(410);
+  });
+
+  it("Excel de un renglón: cabecera del comercio, filas con importes numéricos", async () => {
+    const r = await get("?desde=2026-08-01&hasta=2026-08-31&nodo=inc-ventas-8&format=xlsx");
     expect(r.status).toBe(200);
     expect(r.headers.get("Content-Disposition")).toBe(
-      'attachment; filename="impuestos-auxiliares-2026-08-01-a-2026-08-31-inc-ventas-8.csv"',
+      'attachment; filename="impuestos-auxiliares-2026-08-01-a-2026-08-31-inc-ventas-8-casa-teresita.xlsx"',
     );
-    const bytes = new Uint8Array(await r.arrayBuffer());
-    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
-    const body = new TextDecoder().decode(bytes);
-    expect(body).toContain("[opImpuestosRep.xlsxAux]");
-    expect(body).toContain("FE1;");
-    expect(body).toContain(";8,00;");
+    const [sheet] = await xlsxSheets(r);
+    expect(sheet!.name).toBe("Auxiliares");
+    expect(sheet!.rows[0]![0]).toBe("Casa Teresita");
+    const rows = dataRows(sheet!);
+    expect(rows.some((row) => row.includes("FE1"))).toBe(true);
+    expect(rows.some((row) => row.includes(8))).toBe(true);
+    expect(headerRow(sheet!).length).toBeGreaterThan(3);
+    // Factura: la fecha (fecha de verdad) y al lado su HORA de Bogotá, como la pantalla.
+    expect(headerRow(sheet!).slice(0, 2)).toEqual([es.opReportDrill.colDate, es.opReportDrill.colTime]);
+    const fe1 = rows.find((row) => row.includes("FE1"))!;
+    expect(fe1[0]).toBeInstanceOf(Date);
+    expect(fe1[1]).toMatch(/^\d{2}:\d{2}$/);
+    // Con hora de corte 5, la cabecera dice de qué hora a qué hora va cada día.
+    const head = sheet!.rows.slice(0, 6).flat().map(String).join(" ");
+    expect(head).toContain(es.opImpuestosRep.businessDayLabel);
+    expect(head).toMatch(/5:00\s?a\.\s?m\./);
   });
 
   it("Excel de todo el despliegue: resumen, documentos, libro y revisiones", async () => {
     const r = await get("?desde=2026-08-01&hasta=2026-08-31&nodo=todo&format=xlsx");
     expect(r.status).toBe(200);
     expect(r.headers.get("Content-Type")).toContain("spreadsheetml");
-    const ExcelJS = (await import("exceljs")).default;
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(Buffer.from(await r.arrayBuffer()) as unknown as ArrayBuffer);
-    // Excel no admite «[]» en el nombre de la hoja: el rótulo de prueba sale sin ellos.
-    expect(wb.worksheets.map((w) => w.name)).toEqual([
-      "opImpuestosRep.xlsxSummary",
-      "opImpuestosRep.xlsxDocs",
-      "opImpuestosRep.xlsxLedger",
-      "opImpuestosRep.xlsxChecks",
-    ]);
-    expect(wb.worksheets[1]!.rowCount).toBe(8);
+    const sheets = await xlsxSheets(r);
+    expect(sheets.map((w) => w.name)).toEqual(["Resumen", "Documentos", "Libro", "Revisar"]);
+    // Las mismas 7 filas de documentos que antes (8 con el encabezado).
+    expect(dataRows(sheets[1]!)).toHaveLength(7);
+  });
+
+  it("PDF de todo el despliegue", async () => {
+    const r = await get("?desde=2026-08-01&hasta=2026-08-31&nodo=todo&format=pdf");
+    expect(r.headers.get("Content-Type")).toBe("application/pdf");
+    const { text } = await pdfText(r);
+    expect(text).toContain("Impuestos del período");
+    expect(text).toContain("Documentos");
+  });
+});
+
+describe("sin datos", () => {
+  it("período sin impuestos: todas las hojas con encabezados y «sin datos»; el PDF lo dice", async () => {
+    h.state.sales = [];
+    h.state.purchases = [];
+    h.state.expenses = [];
+    h.state.lines = [];
+    h.state.orders = [];
+    h.state.entries = [];
+    const sheets = await xlsxSheets(await get("?desde=2026-08-01&hasta=2026-08-31&nodo=todo&format=xlsx"));
+    expect(sheets.length).toBeGreaterThan(0);
+    for (const sheet of sheets) {
+      expect(headerRow(sheet).filter(Boolean).length).toBeGreaterThan(0);
+      expect(dataRows(sheet).flat()).toContain("Sin datos para este periodo.");
+    }
+    expect((await pdfText(await get("?desde=2026-08-01&hasta=2026-08-31&nodo=todo&format=pdf"))).text).toContain("Sin datos para este periodo.");
   });
 });

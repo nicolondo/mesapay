@@ -197,31 +197,6 @@ export const CHART_CSV_HEADER = [
   "active",
 ] as const;
 
-/**
- * Export del plan en el mismo dialecto que acepta `parseChartCsv` al
- * importar: separador `;`, BOM, encabezado con nombres que el importador
- * reconoce, `true`/`false` en las banderas. Lo que sale de acá se puede
- * volver a pegar en "Importar plan de cuentas" sin perder nada.
- */
-export function chartToCsv(accounts: readonly PlanAccount[]): string {
-  const esc = (v: string) =>
-    /[;"\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
-  const lines = [
-    CHART_CSV_HEADER.join(";"),
-    ...accounts.map((a) =>
-      [
-        a.code,
-        esc(a.name),
-        a.type,
-        a.nature,
-        a.postable ? "true" : "false",
-        a.active ? "true" : "false",
-      ].join(";"),
-    ),
-  ];
-  return `﻿${lines.join("\r\n")}\r\n`;
-}
-
 // ───────────────────────── Funciones de DB ─────────────────────────
 
 type LedgerAccountRow = {
@@ -319,6 +294,8 @@ export async function createAccount(
         const byCode = { where: { restaurantId, accountCode: parent.code } };
         const toChild = { accountCode: created.code };
         await tx.expense.updateMany({ ...byCode, data: toChild });
+        // Los ítems de los gastos (y la cabecera, arriba) siguen a la cuenta.
+        await tx.expenseLine.updateMany({ ...byCode, data: toChild });
         await tx.expensePayment.updateMany({ ...byCode, data: toChild });
         await tx.purchasePayment.updateMany({ ...byCode, data: toChild });
         await tx.retentionConcept.updateMany({ ...byCode, data: toChild });

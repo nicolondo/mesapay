@@ -11,6 +11,11 @@ import { getErpContext, isDenied } from "@/lib/erp/access";
 import { BARCODE_MAX_LENGTH, normalizeBarcode } from "@/lib/erp/barcode";
 import { recordAuditEvent } from "@/lib/auditLog";
 import { EMPTY_INGREDIENT_COST_VIEW, loadIngredientCostViews } from "@/lib/erp/recipeData";
+import {
+  ingredientCreationGuard,
+  MAX_ACKNOWLEDGED,
+  SimilarIngredientError,
+} from "@/lib/erp/ingredientCreationGuard";
 import type { ModuleSlug } from "@/lib/modules";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +23,8 @@ export const dynamic = "force-dynamic";
 // El catálogo de insumos es la base de los tres módulos del track A:
 // basta con tener UNO activo para gestionarlo.
 const GATE: ModuleSlug[] = ["inventory", "purchasing", "recipes"];
+
+class NameTakenRace extends Error {}
 
 const createSchema = z.object({
   trackInventory: z.boolean().default(true),
@@ -36,6 +43,9 @@ const createSchema = z.object({
   // del país del comercio, igual que el PATCH y el lote.
   purchaseTaxIvaPct: z.number().nullable().optional(),
   purchaseTaxInc: z.boolean().optional(),
+  // «Crear de todos modos»: insumos parecidos que la persona vio y confirmó
+  // como distintos. Sin esto, uno parecido fuerte responde 409 similar_exists.
+  similarConfirmed: z.array(z.string().min(1).max(64)).max(MAX_ACKNOWLEDGED).optional(),
 });
 
 async function GETHandler() {
@@ -99,23 +109,42 @@ async function POSTHandler(req: Request) {
   }
   let ingredient: Ingredient;
   try {
-    ingredient = await db.ingredient.create({
-      data: {
-        restaurantId: ctx.restaurantId,
-        name: b.name,
-        trackInventory: b.trackInventory,
-        category: b.category || null,
-        measureKind: b.measureKind,
-        sku: b.sku || null,
-        barcode,
-        notes: b.notes || null,
-        referencePriceCents: b.referencePriceCents ?? null,
-        // Las dos columnas van juntas: sin tarifa definida, el consumo no
-        // significa nada (y el CHECK de la base lo exige).
-        ...(taxRow ?? ingredientTaxRow(null)),
-      },
+    // Bajo el candado del catálogo: el nombre exacto y los parecidos se
+    // vuelven a revisar contra lo que hay AHORA (otra pestaña, otra factura).
+    ingredient = await db.$transaction(async (tx) => {
+      const guard = await ingredientCreationGuard(tx, ctx.restaurantId);
+      // Otra pestaña lo creó con el mismo nombre mientras tanto.
+      if (guard.catalog.some((item) => item.name === b.name)) throw new NameTakenRace();
+      const candidates = guard.unconfirmed([b.name], b.similarConfirmed ?? []);
+      if (candidates.length) throw new SimilarIngredientError([{ index: 0, candidates }]);
+      return tx.ingredient.create({
+        data: {
+          restaurantId: ctx.restaurantId,
+          name: b.name,
+          trackInventory: b.trackInventory,
+          category: b.category || null,
+          measureKind: b.measureKind,
+          sku: b.sku || null,
+          barcode,
+          notes: b.notes || null,
+          referencePriceCents: b.referencePriceCents ?? null,
+          // Las dos columnas van juntas: sin tarifa definida, el consumo no
+          // significa nada (y el CHECK de la base lo exige).
+          ...(taxRow ?? ingredientTaxRow(null)),
+        },
+      });
     });
   } catch (error) {
+    if (error instanceof SimilarIngredientError) {
+      return NextResponse.json({ error: "similar_exists", candidates: error.items[0]?.candidates ?? [] }, { status: 409 });
+    }
+    if (error instanceof NameTakenRace) {
+      const dup = await db.ingredient.findUnique({
+        where: { restaurantId_name: { restaurantId: ctx.restaurantId, name: b.name } },
+        select: { id: true, name: true, active: true, trackInventory: true },
+      });
+      if (dup) return NextResponse.json({ error: "name_taken", existing: dup }, { status: 409 });
+    }
     if (barcode && error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       const target = error.meta?.target;
       const barcodeTarget = Array.isArray(target) ? target.includes("barcode") : typeof target === "string" && target.includes("barcode");

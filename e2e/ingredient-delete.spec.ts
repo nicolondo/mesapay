@@ -62,16 +62,29 @@ async function setup(page: Page, locale: Locale = "es") {
 const rowName = (page: Page, name: string) => page.locator("#operator-content").getByText(name, { exact: true });
 const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
 const exists = async (id: string) => (await db.ingredient.count({ where: { id } })) === 1;
+/** «Eliminar» vive en el menú «⋯» de la fila (solo aparece si se puede eliminar). */
+const rowMenu = (page: Page, t: ReturnType<typeof translator>, name: string) =>
+  page.getByRole("button", { name: t("rowActionsLabel", { name }), exact: true });
+async function deleteFromRow(page: Page, t: ReturnType<typeof translator>, name: string) {
+  await rowMenu(page, t, name).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: t("deleteIngredient"), exact: true }).click();
+}
+async function offersDelete(page: Page, t: ReturnType<typeof translator>, name: string) {
+  await rowMenu(page, t, name).click();
+  const count = await page.getByRole("menu").getByRole("menuitem", { name: t("deleteIngredient"), exact: true }).count();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  return count > 0;
+}
 
 for (const locale of ["es", "en", "pt"] as const) {
   test(`only unused ingredients offer delete; it removes them with their barcodes (${locale})`, async ({ page }) => {
     const f = await setup(page, locale), t = translator(locale);
     try {
-      const deleteButton = (name: string) => page.getByRole("button", { name: t("deleteIngredientNamed", { name }), exact: true });
-      await expect(deleteButton(f.junk.name)).toBeVisible();
-      await expect(deleteButton(f.used.name)).toHaveCount(0);
-      await expect(deleteButton(f.inRecipe.name)).toHaveCount(0);
-      await expect(deleteButton(f.sauce.name)).toHaveCount(0);
+      expect(await offersDelete(page, t, f.junk.name)).toBe(true);
+      expect(await offersDelete(page, t, f.used.name)).toBe(false);
+      expect(await offersDelete(page, t, f.inRecipe.name)).toBe(false);
+      expect(await offersDelete(page, t, f.sauce.name)).toBe(false);
       expect(await noOverflow(page)).toBe(true);
 
       // «Sin movimientos»: el número y la lista son los eliminables.
@@ -82,7 +95,7 @@ for (const locale of ["es", "en", "pt"] as const) {
       await expect(rowName(page, f.used.name)).toHaveCount(0);
       await chip.click();
 
-      await deleteButton(f.junk.name).click();
+      await deleteFromRow(page, t, f.junk.name);
       const dialog = page.getByTestId("ingredient-delete-dialog");
       await expect(dialog).toContainText(t("deleteIngredientConfirmBody", { name: f.junk.name }));
       await page.screenshot({ animations: "disabled", path: test.info().outputPath(`delete-confirm-${locale}.png`) });
@@ -166,7 +179,7 @@ test("inventory row menu deletes an ingredient without movements and explains a 
 test("a reference created after the page loaded stops the delete and is explained", async ({ page }) => {
   const f = await setup(page), t = translator("es");
   try {
-    await page.getByRole("button", { name: t("deleteIngredientNamed", { name: f.junk.name }), exact: true }).click();
+    await deleteFromRow(page, t, f.junk.name);
     const dialog = page.getByTestId("ingredient-delete-dialog");
     await expect(dialog).toContainText(t("deleteIngredientConfirmBody", { name: f.junk.name }));
     // Mientras el diálogo espera, el insumo entra a inventario en otra pestaña.

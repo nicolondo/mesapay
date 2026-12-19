@@ -6,3 +6,6 @@ export async function resolveModel(_client: unknown, usage: Usage): Promise<Mode
     pdf_input: true, image_input: true, structured_outputs: true,
   };
 }
+
+export const needsVerification = () => false;
+export async function markVerified() {}

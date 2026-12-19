@@ -25,6 +25,14 @@ import { uvtDelAno } from "./exogena/normativa";
 /** Tope de un monto en centavos (cabe en INT4, igual que el resto de gastos). */
 export const EXPENSE_MAX_CENTS = 2_000_000_000;
 
+/**
+ * Tope de lo que la API ACEPTA leer en un monto (entero seguro de JS). Lo
+ * que pase de EXPENSE_MAX_CENTS no se rechaza como «datos inválidos» sino
+ * con `amount_too_large` y su mensaje («supera el máximo…»): nunca un 500
+ * de la base de datos ni un valor truncado.
+ */
+export const EXPENSE_INPUT_MAX_CENTS = Number.MAX_SAFE_INTEGER;
+
 export const EXPENSE_DOCUMENT_TYPES = ["e_invoice", "charge_account", "equivalent", "none"] as const;
 export type ExpenseDocumentType = (typeof EXPENSE_DOCUMENT_TYPES)[number];
 
@@ -121,6 +129,7 @@ export function expenseHasTaxes(a: Pick<ExpenseAmounts, "ivaCents" | "incCents" 
 
 export type ExpenseTaxError =
   | "invalid"
+  | "amount_too_large"
   | "supplier_required"
   | "retention_exceeds_base"
   | "payable_not_positive";
@@ -138,7 +147,13 @@ export function expenseTaxError(
   ctx: { hasSupplier: boolean; retentions?: readonly (ExpenseRetentionAmount & { baseCents?: number })[] },
 ): ExpenseTaxError | null {
   if (a.baseCents < 1 || a.costCents < 1) return "invalid";
-  if (a.costCents > EXPENSE_MAX_CENTS || a.subtotalCents > EXPENSE_MAX_CENTS) return "invalid";
+  if (
+    a.costCents > EXPENSE_MAX_CENTS ||
+    a.subtotalCents > EXPENSE_MAX_CENTS ||
+    a.baseCents + a.ivaCents + a.incCents > EXPENSE_MAX_CENTS
+  ) {
+    return "amount_too_large";
+  }
   for (const r of ctx.retentions ?? []) {
     const limit = r.kind === "reteiva" ? a.ivaCents : a.baseCents;
     if (r.amountCents > limit) return "retention_exceeds_base";

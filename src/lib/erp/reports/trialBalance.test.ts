@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildReportCsv } from "./csv";
+import { trialBalanceDoc } from "./exportDocs";
+import { keyT, plainRows } from "@/test/exportDoc";
 import {
   buildTrialBalance,
   inAccountRange,
   parseTrialBalanceLevel,
-  trialBalanceCsvRows,
   type TrialBalanceDbRow,
 } from "./trialBalance";
 
@@ -162,19 +162,22 @@ describe("buildTrialBalance — filtro por prefijo", () => {
   });
 });
 
-describe("trialBalanceCsvRows", () => {
-  it("jerarquía completa + fila TOTAL, montos con coma decimal en el CSV", () => {
+describe("documento Excel/PDF del balance de prueba", () => {
+  it("jerarquía completa + fila de total que cuadra con los totales del reporte", () => {
     const tb = buildTrialBalance(balancedRows, { level: 2, accounts });
-    const rows = trialBalanceCsvRows(tb, "TOTAL");
+    const doc = trialBalanceDoc(tb, { t: keyT, period: "ago 2026", desde: "2026-08-01", hasta: "2026-08-31", totalLabel: "TOTAL" });
+    const rows = plainRows(doc.sections[0]!);
     expect(rows).toHaveLength(tb.rows.length + 1);
-    expect(rows[0]).toEqual(["1", "Activo", 480_000, 80_000, 50_000, 510_000]);
-    expect(rows.at(-1)).toEqual(["", "TOTAL", 0, 100_000, 100_000, 0]);
-    const csv = buildReportCsv({
-      headers: ["Código", "Cuenta", "Saldo anterior", "Débitos", "Créditos", "Nuevo saldo"],
-      rows,
-    });
-    const lines = csv.slice(1).split("\r\n");
-    expect(lines[1]).toBe("1;Activo;4800,00;800,00;500,00;5100,00");
-    expect(lines.at(-1)).toBe(";TOTAL;0,00;1000,00;1000,00;0,00");
+    expect(rows[0]).toEqual(["subtotal", "1", "Activo", 480_000, 80_000, 50_000, 510_000]);
+    expect(rows.at(-1)).toEqual(["total", "", "TOTAL", 0, 100_000, 100_000, 0]);
+    expect(doc.sections[0]!.columns.map((c) => c.kind)).toEqual(["text", "text", "money", "money", "money", "money"]);
+    expect(doc.landscape).toBe(true);
+    expect(doc.fileBase).toBe("balance-prueba-2026-08-01-a-2026-08-31");
+  });
+
+  it("con filtro de cuentas el total se rotula como totales filtrados", () => {
+    const tb = { ...buildTrialBalance(balancedRows, { level: 2, accounts }), filtered: true };
+    const doc = trialBalanceDoc(tb, { t: keyT, period: "x", desde: "a", hasta: "b", totalLabel: "TOTAL" });
+    expect(plainRows(doc.sections[0]!).at(-1)![2]).toBe("filteredTotals");
   });
 });

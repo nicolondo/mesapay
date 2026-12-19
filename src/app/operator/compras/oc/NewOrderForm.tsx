@@ -63,6 +63,7 @@ import {
 } from "./draft";
 import type { LineCtl } from "./lineCtl";
 import { LinesTable } from "./LinesTable";
+import { mergeCreatedIngredient } from "./mergeCreatedIngredient";
 import { LineCards, LineEditorSheet } from "./LineCards";
 import { OrderFooter } from "./OrderFooter";
 import { DESKTOP_QUERY, useMediaQuery, WIDE_QUERY } from "./useMediaQuery";
@@ -1050,9 +1051,10 @@ export function NewOrderForm({
             <IngredientInlineForm
               initialName={creatingIng.text}
               onCreated={(ing) => {
-                const oc: OcIngredient = { id: ing.id, name: ing.name, measureKind: ing.measureKind, referencePriceCents: null };
+                // «Usar este» devuelve uno que ya está en la lista: se reutiliza.
+                const { list, item: oc } = mergeCreatedIngredient(ingredients ?? [], ing);
                 const key = creatingIng.key;
-                setIngredients((prev) => [...(prev ?? []), oc]);
+                setIngredients(list);
                 setLines((prev) =>
                   prev.map((l) =>
                     l.key === key ? pickIngredient(l, oc, { priceList: priceList ?? [], history: history?.items ?? [] }, fmt) : l,

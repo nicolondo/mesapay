@@ -500,6 +500,7 @@ model Restaurant {
   purchaseOrders         PurchaseOrder[]
   recipes                Recipe[]
   expenses               Expense[]
+  expenseLines           ExpenseLine[]
   expensePayments        ExpensePayment[]
   ledgerAccounts         LedgerAccount[]
   journalEntries         JournalEntry[]
@@ -3347,6 +3348,20 @@ model Expense {
   retentions ExpenseRetention[]
   supportDocuments SupportDocument[]
 
+  /// Ítems del gasto (cuenta, centro de costos, valor, impuesto y descuento
+  /// de cada uno), como las líneas de una orden de compra. La cabecera sigue
+  /// guardando los TOTALES (Σ de las líneas) para todo lo que lee el
+  /// documento completo. Un gasto sin líneas (los que crea una versión
+  /// anterior del código durante un despliegue) se lee como UNA línea
+  /// implícita con los datos de la cabecera: ver `expenseLines.ts`.
+  lines ExpenseLine[]
+  /// Descuento de PIE (sobre todo el documento) tal como se digitó: un %
+  /// entero o un valor fijo, como el de las órdenes de compra. Se prorratea
+  /// entre las líneas (`ExpenseLine.orderDiscountCents`); `discountCents`
+  /// sigue siendo el descuento TOTAL (líneas + pie).
+  footerDiscountPct   Int?
+  footerDiscountCents Int @default(0)
+
   supplierId   String?
   supplier     Supplier?   @relation(fields: [supplierId], references: [id], onDelete: SetNull)
   // Centro de costos (opcional) — gasto por cocina/bar/salón/eventos.
@@ -3384,8 +3399,61 @@ model Expense {
   updatedAt   DateTime @updatedAt
 
   @@unique([restaurantId, number])
+  /// Destino de la llave foránea compuesta de `ExpenseLine`: la línea solo
+  /// puede colgar de un gasto de SU mismo comercio.
+  @@unique([id, restaurantId])
   @@index([restaurantId, date])
   @@index([restaurantId, recurring])
+}
+
+/// Un ítem de un gasto (Contabilidad → Gastos), con la misma convención de
+/// las líneas de una orden de compra: valor de lista, descuento propio y su
+/// parte del descuento de pie, base NETA, su impuesto (IVA a una tarifa y/o
+/// impuesto al consumo) y su COSTO, que es lo que se debita a su cuenta
+/// (base + INC + IVA no descontable). Las retenciones son del documento
+/// completo (`ExpenseRetention`), no de cada línea.
+///
+/// Invariantes (CHECK en la migración 20261217120000_expense_lines):
+/// importes >= 0, base = subtotal - descuento - descuento de pie y
+/// base + INC <= costo <= base + INC + IVA. La llave foránea compuesta
+/// (expenseId, restaurantId) impide colgar una línea de un gasto de otro
+/// comercio.
+model ExpenseLine {
+  id           String     @id @default(cuid())
+  expenseId    String
+  restaurantId String
+  expense      Expense    @relation(fields: [expenseId, restaurantId], references: [id, restaurantId], onDelete: Cascade)
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  /// Orden en el documento (0, 1, 2…).
+  position     Int
+  description  String?
+  /// Cuenta del PUC que se debita. null = se deduce de la categoría del gasto.
+  accountCode  String?
+  costCenterId String?
+  costCenter   CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
+
+  /// Valor de LISTA, antes de descuentos e impuestos.
+  subtotalCents      Int
+  /// % entero del descuento de la línea si se digitó así (informativo).
+  discountPct        Int?
+  /// Descuento de la línea en centavos (ya resuelto).
+  discountCents      Int @default(0)
+  /// Parte del descuento de pie que le tocó (prorrateo exacto).
+  orderDiscountCents Int @default(0)
+  /// Base gravable NETA = subtotal - descuento - descuento de pie.
+  baseCents          Int
+  ivaPct             Int @default(0)
+  /// IVA de la línea: base × tarifa o el impreso en el documento.
+  ivaCents           Int @default(0)
+  incCents           Int @default(0)
+  /// Costo que va al PYG y a la cuenta: base + INC + IVA no descontable.
+  costCents          Int
+
+  createdAt DateTime @default(now())
+
+  @@unique([expenseId, position])
+  @@index([restaurantId, accountCode])
+  @@index([costCenterId])
 }
 
 /// Una retención practicada en un gasto (retefuente / reteIVA / reteICA).
@@ -4318,6 +4386,7 @@ model CostCenter {
   createdAt    DateTime   @default(now())
 
   expenses      Expense[]
+  expenseLines  ExpenseLine[]
   lines         JournalLine[]
   deferredItems DeferredItem[]
   budgets       Budget[]
@@ -6191,6 +6260,13 @@ model AiModelEvent {
   usage      String
   preferred  String
   effective  String?
+  /// "transition" (reemplazo o falta de modelo) o "incompatible" (el
+  /// reemplazo rechazó con 400 una petición de este uso).
+  kind       String   @default("transition")
+  /// Mensaje del proveedor, recortado, para los avisos "incompatible".
+  detail     String?
+  /// Un aviso por incidencia aunque varios procesos la detecten a la vez.
+  dedupeKey  String?  @unique
   createdAt  DateTime @default(now())
   claimedAt  DateTime?
   sentAt     DateTime?

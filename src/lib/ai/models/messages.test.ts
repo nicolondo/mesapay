@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { describeModel, type Effort } from "./catalog";
-import { invoiceBudget, limits } from "./messages";
+import { invoiceBudget, limits, readStructured, readStructuredObject } from "./messages";
 import type { ModelInfo } from "@anthropic-ai/sdk/resources/models";
 
 function fixture(id: string, max_tokens: number, levels: Effort[], supported = true) {
@@ -36,4 +36,15 @@ it("R2 respeta tokens y esfuerzo cuando el proveedor no publica límites ni nive
   }
   const partial = describeModel({ id: "future", capabilities: { effort: { supported: true } } } as ModelInfo);
   expect(limits(partial, 8000, "medium").output_config?.effort).toBe("medium");
+});
+
+it("la salida estructurada sólo se acepta como objeto JSON de un turno terminado", () => {
+  const reply = (text: string, stop_reason = "end_turn") => ({ stop_reason, content: [{ type: "text", text }] }) as never;
+  expect(readStructuredObject(reply('{"code":"5135"}'))).toEqual({ code: "5135" });
+  for (const text of ["[]", '[{"code":"5135"}]', "42", '"5135"', "null", "true"]) {
+    expect(readStructuredObject(reply(text))).toBeNull();
+  }
+  expect(readStructured(reply("[1]"))).toEqual([1]); // el genérico no decide la forma
+  expect(readStructuredObject(reply('{"code":"5135"}', "max_tokens"))).toBeNull();
+  expect(readStructuredObject(reply('{"code":'))).toBeNull();
 });

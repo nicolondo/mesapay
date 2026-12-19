@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { getTranslations } from "next-intl/server";
+import { ExportMenu } from "@/components/export/ExportMenu";
 
 /**
  * `<ReportShell>` — el cascarón de los reportes contables. Portado de
@@ -10,7 +11,7 @@ import { getTranslations } from "next-intl/server";
  *  1. encabezado legal del libro (`print`) — solo al imprimir;
  *  2. volver + título (`no-print`);
  *  3. barra de filtros (`filters`, un `<form method="get">`) + acciones
- *     (`actions`: CSV, imprimir);
+ *     (`actions`: Exportar —Excel o PDF—, imprimir);
  *  4. teselas de indicador (`stats`);
  *  5. el resultado (`children`);
  *  6. nota al pie (`note`): criterio contable o marco normativo.
@@ -307,22 +308,20 @@ export function ReportTabs<T extends string>({
   );
 }
 
-/** Descarga del CSV: un enlace a la API con los MISMOS filtros de la pantalla. */
-export async function CsvButton({ href }: { href: string }) {
-  const t = await getTranslations("opReportes");
-  return (
-    <a href={href} className="mp-btn mp-btn--ghost mp-btn--sm no-print" download>
-      {t("exportCsv")}
-    </a>
-  );
+/**
+ * «Exportar» (Excel o PDF) del reporte: la API con los MISMOS filtros de la
+ * pantalla; el menú agrega `format`.
+ */
+export function ExportButton({ href }: { href: string }) {
+  return <ExportMenu href={href} />;
 }
 
-/** Arma la URL de la API con los filtros vigentes + `format=csv`. */
-export function csvHref(apiPath: string, params: Record<string, string | undefined | null>): string {
+/** URL de exportación del reporte con los filtros vigentes (sin `format`). */
+export function reportExportHref(apiPath: string, params: Record<string, string | undefined | null>): string {
   const sp = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v) sp.set(k, v);
-  sp.set("format", "csv");
-  return `${apiPath}?${sp.toString()}`;
+  const qs = sp.toString();
+  return qs ? `${apiPath}?${qs}` : apiPath;
 }
 
 /** Aviso vacío («sin movimientos en el período»). */

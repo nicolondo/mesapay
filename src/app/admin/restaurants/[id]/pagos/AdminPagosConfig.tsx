@@ -191,6 +191,7 @@ export function AdminPagosConfig({
                 : t("privateKeyPlaceholderEmpty")
             }
           />
+          <p className="mt-1 text-[11px] text-op-muted">{t("privateKeyDatafonoHint")}</p>
           {initial.hasPrivateKey && (
             <button
               type="button"

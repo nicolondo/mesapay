@@ -8,6 +8,12 @@ import type { Locale } from "@/i18n/config";
 import type { BudgetExecutionRow, BudgetStatus } from "@/lib/erp/budgets";
 import { fractionDigitsFor, majorToCents } from "./comprobantes/shared";
 import { CardFact, pillCls } from "./CardFact";
+import { SortableTh } from "@/components/table/SortableTh";
+import { useClientTableSort } from "@/hooks/useClientTableSort";
+import { ExportMenu } from "@/components/export/ExportMenu";
+import { writeSortParams } from "@/lib/tableSort";
+import { BUDGET_SORT_COLUMNS, sortBudgetRows, type BudgetSortColumn } from "@/lib/erp/accountingClientSort";
+import { MobileTableSort } from "@/components/table/MobileTableSort";
 
 type Center = { id: string; name: string; active: boolean };
 type AccountOption = { code: string; name: string };
@@ -236,6 +242,31 @@ export function PresupuestoTab({ month, currency }: { month: string; currency: s
       }),
     [locale],
   );
+  const { sort, setSort, toggle: toggleSort } = useClientTableSort<BudgetSortColumn>();
+  const exportHref = useMemo(() => {
+    const sp = new URLSearchParams({ month });
+    writeSortParams(sp, sort);
+    return `/api/operator/accounting/presupuesto/export?${sp.toString()}`;
+  }, [month, sort]);
+  const budgetSortCols = useMemo(
+    () =>
+      BUDGET_SORT_COLUMNS.map((key) => ({
+        key,
+        label: {
+          account: t("budgetColAccount"),
+          center: t("budgetColCenter"),
+          budget: t("budgetColBudget"),
+          actual: t("budgetColActual"),
+          variance: t("budgetColVariance"),
+          pct: t("budgetColPct"),
+        }[key],
+      })),
+    [t],
+  );
+  const execRows = useMemo(
+    () => (exec ? sortBudgetRows(exec.rows, sort, { locale }) : []),
+    [exec, sort, locale],
+  );
   const errText = (code: string) =>
     t.has(`budgetErr_${code}`) ? t(`budgetErr_${code}`) : t("budgetErr_invalid");
   const period = periodLabel(month, locale);
@@ -393,31 +424,78 @@ export function PresupuestoTab({ month, currency }: { month: string; currency: s
         </button>
       </form>
 
-      {/* Ejecución del mes */}
+      {/* Ejecución del mes (exportable con el orden de la tabla) */}
+      {execRows.length > 0 && (
+        <div className="flex justify-end">
+          <ExportMenu href={exportHref} />
+        </div>
+      )}
       <div className="rounded-2xl border border-op-border bg-op-surface overflow-hidden">
         <div className="border-b border-op-border bg-op-bg px-4 py-2 font-mono text-[10px] tracking-wider uppercase text-op-muted">
           {t("budgetExecTitle", { period })}
         </div>
-        {exec.rows.length === 0 ? (
+        {execRows.length === 0 ? (
           <div className="p-6 text-center text-sm text-op-muted">{t("budgetEmpty")}</div>
         ) : (
           <>
+          <MobileTableSort sort={sort} columns={budgetSortCols} onSortChange={setSort} />
           {/* Tabla (md+): el scroll, si hace falta, queda dentro de la tarjeta. */}
           <div className="report-table">
             <table className="w-full text-sm">
               <thead>
                 <tr>
-                  <th className={thCls + " pl-4"}>{t("budgetColAccount")}</th>
-                  <th className={thCls}>{t("budgetColCenter")}</th>
-                  <th className={thCls + " text-right"}>{t("budgetColBudget")}</th>
-                  <th className={thCls + " text-right"}>{t("budgetColActual")}</th>
-                  <th className={thCls + " text-right"}>{t("budgetColVariance")}</th>
-                  <th className={thCls + " min-w-[140px]"}>{t("budgetColPct")}</th>
-                  <th className={thCls + " pr-4"} />
+                  <SortableTh
+                    column="account"
+                    label={t("budgetColAccount")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    className={thCls + " pl-4"}
+                  />
+                  <SortableTh
+                    column="center"
+                    label={t("budgetColCenter")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    className={thCls}
+                  />
+                  <SortableTh
+                    column="budget"
+                    label={t("budgetColBudget")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    align="right"
+                    className={thCls}
+                  />
+                  <SortableTh
+                    column="actual"
+                    label={t("budgetColActual")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    align="right"
+                    className={thCls}
+                  />
+                  <SortableTh
+                    column="variance"
+                    label={t("budgetColVariance")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    align="right"
+                    className={thCls}
+                  />
+                  <SortableTh
+                    column="pct"
+                    label={t("budgetColPct")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    className={thCls + " min-w-[140px]"}
+                  />
+                  <th className={thCls + " pr-4"} scope="col">
+                    <span className="sr-only">{t("colActions")}</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {exec.rows.map((r) => (
+                {execRows.map((r) => (
                   <tr key={r.id} className="border-t border-op-border/60">
                     <td className="px-3 py-2 pl-4">
                       <span className="font-mono text-xs text-op-muted mr-1.5">{r.accountCode}</span>
@@ -470,7 +548,7 @@ export function PresupuestoTab({ month, currency }: { month: string; currency: s
           </div>
           {/* Celular: una tarjeta por presupuesto con los mismos datos. */}
           <div className="report-cards divide-y divide-op-border/50">
-            {exec.rows.map((r) => (
+            {execRows.map((r) => (
               <div key={r.id} className="px-4 py-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 text-sm">

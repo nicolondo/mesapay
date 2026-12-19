@@ -1,0 +1,423 @@
+{
+  "deductible": {
+    "journal": [
+      {
+        "source": "expense",
+        "date": "2026-10-03T05:00:00.000Z",
+        "memo": "Gastos del día",
+        "lines": [
+          {
+            "code": "233505",
+            "debit": 0,
+            "credit": 315000000,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "512010",
+            "debit": 300000000,
+            "credit": 0,
+            "memo": "Arriendo local",
+            "costCenter": null
+          },
+          {
+            "code": "513535",
+            "debit": 15000000,
+            "credit": 0,
+            "memo": "Internet y teléfono",
+            "costCenter": "Cocina"
+          }
+        ]
+      },
+      {
+        "source": "expense",
+        "date": "2026-10-10T05:00:00.000Z",
+        "memo": "Gastos del día",
+        "lines": [
+          {
+            "code": "233505",
+            "debit": 0,
+            "credit": 189350000,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "236505",
+            "debit": 0,
+            "credit": 6800000,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "236705",
+            "debit": 0,
+            "credit": 2850000,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "24081001",
+            "debit": 19000000,
+            "credit": 0,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "512010",
+            "debit": 80000000,
+            "credit": 0,
+            "memo": "Arriendo bodega",
+            "costCenter": null
+          },
+          {
+            "code": "514505",
+            "debit": 100000000,
+            "credit": 0,
+            "memo": "Mantenimiento nevera",
+            "costCenter": "Cocina"
+          }
+        ]
+      },
+      {
+        "source": "expense_payment",
+        "date": "2026-10-10T05:00:00.000Z",
+        "memo": "Pagos de gastos",
+        "lines": [
+          {
+            "code": "111005",
+            "debit": 0,
+            "credit": 112150000,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "233505",
+            "debit": 112150000,
+            "credit": 0,
+            "memo": null,
+            "costCenter": null
+          }
+        ]
+      },
+      {
+        "source": "expense",
+        "date": "2026-10-12T05:00:00.000Z",
+        "memo": "Gastos del día",
+        "lines": [
+          {
+            "code": "233505",
+            "debit": 0,
+            "credit": 48538918,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "236805",
+            "debit": 0,
+            "credit": 311111,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "24081001",
+            "debit": 2250003,
+            "credit": 0,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "513505",
+            "debit": 46600026,
+            "credit": 0,
+            "memo": "Publicidad redes",
+            "costCenter": null
+          }
+        ]
+      },
+      {
+        "source": "expense",
+        "date": "2026-10-15T05:00:00.000Z",
+        "memo": "Gastos del día",
+        "lines": [
+          {
+            "code": "233505",
+            "debit": 0,
+            "credit": 46000000,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "236505",
+            "debit": 0,
+            "credit": 1600000,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "24081001",
+            "debit": 7600000,
+            "credit": 0,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "514505",
+            "debit": 40000000,
+            "credit": 0,
+            "memo": "Mantenimiento mensual",
+            "costCenter": "Cocina"
+          }
+        ]
+      }
+    ],
+    "taxes": [
+      {
+        "kind": "iva",
+        "pct": 19,
+        "baseCents": 140000000,
+        "taxCents": 26600000
+      },
+      {
+        "kind": "iva",
+        "pct": 5,
+        "baseCents": 45000026,
+        "taxCents": 2250003
+      },
+      {
+        "kind": "inc",
+        "pct": null,
+        "baseCents": 45000026,
+        "taxCents": 1600000
+      }
+    ],
+    "pnl": {
+      "expensesCents": 581600026,
+      "byCategory": [
+        {
+          "category": "Arriendo bodega",
+          "amountCents": 80000000
+        },
+        {
+          "category": "Arriendo local",
+          "amountCents": 300000000
+        },
+        {
+          "category": "Internet y teléfono",
+          "amountCents": 15000000
+        },
+        {
+          "category": "Mantenimiento mensual",
+          "amountCents": 40000000
+        },
+        {
+          "category": "Mantenimiento nevera",
+          "amountCents": 100000000
+        },
+        {
+          "category": "Publicidad redes",
+          "amountCents": 46600026
+        }
+      ]
+    }
+  },
+  "notDeductible": {
+    "journal": [
+      {
+        "source": "expense",
+        "date": "2026-10-03T05:00:00.000Z",
+        "memo": "Gastos del día",
+        "lines": [
+          {
+            "code": "233505",
+            "debit": 0,
+            "credit": 315000000,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "512010",
+            "debit": 300000000,
+            "credit": 0,
+            "memo": "Arriendo local",
+            "costCenter": null
+          },
+          {
+            "code": "513535",
+            "debit": 15000000,
+            "credit": 0,
+            "memo": "Internet y teléfono",
+            "costCenter": "Cocina"
+          }
+        ]
+      },
+      {
+        "source": "expense",
+        "date": "2026-10-10T05:00:00.000Z",
+        "memo": "Gastos del día",
+        "lines": [
+          {
+            "code": "233505",
+            "debit": 0,
+            "credit": 189350000,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "236505",
+            "debit": 0,
+            "credit": 6800000,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "236705",
+            "debit": 0,
+            "credit": 2850000,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "512010",
+            "debit": 80000000,
+            "credit": 0,
+            "memo": "Arriendo bodega",
+            "costCenter": null
+          },
+          {
+            "code": "514505",
+            "debit": 119000000,
+            "credit": 0,
+            "memo": "Mantenimiento nevera",
+            "costCenter": "Cocina"
+          }
+        ]
+      },
+      {
+        "source": "expense_payment",
+        "date": "2026-10-10T05:00:00.000Z",
+        "memo": "Pagos de gastos",
+        "lines": [
+          {
+            "code": "111005",
+            "debit": 0,
+            "credit": 112150000,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "233505",
+            "debit": 112150000,
+            "credit": 0,
+            "memo": null,
+            "costCenter": null
+          }
+        ]
+      },
+      {
+        "source": "expense",
+        "date": "2026-10-12T05:00:00.000Z",
+        "memo": "Gastos del día",
+        "lines": [
+          {
+            "code": "233505",
+            "debit": 0,
+            "credit": 48538918,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "236805",
+            "debit": 0,
+            "credit": 311111,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "513505",
+            "debit": 48850029,
+            "credit": 0,
+            "memo": "Publicidad redes",
+            "costCenter": null
+          }
+        ]
+      },
+      {
+        "source": "expense",
+        "date": "2026-10-15T05:00:00.000Z",
+        "memo": "Gastos del día",
+        "lines": [
+          {
+            "code": "233505",
+            "debit": 0,
+            "credit": 46000000,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "236505",
+            "debit": 0,
+            "credit": 1600000,
+            "memo": null,
+            "costCenter": null
+          },
+          {
+            "code": "514505",
+            "debit": 47600000,
+            "credit": 0,
+            "memo": "Mantenimiento mensual",
+            "costCenter": "Cocina"
+          }
+        ]
+      }
+    ],
+    "taxes": [
+      {
+        "kind": "iva",
+        "pct": 19,
+        "baseCents": 140000000,
+        "taxCents": 26600000
+      },
+      {
+        "kind": "iva",
+        "pct": 5,
+        "baseCents": 45000026,
+        "taxCents": 2250003
+      },
+      {
+        "kind": "inc",
+        "pct": null,
+        "baseCents": 45000026,
+        "taxCents": 1600000
+      }
+    ],
+    "pnl": {
+      "expensesCents": 610450029,
+      "byCategory": [
+        {
+          "category": "Arriendo bodega",
+          "amountCents": 80000000
+        },
+        {
+          "category": "Arriendo local",
+          "amountCents": 300000000
+        },
+        {
+          "category": "Internet y teléfono",
+          "amountCents": 15000000
+        },
+        {
+          "category": "Mantenimiento mensual",
+          "amountCents": 47600000
+        },
+        {
+          "category": "Mantenimiento nevera",
+          "amountCents": 119000000
+        },
+        {
+          "category": "Publicidad redes",
+          "amountCents": 48850029
+        }
+      ]
+    }
+  }
+}

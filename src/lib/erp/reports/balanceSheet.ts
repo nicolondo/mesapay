@@ -291,39 +291,3 @@ export function buildBalanceSheet({
   };
 }
 
-export type BalanceSheetCsvLabels = {
-  activo: string;
-  pasivo: string;
-  patrimonio: string;
-  totalActivo: string;
-  totalPasivo: string;
-  totalPatrimonio: string;
-  totalPasivoPatrimonio: string;
-};
-
-/**
- * Filas del CSV (Sección, Código, Cuenta, Valor): el árbol COMPLETO de cada
- * sección —esté plegado o no en pantalla— con sus subtotales de grupo y
- * cuenta, el total de la sección y, al final, «Total pasivo + patrimonio».
- * Los montos van como número (= centavos) para `buildReportCsv`.
- */
-export function balanceSheetCsvRows(
-  bs: BalanceSheet,
-  labels: BalanceSheetCsvLabels,
-): (string | number)[][] {
-  const out: (string | number)[][] = [];
-  const section = (name: string, rows: readonly BalanceSheetRow[], totalLabel: string, total: number) => {
-    for (const r of rows) out.push([name, r.code, r.name, r.valueCents]);
-    out.push([name, "", totalLabel, total]);
-  };
-  section(labels.activo, bs.sections.activo.rows, labels.totalActivo, bs.sections.activo.totalCents);
-  section(labels.pasivo, bs.sections.pasivo.rows, labels.totalPasivo, bs.sections.pasivo.totalCents);
-  section(
-    labels.patrimonio,
-    bs.sections.patrimonio.rows,
-    labels.totalPatrimonio,
-    bs.sections.patrimonio.totalCents,
-  );
-  out.push(["", "", labels.totalPasivoPatrimonio, bs.totals.totalPasivoPatrimonioCents]);
-  return out;
-}

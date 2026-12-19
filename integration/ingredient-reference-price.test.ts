@@ -30,8 +30,13 @@ const request = (payload: unknown) => new Request("http://localhost/api/operator
   method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
 });
 const edit = (id: string, body: unknown) => updateIngredient(request(body), params(id));
+// Nombres de productos distintos: la barrera de insumos parecidos (con razón)
+// no deja crear «Price ingredient A» si ya existe «Price ingredient B».
+const PRODUCTS = ["Arroz", "Lenteja", "Panela", "Canela", "Oregano", "Pimienta"];
+let made = 0;
 const makeIngredient = async (overrides: Record<string, unknown> = {}) => {
-  const response = await createIngredient(request({ name: `Price ingredient ${randomUUID()}`, measureKind: "mass", ...overrides }));
+  const name = `${PRODUCTS[made++ % PRODUCTS.length]} ${randomUUID()}`;
+  const response = await createIngredient(request({ name, measureKind: "mass", ...overrides }));
   expect(response.status).toBe(201);
   return (await response.json()).ingredient as { id: string; referencePriceCents: number | null };
 };

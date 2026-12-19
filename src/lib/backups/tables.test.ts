@@ -103,4 +103,11 @@ describe("topological order", () => {
     expect(position.get("Table")!).toBeLessThan(position.get("Order")!);
     expect(position.get("JournalEntry")!).toBeLessThan(position.get("JournalLine")!);
   });
+  it("una FK compuesta (ítem del gasto → gasto por id y comercio) también ordena y se sanea", () => {
+    const position = new Map(order.insert.map((n, i) => [n, i]));
+    expect(position.get("Expense")!).toBeLessThan(position.get("ExpenseLine")!);
+    expect(tenantModel("ExpenseLine")!.foreignKeys).toContainEqual(
+      expect.objectContaining({ field: "expenseId", target: "Expense", targetField: "id", required: true }),
+    );
+  });
 });

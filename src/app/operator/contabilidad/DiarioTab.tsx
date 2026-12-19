@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { formatDate, formatMoney } from "@/lib/format";
+import { ExportMenu } from "@/components/export/ExportMenu";
 import type { Locale } from "@/i18n/config";
 
 type Line = {
@@ -195,6 +196,13 @@ export function DiarioTab({
   const dayLabel = (day: string) =>
     formatDate(`${day}T00:00:00.000Z`, { locale, timeZone: "UTC", dateStyle: "full", timeStyle: undefined });
   const days = useMemo(() => (entries ? groupByDay(entries) : []), [entries]);
+  // Exportación del libro del mes: los comprobantes del primer al último día.
+  const exportHref = useMemo(() => {
+    const [y, m] = month.split("-").map(Number) as [number, number];
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const sp = new URLSearchParams({ desde: `${month}-01`, hasta: `${month}-${String(last).padStart(2, "0")}` });
+    return `/api/operator/accounting/entries/export?${sp.toString()}`;
+  }, [month]);
 
   return (
     <div className="space-y-3">
@@ -213,7 +221,8 @@ export function DiarioTab({
             </p>
           )}
         </div>
-        <span className="flex gap-3 shrink-0">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+          <ExportMenu href={exportHref} />
           {/* Cierre por mes con la vista del año entero (numeración, candado,
               cierre del ejercicio). Los controles de acá siguen funcionando. */}
           <Link
@@ -222,7 +231,7 @@ export function DiarioTab({
           >
             {t("periodCloseLink")}
           </Link>
-          {/* Libro completo (todos los meses, manuales, detalle y export). */}
+          {/* Libro completo (todos los meses, manuales, filtros y detalle). */}
           <Link
             href="/operator/contabilidad/comprobantes"
             className="text-xs font-medium text-op-accent hover:underline"

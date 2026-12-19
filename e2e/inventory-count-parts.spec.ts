@@ -186,7 +186,8 @@ test("mixed units, zero and blank counts persist distinctly while an overflowing
     await scan(page, scanner, mass.barcode!, quantity(page, mass, 2));
     await unit(page, mass, 2).selectOption("g");
     await enterQuantity(quantity(page, mass, 2), scanner, "500");
-    await expect(total(page, mass)).toContainText("1,75 kg");
+    // Decimales con punto en toda la app (#630).
+    await expect(total(page, mass)).toContainText("1.75 kg");
     await scan(page, scanner, blank.barcode!, quantity(page, blank));
     await quantity(page, blank).press("Enter");
     await expect(quantity(page, blank)).toBeFocused();

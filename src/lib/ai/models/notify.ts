@@ -3,7 +3,10 @@ import { getEmailTranslator } from "@/lib/emailIntl";
 import { escapeHtml, sendEmail } from "@/lib/mailer";
 import type { AiModelEvent } from "@prisma/client";
 
-export async function alertMessage(event: Pick<AiModelEvent, "usage" | "preferred" | "effective">, locale?: string | null) {
+export async function alertMessage(
+  event: Pick<AiModelEvent, "usage" | "preferred" | "effective"> & Partial<Pick<AiModelEvent, "kind" | "detail">>,
+  locale?: string | null,
+) {
   const { t } = await getEmailTranslator(locale, "aiModels");
   if (event.usage === "catalog") {
     const parts = [t("catalogOutage"), t("reviewEmail")];
@@ -11,10 +14,14 @@ export async function alertMessage(event: Pick<AiModelEvent, "usage" | "preferre
   }
   const usage = t(event.usage);
   const subject = t("subject", { usage });
+  const incompatible = event.kind === "incompatible" ? event.effective : null;
   const parts = [
-    event.effective
+    incompatible
+      ? t("incompatibleEmail", { usage, preferred: event.preferred, effective: incompatible })
+      : event.effective
       ? t("replacedEmail", { usage, preferred: event.preferred, effective: event.effective })
       : t("missingEmail", { usage, preferred: event.preferred }),
+    ...(incompatible && event.detail ? [t("incompatibleDetail", { detail: event.detail })] : []),
     ...(event.usage === "whatsapp" || event.usage === "judge" || event.usage === "whatsappSummary" ? [t("waWarning")] : []),
     t("reviewEmail"),
   ];

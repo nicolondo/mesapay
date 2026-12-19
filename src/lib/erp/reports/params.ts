@@ -18,12 +18,18 @@ const isoDate = z
 
 const accountPrefix = z.string().regex(/^\d{1,10}$/);
 
+/**
+ * `format`: `xlsx` | `pdf` (exportación); `csv` se reconoce sólo para
+ * responder 410 (retirado), nunca un 400 confuso a un enlace guardado.
+ */
+export const EXPORT_FORMAT = z.enum(["xlsx", "pdf", "csv"]).optional();
+
 /** `?desde&hasta&anio&format`, común a todos los reportes. */
 export const baseReportQuery = z.object({
   desde: isoDate.optional(),
   hasta: isoDate.optional(),
   anio: z.string().regex(/^\d{4}$/).optional(),
-  format: z.enum(["csv"]).optional(),
+  format: EXPORT_FORMAT,
 });
 
 export const trialBalanceQuery = baseReportQuery.extend({
@@ -44,7 +50,7 @@ export const dailyBookQuery = baseReportQuery.extend({
 export const carteraQuery = z.object({
   vista: z.enum(["todas", "cxc", "cxp"]).optional(),
   hasta: isoDate.optional(),
-  format: z.enum(["csv"]).optional(),
+  format: EXPORT_FORMAT,
 });
 
 /** Extracto de cartera de un tercero: sólo la fecha de corte. */
@@ -55,7 +61,7 @@ export const carteraStatementQuery = z.object({
 /** Estado de situación financiera: `?corte=yyyy-mm-dd` (default hoy) y `format`. */
 export const balanceSheetQuery = z.object({
   corte: isoDate.optional(),
-  format: z.enum(["csv"]).optional(),
+  format: EXPORT_FORMAT,
 });
 
 /** Estado de resultado: el período común (`anio` / `desde` / `hasta`). */

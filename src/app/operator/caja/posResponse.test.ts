@@ -70,6 +70,11 @@ describe("un 401/403 describe el REINTENTO, no el lote", () => {
 });
 
 describe("el resto de los desenlaces", () => {
+  it.each(["quantity_limit_exceeded", "order_amount_limit_exceeded"])("%s no resuelve un reintento cuyo resultado sigue incierto", (code) => {
+    expect(classifyResponse("round", {
+      status: 400, contentType: json, body: { error: code, tokenChecked: "attempt" },
+    }, { requireTokenMark: true })).toMatchObject({ kind: "uncertain" });
+  });
   it("un 4xx con código de la lista cerrada devuelve el lote", () => {
     for (const code of REJECT_CODES) {
       expect(classifyResponse("round", { status: 400, contentType: json, body: { error: code } }))

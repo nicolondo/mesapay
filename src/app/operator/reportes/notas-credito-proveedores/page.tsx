@@ -18,7 +18,7 @@ import { PrintButton } from "../_components/PrintButton";
 import { CardFacts, CardTotal, ReportCards, ReportScroll, ReportTable } from "../_components/ReportCards";
 import { ReportPeriod } from "../_components/ReportPeriod";
 import { EmptyNote, FilterField, ReportFilterForm, ReportShell, StatTile } from "../_components/ReportShell";
-import { SplitDownload } from "../_components/SplitDownload";
+import { ExportMenu } from "@/components/export/ExportMenu";
 
 export const dynamic = "force-dynamic";
 
@@ -105,11 +105,7 @@ export default async function SupplierCreditReportPage({ searchParams }: { searc
       }
       actions={
         <>
-          <SplitDownload
-            main={{ href: `${SUPPLIER_CREDIT_REPORT_API}${supplierCreditReportQs(query, { format: "xlsx" })}`, label: t("downloadExcel") }}
-            items={[{ label: t("downloadCsv"), href: `${SUPPLIER_CREDIT_REPORT_API}${supplierCreditReportQs(query, { format: "csv" })}` }]}
-            moreLabel={t("downloadMore")}
-          />
+          <ExportMenu href={`${SUPPLIER_CREDIT_REPORT_API}${supplierCreditReportQs(query)}`} />
           <PrintButton />
         </>
       }

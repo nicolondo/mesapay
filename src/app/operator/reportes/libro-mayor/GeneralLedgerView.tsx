@@ -132,7 +132,7 @@ export function GeneralLedgerView({
 function Voucher({ movement: m }: { movement: LedgerMovement }) {
   const t = useTranslations("opReportes");
   return (
-    formatVoucherNumber(m.voucherNumber) ?? <span className="text-op-muted">{t("unnumbered")}</span>
+    formatVoucherNumber(m.voucherNumber) || <span className="text-op-muted">{t("unnumbered")}</span>
   );
 }
 

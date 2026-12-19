@@ -29,7 +29,10 @@
  *    IVA, INC o retenciones capturados — origen aparte de las compras
  *    (`loadExpenseTaxDocs`). Los gastos sin impuestos no aportan nada.
  *
- * Fechas: límites UTC (`from` inclusivo, `to` EXCLUSIVO), ver `period.ts`.
+ * Fechas: rangos `[from, to)` que arma el llamador con `taxPeriodRanges`
+ * (`taxesPeriod.ts`): cada documento con el MISMO criterio de día que el
+ * motor — instantes por día de negocio (Bogotá + hora de corte), campos
+ * FECHA y asientos por día calendario.
  * Consultas parametrizadas (`Prisma.sql`), nunca por interpolación.
  */
 import { Prisma } from "@prisma/client";
@@ -64,6 +67,7 @@ import type {
   SaleTaxInput,
 } from "./taxesDocuments";
 import { expenseBaseCents, expenseHref } from "../expenseTax";
+import { effectiveExpenseLines } from "../expenseLines";
 import { conceptRateBps } from "../retencionesCore";
 
 export { expenseHref };
@@ -244,6 +248,29 @@ export async function loadPurchaseTaxDocs(
 }
 
 /**
+ * IVA de un gasto por tarifa e INC con su base, desde los ítems que valen
+ * (`effectiveExpenseLines`). La parte no descontable sigue la foto del gasto
+ * (`ivaDeductible`), como siempre. Un gasto de una tarifa da un solo grupo:
+ * exactamente su cabecera.
+ */
+function expenseTaxGroups(e: Parameters<typeof effectiveExpenseLines>[0] & { ivaDeductible: boolean }) {
+  const lines = effectiveExpenseLines(e);
+  const byPct = new Map<number, { pct: number; baseCents: number; ivaCents: number; nonDeductibleIvaCents: number }>();
+  for (const l of lines) {
+    if (l.ivaCents === 0 && !(l.ivaPct > 0)) continue;
+    const g = byPct.get(l.ivaPct) ?? { pct: l.ivaPct, baseCents: 0, ivaCents: 0, nonDeductibleIvaCents: 0 };
+    g.baseCents += l.baseCents;
+    g.ivaCents += l.ivaCents;
+    g.nonDeductibleIvaCents += e.ivaDeductible ? 0 : l.ivaCents;
+    byPct.set(l.ivaPct, g);
+  }
+  return {
+    ivaGroups: [...byPct.values()].sort((a, b) => a.pct - b.pct),
+    incBaseCents: lines.filter((l) => l.incCents > 0).reduce((s, l) => s + l.baseCents, 0),
+  };
+}
+
+/**
  * Gastos del rango con impuestos o retenciones (origen «gastos»). `date`
  * es una FECHA contable (mediodía de Colombia): cae en el día que eligió
  * el operador con los límites UTC del período.
@@ -276,13 +303,17 @@ export async function loadExpenseTaxDocs(
       documentNumber: true,
       amountCents: true,
       baseCents: true,
+      discountCents: true,
       ivaPct: true,
       ivaCents: true,
       ivaDeductible: true,
       incCents: true,
+      accountCode: true,
+      costCenterId: true,
       retefuenteCents: true,
       reteIvaCents: true,
       reteIcaCents: true,
+      lines: { orderBy: { position: "asc" } },
       retentions: {
         orderBy: { createdAt: "asc" },
         select: { kind: true, name: true, rateBps: true, ratePpm: true, baseCents: true, amountCents: true },
@@ -291,6 +322,7 @@ export async function loadExpenseTaxDocs(
     },
   });
   return rows.map((e) => ({
+    ...expenseTaxGroups(e),
     expenseId: e.id,
     document: expenseDocumentLabel(e, e.category),
     dateIso: e.date.toISOString(),
@@ -315,12 +347,13 @@ export async function loadExpenseTaxDocs(
 /**
  * Notas crédito de PROVEEDORES con IVA o INC discriminado: las fechadas en
  * el rango restan; las anuladas en el rango devuelven (como el reverso del
- * asiento). Las que no discriminan impuestos no tocan el IVA.
+ * asiento). Las que no discriminan impuestos no tocan el IVA. Como el motor
+ * (`supplierCreditNotePosting.ts`): la nota por su FECHA (`calendar`) y la
+ * anulación por el día de negocio en que se anuló (`business`).
  */
 export async function loadSupplierCreditNoteTaxDocs(
   restaurantId: string,
-  from: Date,
-  to: Date,
+  ranges: { calendar: { from: Date; to: Date }; business: { from: Date; to: Date } },
 ): Promise<SupplierCreditNoteTaxInput[]> {
   const withTax = { OR: [{ ivaCents: { gt: 0 } }, { incCents: { gt: 0 } }] };
   const select = {
@@ -336,9 +369,17 @@ export async function loadSupplierCreditNoteTaxDocs(
     supplier: { select: { name: true, taxId: true } },
   } as const;
   const [notes, voids] = await Promise.all([
-    db.supplierCreditNote.findMany({ where: { restaurantId, date: { gte: from, lt: to }, ...withTax }, select }),
     db.supplierCreditNote.findMany({
-      where: { restaurantId, status: "voided", voidedAt: { gte: from, lt: to }, ...withTax },
+      where: { restaurantId, date: { gte: ranges.calendar.from, lt: ranges.calendar.to }, ...withTax },
+      select,
+    }),
+    db.supplierCreditNote.findMany({
+      where: {
+        restaurantId,
+        status: "voided",
+        voidedAt: { gte: ranges.business.from, lt: ranges.business.to },
+        ...withTax,
+      },
       select,
     }),
   ]);
@@ -424,6 +465,12 @@ export async function loadCreditNoteTaxDocs(
  */
 export async function loadRefundsCents(restaurantId: string, from: Date, to: Date): Promise<number> {
   return loadUnlinkedRefundsCents(restaurantId, from, to);
+}
+
+/** Hora de corte del día de negocio del comercio (0 = medianoche). */
+export async function loadTaxCutoffHour(restaurantId: string): Promise<number> {
+  const r = await db.restaurant.findUnique({ where: { id: restaurantId }, select: { businessDayCutoffHour: true } });
+  return r?.businessDayCutoffHour ?? 0;
 }
 
 /** Tarifa vigente del comercio (para devoluciones de un período sin ventas). */

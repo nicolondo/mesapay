@@ -235,36 +235,3 @@ export function formatVoucherNumber(n: number | null | undefined): string | null
   return n == null ? null : `#${String(n).padStart(6, "0")}`;
 }
 
-/**
- * Filas del CSV: Cuenta, Nombre, Fecha, Comprobante, Origen, Descripción,
- * Debe, Haber, Saldo. La primera fila de cada cuenta es su saldo inicial;
- * un movimiento anulado lleva la marca al frente de la descripción.
- */
-export function generalLedgerCsvRows(
-  ledger: GeneralLedger,
-  labels: {
-    initial: string;
-    unnumbered: string;
-    voided: string;
-    sourceLabel: (source: string) => string;
-  },
-): (string | number)[][] {
-  const rows: (string | number)[][] = [];
-  for (const a of ledger.accounts) {
-    rows.push([a.code, a.name, "", "", "", labels.initial, 0, 0, a.initialCents]);
-    for (const m of a.movements) {
-      rows.push([
-        a.code,
-        a.name,
-        m.date.slice(0, 10),
-        formatVoucherNumber(m.voucherNumber) ?? labels.unnumbered,
-        labels.sourceLabel(m.source),
-        [m.voided ? labels.voided : null, m.memo].filter(Boolean).join(" · "),
-        m.debitCents,
-        m.creditCents,
-        m.runningCents,
-      ]);
-    }
-  }
-  return rows;
-}

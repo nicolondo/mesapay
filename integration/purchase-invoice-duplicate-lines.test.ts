@@ -49,6 +49,8 @@ function newLine(
 ) {
   return {
     ingredientId: null,
+    // Nada se crea en silencio: la revisión confirma cada insumo nuevo.
+    confirmedNew: true,
     newIngredientName: name,
     newIngredientMeasureKind: fields.measure ?? "count",
     qtyBase: fields.qtyBase,
@@ -77,13 +79,15 @@ function invoiceLines() {
     newLine("Bebida energizante 473ml", { qtyBase: 1, expectedCostCents: 574_790, taxPct: 19, expectedTaxCents: 109_210 }),
     newLine("Guantes multiuso talla L 50u", { qtyBase: 1, expectedCostCents: 6_302_521, taxPct: 19, expectedTaxCents: 1_197_479 }),
     newLine("Aceitunas deshuesadas 1000g", { qtyBase: 1, expectedCostCents: 2_689_076, taxPct: 19, expectedTaxCents: 510_924 }),
-    newLine("Servilletas cafetería B 100u", { qtyBase: 12, expectedCostCents: 2_319_328, taxPct: 19, expectedTaxCents: 440_672 }),
+    // Se parece a la línea 0 (A frente a B): la revisión confirmó «son dos distintos».
+    { ...newLine("Servilletas cafetería B 100u", { qtyBase: 12, expectedCostCents: 2_319_328, taxPct: 19, expectedTaxCents: 440_672 }), distinctFromLines: [0] },
     newLine("Aceitunas manzanilla 1000g", { qtyBase: 1, expectedCostCents: 1_848_740, taxPct: 19, expectedTaxCents: 351_260 }),
     newLine("Alcaparras en vinagre 1000g", { qtyBase: 1, expectedCostCents: 2_016_135, taxPct: 19, expectedTaxCents: 383_065 }),
     newLine("Alcaparras en vinagre 1000g", { qtyBase: 1, expectedCostCents: 2_016_135, taxPct: 19, expectedTaxCents: 383_065 }),
     newLine("Papel aluminio 300m", { qtyBase: 1, expectedCostCents: 7_394_958, taxPct: 19, expectedTaxCents: 1_405_042 }),
     newLine("Lavaloza líquido 20l", { qtyBase: 4, expectedCostCents: 32_235_294, taxPct: 19, expectedTaxCents: 6_124_706 }),
-    newLine("Lavaloza líquido 10l", { qtyBase: 1, expectedCostCents: 4_781_513, taxPct: 19, expectedTaxCents: 908_487 }),
+    // Otra presentación de la línea 16 (20 l): también confirmada como distinta.
+    { ...newLine("Lavaloza líquido 10l", { qtyBase: 1, expectedCostCents: 4_781_513, taxPct: 19, expectedTaxCents: 908_487 }), distinctFromLines: [16] },
     newLine("Esponjillas 12u", { qtyBase: 1, expectedCostCents: 613_445, taxPct: 19, expectedTaxCents: 116_555 }),
     newLine("Esponjillas 12u", { qtyBase: 1, expectedCostCents: 613_445, taxPct: 19, expectedTaxCents: 116_555 }),
     newLine("Mentas 200u", { qtyBase: 1, expectedCostCents: 1_411_765, taxPct: 19, expectedTaxCents: 268_235 }),

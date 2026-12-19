@@ -211,6 +211,35 @@ export function summarizeUncountedBeforeAdvance<T extends CountUncountedItem>(
   return { uncounted, total, firstId };
 }
 
+/**
+ * Conteo definitivo: reparte lo que no se ha tocado en «Por recontar», «Ya
+ * recontados», «Confirmados del preliminar» y el resto. Los dos primeros miran
+ * lo DIGITADO, salvo la fila que se está editando: esa se queda en el grupo de
+ * su cantidad guardada hasta que se suelta. Si cambiara de grupo con la
+ * primera cifra, React montaría otro campo y el foco saltaría a la fila de
+ * abajo. (Lo no tocado solo difiere de lo guardado mientras se edita.)
+ */
+export function groupRecountItems<T extends { id: string }>(rest: readonly T[], view: {
+  grouped: boolean;
+  status: (item: T) => "recount" | "confirmed" | null;
+  /** Sin cantidad válida según lo digitado. */
+  pending: (item: T) => boolean;
+  /** Sin cantidad según lo guardado: decide el grupo de la fila en edición. */
+  savedPending: (item: T) => boolean;
+  editing: string | null;
+}): { toRecount: T[]; recounted: T[]; confirmed: T[]; others: T[] } {
+  if (!view.grouped) return { toRecount: [], recounted: [], confirmed: [], others: [...rest] };
+  const groups = { toRecount: [] as T[], recounted: [] as T[], confirmed: [] as T[], others: [] as T[] };
+  for (const item of rest) {
+    const status = view.status(item);
+    if (status === "confirmed") groups.confirmed.push(item);
+    else if (status === null) groups.others.push(item);
+    else if (item.id === view.editing ? view.savedPending(item) : view.pending(item)) groups.toRecount.push(item);
+    else groups.recounted.push(item);
+  }
+  return groups;
+}
+
 /** Orden en pantalla de las filas visibles (recientes, grupos del definitivo…). */
 export function visibleCountItemOrder<T extends { id: string }>(parts: {
   recent: readonly T[];

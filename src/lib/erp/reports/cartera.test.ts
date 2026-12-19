@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildReportCsv } from "./csv";
+import { carteraDoc } from "./exportDocs";
+import { keyT, plainRows } from "@/test/exportDoc";
 import {
   addDays,
   agingBucket,
   buildPartnerSummary,
   buildStatement,
-  carteraCsvRows,
   daysBetween,
   worstBucket,
   type CarteraDoc,
@@ -119,8 +119,8 @@ describe("buildPartnerSummary", () => {
   });
 });
 
-describe("carteraCsvRows", () => {
-  it("Tercero, NIT, Documentos, Vence más antiguo, Antigüedad, Saldo en el dialecto de csv.ts", () => {
+describe("documento Excel/PDF de cartera", () => {
+  it("Tercero, NIT, Documentos, Vence más antiguo, Antigüedad y Saldo con su total", () => {
     const side = buildPartnerSummary(
       [
         doc({ id: "a1", dueDate: "2026-08-01", outstandingCents: 123_456 }),
@@ -128,16 +128,37 @@ describe("carteraCsvRows", () => {
       ],
       HOY,
     );
-    const rows = carteraCsvRows(side.partners, {
+    const file = carteraDoc([{ receivables: false, partners: side.partners, totalCents: side.totals.outstandingCents }], {
+      t: keyT,
+      period: "Corte al 30/09/2026",
+      asOf: "2026-09-30",
+      asOfText: "30/09/2026",
+      totalLabel: "Total",
       partnerLabel: (p) => (p.partnerId === "sin-proveedor" ? "Sin proveedor" : p.partnerName),
       bucketLabel: (b) => `[${b}]`,
     });
-    expect(rows).toEqual([
-      ["Proveedor A", "900111222", "1", "2026-08-01", "[31-60]", 123_456],
-      ["Sin proveedor", "", "1", "2026-09-30", "[corriente]", 500],
+    expect(file.fileBase).toBe("cartera-proveedores-2026-09-30");
+    // La nota lleva sólo la fecha: «Cartera al 30/09/2026», nunca «al Corte al …».
+    expect(file.sections[0]!.note).toBe("csvNote(30/09/2026)");
+    expect(file.sections.map((s) => s.title)).toEqual(["sectionCxp"]);
+    expect(file.sections[0]!.columns.map((c) => c.kind)).toEqual(["text", "text", "int", "date", "text", "money"]);
+    expect(plainRows(file.sections[0]!)).toEqual([
+      ["row", "Proveedor A", "900111222", 1, "2026-08-01", "[31-60]", 123_456],
+      ["row", "Sin proveedor", null, 1, "2026-09-30", "[corriente]", 500],
+      ["total", "Total", "", null, null, "", 123_956],
     ]);
-    const csv = buildReportCsv({ headers: ["Tercero", "NIT", "Documentos", "Vence", "Antigüedad", "Saldo"], rows });
-    expect(csv.split("\r\n")[1]).toBe("Proveedor A;900111222;1;2026-08-01;[31-60];1234,56");
+  });
+
+  it("con los dos lados sale una hoja por lado", () => {
+    const file = carteraDoc(
+      [
+        { receivables: true, partners: [], totalCents: 0 },
+        { receivables: false, partners: [], totalCents: 0 },
+      ],
+      { t: keyT, period: "x", asOf: "2026-09-30", asOfText: "30/09/2026", totalLabel: "Total", partnerLabel: (p) => p.partnerName, bucketLabel: (b) => b },
+    );
+    expect(file.fileBase).toBe("cartera-2026-09-30");
+    expect(file.sections.map((s) => s.title)).toEqual(["sectionCxc", "sectionCxp"]);
   });
 });
 

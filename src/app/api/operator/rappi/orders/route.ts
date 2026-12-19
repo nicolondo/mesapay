@@ -30,7 +30,7 @@ export const GET = secureApi(async (req: Request) => respond(async () => {
     const state = visibleState(o, now);
     return {
       ...o, storeId: store.storeId, externalId: o.externalId.startsWith("missing:") ? null : o.externalId,
-      state, attempt: state.endsWith("_review") ? o.attempt : null,
+      state, attempt: state.endsWith("_review") || state === "ready_manual" ? o.attempt : null,
       retryAt: o.attemptedAt && ["taking", "rejecting", "notifying"].includes(o.state)
         ? new Date(o.attemptedAt.getTime() + leaseMs) : null,
       items: o.orderId ? o.items : ((o.items ?? []) as Item[]).map(line => map(line).snapshot),

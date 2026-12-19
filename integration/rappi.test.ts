@@ -622,6 +622,41 @@ it("I-5 productos con toppings, sin envío ni propina, INC y descuento del comer
   } finally { await cancel("201"); }
 });
 
+it("I-1 agotados los avisos se puede confirmar por fuera sin un cuarto envío", async () => {
+  const row = await pending("202");
+  const fake = client();
+  await act(restaurantId, row.id, accept, fake);
+  vi.mocked(fake.ready).mockRejectedValue(new Error("timeout"));
+  for (let i = 0; i < 3; i++) await expect(act(restaurantId, row.id, { action: "ready" }, fake)).rejects.toThrow("rappi_uncertain");
+  const uncertain = await listed(row.id);
+  expect((await decision(row.id, { action: "resolve", confirmed: false, attempt: uncertain.attempt })).status).toBe(200);
+  const manual = await listed(row.id);
+  expect(manual).toMatchObject({ state: "ready_manual", lastError: "ready_limit" });
+  expect(manual.attempt).not.toBe(uncertain.attempt);
+  await expect(act(restaurantId, row.id, { action: "ready" }, fake)).rejects.toThrow("ready_limit");
+  vi.mocked(fake.events).mockResolvedValue(["ready_for_pick_up"]);
+  expect((await act(restaurantId, row.id, { action: "check", attempt: manual.attempt }, fake)).state).toBe("ready");
+  expect(fake.ready).toHaveBeenCalledTimes(3);
+  await cancel("202");
+});
+
+it("I-1 el historial no revierte una cancelación y deja visible el resultado de la decisión manual", async () => {
+  const fake = client();
+  const row = await pending("203");
+  vi.mocked(fake.take).mockRejectedValue(new RappiError("rappi_transition", 502));
+  await expect(act(restaurantId, row.id, accept, fake)).rejects.toThrow("rappi_transition");
+  const review = await listed(row.id);
+  expect((await decision(row.id, { action: "resolve", attempt: review.attempt, confirmed: false })).status).toBe(200);
+  expect(await load("203")).toMatchObject({ state: "pending", orderId: null });
+  const audit = await db.auditEvent.findFirstOrThrow({ where: { targetId: row.id, kind: "rappi.resolve" } });
+  expect.soft(audit.summary).toContain("no aceptó");
+  await expect(act(restaurantId, row.id, accept, fake)).rejects.toThrow("rappi_transition");
+  const again = await listed(row.id);
+  vi.mocked(fake.events).mockResolvedValue(["taken_visible_order", "cancel_without_charges"]);
+  expect(await act(restaurantId, row.id, { action: "check", attempt: again.attempt }, fake))
+    .toMatchObject({ state: "cancelled", orderId: null });
+});
+
 it("HTTP contra un servidor local de Rappi, con 401, rechazo 202 y GET consumidor", async () => {
   const paths: string[] = [];
   let tokens = 0;

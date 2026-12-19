@@ -28,6 +28,7 @@ type Transition = Exclude<Action, Review>;
 // el proceso entre la reserva en PostgreSQL y la escritura de la respuesta.
 export function visibleState(row: Omit<RappiOrder, "storeKey">, now: Date) {
   const expired = row.deadlineAt && row.deadlineAt <= now;
+  if (row.state === "accepted" && row.readyAttempts >= 3 && row.attempt) return "ready_manual";
   if (row.state === "pending" && expired) return "expired";
   const stale = !row.attemptedAt || row.attemptedAt.getTime() + leaseMs <= now.getTime();
   if (stale || row.lastError === "rappi_uncertain" || (expired && row.state !== "notifying")) {
@@ -39,7 +40,10 @@ export function visibleState(row: Omit<RappiOrder, "storeKey">, now: Date) {
 }
 
 function assertReview(row: RappiOrder, action: Review) {
-  if (row.attempt !== action.attempt || !visibleState(row, new Date()).endsWith("_review"))
+  const state = visibleState(row, new Date());
+  if (row.attempt !== action.attempt || !(state.endsWith("_review") || state === "ready_manual"))
+    throw new RappiError("conflict");
+  if (state === "ready_manual" && action.action === "resolve" && !action.confirmed)
     throw new RappiError("conflict");
   if (!row.lastError && row.attemptedAt && row.attemptedAt.getTime() + leaseMs > Date.now())
     throw new RappiError("in_flight");
@@ -60,7 +64,7 @@ async function reconcile(restaurantId: string, id: string, action: Review, injec
   // garantía cronológica. Una cancelación prevalece, la ausencia no confirma nada.
   const cancelled = events.find(event => cancellation.has(event));
   const evidence = row.state === "taking" ? "taken_visible_order"
-    : row.state === "notifying" ? "ready_for_pick_up" : null;
+    : row.state === "notifying" || row.state === "accepted" ? "ready_for_pick_up" : null;
   if (action.action === "check" && !cancelled && !(evidence && events.includes(evidence)))
     throw new RappiError("inconclusive");
   const confirmed = action.action === "resolve" ? action.confirmed : !cancelled;
@@ -76,14 +80,17 @@ async function reconcile(restaurantId: string, id: string, action: Review, injec
       : current.state === "taking" ? { state: "taken", takenAt: now }
       : current.state === "rejecting" ? { state: "rejected", rejectedAt: now }
       : { state: "ready", readyAt: now };
+    const manual = !confirmed && current.state === "notifying" && current.readyAttempts >= 3;
     if (cancelled) await cancel(tx, restaurantId, current, cancelled);
     else await tx.rappiOrder.update({ where: { id }, data: {
-      ...data, attempt: null,
-      lastError: !confirmed && current.state === "notifying" && current.readyAttempts >= 3 ? "ready_limit" : null,
+      ...data, attempt: manual ? randomUUID() : null,
+      lastError: manual ? "ready_limit" : null,
     } });
+    const outcome = cancelled ? "cancelled" : current.state === "taking" ? (confirmed ? "taken" : "untaken")
+      : current.state === "rejecting" ? (confirmed ? "rejected" : "unrejected") : (confirmed ? "ready" : "unready");
     await recordAuditEvent({
       restaurantId, target: { type: "RappiOrder", id }, kind: "rappi.resolve",
-      summary: t("audit_rappi_resolve") + " #" + current.externalId,
+      summary: t("audit_rappi_" + outcome, { id: current.externalId }),
       diff: { before: { state: current.state, attempt: current.attempt },
         after: { state: cancelled ? "cancelled" : data.state, confirmed, source: action.action, cancelled } },
     }, tx);
@@ -91,7 +98,12 @@ async function reconcile(restaurantId: string, id: string, action: Review, injec
     return !cancelled && data.state === "taken";
   });
   if (sync) return act(restaurantId, id, { action: "sync" }, injected);
-  return db.rappiOrder.findUniqueOrThrow({ where: { id }, select: { id: true, state: true, orderId: true } });
+  return resultOf(id);
+}
+
+async function resultOf(id: string) {
+  const row = await db.rappiOrder.findUniqueOrThrow({ where: { id } });
+  return { id, state: visibleState(row, new Date()), orderId: row.orderId };
 }
 
 async function claim(restaurantId: string, id: string, action: Transition) {
@@ -147,7 +159,7 @@ async function claim(restaurantId: string, id: string, action: Transition) {
 }
 
 export async function act(restaurantId: string, id: string, action: Action, injected?: RappiClient):
-  Promise<Pick<RappiOrder, "id" | "state" | "orderId">> {
+  ReturnType<typeof resultOf> {
   if (action.action === "resolve" || action.action === "check")
     return reconcile(restaurantId, id, action, injected);
   const claimed = await claim(restaurantId, id, action);
@@ -197,5 +209,5 @@ export async function act(restaurantId: string, id: string, action: Action, inje
       throw new RappiError("sync_required", 503);
     }
   }
-  return db.rappiOrder.findUniqueOrThrow({ where: { id }, select: { id: true, state: true, orderId: true } });
+  return resultOf(id);
 }

@@ -10,7 +10,7 @@ async function admin() {
   if ((await auth())?.user?.role !== "platform_admin") throw new RappiError("forbidden", 403);
 }
 
-export const GET = secureApi(async (_req: Request) => respond(async () => {
+export const GET = secureApi(async () => respond(async () => {
   await admin();
   return { configuredEvents: configured(await platformSecrets()) };
 }));

@@ -55,6 +55,7 @@
 .rp-decide .rp-btn{flex:1}
 .rp-actions:empty,.rp-lines:empty{display:none}
 .rp-warning,.rp-message,.rp-body p.rp-warning{background:#fff1dc;color:#773604;font-size:14px;padding:12px;border-radius:10px}
+.rp-warning .rp-btn{display:flex;margin-top:8px;width:100%}
 .rp-message{margin-block:12px;background:#e3f2eb;color:#174936}
 .rp-message.issue{background:#fff1dc;color:#773604}
 .rp-empty{display:grid;justify-items:center;text-align:center;gap:12px;margin:60px auto;color:var(--muted)}

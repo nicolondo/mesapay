@@ -561,9 +561,11 @@ test("Corte sostenido, reintento y versión fresca antes de confirmar",async({pa
   await simulate("cancel","825754");
   await expect(dialog(page)).toContainText(t.offline,{timeout:32000});
   await expect(dialog(page).locator("button[type=submit]")).toBeDisabled();
+  const retry=dialog(page).getByRole("button",{name:t.retry});
+  expect(await retry.evaluate(button=>button.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
   await inspect(page,"sin-conexion");
   await page.unroute("**/api/operator/rappi/orders*");
-  await press(dialog(page).getByRole("button",{name:t.retry}));
+  await press(retry);
   await expect(dialog(page)).toContainText(t.conflict);
   await expect(dialog(page).locator("button[type=submit]")).toBeDisabled();
 });
@@ -617,11 +619,17 @@ test("Audio suspendido y cancelación prohibida en cocina",async({page})=>{
   await simulate("bistro","825753");
   const row=await db.rappiOrder.findFirstOrThrow({where:{storeKey,externalId:"825752"}});
   expect((await page.request.post("/api/operator/rappi/orders/"+row.id,{data:{action:"accept",minutes:15}})).ok()).toBe(true);
+  const cancellations=page.waitForResponse(r=>r.url().endsWith("/api/operator/rappi/cancellations") && r.ok());
   await page.goto("/operator/kitchen");
   const heading=page.getByText(/Rappi #825752/i).first();
   await expect(heading).toBeVisible();
   const alerts=page.locator('aside[role=alert]').getByRole("button",{name:t.ack,exact:true});
-  for(let n=await alerts.count();n>0;n--) await press(alerts.first());
+  // Las cancelaciones locales de cocina tienen su propio acuse, que llega tras la hidratación.
+  const {cancellations:previous}=await (await cancellations).json();
+  const count=previous.filter((c:{order:{items:{station:string}[]}})=>c.order.items.some(i=>i.station==="kitchen")).length;
+  await expect(alerts).toHaveCount(count);
+  for(let n=count;n>0;n--) await press(alerts.first());
+  await expect(alerts).toHaveCount(0);
   await expect.soft(page.getByRole("button",{name:es.kitchen.cancel,exact:true})).toHaveCount(0);
   await expect.soft(page.getByText(es.kitchen.soundOn,{exact:true})).toHaveCount(0);
   await expect.soft(page.getByText(t.soundBlocked,{exact:true})).toHaveCount(1);

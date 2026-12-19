@@ -28,7 +28,8 @@ import { db } from "@/lib/db";
 import { resolvePostableCode } from "./chart";
 import { expensePayableCents } from "./expenseTax";
 import { digitsAsNumber, parseExpenseNumber } from "./expenseNumberFormat";
-import { EXPENSE_INCLUDE } from "./expenseShared";
+import { EXPENSE_INCLUDE, withEffectiveLines } from "./expenseShared";
+import { effectiveExpenseLines, type ExpenseHeaderForLines } from "./expenseLines";
 import { loadAccountIndex } from "./ledger";
 import { expenseAccountFor } from "./posting";
 import {
@@ -38,6 +39,7 @@ import {
   EXPENSE_PAGE_SIZE,
   EXPENSE_STATUSES,
 } from "./expenseListParams";
+import { sortExpenseRows, type ExpenseSortRow } from "./expenseSort";
 
 export * from "./expenseListParams";
 
@@ -127,12 +129,19 @@ export function summarizeExpenses(
  * Una palabra del buscador → las formas en que puede calzar un gasto. Las
  * cuentas cuyo NOMBRE contiene la palabra llegan resueltas (`accountCodes`).
  */
-export function termWhere(term: string, accountCodes: readonly string[]): Prisma.ExpenseWhereInput {
+export function termWhere(
+  term: string,
+  accountCodes: readonly string[],
+  opts: { lines?: boolean } = {},
+): Prisma.ExpenseWhereInput {
+  const lines = opts.lines !== false;
   const contains = { contains: term, mode: "insensitive" as const };
   const or: Prisma.ExpenseWhereInput[] = [
     { documentNumber: contains },
     { category: contains },
     { description: contains },
+    // Lo que dice cada ítem («Repuesto nevera»).
+    ...(lines ? [{ lines: { some: { description: contains } } }] : []),
     { supplier: { is: { name: contains } } },
   ];
   const consecutive = parseExpenseNumber(term) ?? digitsAsNumber(term);
@@ -142,8 +151,15 @@ export function termWhere(term: string, accountCodes: readonly string[]): Prisma
   if (digits.length >= 3 && /^[\d.\s-]+$/.test(term)) {
     or.push({ supplier: { is: { taxId: { contains: digits } } } });
   }
-  if (/^\d{2,10}$/.test(term)) or.push({ accountCode: { startsWith: term } });
-  if (accountCodes.length > 0) or.push({ accountCode: { in: [...accountCodes] } });
+  // La cuenta de la cabecera o la de CUALQUIERA de sus ítems.
+  if (/^\d{2,10}$/.test(term)) {
+    or.push({ accountCode: { startsWith: term } });
+    if (lines) or.push({ lines: { some: { accountCode: { startsWith: term } } } });
+  }
+  if (accountCodes.length > 0) {
+    or.push({ accountCode: { in: [...accountCodes] } });
+    if (lines) or.push({ lines: { some: { accountCode: { in: [...accountCodes] } } } });
+  }
   return { OR: or };
 }
 
@@ -156,7 +172,10 @@ export function searchTerms(q: string): string[] {
 export async function expenseListWhere(
   restaurantId: string,
   f: ExpenseListFilters,
+  /** `lines: false` = sólo la cabecera (ver `dropStaleLineMatches`). */
+  opts: { lines?: boolean } = {},
 ): Promise<Prisma.ExpenseWhereInput> {
+  const lines = opts.lines !== false;
   const and: Prisma.ExpenseWhereInput[] = [{ restaurantId, recurring: false }];
   const range = periodRange(f.period);
   if (range) and.push({ date: { gte: range.from, lt: range.to } });
@@ -165,9 +184,13 @@ export async function expenseListWhere(
   if (f.account) {
     // La cuenta que usa el motor: la fijada en el gasto o, si no tiene, la
     // que deduce de la categoría (resuelta al auxiliar imputable del plan).
+    // Un gasto de varios ítems calza si CUALQUIERA de ellos es de la cuenta.
     const [index, cats] = await Promise.all([
       loadAccountIndex(restaurantId),
-      db.expense.groupBy({ by: ["category"], where: { restaurantId, recurring: false, accountCode: null } }),
+      db.expense.groupBy({
+        by: ["category"],
+        where: { restaurantId, recurring: false, OR: [{ accountCode: null }, { lines: { some: { accountCode: null } } }] },
+      }),
     ]);
     const derived = cats
       .map((c) => c.category)
@@ -178,7 +201,13 @@ export async function expenseListWhere(
     and.push({
       OR: [
         { accountCode: { startsWith: f.account } },
-        ...(derived.length > 0 ? [{ accountCode: null, category: { in: derived } }] : []),
+        ...(lines ? [{ lines: { some: { accountCode: { startsWith: f.account } } } }] : []),
+        ...(derived.length > 0
+          ? [
+              { accountCode: null, category: { in: derived } },
+              ...(lines ? [{ category: { in: derived }, lines: { some: { accountCode: null } } }] : []),
+            ]
+          : []),
       ],
     });
   }
@@ -191,23 +220,49 @@ export async function expenseListWhere(
     });
     for (const term of terms) {
       const codes = named.filter((a) => a.name.toLowerCase().includes(term.toLowerCase())).map((a) => a.code);
-      and.push(termWhere(term, codes));
+      and.push(termWhere(term, codes, { lines }));
     }
   }
   return { AND: and };
 }
 
+/** ¿Los filtros miran los ítems (cuenta o buscador)? */
+export function filtersReadLines(f: ExpenseListFilters): boolean {
+  return Boolean(f.account) || searchTerms(f.q).length > 0;
+}
+
+/**
+ * Los filtros por cuenta y el buscador miran también los ÍTEMS en SQL. Un
+ * gasto cuyos ítems quedaron desfasados (la versión anterior editó su
+ * cabecera: `effectiveExpenseLines` los descarta) no debe aparecer por
+ * ellos: se queda sólo si calza también por la cabecera. Los demás pasan
+ * igual. Sin filtros que miren ítems, no hace nada.
+ */
+export async function dropStaleLineMatches<T extends ExpenseHeaderForLines & { id: string }>(
+  restaurantId: string,
+  f: ExpenseListFilters,
+  rows: readonly T[],
+): Promise<T[]> {
+  if (!filtersReadLines(f)) return [...rows];
+  const stale = rows.filter((r) => effectiveExpenseLines(r)[0]?.implicit && (r.lines?.length ?? 0) > 0);
+  if (stale.length === 0) return [...rows];
+  const where = await expenseListWhere(restaurantId, f, { lines: false });
+  const byHeader = new Set(
+    (await db.expense.findMany({ where: { AND: [where, { id: { in: stale.map((r) => r.id) } }] }, select: { id: true } })).map((r) => r.id),
+  );
+  const drop = new Set(stale.filter((r) => !byHeader.has(r.id)).map((r) => r.id));
+  return rows.filter((r) => !drop.has(r.id));
+}
+
 export type ExpenseListResult = {
   filters: ExpenseListFilters;
-  expenses: Array<Prisma.ExpenseGetPayload<{ include: typeof EXPENSE_INCLUDE }> & { overdue: boolean }>;
+  expenses: Array<ReturnType<typeof withEffectiveLines<Prisma.ExpenseGetPayload<{ include: typeof EXPENSE_INCLUDE }>>> & { overdue: boolean }>;
   summary: ExpenseListSummary;
   counts: ExpenseStatusCounts;
   page: number;
   pageCount: number;
   pageSize: number;
 };
-
-const ORDER: Prisma.ExpenseOrderByWithRelationInput[] = [{ date: "desc" }, { number: "desc" }, { id: "desc" }];
 
 /**
  * La página pedida (más reciente primero), los totales del conjunto
@@ -219,15 +274,52 @@ export async function loadExpenseList(
   filters: ExpenseListFilters,
   today: string,
   pageSize = EXPENSE_PAGE_SIZE,
+  /** Idioma del operador: orden de proveedor y categoría. */
+  locale?: string,
 ): Promise<ExpenseListResult> {
   const where = await expenseListWhere(restaurantId, filters);
   const rows = await db.expense.findMany({
     where,
-    orderBy: ORDER,
-    select: { id: true, amountCents: true, payableCents: true, paidCents: true, dueAt: true },
-  });
+    orderBy: [{ date: "desc" }, { number: "desc" }, { id: "desc" }],
+    select: {
+      id: true,
+      number: true,
+      date: true,
+      category: true,
+      amountCents: true,
+      payableCents: true,
+      paidCents: true,
+      dueAt: true,
+      supplier: { select: { name: true } },
+      // Para descartar coincidencias por ítems desfasados (`dropStaleLineMatches`).
+      baseCents: true,
+      discountCents: true,
+      ivaPct: true,
+      ivaCents: true,
+      incCents: true,
+      accountCode: true,
+      costCenterId: true,
+      lines: { orderBy: { position: "asc" } },
+    },
+  }).then((found) => dropStaleLineMatches(restaurantId, filters, found));
   const { summary, counts } = summarizeExpenses(rows, filters.status, today);
-  const matching = rows.filter((r) => matchesStatus(r, filters.status, today));
+  const sortable: ExpenseSortRow[] = rows.map((r) => ({
+    id: r.id,
+    number: r.number,
+    date: r.date,
+    category: r.category,
+    supplierName: r.supplier?.name ?? null,
+    amountCents: r.amountCents,
+    payableCents: r.payableCents,
+    paidCents: r.paidCents,
+    dueAt: r.dueAt,
+  }));
+  const matching = sortExpenseRows(
+    sortable.filter((r) => matchesStatus(r, filters.status, today)),
+    filters.sort,
+    today,
+    { locale },
+  );
   const pageCount = Math.max(1, Math.ceil(matching.length / pageSize));
   const page = Math.min(filters.page, pageCount);
   const ids = matching.slice((page - 1) * pageSize, page * pageSize).map((r) => r.id);
@@ -238,6 +330,6 @@ export async function loadExpenseList(
   const expenses = ids
     .map((id) => byId.get(id))
     .filter((e): e is NonNullable<typeof e> => Boolean(e))
-    .map((e) => ({ ...e, overdue: isOverdue(e, today) }));
+    .map((e) => ({ ...withEffectiveLines(e), overdue: isOverdue(e, today) }));
   return { filters: { ...filters, page }, expenses, summary, counts, page, pageCount, pageSize };
 }

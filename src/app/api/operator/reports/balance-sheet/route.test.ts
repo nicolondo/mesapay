@@ -7,8 +7,8 @@ import type { BalanceInput } from "@/lib/erp/reports/balanceSheet";
  *   2. `corte` se valida (fecha real) y por defecto es hoy;
  *   3. la consulta va con el límite UTC EXCLUSIVO del día siguiente al corte;
  *   4. el JSON trae corte, período abierto, tres secciones, totales y cuadre;
- *   5. `format=csv` descarga con la nota del corte como primera fila,
- *      subtotales, totales de sección y «Total pasivo + patrimonio».
+ *   5. `format=xlsx|pdf` descarga con el corte en la cabecera, subtotales,
+ *      totales de sección y «Total pasivo + patrimonio»; `csv` → 410.
  *
  * La capa de consultas está mockeada: aquí se prueba la ruta, no Prisma.
  */
@@ -46,17 +46,14 @@ vi.mock("@/lib/erp/reports/queries", () => ({
   loadReportAccounts: h.loadReportAccounts,
   loadClosingDates: h.loadClosingDates,
 }));
-vi.mock("next-intl/server", () => ({
-  getTranslations: vi.fn(async () => {
-    const t = (key: string, params?: Record<string, string | number>) =>
-      params ? `[${key}:${Object.values(params).join(",")}]` : `[${key}]`;
-    t.has = () => true;
-    return t;
-  }),
-  getLocale: vi.fn(async () => "es"),
-}));
+// Catálogo REAL: una clave que no exista en messages/es.json hace fallar la prueba.
+vi.mock("next-intl/server", async () => (await import("@/test/strictIntl")).strictIntlServer());
+
+vi.mock("@/lib/db", () => ({ db: { restaurant: { findUnique: async () => exportTenant } } }));
+vi.mock("@/lib/billing/countries", () => ({ getCurrencyForCountry: async () => "COP" }));
 
 import { GET } from "./route";
+import { dataRows, exportTenant, headerRow, pdfText, xlsxSheets } from "@/test/exportResponse";
 
 function get(query: string): Promise<Response> {
   const req = new Request(`http://localhost/api/operator/reports/balance-sheet${query}`);
@@ -117,7 +114,7 @@ describe("gate y validación", () => {
   it("400 invalid con un corte imposible o un formato raro", async () => {
     expect((await get("?corte=2026-02-31")).status).toBe(400);
     expect((await get("?corte=ayer")).status).toBe(400);
-    expect((await get("?format=xlsx")).status).toBe(400);
+    expect((await get("?format=docx")).status).toBe(400);
     expect(h.loadBalancesThrough).not.toHaveBeenCalled();
   });
 });
@@ -136,7 +133,7 @@ describe("JSON", () => {
     const patrimonio = body.sections.patrimonio.rows as { code: string; name: string; valueCents: number }[];
     expect(patrimonio.at(-1)).toMatchObject({
       code: "",
-      name: "[bsUtilidad:01/01/2026]",
+      name: "Utilidad del ejercicio (desde 01/01/2026)",
       valueCents: 1_000,
     });
     expect(body.sections.patrimonio.totalCents).toBe(10_000);
@@ -172,24 +169,47 @@ describe("JSON", () => {
   });
 });
 
-describe("CSV", () => {
-  it("descarga con la nota del corte primero, encabezados, subtotales y el total final", async () => {
-    const res = await get("?corte=2026-03-31&format=csv");
+describe("exportación", () => {
+  it("CSV retirado: 410 explícito", async () => {
+    expect((await get("?corte=2026-03-31&format=csv")).status).toBe(410);
+  });
+
+  it("Excel: corte en la cabecera, secciones, subtotales y el total final", async () => {
+    const res = await get("?corte=2026-03-31&format=xlsx");
     expect(res.status).toBe(200);
-    expect(res.headers.get("Content-Type")).toBe("text/csv; charset=utf-8");
     expect(res.headers.get("Content-Disposition")).toBe(
-      'attachment; filename="estado-situacion-financiera-2026-03-31.csv"',
+      'attachment; filename="estado-situacion-financiera-2026-03-31-casa-teresita.xlsx"',
     );
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
-    const lines = new TextDecoder().decode(bytes).split("\r\n");
-    expect(lines[0]).toMatch(/^\[bsCsvNote:/);
-    expect(lines[1]).toBe("[csvSection];[csvCode];[colAccount];[colValue]");
-    expect(lines[2]).toBe("[bsActivo];11;Disponible;120,00");
-    expect(lines).toContain("[bsActivo];;[bsTotalActivo];120,00");
-    expect(lines).toContain("[bsPasivo];220505;Proveedores nacionales;20,00");
-    expect(lines).toContain("[bsPatrimonio];;[bsUtilidad:01/01/2026];10,00");
-    expect(lines).toContain("[bsPatrimonio];;[bsTotalPatrimonio];100,00");
-    expect(lines.at(-1)).toBe(";;[bsTotalPasivoPatrimonio];120,00");
+    const [sheet] = await xlsxSheets(res);
+    expect(sheet!.rows.some((r) => String(r[0]).startsWith("Periodo: Corte al 31/03/2026"))).toBe(true);
+    expect(headerRow(sheet!)).toEqual(["Código", "Cuenta", "Valor"]);
+    const rows = dataRows(sheet!);
+    expect(rows[0]).toEqual([undefined, "Activo"]);
+    expect(rows).toContainEqual(["11", "Disponible", 120]);
+    expect(rows).toContainEqual([undefined, "Total activo", 120]);
+    expect(rows).toContainEqual(["220505", "Proveedores nacionales", 20]);
+    expect(rows).toContainEqual([undefined, "Utilidad del ejercicio (desde 01/01/2026)", 10]);
+    expect(rows.at(-1)).toEqual([undefined, "Total pasivo + patrimonio", 120]);
+  });
+
+  it("PDF: título y total de pasivo más patrimonio", async () => {
+    const res = await get("?corte=2026-03-31&format=pdf");
+    expect(res.headers.get("Content-Type")).toBe("application/pdf");
+    const { text } = await pdfText(res);
+    expect(text).toContain("Estado de situación financiera");
+    expect(text).toContain("Total pasivo + patrimonio");
+  });
+});
+
+describe("sin datos", () => {
+  it("Excel válido (≥ 1 hoja) con encabezados y «sin datos», sin totales en cero; el PDF lo dice", async () => {
+    h.state.balances = [];
+    const sheets = await xlsxSheets(await get("?corte=2026-03-31&format=xlsx"));
+    expect(sheets.length).toBeGreaterThan(0);
+    for (const sheet of sheets) {
+      expect(headerRow(sheet).filter(Boolean).length).toBeGreaterThan(0);
+      expect(dataRows(sheet)).toEqual([["Sin datos para este periodo."]]);
+    }
+    expect((await pdfText(await get("?corte=2026-03-31&format=pdf"))).text).toContain("Sin datos para este periodo.");
   });
 });

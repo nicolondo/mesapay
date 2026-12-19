@@ -74,10 +74,12 @@ const DEFAULT_COLUMNS: ColumnMap = { code: 0, name: 1, nature: 2, postable: 3 };
 /** Nombres (sin tildes, minúsculas) con los que puede venir cada columna. */
 const HEADER_ALIASES: Record<keyof ColumnMap, string[]> = {
   code: ["code", "codigo", "cuenta"],
-  name: ["name", "nombre", "descripcion"],
-  nature: ["nature", "naturaleza"],
+  // «nome», «natureza», «imputável»: encabezados del Excel exportado en pt.
+  name: ["name", "nombre", "descripcion", "nome"],
+  nature: ["nature", "naturaleza", "natureza"],
   postable: [
     "postable",
+    "imputavel",
     "acepta movimiento",
     "acepta movimientos",
     "imputable",
@@ -178,7 +180,8 @@ function parseNature(raw: string, type: PucType): PucNature {
   return defaultNature(type);
 }
 
-const TRUTHY = new Set(["TRUE", "SI", "S", "X", "1", "YES", "Y", "VERDADERO"]);
+// «SIM» (portugués): el Excel exportado en pt dice Sim/Não y debe poder volver a pegarse.
+const TRUTHY = new Set(["TRUE", "SI", "SIM", "S", "X", "1", "YES", "Y", "VERDADERO"]);
 
 function parsePostable(raw: string): boolean {
   return TRUTHY.has(

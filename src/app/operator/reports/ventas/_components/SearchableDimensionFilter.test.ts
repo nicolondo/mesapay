@@ -13,8 +13,21 @@ const categories = [
   { value: "other", label: "Postres", parentId: null },
 ];
 
-function render(draft: string[], query = "", choices = categories, activeIndex: number | null = null) {
-  const rows = buildDimensionFilterRows({ choices, draft, query, hierarchical: true, allLabel: "Todas" });
+function render(
+  draft: string[],
+  query = "",
+  choices = categories,
+  activeIndex: number | null = null,
+  applied: string[] | undefined = undefined,
+) {
+  const rows = buildDimensionFilterRows({
+    choices,
+    draft,
+    applied: applied ?? draft,
+    query,
+    hierarchical: true,
+    allLabel: "Todas",
+  });
   const html = renderToStaticMarkup(createElement(FilterOptionList, {
     rows, draft, allLabel: "Todas", outsideLabel: "Fuera de la categoría elegida", labelledBy: "lbl",
     activeIndex, onToggle: () => {}, onFocusRow: () => {},
@@ -28,29 +41,60 @@ describe("lista del selector: listbox multiselección válido", () => {
     const { rows, html, options } = render(["other"]);
     expect(html).toContain('role="listbox"');
     expect(html).toContain('aria-multiselectable="true"');
-    expect(options).toHaveLength(rows.length);
+    expect(options).toHaveLength(rows.filter((r) => r.kind !== "separator").length);
     expect(html).not.toContain("<label");
     const inputs = html.match(/<input[^>]*>/g) ?? [];
-    expect(inputs).toHaveLength(rows.length);
+    expect(inputs).toHaveLength(rows.filter((r) => r.kind !== "separator").length);
     for (const input of inputs) {
       expect(input).toContain('tabindex="-1"');
       expect(input).toContain('aria-hidden="true"');
       expect(input).toContain("pointer-events-none");
     }
-    expect(options.find((o) => o.includes('data-row-index="3"'))).toContain('aria-selected="true"');
+    const otherIndex = rows.findIndex((r) => r.kind === "option" && r.choice.value === "other");
+    expect(html.match(new RegExp(`<div role="option"[^>]*data-row-index="${otherIndex}"[^>]*>`))![0]).toContain('aria-selected="true"');
+  });
+
+  it("con aplicados fijados, los seleccionados van arriba tras «Todas»", () => {
+    const products = [
+      { value: "a", label: "Arroz", parentId: null },
+      { value: "m", label: "Mango", parentId: null },
+      { value: "z", label: "Zanahoria", parentId: null },
+    ];
+    const rows = buildDimensionFilterRows({
+      choices: products,
+      draft: ["m", "z"],
+      applied: ["m", "z"],
+      query: "",
+      hierarchical: false,
+      allLabel: "Todos",
+    });
+    const options = rows.filter((r) => r.kind === "option") as Array<{ choice: { value: string } }>;
+    expect(options.map((r) => r.choice.value)).toEqual(["m", "z", "a"]);
+    const html = renderToStaticMarkup(createElement(FilterOptionList, {
+      rows,
+      draft: ["m", "z"],
+      allLabel: "Todos",
+      outsideLabel: "Fuera",
+      labelledBy: "lbl",
+      activeIndex: null,
+      onToggle: () => {},
+      onFocusRow: () => {},
+    }));
+    expect(html.indexOf("Mango")).toBeLessThan(html.indexOf("Arroz"));
+    expect(html).toContain('role="presentation"');
   });
 
   it("un solo punto de tabulación; las subcategorías heredadas no se enfocan", () => {
-    const { options } = render(["parent"]);
+    const { rows, options, html } = render(["parent"]);
     expect(options.filter((o) => o.includes('tabindex="0"'))).toHaveLength(1);
-    const child = options.find((o) => o.includes('data-row-index="2"'))!;
+    const childIndex = rows.findIndex((r) => r.kind === "option" && r.choice.value === "child");
+    const child = html.match(new RegExp(`<div role="option"[^>]*data-row-index="${childIndex}"[^>]*>`))![0];
     expect(child).toContain('aria-disabled="true"');
     expect(child).toContain('aria-selected="true"');
     expect(child).not.toContain("tabindex");
-    // El punto de tabulación sigue a la última fila enfocada si es seleccionable.
-    const moved = render(["parent"], "", categories, 3).options;
-    expect(moved.find((o) => o.includes('data-row-index="3"'))).toContain('tabindex="0"');
-    expect(render(["parent"], "", categories, 2).options.find((o) => o.includes('data-row-index="0"'))).toContain('tabindex="0"');
+  const otherIndex = rows.findIndex((r) => r.kind === "option" && r.choice.value === "other");
+    const moved = render(["parent"], "", categories, otherIndex);
+    expect(moved.html.match(new RegExp(`<div role="option"[^>]*data-row-index="${otherIndex}"[^>]*>`))![0]).toContain('tabindex="0"');
   });
 
   it("el padre que sólo da contexto a una búsqueda no se enfoca ni se marca", () => {

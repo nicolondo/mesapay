@@ -33,6 +33,7 @@ import {
   scrollDialogScrollPadOp,
   scrollDialogStickyHeaderOp,
 } from "@/components/ui/scrollDialogStickyHeader";
+import { IngredientMovementsPanel } from "./IngredientMovementsPanel";
 import { InsumosTable } from "./InsumosTable";
 import { InsumosCards } from "./InsumosCards";
 import { BulkTaxPicker, BULK_TAX_UNCHOSEN, IngredientTaxPicker, useLineTaxLabel, type BulkTaxChoice } from "./IngredientTaxPicker";
@@ -60,9 +61,15 @@ import {
 import { applyRangeSelection, selectedOutsideCount } from "@/lib/rangeSelection";
 import { BulkPartialError, splitBulkIds } from "@/lib/erp/bulkBatches";
 import { useMediaQuery } from "@/app/operator/compras/oc/useMediaQuery";
+import { parseSimilarCandidates, SimilarIngredientsNotice } from "@/app/operator/compras/SimilarIngredientsNotice";
+import type { IngredientCandidate } from "@/lib/erp/ingredientCandidates";
 
-/** Desde 768 px la lista es una tabla densa; abajo, tarjetas compactas. */
-const TABLE_QUERY = "(min-width: 768px)";
+/**
+ * Desde 1024 px la lista es una tabla densa; abajo, tarjetas. Entre 768 y
+ * 1023 px, con el menú lateral, a la tabla le quedan ~455–710 px y pide ~530:
+ * se desplazaba de lado y dejaba las acciones fuera de la vista.
+ */
+const TABLE_QUERY = "(min-width: 1024px)";
 
 // Clave i18n por dimensión — resuelta con t() al render para que el
 // label quede trilingüe (el measureKind es el valor de la capa lógica).
@@ -140,6 +147,7 @@ export function InsumosClient({
   country,
   historyTax = {},
   canImport,
+  canSeeMovements = false,
   initialEditId = null,
   deletableIds = [],
 }: {
@@ -150,6 +158,8 @@ export function InsumosClient({
   /** Impuesto de la ÚLTIMA compra por insumo (lo que se muestra atenuado). */
   historyTax?: Record<string, LineTaxChoice>;
   canImport: boolean;
+  /** Con el módulo Inventario: cada insumo ofrece «Movimientos» (su kardex). */
+  canSeeMovements?: boolean;
   /** `?editar=<id>`: abre la ficha de ese insumo al entrar. */
   initialEditId?: string | null;
   /** Insumos que hoy se pueden eliminar del todo (la regla es del server). */
@@ -197,6 +207,19 @@ export function InsumosClient({
   const [taxFilter, setTaxFilter] = useState<string>(INGREDIENT_TAX_ALL);
   const [sort, setSort] = useState<IngredientSort>(DEFAULT_INGREDIENT_SORT);
   const [expanded, setExpanded] = useState<string | null>(null);
+  // Panel «Movimientos» abierto (sobre la lista o sobre la ficha).
+  const [movementsOf, setMovementsOf] = useState<Ingredient | null>(null);
+  // Botón que lo abrió: el foco vuelve ahí al cerrar (Safari no enfoca un botón al tocarlo).
+  const movementsOpener = useRef<HTMLElement | null>(null);
+  const openMovements = (ingredient: Ingredient, opener: HTMLElement) => {
+    movementsOpener.current = opener;
+    setMovementsOf(ingredient);
+  };
+  const closeMovements = () => {
+    setMovementsOf(null);
+    const opener = movementsOpener.current;
+    requestAnimationFrame(() => { if (opener?.isConnected) opener.focus({ preventScroll: true }); });
+  };
   const anchor = useRef<string | null>(null);
   // D: «Elige un impuesto» es un estado propio, distinto de «Quitar el
   // impuesto definido». Se reinicia cada vez que se abre el panel y el botón
@@ -597,15 +620,16 @@ export function InsumosClient({
     <div className="space-y-2">
       {/* Crear + importar con IA + búsqueda + filtros. Desde 768 px el
           buscador comparte fila con los botones: cada fila de cabecera que
-          se ahorra es una fila de insumo que se gana. */}
-      <div className="flex flex-col md:flex-row gap-2">
+          se ahorra es una fila de insumo que se gana. Si con el menú lateral
+          no cabe (tableta), baja a su propia línea en vez de salirse. */}
+      <div className="flex flex-col md:flex-row md:flex-wrap gap-2">
         <input
           type="search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder={t("insumosSearchPlaceholder")}
           aria-label={t("insumosSearchPlaceholder")}
-          className="md:order-last flex-1 min-h-[44px] px-4 rounded-full border border-op-border bg-op-surface text-sm focus:outline-none focus:border-op-text/40"
+          className="md:order-last flex-1 min-w-0 md:min-w-[14rem] min-h-[44px] px-4 rounded-full border border-op-border bg-op-surface text-sm focus:outline-none focus:border-op-text/40"
         />
         <div className="flex gap-2 shrink-0">
           <button
@@ -987,7 +1011,7 @@ export function InsumosClient({
             <span className="truncate">{t(onlyDeletable ? "noMovementsHint" : "ingredientArchiveHint")}</span>
             <span className="mp-fine-pointer shrink-0">{t("insSelectHint")}</span>
           </div>
-          {/* Desde 768 px, la tabla densa; abajo, tarjetas de dos líneas. */}
+          {/* Desde 1024 px, la tabla densa; abajo, tarjetas (en dos columnas si la lista es ancha). */}
           {table ? (
             <InsumosTable
               rows={filtered}
@@ -1005,6 +1029,7 @@ export function InsumosClient({
               onToggleAll={toggleSelectAllFiltered}
               onExpand={setExpanded}
               onEdit={(i) => setSheet({ mode: "edit", item: i })}
+              onMovements={canSeeMovements ? openMovements : undefined}
               onArchive={(i) => void toggleActive(i)}
               onDelete={(i) => setDeleting(i)}
             />
@@ -1023,6 +1048,7 @@ export function InsumosClient({
               onToggleRow={toggleSelect}
               onExpand={setExpanded}
               onEdit={(i) => setSheet({ mode: "edit", item: i })}
+              onMovements={canSeeMovements ? openMovements : undefined}
               onArchive={(i) => void toggleActive(i)}
               onDelete={(i) => setDeleting(i)}
             />
@@ -1049,11 +1075,21 @@ export function InsumosClient({
               : item))
           }
           onDelete={(item) => setDeleting(item)}
+          onOpenExisting={(id) => {
+            const existing = items.find((x) => x.id === id);
+            if (existing) setSheet({ mode: "edit", item: existing });
+            else closeSheet();
+          }}
+          onMovements={canSeeMovements ? openMovements : undefined}
           onArchive={(item) => {
             closeSheet();
             void toggleActive(item);
           }}
         />
+      )}
+
+      {movementsOf && (
+        <IngredientMovementsPanel ingredient={movementsOf} currency={currency} onClose={closeMovements} />
       )}
 
       {deleting && (
@@ -1105,6 +1141,8 @@ function IngredientSheet({
   onBarcodeMoved,
   onDelete,
   onArchive,
+  onMovements,
+  onOpenExisting,
 }: {
   editing: Ingredient | null;
   currency: string;
@@ -1117,8 +1155,12 @@ function IngredientSheet({
   onBarcodeMoved?: (source: IngredientBarcodeUpdate) => void;
   /** «Eliminar» de la ficha: abre la confirmación (solo al editar). */
   onDelete: (i: Ingredient) => void;
+  /** «Ver movimientos» de la ficha (solo al editar y con Inventario). */
+  onMovements?: (i: Ingredient, opener: HTMLElement) => void;
   /** «Archivar», cuando el insumo no se puede eliminar. */
   onArchive: (i: Ingredient) => void;
+  /** «Usar este» frente a un insumo parecido: abre su ficha en vez de crear otro. */
+  onOpenExisting?: (id: string) => void;
 }) {
   const t = useTranslations("opErp");
   const locale = useLocale() as Locale;
@@ -1166,6 +1208,8 @@ function IngredientSheet({
   }
 
   const [stockReset, setStockReset] = useState<StockResetSnapshot | null>(null);
+  /** «Ya existe un insumo parecido» (409 similar_exists) al crear. */
+  const [similar, setSimilar] = useState<IngredientCandidate[] | null>(null);
   /** El código digitado ya es de otro insumo: se ofrece pasárselo a este. */
   const [taken, setTaken] = useState<{ code: string; owner: BarcodeOwnerRef } | null>(null);
 
@@ -1200,9 +1244,10 @@ function IngredientSheet({
     void save(undefined, taken);
   }
 
-  async function save(resetStock?: StockResetSnapshot, take?: { code: string; owner: BarcodeOwnerRef }) {
+  async function save(resetStock?: StockResetSnapshot, take?: { code: string; owner: BarcodeOwnerRef }, similarConfirmed?: string[]) {
     if (busy) return;
     setErr(null);
+    setSimilar(null);
 
     const referencePriceCents = parseReferencePriceInput(referencePriceRaw);
     if (referencePriceCents === "invalid") {
@@ -1238,6 +1283,8 @@ function IngredientSheet({
     };
     // Con la dimensión bloqueada ni siquiera se manda el campo.
     if (!measureLocked) payload.measureKind = measureKind;
+    // «Crear de todos modos» frente a insumos parecidos (solo al crear).
+    if (!current && similarConfirmed?.length) payload.similarConfirmed = similarConfirmed;
     // El PATCH acepta el reorden directo; el POST no (se encadena abajo).
     if (current) {
       payload.reorderPointBase = reorderPointBase;
@@ -1264,6 +1311,11 @@ function IngredientSheet({
         ) {
           setStockReset(j.stockReset as StockResetSnapshot);
           setErr(j.error === "stock_reset_conflict" ? t("stockResetChanged") : null);
+          return;
+        }
+        const candidates = j.error === "similar_exists" ? parseSimilarCandidates(j.candidates) : [];
+        if (candidates.length) {
+          setSimilar(candidates);
           return;
         }
         const owner = j.error === "barcode_taken" ? barcodeTakenOwner(j) : null;
@@ -1362,9 +1414,21 @@ function IngredientSheet({
         onClick={(e) => e.stopPropagation()}
       >
         <div className={scrollDialogStickyHeaderOp}>
-          <h2 className="font-display text-2xl">
-            {editing ? t("editIngredient") : t("newIngredient")}
-          </h2>
+          <div className="min-w-0">
+            <h2 className="font-display text-2xl">
+              {editing ? t("editIngredient") : t("newIngredient")}
+            </h2>
+            {editing && onMovements && (
+              // Se abre encima de la ficha: al cerrarlo se sigue editando donde estaba.
+              <button
+                type="button"
+                onClick={(e) => onMovements(editing, e.currentTarget)}
+                className="mt-1 inline-flex min-h-[32px] items-center text-xs font-medium underline underline-offset-2 hover:text-ink"
+              >
+                {t("insMovEditorLink")}
+              </button>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -1383,7 +1447,7 @@ function IngredientSheet({
               type="text"
               required
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => { setName(e.target.value); setSimilar(null); }}
               placeholder={t("namePlaceholder")}
               maxLength={120}
               className={inputCls}
@@ -1563,6 +1627,11 @@ function IngredientSheet({
             />
           )}
 
+          {similar && (
+            <SimilarIngredientsNotice candidates={similar} busy={busy}
+              onUse={onOpenExisting ? (c) => onOpenExisting(c.id) : undefined}
+              onCreateAnyway={() => void save(undefined, undefined, similar.map((c) => c.id))} />
+          )}
           {err && <div role="alert" className="text-xs text-danger">{err}</div>}
           {taken && !stockReset && (
             <button type="button" onClick={takeBarcode} disabled={busy} className="mp-btn mp-btn--secondary mp-btn--sm">

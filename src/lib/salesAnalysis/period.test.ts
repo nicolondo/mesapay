@@ -35,6 +35,10 @@ describe("presets en días operativos", () => {
     expect(presetRange(preset, TODAY)).toEqual(expected);
   });
 
+  it("mes en el día 1 del mes es un solo día operativo", () => {
+    expect(presetRange("mes", "2026-12-01")).toEqual({ from: "2026-12-01", to: "2026-12-01" });
+  });
+
   it("las semanas arrancan el lunes", () => {
     expect(isoWeekday("2026-10-26")).toBe(1);
     expect(isoWeekday("2026-11-01")).toBe(7);

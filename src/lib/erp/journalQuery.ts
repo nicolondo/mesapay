@@ -10,6 +10,15 @@ import { db } from "@/lib/db";
 import { getAccountingConfig, isMonthClosed } from "./cierre";
 import { canMutateManual, canReverse, monthOf } from "./journalManual";
 import { centsToNumber, lineCentsToNumbers } from "./ledgerCents";
+import {
+  ENTRIES_SORT_MAX,
+  decodeOffsetCursor,
+  encodeOffsetCursor,
+  sortEntryRows,
+  type EntrySortColumn,
+  type EntrySortOptions,
+} from "./entriesSort";
+import type { TableSort } from "@/lib/tableSort";
 
 export const ENTRIES_PAGE_SIZE = 50;
 export const ENTRIES_PAGE_MAX = 200;
@@ -134,17 +143,124 @@ export type EntryListItem = {
   lineCount: number;
 };
 
-/** Una tanda del libro + cursor de la siguiente + total del conjunto filtrado. */
+export type ListEntriesParams = EntriesParams & {
+  /** Opaco: el `nextCursor` de la tanda anterior, tal cual. */
+  cursor?: string | null;
+  limit?: number | null;
+  sort?: TableSort<EntrySortColumn> | null;
+  /** Idioma y etiquetas de origen del operador (orden de texto y de «Origen»). */
+  sortOptions?: EntrySortOptions;
+};
+
+export type ListEntriesResult = {
+  entries: EntryListItem[];
+  nextCursor: string | null;
+  total: number;
+  /** false = se pidió un orden pero el conjunto supera `ENTRIES_SORT_MAX`: va en el orden del libro. */
+  sortApplied: boolean;
+};
+
+function mapEntryRow(e: {
+  id: string;
+  date: Date;
+  voucherNumber: number | null;
+  source: string;
+  memo: string | null;
+  thirdPartyName: string | null;
+  thirdPartyTaxId: string | null;
+  status: string;
+  annulledAt: Date | null;
+  reversalOfId: string | null;
+  createdAt: Date;
+  lines: { debitCents: Parameters<typeof centsToNumber>[0] }[];
+}): EntryListItem {
+  return {
+    id: e.id,
+    date: e.date.toISOString(),
+    voucherNumber: e.voucherNumber,
+    source: e.source,
+    memo: e.memo,
+    thirdPartyName: e.thirdPartyName,
+    thirdPartyTaxId: e.thirdPartyTaxId,
+    status: e.status,
+    annulledAt: e.annulledAt ? e.annulledAt.toISOString() : null,
+    reversalOfId: e.reversalOfId,
+    totalCents: e.lines.reduce((s, l) => s + centsToNumber(l.debitCents), 0),
+    lineCount: e.lines.length,
+  };
+}
+
+/**
+ * Una tanda del libro + cursor de la siguiente + total del conjunto filtrado.
+ * Con orden por columna: ordena el conjunto filtrado completo y pagina sobre
+ * ese orden fijo (ver entriesSort.ts); sin orden, el cursor por llave.
+ */
 export async function listEntries(
   restaurantId: string,
-  params: EntriesParams & { cursor?: string | null; limit?: number | null },
-): Promise<{ entries: EntryListItem[]; nextCursor: string | null; total: number }> {
+  params: ListEntriesParams,
+): Promise<ListEntriesResult> {
   const base = buildEntriesWhere(restaurantId, params);
-  const cursor = decodeCursor(params.cursor);
   const limit = Math.min(
     Math.max(1, Math.floor(params.limit ?? ENTRIES_PAGE_SIZE)),
     ENTRIES_PAGE_MAX,
   );
+  const sort = params.sort ?? null;
+
+  if (sort) {
+    const total = await db.journalEntry.count({ where: base });
+    if (total <= ENTRIES_SORT_MAX) {
+      const offset = decodeOffsetCursor(params.cursor) ?? 0;
+      // Más allá del final (cursor viejo o manipulado): nada que traer ni ordenar.
+      if (offset >= total) return { entries: [], nextCursor: null, total, sortApplied: true };
+      const [light, sums] = await Promise.all([
+        db.journalEntry.findMany({
+          where: base,
+          select: {
+            id: true,
+            date: true,
+            voucherNumber: true,
+            thirdPartyName: true,
+            memo: true,
+            source: true,
+            createdAt: true,
+          },
+        }),
+        sort.column === "total"
+          ? db.journalLine.groupBy({
+              by: ["entryId"],
+              where: { entry: base },
+              _sum: { debitCents: true },
+            })
+          : Promise.resolve([] as { entryId: string; _sum: { debitCents: bigint | null } }[]),
+      ]);
+      const totals = new Map(sums.map((x) => [x.entryId, centsToNumber(x._sum.debitCents ?? BigInt(0))]));
+      const sorted = sortEntryRows(
+        light.map((e) => ({ ...e, totalCents: totals.get(e.id) ?? 0 })),
+        sort,
+        params.sortOptions,
+      );
+      const pageIds = sorted.slice(offset, offset + limit).map((r) => r.id);
+      const details = pageIds.length
+        ? await db.journalEntry.findMany({
+            where: { id: { in: pageIds } },
+            include: { lines: { select: { debitCents: true } } },
+          })
+        : [];
+      const byId = new Map(details.map((e) => [e.id, e]));
+      const next = offset + pageIds.length;
+      return {
+        entries: pageIds.flatMap((id) => {
+          const e = byId.get(id);
+          return e ? [mapEntryRow(e)] : [];
+        }),
+        nextCursor: pageIds.length > 0 && next < sorted.length ? encodeOffsetCursor(next) : null,
+        total: sorted.length,
+        sortApplied: true,
+      };
+    }
+  }
+
+  const cursor = decodeCursor(params.cursor);
   const where: Prisma.JournalEntryWhereInput = cursor
     ? { AND: [base, buildCursorWhere(cursor)] }
     : base;
@@ -152,7 +268,6 @@ export async function listEntries(
     db.journalEntry.findMany({
       where,
       orderBy: ENTRIES_ORDER,
-      // Una fila de más para saber si hay tanda siguiente sin un COUNT extra.
       take: limit + 1,
       include: { lines: { select: { debitCents: true } } },
     }),
@@ -162,20 +277,7 @@ export async function listEntries(
   const page = hasMore ? rows.slice(0, limit) : rows;
   const last = page[page.length - 1];
   return {
-    entries: page.map((e) => ({
-      id: e.id,
-      date: e.date.toISOString(),
-      voucherNumber: e.voucherNumber,
-      source: e.source,
-      memo: e.memo,
-      thirdPartyName: e.thirdPartyName,
-      thirdPartyTaxId: e.thirdPartyTaxId,
-      status: e.status,
-      annulledAt: e.annulledAt ? e.annulledAt.toISOString() : null,
-      reversalOfId: e.reversalOfId,
-      totalCents: e.lines.reduce((s, l) => s + centsToNumber(l.debitCents), 0),
-      lineCount: e.lines.length,
-    })),
+    entries: page.map(mapEntryRow),
     nextCursor:
       hasMore && last
         ? encodeCursor({
@@ -186,6 +288,7 @@ export async function listEntries(
           })
         : null,
     total,
+    sortApplied: sort === null,
   };
 }
 

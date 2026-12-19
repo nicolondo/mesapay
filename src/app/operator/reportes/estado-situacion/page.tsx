@@ -19,8 +19,8 @@ import { fmtIsoDate, fmtIsoDateNumeric } from "../_components/fmt";
 import { firstParam, reportGate } from "../_components/gate";
 import { PrintButton } from "../_components/PrintButton";
 import {
-  CsvButton,
-  csvHref,
+  ExportButton,
+  reportExportHref,
   FilterField,
   ReportCheck,
   ReportFilterForm,
@@ -148,7 +148,7 @@ export default async function EstadoSituacionPage({ searchParams }: { searchPara
       }
       actions={
         <>
-          <CsvButton href={csvHref("/api/operator/reports/balance-sheet", { corte: cutoff })} />
+          <ExportButton href={reportExportHref("/api/operator/reports/balance-sheet", { corte: cutoff })} />
           <PrintButton />
         </>
       }

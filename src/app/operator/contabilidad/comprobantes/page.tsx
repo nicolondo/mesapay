@@ -1,8 +1,11 @@
 import Link from "next/link";
+import { ExportMenu } from "@/components/export/ExportMenu";
 import { getTranslations } from "next-intl/server";
 import { ComprobantesClient } from "./ComprobantesClient";
 import { loadComprobantesContext } from "./gate";
 import { firstOfMonth, LIST_PATH, todayYmd } from "./shared";
+import { parseEntrySort } from "@/lib/erp/entriesSort";
+import { writeSortParams } from "@/lib/tableSort";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +21,7 @@ const YMD = /^\d{4}-\d{2}-\d{2}$/;
 export default async function ComprobantesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; desde?: string; hasta?: string }>;
+  searchParams: Promise<{ q?: string; desde?: string; hasta?: string; sort?: string; dir?: string }>;
 }) {
   const t = await getTranslations("opComprobantes");
   const tSettings = await getTranslations("opSettings");
@@ -31,7 +34,15 @@ export default async function ComprobantesPage({
   const desde = YMD.test(sp.desde ?? "") ? sp.desde! : firstOfMonth(today);
   const hasta = YMD.test(sp.hasta ?? "") ? sp.hasta! : today;
   const q = (sp.q ?? "").trim().slice(0, 80);
-  const exportHref = `/api/operator/accounting/entries/export?desde=${desde}&hasta=${hasta}`;
+  const sortParams = new URLSearchParams();
+  if (sp.sort) sortParams.set("sort", sp.sort);
+  if (sp.dir) sortParams.set("dir", sp.dir);
+  const sort = parseEntrySort(sortParams);
+  // El archivo sale con la búsqueda y el orden de la lista (si los hay).
+  const exportParams = new URLSearchParams({ desde, hasta });
+  if (q) exportParams.set("q", q);
+  writeSortParams(exportParams, sort);
+  const exportHref = `/api/operator/accounting/entries/export?${exportParams.toString()}`;
 
   return (
     <div className="op-contabilidad p-4 sm:p-6 max-w-5xl mx-auto w-full">
@@ -46,9 +57,7 @@ export default async function ComprobantesPage({
           </Link>
         </div>
         <div className="flex gap-2 shrink-0">
-          <a href={exportHref} className="mp-btn mp-btn--ghost px-4">
-            {t("exportCsv")}
-          </a>
+          <ExportMenu href={exportHref} />
           <Link href={`${LIST_PATH}/nuevo`} className="mp-btn mp-btn--primary px-4">
             {t("newEntry")}
           </Link>
@@ -58,11 +67,12 @@ export default async function ComprobantesPage({
 
       {/* key: al cambiar los filtros el cliente se remonta y arranca limpio. */}
       <ComprobantesClient
-        key={`${q}|${desde}|${hasta}`}
+        key={`${q}|${desde}|${hasta}|${sort?.column ?? ""}|${sort?.dir ?? ""}`}
         currency={ctx.currency}
         q={q}
         desde={desde}
         hasta={hasta}
+        sort={sort}
       />
     </div>
   );

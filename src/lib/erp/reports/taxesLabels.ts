@@ -55,6 +55,7 @@ export function makeTaxesExportLabels(
   return {
     col: {
       date: tDrill("colDate"),
+      time: tDrill("colTime"),
       document: tDrill("colDocument"),
       reference: tDrill("colReference"),
       party: tDrill("colParty"),

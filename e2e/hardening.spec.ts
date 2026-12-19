@@ -138,6 +138,159 @@ test("QR guest can order; forged access, demo payment and closed-order edits are
   expect(errors).toEqual([]);
 });
 
+test("staff sends large quantities once and preserves the cart after HTTP rejections", async ({ page }, testInfo) => {
+  const table = await db.table.create({
+    data: { restaurantId, number: 2, qrToken: randomUUID() },
+  });
+  await page.goto("/signin");
+  await page.locator('input[type="email"]').fill(email);
+  await page.locator('input[type="password"]').fill(password);
+  await page.locator('button[type="submit"]').first().click();
+  await page.waitForURL((u) => !u.pathname.startsWith("/signin"));
+
+  // Precio válido por unidad, pero el total no cabe: no se guarda ni una
+  // orden vacía y no se alcanza el marchado/impresión de cocina.
+  const expensiveItem = await db.menuItem.create({
+    data: {
+      restaurantId,
+      categoryId: (await db.menuItem.findUniqueOrThrow({ where: { id: menuItemId } })).categoryId,
+      name: "Producto para comprobar límite", priceCents: 3_200_000,
+    },
+  });
+  const tooLarge = await page.request.post(`/api/tenant/${slug}/orders`, {
+    data: { tableId: table.id, items: [{ menuItemId: expensiveItem.id, qty: 999 }] },
+  });
+  expect(tooLarge.status()).toBe(400);
+  expect(await tooLarge.json()).toMatchObject({ error: "order_amount_limit_exceeded" });
+  expect(await db.order.count({ where: { tableId: table.id } })).toBe(0);
+
+  const quantities = [35, 30, 19, 25];
+  const cartKey = `mesapay.cart.${table.id}`;
+  const cart = quantities.map((qty, i) => ({
+    key: `fixture-${i}`, menuItemId, name: "Plato de prueba", priceCents: 1_000_000,
+    qty, selections: {}, notes: `Grupo ${i + 1}`,
+  }));
+  await page.evaluate(({ key, lines }) => {
+    localStorage.setItem(key, JSON.stringify({ t: Date.now(), cart: lines }));
+  }, { key: cartKey, lines: cart });
+  await page.goto(`/t/${slug}/menu?table=${table.qrToken}&op=1`);
+  await page.getByRole("button", { name: /Ver y enviar pedido/ }).click();
+  const send = page.getByRole("button", { name: "Marchar orden", exact: true });
+  const apiPath = `**/api/tenant/${slug}/orders`;
+  const confirmation = page.getByRole("dialog", { name: "Verifica las cantidades" });
+  let submitRequests = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith(`/api/tenant/${slug}/orders`)) submitRequests++;
+  });
+  await send.click();
+  await expect(confirmation).toBeVisible();
+  await expect(confirmation.getByRole("listitem")).toHaveCount(3);
+  for (const qty of [35, 30, 25]) await expect(confirmation.getByText(`${qty} unidades`, { exact: true })).toBeVisible();
+  await expect(confirmation.getByText("19 unidades", { exact: true })).toHaveCount(0);
+  await expect(confirmation.getByRole("button", { name: "Volver al pedido" })).toBeFocused();
+  expect(submitRequests).toBe(0);
+  await page.screenshot({ path: testInfo.outputPath("quantity-confirmation.png"), fullPage: true });
+  await page.keyboard.press("Escape");
+  await expect(confirmation).toHaveCount(0);
+  expect(submitRequests).toBe(0);
+
+  // Revisar, corregir y volver a abrir muestra la cantidad actual, sin
+  // recordar una aprobación anterior ni perder ninguna línea del carrito.
+  const firstLine = page.getByRole("listitem").filter({ hasText: "Grupo 1" });
+  await firstLine.getByRole("button", { name: "−", exact: true }).click();
+  await send.click();
+  await expect(confirmation.getByText("34 unidades", { exact: true })).toBeVisible();
+  await confirmation.getByRole("button", { name: "Volver al pedido" }).click();
+  await firstLine.getByRole("button", { name: "+", exact: true }).click();
+  expect(submitRequests).toBe(0);
+  expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).cart.map((line: { qty: number }) => line.qty), cartKey)).toEqual(quantities);
+
+  for (const failure of [
+    { status: 400, body: { error: "quantity_limit_exceeded", maxQty: 20 }, message: "hasta 20 unidades" },
+    { status: 500, body: { error: "internal_error" }, message: "El servidor no confirmó" },
+  ]) {
+    await page.route(apiPath, (route) => route.fulfill({
+      status: failure.status, contentType: "application/json", body: JSON.stringify(failure.body),
+    }));
+    await send.click();
+    await expect(confirmation.getByText("35 unidades", { exact: true })).toBeVisible();
+    const dialogPromise = page.waitForEvent("dialog");
+    const clickPromise = confirmation.getByRole("button", { name: "Confirmar y marchar" }).click();
+    const dialog = await dialogPromise;
+    expect(dialog.message()).toContain(failure.message);
+    await dialog.accept();
+    await clickPromise;
+    await expect(send).toBeEnabled();
+    expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).cart.map((line: { qty: number }) => line.qty), cartKey)).toEqual(quantities);
+    expect(await db.order.count({ where: { tableId: table.id } })).toBe(0);
+    await page.unroute(apiPath);
+  }
+
+  await page.screenshot({ path: testInfo.outputPath("large-cart.png"), fullPage: true });
+  const responsePromise = page.waitForResponse((r) => r.url().endsWith(`/api/tenant/${slug}/orders`) && r.request().method() === "POST");
+  await send.click();
+  await confirmation.getByRole("button", { name: "Confirmar y marchar" }).click();
+  const response = await responsePromise;
+  expect(response.status()).toBe(200);
+  const { orderId } = await response.json();
+  const saved = await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { items: true, rounds: true } });
+  expect(saved.items.map((item) => item.qty).sort((a, b) => a - b)).toEqual([...quantities].sort((a, b) => a - b));
+  expect(saved.rounds).toHaveLength(1);
+  expect(saved.subtotalCents).toBe(109_000_000);
+  expect(saved.totalCents).toBe(109_000_000);
+  expect(submitRequests).toBe(3);
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), cartKey)).toBeNull();
+
+  // Si la cuenta también requiere revisión, ninguna de las dos
+  // confirmaciones puede saltarse la otra ni enviar antes de tiempo.
+  const idleAt = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  await db.order.update({ where: { id: orderId }, data: { createdAt: idleAt, placedAt: idleAt } });
+  await db.round.updateMany({ where: { orderId }, data: { placedAt: idleAt } });
+  await page.evaluate(({ key, line }) => {
+    localStorage.setItem(key, JSON.stringify({ t: Date.now(), cart: [line] }));
+  }, { key: cartKey, line: { ...cart[0], qty: 21 } });
+  await page.goto(`/t/${slug}/menu?table=${table.qrToken}&op=1&order=${orderId}`);
+  await page.getByRole("button", { name: /Ver y enviar pedido/ }).click();
+  await page.getByRole("button", { name: "Marchar adición", exact: true }).click();
+  const accountReview = page.getByRole("dialog", { name: "Antes de enviar el pedido" });
+  await expect(accountReview).toBeVisible();
+  await expect(confirmation).toHaveCount(0);
+  expect(submitRequests).toBe(3);
+  await accountReview.getByRole("button", { name: "Sí, enviar el pedido" }).click();
+  await expect(accountReview).toHaveCount(0);
+  await expect(confirmation.getByText("21 unidades", { exact: true })).toBeVisible();
+  expect(submitRequests).toBe(3);
+  const additionPromise = page.waitForResponse((r) => r.url().endsWith(`/api/tenant/${slug}/orders`) && r.request().method() === "POST");
+  await confirmation.getByRole("button", { name: "Confirmar y marchar" }).click();
+  expect((await additionPromise).status()).toBe(200);
+  expect(submitRequests).toBe(4);
+  expect(await db.round.count({ where: { orderId } })).toBe(2);
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), cartKey)).toBeNull();
+});
+
+test("staff sends 20 units without an extra quantity confirmation", async ({ page }) => {
+  const table = await db.table.create({ data: { restaurantId, number: 3, qrToken: randomUUID() } });
+  await page.goto("/signin");
+  await page.locator('input[type="email"]').fill(email);
+  await page.locator('input[type="password"]').fill(password);
+  await page.locator('button[type="submit"]').first().click();
+  await page.waitForURL((u) => !u.pathname.startsWith("/signin"));
+  await page.evaluate(({ key, menuItemId }) => {
+    localStorage.setItem(key, JSON.stringify({ t: Date.now(), cart: [{
+      key: "quantity-boundary", menuItemId, name: "Plato de prueba", priceCents: 1_000_000, qty: 20, selections: {},
+    }] }));
+  }, { key: `mesapay.cart.${table.id}`, menuItemId });
+  await page.goto(`/t/${slug}/menu?table=${table.qrToken}&op=1`);
+  await page.getByRole("button", { name: /Ver y enviar pedido/ }).click();
+  const responsePromise = page.waitForResponse((r) => r.url().endsWith(`/api/tenant/${slug}/orders`) && r.request().method() === "POST");
+  await page.getByRole("button", { name: "Marchar orden", exact: true }).click();
+  const response = await responsePromise;
+  expect(response.status()).toBe(200);
+  await expect(page.getByRole("dialog", { name: "Verifica las cantidades" })).toHaveCount(0);
+  const { orderId } = await response.json();
+  expect(await db.orderItem.findMany({ where: { orderId }, select: { qty: true } })).toEqual([{ qty: 20 }]);
+});
+
 test("operator records one verified reconciliation from the payment detail", async ({
   page,
 }, testInfo) => {

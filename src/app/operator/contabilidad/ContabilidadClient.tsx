@@ -3,8 +3,19 @@
 import { displayOrderCode } from "@/lib/orderCode";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { MobileTableSort } from "@/components/table/MobileTableSort";
+import { SortableTh } from "@/components/table/SortableTh";
+import { useClientTableSort } from "@/hooks/useClientTableSort";
+import { ExportMenu } from "@/components/export/ExportMenu";
+import { writeSortParams, type TableSort } from "@/lib/tableSort";
+import {
+  PNL_CATEGORY_SORT_COLUMNS,
+  sortPnlCategoryRows,
+  type PnlCategorySortColumn,
+} from "@/lib/erp/accountingClientSort";
 import { useLocale, useTranslations } from "next-intl";
+import { PAY_METHOD_KEYS } from "@/lib/erp/payMethodLabels";
 import type { Locale } from "@/i18n/config";
 import { formatDate, formatMoney, localeTag, numberFormatter } from "@/lib/format";
 import {
@@ -217,25 +228,7 @@ function monthLabel(month: string, locale: Locale): string {
 // PaymentMethod (prisma) → clave i18n del label (convención m* de
 // opPayments/opOrders). Un método futuro sin clave cae al valor crudo:
 // el libro nunca se rompe por un enum nuevo.
-const PAY_METHOD_KEYS: Record<string, string> = {
-  // Efectivo: el histórico (demo_cash) y el actual (cash) se rotulan igual.
-  demo_cash: "mCash",
-  cash: "mCash",
-  demo_card: "mDemoCard",
-  wompi_card: "mWompiCard",
-  wompi_pse: "mWompiPse",
-  wompi_nequi: "mWompiNequi",
-  kushki_apple_pay: "mKushkiApplePay",
-  kushki_google_pay: "mKushkiGooglePay",
-  kushki_card_terminal: "mKushkiCardTerminal",
-  kushki_card: "mKushkiCard",
-  kushki_pse: "mKushkiPse",
-  kushki_bre_b: "mKushkiBreB",
-  external_terminal: "mExternalTerminal",
-  reservation_deposit: "mReservationDeposit",
-  voucher: "mVoucher",
-  customer_credit: "mCustomerCredit",
-};
+
 
 /** % (ya en escala 0-100, 1 decimal) → "66,5 %" localizado; null → "—". */
 function fmtPct(pct: number | null, locale: Locale): string {
@@ -615,6 +608,14 @@ function PnlTab({
   const [loadErr, setLoadErr] = useState(false);
   const pnl: PnlDto | undefined = cache[month];
   const tax: TaxSummaryDto | undefined = taxCache[month];
+  // Orden de «Ventas por categoría»: vive aquí para que el archivo exportado
+  // salga en el mismo orden que la tabla.
+  const categorySort = useClientTableSort<PnlCategorySortColumn>();
+  const exportHref = useMemo(() => {
+    const sp = new URLSearchParams({ book: "pnl", month });
+    writeSortParams(sp, categorySort.sort);
+    return `/api/operator/accounting/export?${sp.toString()}`;
+  }, [month, categorySort.sort]);
 
   useEffect(() => {
     // Refetch si falta el P&L o el resumen de impuestos (este último se
@@ -653,6 +654,9 @@ function PnlTab({
 
   return (
     <div className="space-y-4">
+      <div className="flex justify-end">
+        <ExportMenu href={exportHref} />
+      </div>
       <div className="bg-op-surface border border-op-border rounded-2xl overflow-hidden">
         {/* Ingresos por ventas (netos) + de dónde salen + líneas
             informativas (no son ingreso) */}
@@ -723,6 +727,7 @@ function PnlTab({
         <PnlCategoryBreakdown
           rows={pnl.categoryBreakdown}
           currency={currency}
+          sortState={categorySort}
         />
       )}
 
@@ -1114,17 +1119,40 @@ function PnlExpenses({ pnl, currency }: { pnl: PnlDto; currency: string }) {
 function PnlCategoryBreakdown({
   rows,
   currency,
+  sortState,
 }: {
   rows: PnlDto["categoryBreakdown"];
   currency: string;
+  /** Orden de la tabla (lo comparte la exportación de la pestaña). */
+  sortState: {
+    sort: TableSort<PnlCategorySortColumn>;
+    setSort: (s: TableSort<PnlCategorySortColumn>) => void;
+    toggle: (c: PnlCategorySortColumn) => void;
+  };
 }) {
   const t = useTranslations("opErp");
   const locale = useLocale() as Locale;
   const money = (cents: number) => formatMoney(cents, { currency, locale });
+  const { sort, setSort, toggle: toggleSort } = sortState;
+  const sortedRows = useMemo(() => sortPnlCategoryRows(rows, sort, { locale }), [rows, sort, locale]);
 
   // Con algún CMV atribuido mostramos las columnas de costo/margen; si
   // todo es 0 (sin inventory+recipes) sería una columna de puros ceros.
   const showCmv = rows.some((r) => r.cmvCents > 0);
+  // El selector del celular ofrece solo las columnas que existen en pantalla.
+  const pnlSortCols = useMemo(
+    () =>
+      PNL_CATEGORY_SORT_COLUMNS.filter((key) => showCmv || (key !== "cmv" && key !== "margin")).map((key) => ({
+        key,
+        label: {
+          category: t("catColCategory"),
+          sales: t("catColSales"),
+          cmv: t("catColCmv"),
+          margin: t("catColMargin"),
+        }[key],
+      })),
+    [t, showCmv],
+  );
 
   const totals = rows.reduce(
     (acc, r) => ({
@@ -1145,6 +1173,9 @@ function PnlCategoryBreakdown({
           {t("pnlSalesByCategoryNote")}
         </div>
       </div>
+      {/* Celular: bajo el título. La tabla (#693) sigue en todos los anchos;
+          con CMV se desplaza en horizontal y el selector alcanza todas sus columnas. */}
+      <MobileTableSort sort={sort} columns={pnlSortCols} hideAbove="sm" onSortChange={setSort} />
 
       <div className="overflow-x-auto">
         <table className="w-full min-w-full border-collapse text-sm">
@@ -1162,26 +1193,45 @@ function PnlCategoryBreakdown({
           </colgroup>
           <thead>
             <tr className="border-b border-op-border text-[10px] font-mono tracking-[0.1em] uppercase text-op-muted">
-              <th scope="col" className="px-4 py-2 text-left font-normal">
-                {t("catColCategory")}
-              </th>
-              <th scope="col" className="px-3 py-2 text-right font-normal whitespace-nowrap tabular-nums">
-                {t("catColSales")}
-              </th>
+              <SortableTh
+                column="category"
+                label={t("catColCategory")}
+                sort={sort}
+                onSort={toggleSort}
+                className="px-4 py-2 font-normal"
+              />
+              <SortableTh
+                column="sales"
+                label={t("catColSales")}
+                sort={sort}
+                onSort={toggleSort}
+                align="right"
+                className="px-3 py-2 font-normal whitespace-nowrap tabular-nums"
+              />
               {showCmv && (
                 <>
-                  <th scope="col" className="px-3 py-2 text-right font-normal whitespace-nowrap tabular-nums">
-                    {t("catColCmv")}
-                  </th>
-                  <th scope="col" className="px-3 py-2 text-right font-normal whitespace-nowrap tabular-nums">
-                    {t("catColMargin")}
-                  </th>
+                  <SortableTh
+                    column="cmv"
+                    label={t("catColCmv")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    align="right"
+                    className="px-3 py-2 font-normal whitespace-nowrap tabular-nums"
+                  />
+                  <SortableTh
+                    column="margin"
+                    label={t("catColMargin")}
+                    sort={sort}
+                    onSort={toggleSort}
+                    align="right"
+                    className="px-3 py-2 font-normal whitespace-nowrap tabular-nums"
+                  />
                 </>
               )}
             </tr>
           </thead>
           <tbody className="divide-y divide-op-border">
-            {rows.map((r) => {
+            {sortedRows.map((r) => {
               const marginCents = r.salesCents - r.cmvCents;
               const marginPct =
                 r.salesCents > 0 ? (marginCents / r.salesCents) * 100 : null;
@@ -1239,10 +1289,9 @@ function PnlCategoryBreakdown({
 /* ─────────────────────── Tab Libros (D5) ───────────────────────────── */
 
 /**
- * Libros de ventas y compras del mes con export CSV. Sub-toggle
+ * Libros de ventas y compras del mes con «Exportar» (Excel o PDF). Sub-toggle
  * Ventas/Compras (el estado vive en el shell para sobrevivir al cambio
- * de tab) + caché por book+mes. El export es un link directo: el server
- * pone Content-Disposition y el browser descarga solo.
+ * de tab) + caché por book+mes. La exportación la descarga `ExportMenu`.
  */
 function BooksTab({
   month,
@@ -1288,7 +1337,7 @@ function BooksTab({
 
   return (
     <div className="space-y-4">
-      {/* Sub-toggle Ventas / Compras + export CSV del libro activo */}
+      {/* Sub-toggle Ventas / Compras + exportación del libro activo */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="mp-seg" role="tablist">
           {(
@@ -1309,12 +1358,7 @@ function BooksTab({
             </button>
           ))}
         </div>
-        <a
-          href={`/api/operator/accounting/export?book=${book}&month=${month}`}
-          className="mp-btn mp-btn--secondary mp-btn--sm"
-        >
-          {t("exportCsv")}
-        </a>
+        <ExportMenu href={`/api/operator/accounting/export?book=${book}&month=${month}`} />
       </div>
 
       {data === undefined ? (
@@ -1331,15 +1375,11 @@ function BooksTab({
         <PurchasesBookView data={data} currency={currency} />
       )}
 
-      {/* Gastos: tercer libro exportable — link discreto (la vista ya
-          vive en el tab Gastos; acá solo el CSV para el contador). */}
-      <div className="text-center">
-        <a
-          href={`/api/operator/accounting/export?book=expenses&month=${month}`}
-          className="text-[11px] text-op-muted underline hover:text-ink"
-        >
-          {t("exportExpensesCsv")}
-        </a>
+      {/* Gastos: tercer libro exportable del mes (la vista y sus filtros
+          viven en el tab Gastos; aquí el libro completo para el contador). */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-op-border bg-op-surface px-4 py-2">
+        <span className="text-sm text-op-muted">{t("bookExpensesExport")}</span>
+        <ExportMenu href={`/api/operator/accounting/export?book=expenses&month=${month}`} />
       </div>
 
       {/* Reporte consolidado para el contador: un Excel con Ventas,

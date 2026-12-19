@@ -8,7 +8,7 @@ vi.mock('@/lib/erp/recipeData', () => ({
  loadIngredientCostViews: async () => new Map(),
  EMPTY_INGREDIENT_COST_VIEW: { costPerBase: null, costSource: null, purchaseCost: null },
 }));
-vi.mock('@/lib/db', () => { const tx = { ingredient: { findUnique: m.find, create: m.create, update: m.update }, stockLevel: { findUnique: m.level, update: m.levelUpdate }, stockMovement: { count: m.movementCount, create: m.movementCreate } }; return { db: { ...tx, $transaction: (fn: (db: unknown) => unknown) => fn(tx) } }; });
+vi.mock('@/lib/db', () => { const tx = { ingredient: { findUnique: m.find, create: m.create, update: m.update, findMany: async () => [] }, stockLevel: { findUnique: m.level, update: m.levelUpdate }, stockMovement: { count: m.movementCount, create: m.movementCreate } }; return { db: { ...tx, $transaction: (fn: (db: unknown) => unknown) => fn(tx) } }; });
 import { POST } from './route';
 import { PATCH } from './[id]/route';
 const req = (body: unknown) => new Request('http://localhost/api/operator/ingredients', { method: 'POST', body: JSON.stringify(body) });

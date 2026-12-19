@@ -1,6 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { SortableTh } from "@/components/table/SortableTh";
+import { useClientTableSort } from "@/hooks/useClientTableSort";
+import { ExportMenu } from "@/components/export/ExportMenu";
+import { writeSortParams } from "@/lib/tableSort";
+import { BANK_SORT_COLUMNS, sortBankLines, type BankSortColumn } from "@/lib/erp/accountingClientSort";
+import { MobileTableSort } from "@/components/table/MobileTableSort";
 import { useLocale, useTranslations } from "next-intl";
 import { formatMoney } from "@/lib/format";
 import type { Locale } from "@/i18n/config";
@@ -96,6 +102,28 @@ export function BancosTab({ currency }: { currency: string }) {
   const bankCode = bankAccount || defaultBank || "";
 
   const money = (c: number) => formatMoney(c, { currency, locale });
+  const { sort, setSort, toggle: toggleSort } = useClientTableSort<BankSortColumn>();
+  const exportHref = useMemo(() => {
+    const sp = new URLSearchParams();
+    writeSortParams(sp, sort);
+    const qs = sp.toString();
+    return `/api/operator/accounting/bank/export${qs ? `?${qs}` : ""}`;
+  }, [sort]);
+  const bankSortCols = useMemo(
+    () =>
+      BANK_SORT_COLUMNS.map((key) => ({
+        key,
+        label: {
+          date: t("bankColDate"),
+          description: t("bankColDescription"),
+          amount: t("bankColAmount"),
+        }[key],
+      })),
+    [t],
+  );
+  const sortedLines = useMemo(() => (lines ? sortBankLines(lines, sort, { locale }) : []), [lines, sort, locale]);
+  const thCls =
+    "px-3 py-1.5 text-left font-mono text-[9px] uppercase tracking-wider font-normal text-op-muted";
 
   async function doImport() {
     if (csv.trim().length < 3) return;
@@ -316,14 +344,104 @@ export function BancosTab({ currency }: { currency: string }) {
           {t("bankEmpty")}
         </div>
       ) : (
+        <>
+        <div className="flex justify-end">
+          <ExportMenu href={exportHref} />
+        </div>
         <div className="bg-op-surface border border-op-border rounded-2xl overflow-hidden">
           <div className="border-b border-op-border bg-op-bg px-4 py-2 font-mono text-[10px] tracking-wider uppercase text-op-muted">
             {t("bankPendingCount", { count: lines.length })}
           </div>
-          {lines.map((l) => (
+          <MobileTableSort sort={sort} columns={bankSortCols} onSortChange={setSort} />
+          {/* Escritorio: tabla con encabezados ordenables. La celda de acciones
+              tiene ancho fijo (cuenta arriba, dos botones abajo) para no
+              desbordar la tarjeta. */}
+          <div className="hidden md:block overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr>
+                <SortableTh column="date" label={t("bankColDate")} sort={sort} onSort={toggleSort} className={thCls + " pl-4"} />
+                <SortableTh column="description" label={t("bankColDescription")} sort={sort} onSort={toggleSort} className={thCls} />
+                <SortableTh
+                  column="amount"
+                  label={t("bankColAmount")}
+                  sort={sort}
+                  onSort={toggleSort}
+                  align="right"
+                  className={thCls + " pr-4"}
+                />
+                <th className={thCls + " pr-4"} scope="col">
+                  <span className="sr-only">{t("colActions")}</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {sortedLines.map((l) => (
+                <tr key={l.id} className="border-t border-op-border/60 align-top">
+                  <td className="px-3 py-2 pl-4 whitespace-nowrap tabular-nums text-op-muted">{l.date.slice(0, 10)}</td>
+                  <td className="px-3 py-2 text-sm">{l.description}</td>
+                  <td
+                    className={
+                      "px-3 py-2 pr-4 text-right font-mono tabular-nums " +
+                      (l.amountCents > 0 ? "text-ok" : "")
+                    }
+                  >
+                    {money(l.amountCents)}
+                  </td>
+                  <td className="px-3 py-2 pr-4 w-[15rem]">
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={lineAccount[l.id] ?? ""}
+                        onChange={(e) =>
+                          setLineAccount((p) => ({ ...p, [l.id]: e.target.value }))
+                        }
+                        aria-label={t("bankChooseAccount")}
+                        className="col-span-2 min-h-[44px] px-2 rounded-lg border border-op-border bg-op-bg text-sm min-w-0"
+                      >
+                        <option value="">{t("bankChooseAccount")}</option>
+                        {options.map((a) => (
+                          <option key={a.code} value={a.code}>
+                            {`${a.code} ${a.name}`}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          patch(
+                            {
+                              action: "journalize",
+                              lineId: l.id,
+                              accountCode: lineAccount[l.id],
+                              ...(bankCode ? { bankAccountCode: bankCode } : {}),
+                            },
+                            l.id,
+                          )
+                        }
+                        disabled={busyId === l.id || !lineAccount[l.id]}
+                        className="mp-btn mp-btn--secondary mp-btn--sm"
+                      >
+                        {t("bankJournalize")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => patch({ action: "ignore", lineId: l.id }, l.id)}
+                        disabled={busyId === l.id}
+                        className="mp-btn mp-btn--ghost mp-btn--sm"
+                      >
+                        {t("bankIgnore")}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          </div>
+          {sortedLines.map((l) => (
             <div
               key={l.id}
-              className="px-4 py-2.5 border-b border-op-border last:border-b-0 space-y-1.5"
+              className="md:hidden px-4 py-2.5 border-b border-op-border last:border-b-0 space-y-1.5"
             >
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
@@ -341,8 +459,6 @@ export function BancosTab({ currency }: { currency: string }) {
                   {money(l.amountCents)}
                 </div>
               </div>
-              {/* Celular: la cuenta a todo el ancho y los dos botones en
-                  una fila de dos; en sm+ todo en una fila. */}
               <div className="grid grid-cols-2 gap-2 sm:flex">
                 <select
                   value={lineAccount[l.id] ?? ""}
@@ -389,6 +505,7 @@ export function BancosTab({ currency }: { currency: string }) {
             </div>
           ))}
         </div>
+        </>
       )}
     </div>
   );

@@ -188,6 +188,24 @@ export function exactSupplierByName<T extends SupplierSearchItem>(
   return hits.length === 1 ? hits[0]! : null;
 }
 
+/**
+ * Proveedor cuyo NIT coincide exactamente con lo escrito (con o sin puntos,
+ * guion o DV), si hay uno solo. Exige al menos 6 dígitos: un número corto
+ * es más probable que sea parte de un nombre que un documento.
+ */
+export function exactSupplierByTaxId<T extends SupplierSearchItem>(
+  items: readonly T[],
+  text: string,
+): T | null {
+  const keys = nitQueryKeys(text);
+  if (!keys || keys[0]!.length < 6) return null;
+  const hits = items.filter((s) => {
+    const own = taxIdKeys(s.taxId);
+    return keys.some((k) => own.includes(k));
+  });
+  return hits.length === 1 ? hits[0]! : null;
+}
+
 /* ───────────── Teclado del combobox (patrón WAI-ARIA) ─────────────
    Pura para poder probarla sin DOM: el componente sólo aplica lo que
    devuelve. Las opciones son [proveedores..., crear?]. */

@@ -161,30 +161,3 @@ function toRow(r: FlatRow): TrialBalanceRow {
   };
 }
 
-/**
- * Filas del CSV con la jerarquía COMPLETA (no solo lo desplegado en
- * pantalla) y la fila TOTAL al final. Los montos van como número
- * (= centavos) para que `buildReportCsv` los escriba con coma decimal.
- */
-export function trialBalanceCsvRows(
-  tb: TrialBalance,
-  totalLabel: string,
-): (string | number)[][] {
-  const rows: (string | number)[][] = tb.rows.map((r) => [
-    r.code,
-    r.name,
-    r.initialCents,
-    r.debitCents,
-    r.creditCents,
-    r.finalCents,
-  ]);
-  rows.push([
-    "",
-    totalLabel,
-    tb.totals.initialCents,
-    tb.totals.debitCents,
-    tb.totals.creditCents,
-    tb.totals.finalCents,
-  ]);
-  return rows;
-}

@@ -1,4 +1,5 @@
 import { getLocale, getTranslations } from "next-intl/server";
+import { ExportMenu } from "@/components/export/ExportMenu";
 import type { Locale } from "@/i18n/config";
 import { formatMoney } from "@/lib/format";
 import { TAXES_AUX_ENDPOINT as AUX_ENDPOINT } from "@/lib/erp/reports/auxRows";
@@ -7,6 +8,7 @@ import { currentMonthPeriod, periodKind, todayIso, type ReportPeriod as Period }
 import { sortChecks, type CheckResult } from "@/lib/erp/reports/taxesChecks";
 import { visibleTaxes, type DrillTax, type DrillTaxKey } from "@/lib/erp/reports/taxesDrill";
 import { loadTaxesDrillBase, loadTaxesTrend, taxChecks } from "@/lib/erp/reports/taxesDrillReport";
+import { businessDayStartLabel } from "@/lib/erp/reports/taxesPeriod";
 import { previousDelta, type TaxTrend } from "@/lib/erp/reports/taxesTrend";
 import { firstParam, reportGate } from "../_components/gate";
 import { fmtIsoDate, fmtMonth } from "../_components/fmt";
@@ -101,10 +103,11 @@ export default async function ImpuestosPage({ searchParams }: { searchParams: Se
   const regime = base.currentTax.kind;
   const taxes = visibleTaxes(base.drill, regime);
   const query = { desde: period.desde, hasta: period.hasta };
-  const exportHref = (format: "xlsx" | "csv") =>
-    `${AUX_ENDPOINT}?${new URLSearchParams({ ...query, nodo: "todo", format }).toString()}`;
+  const exportHref = `${AUX_ENDPOINT}?${new URLSearchParams({ ...query, nodo: "todo" }).toString()}`;
 
   const { items, passed } = checkItems(checks, { t, tDrill, money, regime });
+  // Con hora de corte, el día del reporte (y del libro) no empieza a medianoche.
+  const dayStart = businessDayStartLabel(base.tenant.cutoffHour, loc);
 
   return (
     <ReportShell
@@ -129,12 +132,7 @@ export default async function ImpuestosPage({ searchParams }: { searchParams: Se
       }
       actions={
         <>
-          <a href={exportHref("xlsx")} className="mp-btn mp-btn--ghost mp-btn--sm no-print" download>
-            {t("exportXlsx")}
-          </a>
-          <a href={exportHref("csv")} className="mp-btn mp-btn--ghost mp-btn--sm no-print" download>
-            {tRep("exportCsv")}
-          </a>
+          <ExportMenu href={exportHref} />
           <PrintButton />
         </>
       }
@@ -148,6 +146,7 @@ export default async function ImpuestosPage({ searchParams }: { searchParams: Se
           <span className="text-xs text-op-muted">{periodLabel}</span>
         </div>
         <p className="text-xs text-op-muted">{t("summaryNote")}</p>
+        {dayStart ? <p className="text-xs text-op-muted">{t("businessDayNote", { hour: dayStart })}</p> : null}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {taxes.map((x) => (
             <TaxTile

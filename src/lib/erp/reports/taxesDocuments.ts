@@ -88,6 +88,17 @@ export type PurchaseTaxInput = {
   reteIcaCents: number;
 };
 
+/** IVA de los ítems de un gasto a UNA tarifa. */
+export type ExpenseIvaGroup = { pct: number; baseCents: number; ivaCents: number; nonDeductibleIvaCents: number };
+
+/**
+ * El IVA del gasto por tarifa: sus grupos o, si no los trae, la cabecera
+ * como un solo grupo (exactamente lo de antes de los ítems).
+ */
+export function expenseIvaGroupsOf(e: ExpenseTaxInput): readonly ExpenseIvaGroup[] {
+  return e.ivaGroups ?? [{ pct: e.ivaPct, baseCents: e.baseCents, ivaCents: e.ivaCents, nonDeductibleIvaCents: e.nonDeductibleIvaCents }];
+}
+
 /** Un gasto con impuestos o retenciones en el período (origen «gastos»). */
 export type ExpenseTaxInput = {
   expenseId: string;
@@ -110,6 +121,14 @@ export type ExpenseTaxInput = {
   retefuenteCents: number;
   reteIvaCents: number;
   reteIcaCents: number;
+  /**
+   * IVA del gasto POR TARIFA (sus ítems agrupados, `expenseLines.ts`): un
+   * gasto con ítems al 19 % y al 5 % aporta a las dos bolsas. Ausente = una
+   * sola tarifa, la de la cabecera (`ivaPct`, `baseCents`, `ivaCents`).
+   */
+  ivaGroups?: readonly ExpenseIvaGroup[];
+  /** Base de los ítems con impuesto al consumo. Ausente = la del gasto. */
+  incBaseCents?: number;
   /**
    * Retenciones del gasto, una por concepto (foto guardada en el gasto).
    * Opcional: sin ellas, el despliegue cae a los totales por tipo.
@@ -442,17 +461,19 @@ export function aggregateDocumentTaxes({
   let incGastos = 0;
   let retencionesGastos = 0;
   for (const e of expenses) {
-    if (e.ivaCents !== 0) {
-      const key = bucketKey("iva", e.ivaPct);
-      const b = expenseBuckets.get(key) ?? newBucket("iva", e.ivaPct);
-      b.baseCents += e.baseCents;
-      b.taxCents += e.ivaCents;
+    // Por tarifa: un gasto de varios ítems aporta a cada bolsa lo suyo.
+    for (const g of expenseIvaGroupsOf(e)) {
+      if (g.ivaCents === 0) continue;
+      const key = bucketKey("iva", g.pct);
+      const b = expenseBuckets.get(key) ?? newBucket("iva", g.pct);
+      b.baseCents += g.baseCents;
+      b.taxCents += g.ivaCents;
       expenseBuckets.set(key, b);
-      ivaGastosNoDescontable += Math.max(0, Math.min(e.ivaCents, e.nonDeductibleIvaCents));
+      ivaGastosNoDescontable += Math.max(0, Math.min(g.ivaCents, g.nonDeductibleIvaCents));
     }
     if (e.incCents !== 0) {
       const b = expenseBuckets.get(bucketKey("inc", null)) ?? newBucket("inc", null);
-      b.baseCents += e.baseCents;
+      b.baseCents += e.incBaseCents ?? e.baseCents;
       b.taxCents += e.incCents;
       expenseBuckets.set(b.key, b);
       incGastos += e.incCents;

@@ -1,8 +1,11 @@
 "use client";
 
-// La lista de Insumos en CELULAR: una tarjeta compacta de dos líneas por
-// insumo (nombre + lo esencial, con el impuesto a la vista), no la tabla
-// apretada. Desde 768 px manda `InsumosTable`.
+// La lista de Insumos en CELULAR y TABLETA: una tarjeta compacta por insumo
+// (nombre e impuesto; lo esencial; costo y acciones), no la tabla apretada.
+// Desde 1024 px manda `InsumosTable`. Cuando la lista tiene ancho de sobra
+// (tableta sin menú lateral, ~1000 px con él) las tarjetas van en dos
+// columnas: se mide la LISTA, no la pantalla, porque el menú lateral se come
+// ~250 px.
 
 import { useLocale, useTranslations } from "next-intl";
 import type { Locale } from "@/i18n/config";
@@ -11,6 +14,8 @@ import { referencePriceUnit } from "@/lib/erp/ingredientPrice";
 import { BASE_UNIT_SYMBOL, type MeasureKind } from "@/lib/erp/units";
 import type { EffectiveIngredientTax } from "@/lib/erp/ingredientTax";
 import { IngredientCostSummary } from "./IngredientCostSummary";
+import { RowActionsMenu } from "../../inventario/RowActionsMenu";
+import { ingredientMenuItems } from "./ingredientRowMenu";
 import { TaxCell, costText } from "./InsumosTable";
 import type { Ingredient } from "./types";
 
@@ -28,6 +33,7 @@ export function InsumosCards({
   onToggleRow,
   onExpand,
   onEdit,
+  onMovements,
   onArchive,
   onDelete,
 }: {
@@ -44,6 +50,8 @@ export function InsumosCards({
   onToggleRow: (id: string, shift: boolean) => void;
   onExpand: (id: string | null) => void;
   onEdit: (i: Ingredient) => void;
+  /** «Movimientos»: el kardex del insumo (solo con el módulo Inventario). */
+  onMovements?: (i: Ingredient, opener: HTMLElement) => void;
   onArchive: (i: Ingredient) => void;
   onDelete: (i: Ingredient) => void;
 }) {
@@ -53,7 +61,7 @@ export function InsumosCards({
     `${t({ mass: "dimMass", volume: "dimVolume", count: "dimCount" }[kind])} (${BASE_UNIT_SYMBOL[kind]})`;
 
   return (
-    <div className="bg-op-surface border border-op-border rounded-2xl overflow-hidden">
+    <div className="@container bg-op-surface border border-op-border rounded-2xl overflow-hidden">
       {/* En la tabla «seleccionar todos los visibles» vive en el encabezado;
           las tarjetas no tienen encabezado, así que va aquí: en una pantalla
           táctil es la única forma de marcar todo (no hay Shift). */}
@@ -67,7 +75,8 @@ export function InsumosCards({
         />
         <span className="text-[11px] text-op-muted">{t("bulkSelectAll")}</span>
       </label>
-      <ul>
+      {/* -mb-px: el borde inferior de la última fila queda bajo el del recuadro. */}
+      <ul className="grid -mb-px @2xl:grid-cols-2">
       {rows.map((i) => {
         const cost = costText(i, currency, locale);
         const isOpen = expanded === i.id;
@@ -75,7 +84,7 @@ export function InsumosCards({
           <li
             key={i.id}
             className={
-              "flex items-start gap-2 px-3 py-2 border-b border-op-border last:border-b-0 " +
+              "flex min-w-0 items-start gap-2 px-3 py-2 border-b border-op-border @2xl:odd:border-r " +
               (selected.has(i.id) ? "bg-terracotta/5 " : "") +
               (i.active ? "" : "opacity-60")
             }
@@ -107,29 +116,40 @@ export function InsumosCards({
                   <TaxCell tax={taxOf(i)} />
                 </span>
               </div>
-              {/* Línea 2: lo esencial + el costo, que abre el detalle. */}
-              <div className="flex items-baseline justify-between gap-2 text-[11px] text-op-muted min-w-0">
-                <span className="truncate">
-                  {[
-                    i.category ?? t("noCategory"),
-                    dimName(i.measureKind),
-                    ...(i.trackInventory === false ? [t("nonInventoriable")] : []),
-                    ...(i.active ? [] : [t("ingredientArchivedBadge")]),
-                    // El número de proveedores, como en la lista anterior.
-                    t("supplierCount", { count: i._count.supplierItems }),
-                  ].join(" · ")}
-                </span>
-                <span className="shrink-0 flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => onExpand(isOpen ? null : i.id)}
-                    aria-expanded={isOpen}
-                    aria-label={t("insRowDetails", { name: i.name })}
-                    className="tabular-nums underline underline-offset-2 min-h-[32px] px-1"
-                  >
-                    {cost ?? t("ingredientCostMissing")}
-                  </button>
-                  {/* Editar y Archivar, a la vista como antes de la tabla. */}
+              {/* Línea 2: lo esencial, sin acciones encima que lo corten. */}
+              <div className="truncate text-[11px] text-op-muted">
+                {[
+                  i.category ?? t("noCategory"),
+                  dimName(i.measureKind),
+                  ...(i.trackInventory === false ? [t("nonInventoriable")] : []),
+                  ...(i.active ? [] : [t("ingredientArchivedBadge")]),
+                  // El número de proveedores, como en la lista anterior.
+                  t("supplierCount", { count: i._count.supplierItems }),
+                ].join(" · ")}
+              </div>
+              {/* Línea 3: el costo (abre el detalle) a la izquierda; Movimientos,
+                  Editar y «⋯» (Archivar/Restaurar, Eliminar) a la derecha. */}
+              <div className="flex items-center gap-1 text-[11px] text-op-muted min-w-0">
+                <button
+                  type="button"
+                  onClick={() => onExpand(isOpen ? null : i.id)}
+                  aria-expanded={isOpen}
+                  aria-label={t("insRowDetails", { name: i.name })}
+                  className="min-w-0 truncate tabular-nums underline underline-offset-2 min-h-[32px] -ml-1 px-1 text-left"
+                >
+                  {cost ?? t("ingredientCostMissing")}
+                </button>
+                <span className="ml-auto flex shrink-0 items-center gap-1">
+                  {onMovements && (
+                    <button
+                      type="button"
+                      onClick={(e) => onMovements(i, e.currentTarget)}
+                      aria-label={t("insMovActionNamed", { name: i.name })}
+                      className="min-h-[32px] px-1.5 rounded-full font-medium text-op-text hover:bg-op-bg"
+                    >
+                      {t("insMovAction")}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onEdit(i)}
@@ -138,30 +158,11 @@ export function InsumosCards({
                   >
                     {t("editIngredientAction")}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => onArchive(i)}
-                    disabled={togglingId !== null || busy}
-                    aria-label={t(i.active ? "archiveIngredientNamed" : "restoreIngredientNamed", { name: i.name })}
-                    aria-busy={togglingId === i.id}
-                    className={
-                      "min-h-[32px] px-1.5 rounded-full font-medium disabled:opacity-40 " +
-                      (i.active ? "text-danger hover:bg-danger/10" : "text-ok hover:bg-ok/10")
-                    }
-                  >
-                    {togglingId === i.id ? t("saving") : t(i.active ? "archiveIngredient" : "restoreIngredient")}
-                  </button>
-                  {deletable.has(i.id) && (
-                    <button
-                      type="button"
-                      onClick={() => onDelete(i)}
-                      disabled={togglingId !== null || busy}
-                      aria-label={t("deleteIngredientNamed", { name: i.name })}
-                      className="min-h-[32px] px-1.5 rounded-full font-medium text-danger hover:bg-danger/10 disabled:opacity-40"
-                    >
-                      {t("deleteIngredient")}
-                    </button>
-                  )}
+                  <RowActionsMenu
+                    label={t("rowActionsLabel", { name: i.name })}
+                    items={ingredientMenuItems(i, { t, togglingId, busy, deletable, onArchive, onDelete })}
+                    className="h-8! w-8!"
+                  />
                 </span>
               </div>
               {isOpen && (

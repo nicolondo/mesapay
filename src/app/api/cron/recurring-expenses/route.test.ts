@@ -4,9 +4,14 @@
 // del mes se recupera en la próxima corrida del mismo mes.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const m = vi.hoisted(() => ({ findMany: vi.fn(), create: vi.fn(), numberPending: vi.fn() }));
+const m = vi.hoisted(() => ({ findMany: vi.fn(), create: vi.fn(), numberPending: vi.fn(), lineCreate: vi.fn() }));
 vi.mock("@/lib/db", () => {
-  const tx = { expense: { create: m.create } };
+  const tx = {
+    // Candado de la plantilla y nueva revisión de la copia del mes, bajo candado.
+    $executeRaw: async () => 0,
+    expense: { create: m.create, count: async () => 0 },
+    expenseLine: { createMany: m.lineCreate },
+  };
   return {
     db: {
       expense: { findMany: m.findMany, create: m.create },

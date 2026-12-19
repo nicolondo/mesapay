@@ -149,3 +149,19 @@ export function minutesSincePaid(
   const paidMs = typeof paidAt === "number" ? paidAt : toMs(paidAt);
   return Math.max(0, Math.floor((now - paidMs) / 60_000));
 }
+
+/**
+ * ¿Se ofrece «ver qué pagó» para esta cuenta? Una sola regla para Mesas, la
+ * terminal y el servidor que entrega el detalle: la tarjeta sigue en su
+ * estado de «recién pagada» (`isRecentlyPaidVisible`) Y la cuenta la cerró
+ * el comensal desde su celular. Al dejar ese estado el icono desaparece y el
+ * servidor deja de entregar la cuenta.
+ */
+export function isPhonePaidDetailAvailable(
+  paidAt: Date | string | number | null | undefined,
+  now: number,
+  opts: { paidFromPhone: boolean; phonePaidHighlightMinutes: number },
+): boolean {
+  if (!opts.paidFromPhone || paidAt == null) return false;
+  return isRecentlyPaidVisible(paidAt, now, opts);
+}

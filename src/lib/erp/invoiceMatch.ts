@@ -4,6 +4,12 @@
 // emparejado y qué se sugiere crear. Nada se persiste — es insumo de la
 // pantalla de revisión.
 import type { PurchaseInvoiceExtraction, PurchaseInvoiceLineType } from "@/lib/anthropic";
+import {
+  findIngredientCandidates,
+  prepareCatalog,
+  type IngredientCandidate,
+  type PreparedCatalog,
+} from "./ingredientCandidates";
 
 /** Normaliza para comparar: minúsculas, sin acentos, sin puntuación extra. */
 export function fold(s: string): string {
@@ -39,6 +45,8 @@ export type IngredientRef = {
   id: string;
   name: string;
   measureKind: "mass" | "volume" | "count";
+  /** false = archivado: solo se propone como candidato, nunca se empareja solo. */
+  active?: boolean;
 };
 /** Presentación de un insumo para un proveedor (lista de precios A0/A2). */
 export type PriceListRef = {
@@ -67,6 +75,17 @@ export type LineMatch = {
     | { kind: "suggest_create"; name: string };
   /** Presentación sugerida si el insumo emparejado ya la tiene con este proveedor. */
   suggestedPresentation: PriceListRef | null;
+  /**
+   * auto = emparejado solo (alias recordado o el mismo nombre);
+   * decide = hay insumos parecidos y una persona debe elegir o confirmar
+   * «es nuevo»; new = nada parecido (o solo del mismo tipo): va al bloque de
+   * insumos nuevos, que también exige confirmación.
+   */
+  decision?: "auto" | "decide" | "new";
+  /** Insumos parecidos (también archivados), del más al menos probable. */
+  candidates?: IngredientCandidate[];
+  /** Nombre limpio propuesto si resulta ser un insumo nuevo. */
+  cleanName?: string;
 };
 
 export type InvoiceAliasRef = {
@@ -83,7 +102,12 @@ export type InvoiceMatch = {
   computedTotalCents: number;
 };
 
-/** Similitud por tokens: 1 si un nombre contiene al otro o comparten todos los tokens del más corto. */
+/**
+ * Similitud por tokens, SOLO para el nombre del proveedor: 1 si un nombre
+ * contiene al otro o comparten todos los tokens del más corto. Los insumos
+ * usan el buscador de `ingredientCandidates` (esta regla emparejaba solas
+ * subrecetas y tamaños distintos).
+ */
 function nameSimilar(a: string, b: string): boolean {
   const fa = fold(a);
   const fb = fold(b);
@@ -136,20 +160,38 @@ function matchSupplier(
 function matchLine(
   line: PurchaseInvoiceLineType,
   ingredients: IngredientRef[],
+  catalog: PreparedCatalog,
   priceList: PriceListRef[],
   supplierId: string | null,
   alias: InvoiceAliasRef | undefined,
+  supplierAliases: { text: string; ingredientId: string }[],
+  candidateLimit?: number,
 ): LineMatch {
-  const ing = alias
-    ? ingredients.find((i) => i.id === alias.ingredientId)
-    : ingredients.find((i) => nameSimilar(i.name, line.description));
   const lowConfidence = line.confidence < LOW_CONFIDENCE;
-  if (!ing) {
+  const search = findIngredientCandidates(line.description, catalog, {
+    limit: candidateLimit,
+    supplier: supplierId == null ? undefined : {
+      ingredientIds: priceList.filter((p) => p.supplierId === supplierId).map((p) => p.ingredientId),
+      aliases: supplierAliases,
+    },
+  });
+  // Un alias recordado manda. Si su insumo ya no sirve, NO se cae a otro
+  // parecido: la línea queda por decidir con sus candidatos.
+  const aliased = alias ? ingredients.find((i) => i.id === alias.ingredientId && i.active !== false) : undefined;
+  const auto = alias ? aliased : search.auto ? ingredients.find((i) => i.id === search.auto!.id) : undefined;
+  if (!auto) {
+    // Por decidir una a una solo con un parecido real; con nada parecido, o
+    // solo del «mismo tipo de producto», va al bloque de insumos nuevos (que
+    // también exige confirmación y muestra esos parecidos).
+    const decision = alias || search.candidates.some((c) => !c.reasons.includes("same_kind")) ? "decide" : "new";
     return {
       line,
       lowConfidence,
-      ingredient: { kind: "suggest_create", name: line.description },
+      ingredient: { kind: "suggest_create", name: search.cleanName || line.description },
       suggestedPresentation: null,
+      decision,
+      candidates: search.candidates,
+      cleanName: search.cleanName || line.description,
       ...(alias ? { aliasUnavailable: true } : {}),
     };
   }
@@ -157,15 +199,20 @@ function matchLine(
   const pres =
     supplierId != null
       ? (priceList.find(
-          (p) => p.ingredientId === ing.id && p.supplierId === supplierId,
+          (p) => p.ingredientId === auto.id && p.supplierId === supplierId,
         ) ?? null)
       : null;
+  const { active: _active, ...ingredient } = auto;
+  void _active;
   return {
     line,
     lowConfidence,
     matchSource: alias ? "alias" : "name",
-    ingredient: { kind: "matched", ingredient: ing },
+    ingredient: { kind: "matched", ingredient },
     suggestedPresentation: pres,
+    decision: "auto",
+    candidates: search.candidates,
+    cleanName: search.cleanName || line.description,
   };
 }
 
@@ -180,9 +227,12 @@ export function lineTotalCents(line: PurchaseInvoiceLineType): number {
 
 export type MatchContext = {
   suppliers: SupplierRef[];
+  /** Todo el catálogo del comercio; los archivados con `active: false`. */
   ingredients: IngredientRef[];
   priceList: PriceListRef[];
   aliases?: InvoiceAliasRef[];
+  /** Todos los textos ya asociados de los proveedores (pista para candidatos). */
+  supplierAliases?: { supplierId: string; text: string; ingredientId: string }[];
 };
 
 /** Empareja la factura completa. El total se recomputa desde las líneas. */
@@ -190,6 +240,8 @@ export function matchInvoice(
   extraction: PurchaseInvoiceExtraction,
   ctx: MatchContext,
   selectedSupplierId?: string,
+  /** Candidatos por línea (la recomendación con IA pide más). */
+  candidateLimit?: number,
 ): InvoiceMatch {
   const { match: supplier, aliasSupplierId } = matchSupplier(extraction, ctx.suppliers, selectedSupplierId);
   const supplierId = supplier.kind === "matched" ? supplier.supplier.id : null;
@@ -197,8 +249,13 @@ export function matchInvoice(
     (ctx.aliases ?? []).filter((alias) => alias.supplierId === aliasSupplierId)
       .map((alias) => [alias.normalizedDescription, alias]),
   );
+  const catalog = prepareCatalog(ctx.ingredients);
+  const supplierAliases = (ctx.supplierAliases ?? [])
+    .filter((alias) => alias.supplierId === supplierId)
+    .map(({ text, ingredientId }) => ({ text, ingredientId }));
   const lines = extraction.lines.map((line, sourceLineIndex) => ({
-    ...matchLine(line, ctx.ingredients, ctx.priceList, supplierId, aliases.get(normalizeInvoiceAlias(line.description))),
+    ...matchLine(line, ctx.ingredients, catalog, ctx.priceList, supplierId,
+      aliases.get(normalizeInvoiceAlias(line.description)), supplierAliases, candidateLimit),
     sourceLineIndex,
   }));
   const computedTotalCents = lines.reduce(

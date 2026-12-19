@@ -14,6 +14,7 @@ const m = vi.hoisted(() => ({
   refs: {
     expense: vi.fn(),
     expensePayment: vi.fn(),
+    expenseLine: vi.fn(),
     purchasePayment: vi.fn(),
     retentionConcept: vi.fn(),
     bankRecRule: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock("@/lib/db", () => ({
         journalLine: { updateMany: m.lineUpdateMany, count: m.lineCount },
         expense: { updateMany: m.refs.expense },
         expensePayment: { updateMany: m.refs.expensePayment },
+        expenseLine: { updateMany: m.refs.expenseLine },
         purchasePayment: { updateMany: m.refs.purchasePayment },
         retentionConcept: { updateMany: m.refs.retentionConcept },
         bankRecRule: { updateMany: m.refs.bankRecRule },
@@ -45,7 +47,6 @@ vi.mock("@/lib/db", () => ({
 }));
 
 import {
-  chartToCsv,
   createAccount,
   levelForCode,
   natureForType,
@@ -56,7 +57,6 @@ import {
   validateNewAccount,
   type PlanAccount,
 } from "./chart";
-import { parseChartCsv } from "./chartImport";
 
 const acc = (
   code: string,
@@ -225,34 +225,6 @@ describe("resolvePostableCode (pickLeafDescendant)", () => {
   });
 });
 
-describe("chartToCsv ↔ parseChartCsv", () => {
-  it("el export se reimporta sin perder código, nombre, naturaleza ni imputabilidad", () => {
-    const plan: PlanAccount[] = [
-      ...PLAN,
-      acc("159205", { name: "Depreciación acumulada; equipo", nature: "credito" }),
-      acc("1110050101", { name: 'Cuenta "especial"' }),
-      acc("11100501", { postable: false }),
-    ];
-    const csv = chartToCsv(plan);
-    expect(csv.startsWith("﻿code;name;type;nature;postable;active\r\n")).toBe(true);
-    const { rows, issues } = parseChartCsv(csv);
-    expect(issues).toEqual([]);
-    const back = new Map(rows.map((r) => [r.code, r]));
-    for (const a of plan) {
-      const r = back.get(a.code);
-      expect(r, a.code).toBeDefined();
-      expect(r).toMatchObject({
-        name: a.name,
-        type: a.type,
-        nature: a.nature,
-        postable: a.postable,
-        synthesized: false,
-      });
-    }
-    // 15 y 1592 no están en el plan de prueba: el importador las sintetiza.
-    expect(rows.filter((r) => !r.synthesized)).toHaveLength(plan.length);
-  });
-});
 
 describe("createAccount", () => {
   const rows = (over: Record<string, Partial<PlanAccount>> = {}) =>
@@ -304,7 +276,7 @@ describe("createAccount", () => {
       where: { id: "id-111005" },
       data: { postable: false },
     });
-    for (const key of ["expense", "expensePayment", "purchasePayment", "retentionConcept", "bankRecRule", "budget"] as const) {
+    for (const key of ["expense", "expenseLine", "expensePayment", "purchasePayment", "retentionConcept", "bankRecRule", "budget"] as const) {
       expect(m.refs[key], key).toHaveBeenCalledWith({
         where: { restaurantId: "r1", accountCode: "111005" },
         data: { accountCode: "11100501" },

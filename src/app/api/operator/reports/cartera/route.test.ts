@@ -14,11 +14,12 @@ vi.mock("@/lib/erp/reports/carteraQueries", () => ({
 }));
 // Las claves salen tal cual (con la variable, si la hay): el test verifica
 // estructura, no textos.
-vi.mock("next-intl/server", () => ({
-  getTranslations: async () => (key: string, vars?: Record<string, unknown>) =>
-    vars && "date" in vars ? `${key}:${String(vars.date)}` : key,
-}));
+// Catálogo REAL: una clave que no exista en messages/es.json hace fallar la prueba.
+vi.mock("next-intl/server", async () => (await import("@/test/strictIntl")).strictIntlServer());
+vi.mock("@/lib/db", () => ({ db: { restaurant: { findUnique: async () => exportTenant } } }));
+vi.mock("@/lib/billing/countries", () => ({ getCurrencyForCountry: async () => "COP" }));
 import { GET } from "./route";
+import { dataRows, exportTenant, headerRow, pdfText, xlsxSheets } from "@/test/exportResponse";
 
 const HASTA = "2026-09-21";
 
@@ -123,27 +124,51 @@ describe("GET /api/operator/reports/cartera (JSON)", () => {
   });
 });
 
-describe("GET /api/operator/reports/cartera (CSV)", () => {
-  it("proveedores por defecto: nota, encabezados, tercero sintético traducido y saldo con coma", async () => {
-    const res = await GET(req(`?hasta=${HASTA}&format=csv`));
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toContain("text/csv");
-    expect(res.headers.get("content-disposition")).toContain(`cartera-proveedores-${HASTA}.csv`);
-    // `text()` descarta el BOM al decodificar (Fetch spec): se mira en bytes.
-    const buf = Buffer.from(await res.arrayBuffer());
-    expect([...buf.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
-    const lines = buf.toString("utf8").slice(1).split("\r\n");
-    expect(lines[0]).toBe(`csvNote:${HASTA}`);
-    expect(lines[1]).toBe("colPartner;colTaxId;colDocs;colOldestDue;colAging;colBalance");
-    expect(lines[2]).toBe("Proveedor A;900111222;2;2026-08-01;bucket31_60;500,00");
-    expect(lines[3]).toBe("noSupplier;;1;2026-09-21;bucketCurrent;50,00");
-    expect(lines).toHaveLength(4);
+describe("GET /api/operator/reports/cartera (exportación)", () => {
+  it("CSV retirado: 410 explícito", async () => {
+    expect((await GET(req(`?hasta=${HASTA}&format=csv`))).status).toBe(410);
   });
 
-  it("`vista=cxc` exporta el archivo de clientes", async () => {
-    const res = await GET(req(`?hasta=${HASTA}&vista=cxc&format=csv`));
-    expect(res.headers.get("content-disposition")).toContain(`cartera-clientes-${HASTA}.csv`);
-    const lines = (await res.text()).split("\r\n");
-    expect(lines[2]).toBe("Empresa Cliente;800222333-4;1;2026-09-10;bucket1_30;2500,00");
+  it("Excel `vista=cxp`: tercero sintético traducido, fechas como fechas, saldos numéricos y total", async () => {
+    const res = await GET(req(`?hasta=${HASTA}&vista=cxp&format=xlsx`));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-disposition")).toContain(`cartera-proveedores-${HASTA}-casa-teresita.xlsx`);
+    const sheets = await xlsxSheets(res);
+    expect(sheets.map((s) => s.name)).toEqual(["Cuentas por pagar (por proveedo"]);
+    expect(headerRow(sheets[0]!)).toEqual(["Tercero", "NIT", "Documentos", "Vence más antiguo", "Antigüedad", "Saldo"]);
+    // La nota lleva la fecha sola: «Cartera al 30/09/2026: …», nunca «Cartera al Corte al …».
+    const note = sheets[0]!.rows.map((r) => String(r[0] ?? "")).find((l) => l.includes("Cartera al"));
+    expect(note).toBeDefined();
+    expect(note).not.toContain("Corte al");
+    const rows = dataRows(sheets[0]!);
+    expect(rows[0]).toEqual(["Proveedor A", "900111222", 2, new Date("2026-08-01T00:00:00Z"), "31–60 días", 500]);
+    expect(rows[1]).toEqual(["Sin proveedor", undefined, 1, new Date("2026-09-21T00:00:00Z"), "Corriente", 50]);
+    expect(rows[2]).toEqual(["Total", undefined, undefined, undefined, undefined, 550]);
+  });
+
+  it("`todas`: los dos lados, cada uno en su hoja; PDF con ambas secciones", async () => {
+    const xlsx = await xlsxSheets(await GET(req(`?hasta=${HASTA}&format=xlsx`)));
+    expect(xlsx.map((s) => s.name)).toEqual(["Cuentas por cobrar (por cliente", "Cuentas por pagar (por proveedo"]);
+    expect(dataRows(xlsx[0]!)[0]).toEqual(["Empresa Cliente", "800222333-4", 1, new Date("2026-09-10T00:00:00Z"), "1–30 días", 2500]);
+    const { text } = await pdfText(await GET(req(`?hasta=${HASTA}&format=pdf`)));
+    expect(text).toContain("Cuentas por cobrar (por cliente)");
+    expect(text).toContain("Cuentas por pagar (por proveedor)");
+    expect(text).toContain("Empresa Cliente");
+    expect(text).not.toContain("al Corte al");
+  });
+
+  it("por cobrar pedido con la cartera de clientes apagada: Excel válido con encabezados y «sin datos» (nunca un libro sin hojas)", async () => {
+    m.receivables.mockResolvedValue({ enabled: false, docs: [] });
+    const sheets = await xlsxSheets(await GET(req(`?hasta=${HASTA}&vista=cxc&format=xlsx`)));
+    expect(sheets).toHaveLength(1);
+    expect(headerRow(sheets[0]!)[0]).toBe("Tercero");
+    expect(dataRows(sheets[0]!).flat()).toContain("Sin datos para este periodo.");
+    expect((await pdfText(await GET(req(`?hasta=${HASTA}&vista=cxc&format=pdf`)))).text).toContain("Sin datos para este periodo.");
+  });
+
+  it("sin saldos por pagar: la hoja con encabezados y «sin datos», sin un total en cero", async () => {
+    m.payables.mockResolvedValue([]);
+    const [sheet] = await xlsxSheets(await GET(req(`?hasta=${HASTA}&vista=cxp&format=xlsx`)));
+    expect(dataRows(sheet!)).toEqual([["Sin datos para este periodo."]]);
   });
 });

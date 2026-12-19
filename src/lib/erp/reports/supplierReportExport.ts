@@ -1,5 +1,5 @@
 /**
- * Exportación del informe de proveedores — Excel (.xlsx) y CSV, con los
+ * Exportación del informe de proveedores — Excel (.xlsx) y PDF, con los
  * MISMOS filtros y orden de la pantalla pero sin paginar: van todas las
  * filas filtradas. Sin base de datos: recibe las filas ya calculadas.
  *
@@ -8,20 +8,19 @@
  *    de total) y hoja «Información» (comercio, período, divisor, base,
  *    filtros y la definición del promedio), aparte para no ensuciar la de
  *    datos — mismo patrón que el Excel de la exógena.
- *  · CSV: el dialecto de los reportes contables (`csv.ts`: `;`, coma
- *    decimal, BOM, guardia contra fórmulas) con una primera línea que dice
- *    período y base.
+ *  · PDF: el documento común (`supplierReportDoc` → `@/lib/export`), con
+ *    período, base y filtros en la cabecera.
  */
 import ExcelJS from "exceljs";
 import type { Locale } from "@/i18n/config";
 import { formatDate, isZeroDecimalCurrency } from "@/lib/format";
-import { buildReportCsv, type CsvValue } from "./csv";
+import type { ExportCell, ExportDoc } from "@/lib/export/reportDoc";
+import { safeText } from "@/lib/export/xlsx";
 import { conditionLabel, monthLabel, periodLabel, type Tr } from "./supplierReportLabels";
 import {
   type SupplierReportQuery,
   type SupplierReportRow,
   type SupplierReportTotals,
-  type SupplierReportPeriod,
 } from "./supplierReport";
 
 export type SupplierExportContext = {
@@ -34,11 +33,6 @@ export type SupplierExportContext = {
   /** Sólo para tests deterministas. */
   now?: Date;
 };
-
-/** Nombre del archivo: `proveedores-2025-11-a-2026-10.xlsx`. */
-export function supplierReportFilename(period: Pick<SupplierReportPeriod, "fromMonth" | "toMonth">, ext: "csv" | "xlsx"): string {
-  return `proveedores-${period.fromMonth}-a-${period.toMonth}.${ext}`;
-}
 
 /** Encabezados de las columnas, en el orden de los datos. */
 export function supplierExportHeaders(t: Tr): string[] {
@@ -111,32 +105,54 @@ function includeLabel(t: Tr, q: SupplierReportQuery): string {
   return q.includeExpenses ? t("includeAll") : t("includePurchases");
 }
 
-/* ─────────────────────────────────── CSV ─────────────────────────────────── */
+/* ─────────────────────────────── PDF (documento) ─────────────────────────── */
 
-/** Celda del CSV: los montos viajan en centavos (`centsToCsv`); el resto como texto. */
-function csvCell(v: Cell, idx: number): CsvValue {
-  if (v === null) return null;
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
-  if (typeof v === "number") return MONEY_COLS.has(idx) ? v : String(v);
-  return v;
+function docCell(v: Cell, idx: number): ExportCell {
+  if (MONEY_COLS.has(idx)) return { k: "money", cents: typeof v === "number" ? v : null };
+  if (INT_COLS.has(idx)) return { k: "int", v: typeof v === "number" ? v : null };
+  if (idx === DATE_COL) return { k: "date", iso: v instanceof Date ? v.toISOString().slice(0, 10) : null };
+  return { k: "text", v: v === null ? null : String(v) };
 }
 
-export function supplierReportCsv(
+/**
+ * El informe como documento común (PDF; el Excel conserva su formato con la
+ * hoja «Información»): las mismas filas, filtros y orden de la pantalla, con
+ * la fila de total y la definición del promedio como nota.
+ */
+export function supplierReportDoc(
   rows: readonly SupplierReportRow[],
   totals: SupplierReportTotals,
   ctx: SupplierExportContext,
-): string {
+): ExportDoc {
   const { t, query, locale } = ctx;
-  return buildReportCsv({
-    headers: supplierExportHeaders(t),
-    rows: [...rows.map((r) => rowCells(r, t)), totalCells(totals, t)].map((cells) => cells.map(csvCell)),
-    note: t("csvNote", {
-      period: periodLabel(query.period, locale),
-      months: query.period.months,
-      basis: basisLabel(t, query),
-      include: includeLabel(t, query),
-    }),
-  });
+  const condition =
+    query.condition === "contado" ? t("condCash") : query.condition === "credito" ? t("condCredit") : t("condAll");
+  const headers = supplierExportHeaders(t);
+  return {
+    fileBase: `proveedores-${query.period.fromMonth}-a-${query.period.toMonth}`,
+    title: t("title"),
+    period: periodLabel(query.period, locale),
+    filters: [
+      { label: t("infoBasis"), value: basisLabel(t, query) },
+      { label: t("infoInclude"), value: includeLabel(t, query) },
+      { label: t("infoCondition"), value: condition },
+      ...(query.q ? [{ label: t("infoSearch"), value: query.q }] : []),
+    ],
+    landscape: true,
+    sections: [
+      {
+        title: t("sheetData"),
+        columns: headers.map((header, i) => ({
+          header,
+          kind: MONEY_COLS.has(i) ? ("money" as const) : INT_COLS.has(i) ? ("int" as const) : i === DATE_COL ? ("date" as const) : ("text" as const),
+        })),
+        rows: [
+          ...rows.map((r) => ({ cells: rowCells(r, t).map(docCell) })),
+          ...(rows.length ? [{ kind: "total" as const, cells: totalCells(totals, t).map(docCell) }] : []),
+        ],
+      },
+    ],
+  };
 }
 
 /* ────────────────────────────────── Excel ────────────────────────────────── */
@@ -167,7 +183,9 @@ export async function supplierReportXlsx(
   ws.addRow(headers);
   const dataRows = rows.map((r) => rowCells(r, t));
   const writeRow = (cells: Cell[]) => {
-    const row = ws.addRow(cells.map((v, j) => (typeof v === "number" && MONEY_COLS.has(j) ? v / 100 : v)));
+    const row = ws.addRow(
+      cells.map((v, j) => (typeof v === "number" && MONEY_COLS.has(j) ? v / 100 : typeof v === "string" ? safeText(v) : v)),
+    );
     cells.forEach((v, j) => {
       const cell = row.getCell(j + 1);
       if (MONEY_COLS.has(j)) cell.numFmt = moneyFmt;
@@ -179,11 +197,17 @@ export async function supplierReportXlsx(
     return row;
   };
   dataRows.forEach(writeRow);
-  const totalRow = writeRow(totalCells(totals, t));
-  totalRow.font = { bold: true };
-  totalRow.eachCell((c) => {
-    c.border = { top: { style: "thin", color: { argb: "FFBFB8AD" } } };
-  });
+  if (dataRows.length) {
+    const totalRow = writeRow(totalCells(totals, t));
+    totalRow.font = { bold: true };
+    totalRow.eachCell((c) => {
+      c.border = { top: { style: "thin", color: { argb: "FFBFB8AD" } } };
+    });
+  } else {
+    // Sin proveedores en el filtro: encabezados y la nota, no un total en cero.
+    const note = ws.addRow([t("empty")]);
+    note.getCell(1).font = { italic: true, color: { argb: "FF8A8378" } };
+  }
 
   const header = ws.getRow(1);
   header.font = { bold: true };

@@ -21,6 +21,8 @@ import { BASE_UNIT_SYMBOL, type MeasureKind } from "@/lib/erp/units";
 import type { IngredientSort, IngredientSortColumn } from "@/lib/erp/ingredientTable";
 import type { EffectiveIngredientTax } from "@/lib/erp/ingredientTax";
 import { IngredientCostSummary } from "./IngredientCostSummary";
+import { RowActionsMenu } from "../../inventario/RowActionsMenu";
+import { ingredientMenuItems } from "./ingredientRowMenu";
 import { useLineTaxLabel } from "./IngredientTaxPicker";
 import type { Ingredient } from "./types";
 
@@ -106,6 +108,7 @@ export function InsumosTable({
   allSelected,
   onExpand,
   onEdit,
+  onMovements,
   onArchive,
   onDelete,
 }: {
@@ -126,6 +129,8 @@ export function InsumosTable({
   allSelected: boolean;
   onExpand: (id: string | null) => void;
   onEdit: (i: Ingredient) => void;
+  /** «Movimientos»: el kardex del insumo (solo con el módulo Inventario). */
+  onMovements?: (i: Ingredient, opener: HTMLElement) => void;
   onArchive: (i: Ingredient) => void;
   onDelete: (i: Ingredient) => void;
 }) {
@@ -212,7 +217,8 @@ export function InsumosTable({
                     className="accent-terracotta w-4 h-4 align-middle"
                   />
                 </td>
-                <td className={CELL + " max-w-[10rem] xl:max-w-[14rem] 2xl:max-w-[22rem]"}>
+                {/* 13rem: la tabla solo existe desde 1024 px y ahí «Costo» tenía hueco de sobra. */}
+                <td className={CELL + " max-w-[13rem] xl:max-w-[14rem] 2xl:max-w-[22rem]"}>
                   <button
                     type="button"
                     onClick={() => onEdit(i)}
@@ -263,39 +269,31 @@ export function InsumosTable({
                 <td className={CELL + " hidden xl:table-cell text-center tabular-nums text-op-muted"}>
                   {i._count.supplierItems}
                 </td>
+                {/* Una sola línea: Movimientos y Editar a la vista; Archivar/Restaurar y Eliminar en «⋯». */}
                 <td className={CELL + " text-right whitespace-nowrap"}>
+                  {onMovements && (
+                    <button
+                      type="button"
+                      onClick={(e) => onMovements(i, e.currentTarget)}
+                      aria-label={t("insMovActionNamed", { name: i.name })}
+                      className="px-1.5 py-1 rounded-full text-[11px] font-medium align-middle hover:bg-op-bg focus-visible:outline-2 focus-visible:outline-offset-2"
+                    >
+                      {t("insMovAction")}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onEdit(i)}
                     aria-label={t("editIngredientNamed", { name: i.name })}
-                    className="px-1.5 py-1 rounded-full text-[11px] font-medium hover:bg-op-bg focus-visible:outline-2 focus-visible:outline-offset-2"
+                    className="px-1.5 py-1 rounded-full text-[11px] font-medium align-middle hover:bg-op-bg focus-visible:outline-2 focus-visible:outline-offset-2"
                   >
                     {t("editIngredientAction")}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => onArchive(i)}
-                    disabled={togglingId !== null || busy}
-                    aria-label={t(i.active ? "archiveIngredientNamed" : "restoreIngredientNamed", { name: i.name })}
-                    aria-busy={togglingId === i.id}
-                    className={
-                      "px-1.5 py-1 rounded-full text-[11px] font-medium disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 " +
-                      (i.active ? "text-danger hover:bg-danger/10" : "text-ok hover:bg-ok/10")
-                    }
-                  >
-                    {togglingId === i.id ? t("saving") : t(i.active ? "archiveIngredient" : "restoreIngredient")}
-                  </button>
-                  {deletable.has(i.id) && (
-                    <button
-                      type="button"
-                      onClick={() => onDelete(i)}
-                      disabled={togglingId !== null || busy}
-                      aria-label={t("deleteIngredientNamed", { name: i.name })}
-                      className="px-1.5 py-1 rounded-full text-[11px] font-medium text-danger hover:bg-danger/10 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2"
-                    >
-                      {t("deleteIngredient")}
-                    </button>
-                  )}
+                  <RowActionsMenu
+                    label={t("rowActionsLabel", { name: i.name })}
+                    items={ingredientMenuItems(i, { t, togglingId, busy, deletable, onArchive, onDelete })}
+                    className="h-6! w-7! align-middle"
+                  />
                 </td>
               </tr>,
               // Detalle del costo: lo que la tarjeta alta mostraba siempre.

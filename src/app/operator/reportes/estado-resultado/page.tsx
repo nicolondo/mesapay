@@ -15,8 +15,8 @@ import { firstParam, reportGate } from "../_components/gate";
 import { PrintButton } from "../_components/PrintButton";
 import { ReportPeriod } from "../_components/ReportPeriod";
 import {
-  CsvButton,
-  csvHref,
+  ExportButton,
+  reportExportHref,
   ReportFilterForm,
   ReportShell,
   StatTile,
@@ -144,7 +144,7 @@ export default async function EstadoResultadoPage({ searchParams }: { searchPara
       }
       actions={
         <>
-          <CsvButton href={csvHref("/api/operator/reports/income-statement", filterParams)} />
+          <ExportButton href={reportExportHref("/api/operator/reports/income-statement", filterParams)} />
           <PrintButton />
         </>
       }

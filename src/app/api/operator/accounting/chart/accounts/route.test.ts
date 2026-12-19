@@ -25,6 +25,7 @@ vi.mock("@/lib/db", () => ({
         journalLine: { updateMany: m.lineUpdateMany },
         expense: { updateMany: m.refUpdateMany },
         expensePayment: { updateMany: m.refUpdateMany },
+        expenseLine: { updateMany: m.refUpdateMany },
         purchasePayment: { updateMany: m.refUpdateMany },
         retentionConcept: { updateMany: m.refUpdateMany },
         bankRecRule: { updateMany: m.refUpdateMany },

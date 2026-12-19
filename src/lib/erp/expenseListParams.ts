@@ -2,6 +2,8 @@
 // sin base de datos: lo usan la pantalla (cliente) y el servidor. La
 // consulta vive en expenseList.ts (ver ahí qué significa cada parámetro).
 import { monthRange } from "./accounting";
+import { parseExpenseSort, type ExpenseSortColumn } from "./expenseSort";
+import { writeSortParams, type TableSort } from "@/lib/tableSort";
 
 export const EXPENSE_PAGE_SIZE = 50;
 export const EXPENSE_STATUSES = ["all", "pending", "overdue", "paid"] as const;
@@ -20,6 +22,7 @@ export type ExpenseListFilters = {
   account: string | null;
   status: ExpenseStatusFilter;
   page: number;
+  sort: TableSort<ExpenseSortColumn>;
 };
 
 const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -65,6 +68,7 @@ export function parseExpenseListParams(sp: URLSearchParams): ExpenseListFilters 
     account: clean(sp.get("account"), 10)?.replace(/\D/g, "") || null,
     status: (EXPENSE_STATUSES as readonly string[]).includes(status ?? "") ? (status as ExpenseStatusFilter) : "all",
     page: Number.isInteger(page) && page >= 1 && page <= 100_000 ? page : 1,
+    sort: parseExpenseSort(sp),
   };
 }
 
@@ -82,6 +86,7 @@ export function expenseListParams(f: ExpenseListFilters): URLSearchParams {
   if (f.account) p.set("account", f.account);
   if (f.status !== "all") p.set("status", f.status);
   if (f.page > 1) p.set("page", String(f.page));
+  writeSortParams(p, f.sort);
   return p;
 }
 

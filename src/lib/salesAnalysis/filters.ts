@@ -28,7 +28,7 @@ import { addDaysIso } from "@/lib/bogota";
 export const SALES_ANALYSIS_PATH = "/operator/reports/ventas";
 export const SALES_EXPORT_PATH = "/api/operator/reports/ventas/export";
 
-export const DEFAULT_PERIOD: PeriodPreset = "30d";
+export const DEFAULT_PERIOD: PeriodPreset = "mes";
 export const DEFAULT_COMPARE: CompareMode = "anterior";
 
 /**
@@ -301,7 +301,8 @@ export function salesFiltersToSearchParams(f: SalesFilters): URLSearchParams {
 
 export function salesHref(f: SalesFilters, base: string = SALES_ANALYSIS_PATH): string {
   const qs = salesFiltersToSearchParams(f).toString();
-  // Una selección explícita del valor por defecto también debe poder compartirse.
+  // Una selección explícita del valor por defecto también debe poder compartirse;
+  // además hace que PeriodMemory guarde el estado por defecto en vez de restaurar el anterior.
   return `${base}?${qs || `periodo=${DEFAULT_PERIOD}`}`;
 }
 
@@ -374,7 +375,9 @@ export function breadcrumbs(f: SalesFilters): Crumb[] {
   const crumbs: Crumb[] = [];
   const base: SalesFilters = { ...f, dims: {}, dimOrder: [] };
   // La raíz olvida período y filtros, pero no el eje de tiempo elegido.
-  const root = f.axis === DEFAULT_TIME_AXIS ? `${SALES_ANALYSIS_PATH}?periodo=${DEFAULT_PERIOD}` : `${SALES_ANALYSIS_PATH}?tiempo=${f.axis}`;
+  const root = f.axis === DEFAULT_TIME_AXIS
+    ? `${SALES_ANALYSIS_PATH}?periodo=${DEFAULT_PERIOD}`
+    : `${SALES_ANALYSIS_PATH}?tiempo=${f.axis}`;
   crumbs.push({ kind: "root", href: root, current: false });
   const origin = backToOrigin(base);
   if (origin) crumbs.push({ kind: "period", href: salesHref(origin), current: false });

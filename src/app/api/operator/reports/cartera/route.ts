@@ -1,16 +1,18 @@
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
-import { getTranslations } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
+import type { Locale } from "@/i18n/config";
 import { getErpContext, isDenied } from "@/lib/erp/access";
 import {
   BUCKET_I18N_KEY,
   buildPartnerSummary,
-  carteraCsvRows,
   NO_SUPPLIER_ID,
   type PartnerSummary,
 } from "@/lib/erp/reports/cartera";
 import { loadPayablesDocs, loadReceivableDocs } from "@/lib/erp/reports/carteraQueries";
-import { buildReportCsv, csvResponse } from "@/lib/erp/reports/csv";
+import { carteraDoc } from "@/lib/erp/reports/exportDocs";
+import { csvRemovedResponse, exportResponse } from "@/lib/export/respond";
+import { fmtIsoDate } from "@/app/operator/reportes/_components/fmt";
 import { carteraQuery, searchParamsToObject } from "@/lib/erp/reports/params";
 import { todayIso } from "@/lib/erp/reports/period";
 import type { ModuleSlug } from "@/lib/modules";
@@ -21,12 +23,11 @@ const GATE: ModuleSlug[] = ["accounting"];
 
 /**
  * Cartera por tercero a una fecha de corte: `?vista=todas|cxc|cxp&hasta
- * [&format=csv]`. JSON `{ asOf, receivables: { enabled, partners, totals },
+ * [&format=xlsx|pdf]`. JSON `{ asOf, receivables: { enabled, partners, totals },
  * payables: { partners, totals } }` — siempre los dos lados (`vista` es
- * cosa de la pantalla). En CSV sale UN archivo: el de clientes con
- * `vista=cxc` (`cartera-clientes-<hasta>.csv`) y el de proveedores en
- * cualquier otro caso (`cartera-proveedores-<hasta>.csv`), porque una
- * respuesta HTTP no puede llevar dos descargas.
+ * cosa de la pantalla). El archivo lleva lo que se ve: un lado con
+ * `vista=cxc|cxp`, o los dos (cada uno en su hoja o sección) con `todas`;
+ * por cobrar sólo si el comercio la tiene. `format=csv` → 410 (retirado).
  */
 async function GETHandler(req: Request) {
   const ctx = await getErpContext(GATE);
@@ -38,6 +39,8 @@ async function GETHandler(req: Request) {
     return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
   const q = parsed.data;
+  // Enlaces viejos al CSV: 410 antes de consultar nada.
+  if (q.format === "csv") return csvRemovedResponse();
   const asOf = q.hasta ?? todayIso();
 
   const [payableDocs, receivable] = await Promise.all([
@@ -47,28 +50,34 @@ async function GETHandler(req: Request) {
   const payables = buildPartnerSummary(payableDocs, asOf);
   const receivables = buildPartnerSummary(receivable.docs, asOf);
 
-  if (q.format === "csv") {
-    const t = await getTranslations("opCartera");
-    const cxc = q.vista === "cxc";
-    const side = cxc ? receivables : payables;
+  if (q.format) {
+    const [t, tx, locale] = await Promise.all([
+      getTranslations("opCartera"),
+      getTranslations("accountingExport"),
+      getLocale(),
+    ]);
     const partnerLabel = (p: PartnerSummary) =>
       p.partnerId === NO_SUPPLIER_ID ? t("noSupplier") : p.partnerName;
-    const csv = buildReportCsv({
-      headers: [
-        t("colPartner"),
-        t("colTaxId"),
-        t("colDocs"),
-        t("colOldestDue"),
-        t("colAging"),
-        t("colBalance"),
-      ],
-      rows: carteraCsvRows(side.partners, {
-        partnerLabel,
-        bucketLabel: (b) => t(BUCKET_I18N_KEY[b]),
-      }),
-      note: t("csvNote", { date: asOf }),
+    // Lo que se ve: un lado (cxc / cxp) o los dos (por cobrar sólo si aplica).
+    const sides = [
+      ...(q.vista !== "cxp" && receivable.enabled
+        ? [{ receivables: true, partners: receivables.partners, totalCents: receivables.totals.outstandingCents }]
+        : []),
+      ...(q.vista !== "cxc"
+        ? [{ receivables: false, partners: payables.partners, totalCents: payables.totals.outstandingCents }]
+        : []),
+    ];
+    const asOfText = fmtIsoDate(asOf, locale as Locale);
+    const doc = carteraDoc(sides, {
+      t,
+      asOf,
+      asOfText,
+      period: tx("cutoffAt", { date: asOfText }),
+      partnerLabel,
+      bucketLabel: (b) => t(BUCKET_I18N_KEY[b]),
+      totalLabel: tx("total"),
     });
-    return csvResponse(`${cxc ? "cartera-clientes" : "cartera-proveedores"}-${asOf}.csv`, csv);
+    return exportResponse(doc, q.format, ctx);
   }
 
   return NextResponse.json({

@@ -19,8 +19,8 @@ import { fmtIsoDate } from "../_components/fmt";
 import { PrintButton } from "../_components/PrintButton";
 import { CardFacts, CardTotal, ReportCards, ReportTable } from "../_components/ReportCards";
 import {
-  CsvButton,
-  csvHref,
+  ExportButton,
+  reportExportHref,
   EmptyNote,
   FilterField,
   ReportFilterForm,
@@ -136,8 +136,8 @@ export default async function CarteraPage({ searchParams }: { searchParams: Sear
           <Link href="/operator/compras/pagos?pagar=" className="mp-btn mp-btn--primary mp-btn--sm no-print">
             {tPay("payButton")}
           </Link>
-          <CsvButton
-            href={csvHref("/api/operator/reports/cartera", {
+          <ExportButton
+            href={reportExportHref("/api/operator/reports/cartera", {
               vista: vista === "todas" ? undefined : vista,
               hasta: asOf,
             })}

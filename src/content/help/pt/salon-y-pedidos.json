@@ -3,6 +3,34 @@
   "description": "Mesas, pedidos, cozinha, bar, Salão, estações, etiquetas e reservas.",
   "articles": [
     {
+      "slug": "pedidos-de-rappi",
+      "title": "Receba pedidos do Rappi e vincule pratos",
+      "summary": "Responda antes do prazo e confira cancelamentos e itens sem vínculo.",
+      "keywords": [
+        "Rappi",
+        "pedido",
+        "vínculos",
+        "adicionais",
+        "aceitar",
+        "cancelar"
+      ],
+      "audience": [
+        "operator"
+      ],
+      "body": "Na caixa de pedidos você pode atender pedidos do Rappi, ver o histórico e associar itens ao cardápio.\n\n## Quando chega um pedido\n\nCom o módulo e uma loja ativos, o aviso abre **Pedidos do Rappi** pelo painel. Mantenha a tela aberta e toque no controle de som para autorizar o alerta neste dispositivo. O aviso continua visível mesmo sem som.\n\n1. Confira loja, tempo restante, observações e adicionais. O último minuto fica em destaque.\n2. Toque em **Aceitar**, ajuste os minutos e confirme. O pedido chega à cozinha quando o Rappi confirma. Se não puder prepará-lo, toque em **Recusar**, escolha o motivo e marque os produtos afetados se necessário.\n3. Avise quando estiver pronto para retirada. Consulte o código de entrega se necessário. Se aparecer um cancelamento, interrompa o preparo e confirme a leitura em cada estação.\n\n## Se faltar uma confirmação\n\nConsulte o estado no Rappi. Em caso de dúvida, confira o pedido diretamente lá antes de registrar o resultado. A decisão fica no histórico de auditoria. Recuse pedidos ilegíveis com o motivo correto. Sem ID, só é possível dispensar o pedido localmente ou esperar que expire. Consulte o **Histórico** para ver quem agiu.\n\n## Vínculos\n\nSelecione um item sem vínculo. Busque o produto e associe por ID, SKU ou nome. Depois vincule os adicionais às opções do prato. As alterações valem para os próximos pedidos aceitos. Pratos sem vínculo mantêm o preço do Rappi sem baixar o estoque. Consulte o contador antes de ativar a baixa por receita.",
+      "links": [
+        {
+          "label": "Abrir pedidos do Rappi",
+          "href": "/operator/rappi"
+        },
+        {
+          "label": "Abrir vínculos",
+          "href": "/operator/rappi/equivalencias"
+        }
+      ],
+      "updated": "2026-12-19"
+    },
+    {
       "slug": "tomar-un-pedido-desde-mesas",
       "title": "Anote e marche um pedido pelas Mesas",
       "summary": "Quando o cliente não pede pelo celular, você anota o pedido em Mesas com o cardápio em Modo garçom e marcha para a cozinha e o bar.",

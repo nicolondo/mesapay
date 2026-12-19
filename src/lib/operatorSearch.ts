@@ -41,6 +41,7 @@ const d = (
 ): SearchDestinationDef => ({ href, labelKey, groupKey, parentHref, keywordsKey });
 
 export const OPERATOR_SEARCH_DESTINATIONS: readonly SearchDestinationDef[] = [
+  d("/operator/rappi/equivalencias", "rappi.map", "operator.navRappi", "/operator/rappi"),
   /* ── Compras ── */
   d("/operator/compras?tab=unpaid", "opErp.tabUnpaid", "operator.navPurchasing", "/operator/compras", "opSearch.kwComprasUnpaid"),
   d("/operator/compras/notas-credito", "opSupplierCredit.tabCreditNotes", "operator.navPurchasing", "/operator/compras", "opSearch.kwComprasCreditNotes"),

@@ -88,6 +88,11 @@ export const HELP_OUTLINE: Record<HelpCategoryId, HelpOutlineEntry[]> = {
   /* ─────────────────────────── salon-y-pedidos ─────────────────────────── */
   "salon-y-pedidos": [
     {
+      slug: "pedidos-de-rappi",
+      title: "Recibe pedidos de Rappi y relaciona los platos",
+      covers: "Alertas, aceptación y rechazo, revisión, vencimiento, cancelación, historial y equivalencias de productos y adicionales.",
+    },
+    {
       slug: "tomar-un-pedido-desde-mesas",
       title: "Toma y marcha un pedido desde Mesas",
       covers:

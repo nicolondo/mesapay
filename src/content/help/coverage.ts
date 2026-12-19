@@ -17,6 +17,8 @@
 export type HelpCoverage = readonly string[] | { readonly internal: string };
 
 export const HELP_COVERAGE: Record<string, HelpCoverage> = {
+  "/operator/rappi": ["pedidos-de-rappi"],
+  "/operator/rappi/equivalencias": ["pedidos-de-rappi"],
   "/crm-connector/authorize": ["conectar-crm"],
   "/admin/ayuda/conectar-crm": ["conectar-crm"],
   "/admin/configuracion": ["conectar-crm"],

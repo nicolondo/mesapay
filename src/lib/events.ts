@@ -59,7 +59,7 @@ export type OrderEvent =
   // A specific round (a batch of items, usually a single dish) was
   // cancelled in the kitchen. Subscribers: customer order view (show
   // "tu plato fue cancelado" banner), waiter Salón (queue an ack).
-  | { type: "order.round_cancelled"; orderId: string; roundId: string; reason: string }
+  | { type: "order.round_cancelled"; orderId: string; roundId: string; reason: string; rappi?: true }
   // A ticket is ready to be physically printed at a specific station.
   // Emitted on placed→in_kitchen for kitchen tickets, and on arrival
   // for bar tickets (the bar has no "start preparing" intermediate

@@ -13,6 +13,7 @@ type Station = "kitchen" | "bar";
 type Tr = (key: string, values?: Record<string, string | number>) => string;
 
 type Ticket = {
+  isRappi?: boolean;
   restaurantName: string;
   paperWidthMm: number;
   station: Station;
@@ -67,6 +68,7 @@ export function PrintListener({
   availableSubStations: string[];
 }) {
   const t = useTranslations("opPrint");
+  const tr = useTranslations("rappi");
   // Etiquetas de rol ("Mesero", "Administrador"…) para la línea de quién
   // montó la ronda: viven en `kitchen`, el namespace de los tableros.
   const tk = useTranslations("kitchen");
@@ -77,6 +79,9 @@ export function PrintListener({
   // Coalesce events: if the same round fires twice in quick succession
   // (e.g. SSE arrives + we re-process on tab focus), we don't print
   // duplicates. The key is `${roundId}-${station}-${sub ?? ""}`.
+  // Sólo avisar en la pestaña que imprimió la ronda. Conservar el destino
+  // durante esta sesión, sin notas de cocina ni datos de los clientes.
+  const printedRappi = useRef(new Map<string, Ticket | null>());
   const recentlyPrintedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -95,6 +100,12 @@ export function PrintListener({
       es.addEventListener("message", (msg) => {
         try {
           const data = JSON.parse(msg.data);
+          if (data?.type === "order.round_cancelled" && data.rappi) {
+            const original = printedRappi.current.get(data.roundId);
+            remember(data.roundId, null);
+            if (original) renderAndPrint(original, tr("cancelPrint"));
+            return;
+          }
           if (data?.type !== "ticket.printable") return;
           if (data.station !== station) return;
           // Sub-station filter: when this printer is bound to a specific
@@ -138,6 +149,12 @@ export function PrintListener({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantSlug, station, barSubStation, stationEnabled]);
 
+  function remember(id: string, ticket: Ticket | null) {
+    const cache = printedRappi.current;
+    if (cache.size >= 500) cache.delete(cache.keys().next().value!);
+    cache.set(id,ticket);
+  }
+
   async function printTicket(roundId: string, sub: string | null) {
     const qs = new URLSearchParams({ roundId, station });
     if (sub) qs.set("barSubStation", sub);
@@ -145,6 +162,11 @@ export function PrintListener({
       const res = await fetch(`/api/operator/print/ticket?${qs.toString()}`);
       if (!res.ok) return;
       const ticket = (await res.json()) as Ticket;
+      if (ticket.isRappi) {
+        if (printedRappi.current.get(roundId) === null) return;
+        remember(roundId, { ...ticket, placedBy:null, items:[],
+          order:{...ticket.order, customerName:null, notes:tr("stopPrep")} });
+      }
       renderAndPrint(ticket);
       setHistory((prev) =>
         [
@@ -162,10 +184,10 @@ export function PrintListener({
     }
   }
 
-  function renderAndPrint(ticket: Ticket) {
+  function renderAndPrint(ticket: Ticket, cancelled?: string) {
     const iframe = iframeRef.current;
     if (!iframe) return;
-    const html = buildTicketHtml(ticket, t, tk);
+    const html = buildTicketHtml(ticket, t, tk, cancelled);
     iframe.srcdoc = html;
     // The print() call needs to wait for the iframe to load, otherwise
     // we'd print an empty document. The iframe's onload fires once
@@ -350,7 +372,7 @@ export function PrintListener({
  * exacto de la comanda — `size: 80mm auto` no es CSS válido y el navegador
  * lo ignoraba, así que paginaba al largo del papel del driver.
  */
-export function buildTicketHtml(ticket: Ticket, t: Tr, tk: Tr): string {
+export function buildTicketHtml(ticket: Ticket, t: Tr, tk: Tr, cancelled?: string): string {
   const width = ticket.paperWidthMm;
   // Misma línea que imprime el agente ESC/POS (buildThermalTicket): los
   // dos caminos tienen que decir lo mismo.
@@ -475,7 +497,7 @@ export function buildTicketHtml(ticket: Ticket, t: Tr, tk: Tr): string {
   }
 </style></head>
 <body data-print-document="comanda" data-print-width-mm="${width}">
-  <div class="station">${escapeHtml(stationName)}</div>
+  <div class="station">${escapeHtml(cancelled ?? stationName)}</div>
   <div class="dest">${escapeHtml(dest)}</div>
   <div class="meta">${escapeHtml(counterTag)}${escapeHtml(displayOrderCode(ticket.order.shortCode))} · R${ticket.roundSeq} · ${time}${ticket.order.servingMode === "together" ? ` · ${escapeHtml(t("ticketMainsTogether"))}` : ""}</div>
   ${placedBy ? `<div class="placedby">${escapeHtml(placedBy)}</div>` : ""}

@@ -24,6 +24,7 @@ export type RoundTicketItem = {
 };
 
 export type RoundTicket = {
+  isRappi?: true;
   restaurantName: string;
   paperWidthMm: number;
   station: TicketStation;
@@ -101,6 +102,7 @@ export async function loadRoundTicket(args: {
   return {
     ok: true,
     ticket: {
+      ...(round.order.isRappi ? { isRappi: true as const } : {}),
       restaurantName: round.order.restaurant.name,
       paperWidthMm: round.order.restaurant.printPaperWidthMm,
       station,

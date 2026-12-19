@@ -186,6 +186,6 @@ export async function cancel(tx: Tx, restaurantId: string, row: RappiOrder, reas
   });
   await tx.orderItem.updateMany({ where: { orderId, cancelledAt: null }, data: { ...cancelled, cancellationKind: "cancel" } });
   await tx.platformEvent.create({ data: {
-    restaurantId, orderId, payload: { type: "order.round_cancelled", orderId, roundId: round.id, reason },
+    restaurantId, orderId, payload: { type: "order.round_cancelled", rappi: true, orderId, roundId: round.id, reason },
   } });
 }

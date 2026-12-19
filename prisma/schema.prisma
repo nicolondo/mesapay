@@ -2237,6 +2237,8 @@ model Ingredient {
   createdAt        DateTime    @default(now())
   updatedAt        DateTime    @updatedAt
 
+  /// Identidades anteriores, incluidos sus nombres para facturas y enlaces antiguos.
+  mergeHistory        Json @default("[]")
   supplierItems       SupplierIngredient[]
   barcodes            IngredientBarcode[]
   supplierInvoiceAliases SupplierInvoiceAlias[]
@@ -2421,6 +2423,9 @@ model StockMovement {
   restaurant        Restaurant        @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   ingredientId      String
   ingredient        Ingredient        @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
+  /// Id original antes de la primera fusión. Sin FK porque el insumo se retira.
+  /// El nombre histórico está en mergeHistory del insumo que queda.
+  mergedFromIngredientId String?
   kind              StockMovementKind
   qtyBase           Int
   valueCents        Int

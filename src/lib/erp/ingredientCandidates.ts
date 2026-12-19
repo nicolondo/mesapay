@@ -29,6 +29,7 @@ export type CatalogIngredient = {
   measureKind: CandidateMeasureKind;
   /** false = archivado: es candidato, pero marcado (y nunca automático). */
   active?: boolean;
+  formerNames?: string[];
 };
 
 /** Señales del proveedor de la factura (opcionales). */
@@ -262,7 +263,7 @@ function packTok(value: number): Tok {
  * plurales ni raíces; no convierte unidades ni interpreta abreviaturas o
  * fracciones; solo ignora IDENTITY_IGNORED.
  */
-function literalIdentity(text: string): string {
+export function literalIdentity(text: string): string {
   const prepared = fold(normalizeText(text).toLowerCase()).replace(/ñ/g, "n")
     .replace(/(?<=\p{L})\.(?=\p{L})/gu, "")
     .replace(/(\d),(\d)/g, "$1.$2")
@@ -540,7 +541,7 @@ function wordLevel(a: Tok, b: Tok, catalog: PreparedCatalog): Level {
   return 0;
 }
 
-type Prepared = { item: CatalogIngredient; parsed: ParsedName };
+type Prepared = { item: CatalogIngredient; parsed: ParsedName; former: ParsedName[] };
 
 export type PreparedCatalog = {
   items: Prepared[];
@@ -563,7 +564,7 @@ export function prepareCatalog(items: CatalogIngredient[]): PreparedCatalog {
     const parsed = parseItemName(item.name);
     for (const key of new Set(parsed.tokens.filter(isContent).map((t) => t.key))) df.set(key, (df.get(key) ?? 0) + 1);
     if (parsed.identity) identities.set(parsed.identity, (identities.get(parsed.identity) ?? 0) + 1);
-    return { item, parsed };
+    return { item, parsed, former: (item.formerNames ?? []).map(parseItemName) };
   });
   return { items: prepared, df, identities, vocabulary: new Set(df.keys()) };
 }
@@ -776,14 +777,15 @@ export function findIngredientCandidates(
   const head = parsed.tokens.find((t) => t.kind === "word");
   const headGeneric = head ? (prepared.df.get(head.key) ?? 0) >= Math.max(6, Math.ceil(prepared.items.length * 0.008)) : true;
   const sameKind: IngredientCandidate[] = [];
-  for (const { item, parsed: itemParsed } of prepared.items) {
+  for (const { item, parsed: itemParsed, former } of prepared.items) {
     if (exclude.has(item.id)) continue;
     let best = compare(itemParsed, parsed, prepared);
     let viaAlias = false;
-    for (const aliasParsed of aliasTexts.get(item.id) ?? []) {
+    const supplierNames = aliasTexts.get(item.id);
+    for (const aliasParsed of supplierNames ? former.concat(supplierNames) : former) {
       const viaText = compare(aliasParsed, parsed, prepared);
       if (viaText?.candidate && (!best?.candidate || viaText.score > best.score)) {
-        // Otro texto del proveedor para este insumo: pista, nunca automático.
+        // Un alias parecido solo da una pista. Los exactos se resuelven en invoiceMatch.
         best = { ...viaText, sameCore: false, reasons: viaText.reasons.filter((r) => r !== "same_name") };
         viaAlias = true;
       }

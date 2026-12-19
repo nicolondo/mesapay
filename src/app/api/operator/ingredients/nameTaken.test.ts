@@ -51,6 +51,6 @@ describe("alta de insumo con nombre repetido", () => {
   it("un nombre libre crea el insumo con inventario y su código ya limpio", async () => {
     const response = await create({ name: "Vino rosado", measureKind: "volume", category: "Licores", barcode: " 78 04\r\n" });
     expect(response.status).toBe(201);
-    expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({ restaurantId: "restaurant", name: "Vino rosado", category: "Licores", measureKind: "volume", trackInventory: true, barcode: "7804" }) });
+    expect(m.create).toHaveBeenCalledWith({ omit: { mergeHistory: true }, data: expect.objectContaining({ restaurantId: "restaurant", name: "Vino rosado", category: "Licores", measureKind: "volume", trackInventory: true, barcode: "7804" }) });
   });
 });

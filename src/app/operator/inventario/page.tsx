@@ -56,7 +56,7 @@ export default async function InventarioPage({
   // Con su nombre: un insumo archivado o sin movimientos no está en la lista
   // del selector y, sin nombre, se veía su identificador.
   const movementIngredient = insumo && ID_PATTERN.test(insumo)
-    ? await db.ingredient.findFirst({ where: { id: insumo, restaurantId }, select: { id: true, name: true } })
+    ? await db.ingredient.findFirst({ where: { restaurantId, OR: [{ id: insumo }, { mergeHistory: { array_contains: [{ sourceId: insumo }] } }] }, select: { id: true, name: true } })
     : null;
 
   return (

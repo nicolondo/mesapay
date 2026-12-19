@@ -1,4 +1,5 @@
 import type { Prisma, PurchaseOrderStatus } from "@prisma/client";
+import { lockStock } from "@/lib/orderLock";
 import { applyStockMovement } from "@/lib/erp/stock";
 import { normalizeTaxPct, PURCHASE_LINE_AMOUNTS_SELECT, purchaseLineAmounts, purchaseOrderTotals, receivedPurchaseLineAmounts } from "@/lib/erp/purchaseTax";
 import { resolveOrderDiscounts } from "@/lib/erp/purchaseDiscount";
@@ -114,6 +115,8 @@ export async function createPurchaseOrder(
   const { restaurantId, supplierId, lines } = args;
   if (!lines.length) throw new PurchasingError("no_lines");
 
+  // A merge may retire either the ingredient or its supplier listing.
+  await lockStock(tx, restaurantId);
   const supplier = await tx.supplier.findUnique({
     where: { id: supplierId },
     select: { restaurantId: true, active: true },
@@ -377,6 +380,8 @@ export async function receivePurchaseOrder(
     throw new PurchasingError("line_invalid");
   }
 
+  // Read the order lines only after any ingredient merge has committed.
+  await lockStock(tx, restaurantId);
   // Reclamo race-safe del estado (patrón del cierre de conteos): tocamos
   // updatedAt condicionado al estado recibible; 0 filas = estado inválido
   // o carrera con otra recepción/cancelación.

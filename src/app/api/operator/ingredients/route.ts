@@ -56,6 +56,7 @@ async function GETHandler() {
   const [ingredients, costViews] = await Promise.all([db.ingredient.findMany({
     where: { restaurantId: ctx.restaurantId },
     orderBy: [{ active: "desc" }, { name: "asc" }],
+    omit: { mergeHistory: true },
     include: {
       _count: { select: { supplierItems: true } },
       barcodes: { where: { restaurantId: ctx.restaurantId }, select: { barcode: true }, orderBy: { barcode: "asc" } },
@@ -107,7 +108,7 @@ async function POSTHandler(req: Request) {
     });
     if (dupCode) return barcodeTakenResponse(ctx.restaurantId, barcode);
   }
-  let ingredient: Ingredient;
+  let ingredient: Omit<Ingredient, "mergeHistory">;
   try {
     // Bajo el candado del catálogo: el nombre exacto y los parecidos se
     // vuelven a revisar contra lo que hay AHORA (otra pestaña, otra factura).
@@ -118,6 +119,7 @@ async function POSTHandler(req: Request) {
       const candidates = guard.unconfirmed([b.name], b.similarConfirmed ?? []);
       if (candidates.length) throw new SimilarIngredientError([{ index: 0, candidates }]);
       return tx.ingredient.create({
+        omit: { mergeHistory: true },
         data: {
           restaurantId: ctx.restaurantId,
           name: b.name,

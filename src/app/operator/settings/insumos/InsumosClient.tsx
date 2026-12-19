@@ -33,6 +33,7 @@ import {
   scrollDialogScrollPadOp,
   scrollDialogStickyHeaderOp,
 } from "@/components/ui/scrollDialogStickyHeader";
+import { IngredientMergeDialog } from "./IngredientMergeDialog";
 import { IngredientMovementsPanel } from "./IngredientMovementsPanel";
 import { InsumosTable } from "./InsumosTable";
 import { InsumosCards } from "./InsumosCards";
@@ -208,6 +209,15 @@ export function InsumosClient({
   const [sort, setSort] = useState<IngredientSort>(DEFAULT_INGREDIENT_SORT);
   const [expanded, setExpanded] = useState<string | null>(null);
   // Panel «Movimientos» abierto (sobre la lista o sobre la ficha).
+  // Refresh server-derived costs, barcodes and deletion rules after a
+  // merge without remounting the list (which would close a newly opened ledger).
+  const [beforeMerge, setBeforeMerge] = useState<Ingredient[] | null>(null);
+  if (beforeMerge && beforeMerge !== initial) {
+    setBeforeMerge(null);
+    setItems(initial);
+    setDeletable(new Set(deletableIds));
+  }
+  const [merging, setMerging] = useState<Ingredient | null>(null);
   const [movementsOf, setMovementsOf] = useState<Ingredient | null>(null);
   // Botón que lo abrió: el foco vuelve ahí al cerrar (Safari no enfoca un botón al tocarlo).
   const movementsOpener = useRef<HTMLElement | null>(null);
@@ -1030,6 +1040,7 @@ export function InsumosClient({
               onExpand={setExpanded}
               onEdit={(i) => setSheet({ mode: "edit", item: i })}
               onMovements={canSeeMovements ? openMovements : undefined}
+              onMerge={setMerging}
               onArchive={(i) => void toggleActive(i)}
               onDelete={(i) => setDeleting(i)}
             />
@@ -1049,6 +1060,7 @@ export function InsumosClient({
               onExpand={setExpanded}
               onEdit={(i) => setSheet({ mode: "edit", item: i })}
               onMovements={canSeeMovements ? openMovements : undefined}
+              onMerge={setMerging}
               onArchive={(i) => void toggleActive(i)}
               onDelete={(i) => setDeleting(i)}
             />
@@ -1089,7 +1101,22 @@ export function InsumosClient({
       )}
 
       {movementsOf && (
-        <IngredientMovementsPanel ingredient={movementsOf} currency={currency} onClose={closeMovements} />
+        <IngredientMovementsPanel ingredient={movementsOf} currency={currency} onMerge={() => setMerging(movementsOf)} onClose={closeMovements} />
+      )}
+
+      {merging && (
+        <IngredientMergeDialog source={merging} items={items} currency={currency}
+          onClose={(done) => {
+            setMerging(null);
+            if (done) {
+              setMovementsOf(null);
+              setSheet(null);
+              removeItems([merging.id]);
+              setBeforeMerge(initial);
+              router.refresh();
+            }
+          }}
+        />
       )}
 
       {deleting && (

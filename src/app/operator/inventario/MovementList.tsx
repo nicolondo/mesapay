@@ -157,6 +157,9 @@ export function MovementList({
                     <div className="flex items-start gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="text-sm font-medium break-words">{kindLabel(m)}</div>
+                        {m.originName && <p className="mt-0.5 text-xs text-op-muted [overflow-wrap:anywhere]">
+                          {t("insMovOrigin", { name: m.originName })}
+                        </p>}
                         <div className="mt-0.5 text-xs text-op-muted">
                           <span className="whitespace-nowrap">{formatDate(m.createdAt, { locale })}</span>
                           {m.createdBy?.name && <span className="break-words">{" · "}{m.createdBy.name}</span>}

@@ -1950,6 +1950,8 @@
     "navManualInvoices": "Manual invoices"
   },
   "kitchen": {
+    "rappiPickup": "Rappi #{id}",
+    "rappiUnmapped": "Unmapped",
     "noRestaurant": "No restaurant.",
     "colToPrepare": "To prepare",
     "colInKitchen": "In kitchen",

@@ -1,0 +1,133 @@
+import { Prisma } from "@prisma/client";
+import { db } from "@/lib/db";
+import { encrypt, tryDecrypt } from "@/lib/crypto";
+import { type RappiClient, platformClient } from "./client";
+import { RappiError } from "./contract";
+import { cancel, changed, json, locked } from "./kitchen";
+import { act, active, minutesFor, tenantSelect } from "./orders";
+import { envelope, parseOrder, validSignature } from "./payload";
+
+async function storeFor(storeId: string) {
+  const store = await db.rappiStore.findUnique({
+    where: { storeId }, include: { restaurant: { select: tenantSelect } },
+  });
+  return store && active(store) ? store : null;
+}
+
+type Store = NonNullable<Awaited<ReturnType<typeof storeFor>>>;
+type Envelope = NonNullable<ReturnType<typeof envelope>>;
+
+export async function receive(raw: Buffer, signature: string | null, injected?: RappiClient) {
+  let body: unknown;
+  try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw)); }
+  catch { throw new RappiError("invalid", 400); }
+  const meta = envelope(body);
+  const store = meta && await storeFor(meta.storeId);
+  const secret = store && tryDecrypt(store.webhookSecretEnc);
+  if (!meta || !store || !secret || !validSignature(raw, signature, secret))
+    throw new RappiError("unauthorized", 401);
+  await record(store, meta, body, raw.toString("utf8"), injected);
+  return meta.kind === "PING";
+}
+
+async function record(store: Store, meta: Envelope, body: unknown, raw: string, injected?: RappiClient, poll = false) {
+  const { externalId, kind } = meta;
+  const storeKey = store.id;
+  const restaurantId = store.restaurantId;
+  const receivedAt = new Date();
+  // Primero conservar el crudo. Si el proceso cae, 'received' permite localizar el reenvío.
+  const event = await db.rappiEvent.create({ data: {
+    storeKey, externalId, receivedAt, rawEnc: encrypt(raw), kind: poll ? "GET_ORDERS" : kind,
+    result: externalId ? "received" : "ok",
+  }, select: { id: true } });
+  if (!externalId) return;
+
+  async function mark(result: string) {
+    await db.rappiEvent.update({ where: { id: event.id }, data: { result } });
+  }
+  const scheduled = kind === "NEW_ORDER_SCHEDULED";
+  const parsed = (() => {
+    if (meta.cancellation) return null;
+    try { return parseOrder(body, scheduled); }
+    catch { return null; }
+  })();
+  if (!meta.cancellation && !parsed) {
+    await mark("invalid");
+    throw new RappiError("invalid", 400);
+  }
+
+  const created = await db.$transaction(async tx => {
+    // El advisory lock también cubre la fila todavía inexistente. Después se toma
+    // el mismo FOR UPDATE que usa cocina; la UNIQUE sigue siendo la última defensa.
+    const key = { storeKey, externalId };
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${storeKey + ":" + externalId}), 742)`;
+    const existing = await tx.rappiOrder.findUnique({
+      where: { storeKey_externalId: key }, select: { id: true },
+    });
+    const row = existing && await locked(tx, existing.id);
+    let result = "duplicate";
+    let acceptedInput = null;
+    if (meta.cancellation && row?.state !== "cancelled") {
+      if (row) {
+        await cancel(tx, restaurantId, row, meta.cancellation);
+        await changed(tx, restaurantId, row.id);
+      } else {
+        const stub = await tx.rappiOrder.create({ data: {
+          ...key, state: "cancelled", cancellation: meta.cancellation, cancelledAt: receivedAt,
+        } });
+        await changed(tx, restaurantId, stub.id);
+      }
+      result = "cancelled";
+    } else if (parsed && (!row || (row.state === "scheduled" && !scheduled))) {
+      const data = {
+        ...parsed, totals: json(parsed.totals), items: json(parsed.items), discounts: json(parsed.discounts),
+        deliveryDiscount: parsed.deliveryDiscount == null ? Prisma.DbNull : json(parsed.deliveryDiscount),
+        state: scheduled ? "scheduled" as const : "pending" as const,
+        deadlineAt: scheduled ? null : new Date(receivedAt.getTime() + store.deadlineMinutes * 60000),
+      };
+      const next = row
+        ? await tx.rappiOrder.update({ where: { id: row.id }, data })
+        : await tx.rappiOrder.create({ data: { ...key, ...data } });
+      await changed(tx, restaurantId, next.id);
+      result = next.state;
+      if (!scheduled) acceptedInput = next;
+    } else if (row?.state === "cancelled" && !meta.cancellation) result = "ignored_cancelled";
+    await tx.rappiEvent.update({ where: { id: event.id }, data: { result } });
+    return acceptedInput;
+  }).catch(async () => {
+    await mark("failed");
+    throw new RappiError("processing_failed", 503);
+  });
+
+  if (created && store.autoAccept) {
+    try {
+      await act(restaurantId, created.id, { action: "accept", minutes: minutesFor(created, store.cookingMinutes) }, injected);
+      await mark("accepted");
+    } catch (err) {
+      // La entrega sí quedó guardada; el intento fallido se resuelve en la bandeja.
+      await mark(err instanceof RappiError ? err.code : "failed");
+    }
+  }
+}
+
+// Servicio deliberadamente sin cron ni ruta pública. El GET cambia READY a SENT.
+export async function pollStore(storeId: string, injected?: RappiClient) {
+  const store = await storeFor(storeId);
+  if (!store?.pollEnabled) throw new RappiError("poll_disabled");
+  const client = injected ?? platformClient(store.restaurant.country);
+  const claim = await db.rappiStore.updateMany({
+    where: { id: store.id, enabled: true, pollEnabled: true,
+      OR: [{ lastPollAt: null }, { lastPollAt: { lte: new Date(Date.now() - 45000) } }] },
+    data: { lastPollAt: new Date() },
+  });
+  if (!claim.count) throw new RappiError("poll_too_soon", 429);
+  const batch = await client.orders(storeId);
+  let failed = 0;
+  for (const body of batch) {
+    const meta = envelope(body);
+    if (!meta || meta.kind !== "NEW_ORDER" || meta.storeId !== storeId) { failed++; continue; }
+    try { await record(store, meta, body, JSON.stringify(body), client, true); }
+    catch { failed++; }
+  }
+  return { received: batch.length, failed };
+}

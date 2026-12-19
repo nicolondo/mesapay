@@ -1,0 +1,114 @@
+import { env } from "@/lib/env";
+import { externalId, RappiError, type Rejection } from "./contract";
+
+export interface RappiClient {
+  take(store: string, order: string, minutes: number): Promise<void>;
+  reject(store: string, order: string, rejection: Rejection): Promise<void>;
+  ready(store: string, order: string): Promise<void>;
+  orders(store: string): Promise<unknown[]>;
+}
+
+// /en/api-reference/content/ — orígenes fijos. Ninguna URL del comercio/pedido.
+const domains: Record<string, string> = {
+  CO: "api.rappi.com.co", MX: "api.rappi.com.mx", BR: "api.rappi.com.br",
+  AR: "api.rappi.com.ar", PE: "api.rappi.pe", CL: "api.rappi.cl",
+  EC: "api.rappi.com.ec", CR: "api.rappi.co.cr", UY: "api.rappi.com.uy",
+};
+
+type Token = { value: string; until: number };
+type Config = {
+  mode: "dev" | "production";
+  country: string;
+  clientId?: string;
+  clientSecret?: string;
+};
+
+// Inyectar transporte permite probar el protocolo completo sin resolver dominios.
+export function httpClient(cfg: Config, send: typeof fetch): RappiClient {
+  const domain = cfg.mode === "dev" ? "api.dev.rappi.com" : domains[cfg.country.toUpperCase()];
+  if (!domain || !cfg.clientId || !cfg.clientSecret) throw new RappiError("rappi_not_configured", 503);
+  const base = "https://" + domain + "/restaurants/";
+  let token: Token | undefined;
+  let loading: Promise<Token> | undefined;
+
+  async function login(): Promise<Token> {
+    // Sólo obtener credenciales es repetible. No repetir mutaciones ni el GET que consume READY.
+    for (let i = 0; i < 3; i++) {
+      if (i) await new Promise(resolve => setTimeout(resolve, 100 * 2 ** (i - 1)));
+      try {
+        const res = await send(base + "auth/v1/token/login/integrations/", {
+          method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(4000),
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ client_id: cfg.clientId, client_secret: cfg.clientSecret }),
+        });
+        if (res.status >= 500) continue;
+        if (!res.ok) break;
+        const data = await res.json();
+        if (typeof data.access_token !== "string" || !data.access_token ||
+            !Number.isSafeInteger(data.expires_in) || data.expires_in <= 0) break;
+        return { value: data.access_token, until: Date.now() + data.expires_in * 1000 - Math.min(60000, data.expires_in * 100) };
+      } catch { /* timeout/red: nunca propagar cuerpo ni cabeceras */ }
+    }
+    throw new RappiError("rappi_auth", 502);
+  }
+
+  async function request(method: string, store: string, suffix = "", body?: unknown) {
+    const url = base + "orders/v1/stores/" + externalId.parse(store) + "/orders" + suffix;
+    for (let auth = 0; auth < 2; auth++) {
+      if (!token || token.until <= Date.now()) {
+        loading ??= login().finally(() => { loading = undefined; });
+        token = await loading;
+      }
+      const current = token;
+      const res = await send(url, {
+        method, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(6000),
+        headers: { "x-authorization": "Bearer " + current.value, "content-type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }).catch(() => { throw new RappiError("rappi_uncertain", 502); });
+      if (res.status === 401) {
+        if (current === token) token = undefined;
+        continue;
+      }
+      if (res.status === 200 || (suffix.endsWith("/reject") && res.status === 202)) return res;
+      if (res.status >= 400 && res.status < 500 && res.status !== 408)
+        throw new RappiError("rappi_refused", 502);
+      throw new RappiError("rappi_uncertain", 502);
+    }
+    throw new RappiError("rappi_auth", 502);
+  }
+
+  const path = (id: string) => "/" + externalId.parse(id);
+  return {
+    async take(store, order, minutes) {
+      await request("PUT", store, path(order) + "/cooking_time/" + minutes + "/take");
+    },
+    async reject(store, order, { reason, additional_info }) {
+      await request("PUT", store, path(order) + "/cancel_type/" + reason + "/reject",
+        { description: reason, additional_info });
+    },
+    async ready(store, order) {
+      await request("POST", store, path(order) + "/ready-for-pickup");
+    },
+    async orders(store) {
+      const res = await request("GET", store);
+      const data: unknown = await res.json().catch(() => null);
+      if (!Array.isArray(data)) throw new RappiError("rappi_bad_response", 502);
+      return data;
+    },
+  };
+}
+
+const clients = new Map<string, RappiClient>();
+export function platformClient(country: string | null): RappiClient {
+  const mode = env.RAPPI_MODE;
+  if (mode === "mock" && env.NODE_ENV !== "production") {
+    return { async take() {}, async reject() {}, async ready() {}, async orders() { return []; } };
+  }
+  if (env.NODE_ENV !== "production" || mode === "mock" || mode === "off" || !country)
+    throw new RappiError("rappi_not_configured", 503);
+  const cached = clients.get(country);
+  if (cached) return cached;
+  const client = httpClient({ mode, country, clientId: env.RAPPI_CLIENT_ID, clientSecret: env.RAPPI_CLIENT_SECRET }, fetch);
+  clients.set(country, client);
+  return client;
+}

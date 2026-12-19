@@ -18,6 +18,7 @@ export type BillRequestMethod = Extract<
 >;
 
 export type OrderEvent =
+  | { type: "rappi.updated"; rappiOrderId: string }
   | { type: "order.updated"; orderId: string }
   | { type: "order.ready"; orderId: string }
   | { type: "order.paid"; orderId: string }

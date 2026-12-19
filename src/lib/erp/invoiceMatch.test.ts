@@ -194,3 +194,50 @@ describe("invoice matching compatibility", () => {
     expect(lineTotalCents(line({ lineTotalCents: null, unitPriceCents: null }))).toBe(0);
   });
 });
+
+describe("former ingredient names", () => {
+  const merged = { ...selected, formerNames: ["Gordons Dry 700ml"] };
+  it("uses exact former names without a supplier, never a similar pack size", () => {
+    const ctx = context({ suppliers: [], aliases: [], ingredients: [merged] });
+    expect(matchInvoice(invoice(), ctx).lines[0]).toMatchObject({
+      matchSource: "alias", ingredient: { kind: "matched", ingredient: { id: selected.id } },
+    });
+    const different = invoice({ lines: [line({ description: "Gordons Dry 350ml" })] });
+    expect(matchInvoice(different, ctx).lines[0].decision).not.toBe("auto");
+  });
+  it("uses the same literal identity as the current name, without stems or plurals", () => {
+    const ctx = context({ aliases: [], ingredients: [{ ...selected, formerNames: ["Aceite girasol 3L", "Sirope limón 750ML"] }] });
+    const lines = ["ACEITE GIRASOL 3 L", "  SIROPE, LIMON 750 ml ", "Aceites girasol 3L", "Aceite girasol 5L"]
+      .map((description) => line({ description }));
+    const result = matchInvoice(invoice({ lines }), ctx);
+    expect(result.lines.map((l) => l.matchSource)).toEqual(["alias", "alias", undefined, undefined]);
+  });
+
+  it("prefers current names, unless the supplier has an explicit association", () => {
+    const current = { ...guessed, name: "Gordons Dry 700ml" };
+    const ingredients = [merged, current];
+    for (const description of ["Gordons Dry 700ml", "GORDONS DRY 700 ML"]) {
+      const result = matchInvoice(invoice({ lines: [line({ description })] }), context({ ingredients, aliases: [] }));
+      expect(result.lines[0]).toMatchObject({ matchSource: "name", ingredient: { kind: "matched", ingredient: current } });
+      expect(result.lines[0].aliasUnavailable).toBeUndefined();
+    }
+    expect(matchInvoice(invoice(), context({ ingredients })).lines[0]).toMatchObject({
+      matchSource: "alias", ingredient: { ingredient: { id: merged.id } },
+    });
+  });
+
+  it("treats multiple prior owners as candidates without an unavailable alias", () => {
+    const ingredients = [merged, { ...guessed, formerNames: ["GORDONS DRY 700 ML"] }];
+    const result = matchInvoice(invoice(), context({ ingredients, aliases: [] })).lines[0];
+    expect(result.decision).toBe("decide");
+    expect(result.aliasUnavailable).toBeUndefined();
+    expect(result.candidates?.map((c) => c.id).sort()).toEqual([merged.id, guessed.id].sort());
+  });
+
+  it("retains the unavailable warning for an archived former owner", () => {
+    const ingredients = [{ ...merged, active: false }];
+    expect(matchInvoice(invoice(), context({ ingredients, aliases: [] })).lines[0]).toMatchObject({
+      aliasUnavailable: true, decision: "decide", ingredient: { kind: "suggest_create" },
+    });
+  });
+});

@@ -1,6 +1,8 @@
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
+import { lockStock } from "@/lib/orderLock";
 import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
 import type { ModuleSlug } from "@/lib/modules";
@@ -17,8 +19,9 @@ const patchSchema = z.object({
   preferred: z.boolean().optional(),
 });
 
-async function loadOwned(id: string, restaurantId: string) {
-  const item = await db.supplierIngredient.findUnique({
+async function loadOwned(tx: Prisma.TransactionClient, id: string, restaurantId: string) {
+  await lockStock(tx, restaurantId);
+  const item = await tx.supplierIngredient.findUnique({
     where: { id },
     include: { supplier: { select: { restaurantId: true } } },
   });
@@ -35,8 +38,6 @@ async function PATCHHandler(
     return NextResponse.json({ error: ctx.error }, { status: ctx.status });
   }
   const { id } = await params;
-  const item = await loadOwned(id, ctx.restaurantId);
-  if (!item) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
   const parsed = patchSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
@@ -45,6 +46,9 @@ async function PATCHHandler(
   const b = parsed.data;
 
   const updated = await db.$transaction(async (tx) => {
+    // A concurrent merge may have moved this listing or consolidated it.
+    const item = await loadOwned(tx, id, ctx.restaurantId);
+    if (!item) return null;
     if (b.preferred === true) {
       // Máx. 1 preferido por insumo.
       await tx.supplierIngredient.updateMany({
@@ -90,6 +94,7 @@ async function PATCHHandler(
     });
   });
 
+  if (!updated) return NextResponse.json({ error: "not_found" }, { status: 404 });
   return NextResponse.json({ item: updated });
 }
 
@@ -104,10 +109,12 @@ async function DELETEHandler(
     return NextResponse.json({ error: ctx.error }, { status: ctx.status });
   }
   const { id } = await params;
-  const item = await loadOwned(id, ctx.restaurantId);
-  if (!item) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  await db.supplierIngredient.delete({ where: { id } });
+  const removed = await db.$transaction(async (tx) => {
+    if (!(await loadOwned(tx, id, ctx.restaurantId))) return null;
+    return tx.supplierIngredient.delete({ where: { id } });
+  });
+  if (!removed) return NextResponse.json({ error: "not_found" }, { status: 404 });
   return NextResponse.json({ ok: true });
 }
 

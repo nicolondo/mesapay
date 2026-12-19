@@ -149,6 +149,7 @@ async function PATCHHandler(
     }
     const dimensionChanged = b.measureKind !== undefined && b.measureKind !== latest.measureKind;
     const ingredient = await tx.ingredient.update({
+      omit: { mergeHistory: true },
       where: { id, restaurantId: ctx.restaurantId },
       data: {
         ...(b.name !== undefined ? { name: b.name } : {}),

@@ -65,7 +65,7 @@ describe("ingredient reference price writes", () => {
     const response = await POST(request({ name: "Arroz", measureKind: "mass", referencePriceCents }));
     expect(response.status).toBe(201);
     expect((await response.json()).ingredient.referencePriceCents).toBe(referencePriceCents);
-    expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({ referencePriceCents }) });
+    expect(m.create).toHaveBeenCalledWith({ omit: { mergeHistory: true }, data: expect.objectContaining({ referencePriceCents }) });
     expect(m.level).not.toHaveBeenCalled();
   });
 
@@ -87,7 +87,11 @@ describe("ingredient reference price writes", () => {
     expect(response.status).toBe(200);
     expect((await response.json()).ingredient.referencePriceCents).toBe(referencePriceCents);
     expect(m.lock).toHaveBeenCalled();
-    expect(m.update).toHaveBeenCalledWith({ where: { id: current.id, restaurantId: current.restaurantId }, data: { referencePriceCents } });
+    expect(m.update).toHaveBeenCalledWith({
+      omit: { mergeHistory: true },
+      where: { id: current.id, restaurantId: current.restaurantId },
+      data: { referencePriceCents },
+    });
     expect(m.level).not.toHaveBeenCalled();
     expect(m.audit).toHaveBeenCalledWith(expect.objectContaining({
       kind: "ingredient.reference_price.update", restaurantId: current.restaurantId,

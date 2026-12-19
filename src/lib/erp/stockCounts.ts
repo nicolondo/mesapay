@@ -28,7 +28,7 @@ export class StockCountError extends Error {
 type Count = Prisma.StockCountGetPayload<{ include: typeof stockCountInclude }>;
 // `recount`/`full` son el plan del definitivo (ver recountPlan.ts): qué se
 // pidió recontar y por qué. No participan en la comparación de inventario.
-type Snapshot = {
+export type Snapshot = {
   movementCount: number;
   ingredients: { id: string; trackInventory: boolean; measureKind: string; qtyBase: number; totalValueCents: number }[];
   recount?: Record<string, RecountReason[]>;

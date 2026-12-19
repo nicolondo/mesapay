@@ -1,4 +1,5 @@
 import { Prisma, type StockMovementKind } from "@prisma/client";
+import { mergeEvents } from "./ingredientMergeHistory";
 import { z } from "zod";
 import { isModuleEnabled } from "@/lib/modules";
 
@@ -163,7 +164,7 @@ export async function loadLedgerPage(client: LedgerClient, args: LedgerArgs) {
   const ingredient = await client.ingredient.findFirst({
     where: { id: ingredientId, restaurantId },
     select: {
-      id: true, name: true, measureKind: true, trackInventory: true,
+      id: true, name: true, measureKind: true, trackInventory: true, mergeHistory: true,
       stockLevel: { select: { qtyBase: true, totalValueCents: true } },
     },
   });
@@ -185,6 +186,8 @@ export async function loadLedgerPage(client: LedgerClient, args: LedgerArgs) {
     },
   });
   const movements = page.slice(0, LEDGER_PAGE_SIZE);
+  const merges = mergeEvents(ingredient.mergeHistory);
+  const origins = new Map(merges.map((e) => [e.sourceId, e.sourceName]));
   const nextCursor = page.length > LEDGER_PAGE_SIZE ? movements[movements.length - 1].id : undefined;
   const balances = await balancesAfter(client, restaurantId, ingredientId, movements);
   const tenant = await client.restaurant.findUnique({ where: { id: restaurantId }, select: { enabledModules: true } });
@@ -194,11 +197,13 @@ export async function loadLedgerPage(client: LedgerClient, args: LedgerArgs) {
       name: ingredient.name,
       measureKind: ingredient.measureKind,
       trackInventory: ingredient.trackInventory,
+      merges: merges.map(({ sourceName, targetName, at, actor }) => ({ sourceName, targetName, at, actor })),
       qtyBase: ingredient.stockLevel?.qtyBase ?? 0,
       totalValueCents: ingredient.stockLevel?.totalValueCents ?? 0,
     },
-    movements: movements.map(({ purchaseOrder, supplierCreditNote, order, stockCount, productionBatch, ...movement }) => ({
+    movements: movements.map(({ purchaseOrder, supplierCreditNote, order, stockCount, productionBatch, mergedFromIngredientId, ...movement }) => ({
       ...movement,
+      originName: mergedFromIngredientId ? origins.get(mergedFromIngredientId) : undefined,
       balanceAfterBase: balances.get(movement.id) ?? null,
       document: movementDocument({ purchaseOrder, supplierCreditNote, order, stockCount, productionBatch }, tenant?.enabledModules),
     })),

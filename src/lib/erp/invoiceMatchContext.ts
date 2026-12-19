@@ -1,3 +1,4 @@
+import { withFormerNames } from "./ingredientMergeHistory";
 import { db } from "@/lib/db";
 import {
   MAX_INVOICE_ALIAS_LENGTH,
@@ -21,7 +22,7 @@ export async function loadInvoiceMatchContext(
     // con la opción de restaurarlo), nunca un emparejamiento automático.
     db.ingredient.findMany({
       where: { restaurantId },
-      select: { id: true, name: true, measureKind: true, active: true },
+      select: { id: true, name: true, measureKind: true, active: true, mergeHistory: true },
     }),
     db.supplierIngredient.findMany({
       where: { supplier: { restaurantId, active: true }, ingredient: { restaurantId, active: true } },
@@ -48,7 +49,7 @@ export async function loadInvoiceMatchContext(
   ]);
   return {
     suppliers: suppliers.map((supplier) => ({ id: supplier.id, name: supplier.name, nit: supplier.taxId })),
-    ingredients,
+    ingredients: ingredients.map(withFormerNames),
     supplierAliases: supplierAliases.map((alias) => ({
       supplierId: alias.supplierId, text: alias.sourceDescription, ingredientId: alias.ingredientId,
     })),

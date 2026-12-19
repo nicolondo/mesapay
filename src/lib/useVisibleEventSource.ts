@@ -2,34 +2,112 @@
 
 import { useEffect, useRef } from "react";
 
-// Cada suscripción tiene sus propios listeners. Una sola conexión física por
-// URL y pestaña, incluso durante la transición entre dos vistas del operador.
-const streams = new Map<string, { source: EventSource; subscribers: number }>();
+// Una conexión física por URL y pestaña. Las suscripciones sobreviven a
+// las conexiones cerradas por el navegador (p. ej., un 502 al renovar).
 type Listeners = {
   addEventListener<K extends keyof EventSourceEventMap>(type: K, fn: (ev: EventSourceEventMap[K]) => void): void;
 };
+type Bind = (source: EventSource) => void;
+const streams = new Map<string, ReturnType<typeof createStream>>();
+const OPEN_TIMEOUT = 12_000;
+const FIRST_RETRY = 1_000;
+const MAX_RETRY = 30_000;
 
-function subscribe(url: string, setup: (es: Listeners) => void, resume: () => void) {
-  const shared = streams.get(url) ?? { source: new EventSource(url), subscribers: 0 };
-  streams.set(url,shared);
-  shared.subscribers++;
-  const { source } = shared;
-  const scope = new AbortController();
-  const listeners: Listeners = {
-    addEventListener(type, fn) {
-      source.addEventListener(type, fn, { signal: scope.signal });
+function createStream(url: string) {
+  const subscribers = new Set<Bind>();
+  let source: EventSource | undefined;
+  let delay = FIRST_RETRY;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
+
+  function clearTimers() {
+    clearTimeout(watchdog);
+    clearTimeout(retry);
+    watchdog = retry = undefined;
+  }
+
+  function retryLater() {
+    if (retry !== undefined) return;
+    clearTimeout(watchdog);
+    watchdog = undefined;
+    retry = setTimeout(connect, delay);
+    delay = Math.min(2 * delay, MAX_RETRY);
+  }
+
+  // CONNECTING es normal durante la renovación a los 55 s. Darle tiempo
+  // al navegador, sin prolongar el plazo con cada error del mismo intento.
+  function watchOpening() {
+    if (watchdog !== undefined || retry !== undefined) return;
+    watchdog = setTimeout(() => {
+      source?.close();
+      retryLater();
+    }, OPEN_TIMEOUT);
+  }
+
+  function connect() {
+    clearTimers();
+    source?.close();
+    if (!subscribers.size || document.visibilityState !== "visible") return;
+
+    const next = new EventSource(url);
+    source = next;
+    next.addEventListener("open", () => {
+      if (source !== next) return;
+      clearTimers();
+      delay = FIRST_RETRY;
+    });
+    next.addEventListener("error", () => {
+      if (source !== next) return;
+      if (next.readyState === EventSource.CLOSED) retryLater();
+      else watchOpening();
+    });
+    if (next.readyState !== EventSource.OPEN) watchOpening();
+    for (const bind of subscribers) bind(next);
+  }
+
+  function online() {
+    if (source?.readyState !== EventSource.OPEN) connect();
+  }
+  window.addEventListener("online", online);
+
+  return {
+    add(bind: Bind) {
+      subscribers.add(bind);
+      if (!source || source.readyState === EventSource.CLOSED) connect();
+      else bind(source);
+    },
+    remove(bind: Bind) {
+      subscribers.delete(bind);
+      if (subscribers.size) return;
+      window.removeEventListener("online", online);
+      clearTimers();
+      source?.close();
+      source = undefined;
+      streams.delete(url);
     },
   };
-  setup(listeners);
-  listeners.addEventListener("open",resume);
-  // Una vista nueva puede sumarse a una conexión ya abierta.
-  if (source.readyState === EventSource.OPEN) resume();
+}
+
+export function subscribeToStream(url: string, setup: (es: Listeners) => void, resume: () => void) {
+  const shared = streams.get(url) ?? createStream(url);
+  streams.set(url, shared);
+  let scope: AbortController | undefined;
+  const bind = (source: EventSource) => {
+    scope?.abort();
+    scope = new AbortController();
+    const { signal } = scope;
+    setup({
+      addEventListener(type, fn) {
+        source.addEventListener(type, fn, { signal });
+      },
+    });
+    source.addEventListener("open", resume, { signal });
+    if (source.readyState === EventSource.OPEN) resume();
+  };
+  shared.add(bind);
   return () => {
-    scope.abort();
-    if (--shared.subscribers === 0) {
-      source.close();
-      streams.delete(url);
-    }
+    scope?.abort();
+    shared.remove(bind);
   };
 }
 
@@ -86,13 +164,13 @@ export function useVisibleEventSource(
   useEffect(() => {
     if (!enabled) return;
 
-    let release: (()=>void) | undefined;
+    let release: (() => void) | undefined;
     function open() {
-      release ??= subscribe(url,setupRef.current,()=>resumeRef.current?.());
+      release ??= subscribeToStream(url, es => setupRef.current(es), () => resumeRef.current?.());
     }
     function close() {
       release?.();
-      release=undefined;
+      release = undefined;
     }
     function onVisibility() {
       if (document.visibilityState === "visible") {

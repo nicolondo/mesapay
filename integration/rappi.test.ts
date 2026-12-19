@@ -565,6 +565,25 @@ it("I-2 el secreto de plataforma firma sólo su evento y sirve a varias tiendas 
   }
 });
 
+it("I-4 conserva entregas sin identificador y no fabrica un destino de rechazo", async () => {
+  const data = sample("111");
+  const raw = JSON.stringify({ ...data, order_detail: { ...data.order_detail, order_id: null } });
+  expect((await send(raw)).status).toBe(200);
+  expect((await send(raw)).status).toBe(200);
+  const rows = await db.rappiOrder.findMany({ where: { externalId: { startsWith: "missing:" }, store: { restaurantId } } });
+  expect(rows).toHaveLength(1);
+  expect(await listed(rows[0].id)).toMatchObject({ externalId: null, state: "unreadable" });
+  expect(await (await decision(rows[0].id, reject)).json()).toEqual({ error: "missing_order_id" });
+});
+
+it("I-4 un reenvío corregido conserva el plazo y no duplica el pedido", async () => {
+  const data = sample("112");
+  const raw = JSON.stringify({ ...data, order_detail: { ...data.order_detail, items: [] } });
+  expect((await send(raw)).status).toBe(200);
+  const broken = await load("112");
+  expect(await pending("112")).toMatchObject({ id: broken.id, state: "pending", deadlineAt: broken.deadlineAt, partialItems: [] });
+});
+
 it("HTTP contra un servidor local de Rappi, con 401, rechazo 202 y GET consumidor", async () => {
   const paths: string[] = [];
   let tokens = 0;

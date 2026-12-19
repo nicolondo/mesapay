@@ -52,7 +52,19 @@ export const cancellation = new Set([
 // Un solo receptor. No confiar en query, cabeceras de tipo ni slug para enrutar.
 export function envelope(body: unknown) {
   const parsed = root.safeParse(body);
-  if (!parsed.success) return null;
+  if (!parsed.success || (!parsed.data.order_detail?.order_id && parsed.data.store)) {
+    // Un detalle roto no invalida la identidad firmada de la tienda. No
+    // intentar adivinar una tienda si hay dos sobres o un tipo de evento.
+    const fallback = z.object({
+      store: z.object({ internal_id: externalId }), order_detail: z.unknown(),
+      event: z.never().optional(), action: z.never().optional(),
+      store_id: z.never().optional(), order_id: z.never().optional(),
+    }).safeParse(body);
+    if (!fallback.success || !("order_detail" in fallback.data)) return null;
+    const id = z.object({ order_id: externalId }).safeParse(fallback.data.order_detail);
+    return { storeId: fallback.data.store.internal_id, externalId: id.success ? id.data.order_id : null,
+      kind: "NEW_ORDER", cancellation: null };
+  }
   const { order_detail: detail, store, store_id, event, action, order_id } = parsed.data;
   if (detail) {
     const cancelled = action === "cancelled";
@@ -99,6 +111,24 @@ const detailSchema = z.object({
     cooking_time: z.number().int().min(0).max(360).nullish(), items: z.array(z.unknown()),
   }),
 });
+
+// Sólo etiquetas y cantidades acotadas. Nunca enviar el objeto sin validar
+// al mapeador, a la cocina, ni convertir datos del cliente en texto libre.
+export function partialOrder(body: unknown) {
+  const detail = z.object({ order_detail: z.object({
+    totals: z.object({ total_order: money }).catch({ total_order: -1 }).optional(),
+    items: z.array(z.unknown()).catch([]),
+  }) }).safeParse(body);
+  const partialItems: string[] = [];
+  const d = detail.success ? detail.data.order_detail : null;
+  for (const raw of d?.items.slice(0, 100) ?? []) {
+    const result = z.object({ name: z.string(), quantity: z.number().catch(0) }).safeParse(raw);
+    if (!result.success) continue;
+    const name = Buffer.from(result.data.name.slice(0, 200)).toString().replaceAll("\\0", "").trim();
+    if (name) partialItems.push(result.data.quantity ? result.data.quantity + " × " + name : name);
+  }
+  return { partialItems, total: d?.totals && d.totals.total_order >= 0 ? d.totals : null };
+}
 
 export function parseOrder(value: unknown, scheduled = false) {
   const d = detailSchema.parse(value).order_detail;

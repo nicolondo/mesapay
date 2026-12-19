@@ -114,7 +114,9 @@ async function claim(restaurantId: string, id: string, action: Transition) {
     // decisión tras la concesión, nunca convertir una aceptación incierta en rechazo.
     const retry = row.state === state && ((ready && !!row.lastError) ||
       (row.attemptedAt && now.getTime() - row.attemptedAt.getTime() >= leaseMs));
-    if (!retry && row.state !== (ready ? "accepted" : "pending")) throw new RappiError("conflict");
+    const rejectUnreadable = row.state === "unreadable" && action.action === "reject";
+    if (rejectUnreadable && row.externalId.startsWith("missing:")) throw new RappiError("missing_order_id");
+    if (!retry && !rejectUnreadable && row.state !== (ready ? "accepted" : "pending")) throw new RappiError("conflict");
     if (!ready && (!row.deadlineAt || row.deadlineAt <= now)) {
       if (!retry) {
         await tx.rappiOrder.update({ where: { id }, data: { state: "expired" } });

@@ -16,7 +16,7 @@ export const GET = secureApi(async (req: Request) => respond(async () => {
       where: {
         store: { restaurantId, enabled: true },
         ...(history ? {} : { OR: [
-          { state: { in: ["scheduled", "taking", "rejecting", "taken", "accepted", "notifying"] } },
+          { state: { in: ["scheduled", "unreadable", "taking", "rejecting", "taken", "accepted", "notifying"] } },
           { state: "pending", deadlineAt: { gt: now } },
         ] }),
         ...(cursor ? { id: { lt: cursor } } : {}),
@@ -29,7 +29,7 @@ export const GET = secureApi(async (req: Request) => respond(async () => {
   const orders = rows.slice(0, 50).map(({ store, ...o }) => {
     const state = visibleState(o, now);
     return {
-      ...o, storeId: store.storeId,
+      ...o, storeId: store.storeId, externalId: o.externalId.startsWith("missing:") ? null : o.externalId,
       state, attempt: state.endsWith("_review") ? o.attempt : null,
       retryAt: o.attemptedAt && ["taking", "rejecting", "notifying"].includes(o.state)
         ? new Date(o.attemptedAt.getTime() + leaseMs) : null,

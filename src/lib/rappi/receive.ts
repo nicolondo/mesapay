@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { encrypt } from "@/lib/crypto";
@@ -5,7 +6,7 @@ import { type RappiClient, platformClient } from "./client";
 import { RappiError } from "./contract";
 import { cancel, changed, json, locked } from "./kitchen";
 import { act, active, minutesFor, tenantSelect } from "./orders";
-import { envelope, parseOrder, signatureParts } from "./payload";
+import { envelope, parseOrder, partialOrder, signatureParts } from "./payload";
 import { authenticate, platformSecrets } from "./secrets";
 
 async function storeFor(storeId: string) {
@@ -35,30 +36,33 @@ export async function receive(raw: Buffer, signature: string | null, injected?: 
 }
 
 async function record(store: Store, meta: Envelope, body: unknown, raw: string, injected?: RappiClient, poll = false, schedule?: Schedule) {
-  const { externalId, kind } = meta;
+  const { kind } = meta;
+  // Un hash sólo deduplica el original sin id. Nunca se usa en una URL de Rappi.
+  const externalId = meta.externalId ?? "missing:" + createHash("sha256").update(raw).digest("hex");
   const storeKey = store.id;
   const restaurantId = store.restaurantId;
   const receivedAt = new Date();
   // Primero conservar el crudo. Si el proceso cae, 'received' permite localizar el reenvío.
   const event = await db.rappiEvent.create({ data: {
     storeKey, externalId, receivedAt, rawEnc: encrypt(raw), kind: poll ? "GET_ORDERS" : kind,
-    result: externalId ? "received" : "ok",
+    result: "received",
   }, select: { id: true } });
-  if (!externalId) return;
 
   async function mark(result: string) {
     await db.rappiEvent.update({ where: { id: event.id }, data: { result } });
   }
   const scheduled = kind === "NEW_ORDER_SCHEDULED";
   const parsed = (() => {
-    if (meta.cancellation) return null;
-    try { return parseOrder(body, scheduled); }
+    if (meta.cancellation || !meta.externalId) return null;
+    try {
+      const parsed = parseOrder(body, scheduled);
+      // PostgreSQL JSONB no admite U+0000 ni sustitutos sin pareja.
+      if (/\\u(?:0000|d[89a-f][0-9a-f]{2})/i.test(JSON.stringify(parsed))) return null;
+      return parsed;
+    }
     catch { return null; }
   })();
-  if (!meta.cancellation && !parsed) {
-    await mark("invalid");
-    throw new RappiError("invalid", 400);
-  }
+  const deadline = new Date(receivedAt.getTime() + store.deadlineMinutes * 60000);
 
   const created = await db.$transaction(async tx => {
     // El advisory lock también cubre la fila todavía inexistente. Después se toma
@@ -82,12 +86,23 @@ async function record(store: Store, meta: Envelope, body: unknown, raw: string, 
         await changed(tx, restaurantId, stub.id);
       }
       result = "cancelled";
-    } else if (parsed && (!row || (row.state === "scheduled" && !scheduled))) {
+    } else if (!meta.cancellation && !parsed && (!row || (row.state === "scheduled" && !scheduled))) {
+      const { partialItems, total } = partialOrder(body);
+      const data = {
+        state: "unreadable" as const, partialItems, totals: total ? json(total) : Prisma.DbNull,
+        items: Prisma.DbNull, deadlineAt: scheduled ? null : deadline,
+      };
+      const next = row
+        ? await tx.rappiOrder.update({ where: { id: row.id }, data })
+        : await tx.rappiOrder.create({ data: { ...key, ...data } });
+      await changed(tx, restaurantId, next.id);
+      result = next.state;
+    } else if (parsed && (!row || (!scheduled && (row.state === "scheduled" || row.state === "unreadable")))) {
       const data = {
         ...parsed, totals: json(parsed.totals), items: json(parsed.items), discounts: json(parsed.discounts),
         deliveryDiscount: parsed.deliveryDiscount == null ? Prisma.DbNull : json(parsed.deliveryDiscount),
         state: scheduled ? "scheduled" as const : "pending" as const,
-        deadlineAt: scheduled ? null : new Date(receivedAt.getTime() + store.deadlineMinutes * 60000),
+        deadlineAt: scheduled ? null : row?.deadlineAt ?? deadline, partialItems: [],
       };
       const next = row
         ? await tx.rappiOrder.update({ where: { id: row.id }, data })

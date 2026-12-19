@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
 import { execFile } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import bcrypt from "bcryptjs";
@@ -16,7 +17,7 @@ const local = ["127.0.0.1","localhost"].includes(base.hostname) && database.host
   database.pathname==="/mesapay_rappi_validation" && process.env.RAPPI_MODE==="mock";
 test.skip(!local,"Sólo simulador y PostgreSQL local aislado");
 test.setTimeout(240000);
-test.use({actionTimeout:15000,navigationTimeout:30000});
+test.use({locale:process.env.RAPPI_BROWSER_LOCALE ?? "es-CO",actionTimeout:15000,navigationTimeout:30000});
 const db = new PrismaClient();
 const storeId = String(Date.now()).slice(-7);
 const secret = randomUUID();
@@ -68,6 +69,7 @@ const inbox = "/operator/rappi";
 const state = (page:Page,id:string,value:string)=>expect(card(page,id)).toHaveAttribute("data-state",value,{timeout:18000});
 
 async function login(target:Page,role:string) {
+  await target.context().addCookies([{name:"MESAPAY_LOCALE",value:"es",url:base.href}]);
   // El inicio de sesión redirige dos veces en WebKit. Darle una pestaña
   // propia evita que esa segunda navegación interrumpa el flujo en prueba.
   const page=await target.context().newPage();
@@ -428,4 +430,104 @@ test("Busca, edita y quita una equivalencia de producto",async({page})=>{
   await submit(page);
   await expect(row).toHaveCount(0);
   expect(await db.rappiMapping.count({where:{restaurantId,value}})).toBe(0);
+});
+
+test("Conexiones del operador y renovación programada de SSE", async({page})=>{
+  await login(page,"operator");
+  await page.addInitScript(()=>{
+    const channels:EventSource[]=[];
+    window.EventSource=class extends EventSource{
+      constructor(url:string|URL,opts?:EventSourceInit) {
+        super(url,opts);
+        if (!String(url).endsWith("/events")) return;
+        channels.push(this);
+        this.addEventListener("open",()=>document.documentElement.dataset.opens=String(Number(document.documentElement.dataset.opens||0)+1));
+        this.addEventListener("error",()=>document.documentElement.dataset.errors=String(Number(document.documentElement.dataset.errors||0)+1));
+      }
+    };
+    setInterval(()=>{
+      if (!document.documentElement) return;
+      document.documentElement.dataset.streams=String(channels.filter(c=>c.readyState===1).length);
+      document.documentElement.dataset.starts=String(channels.length);
+    },100);
+  });
+  await db.restaurant.update({where:{id:restaurantId},data:{kitchenPrintEnabled:true}});
+  const measures=[];
+  for (const enabled of [false,true]) {
+    await page.goto("about:blank");
+    await db.restaurant.update({where:{id:restaurantId},data:{enabledModules:enabled?["rappi"]:[]}});
+    for(const screen of ["tables","kitchen","bar","serve","print/kitchen","rappi"]) {
+      if(!enabled && screen==="rappi") continue;
+      const path="/operator/"+screen;
+      let requests=0;
+      const count=(r:{url:()=>string})=>{if (r.url().endsWith("/events")) requests++;};
+      page.on("request",count);
+      await page.goto(path);
+      await page.waitForTimeout(2000);
+      page.off("request",count);
+      const {streams,starts}=await page.evaluate(()=>({...document.documentElement.dataset}));
+      measures.push({screen,enabled,requests,starts:Number(starts),open:Number(streams)});
+      expect.soft(Number(streams),path).toBe(1);
+      expect.soft(requests,path).toBe(1);
+    }
+  }
+  await simulate("bistro","825750");
+  await state(page,"825750","pending");
+  await action(page,"825750",t.accept);
+  const cycle=await page.evaluate(async text=>{
+    const root=document.documentElement;
+    let samples=0,disabled=0,warnings=0;
+    const timer=setInterval(()=>{
+      samples++;
+      if(document.querySelector('dialog[open] button[type=submit]:disabled,.rp-decide button:disabled'))disabled++;
+      if(document.body.innerText.includes(text))warnings++;
+    },500);
+    await new Promise(done=>setTimeout(done,70000));
+    clearInterval(timer);
+    return {samples,disabled,warnings,opens:Number(root.dataset.opens),errors:Number(root.dataset.errors)};
+  },t.offline);
+  if (process.env.RAPPI_METRICS) writeFileSync(process.env.RAPPI_METRICS+"-"+test.info().project.name+".json",JSON.stringify({measures,cycle}));
+  expect(cycle.opens).toBeGreaterThan(1);
+  expect(cycle.disabled).toBe(0);
+  expect(cycle.warnings).toBe(0);
+  await simulate("cancel","825750");
+});
+
+
+test("Idioma de la app fijado aun con navegador inglés",async({page})=>{
+  await login(page,"operator");
+  await page.goto(inbox);
+  await expect(page.locator(".rp-page h1")).toHaveText(t.inbox);
+});
+test("Módulo apagado muestra 404 al entrar por enlace directo",async({page})=>{
+  await login(page,"operator");
+  await db.restaurant.update({where:{id:restaurantId},data:{enabledModules:[]}});
+  try {
+    const response=await page.goto(inbox);
+    await expect(page.getByRole("heading",{name:"404"})).toBeVisible();
+    await expect(page.locator(".rp-page,.rp-banner")).toHaveCount(0);
+    if(process.env.RAPPI_METRICS) writeFileSync(process.env.RAPPI_METRICS+"-404-"+test.info().project.name+".json",
+      JSON.stringify({http:response?.status(),heading:await page.getByRole("heading",{name:"404"}).textContent(),title:await page.title()}));
+    await inspect(page,"apagado");
+  } finally {
+    await db.restaurant.update({where:{id:restaurantId},data:{enabledModules:["rappi"]}});
+  }
+});
+
+
+test("Corte sostenido, reintento y versión fresca antes de confirmar",async({page})=>{
+  await login(page,"operator");
+  await simulate("bistro","825754");
+  await page.goto(inbox);
+  await state(page,"825754","pending");
+  await action(page,"825754",t.accept);
+  await page.route("**/api/operator/rappi/orders*",route=>route.abort());
+  await simulate("cancel","825754");
+  await expect(dialog(page)).toContainText(t.offline,{timeout:32000});
+  await expect(dialog(page).locator("button[type=submit]")).toBeDisabled();
+  await inspect(page,"sin-conexion");
+  await page.unroute("**/api/operator/rappi/orders*");
+  await press(dialog(page).getByRole("button",{name:t.retry}));
+  await expect(dialog(page)).toContainText(t.conflict);
+  await expect(dialog(page).locator("button[type=submit]")).toBeDisabled();
 });

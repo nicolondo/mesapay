@@ -2,7 +2,8 @@
 
 import { displayOrderCode } from "@/lib/orderCode";
 import { ticketDestinationOf } from "@/lib/print/ticketDestination";
-import { useEffect, useRef, useState } from "react";
+import { useVisibleEventSource } from "@/lib/useVisibleEventSource";
+import { useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { roleLabelKey } from "@/lib/orders/placedBy";
@@ -84,18 +85,7 @@ export function PrintListener({
   const printedRappi = useRef(new Map<string, Ticket | null>());
   const recentlyPrintedRef = useRef<Set<string>>(new Set());
 
-  useEffect(() => {
-    if (!stationEnabled) return;
-
-    // Visibility-aware: el EventSource sólo vive con la pestaña visible.
-    // Sobre HTTP/1.1 (cap ~6 conexiones/dominio) un SSE en background
-    // consume un socket para siempre y cuelga al resto de la app.
-    let es: EventSource | null = null;
-
-    function open() {
-      if (es) return;
-      es = new EventSource(`/api/tenant/${tenantSlug}/events`);
-      es.addEventListener("open", () => setConnected(true));
+  useVisibleEventSource(`/api/tenant/${tenantSlug}/events`, es => {
       es.addEventListener("error", () => setConnected(false));
       es.addEventListener("message", (msg) => {
         try {
@@ -128,26 +118,8 @@ export function PrintListener({
           /* ignore malformed events */
         }
       });
-    }
-    function close() {
-      if (!es) return;
-      es.close();
-      es = null;
-      setConnected(false);
-    }
-    function onVisibility() {
-      if (document.visibilityState === "visible") open();
-      else close();
-    }
+  }, () => setConnected(true), {enabled:stationEnabled});
 
-    if (document.visibilityState === "visible") open();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      close();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tenantSlug, station, barSubStation, stationEnabled]);
 
   function remember(id: string, ticket: Ticket | null) {
     const cache = printedRappi.current;

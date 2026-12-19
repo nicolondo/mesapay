@@ -42,12 +42,19 @@ export function RappiProvider({ slug, restaurantId, children }: { slug: string; 
   const request = useRef<AbortController | null>(null);
   // El SSE puede entregar varios cambios juntos al volver a primer plano.
   // Terminar la lectura actual y agrupar el resto en una única lectura posterior.
+  // El servidor rota el SSE cada 55 s. Sólo bloquear tras 8 s sin
+  // recuperar los datos por HTTP. El POST siempre comprueba la versión.
+  const lastTry = useRef(0);
+  const failure = useRef<number | null>(null);
   const dirty = useRef(false);
   const refresh = useCallback(async function reload() {
     if (request.current && !request.current.signal.aborted) { dirty.current=true; return; }
     dirty.current=false;
     const ac = new AbortController();
     request.current = ac;
+    const timeout = window.setTimeout(()=>ac.abort("timeout"),8000);
+    const started = Date.now();
+    lastTry.current=started;
     const all: Order[] = [];
     try {
       let url: string | null = endpoint;
@@ -64,9 +71,15 @@ export function RappiProvider({ slug, restaurantId, children }: { slug: string; 
       if (ac.signal.aborted) return;
       setNow(Date.now() + drift.current);
       setData(all);
+      failure.current=null;
       setOffline(false);
-    } catch { if (!ac.signal.aborted) setOffline(true); }
-    finally {
+    } catch {
+      if (!ac.signal.aborted || ac.signal.reason==="timeout") {
+        failure.current ??= started;
+        if(Date.now()-failure.current>=8000) setOffline(true);
+      }
+    } finally {
+      clearTimeout(timeout);
       if (request.current===ac) {
         request.current=null;
         if (!ac.signal.aborted && dirty.current) void reload();
@@ -78,13 +91,24 @@ export function RappiProvider({ slug, restaurantId, children }: { slug: string; 
     es.addEventListener("message", event => {
       try { if (JSON.parse(event.data).type === "rappi.updated") batch(); } catch { /* trama incompleta */ }
     });
-    es.addEventListener("error", () => setOffline(true));
-  }, batch, { enabled: !denied });
+    es.addEventListener("error", () => { failure.current ??= Date.now(); });
+  }, () => {
+    // Nunca rehabilitar el diálogo con un GET iniciado antes del corte.
+    request.current?.abort();
+    void refresh();
+  }, { enabled: !denied });
   useEffect(() => {
     if (denied) return;
     const first = window.setTimeout(refresh, 0);
     const fallback = window.setInterval(() => { if (!document.hidden) void refresh(); }, 20000);
-    const tick = window.setInterval(() => setNow(Date.now() + drift.current), 1000);
+    const tick = window.setInterval(() => {
+      setNow(Date.now()+drift.current);
+      if (!document.hidden && failure.current!==null) {
+        const elapsed=Date.now()-failure.current;
+        if(elapsed>=8000) setOffline(true);
+        if(elapsed>=5000 && Date.now()-lastTry.current>=5000 && !request.current) void refresh();
+      }
+    },1000);
     return () => { clearTimeout(first); clearInterval(fallback); clearInterval(tick); request.current?.abort(); };
   }, [refresh, denied]);
   useEffect(() => {
@@ -139,11 +163,11 @@ export function RappiBanner() {
   const soon = seconds !== null && seconds <= 60;
   return <aside className={"rp-banner print:hidden" + (soon ? " is-late" : "")} data-testid="rappi-alert">
     <Link href="/operator/rappi" prefetch={false} onClick={()=>window.dispatchEvent(new Event("rappi.inbox"))}>
-      <strong role="status">{first ? t("new",{n:feed.urgent.length}) : t("offline")}
+      <strong role="status">{feed.offline ? t("offline") : t("new",{n:feed.urgent.length})}
         {soon && <span> · {t("soon")}</span>}</strong>
       {seconds !== null && <time>{clock(seconds)}</time>}
       <span className="rp-banner-open">{t("open")}</span><span aria-hidden>→</span>
     </Link>
-    <Sound />
+    {feed.offline ? <button type="button" className="rp-sound" onClick={feed.refresh}>{t("retry")}</button> : <Sound />}
   </aside>;
 }

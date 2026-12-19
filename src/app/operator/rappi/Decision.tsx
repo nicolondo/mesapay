@@ -118,6 +118,7 @@ export function Decision({ order: o, choice, close, report }: {
     {choice==="discard" && <p>{t("missingHint")}</p>}
     {choice==="sync" && <p>{t("takenHint")}</p>}
     {choice==="check" && <p>{t("reviewHint")}</p>}
-    {!busy && (expired || changed || error || feed.offline) && <p className="rp-warning" role="alert">{t(expired ? "expired" : changed ? "conflict" : error || "offline")}</p>}
+    {!busy && (expired || changed || error || feed.offline) && <p className="rp-warning" role="alert">{t(expired ? "expired" : changed ? "conflict" : error || "offline")}
+      {feed.offline && <button type="button" className="rp-link" onClick={feed.refresh}>{t("retry")}</button>}</p>}
   </Dialog>;
 }

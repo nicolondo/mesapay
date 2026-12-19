@@ -2,6 +2,37 @@
 
 import { useEffect, useRef } from "react";
 
+// Cada suscripción tiene sus propios listeners. Una sola conexión física por
+// URL y pestaña, incluso durante la transición entre dos vistas del operador.
+const streams = new Map<string, { source: EventSource; subscribers: number }>();
+type Listeners = {
+  addEventListener<K extends keyof EventSourceEventMap>(type: K, fn: (ev: EventSourceEventMap[K]) => void): void;
+};
+
+function subscribe(url: string, setup: (es: Listeners) => void, resume: () => void) {
+  const shared = streams.get(url) ?? { source: new EventSource(url), subscribers: 0 };
+  streams.set(url,shared);
+  shared.subscribers++;
+  const { source } = shared;
+  const scope = new AbortController();
+  const listeners: Listeners = {
+    addEventListener(type, fn) {
+      source.addEventListener(type, fn, { signal: scope.signal });
+    },
+  };
+  setup(listeners);
+  listeners.addEventListener("open",resume);
+  // Una vista nueva puede sumarse a una conexión ya abierta.
+  if (source.readyState === EventSource.OPEN) resume();
+  return () => {
+    scope.abort();
+    if (--shared.subscribers === 0) {
+      source.close();
+      streams.delete(url);
+    }
+  };
+}
+
 /**
  * EventSource consciente de la visibilidad de la pestaña.
  *
@@ -22,8 +53,7 @@ import { useEffect, useRef } from "react";
  *   );
  *
  * `setup(es)` se invoca cada vez que se (re)abre la conexión, sobre un
- * EventSource nuevo. No hace falta limpiar listeners: al cerrar
- * descartamos el EventSource entero (se recolecta con sus listeners).
+ * canal compartido. Al salir se retiran únicamente los listeners propios.
  *
  * `setup` y `onResume` se leen siempre por ref, así que podés pasar
  * closures nuevas en cada render sin provocar reconexiones — las únicas
@@ -34,12 +64,11 @@ import { useEffect, useRef } from "react";
  */
 export function useVisibleEventSource(
   url: string,
-  setup: (es: EventSource) => void,
+  setup: (es: Listeners) => void,
   onResume?: () => void,
   opts?: { enabled?: boolean },
 ) {
   const enabled = opts?.enabled ?? true;
-  const esRef = useRef<EventSource | null>(null);
   const setupRef = useRef(setup);
   const resumeRef = useRef(onResume);
 
@@ -55,17 +84,13 @@ export function useVisibleEventSource(
   useEffect(() => {
     if (!enabled) return;
 
+    let release: (()=>void) | undefined;
     function open() {
-      if (esRef.current) return;
-      const es = new EventSource(url);
-      setupRef.current(es);
-      es.addEventListener("open", () => resumeRef.current?.());
-      esRef.current = es;
+      release ??= subscribe(url,setupRef.current,()=>resumeRef.current?.());
     }
     function close() {
-      if (!esRef.current) return;
-      esRef.current.close();
-      esRef.current = null;
+      release?.();
+      release=undefined;
     }
     function onVisibility() {
       if (document.visibilityState === "visible") {

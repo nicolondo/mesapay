@@ -4,6 +4,8 @@ import { promisify } from "node:util";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createBackup } from "@/lib/backups/service";
+import { restoreSnapshot } from "@/lib/backups/restore";
 import { db } from "@/lib/db";
 import { decrypt } from "@/lib/crypto";
 import { act } from "@/lib/rappi/orders";
@@ -25,6 +27,10 @@ import { consumeOrderStock } from "@/lib/erp/consumption";
 import sandbox from "./fixtures/rappi/anexo-pedido-sandbox-dev.json";
 import reference from "./fixtures/rappi/anexo-pedido-get-orders.json";
 
+const queued = vi.hoisted(() => [] as (() => Promise<void>)[]);
+vi.mock("next/server", async importOriginal => ({
+  ...await importOriginal<typeof import("next/server")>(), after: (task: () => Promise<void>) => queued.push(task),
+}));
 const session = vi.hoisted(() => {
   process.env.MESAPAY_SECRET_KEY = "a1".repeat(32);
   process.env.RAPPI_MODE = "mock";
@@ -75,7 +81,7 @@ const cancel = (order_id: string) => send(JSON.stringify({ event: "canceled_with
 const accept = { action: "accept", minutes: 12 } as const;
 const reject = { action: "reject", rejection: { reason: "STORE_CLOSED", additional_info: {} } } as const;
 const client = (): RappiClient => ({ take: vi.fn(async () => {}), reject: vi.fn(async () => {}),
-  ready: vi.fn(async () => {}), orders: vi.fn(async () => []) });
+  ready: vi.fn(async () => {}), events: vi.fn(async () => []), orders: vi.fn(async () => []) });
 const setup = (settings: object) => configure(req("admin/restaurants/" + restaurantId + "/rappi", { storeId, ...settings }, "PUT"), ctx(restaurantId));
 const update = (data: object) => db.rappiStore.update({ where: { storeId }, data });
 const decision = (id: string, body: unknown) => decide(req(api + "orders/" + id, body, "POST"), ctx(id));
@@ -125,7 +131,7 @@ describe("Rappi en PostgreSQL", () => {
     expect(JSON.parse(text).stores[0]).toMatchObject({ autoAccept: false, consumeStock: false, pollEnabled: false, deadlineMinutes: 4 });
     expect((await configure(req("admin/restaurants/" + other + "/rappi", { storeId, webhookSecret: "bad" }, "PUT"), ctx(other))).status).toBe(409);
     session.role = "operator";
-    expect(decrypt((await update({})).webhookSecretEnc)).toBe(secret);
+    expect(decrypt((await update({})).webhookSecretEnc!)).toBe(secret);
   });
 
   it("rechaza firma ausente, incorrecta, cuerpo alterado, firma vieja, tienda desconocida y exceso de bytes", async () => {
@@ -160,7 +166,7 @@ describe("Rappi en PostgreSQL", () => {
     expect(row.deadlineAt!.getTime() - row.createdAt.getTime()).toBeGreaterThan(230000);
     const events = await db.rappiEvent.findMany({ where: { store: { restaurantId }, externalId: "2" } });
     expect(events.map(e => e.result).sort()).toEqual(["duplicate", "duplicate", "pending"]);
-    expect(events.filter(e => decrypt(e.rawEnc) === raw)).toHaveLength(2);
+    expect(events.filter(e => decrypt(e.rawEnc!) === raw)).toHaveLength(2);
     expect(await db.rappiOrder.count({ where: { store: { restaurantId } } })).toBe(1);
     expect(await db.order.count({ where: { restaurantId } })).toBe(0);
     const body = await (await inbox(req(api + "orders"))).text();
@@ -284,7 +290,7 @@ describe("Rappi en PostgreSQL", () => {
     const orderId = (await load("12")).orderId!;
     const local = await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { items: true, payments: true } });
     expect(local).toMatchObject({ status: "paid", isRappi: true, totalCents: 20418037, payments: [{ method: "rappi", amountCents: 20418037 }] });
-    expect(local.items.find(i => i.station === "bar")).toMatchObject({ menuItemId, priceCentsSnapshot: 2890000, modifierSelections: { extra: ["Queso", "Queso"] } });
+    expect(local.items.find(i => i.station === "bar")).toMatchObject({ menuItemId, priceCentsSnapshot: 5590000, modifierSelections: { extra: ["Queso", "Queso"] } });
     expect(local.items.find(i => i.station === "kitchen")).toMatchObject({ menuItemId: null, notes: expect.stringContaining("Sin mapear") });
     expect(await db.printJob.count({ where: { restaurantId, orderId } })).toBe(2);
     expect(await issueInvoiceOnPaid({ tenantId: restaurantId, orderId, emit: "none" })).toEqual({ status: "skipped", reason: "not_billable" });
@@ -297,9 +303,11 @@ describe("Rappi en PostgreSQL", () => {
     const tax = { kind: "inc", pct: 8 } as const;
     expect(await loadDashboardSales(restaurantId, range, tax)).toEqual([]);
     expect(await loadChannels(db, { restaurantId, start: range.from, end: range.to, cutoffHour: 0, tax, axis: "pago", dims: { canal: "rappi" } }))
-      .toMatchObject([{ channel: "rappi", netCents: 20418037, orders: 1 }]);
+      .toMatchObject([{ channel: "rappi", netCents: Math.round(16770000/1.08) + Math.round(7680000/1.08) - 10000, orders: 1 }]);
     expect((await decision(row.id, { action: "ready" })).status).toBe(200);
-    expect((await decision(row.id, { action: "ready" })).status).toBe(409);
+    const repeat = await decision(row.id, { action: "ready" });
+    expect(repeat.status).toBe(409);
+    expect(await repeat.json()).toEqual({ error: "conflict" });
     await cancel("12");
     expect(await db.round.findFirst({ where: { orderId } })).toMatchObject({ status: "cancelled" });
     expect(await db.orderItem.count({ where: { orderId, cancelledAt: null } })).toBe(0);
@@ -309,6 +317,9 @@ describe("Rappi en PostgreSQL", () => {
     await update({ consumeStock: true, autoAccept: true });
     order.order_detail.order_id = "13";
     await send(JSON.stringify(order));
+    expect((await load("13")).state).toBe("pending");
+    expect(queued).toHaveLength(1);
+    await queued.shift()!();
     const auto = await load("13");
     expect(auto.state).toBe("accepted");
     expect(await db.stockMovement.findMany({ where: { orderId: auto.orderId } })).toMatchObject([{ qtyBase: -42 }]);
@@ -392,6 +403,141 @@ describe("Rappi en PostgreSQL", () => {
   });
 });
 
+async function listed(id: string) {
+  const result = await (await inbox(req(api + "orders"))).json();
+  return result.orders.find((o: { id: string }) => o.id === id);
+}
+
+it("I-1 timeout y transición inválida tras reintentar, eventos positivos concilian una sola vez", async () => {
+  const row = await pending("101");
+  const fake = client();
+  vi.mocked(fake.take).mockRejectedValueOnce(new Error()).mockRejectedValueOnce(new RappiError("rappi_refused", 502));
+  await expect(act(restaurantId, row.id, accept, fake)).rejects.toThrow("rappi_uncertain");
+  await db.rappiOrder.update({ where: { id: row.id }, data: { attemptedAt: new Date(0) } });
+  await expect(act(restaurantId, row.id, accept, fake)).rejects.toThrow("rappi_refused");
+  const review = await listed(row.id);
+  expect(review).toMatchObject({ state: "take_review", orderId: null });
+  const check = { action: "check", attempt: review.attempt } as const;
+  await expect(act(restaurantId, row.id, check, fake)).rejects.toThrow("inconclusive");
+  vi.mocked(fake.events).mockResolvedValue(["taken_visible_order"]);
+  const done = await act(restaurantId, row.id, check, fake);
+  expect(done.state).toBe("accepted");
+  expect(done.orderId).toBeTruthy();
+  expect(fake.take).toHaveBeenCalledTimes(2);
+  await expect(act(restaurantId, row.id, check, fake)).rejects.toThrow("conflict");
+  await cancel("101");
+});
+
+it("I-1 expiran concesiones interrumpidas y decisiones inciertas con trazabilidad, sin repetir HTTP", async () => {
+  for (const [num, state, expected] of [
+    ["102", "taking", "take_review"], ["103", "rejecting", "reject_review"], ["104", "notifying", "ready_review"],
+  ] as const) {
+    const row = await pending(num);
+    if (state === "notifying") await act(restaurantId, row.id, accept, client());
+    const attempt = randomUUID();
+    await db.rappiOrder.update({ where: { id: row.id }, data: {
+      state, attempt, attemptedAt: new Date(0), deadlineAt: new Date(0), readyAttempts: 3,
+    } });
+    expect(await listed(row.id)).toMatchObject({ state: expected, attempt });
+    const resolve = { action: "resolve", attempt, confirmed: state !== "rejecting" };
+    expect((await decision(row.id, { ...resolve, attempt: randomUUID() })).status).toBe(409);
+    expect((await decision(row.id, resolve)).status).toBe(200);
+    expect((await decision(row.id, resolve)).status).toBe(409);
+    expect((await load(num)).state).toBe(state === "taking" ? "accepted" : state === "rejecting" ? "expired" : "ready");
+    expect(await db.auditEvent.findFirst({ where: { targetId: row.id, kind: "rappi.resolve" } }))
+      .toMatchObject({ actorUserId: "fake", restaurantId, diff: { before: { state, attempt }, after: { confirmed: resolve.confirmed } } });
+    await cancel(num);
+  }
+});
+
+it("I-2 llaves de tienda por evento, independientes del secreto general", async () => {
+  const key = randomUUID();
+  session.role = "platform_admin";
+  const result = await setup({ eventSecrets: { PING: key } });
+  session.role = "operator";
+  expect(result.status).toBe(200);
+  expect(await result.text()).not.toContain(key);
+  const ping = JSON.stringify({ store_id: storeId });
+  expect((await send(ping, signedWith(ping, key))).status).toBe(200);
+  expect((await send(ping)).status).toBe(200);
+  const raw = JSON.stringify(sample("105"));
+  expect((await send(raw, signedWith(raw, key))).status).toBe(401);
+});
+
+function signedWith(raw: string, key: string) {
+  const t = Math.floor(Date.now()/1000);
+  return "t=" + t + ",sign=" + createHmac("sha256", key).update(t + "." + raw).digest("hex");
+}
+
+it("I-4 un subítem inválido se ve, conserva el crudo y sólo admite rechazo", async () => {
+  const data = sample("106");
+  const raw = JSON.stringify({ ...data, order_detail: { ...data.order_detail, items: [
+    { ...data.order_detail.items[0], name: "Sopa", subitems: [{ quantity: 0 }] },
+  ] } });
+  await update({ autoAccept: true });
+  try {
+    expect((await send(raw)).status).toBe(200);
+    const row = await load("106");
+    expect(await listed(row.id)).toMatchObject({ state: "unreadable", partialItems: [expect.stringContaining("Sopa")],
+      items: [], totals: { total_order: 10000 } });
+    const event = await db.rappiEvent.findFirstOrThrow({ where: { externalId: "106", store: { restaurantId } } });
+    expect(decrypt(event.rawEnc!)).toBe(raw);
+    expect((await decision(row.id, accept)).status).toBe(409);
+    expect((await decision(row.id, reject)).status).toBe(200);
+    expect((await load("106")).state).toBe("rejected");
+  } finally { await update({ autoAccept: false }); }
+});
+
+it("m1 y m3 JSON inválido siempre da 401 y PING no acumula originales", async () => {
+  const before = await db.rappiEvent.count({ where: { store: { restaurantId } } });
+  for (let i = 0; i < 5; i++) expect((await send(JSON.stringify({ store_id: storeId }))).status).toBe(200);
+  expect.soft(await db.rappiEvent.count({ where: { store: { restaurantId } } })).toBe(before);
+  expect((await send("{", "")).status).toBe(401);
+});
+
+it("I-3 restaurar no rebobina tienda, pedidos, impresión, eventos ni claves", async () => {
+  const row = await pending("107");
+  const backup = await createBackup({ restaurantId, kind: "manual" });
+  const rotated = randomUUID();
+  session.role = "platform_admin";
+  await setup({ webhookSecret: rotated });
+  session.role = "operator";
+  try {
+    const { orderId } = await act(restaurantId, row.id, accept, client());
+    const after = JSON.stringify(sample("108"));
+    expect((await send(after, signedWith(after, rotated))).status).toBe(200);
+    await restoreSnapshot({ restaurantId, backupId: backup.id });
+    expect.soft(await load("107")).toMatchObject({ state: "accepted", orderId });
+    expect.soft(await db.payment.count({ where: { orderId: orderId! } })).toBe(1);
+    expect.soft(await db.printJob.count({ where: { orderId: orderId! } })).toBeGreaterThan(0);
+    expect.soft(await db.round.count({ where: { orderId: orderId! } })).toBe(1);
+    expect.soft((await send(after, signedWith(after, rotated))).status).toBe(200);
+    expect.soft(await db.rappiEvent.count({ where: { store: { restaurantId }, externalId: "108" } })).toBe(2);
+    expect(Object.keys(backup.tableCounts).filter(name => name.startsWith("Rappi"))).toEqual([]);
+  } finally { session.role = "platform_admin"; await setup({ webhookSecret: secret }); session.role = "operator"; }
+});
+
+it("m4 el acuse no espera al take y sólo se programa una aceptación", async () => {
+  await update({ autoAccept: true });
+  try {
+    const raw = JSON.stringify(sample("109"));
+    await Promise.all([send(raw), send(raw)]);
+    expect((await load("109")).state).toBe("pending");
+    expect(queued).toHaveLength(1);
+    await queued.shift()!();
+    expect((await load("109")).state).toBe("accepted");
+    await cancel("109");
+  } finally { await update({ autoAccept: false }); }
+});
+
+it("m2 limita ráfagas sin autenticar antes de leer los cuerpos", async () => {
+  const sendUnsigned = () => webhook(new Request("http://localhost/api/webhooks/rappi", {
+    method: "POST", headers: { "x-real-ip": "192.0.2.9" }, body: "{}",
+  }));
+  for (let i = 0; i < 120; i++) await sendUnsigned();
+  expect((await sendUnsigned()).status).toBe(429);
+});
+
 it("HTTP contra un servidor local de Rappi, con 401, rechazo 202 y GET consumidor", async () => {
   const paths: string[] = [];
   let tokens = 0;
@@ -401,7 +547,8 @@ it("HTTP contra un servidor local de Rappi, con 401, rechazo 202 y GET consumido
       res.end(JSON.stringify({ access_token: String(++tokens), expires_in: 86400 }));
     } else if (req.headers["x-authorization"] !== "Bearer 2") {
       res.writeHead(401).end();
-    } else if (req.method === "GET") res.end(JSON.stringify(reference));
+    } else if (req.url?.endsWith("/events")) res.end(JSON.stringify([{ event: "taken_visible_order" }]));
+    else if (req.method === "GET") res.end(JSON.stringify(reference));
     else res.writeHead(req.url?.endsWith("reject") ? 202 : 200).end();
   });
   server.listen(0, "127.0.0.1");
@@ -419,5 +566,7 @@ it("HTTP contra un servidor local de Rappi, con 401, rechazo 202 y GET consumido
     expect(paths.slice(-4)).toEqual(["PUT /restaurants/orders/v1/stores/1/orders/2/cooking_time/10/take",
       "PUT /restaurants/orders/v1/stores/1/orders/3/cancel_type/STORE_CLOSED/reject",
       "POST /restaurants/orders/v1/stores/1/orders/2/ready-for-pickup", "GET /restaurants/orders/v1/stores/1/orders"]);
+    expect(await fake.events("2")).toEqual(["taken_visible_order"]);
+    expect(paths.at(-1)).toBe("GET /api/v2/restaurants-integrations-public-api/orders/2/events");
   } finally { server.close(); }
 });

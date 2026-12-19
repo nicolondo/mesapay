@@ -16,8 +16,9 @@ export const GET = secureApi(async (req: Request) => respond(async () => {
       where: {
         store: { restaurantId, enabled: true },
         ...(history ? {} : { OR: [
-          { state: { in: ["scheduled", "unreadable", "taking", "rejecting", "taken", "accepted", "notifying"] } },
-          { state: "pending", deadlineAt: { gt: now } },
+          { state: { in: ["scheduled", "taking", "rejecting", "taken", "accepted", "notifying"] } },
+          { state: { in: ["pending", "unreadable"] }, deadlineAt: { gt: now } },
+          { state: "unreadable", deadlineAt: null },
         ] }),
         ...(cursor ? { id: { lt: cursor } } : {}),
       },

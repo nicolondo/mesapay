@@ -6346,6 +6346,7 @@ enum RappiState {
   cancelled
   expired
   unreadable
+  discarded
 }
 
 /// taken = confirmación remota durable, falta crear el pedido local.
@@ -6374,6 +6375,7 @@ model RappiOrder {
   consumeStock     Boolean @default(false)
   deliveryMethod   String?
   paymentMethod    String?
+  actedBy          String?
   partialItems     String[] @default([])
   restaurantCash   Boolean @default(false)
   totals           Json?

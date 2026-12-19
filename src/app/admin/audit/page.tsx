@@ -72,6 +72,7 @@ export default async function AdminAuditPage({
     "group.legal_entity.create",
     "group.legal_entity.update",
     "group.legal_entity.delete",
+    "rappi.discard",
     "rappi.resolve",
     "ingredient.merge",
     "ingredient.delete",

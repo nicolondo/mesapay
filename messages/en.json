@@ -5653,6 +5653,7 @@
     "audit_rappi_ready": "Rappi received the ready notification #{id}",
     "audit_rappi_unready": "Rappi did not receive the ready notification #{id}",
     "audit_rappi_cancelled": "Rappi cancelled the order #{id}",
+    "audit_rappi_discard": "Dismissed a Rappi order without an ID",
     "audit_rappi_resolve": "Rappi order reconciliation",
     "audit_ingredient_merge": "Merged two ingredients",
     "audit_ingredient_delete": "Deleted an ingredient",

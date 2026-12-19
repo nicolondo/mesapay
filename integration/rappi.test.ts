@@ -659,6 +659,37 @@ it("I-1 el historial no revierte una cancelación y deja visible el resultado de
     .toMatchObject({ state: "cancelled", orderId: null });
 });
 
+it("m-A un ilegible sin id vence y puede descartarse una única vez con auditoría", async () => {
+  for (const n of [1, 2]) {
+    const sampleOrder = sample("990");
+    const raw = JSON.stringify({ ...sampleOrder, n, order_detail: { ...sampleOrder.order_detail, order_id: null } });
+    expect((await send(raw)).status).toBe(200);
+    const row = await db.rappiOrder.findFirstOrThrow({ where: { store: { restaurantId },
+      state: "unreadable", externalId: { startsWith: "missing:" } }, orderBy: { id: "desc" } });
+    if (n === 1) {
+      await db.rappiOrder.update({ where: { id: row.id }, data: { deadlineAt: new Date(0) } });
+      expect.soft(await listed(row.id)).toBeUndefined();
+    } else {
+      const results = await Promise.all([decision(row.id, { action: "discard" }), decision(row.id, { action: "discard" })]);
+      expect(results.map(r => r.status).sort()).toEqual([200,409]);
+      expect(await listed(row.id)).toBeUndefined();
+      expect(await db.auditEvent.count({ where: { restaurantId, kind: "rappi.discard", targetId: row.id } })).toBe(1);
+    }
+  }
+  expect((await decision((await pending("991")).id, { action: "discard" })).status).toBe(409);
+});
+
+it("m-B tras 120 firmas inválidas en la misma IP sigue entrando un pedido válido", async () => {
+  const raw = JSON.stringify(sample("992"));
+  const post = (sig: string) => webhook(new Request("http://localhost/api/webhooks/rappi", {
+    method: "POST", headers: { "x-real-ip": "192.0.2.99", "Rappi-Signature": sig }, body: raw,
+  }));
+  for (let i = 0; i < 120; i++) await post("bad");
+  expect((await post("bad")).status).toBe(429);
+  expect((await post(signature(raw))).status).toBe(200);
+  expect((await load("992")).state).toBe("pending");
+});
+
 it("HTTP contra un servidor local de Rappi, con 401, rechazo 202 y GET consumidor", async () => {
   const paths: string[] = [];
   let tokens = 0;

@@ -29,7 +29,7 @@ type Transition = Exclude<Action, Review>;
 export function visibleState(row: Omit<RappiOrder, "storeKey">, now: Date) {
   const expired = row.deadlineAt && row.deadlineAt <= now;
   if (row.state === "accepted" && row.readyAttempts >= 3 && row.attempt) return "ready_manual";
-  if (row.state === "pending" && expired) return "expired";
+  if ((row.state === "pending" || row.state === "unreadable") && expired) return "expired";
   const stale = !row.attemptedAt || row.attemptedAt.getTime() + leaseMs <= now.getTime();
   if (stale || row.lastError === "rappi_uncertain" || (expired && row.state !== "notifying")) {
     if (row.state === "taking") return "take_review";
@@ -115,6 +115,16 @@ async function claim(restaurantId: string, id: string, action: Transition) {
     });
     if (!active(store)) throw new RappiError("not_found", 404);
     const row = await locked(tx, id);
+    if (action.action === "discard") {
+      if (visibleState(row, new Date()) !== "unreadable" || !row.externalId.startsWith("missing:"))
+        throw new RappiError("conflict");
+      const t = await getTranslations({ namespace: "opAdmin", locale: staffLocaleForCountry(store.restaurant.country) });
+      await tx.rappiOrder.update({ where: { id }, data: { state: "discarded" } });
+      await recordAuditEvent({ restaurantId, kind: "rappi.discard", target: { type: "RappiOrder", id },
+        summary: t("audit_rappi_discard"), diff: { before: { state: row.state }, after: { state: "discarded" } } }, tx);
+      await changed(tx, restaurantId, id);
+      return { store, row, attempt: null };
+    }
     if (action.action === "sync") {
       if (row.state !== "taken") throw new RappiError("conflict");
       return { store, row, attempt: null };

@@ -11,9 +11,6 @@ const failures = new Map<string, { until: number; count: number }>();
 export const POST = secureApi(async (req: Request) => {
   const ip = req.headers.get("x-real-ip")?.slice(0, 64) ?? "unattributed";
   const now = Date.now();
-  const bucket = failures.get(ip);
-  if (bucket && bucket.until > now && bucket.count >= 120)
-    return new Response(null, { status: 429, headers: { "Retry-After": "60" } });
   try {
     const signature = req.headers.get("Rappi-Signature");
     if (!signatureParts(signature) || !req.body) throw new RappiError("unauthorized", 401);
@@ -22,6 +19,10 @@ export const POST = secureApi(async (req: Request) => {
   } catch (error) {
     if (error instanceof RappiError && [401, 413].includes(error.status)) {
       const current = failures.get(ip);
+      // Una IP de Rappi puede servir a muchas tiendas. Sólo limitar fallos,
+      // después de haber dado a un cuerpo firmado la oportunidad de verificar.
+      if (current && current.until > now && current.count >= 120)
+        return new Response(null, { status: 429, headers: { "Retry-After": "60" } });
       if (current && current.until > now) current.count++;
       else {
         if (failures.size >= 4096) failures.delete(failures.keys().next().value!);

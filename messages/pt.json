@@ -5653,6 +5653,7 @@
     "audit_rappi_ready": "O Rappi recebeu o aviso de pedido pronto #{id}",
     "audit_rappi_unready": "O Rappi não recebeu o aviso de pedido pronto #{id}",
     "audit_rappi_cancelled": "O Rappi cancelou o pedido #{id}",
+    "audit_rappi_discard": "Descartou um pedido do Rappi sem identificação",
     "audit_rappi_resolve": "Conciliação do pedido Rappi",
     "audit_ingredient_merge": "Mesclou dois insumos",
     "audit_ingredient_delete": "Excluiu um insumo",

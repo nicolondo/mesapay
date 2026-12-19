@@ -11526,6 +11526,11 @@
       "pdfOrderAmounts": "{title}: importes y pago"
     },
     "def": {
+      "netWithRappi": "Venta después de descuentos, sin propina, impuestos ni cortesías. Incluye Rappi, que se excluye del Resumen.",
+      "rappi": {
+        "term": "Rappi",
+        "body": "Sumamos los productos y sus adicionales, sin envío ni propina. Restamos sólo los descuentos de productos que asume el comercio y el impuesto incluido con la tarifa vigente, igual que para los demás platos sin factura. Es una estimación de gestión. Rappi no entra en Impuestos ni en el cierre de caja."
+      },
       "title": "¿Cómo se calcula cada cifra?",
       "sale": {
         "term": "Venta",

@@ -22,7 +22,7 @@ import { issueInvoiceOnPaid } from "@/lib/invoiceOnPaid";
 import { computeOpenShiftMetrics } from "@/lib/shift";
 import { computeTaxSummary, loadSalesPostingOrders } from "@/lib/erp/accountingData";
 import { loadDashboardSales } from "@/lib/reports/dashboardSalesQuery";
-import { loadChannels } from "@/lib/salesAnalysis/queries";
+import { loadChannels, loadProducts, loadTotals, loadMethods } from "@/lib/salesAnalysis/queries";
 import { consumeOrderStock } from "@/lib/erp/consumption";
 import sandbox from "./fixtures/rappi/anexo-pedido-sandbox-dev.json";
 import reference from "./fixtures/rappi/anexo-pedido-get-orders.json";
@@ -595,6 +595,31 @@ it("I-4 un reenvío corregido conserva el plazo y no duplica el pedido", async (
   expect((await send(raw)).status).toBe(200);
   const broken = await load("112");
   expect(await pending("112")).toMatchObject({ id: broken.id, state: "pending", deadlineAt: broken.deadlineAt, partialItems: [] });
+});
+
+it("I-5 productos con toppings, sin envío ni propina, INC y descuento del comercio en ambos ejes", async () => {
+  const data = sample("201");
+  const line = data.order_detail.items[0];
+  await send(JSON.stringify({ ...data, order_detail: { ...data.order_detail, delivery_method: "marketplace",
+    items: [{ ...line, quantity: 2, price: 20000, subitems: [
+      { ...line, quantity: 2, price: 3000, subitems: [{ ...line, quantity: 2, price: 250 }] },
+    ] }], totals: { total_order: 60000, charges: { shipping: 5000 }, other_totals: { tip: 2000 } },
+    discounts: [{ amount_by_partner: 1000, amount_by_rappi: 0 }, { amount_by_partner: 0, amount_by_rappi: 500 },
+      { amount_by_partner: 800, type: "shipping" }],
+  } }));
+  const row = await load("201");
+  const fake = client();
+  await act(restaurantId, row.id, accept, fake);
+  try {
+    for (const axis of ["pago", "pedido"] as const) {
+      const scope = { restaurantId, start: row.createdAt, end: new Date(Date.now()+60000), cutoffHour: 0,
+        tax: { kind: "inc", pct: 8 } as const, axis, dims: { canal: "rappi" as const } };
+      expect.soft(await loadChannels(db, scope)).toMatchObject([{ channel: "rappi", orders: 1, netCents: 4900000 }]);
+      expect.soft(await loadProducts(db, scope)).toMatchObject([{ grossCents: 5400000, netCents: 4900000 }]);
+      expect.soft(await loadTotals(db, scope)).toMatchObject({ discountCents: 100000, tipCents: 0, netCents: 4900000 });
+      expect.soft(await loadMethods(db, scope)).toMatchObject([{ method: "rappi", amountCents: 5300000 }]);
+    }
+  } finally { await cancel("201"); }
 });
 
 it("HTTP contra un servidor local de Rappi, con 401, rechazo 202 y GET consumidor", async () => {

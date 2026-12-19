@@ -1,6 +1,7 @@
 // Decisiones de plataforma, independientes del módulo y de su estado actual.
 // Cambiarlas exige definir primero base fiscal, conciliación y cuenta contable.
 export const RAPPI_POLICY = {
+  salesAnalysis: true, // sólo gestión, producto con toppings menos aporte del comercio
   invoice: false,
   journal: false,
   shift: false,

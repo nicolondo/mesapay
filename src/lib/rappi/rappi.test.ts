@@ -79,6 +79,7 @@ describe("contrato de Rappi", () => {
     expect(strictT("opAdmin", locale)("module_rappi_label")).toBe("Rappi");
     expect(strictT("salesAnalysis", locale)("channel.rappi")).toBe("Rappi");
     expect(strictT("salesAnalysis", locale)("method.rappi")).toBe("Rappi");
+    expect(strictT("salesAnalysis", locale)("def.rappi.body")).toContain("Rappi");
   });
 });
 

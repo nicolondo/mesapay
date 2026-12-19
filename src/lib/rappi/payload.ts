@@ -101,6 +101,24 @@ export type Item = Omit<z.infer<typeof line>, "subitems"> & {
   optionLabel?: string;
 };
 
+export function unitWithToppings(item: Item): number {
+  return cents(item.price) + item.subitems.reduce((sum, sub) => sum + sub.quantity * unitWithToppings(sub), 0);
+}
+
+// rp_en_managing-user-orders_.txt:181-204. El envío no es venta de
+// producto. En cofinanciación se suma cada aporte, sin agrupar por título.
+export function productSales(items: Item[], discounts: unknown[]) {
+  const rappiProductsCents = items.reduce((sum, item) => sum + item.quantity * unitWithToppings(item), 0);
+  let rappiPartnerCents = 0;
+  for (const row of discounts) {
+    if (!row || typeof row !== "object" || ("type" in row && row.type === "shipping")) continue;
+    if ("amount_by_partner" in row && row.amount_by_partner != null)
+      rappiPartnerCents += cents(money.parse(row.amount_by_partner));
+  }
+  if (rappiProductsCents > 2147483647 || rappiPartnerCents > 2147483647) throw new RappiError("invalid", 400);
+  return { rappiProductsCents, rappiPartnerCents };
+}
+
 const detailSchema = z.object({
   order_detail: z.object({
     delivery_method: z.string().nullish(), payment_method: z.string().nullish(),
@@ -145,12 +163,14 @@ export function parseOrder(value: unknown, scheduled = false) {
   if (d.max_cooking_time && d.min_cooking_time && d.min_cooking_time > d.max_cooking_time)
     throw new RappiError("invalid", 400);
   if (!scheduled && !d.items.length) throw new RappiError("invalid", 400);
+  const items = d.items.map(x => parseLine(x, 0, 1));
+  productSales(items, d.discounts ?? []); // validar límites antes del take
   return {
     deliveryMethod: d.delivery_method ?? null,
     paymentMethod: d.payment_method ?? null,
     restaurantCash: d.payment_method === "cash" && ["marketplace", "pickup"].includes(d.delivery_method ?? ""),
     totals: d.totals, discounts: d.discounts ?? [], deliveryDiscount: d.delivery_discount ?? null,
-    items: d.items.map(x => parseLine(x, 0, 1)), placeAt: d.place_at ?? null,
+    items, placeAt: d.place_at ?? null,
     minMinutes: d.min_cooking_time || null, maxMinutes: d.max_cooking_time || null,
     cookingMinutes: d.cooking_time || null,
   };

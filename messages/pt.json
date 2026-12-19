@@ -11526,6 +11526,11 @@
       "pdfOrderAmounts": "{title}: valores e pagamento"
     },
     "def": {
+      "netWithRappi": "Vendas após descontos, sem gorjetas, impostos ou cortesias. Incluem as vendas do Rappi, excluídas do Resumo.",
+      "rappi": {
+        "term": "Rappi",
+        "body": "Somamos produtos e adicionais, sem entrega nem gorjeta. Subtraímos apenas os descontos de produtos pagos pelo estabelecimento e o imposto incluído à alíquota atual, como nos demais pratos sem nota fiscal. É uma estimativa gerencial. Impostos e fechamento de caixa excluem o Rappi."
+      },
       "title": "Como cada valor é calculado?",
       "sale": {
         "term": "Venda",

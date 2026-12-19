@@ -39,6 +39,7 @@
 //       (la cuenta entera o, con filtro de producto o categoría, sólo sus
 //       líneas que coinciden); con eje `pedido`, una por instante de pedido.
 //       `opens` = 1 en la tajada que cuenta la cuenta.
+import { RAPPI_POLICY } from "@/lib/rappi/policy";
 import { Prisma } from "@prisma/client";
 import type { RestaurantTax } from "@/lib/salesTax";
 import {
@@ -259,7 +260,11 @@ export function salesCtes(scope: SalesScope, universe: Universe = { kind: "range
   return Prisma.sql`WITH
 "o0" AS MATERIALIZED (
   SELECT o."id", o."shortCode", o."paidAt", o."createdAt", o."placedAt", o."isRappi", o."orderType", o."tableId",
-    o."diners", o."subtotalCents", o."taxCents", o."tipCents", o."totalCents", o."discountCents",
+    o."diners", o."taxCents", o."tipCents",
+    CASE WHEN o."isRappi" THEN o."rappiProductsCents" ELSE o."subtotalCents" END AS "subtotalCents",
+    CASE WHEN o."isRappi" THEN GREATEST(0, o."rappiProductsCents" - o."rappiPartnerCents")
+      ELSE o."totalCents" END AS "totalCents",
+    CASE WHEN o."isRappi" THEN o."rappiPartnerCents" ELSE o."discountCents" END AS "discountCents",
     o."compedAt", o."compAmountCents", o."commissionWaiterId", o."commissionCents",
     t."kind"::text AS "tableKind", t."number" AS "tableNumber", t."label" AS "tableLabel",
     -- Apertura: la primera ronda viva (o, sin rondas, la orden montada o creada).
@@ -274,6 +279,7 @@ export function salesCtes(scope: SalesScope, universe: Universe = { kind: "range
     WHERE r."orderId" = o."id" AND r."status" <> 'cancelled'
   ) fr ON true
   WHERE o."restaurantId" = ${scope.restaurantId} AND o."status" = 'paid' AND o."paidAt" IS NOT NULL
+    AND (NOT o."isRappi" OR (${RAPPI_POLICY.salesAnalysis} AND o."rappiProductsCents" IS NOT NULL))
     AND ${where}
 ),
 "o1" AS MATERIALIZED (
@@ -613,7 +619,7 @@ ORDER BY "netCents" DESC`;
 export function methodsSql(scope: SalesScope): Prisma.Sql {
   return Prisma.sql`${salesCtes(scope)}
 SELECT CASE WHEN p."method"::text IN ('cash', 'demo_cash') THEN 'cash' ELSE p."method"::text END AS "method",
-  COALESCE(SUM(p."amountCents"), 0)::bigint AS "amountCents",
+  COALESCE(SUM(CASE WHEN f."channel" = 'rappi' THEN f."totalCents" ELSE p."amountCents" END), 0)::bigint AS "amountCents",
   COALESCE(SUM(p."tipCents"), 0)::bigint AS "tipCents",
   COUNT(*)::bigint AS "payments",
   COUNT(DISTINCT p."orderId")::bigint AS "orders"

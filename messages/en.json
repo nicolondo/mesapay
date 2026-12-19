@@ -11526,6 +11526,11 @@
       "pdfOrderAmounts": "{title}: amounts and payment"
     },
     "def": {
+      "netWithRappi": "Sales after discounts, excluding tips, taxes and comps. Includes Rappi sales, which are excluded from the Overview.",
+      "rappi": {
+        "term": "Rappi",
+        "body": "We count products and toppings without delivery fees or tips. We deduct only merchant-funded product discounts and included tax at the current rate, as for other dishes without an invoice. This is a management estimate. Taxes and cash close-out exclude Rappi."
+      },
       "title": "How is each figure calculated?",
       "sale": {
         "term": "Sale",

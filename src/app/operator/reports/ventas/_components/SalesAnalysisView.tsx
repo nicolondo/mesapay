@@ -172,7 +172,7 @@ export function SalesAnalysisView({
             />
           )}
 
-          <Definitions t={t} cutoffHour={cutoffHour} />
+          <Definitions t={t} cutoffHour={cutoffHour} rappi={analysis.options.rappiChannel} />
         </PendingFrame>
       </div>
     </ChartNavProvider>

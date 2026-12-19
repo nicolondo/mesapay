@@ -4,6 +4,7 @@ import type { Tr } from "@/lib/salesAnalysis/dimLabels";
 
 const TERMS = [
   "sale",
+  "rappi",
   "timeAxis",
   "net",
   "gross",
@@ -22,15 +23,15 @@ const TERMS = [
   "businessDay",
 ] as const;
 
-export function Definitions({ t, cutoffHour }: { t: Tr; cutoffHour: number }) {
+export function Definitions({ t, cutoffHour, rappi }: { t: Tr; cutoffHour: number; rappi?: boolean }) {
   return (
     <details className="mp-panel mp-sales-definitions">
       <summary>{t("def.title")}</summary>
       <dl>
-        {TERMS.map((term) => (
+        {TERMS.filter(term => term !== "rappi" || rappi).map((term) => (
           <div key={term}>
             <dt>{t(`def.${term}.term`)}</dt>
-            <dd>{t(`def.${term}.body`, { hour: String(cutoffHour).padStart(2, "0") })}</dd>
+            <dd>{t(term === "net" && rappi ? "def.netWithRappi" : `def.${term}.body`, { hour: String(cutoffHour).padStart(2, "0") })}</dd>
           </div>
         ))}
       </dl>

@@ -9,7 +9,7 @@ import { lockOrder } from "@/lib/orderLock";
 import { isAutoReadyStation, resolveStation } from "@/lib/prep";
 import { shortCode } from "@/lib/shortCode";
 import { consumeOrderStock } from "@/lib/erp/consumption";
-import { cents, type Item } from "./payload";
+import { cents, productSales, unitWithToppings, type Item } from "./payload";
 import { RappiError } from "./contract";
 
 type Tx = Prisma.TransactionClient;
@@ -101,6 +101,7 @@ export async function toKitchen(id: string, store: RappiStore) {
     const order = await tx.order.create({ data: {
       restaurantId, tableId: table.id, shortCode: shortCode(), isRappi: true, locale,
       orderType: "pickup", pickupName, placedAt: now, status: "paid", paidAt: now,
+      ...productSales(row.items as Item[], (row.discounts ?? []) as unknown[]),
       subtotalCents: totalCents, totalCents, etaMinutes: row.cookingMinutes,
       readyEta: new Date((row.takenAt ?? now).getTime() + (row.cookingMinutes ?? 0) * 60000),
       stockConsumedAt: row.consumeStock ? null : now,
@@ -115,9 +116,9 @@ export async function toKitchen(id: string, store: RappiStore) {
       const notes = [unmapped && t("rappiUnmapped"), snapshot.comments, ...extra].filter(Boolean).join(" · ");
       return {
         orderId, roundId: round.id, menuItemId: menu?.id, qty: snapshot.quantity,
-        nameSnapshot: snapshot.name, priceCentsSnapshot: cents(snapshot.price),
-        // No aplicar impuesto embebido del salón al análisis de este canal.
-        taxKind: "none", taxPct: 0, modifierSelections: selections,
+        nameSnapshot: snapshot.name, priceCentsSnapshot: unitWithToppings(snapshot),
+        // Como una línea de carta sin factura, el análisis aplica la tarifa vigente.
+        modifierSelections: selections,
         notes: notes || null, guestName: pickupName, station, categoryKind: menu?.category.kind,
         barSubStation: station === "bar" && tenant.barSubStations.length ? menu?.category.barSubStation : null,
         prepMinutesSnapshot: menu?.prepMinutes, kitchenStatus: auto ? "ready" : "placed",

@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { AppDialog } from "@/components/ui/AppDialog";
+import { scrollDialogBodyScroll, scrollDialogShell, scrollDialogStickyHeaderOpP4Wrap } from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
 import { formatDate, formatMoney, numberFormatter } from "@/lib/format";
 import { findIngredientCandidates } from "@/lib/erp/ingredientCandidates";
@@ -115,13 +116,13 @@ export function IngredientMergeDialog({ source, items, currency, onClose }: {
   const heading = t(done ? "done" : preview ? "review" : "title");
   return (
     <AppDialog label={heading} onClose={close} dismissOnBackdrop={false}
-      className="m-auto w-[min(36rem,calc(100vw-1.5rem))] max-w-none rounded-2xl">
-      <div className="flex max-h-[88dvh] flex-col text-sm [overflow-wrap:anywhere]">
-        <header className="flex shrink-0 items-center gap-3 border-b border-op-border px-4 py-2">
-          <h2 tabIndex={-1} ref={title} className="flex-1 font-display text-2xl leading-tight outline-none">{heading}</h2>
+      className="m-auto w-[min(36rem,calc(100vw-1.5rem))] max-w-none overflow-hidden rounded-2xl">
+      <div className={`${scrollDialogShell} max-h-[88dvh] text-sm [overflow-wrap:anywhere]`}>
+        <header className={scrollDialogStickyHeaderOpP4Wrap}>
+          <h2 tabIndex={-1} ref={title} className="min-w-0 flex-1 self-center font-display text-2xl leading-tight outline-none">{heading}</h2>
           <button type="button" disabled={busy} aria-label={t("close")} className="size-11 rounded-xl text-lg" onClick={close}>{"✕"}</button>
         </header>
-        <div className="min-h-0 space-y-3 overflow-y-auto overscroll-contain p-4" key={done ? "done" : preview ? "review" : "select"}>
+        <div className={`${scrollDialogBodyScroll} space-y-3 overscroll-contain p-4`} key={done ? "done" : preview ? "review" : "select"}>
           {error && <div role="alert" className="rounded-xl border border-danger px-3 py-2 text-danger">
             {typeof error === "string" ? error : blockMessage(error)}
           </div>}

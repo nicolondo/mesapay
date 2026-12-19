@@ -72,6 +72,7 @@ describe("legacy ingredient writers with multiple barcodes", () => {
     expect(response.status).toBe(200);
     expect((await response.json()).ingredient.barcode).toBe("00ab");
     expect(m.update).toHaveBeenCalledWith({
+      omit: { mergeHistory: true },
       where: { id: current.id, restaurantId: current.restaurantId }, data: { barcode: "00ab" },
     });
     expect(m.lock).toHaveBeenCalled();

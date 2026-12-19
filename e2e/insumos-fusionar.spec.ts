@@ -144,6 +144,33 @@ for (const width of [1280, 820, 390]) {
       await checkLayout(review);
       await shot("resumen");
       const check = review.getByRole("checkbox");
+      if (isMobile) {
+        await page.setViewportSize({ width, height: 480 });
+        await checkLayout(review);
+        const close = review.getByRole("button", { name: t.close, exact: true });
+        const body = review.locator("header + div");
+        const fixedControls = async () => {
+          const controls = [close, button(t.back), button(t.confirm)];
+          for (const control of controls) await expect(control).toBeInViewport({ ratio: 1 });
+          return Promise.all(controls.map((control) => control.boundingBox()));
+        };
+        await expect(review).toHaveCSS("overflow-y", "hidden");
+        const before = await fixedControls();
+        await expect(check).not.toBeInViewport();
+        await shot("resumen-inicio");
+        await check.scrollIntoViewIfNeeded();
+        expect(await body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+        expect(await review.evaluate((el) => el.scrollTop)).toBe(0);
+        expect(await fixedControls()).toEqual(before);
+        await press(check);
+        await expect(button(t.confirm)).toBeEnabled();
+        await shot("resumen-desplazado");
+        await press(close);
+        await expect(review).toHaveCount(0);
+        await press(button(es.opErp.mergeAction));
+        await press(dialog.getByRole("button", { name: /Sirope de vainilla/ }));
+        await expect(button(t.confirm)).toBeDisabled();
+      }
       if (width === 820) { await check.focus(); await page.keyboard.press("Space"); }
       else await press(check);
       await press(button(t.back));
@@ -154,6 +181,7 @@ for (const width of [1280, 820, 390]) {
       await press(button(t.confirm));
       const result = page.getByRole("dialog", { name: t.done });
       await expect(result).toBeVisible();
+      if (isMobile) await page.setViewportSize({ width, height: 844 });
       await expect(result.getByText(t.resultLabel, { exact: true })).toHaveCount(1);
       await expect(result.locator("dd").filter({ hasText: /^0$/ })).toHaveCount(0);
       await checkLayout(result);

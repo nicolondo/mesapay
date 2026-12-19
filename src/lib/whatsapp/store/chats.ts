@@ -152,7 +152,7 @@ export async function transitionChat(chatId: string, version: number, changes: T
     if (count && (changes.agentMode === "off" || state === "opted_out" || state === "paused_human")) {
       if (state === "opted_out") await cancelForOptOut(tx, chatId);
       else await tx.waOutbox.updateMany({
-        where: { chatId, author: "agent", status: { in: ["proposed", "queued"] } },
+        where: { chatId, author: "agent", status: { in: ["proposed", "queued", "sending"] }, socketWriteAt: null },
         data: { status: "cancelled", cancelReason: "manual" },
       });
       await tx.waChat.update({ where: { id: chatId }, data: {
@@ -301,7 +301,7 @@ async function mergeChats(tx: Tx, pn: WaChat, lid: WaChat): Promise<Prisma.WaCha
     if (optedOut) await cancelForOptOut(tx, pn.id);
     else if (!active) {
       await tx.waOutbox.updateMany({
-        where: { chatId: pn.id, author: "agent", status: { in: ["proposed", "queued"] } },
+        where: { chatId: pn.id, author: "agent", status: { in: ["proposed", "queued", "sending"] }, socketWriteAt: null },
         data: { status: "cancelled", cancelReason: "merged_inactive" },
       });
     }

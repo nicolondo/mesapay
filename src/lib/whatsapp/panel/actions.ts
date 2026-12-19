@@ -40,7 +40,7 @@ async function lockPanelChat(tx: Tx, chatId: string) {
 // Lo que el agente tenía sin enviar en esos chats. Lo que escribió el dueño no se toca.
 function cancelAgentOutbox(tx: Tx, chatIds: string[]) {
   return tx.waOutbox.updateMany({
-    where: { chatId: { in: chatIds }, author: "agent", status: { in: ["proposed", "queued"] } },
+    where: { chatId: { in: chatIds }, author: "agent", status: { in: ["proposed", "queued", "sending"] }, socketWriteAt: null },
     data: { status: "cancelled", cancelReason: "owner_panel" },
   });
 }

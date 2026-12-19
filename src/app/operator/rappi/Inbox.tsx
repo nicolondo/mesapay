@@ -28,6 +28,49 @@ function Lines({ lines, money, nested = false, history }: {
     </li>)}</ul>;
 }
 
+const cancelReason: Record<string,string> = {
+  cancel_by_user:"noticeUser", cancel_by_application_user:"noticeUser",
+  canceled_with_charge:"noticeCharge", cancel_by_support_with_charge:"noticeCharge", cancel_by_sk_with_charge:"noticeCharge",
+  cancel_without_charges:"noticeNoCharge", cancel_by_support:"noticeSupport",
+  canceled_by_fraud_automation:"noticeFraud", canceled_store_closed:"STORE_CLOSED",
+};
+
+function Notice({order:o,history}:{order:Order;history:boolean}) {
+  const feed=useFeed()!;
+  const t=useTranslations("rappi");
+  const locale=useLocale() as Locale;
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const kind=history ? o.state : o.notice;
+  const name=o.decisionActor || o.actedBy || t("automatic");
+  const [title,reason,at] = kind==="cancelled" ? [t("noticeCancelled"),t(cancelReason[o.cancellation ?? ""] ?? "noticeOther"),o.cancelledAt]
+    : kind==="expired" ? [t("noticeExpired"),t(!o.items?.length?"noticeBroken":"noticeExpiry"),o.deadlineAt]
+    : kind==="rejected" ? [t("noticeRejected",{name}),o.rejection && t(o.rejection),o.rejectedAt]
+    : kind==="accepted" ? [t("noticeAccepted",{name}),t(o.state==="ready"?"noticeReady":"noticeTake"),o.takenAt]
+    : [];
+  if (!title) return null;
+
+  async function ack() {
+    setBusy(true);
+    try {
+      const result=await fetch(endpoint+"/"+o.id,{method:"POST",headers:{
+        "Content-Type":"application/json","X-Rappi-Version":o.updatedAt,
+      },body:JSON.stringify({action:"ack",notice:kind})});
+      if(!result.ok) setError(t(result.status===409?"conflict":"error"));
+    } catch {setError(t("error"));}
+    finally {await feed.refresh();setBusy(false);}
+  }
+  return <div className={"rp-notice"+(kind==="accepted"?" taken":"")}>
+    <strong>{title}</strong>
+    <p>{reason}</p>
+    <div className="rp-row">
+      {at && <time dateTime={at}>{formatDate(at,{locale,dateStyle:"short",timeStyle:"short"})}</time>}
+      {!history && <button type="button" className="rp-btn" title={t("ackHint")} disabled={busy || feed.offline} onClick={ack}>{t("ack")}</button>}
+    </div>
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
 function OrderCard({ order:o, currency, history, open }: { order: Order; currency: string; history: boolean; open: Open }) {
   const t = useTranslations("rappi");
   const locale = useLocale() as Locale;
@@ -66,16 +109,16 @@ function OrderCard({ order:o, currency, history, open }: { order: Order; currenc
       {o.placeAt && state==="scheduled" && <strong>{o.placeAt}</strong>}
       <div className="rp-method">{[name(o.deliveryMethod),name(o.paymentMethod)].filter(Boolean).join(" · ")}</div>
     </header>
+    <Notice order={o} history={history}/>
     {state==="unreadable" && !history && <strong>{t("unreadable")}</strong>}
     {hint && !history && <p className="rp-warning">{t(hint)}</p>}
-    {o.restaurantCash && <p className="rp-warning">{t("restaurantCash")}</p>}
+    {o.restaurantCash && !["cancelled","expired","rejected"].includes(state) && <p className="rp-warning">{t("restaurantCash")}</p>}
     {o.partialItems.map((s,i)=><p key={i}>{s}</p>)}
     <Lines lines={o.items ?? []} money={money} history={history}/>
     {o.totals && <div className="rp-totals">
       {extras.map(([label,n])=> typeof n==="number" && n>0 ? <div className="rp-row" key={label}><span>{t(label)}</span><span className="rp-money">{money(n)}</span></div>:null)}
       <div className="rp-row"><strong>{t("total")}</strong><strong className="rp-money">{money(o.totals.total_order)}</strong></div>
     </div>}
-    {history && state==="rejected" && o.rejection && <p>{t(o.rejection)}</p>}
     {history && (o.actedBy || o.orderId) && <small>{t("actor",{name:o.actedBy || t("automatic")})}</small>}
     {["accepted","ready"].includes(state) && <div>
       {code ? <strong>{t("code")} · {code}</strong> :
@@ -150,7 +193,7 @@ export function Inbox({ currency }: { currency:string }) {
   },[]);
   if (!feed) return <p className="p-5">{t("noAccess")}</p>;
   const open: Open = (order,choice)=>{setMessage(""); setDialog({order,choice});};
-  const group = (o:Order) => needsHelp(o) ? "attention" : o.state==="pending" ? "waiting" : o.state==="scheduled" ? "scheduled" : "preparing";
+  const group = (o:Order) => needsHelp(o) ? "attention" : o.notice ? "notices" : o.state==="pending" ? "waiting" : o.state==="scheduled" ? "scheduled" : "preparing";
   return <div className="rp-page">
     <header className="rp-row rp-head rp-inbox-head">
       <h1>{t("inbox")}</h1>
@@ -163,7 +206,7 @@ export function Inbox({ currency }: { currency:string }) {
     {message && <div role={warning?"alert":"status"} className={"rp-message rp-row"+(warning?" issue":"")}>{message}<button type="button" aria-label={t("close")} onClick={()=>setMessage("")}><Icon name="close"/></button></div>}
     {feed.offline && <p role="alert" className="rp-warning">{t("offline")} <button className="rp-link" onClick={feed.refresh}>{t("retry")}</button></p>}
     {history ? <History key={feed.orders.map(o=>o.updatedAt).join()} currency={currency} open={open} tenant={feed.restaurantId}/> : <>
-      {["waiting","attention","preparing","scheduled"].map(key=>{
+      {["waiting","attention","notices","preparing","scheduled"].map(key=>{
         const orders = feed.orders.filter(o=>group(o)===key);
         return orders.length ? <section key={key}>
           <h2>{t(key)} <span>{orders.length}</span></h2>

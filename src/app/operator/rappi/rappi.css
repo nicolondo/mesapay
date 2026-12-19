@@ -105,3 +105,11 @@ input.rp-min[type=number]{text-align:center;font-size:24px!important;font-weight
   .rp-card.review .rp-decide{display:grid;grid-template-columns:1fr}
   .rp-card.review .rp-decide .rp-btn{white-space:normal}
 }
+
+.rp-notice{background:var(--warm);border-left:3px solid #b63b17;color:#732906;padding:12px;display:grid;gap:6px;border-radius:6px}
+.rp-notice.taken{background:#e3f4e8;border-color:#16754c;color:#174a31}
+.rp-notice .rp-row{flex-wrap:wrap}
+.rp-notice time{white-space:nowrap;font-size:13px;font-variant-numeric:tabular-nums}
+.rp-update{font-weight:600;overflow-wrap:anywhere}
+.rp-banner strong{overflow-wrap:anywhere}
+.rp-banner .rp-sound{flex:none}

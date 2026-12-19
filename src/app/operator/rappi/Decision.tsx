@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useTranslations } from "next-intl";
 import type { Item } from "@/lib/rappi/payload";
 import { Dialog } from "./Dialog";
-import { useFeed, due, clock, remaining, endpoint, type Order } from "./live";
+import { device, useFeed, due, clock, remaining, endpoint, type Order } from "./live";
 
 export type Choice = "accept"|"reject"|"ready"|"check"|"discard"|"sync"|"yesTake"|"noTake"|"yesReject"|"noReject"|"yesReady"|"noReady";
 export const reasons = ["ITEM_STOCKOUT","ITEM_NOT_FOUND","STORE_CLOSED","POS_OFFLINE","POS_INTERNAL_ERROR",
@@ -63,7 +63,7 @@ export function Decision({ order: o, choice, close, report }: {
     setBusy(true);
     try {
       const res = await fetch(endpoint + "/" + o.id, { method: "POST", headers: {
-        "content-type":"application/json","X-Rappi-Version":o.updatedAt,
+        "content-type":"application/json","X-Rappi-Version":o.updatedAt,"X-Rappi-Device":device(feed.restaurantId),
       }, body: JSON.stringify(body) });
       const data = await res.json();
       if (res.ok) report(t(data.state), false);

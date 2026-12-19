@@ -8,6 +8,9 @@ import { useNewOrderChime } from "@/lib/kitchen/useNewOrderChime";
 import type { Item } from "@/lib/rappi/payload";
 
 export type Order = {
+  notice: "expired" | "accepted" | "rejected" | "cancelled" | null;
+  cancelledAt: string | null; cancellation: string | null; decisionActor: string | null;
+  takenAt: string | null; rejectedAt: string | null;
   id: string; storeId: string; externalId: string | null; state: string; firstName: string | null;
   orderId: string | null; actedBy: string | null; lastError: string | null; rejection: string | null;
   createdAt: string; updatedAt: string; deadlineAt: string | null; placeAt: string | null;
@@ -19,6 +22,21 @@ export type Order = {
 };
 export type Batch = { orders: Order[]; next: string | null; now: string; restaurantId: string };
 export const endpoint = "/api/operator/rappi/orders";
+// Identificador aleatorio por instalación y comercio. Sólo evita mostrar
+// el aviso propio. Nunca interviene en permisos ni se escribe en la URL.
+const devices = new Map<string,string>();
+export function device(restaurantId: string) {
+  const key="mesapay.rappi.device."+restaurantId;
+  const known=devices.get(key);
+  if(known) return known;
+  let id=crypto.randomUUID() as string;
+  try {
+    id=localStorage.getItem(key) || id;
+    localStorage.setItem(key,id);
+  } catch { /* con almacenamiento restringido dura esta pestaña */ }
+  devices.set(key,id);
+  return id;
+}
 export const due = (o: Order) => ["pending","unreadable"].includes(o.state) && !!o.deadlineAt;
 export const needsHelp = (o: Order) => o.state.endsWith("_review") || ["taken","ready_manual","unreadable"].includes(o.state);
 export const remaining = (o: Order, now: number) => o.deadlineAt ? Math.max(0, Math.ceil((Date.parse(o.deadlineAt) - now) / 1000)) : Infinity;
@@ -57,16 +75,17 @@ export function RappiProvider({ slug, restaurantId, children }: { slug: string; 
     lastTry.current=started;
     const all: Order[] = [];
     try {
-      let url: string | null = endpoint;
+      const active=endpoint+"?notices=1";
+      let url: string | null = active;
       while (url) {
-        const res = await fetch(url, { cache: "no-store", signal: ac.signal });
+        const res = await fetch(url, { cache: "no-store", signal: ac.signal, headers: {"X-Rappi-Device":device(restaurantId)} });
         if ([401,403,404].includes(res.status)) { setDenied(true); setData([]); return; }
         if (!res.ok) throw new Error();
         const batch: Batch = await res.json();
         if (batch.restaurantId !== restaurantId) { setDenied(true); setData([]); return; }
         all.push(...batch.orders);
         drift.current = Date.parse(batch.now) - Date.now();
-        url = batch.next ? endpoint + "?cursor=" + encodeURIComponent(batch.next) : null;
+        url = batch.next ? active + "&cursor=" + encodeURIComponent(batch.next) : null;
       }
       if (ac.signal.aborted) return;
       setNow(Date.now() + drift.current);
@@ -123,10 +142,10 @@ export function RappiProvider({ slug, restaurantId, children }: { slug: string; 
     const timer = setTimeout(refresh, next-now+100);
     return ()=>clearTimeout(timer);
   },[data,refresh]);
-  const orders = useMemo(() => (data ?? []).filter(o => !due(o) || remaining(o,now)>0)
+  const orders = useMemo(() => (data ?? []).map(o => due(o) && !remaining(o,now) ? { ...o, state:"expired", notice:"expired" as const } : o)
     .sort((a,b) => (due(a)?remaining(a,now):Infinity)-(due(b)?remaining(b,now):Infinity)), [data,now]);
-  const urgent = orders.filter(o => due(o) || needsHelp(o));
-  const chime = useNewOrderChime({ board: "rappi", scope: slug, itemIds: urgent.map(o => o.id) });
+  const urgent = orders.filter(o => due(o) || needsHelp(o) || o.notice);
+  const chime = useNewOrderChime({ board: "rappi", scope: slug, itemIds: urgent.filter(o=>due(o) || needsHelp(o)).map(o => o.id) });
   return <Context.Provider value={denied ? null : { orders, now, urgent, offline, loading: !data, restaurantId, refresh, chime }}>
     {children}
   </Context.Provider>;
@@ -158,14 +177,22 @@ export function RappiBanner() {
   const feed = useFeed();
   const t = useTranslations("rappi");
   if (!feed || (!feed.urgent.length && !feed.offline)) return null;
-  const first = feed.urgent[0];
+  const changes = feed.urgent.filter(o=>o.notice);
+  const first = feed.urgent.find(o=>due(o) || needsHelp(o));
+  const latest = changes[0];
+  const title = latest?.notice==="cancelled" ? t("noticeCancelled") : latest?.notice==="expired" ? t("noticeExpired") :
+    latest ? t(latest.notice==="accepted"?"noticeAccepted":"noticeRejected",{name:latest.decisionActor ?? t("automatic")}) : "";
   const seconds = first && due(first) ? remaining(first, feed.now) : null;
   const soon = seconds !== null && seconds <= 60;
   return <aside className={"rp-banner print:hidden" + (soon ? " is-late" : "")} data-testid="rappi-alert">
     <Link href="/operator/rappi" prefetch={false} onClick={()=>window.dispatchEvent(new Event("rappi.inbox"))}>
-      <strong role="status">{feed.offline ? t("offline") : t("new",{n:feed.urgent.length})}
+      <strong role="status">{feed.offline ? t("offline") : first ? t("new",{n:feed.urgent.filter(o=>due(o)||needsHelp(o)).length}) : t("brand")}
         {soon && <span> · {t("soon")}</span>}</strong>
       {seconds !== null && <time>{clock(seconds)}</time>}
+      {latest && <span role="status" className="rp-update">
+        {latest.externalId && "#"+latest.externalId+" · "}{title}
+        {changes.length>1 && " · "+t("noticeCount",{n:changes.length})}
+      </span>}
       <span className="rp-banner-open">{t("open")}</span><span aria-hidden>→</span>
     </Link>
     {feed.offline ? <button type="button" className="rp-sound" onClick={feed.refresh}>{t("retry")}</button> : <Sound />}

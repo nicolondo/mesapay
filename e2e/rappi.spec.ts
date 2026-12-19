@@ -46,6 +46,12 @@ test.beforeAll(async()=>{
     modifiers:[{id:"queso",type:"checkbox",label:"Adicionales",opts:["Queso costeño"]}],
   }})).id;
 });
+// Cada caso comparte el comercio, pero no los avisos de casos anteriores.
+test.beforeEach(async()=>{
+  if(!local) return;
+  for(const state of ["cancelled","rejected","ready","accepted"] as const)
+    await db.rappiOrder.updateMany({where:{storeKey,state},data:{noticeAck:state==="ready"?"accepted":state}});
+});
 test.afterAll(async()=>{
   if (restaurantId) {
     await db.user.deleteMany({where:{email:{in:[email("operator"),email("admin")]}}});
@@ -201,6 +207,8 @@ test("Bandeja, sonido, equivalencias, decisiones y cancelación por SSE",async({
   await press(bar.getByRole("button",{name:t.ack}));
   await kitchen.close();
   await page.bringToFront();
+  await state(page,"825731","cancelled");
+  await action(page,"825731",t.ack);
   await simulate("bistro","825732");
   await state(page,"825732","pending");
   await action(page,"825732",t.reject);
@@ -236,6 +244,10 @@ test("Bandeja, sonido, equivalencias, decisiones y cancelación por SSE",async({
   await db.rappiOrder.update({where:where("825736"),data:{deadlineAt:new Date(Date.now()+5000)}});
   await page.reload();
   await expect(banner).toContainText(t.soon);
+  await state(page,"825736","expired");
+  await expect(banner).toContainText(t.noticeExpired);
+  await inspect(page,"vencido",card(page,"825736"));
+  await action(page,"825736",t.ack);
   await expect(card(page,"825736")).toHaveCount(0,{timeout:10000});
   await press(page.getByRole("button",{name:t.history}));
   await state(page,"825736","expired");
@@ -249,6 +261,8 @@ test("Bandeja, sonido, equivalencias, decisiones y cancelación por SSE",async({
   await press(banner.locator("a"));
   await expect(card(page,"825739").getByRole("button",{name:t.accept})).toBeVisible();
   await simulate("cancel","825739");
+  await state(page,"825739","cancelled");
+  await action(page,"825739",t.ack);
   await expect(card(page,"825739")).toHaveCount(0);
   await page.goto("/operator/ayuda/salon-y-pedidos/pedidos-de-rappi");
   await expect(page.locator('a[href="/operator/rappi/equivalencias"]').first()).toBeVisible();
@@ -367,14 +381,16 @@ test("Al reconectar se recupera el pedido y el aviso sonoro se repite hasta aten
   const initial=await last();
   await expect.poll(last,{timeout:18500}).toBeGreaterThan(initial+12000);
   await simulate("cancel","825740");
-  await expect(page.getByTestId("rappi-alert")).toHaveCount(0,{timeout:12000});
+  await state(page,"825740","cancelled");
+  await action(page,"825740",t.ack);
+  await expect(card(page,"825740")).toHaveCount(0,{timeout:12000});
 });
 
 
 test("Historial paginado, ventas, teclado y catálogos en inglés y portugués",async({page,context})=>{
   await login(page,"operator");
   await db.rappiOrder.createMany({data:Array.from({length:51},(_,i)=>({
-    storeKey,externalId:String(600000+i),state:"rejected" as const,actedBy:"Andrea",rejection:"STORE_CLOSED",
+    storeKey,externalId:String(600000+i),state:"rejected" as const,noticeAck:"rejected",actedBy:"Andrea",rejection:"STORE_CLOSED",
     createdAt:new Date(Date.now()-86400000),
   }))});
   await page.goto(inbox);
@@ -530,4 +546,44 @@ test("Corte sostenido, reintento y versión fresca antes de confirmar",async({pa
   await press(dialog(page).getByRole("button",{name:t.retry}));
   await expect(dialog(page)).toContainText(t.conflict);
   await expect(dialog(page).locator("button[type=submit]")).toBeDisabled();
+});
+test("Decisión de otra terminal, acuse persistente y cancelación posterior",async({page,context})=>{
+  await login(page,"operator");
+  await page.goto(inbox);
+  const api="/api/operator/rappi/orders/";
+  const another=randomUUID();
+  const decide=async(id:string,action:object)=>{
+    const row=await db.rappiOrder.findFirstOrThrow({where:{storeKey,externalId:id}});
+    const res=await page.request.post(api+row.id,{data:action,headers:{"X-Rappi-Device":another}});
+    expect(res.status()).toBe(200);
+  };
+  for (const id of ["825760","825761"]) await simulate("bistro",id);
+  await state(page,"825761","pending");
+  await decide("825760",{action:"accept",minutes:15});
+  await decide("825761",{action:"reject",rejection:{reason:"STORE_CLOSED",additional_info:{}}});
+  await page.reload();
+  await state(page,"825760","accepted");
+  await state(page,"825761","rejected");
+  const notice=card(page,"825761").locator(".rp-notice");
+  await expect(notice).toContainText(t.STORE_CLOSED);
+  await expect(notice).toContainText("Andrea");
+  await expect(notice.locator("time")).toBeVisible();
+  await inspect(page,"decisiones");
+  const other=await context.newPage();
+  await other.goto(inbox);
+  await state(other,"825761","rejected");
+  await action(other,"825761",t.ack);
+  await expect(card(other,"825761")).toHaveCount(0);
+  await other.close();
+  await page.bringToFront();
+  await expect(card(page,"825761")).toHaveCount(0,{timeout:10000});
+  await action(page,"825760",t.ack);
+  await expect(card(page,"825760").locator(".rp-notice")).toHaveCount(0);
+  await expect(card(page,"825760").getByRole("button",{name:t.ready})).toBeVisible();
+  await simulate("cancel","825760");
+  await state(page,"825760","cancelled");
+  await expect(page.getByTestId("rappi-alert")).toContainText("825760");
+  await inspect(page,"cancelado");
+  await action(page,"825760",t.ack);
+  await expect(card(page,"825760")).toHaveCount(0);
 });

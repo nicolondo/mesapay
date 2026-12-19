@@ -381,6 +381,8 @@ describe("Rappi en PostgreSQL", () => {
       await simulate("cancel", "22");
       await simulate("sandbox", "23");
       await simulate("cash", "24");
+      await simulate("unreadable", "25");
+      expect((await load("25")).state).toBe("unreadable");
       expect((await load("21")).state).toBe("cancelled");
       expect((await load("22")).state).toBe("cancelled");
       expect((await load("23")).state).toBe("pending");

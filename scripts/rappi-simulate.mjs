@@ -6,8 +6,8 @@ const [variant = "sandbox", store, id] = process.argv.slice(2);
 const port = Number(process.env.RAPPI_SIM_PORT || 3300);
 const secret = process.env.RAPPI_SIM_SECRET;
 if (!secret || !Number.isInteger(port) || port < 1 || port > 65535 ||
-    !["sandbox", "reference", "cash", "scheduled", "unschedule", "cancel", "ping"].includes(variant))
-  throw new Error("RAPPI_SIM_SECRET=... node scripts/rappi-simulate.mjs sandbox|reference|cash|scheduled|unschedule|cancel|ping [store] [order]");
+    !["sandbox", "reference", "cash", "scheduled", "unschedule", "cancel", "ping", "unreadable"].includes(variant))
+  throw new Error("RAPPI_SIM_SECRET=... node scripts/rappi-simulate.mjs sandbox|reference|cash|scheduled|unschedule|cancel|ping|unreadable [store] [order]");
 const fixture = variant === "reference" ? "get-orders" : "sandbox-dev";
 const file = new URL("../integration/fixtures/rappi/anexo-pedido-" + fixture + ".json", import.meta.url);
 const sample = JSON.parse(await readFile(file, "utf8"));
@@ -28,6 +28,7 @@ if (variant === "scheduled") {
   payload.order_detail.totals = { total_order: 0, total_to_pay: 0, charges: {}, other_totals: { tip: 0 } };
   payload.order_detail.items = [{ price: 0, name: "Prueba 1", quantity: 1, sku: null }];
 }
+if (variant === "unreadable") payload.order_detail.items[0].quantity = 0;
 if (variant === "cash") {
   payload.order_detail.delivery_method = "marketplace";
   payload.order_detail.payment_method = "cash";

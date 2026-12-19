@@ -44,6 +44,8 @@ export const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("reject"), rejection }),
   z.object({ action: z.literal("ready") }),
   z.object({ action: z.literal("sync") }),
+  z.object({ action: z.literal("check"), attempt: z.uuid() }),
+  z.object({ action: z.literal("resolve"), attempt: z.uuid(), confirmed: z.boolean() }),
 ]);
 export type Action = z.infer<typeof actionSchema>;
 export type Rejection = z.infer<typeof rejection>;

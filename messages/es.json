@@ -5644,6 +5644,7 @@
     "audit_group_legal_entity_create": "Creó razón social",
     "audit_group_legal_entity_update": "Editó razón social",
     "audit_group_legal_entity_delete": "Borró razón social",
+    "audit_rappi_resolve": "Conciliación del pedido Rappi",
     "audit_ingredient_merge": "Fusionó dos insumos",
     "audit_ingredient_delete": "Eliminó un insumo",
     "shellTag": "Plataforma · Admin",

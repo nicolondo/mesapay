@@ -1,10 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { Prisma, RappiOrder, RappiStore } from "@prisma/client";
+import { getTranslations } from "next-intl/server";
+import { recordAuditEvent } from "@/lib/auditLog";
+import { staffLocaleForCountry } from "@/lib/kds/autoFireTickets";
+import { cancellation } from "./payload";
 import { db } from "@/lib/db";
 import { isModuleEnabled } from "@/lib/modules";
 import { type RappiClient, platformClient } from "./client";
 import { type Action, RappiError } from "./contract";
-import { changed, locked, toKitchen } from "./kitchen";
+import { cancel, changed, locked, toKitchen } from "./kitchen";
 
 export const tenantSelect = { enabledModules: true, suspended: true, country: true };
 export function active(store: RappiStore & { restaurant: { enabledModules: unknown; suspended: boolean } }) {
@@ -17,7 +21,80 @@ export function minutesFor(row: Pick<RappiOrder, "minMinutes" | "maxMinutes">, m
 
 export const leaseMs = 60000;
 
-async function claim(restaurantId: string, id: string, action: Action) {
+type Review = Extract<Action, { action: "resolve" | "check" }>;
+type Transition = Exclude<Action, Review>;
+
+// Proyección común para GET y POST. También recupera un intento que perdió
+// el proceso entre la reserva en PostgreSQL y la escritura de la respuesta.
+export function visibleState(row: Omit<RappiOrder, "storeKey">, now: Date) {
+  const expired = row.deadlineAt && row.deadlineAt <= now;
+  if (row.state === "pending" && expired) return "expired";
+  const stale = !row.attemptedAt || row.attemptedAt.getTime() + leaseMs <= now.getTime();
+  if (stale || row.lastError === "rappi_uncertain" || (expired && row.state !== "notifying")) {
+    if (row.state === "taking") return "take_review";
+    if (row.state === "rejecting") return "reject_review";
+    if (row.state === "notifying") return "ready_review";
+  }
+  return row.state;
+}
+
+function assertReview(row: RappiOrder, action: Review) {
+  if (row.attempt !== action.attempt || !visibleState(row, new Date()).endsWith("_review"))
+    throw new RappiError("conflict");
+  if (!row.lastError && row.attemptedAt && row.attemptedAt.getTime() + leaseMs > Date.now())
+    throw new RappiError("in_flight");
+}
+
+async function reconcile(restaurantId: string, id: string, action: Review, injected?: RappiClient) {
+  const row = await db.rappiOrder.findFirst({
+    where: { id, store: { restaurantId } },
+    include: { store: { include: { restaurant: { select: tenantSelect } } } },
+  });
+  if (!row || !active(row.store)) throw new RappiError("not_found", 404);
+  assertReview(row, action);
+  const { store } = row;
+  const events = action.action === "check"
+    ? await (injected ?? platformClient(store.restaurant.country)).events(row.externalId)
+    : [];
+  // rp_en_managing-user-orders_.txt:134-164. El orden del arreglo no es
+  // garantía cronológica. Una cancelación prevalece, la ausencia no confirma nada.
+  const cancelled = events.find(event => cancellation.has(event));
+  const evidence = row.state === "taking" ? "taken_visible_order"
+    : row.state === "notifying" ? "ready_for_pick_up" : null;
+  if (action.action === "check" && !cancelled && !(evidence && events.includes(evidence)))
+    throw new RappiError("inconclusive");
+  const confirmed = action.action === "resolve" ? action.confirmed : !cancelled;
+  const t = await getTranslations({ locale: staffLocaleForCountry(store.restaurant.country), namespace: "opAdmin" });
+  const sync = await db.$transaction(async tx => {
+    const current = await locked(tx, id);
+    assertReview(current, action);
+    const now = new Date();
+    const fallback = current.deadlineAt && current.deadlineAt <= now ? "expired"
+      : current.items === null ? "unreadable" : "pending";
+    const data: Prisma.RappiOrderUpdateInput = !confirmed
+      ? { state: current.state === "notifying" ? "accepted" : fallback }
+      : current.state === "taking" ? { state: "taken", takenAt: now }
+      : current.state === "rejecting" ? { state: "rejected", rejectedAt: now }
+      : { state: "ready", readyAt: now };
+    if (cancelled) await cancel(tx, restaurantId, current, cancelled);
+    else await tx.rappiOrder.update({ where: { id }, data: {
+      ...data, attempt: null,
+      lastError: !confirmed && current.state === "notifying" && current.readyAttempts >= 3 ? "ready_limit" : null,
+    } });
+    await recordAuditEvent({
+      restaurantId, target: { type: "RappiOrder", id }, kind: "rappi.resolve",
+      summary: t("audit_rappi_resolve") + " #" + current.externalId,
+      diff: { before: { state: current.state, attempt: current.attempt },
+        after: { state: cancelled ? "cancelled" : data.state, confirmed, source: action.action, cancelled } },
+    }, tx);
+    await changed(tx, restaurantId, id);
+    return !cancelled && data.state === "taken";
+  });
+  if (sync) return act(restaurantId, id, { action: "sync" }, injected);
+  return db.rappiOrder.findUniqueOrThrow({ where: { id }, select: { id: true, state: true, orderId: true } });
+}
+
+async function claim(restaurantId: string, id: string, action: Transition) {
   return db.$transaction(async tx => {
     const match = await tx.rappiOrder.findFirst({ where: { id, store: { restaurantId } }, select: { storeKey: true } });
     if (!match) throw new RappiError("not_found", 404);
@@ -35,7 +112,8 @@ async function claim(restaurantId: string, id: string, action: Action) {
     const state = ready ? "notifying" : action.action === "accept" ? "taking" : "rejecting";
     // Un corte de proceso deja el intento durable. Sólo se puede retomar la misma
     // decisión tras la concesión, nunca convertir una aceptación incierta en rechazo.
-    const retry = row.state === state && row.attemptedAt && now.getTime() - row.attemptedAt.getTime() >= leaseMs;
+    const retry = row.state === state && ((ready && !!row.lastError) ||
+      (row.attemptedAt && now.getTime() - row.attemptedAt.getTime() >= leaseMs));
     if (!retry && row.state !== (ready ? "accepted" : "pending")) throw new RappiError("conflict");
     if (!ready && (!row.deadlineAt || row.deadlineAt <= now)) {
       if (!retry) {
@@ -66,7 +144,10 @@ async function claim(restaurantId: string, id: string, action: Action) {
   });
 }
 
-export async function act(restaurantId: string, id: string, action: Action, injected?: RappiClient) {
+export async function act(restaurantId: string, id: string, action: Action, injected?: RappiClient):
+  Promise<Pick<RappiOrder, "id" | "state" | "orderId">> {
+  if (action.action === "resolve" || action.action === "check")
+    return reconcile(restaurantId, id, action, injected);
   const claimed = await claim(restaurantId, id, action);
   if (!claimed) throw new RappiError("expired");
   const { store, row, attempt } = claimed;
@@ -82,12 +163,13 @@ export async function act(restaurantId: string, id: string, action: Action, inje
     }
     const now = new Date();
     const ready = action.action === "ready";
-    const uncertain = failure && (failure.code === "rappi_uncertain" || row.state === "taking" || row.state === "rejecting");
+    const uncertain = failure && (failure.code === "rappi_uncertain" || failure.code === "rappi_transition"
+      || row.state === "taking" || row.state === "rejecting" || row.state === "notifying");
     const data: Prisma.RappiOrderUpdateManyMutationInput = failure
       ? {
         lastError: uncertain ? "rappi_uncertain" : failure.code,
         // Ante un timeout de take/reject conservar dirección del intento.
-        state: ready ? "accepted" : uncertain ? undefined : row.deadlineAt! <= now ? "expired" : "pending",
+        state: uncertain ? undefined : ready ? "accepted" : row.deadlineAt! <= now ? "expired" : row.state,
       }
       : action.action === "accept" ? { state: "taken", takenAt: now }
       : ready ? { state: "ready", readyAt: now }

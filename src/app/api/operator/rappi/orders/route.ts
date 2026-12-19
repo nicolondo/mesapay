@@ -3,7 +3,7 @@ import { secureApi } from "@/lib/secureApi";
 import { operator, respond } from "@/lib/rappi/api";
 import { loadMappings } from "@/lib/rappi/kitchen";
 import { type Item } from "@/lib/rappi/payload";
-import { leaseMs } from "@/lib/rappi/orders";
+import { leaseMs, visibleState } from "@/lib/rappi/orders";
 
 export const GET = secureApi(async (req: Request) => respond(async () => {
   const query = new URL(req.url).searchParams;
@@ -21,15 +21,16 @@ export const GET = secureApi(async (req: Request) => respond(async () => {
         ] }),
         ...(cursor ? { id: { lt: cursor } } : {}),
       },
-      orderBy: { id: "desc" }, take: 51, omit: { storeKey: true, attempt: true },
+      orderBy: { id: "desc" }, take: 51, omit: { storeKey: true },
       include: { store: { select: { storeId: true } } },
     }),
     loadMappings(db, restaurantId),
   ]);
   const orders = rows.slice(0, 50).map(({ store, ...o }) => {
+    const state = visibleState(o, now);
     return {
       ...o, storeId: store.storeId,
-      state: o.state === "pending" && o.deadlineAt && o.deadlineAt <= now ? "expired" : o.state,
+      state, attempt: state.endsWith("_review") ? o.attempt : null,
       retryAt: o.attemptedAt && ["taking", "rejecting", "notifying"].includes(o.state)
         ? new Date(o.attemptedAt.getTime() + leaseMs) : null,
       items: o.orderId ? o.items : ((o.items ?? []) as Item[]).map(line => map(line).snapshot),

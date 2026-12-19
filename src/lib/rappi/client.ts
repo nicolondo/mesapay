@@ -5,6 +5,7 @@ export interface RappiClient {
   take(store: string, order: string, minutes: number): Promise<void>;
   reject(store: string, order: string, rejection: Rejection): Promise<void>;
   ready(store: string, order: string): Promise<void>;
+  events(order: string): Promise<string[]>;
   orders(store: string): Promise<unknown[]>;
 }
 
@@ -13,6 +14,13 @@ const domains: Record<string, string> = {
   CO: "api.rappi.com.co", MX: "api.rappi.com.mx", BR: "api.rappi.com.br",
   AR: "api.rappi.com.ar", PE: "api.rappi.pe", CL: "api.rappi.cl",
   EC: "api.rappi.com.ec", CR: "api.rappi.co.cr", UY: "api.rappi.com.uy",
+};
+
+// Historial v2 (rp_en_getting-started.txt:33-52). No es el host del API RESTS.
+const historyDomains: Record<string, string> = {
+  CO: "services.rappi.com", MX: "services.mxgrability.rappi.com", BR: "services.rappi.com.br",
+  AR: "services.rappi.com.ar", PE: "services.rappi.pe", CL: "services.rappi.cl",
+  EC: "services.rappi.com.ec", CR: "services.rappi.co.cr", UY: "services.rappi.com.uy",
 };
 
 type Token = { value: string; until: number };
@@ -32,7 +40,7 @@ export function httpClient(cfg: Config, send: typeof fetch): RappiClient {
   let loading: Promise<Token> | undefined;
 
   async function login(): Promise<Token> {
-    // Sólo obtener credenciales es repetible. No repetir mutaciones ni el GET que consume READY.
+    // Obtener credenciales es repetible. No repetir mutaciones ni el GET que consume READY.
     for (let i = 0; i < 3; i++) {
       if (i) await new Promise(resolve => setTimeout(resolve, 100 * 2 ** (i - 1)));
       try {
@@ -54,6 +62,10 @@ export function httpClient(cfg: Config, send: typeof fetch): RappiClient {
 
   async function request(method: string, store: string, suffix = "", body?: unknown) {
     const url = base + "orders/v1/stores/" + externalId.parse(store) + "/orders" + suffix;
+    return authorized(url, method, body);
+  }
+
+  async function authorized(url: string, method: string, body?: unknown) {
     for (let auth = 0; auth < 2; auth++) {
       if (!token || token.until <= Date.now()) {
         loading ??= login().finally(() => { loading = undefined; });
@@ -69,7 +81,9 @@ export function httpClient(cfg: Config, send: typeof fetch): RappiClient {
         if (current === token) token = undefined;
         continue;
       }
-      if (res.status === 200 || (suffix.endsWith("/reject") && res.status === 202)) return res;
+      if (res.status === 200 || (url.endsWith("/reject") && res.status === 202)) return res;
+      // RESTS sólo documenta "Invalid state transition", no prueba un take.
+      if (method !== "GET" && res.status === 400) throw new RappiError("rappi_transition", 502);
       if (res.status >= 400 && res.status < 500 && res.status !== 408)
         throw new RappiError("rappi_refused", 502);
       throw new RappiError("rappi_uncertain", 502);
@@ -89,6 +103,16 @@ export function httpClient(cfg: Config, send: typeof fetch): RappiClient {
     async ready(store, order) {
       await request("POST", store, path(order) + "/ready-for-pickup");
     },
+    async events(order) {
+      const host = cfg.mode === "dev" ? "microservices.dev.rappi.com" : historyDomains[cfg.country.toUpperCase()];
+      if (!host) throw new RappiError("rappi_not_configured", 503);
+      const url = "https://" + host + "/api/v2/restaurants-integrations-public-api/orders" + path(order) + "/events";
+      const res = await authorized(url, "GET");
+      const data: unknown = await res.json().catch(() => null);
+      if (!Array.isArray(data) || data.some(e => typeof e?.event !== "string"))
+        throw new RappiError("rappi_bad_response", 502);
+      return data.map(e => e.event);
+    },
     async orders(store) {
       const res = await request("GET", store);
       const data: unknown = await res.json().catch(() => null);
@@ -102,7 +126,7 @@ const clients = new Map<string, RappiClient>();
 export function platformClient(country: string | null): RappiClient {
   const mode = env.RAPPI_MODE;
   if (mode === "mock" && env.NODE_ENV !== "production") {
-    return { async take() {}, async reject() {}, async ready() {}, async orders() { return []; } };
+    return { async take() {}, async reject() {}, async ready() {}, async events() { return []; }, async orders() { return []; } };
   }
   if (env.NODE_ENV !== "production" || mode === "mock" || mode === "off" || !country)
     throw new RappiError("rappi_not_configured", 503);

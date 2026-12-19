@@ -5644,6 +5644,7 @@
     "audit_group_legal_entity_create": "Created legal entity",
     "audit_group_legal_entity_update": "Edited legal entity",
     "audit_group_legal_entity_delete": "Deleted legal entity",
+    "audit_rappi_resolve": "Rappi order reconciliation",
     "audit_ingredient_merge": "Merged two ingredients",
     "audit_ingredient_delete": "Deleted an ingredient",
     "shellTag": "Platform · Admin",

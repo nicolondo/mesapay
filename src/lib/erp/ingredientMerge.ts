@@ -285,7 +285,14 @@ async function applyPlan(tx: Tx, a: Row, b: Row, plan: ReturnType<typeof planMer
   // primary if B has none. Never unset A.barcode: its trigger removes it.
   await tx.supplierInvoiceAlias.updateMany({ where, data });
   await tx.ingredientBarcode.updateMany({ where, data });
-  const moved = await tx.stockMovement.updateManyAndReturn({ where, data, select: { id: true } });
+  // Both assignments read the old row. A → B → C keeps A on its own
+  // movements and assigns B only to rows that originated on B.
+  await tx.$executeRaw`
+    UPDATE "StockMovement"
+    SET "ingredientId" = ${b.id},
+        "mergedFromIngredientId" = COALESCE("mergedFromIngredientId", "ingredientId")
+    WHERE "restaurantId" = ${a.restaurantId} AND "ingredientId" = ${a.id}
+  `;
   if (a.stockLevel) {
     if (b.stockLevel) {
       await tx.stockLevel.update({ where: data, data: plan.preview.result });
@@ -295,7 +302,6 @@ async function applyPlan(tx: Tx, a: Row, b: Row, plan: ReturnType<typeof planMer
     }
   }
   await tx.ingredient.delete({ where: { id: a.id } });
-  return moved;
 }
 
 async function transact(tx: Tx, { restaurantId, sourceId, targetId, confirm }: Args) {
@@ -349,14 +355,9 @@ async function transact(tx: Tx, { restaurantId, sourceId, targetId, confirm }: A
   if (!user) throw new MergeError("actor");
   const event = { sourceId, sourceName: a.name, targetId, targetName: b.name,
     at: new Date().toISOString(), actor: user.name || user.id, token: preview.token };
-  const moved = await applyPlan(tx, a, b, plan);
-  // A → B → C: rows first recorded on A keep that name. Store each id
-  // only once, never infer ownership from timestamps or overwrite notes.
-  const earlier = mergeEvents(a.mergeHistory);
-  const attributed = new Set(earlier.flatMap((e) => e.movementIds ?? []));
-  const movementIds = moved.map((m) => m.id).filter((id) => !attributed.has(id));
+  await applyPlan(tx, a, b, plan);
   await tx.ingredient.update({ where: { id: targetId }, data: {
-    mergeHistory: [{ ...event, movementIds }, ...mergeEvents(b.mergeHistory), ...earlier],
+    mergeHistory: [event, ...mergeEvents(b.mergeHistory), ...mergeEvents(a.mergeHistory)],
     barcode: b.barcode ?? a.barcode,
     referencePriceCents: b.referencePriceCents ?? a.referencePriceCents,
     sku: b.sku ?? a.sku,

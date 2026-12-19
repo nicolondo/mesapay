@@ -1,6 +1,8 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { db } from "../src/lib/db";
+import { GET as catalog, POST as createIngredient } from "../src/app/api/operator/ingredients/route";
+import { PATCH as editIngredient } from "../src/app/api/operator/ingredients/[id]/route";
 import { POST } from "../src/app/api/operator/ingredients/[id]/merge/route";
 import { PATCH as editPrice } from "../src/app/api/operator/supplier-items/[id]/route";
 import { POST as returnCredit } from "../src/app/api/operator/supplier-credit-notes/route";
@@ -143,7 +145,9 @@ describe("ingredient merge in PostgreSQL", () => {
     expect(await db.ingredient.findUnique({ where: { id: b.id } })).toMatchObject({ barcode: b.barcode, reorderPointBase: 1000 });
     const where = { ingredientId: b.id };
     expect(await db.stockLevel.findMany({ where: { restaurantId } })).toMatchObject([preview.result]);
-    expect(await db.stockMovement.findMany({ where: { restaurantId }, orderBy: { id: "asc" } })).toEqual(movements.map((r) => ({ ...r, ...where })));
+    expect(await db.stockMovement.findMany({ where: { restaurantId }, orderBy: { id: "asc" } })).toEqual(movements.map((r) => ({
+      ...r, ...where, mergedFromIngredientId: r.ingredientId === a.id ? a.id : null,
+    })));
     const ledger = await readLedgerInSnapshot(db, { restaurantId, ingredientId: b.id });
     expect(ledger).toMatchObject({ ingredient: { qtyBase: 2250, merges: [{ actor: "Lina", sourceName: a.name }] },
       movements: [{ balanceAfterBase: 2250 }, { balanceAfterBase: 750 }] });
@@ -186,6 +190,96 @@ describe("ingredient merge in PostgreSQL", () => {
     expect(result.preview.result).toEqual({ qtyBase: qa + qb, totalValueCents: va + vb });
     expect(await db.stockLevel.findMany({ where: { restaurantId: scope.id } })).toMatchObject([{ ingredientId: b.id, ...result.preview.result }]);
   });
+
+  it("keeps mergeHistory out of catalog, creation and PATCH responses", async () => {
+    const created = await createIngredient(request({ name: "Pimienta negra", measureKind: "mass" }));
+    expect(created.status).toBe(201);
+    expect.soft((await created.json()).ingredient).not.toHaveProperty("mergeHistory");
+    expect((await execute(await review())).ok).toBe(true);
+    const list = await catalog(new Request("http://localhost/api/operator/ingredients"));
+    expect(list.status).toBe(200);
+    const { ingredients } = await list.json();
+    expect(ingredients).toHaveLength(2);
+    for (const row of ingredients) expect.soft(row).not.toHaveProperty("mergeHistory");
+    const patched = await editIngredient(request({ notes: "Bar" }), { params: Promise.resolve({ id: b.id }) });
+    expect(patched.status).toBe(200);
+    const { ingredient: saved } = await patched.json();
+    expect(saved).toMatchObject({ id: b.id, notes: "Bar" });
+    expect(saved).not.toHaveProperty("mergeHistory");
+  });
+
+  it("keeps a constant-size event and paginated origins after 50,000 movements and a chained merge", async () => {
+    const restaurantId = scope.id;
+    // Same length ids and names for the zero-movement control and the large merge.
+    const left = await ingredient("Syrope Caramelo 750 ml");
+    const right = await ingredient("Sirope de caramelo");
+    const c = await ingredient("Jarabe de avellana");
+    const historySize = async (id: string) => {
+      const row = await db.ingredient.findUniqueOrThrow({ where: { id }, select: { mergeHistory: true } });
+      return Buffer.byteLength(JSON.stringify(row.mergeHistory));
+    };
+    expect((await post(left.id, right.id, await review(left.id, right.id))).ok).toBe(true);
+    const emptyBytes = await historySize(right.id);
+    await db.ingredient.createMany({ data: Array.from({ length: 716 }, (_, i) => ({
+      restaurantId, name: "Especia " + i, measureKind: "mass" as const,
+    })) });
+    const size = 50_000;
+    await db.$executeRaw`INSERT INTO "StockMovement"
+      (id, "restaurantId", "ingredientId", kind, "qtyBase", "valueCents", "createdAt")
+      SELECT ${a.id} || '_' || lpad(n::text, 5, '0'), ${restaurantId}, ${a.id}, 'purchase_in', 1, 4800,
+        TIMESTAMP '2020-01-01' + n * INTERVAL '1 millisecond'
+      FROM generate_series(1, ${size}::int) AS n`;
+    await db.stockLevel.create({ data: { restaurantId, ingredientId: a.id, qtyBase: size, totalValueCents: size * 4800 } });
+    await stock(b.id, 2, 9600);
+    await stock(c.id, 3, 14400);
+    const payload = async () => {
+      const list = await catalog(new Request("http://localhost/api/operator/ingredients"));
+      const patch = await editIngredient(request({ notes: null }), { params: Promise.resolve({ id: b.id }) });
+      expect([list.status, patch.status]).toEqual([200, 200]);
+      const text = await list.text();
+      return { rows: JSON.parse(text).ingredients.length, listBytes: Buffer.byteLength(text), patchBytes: Buffer.byteLength(await patch.text()) };
+    };
+    const before = await payload();
+    const start = performance.now();
+    const token = await review();
+    const reviewed = performance.now();
+    const result = await execute(token);
+    const finished = performance.now();
+    expect(result).toMatchObject({ ok: true, preview: { moved: { movements: size } } });
+    const after = await payload();
+    const mergedBytes = await historySize(b.id);
+    console.info("MERGE_50000", JSON.stringify({ before, after, emptyBytes, mergedBytes,
+      previewMs: Math.round(reviewed - start), confirmMs: Math.round(finished - reviewed) }));
+    expect([before.rows, after.rows]).toEqual([720, 719]);
+    expect.soft(mergedBytes).toBe(emptyBytes);
+    expect.soft(after.listBytes).toBeLessThan(before.listBytes);
+    expect.soft(after.patchBytes).toBe(before.patchBytes);
+    const checkPages = async (ingredientId: string, firstNames: (string | undefined)[]) => {
+      const page = async (cursor?: string) => {
+        const data = await readLedgerInSnapshot(db, { restaurantId, ingredientId, cursor });
+        if (!data || data === "invalid_cursor") throw new Error("Missing ledger page");
+        return data;
+      };
+      const first = await page();
+      expect(first.movements).toHaveLength(30);
+      expect(first.movements.map((m) => m.originName)).toEqual([...firstNames, ...Array(30 - firstNames.length).fill(a.name)]);
+      expect(first.nextCursor).toBeTruthy();
+      const second = await page(first.nextCursor);
+      expect(second.movements).toHaveLength(30);
+      expect(second.movements.every((m) => m.originName === a.name)).toBe(true);
+      const tail = await page(a.id + "_00021");
+      expect(tail.nextCursor).toBeUndefined();
+      expect(tail.movements).toHaveLength(20);
+      expect(tail.movements.every((m, i) => m.originName === a.name && m.balanceAfterBase === 20 - i)).toBe(true);
+    };
+    await checkPages(b.id, [undefined]);
+    expect((await post(b.id, c.id, await review(b.id, c.id))).ok).toBe(true);
+    await checkPages(c.id, [undefined, b.name]);
+    const counts = await db.stockMovement.groupBy({ by: ["mergedFromIngredientId"],
+      where: { restaurantId, ingredientId: c.id }, _count: { _all: true } });
+    expect(counts.map((g) => [g.mergedFromIngredientId, g._count._all])).toEqual(
+      expect.arrayContaining([[a.id, size], [b.id, 1], [null, 1]]));
+  }, 60_000);
 
   it("warns about reclassification with both categories and keeps the destination category", async () => {
     const setCategory = (id: string, category: string) => db.ingredient.update({ where: { id }, data: { category } });

@@ -5,9 +5,6 @@ import { z } from "zod";
 const event = z.object({
   sourceId: z.string(), sourceName: z.string(),
   targetId: z.string(), targetName: z.string(),
-  // Ids only for rows originally recorded on this source. Events before
-  // per-row attribution still provide their former names and merge notice.
-  movementIds: z.array(z.string()).optional(),
   at: z.string().datetime(), actor: z.string(), token: z.string(),
 });
 export type MergeEvent = z.infer<typeof event>;

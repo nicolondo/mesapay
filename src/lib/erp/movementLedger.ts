@@ -187,11 +187,7 @@ export async function loadLedgerPage(client: LedgerClient, args: LedgerArgs) {
   });
   const movements = page.slice(0, LEDGER_PAGE_SIZE);
   const merges = mergeEvents(ingredient.mergeHistory);
-  const pageIds = new Set(movements.map((m) => m.id));
-  const origins = new Map<string, string>();
-  for (const { sourceName, movementIds } of merges) {
-    for (const id of movementIds ?? []) if (pageIds.has(id)) origins.set(id, sourceName);
-  }
+  const origins = new Map(merges.map((e) => [e.sourceId, e.sourceName]));
   const nextCursor = page.length > LEDGER_PAGE_SIZE ? movements[movements.length - 1].id : undefined;
   const balances = await balancesAfter(client, restaurantId, ingredientId, movements);
   const tenant = await client.restaurant.findUnique({ where: { id: restaurantId }, select: { enabledModules: true } });
@@ -205,9 +201,9 @@ export async function loadLedgerPage(client: LedgerClient, args: LedgerArgs) {
       qtyBase: ingredient.stockLevel?.qtyBase ?? 0,
       totalValueCents: ingredient.stockLevel?.totalValueCents ?? 0,
     },
-    movements: movements.map(({ purchaseOrder, supplierCreditNote, order, stockCount, productionBatch, ...movement }) => ({
+    movements: movements.map(({ purchaseOrder, supplierCreditNote, order, stockCount, productionBatch, mergedFromIngredientId, ...movement }) => ({
       ...movement,
-      originName: origins.get(movement.id),
+      originName: mergedFromIngredientId ? origins.get(mergedFromIngredientId) : undefined,
       balanceAfterBase: balances.get(movement.id) ?? null,
       document: movementDocument({ purchaseOrder, supplierCreditNote, order, stockCount, productionBatch }, tenant?.enabledModules),
     })),

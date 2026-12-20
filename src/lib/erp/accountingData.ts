@@ -1,3 +1,4 @@
+import { accountingOrders, accountingStock, taxOrdersFilter } from "@/lib/rappi/policy";
 // Capa de datos de contabilidad (ERP B2): agrega ventas, CMV real del
 // ledger (A4), mermas, gastos y compras del mes y se los pasa a la
 // lógica pura de src/lib/erp/accounting.ts. Compartida por el P&L del
@@ -121,6 +122,7 @@ async function computeCategoryBreakdown(
     where: {
       order: {
         restaurantId,
+        ...accountingOrders,
         status: "paid",
         paidAt: { gte: range.from, lt: range.to },
       },
@@ -194,6 +196,7 @@ async function computeCategoryBreakdown(
       by: ["ingredientId"],
       where: {
         restaurantId,
+        ...accountingStock,
         kind: "sale_consumption",
         createdAt: { gte: range.from, lt: range.to },
       },
@@ -261,7 +264,7 @@ export async function computeMonthPnl(
       },
     }),
     db.order.aggregate({
-      where: { restaurantId, paidAt: { gte: range.from, lt: range.to } },
+      where: { restaurantId, ...accountingOrders, paidAt: { gte: range.from, lt: range.to } },
       _sum: { subtotalCents: true, discountCents: true, tipCents: true, taxCents: true },
     }),
     // El impuesto incluido, las notas crédito y las devoluciones salen del
@@ -275,6 +278,7 @@ export async function computeMonthPnl(
       by: ["kind"],
       where: {
         restaurantId,
+        ...accountingStock,
         kind: { in: ["sale_consumption", "waste", "purchase_in"] },
         createdAt: { gte: range.from, lt: range.to },
       },
@@ -585,6 +589,7 @@ async function computeSalesTaxSummary(
   range: MonthRange,
 ): Promise<TaxSummary["sales"]> {
   const paidInMonth = {
+    ...taxOrdersFilter,
     status: "paid" as const,
     paidAt: { gte: range.from, lt: range.to },
   };
@@ -767,7 +772,7 @@ export async function loadSalesBook(restaurantId: string, range: MonthRange) {
   const [creditNotes, orders] = await Promise.all([
     loadSalesBookCreditNotes(restaurantId, range),
     db.order.findMany({
-      where: { restaurantId, paidAt: { gte: range.from, lt: range.to } },
+      where: { restaurantId, ...accountingOrders, paidAt: { gte: range.from, lt: range.to } },
       orderBy: { paidAt: "asc" },
       select: {
         id: true,
@@ -942,7 +947,7 @@ export async function loadSalesPostingOrders(
   range: MonthRange,
 ): Promise<SalesPostingOrder[]> {
   const orders = await db.order.findMany({
-    where: { restaurantId, paidAt: { gte: range.from, lt: range.to } },
+    where: { restaurantId, ...accountingOrders, paidAt: { gte: range.from, lt: range.to } },
     orderBy: { paidAt: "asc" },
     select: {
       paidAt: true,
@@ -983,6 +988,7 @@ export async function loadCogsBook(restaurantId: string, range: MonthRange) {
     by: ["ingredientId"],
     where: {
       restaurantId,
+      ...accountingStock,
       kind: "sale_consumption",
       createdAt: { gte: range.from, lt: range.to },
     },

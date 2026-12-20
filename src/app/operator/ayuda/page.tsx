@@ -1,3 +1,4 @@
+import { helpAccess } from "./access";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getLocale, getTranslations } from "next-intl/server";
@@ -41,8 +42,9 @@ export default async function AyudaPage({
   const locale = (await getLocale()) as Locale;
   const t = await getTranslations("help");
 
-  const categories = visibleHelpCategories(locale);
-  const index = buildHelpSearchIndex(locale);
+  const allowed = await helpAccess();
+  const categories = visibleHelpCategories(locale).map(c => ({ ...c, articles: c.articles.filter(a => allowed(a.slug)) }));
+  const index = buildHelpSearchIndex(locale).filter(a => allowed(a.s));
   const suggestions = categories
     .slice(0, 6)
     .map((c) => ({ c: c.id, s: c.articles[0].slug, t: c.articles[0].title }));

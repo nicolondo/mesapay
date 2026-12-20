@@ -20,6 +20,7 @@ export type ModuleSlug =
   | "accounting" // B2 — gastos, libros operativos, P&L, export contable
   | "production" // A5 — batches de sub-recetas (traslados descartados)
   | "staff" // C1 — horarios, asistencia, costo laboral
+  | "rappi"
   | "vouchers"; // Bonos empresariales: emisión, link de pago, redención, corte
 
 export type ModuleConfig = {
@@ -68,6 +69,7 @@ export const MODULE_CATALOG: ModuleConfig[] = [
   // aceptados. La parte fiscal (factura al emitir vs. anticipo) queda
   // pendiente del contador: VoucherBatch.fiscalTreatment = pending.
   { slug: "vouchers", shipped: true },
+  { slug: "rappi", shipped: true },
 ];
 
 export const MODULE_SLUGS = MODULE_CATALOG.map((m) => m.slug);

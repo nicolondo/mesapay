@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { RappiBadge } from "./rappi/live";
 import { BoardDot, BOARD_BY_HREF, useAnyBoardAlert } from "./BoardDot";
 import type { BoardActivity } from "./boardActivity";
 import { AppDialog } from "@/components/ui/AppDialog";
@@ -415,6 +416,7 @@ function RailLink({
       <Icon name={routeIcon(href)} className="shrink-0 opacity-80" />
       <span className="relative inline-flex items-center">
         {label}
+        {href === "/operator/rappi" && <RappiBadge />}
         {boardKey && boardActivity && (
           <BoardDot
             boardKey={boardKey}

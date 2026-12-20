@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { bogotaBusinessDateIso } from "@/lib/bogota";
+import { protectRappi } from "./rappi";
 import { BackupError } from "./errors";
 import { deserializeRow, type SnapshotRow } from "./serialize";
 import { createBackup } from "./service";
@@ -248,10 +249,13 @@ async function restoreInTransaction(
 
   const models = new Map(tenantModels().map((m) => [m.name, m]));
   const order = topologicalOrder();
+  const live = await protectRappi(tx, restaurantId, data.tables);
 
   for (const name of order.delete) {
     const model = models.get(name)!;
-    await delegate(tx, model).deleteMany({ where: ownerWhere(model, restaurantId) });
+    const where = ownerWhere(model, restaurantId);
+    const keep = live?.keep.get(name);
+    await delegate(tx, model).deleteMany({ where: keep ? { AND: [where, { NOT: keep }] } : where });
   }
 
   const restored: Record<string, number> = {};
@@ -289,6 +293,7 @@ async function restoreInTransaction(
     restored[name] = rows.length;
   }
 
+  await live?.relink();
   await updateRestaurantRow(tx, restaurantId, data.restaurant);
   return { restored, pruned };
 }

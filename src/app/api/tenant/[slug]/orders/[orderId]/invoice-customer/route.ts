@@ -1,3 +1,4 @@
+import { RAPPI_POLICY } from "@/lib/rappi/policy";
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -77,6 +78,7 @@ async function POSTHandler(
   const order = await db.order.findFirst({
     where: { id: orderId, restaurantId: tenant.id },
     select: {
+      isRappi: true,
       status: true,
       paidAt: true,
       simpleInvoice: { select: { id: true } },
@@ -85,6 +87,9 @@ async function POSTHandler(
   });
   if (!order) return NextResponse.json({ error: "order_not_found" }, { status: 404 });
   // Facturada antes de cobrar: el adquiriente ya está en la factura.
+  if (order.isRappi && !RAPPI_POLICY.invoice) {
+    return NextResponse.json({ error: "rappi_managed" }, { status: 409 });
+  }
   const preInvoiced = !!order.simpleInvoice && order.status !== "paid";
   if (preInvoiced || !orderAcceptsLookup(order, order.invoiceRequests.length > 0)) {
     return NextResponse.json({ error: "order_closed" }, { status: 409 });

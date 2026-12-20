@@ -2,7 +2,8 @@
 
 import { displayOrderCode } from "@/lib/orderCode";
 import { ticketDestinationOf } from "@/lib/print/ticketDestination";
-import { useEffect, useRef, useState } from "react";
+import { useVisibleEventSource } from "@/lib/useVisibleEventSource";
+import { useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { roleLabelKey } from "@/lib/orders/placedBy";
@@ -13,6 +14,7 @@ type Station = "kitchen" | "bar";
 type Tr = (key: string, values?: Record<string, string | number>) => string;
 
 type Ticket = {
+  isRappi?: boolean;
   restaurantName: string;
   paperWidthMm: number;
   station: Station;
@@ -67,6 +69,7 @@ export function PrintListener({
   availableSubStations: string[];
 }) {
   const t = useTranslations("opPrint");
+  const tr = useTranslations("rappi");
   // Etiquetas de rol ("Mesero", "Administrador"…) para la línea de quién
   // montó la ronda: viven en `kitchen`, el namespace de los tableros.
   const tk = useTranslations("kitchen");
@@ -77,66 +80,54 @@ export function PrintListener({
   // Coalesce events: if the same round fires twice in quick succession
   // (e.g. SSE arrives + we re-process on tab focus), we don't print
   // duplicates. The key is `${roundId}-${station}-${sub ?? ""}`.
+  // Sólo avisar en la pestaña que imprimió la ronda. Conservar el destino
+  // durante esta sesión, sin notas de cocina ni datos de los clientes.
+  const printedRappi = useRef(new Map<string, Ticket | null>());
   const recentlyPrintedRef = useRef<Set<string>>(new Set());
 
-  useEffect(() => {
-    if (!stationEnabled) return;
-
-    // Visibility-aware: el EventSource sólo vive con la pestaña visible.
-    // Sobre HTTP/1.1 (cap ~6 conexiones/dominio) un SSE en background
-    // consume un socket para siempre y cuelga al resto de la app.
-    let es: EventSource | null = null;
-
-    function open() {
-      if (es) return;
-      es = new EventSource(`/api/tenant/${tenantSlug}/events`);
-      es.addEventListener("open", () => setConnected(true));
-      es.addEventListener("error", () => setConnected(false));
-      es.addEventListener("message", (msg) => {
-        try {
-          const data = JSON.parse(msg.data);
-          if (data?.type !== "ticket.printable") return;
-          if (data.station !== station) return;
-          // Sub-station filter: when this printer is bound to a specific
-          // sub, only fire on matching events. When this printer is the
-          // "all bar" view (no sub configured here), fire on everything.
-          if (barSubStation !== null && data.barSubStation !== barSubStation)
-            return;
-          const dedupeKey = `${data.roundId}-${station}-${data.barSubStation ?? ""}`;
-          if (recentlyPrintedRef.current.has(dedupeKey)) return;
-          recentlyPrintedRef.current.add(dedupeKey);
-          // Forget the dedupe key after a few seconds — long enough to
-          // swallow SSE duplicates, short enough that reordering a kitchen
-          // ticket later still prints.
-          setTimeout(
-            () => recentlyPrintedRef.current.delete(dedupeKey),
-            15_000,
-          );
-          printTicket(data.roundId, data.barSubStation);
-        } catch {
-          /* ignore malformed events */
+  useVisibleEventSource(`/api/tenant/${tenantSlug}/events`, es => {
+    es.addEventListener("error", () => setConnected(false));
+    es.addEventListener("message", (msg) => {
+      try {
+        const data = JSON.parse(msg.data);
+        if (data?.type === "order.round_cancelled" && data.rappi) {
+          const original = printedRappi.current.get(data.roundId);
+          remember(data.roundId, null);
+          if (original) renderAndPrint(original, tr("cancelPrint"));
+          return;
         }
-      });
-    }
-    function close() {
-      if (!es) return;
-      es.close();
-      es = null;
-      setConnected(false);
-    }
-    function onVisibility() {
-      if (document.visibilityState === "visible") open();
-      else close();
-    }
+        if (data?.type !== "ticket.printable") return;
+        if (data.station !== station) return;
+        // Sub-station filter: when this printer is bound to a specific
+        // sub, only fire on matching events. When this printer is the
+        // "all bar" view (no sub configured here), fire on everything.
+        if (barSubStation !== null && data.barSubStation !== barSubStation)
+          return;
+        const dedupeKey = `${data.roundId}-${station}-${data.barSubStation ?? ""}`;
+        if (recentlyPrintedRef.current.has(dedupeKey)) return;
+        recentlyPrintedRef.current.add(dedupeKey);
+        // Forget the dedupe key after a few seconds — long enough to
+        // swallow SSE duplicates, short enough that reordering a kitchen
+        // ticket later still prints.
+        setTimeout(
+          () => recentlyPrintedRef.current.delete(dedupeKey),
+          15_000,
+        );
+        printTicket(data.roundId, data.barSubStation);
+      } catch {
+        /* ignore malformed events */
+      }
+    });
+  }, () => setConnected(true), {
+    enabled: stationEnabled,
+    scope: JSON.stringify([station,barSubStation]),
+  });
 
-    if (document.visibilityState === "visible") open();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      close();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tenantSlug, station, barSubStation, stationEnabled]);
+  function remember(id: string, ticket: Ticket | null) {
+    const cache = printedRappi.current;
+    if (cache.size >= 500) cache.delete(cache.keys().next().value!);
+    cache.set(id,ticket);
+  }
 
   async function printTicket(roundId: string, sub: string | null) {
     const qs = new URLSearchParams({ roundId, station });
@@ -145,6 +136,11 @@ export function PrintListener({
       const res = await fetch(`/api/operator/print/ticket?${qs.toString()}`);
       if (!res.ok) return;
       const ticket = (await res.json()) as Ticket;
+      if (ticket.isRappi) {
+        if (printedRappi.current.get(roundId) === null) return;
+        remember(roundId, { ...ticket, placedBy:null, items:[],
+          order:{...ticket.order, customerName:null, notes:tr("stopPrep")} });
+      }
       renderAndPrint(ticket);
       setHistory((prev) =>
         [
@@ -162,10 +158,10 @@ export function PrintListener({
     }
   }
 
-  function renderAndPrint(ticket: Ticket) {
+  function renderAndPrint(ticket: Ticket, cancelled?: string) {
     const iframe = iframeRef.current;
     if (!iframe) return;
-    const html = buildTicketHtml(ticket, t, tk);
+    const html = buildTicketHtml(ticket, t, tk, cancelled);
     iframe.srcdoc = html;
     // The print() call needs to wait for the iframe to load, otherwise
     // we'd print an empty document. The iframe's onload fires once
@@ -350,7 +346,7 @@ export function PrintListener({
  * exacto de la comanda — `size: 80mm auto` no es CSS válido y el navegador
  * lo ignoraba, así que paginaba al largo del papel del driver.
  */
-export function buildTicketHtml(ticket: Ticket, t: Tr, tk: Tr): string {
+export function buildTicketHtml(ticket: Ticket, t: Tr, tk: Tr, cancelled?: string): string {
   const width = ticket.paperWidthMm;
   // Misma línea que imprime el agente ESC/POS (buildThermalTicket): los
   // dos caminos tienen que decir lo mismo.
@@ -475,7 +471,7 @@ export function buildTicketHtml(ticket: Ticket, t: Tr, tk: Tr): string {
   }
 </style></head>
 <body data-print-document="comanda" data-print-width-mm="${width}">
-  <div class="station">${escapeHtml(stationName)}</div>
+  <div class="station">${escapeHtml(cancelled ?? stationName)}</div>
   <div class="dest">${escapeHtml(dest)}</div>
   <div class="meta">${escapeHtml(counterTag)}${escapeHtml(displayOrderCode(ticket.order.shortCode))} · R${ticket.roundSeq} · ${time}${ticket.order.servingMode === "together" ? ` · ${escapeHtml(t("ticketMainsTogether"))}` : ""}</div>
   ${placedBy ? `<div class="placedby">${escapeHtml(placedBy)}</div>` : ""}

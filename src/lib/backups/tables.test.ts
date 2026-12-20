@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import {
   backupModelNames,
   EXCLUDED_MODELS,
+  LIVE_ONLY,
   ownerWhere,
   tenantModel,
   tenantModels,
@@ -15,7 +16,7 @@ describe("tenant model discovery", () => {
   it("includes every model with a restaurantId that is not excluded", () => {
     for (const m of Prisma.dmmf.datamodel.models) {
       const hasRid = m.fields.some((f) => f.kind === "scalar" && f.name === "restaurantId");
-      if (!hasRid || EXCLUDED_MODELS.has(m.name)) continue;
+      if (!hasRid || EXCLUDED_MODELS.has(m.name) || LIVE_ONLY.has(m.name)) continue;
       expect(names, m.name).toContain(m.name);
     }
     expect(names).toEqual(expect.arrayContaining(["Table", "MenuItem", "Order", "JournalEntry", "PurchaseOrder"]));
@@ -46,7 +47,7 @@ describe("tenant model discovery", () => {
       "WalletTrackingAccount",
       "WalletTrackingEntry",
       "WalletBalanceSnapshot",
-      "Payout",
+      "Payout", "RappiStore", "RappiEvent", "RappiOrder", "RappiMapping",
     ]) {
       expect(names, excluded).not.toContain(excluded);
     }
@@ -94,6 +95,7 @@ describe("topological order", () => {
   it("places every child after its parents", () => {
     const position = new Map(order.insert.map((n, i) => [n, i]));
     for (const m of tenantModels()) {
+      if (LIVE_ONLY.has(m.name)) continue;
       for (const fk of m.foreignKeys) {
         if (!position.has(fk.target) || fk.target === m.name) continue;
         expect(position.get(fk.target)!, `${fk.target} before ${m.name}`).toBeLessThan(position.get(m.name)!);

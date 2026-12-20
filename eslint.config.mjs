@@ -171,6 +171,9 @@ const MIGRATED = [
   "src/app/operator/print/\\[station\\]/**/*.{ts,tsx}",
   // Configuración → Impresoras de red. Nació trilingüe, queda blindada.
   "src/app/operator/settings/impresoras/**/*.{ts,tsx}",
+  "src/app/admin/RappiSettings.tsx",
+  "src/app/operator/rappi/**/*.{ts,tsx}",
+  "src/app/operator/kitchen/RappiCancellations.tsx",
   "src/app/operator/kitchen/page.tsx",
   "src/app/operator/kitchen/KitchenBoard.tsx",
   "src/app/operator/kitchen/NewOrderChime.tsx",

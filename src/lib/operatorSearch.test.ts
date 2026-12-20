@@ -39,6 +39,7 @@ const es = loadCatalog("es");
 
 /** Menú con TODO encendido (todos los módulos, bar, reservas). */
 const FULL_NAV = buildOperatorNav({
+  rappi: true,
   enabledModules: MODULE_SLUGS,
   hasBar: true,
   counterMode: false,
@@ -49,6 +50,15 @@ const FULL_NAV_HREFS = FULL_NAV.flatMap((e) =>
 );
 
 describe("OPERATOR_SEARCH_DESTINATIONS — integridad del registro", () => {
+  it("oculta Rappi y sus equivalencias si falta el módulo o la tienda", () => {
+    for (const [rappi, enabledModules] of [[false, MODULE_SLUGS], [true, []]] as const) {
+      const nav = buildOperatorNav({ rappi, enabledModules, hasBar: false, counterMode: false, reservationsEnabled: false, posEnabled: false });
+      const links = nav.flatMap(e => "children" in e ? e.children.map(c=>c.href) : [e.href]);
+      expect(links).not.toContain("/operator/rappi");
+      expect(destinationsForNav(links).map(d=>d.href)).not.toContain("/operator/rappi/equivalencias");
+    }
+  });
+
   it("hrefs únicos y que no dupliquen ítems del menú", () => {
     const hrefs = OPERATOR_SEARCH_DESTINATIONS.map((d) => d.href);
     expect(new Set(hrefs).size).toBe(hrefs.length);

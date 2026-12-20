@@ -28,7 +28,7 @@ describe("dashboard sales loading", () => {
     expect(await loadDashboardSales("tenant", RANGE, INC8)).toEqual([{ paidAt, netCents: 2_777_778 }]);
     expect(m.items).not.toHaveBeenCalled();
     const query = m.orders.mock.calls[0][0] as { sql: string; values: unknown[] };
-    expect(query.values).toEqual(["tenant", RANGE.from, RANGE.to]);
+    expect(query.values).toEqual(["tenant", false, RANGE.from, RANGE.to]);
     expect(query.sql).not.toMatch(/SELECT\s+(?:[a-z]+\.)?\*|\bsnapshot\s+AS/i);
   });
 

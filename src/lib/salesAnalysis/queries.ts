@@ -1,6 +1,7 @@
 // Capa de DATOS del análisis de ventas: ejecuta el SQL de `sql.ts` y tipa
 // las filas. Recibe el cliente para poder correr contra una base aislada en
 // pruebas. No suma nada en JS: lo que llega ya viene agregado.
+import { isModuleEnabled } from "@/lib/modules";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   candidatesSql,
@@ -360,7 +361,7 @@ export async function loadFilterOptions(client: SalesDb, restaurantId: string): 
     // después lo apagó).
     client.restaurant.findUnique({
       where: { id: restaurantId },
-      select: { posEnabled: true },
+      select: { posEnabled: true, enabledModules: true, rappiStores: { select: { id: true }, where: { enabled: true }, take: 1 } },
     }),
     client.table.findFirst({
       where: { restaurantId, kind: "pos" },
@@ -376,6 +377,7 @@ export async function loadFilterOptions(client: SalesDb, restaurantId: string): 
     categories: categories.map((c) => ({ id: c.id, label: c.label, parentId: c.parentId, parentLabel: c.parent?.label ?? null })),
     products,
     tables,
+    rappiChannel: !!tenant?.rappiStores?.length && isModuleEnabled(tenant.enabledModules, "rappi"),
     posChannel: tenant?.posEnabled === true || posTable !== null,
   };
 }

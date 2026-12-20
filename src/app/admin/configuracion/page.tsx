@@ -7,6 +7,7 @@ import {
   getBillingWebhookSecret,
 } from "@/lib/platformConfig";
 import { db } from "@/lib/db";
+import { RappiSettings } from "../RappiSettings";
 import { KushkiModeSwitcher } from "../KushkiModeSwitcher";
 import { KushkiBillingKeysCard } from "../KushkiBillingKeysCard";
 import { CrmCountriesCard } from "../CrmCountriesCard";
@@ -60,6 +61,7 @@ export default async function AdminConfiguracionPage() {
 
       <section className="mb-6">
         <KushkiModeSwitcher initialMode={kushkiMode} />
+        <RappiSettings/>
       </section>
 
       <section className="mb-6">

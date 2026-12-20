@@ -1,3 +1,4 @@
+import { RAPPI_POLICY } from "@/lib/rappi/policy";
 import { orderDiscountPct } from "@/lib/discountMath";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
@@ -154,7 +155,7 @@ export async function issueSimpleInvoice(opts: {
       alreadyIssued: true,
     };
   }
-  if (order.status === "cancelled") {
+  if (order.status === "cancelled" || (order.isRappi && !RAPPI_POLICY.invoice)) {
     return { ok: false, error: "order_closed" };
   }
   // Sin pagar sólo se emite a pedido explícito del staff (`beforePayment`).

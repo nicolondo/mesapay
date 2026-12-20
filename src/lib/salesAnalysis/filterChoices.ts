@@ -46,7 +46,7 @@ export function buildFilterChoices(
     // El canal «Caja» sólo se ofrece a quien lo usa: con el POS encendido
     // o con alguna venta de caja ya hecha (`options.posChannel`).
     canal: alphabetical(
-      CHANNELS.filter((c) => c !== "caja" || options.posChannel).map((c) => ({
+      CHANNELS.filter((c) => (c !== "caja" || options.posChannel) && (c !== "rappi" || options.rappiChannel)).map((c) => ({
         value: c,
         label: channelLabel(c, t, counterMode),
       })),
@@ -62,7 +62,7 @@ export function buildFilterChoices(
       value: p.id, label: p.name,
       ...(included.size && !included.has(p.categoryId) ? { outside: true } : {}),
     }))),
-    pago: alphabetical(REPORTING_METHODS.map((m) => ({ value: m, label: methodLabel(m, t) }))),
+    pago: alphabetical(REPORTING_METHODS.filter((m) => m !== "rappi" || options.rappiChannel).map((m) => ({ value: m, label: methodLabel(m, t) }))),
     mesa: [all, ...[...options.tables].sort(compareTableIdentity).map((x) => ({
       value: x.id, label: tableName(x, t),
     }))],

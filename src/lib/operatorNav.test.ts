@@ -1,3 +1,4 @@
+import { routeIcon } from "@/components/ui/Icon";
 import { describe, expect, it } from "vitest";
 import {
   buildOperatorNav,
@@ -6,6 +7,11 @@ import {
   type NavGroupDef,
 } from "./operatorNav";
 import { parseContabilidadTab } from "./erp/contabilidadTabs";
+
+it("Rappi tiene un icono propio, distinto de Negocio",()=>{
+  expect(routeIcon("/operator/rappi")).toBe("deliveryBag");
+  expect(routeIcon("/operator/rappi")).not.toBe(routeIcon("/operator/payments"));
+});
 
 const base = { posEnabled: false,
   enabledModules: [] as string[],

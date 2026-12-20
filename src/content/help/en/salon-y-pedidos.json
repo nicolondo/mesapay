@@ -3,6 +3,34 @@
   "description": "Tables, orders, kitchen, bar, Floor, prep stations, tags and reservations.",
   "articles": [
     {
+      "slug": "pedidos-de-rappi",
+      "title": "Receive Rappi orders and match menu items",
+      "summary": "Respond before the deadline and check cancellations and unmapped items.",
+      "keywords": [
+        "Rappi",
+        "order",
+        "mappings",
+        "toppings",
+        "accept",
+        "cancel"
+      ],
+      "audience": [
+        "operator"
+      ],
+      "body": "The inbox lets you handle Rappi orders, view their history and connect them to your menu.\n\n## When an order arrives\n\nWith the module and a store enabled, the alert opens **Rappi orders** from the dashboard. Keep the screen open and tap the sound control to allow the chime on this device. Muting it keeps visual alerts on.\n\n1. Check the store, time left, notes and toppings. The final minute is highlighted.\n2. Select **Accept**, adjust the minutes and confirm. The order reaches the kitchen when Rappi confirms. If you cannot prepare it, select **Reject**, choose a reason and select the affected products when asked.\n3. Mark the order ready for pickup when prepared. Request the handoff code if needed. If a cancellation appears, stop preparing the order and acknowledge the alert at each station.\n\nTap **Test sound** before service. The operator panel shares one sound control with Kitchen and Bar. Up to three reminders follow the first alert at 15-second intervals. If the connection drops, tap **Retry** and check the latest status before confirming.\n\n## Order updates\n\nWhen time runs out, Rappi cancels, or someone accepts or rejects an order on another device, **Active** shows the update and time. Tap **Acknowledge** to clear the alert for the team. Accepted orders stay in preparation. Acknowledge kitchen and bar cancellations separately at each station. Closed orders remain in **History**.\n\nExtra prices cover all units. The restaurant total includes delivery and tip when the restaurant delivers. For other delivery methods they appear separately.\n\n## Missing confirmation\n\nCheck the status on Rappi. If the result is unclear, verify the order directly there before recording the outcome. Your decision is logged. Reject an unreadable order with the correct reason. Without an ID you can only dismiss it locally or let it expire. Check **History** to see who acted.\n\n## Mappings\n\nSelect an unmapped line. Find the product and match it by ID, SKU or name. Then match toppings to dish options. Changes apply to future acceptances. Unmapped dishes retain the Rappi price and do not deduct inventory. Consult your accountant before enabling recipe deductions.",
+      "links": [
+        {
+          "label": "Open Rappi orders",
+          "href": "/operator/rappi"
+        },
+        {
+          "label": "Open mappings",
+          "href": "/operator/rappi/equivalencias"
+        }
+      ],
+      "updated": "2026-12-19"
+    },
+    {
       "slug": "tomar-un-pedido-desde-mesas",
       "title": "Take and fire an order from Tables",
       "summary": "When a diner doesn't order from their phone, you take the order from Tables using the menu in Server mode and fire it to the kitchen and the bar.",

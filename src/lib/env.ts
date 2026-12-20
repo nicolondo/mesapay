@@ -26,6 +26,11 @@ const schema = z.object({
     .regex(/^[0-9a-fA-F]{64}$/, "must be 64 hex chars (32 bytes)")
     .optional(),
 
+  // Integrador Rappi. En local/test sólo se admite el simulador explícito.
+  RAPPI_MODE: z.enum(["off", "mock", "dev", "production"]).default("off"),
+  RAPPI_CLIENT_ID: z.string().optional(),
+  RAPPI_CLIENT_SECRET: z.string().optional(),
+
   // Kushki — controls which provider implementation we use.
   // mock = in-process fakes, sandbox/production hit Kushki real APIs.
   KUSHKI_MODE: z.enum(["mock", "sandbox", "production"]).default("mock"),

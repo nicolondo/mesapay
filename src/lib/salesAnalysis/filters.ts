@@ -51,7 +51,7 @@ export const DEFAULT_TIME_AXIS: TimeAxis = "pedido";
  * tiquete, igual que `manual` — sin él, una venta de caja caería en
  * `salon` y el informe la rotularía «Mesa -1000».
  */
-export const CHANNELS = ["salon", "llevar", "caja", "manual"] as const;
+export const CHANNELS = ["salon", "llevar", "caja", "manual", "rappi"] as const;
 export type Channel = (typeof CHANNELS)[number];
 
 /**
@@ -77,6 +77,7 @@ const REPORTING_METHOD: Record<PaymentMethod, boolean> = {
   reservation_deposit: true,
   voucher: true,
   customer_credit: true,
+  rappi: true,
 };
 export const REPORTING_METHODS = (Object.keys(REPORTING_METHOD) as PaymentMethod[]).filter(
   (m) => REPORTING_METHOD[m],

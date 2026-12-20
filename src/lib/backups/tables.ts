@@ -140,7 +140,11 @@ function foreignKeysOf(model: DmmfModel): ForeignKey[] {
 
 let cache: TenantModel[] | null = null;
 
-/** Modelos que se respaldan, en el orden del esquema (sin `Restaurant`). */
+// Vínculo y decisiones de un proveedor externo. Igual que Kushki, jamás
+// vuelven atrás. Sí pertenecen al archivo final (redactado) y al borrado.
+export const LIVE_ONLY: ReadonlySet<string> = new Set(["RappiStore", "RappiOrder", "RappiEvent", "RappiMapping"]);
+
+/** Modelos del comercio, incluidos los exclusivos del archivo final. */
 export function tenantModels(): TenantModel[] {
   if (cache) return cache;
   const all = dmmfModels();
@@ -194,7 +198,7 @@ export function tenantModel(name: string): TenantModel | undefined {
 }
 
 export function backupModelNames(): string[] {
-  return tenantModels().map((m) => m.name);
+  return tenantModels().filter(m => !LIVE_ONLY.has(m.name)).map((m) => m.name);
 }
 
 /** Campos escalares/enum de `Restaurant` (para respaldar y actualizar la fila). */
@@ -233,8 +237,8 @@ export function ownerWhere(model: TenantModel, restaurantId: string): Record<str
  * conjunto (Restaurant, User, …) no cuentan: esas filas no se tocan.
  * Falla cerrado si apareciera un ciclo — no hay ninguno hoy.
  */
-export function topologicalOrder(): { insert: string[]; delete: string[] } {
-  const models = tenantModels();
+export function topologicalOrder(archive = false): { insert: string[]; delete: string[] } {
+  const models = tenantModels().filter(m => archive || !LIVE_ONLY.has(m.name));
   const inSet = new Set(models.map((m) => m.name));
   const indegree = new Map<string, number>(models.map((m) => [m.name, 0]));
   const children = new Map<string, string[]>(models.map((m) => [m.name, []]));

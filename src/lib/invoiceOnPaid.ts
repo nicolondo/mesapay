@@ -1,3 +1,4 @@
+import { RAPPI_POLICY } from "@/lib/rappi/policy";
 import { after } from "next/server";
 import { db } from "@/lib/db";
 import { resolveEmisor } from "@/lib/dian/config";
@@ -131,6 +132,7 @@ export async function issueInvoiceOnPaid(
         id: true,
         restaurantId: true,
         status: true,
+        isRappi: true,
         simpleInvoiceEmail: true,
         subtotalCents: true,
         compedAt: true,
@@ -141,6 +143,7 @@ export async function issueInvoiceOnPaid(
     if (!order || order.restaurantId !== opts.tenantId) {
       return { status: "skipped", reason: "not_found" };
     }
+    if (order.isRappi && !RAPPI_POLICY.invoice) return { status: "skipped", reason: "not_billable" };
     // Todavía no está pagada (cobro parcial, cuenta compartida a medias):
     // la solicitud queda guardada y el próximo riel que la cierre la emite.
     if (order.status !== "paid") return { status: "skipped", reason: "not_paid" };

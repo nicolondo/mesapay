@@ -82,6 +82,7 @@ const ONLINE_GATEWAY: Record<PaymentMethod, boolean> = {
   reservation_deposit: false,
   voucher: false,
   customer_credit: false,
+  rappi: false,
 };
 
 /** Métodos de pasarela en línea. Para filtros de Prisma: `method: { in: [...] }`. */
@@ -169,6 +170,7 @@ const PENDING_NATURE: Record<PaymentMethod, PendingNature> = {
   reservation_deposit: "in_flight",
   voucher: "in_flight",
   customer_credit: "in_flight",
+  rappi: "in_flight",
 };
 
 function pendingNature(method: string | null | undefined): PendingNature {

@@ -113,12 +113,14 @@ export function useNewOrderChime({
   board,
   itemIds,
   scope = "",
+  shared,
 }: {
   board: ChimeBoard;
   /** Ids estables de OrderItem; moverlos de ronda o mesa no es un pedido nuevo. */
   itemIds: readonly string[];
   /** Vista actual (p. ej. sub-estación del bar); cambiarla no suena. */
   scope?: string;
+  shared?: { enabled: boolean; announce: () => void };
 }) {
   const enabled = useSyncExternalStore(
     subscribePrefs,
@@ -131,12 +133,12 @@ export function useNewOrderChime({
 
   // Un solo AudioContext por página, dentro del controlador.
   const [controller] = useState(
-    () => new NewOrderChimeController(createBrowserAudioContext),
+    () => new NewOrderChimeController(createBrowserAudioContext,board==="rappi"),
   );
   const needsUnlock = useSyncExternalStore(
     controller.subscribe,
     controller.getNeedsUnlock,
-    () => false,
+    () => board==="rappi",
   );
 
   useEffect(() => () => controller.dispose(), [controller]);
@@ -144,9 +146,14 @@ export function useNewOrderChime({
   // Primer gesto (y los siguientes, por si el sistema lo vuelve a
   // suspender): reanudar el contexto. Con el sonido silenciado no creamos
   // contexto alguno.
+  const linked = !!shared;
   useEffect(() => {
-    if (!enabled || !supported) return;
-    const onGesture = () => controller.unlock();
+    if (linked || !enabled || !supported) return;
+    const onGesture = (event: Event) => {
+      // Un pointerdown en «habilitar» no debe convertir su clic en «silenciar».
+      if (event.target instanceof Element && event.target.closest(".rp-sound")) return;
+      controller.unlock();
+    };
     for (const type of GESTURE_EVENTS) {
       window.addEventListener(type, onGesture, { capture: true, passive: true });
     }
@@ -155,19 +162,37 @@ export function useNewOrderChime({
         window.removeEventListener(type, onGesture, { capture: true });
       }
     };
-  }, [enabled, supported, controller]);
+  }, [enabled, supported, controller, linked]);
 
   // Detección: la primera pasada toma lo que ya estaba como visto (no suena
   // al abrir o recargar); después, sólo ids nunca vistos. Clave en string
   // para no re-ejecutar en cada render del reloj del tablero.
   const seenRef = useRef<SeenItems | null>(null);
+  const announce = useCallback(() => controller.announce(), [controller]);
+  const signal = shared?.announce ?? announce;
+  const audible = shared?.enabled ?? enabled;
+  const repeats = useRef(0);
   const idsKey = itemIds.join("\n");
   useEffect(() => {
     const ids = idsKey === "" ? [] : idsKey.split("\n");
     const { seen, chime } = observeItems(seenRef.current, scope, ids);
     seenRef.current = seen;
-    if (chime && enabled) controller.announce();
-  }, [idsKey, scope, enabled, controller]);
+    if (!ids.length || !audible) repeats.current=0;
+    if (chime && audible) {
+      signal();
+      if (board==="rappi") repeats.current=3;
+    }
+  }, [idsKey, scope, audible, signal, board]);
+
+  // Tres recordatorios por tanda. Quitar un pedido no reinicia el cupo.
+  useEffect(() => {
+    if (board!=="rappi" || !enabled || !idsKey || !repeats.current) return;
+    const interval = window.setInterval(() => {
+      controller.announce();
+      if (--repeats.current<=0) window.clearInterval(interval);
+    },15000);
+    return () => window.clearInterval(interval);
+  }, [board, enabled, controller, idsKey]);
 
   const toggle = useCallback(() => {
     const next = !getPref(board);
@@ -184,6 +209,7 @@ export function useNewOrderChime({
 
   return {
     supported,
+    announce,
     enabled,
     needsUnlock: supported && enabled && needsUnlock,
     toggle,

@@ -301,6 +301,8 @@ describe("preferencia de sonido por dispositivo", () => {
   it("por defecto: activado en cocina, silenciado en bar", () => {
     expect(chimeDefaultEnabled("kitchen")).toBe(true);
     expect(chimeDefaultEnabled("bar")).toBe(false);
+    expect(chimeDefaultEnabled("rappi")).toBe(true);
+    expect(chimeStorageKey("rappi")).not.toBe(chimeStorageKey("kitchen"));
     expect(readChimePref(new MemoryStorage(), "kitchen")).toBe(true);
     expect(readChimePref(new MemoryStorage(), "bar")).toBe(false);
   });
@@ -345,6 +347,21 @@ describe("NewOrderChimeController", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("una prueba bloqueada o un audio suspendido dejan de figurar como activos",async()=>{
+    const ctx=new FakeAudioContext();
+    const c=new NewOrderChimeController(()=>ctx);
+    c.unlock();
+    ctx.setState("suspended");
+    expect.soft(c.getNeedsUnlock()).toBe(true);
+    ctx.resumeBehavior="hang";
+    const test=c.test();
+    await vi.runAllTimersAsync();
+    await test;
+    expect(c.getNeedsUnlock()).toBe(true);
+    ctx.setState("running");
+    expect(c.getNeedsUnlock()).toBe(false);
   });
 
   it("no crea el AudioContext hasta que hace falta y reutiliza uno solo", () => {

@@ -1,3 +1,4 @@
+import { RAPPI_POLICY } from "@/lib/rappi/policy";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -104,6 +105,9 @@ async function POSTHandler(
   });
   if (!order || order.restaurantId !== tenant.id) {
     return NextResponse.json({ error: "order_not_found" }, { status: 404 });
+  }
+  if (order.isRappi && !RAPPI_POLICY.invoice) {
+    return NextResponse.json({ error: "rappi_managed" }, { status: 409 });
   }
   // Factura emitida ANTES de cobrar: el adquiriente ya quedó en ella (y en
   // el XML que va a la DIAN). Cambiarlo ahora sería otra factura: se anula

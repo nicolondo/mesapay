@@ -195,7 +195,7 @@ describe("computeTaxSummary — ventas", () => {
     await computeTaxSummary("rest-1", RANGE);
     expect(m.orders).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { restaurantId: "rest-1", status: "paid", paidAt: { gte: RANGE.from, lt: RANGE.to } },
+        where: { restaurantId: "rest-1", isRappi: false, status: "paid", paidAt: { gte: RANGE.from, lt: RANGE.to } },
       }),
     );
   });
@@ -232,7 +232,7 @@ describe("computeTaxSummary — mes de negocio (accountingMonthRange)", () => {
     const { sales: s } = await computeTaxSummary("rest-1", BUSINESS);
     expect(m.orders).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { restaurantId: "rest-1", status: "paid", paidAt: { gte: BUSINESS.from, lt: BUSINESS.to } },
+        where: { restaurantId: "rest-1", isRappi: false, status: "paid", paidAt: { gte: BUSINESS.from, lt: BUSINESS.to } },
       }),
     );
     expect(s.creditNotes).toEqual({ count: 1, grossCents: 108_000, baseCents: 100_000, taxCents: 8_000 });

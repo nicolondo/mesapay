@@ -1,3 +1,4 @@
+import { shiftOrders } from "@/lib/rappi/policy";
 // Cierre de turno helpers.
 //
 // A Shift is the period from when the operator clicks "Abrir turno"
@@ -107,7 +108,7 @@ export async function computeOpenShiftMetrics(
       status: "approved",
       shiftId: null,
       createdAt: { gte: shift.openedAt },
-      order: { restaurantId },
+      order: { restaurantId, ...shiftOrders },
     },
     select: {
       id: true,
@@ -135,7 +136,7 @@ export async function computeClosedShiftMetrics(shiftId: string): Promise<ShiftM
   });
   if (!shift) return rollUp([]);
   const payments = await db.payment.findMany({
-    where: { shiftId, status: "approved", order: { restaurantId: shift.restaurantId } },
+    where: { shiftId, status: "approved", order: { restaurantId: shift.restaurantId, ...shiftOrders } },
     select: {
       id: true,
       method: true,

@@ -78,6 +78,8 @@ export type AuditKind =
   | "menu_item.availability.update"
   // Insumos: eliminar del todo uno que nunca tuvo movimientos (el diff
   // guarda nombre, categoría y códigos de barras: la fila ya no existe).
+  | "rappi.discard"
+  | "rappi.resolve"
   | "ingredient.merge"
   | "ingredient.delete"
   // Configuración → Impresoras → Facturas (impresora elegida / automático)

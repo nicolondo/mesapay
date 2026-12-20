@@ -1,3 +1,4 @@
+import { summaryOrders } from "@/lib/rappi/policy";
 import { displayOrderCode } from "@/lib/orderCode";
 import { openOrderPlace, openOrderPlaceLabel } from "@/lib/orders/openOrderPlace";
 import Link from "next/link";
@@ -105,7 +106,7 @@ export default async function ReportsPage({
     where: {
       status: "approved",
       createdAt: { gte: start, lt: end },
-      order: { restaurantId },
+      order: { restaurantId, ...summaryOrders },
     },
     include: {
       order: {
@@ -125,6 +126,7 @@ export default async function ReportsPage({
   const paidOrders = await db.order.findMany({
     where: {
       restaurantId,
+      ...summaryOrders,
       status: "paid",
       paidAt: { gte: start, lt: end },
     },
@@ -155,6 +157,7 @@ export default async function ReportsPage({
     where: {
       order: {
         restaurantId,
+        ...summaryOrders,
         status: "paid",
         paidAt: { gte: start, lt: end },
       },
@@ -189,6 +192,7 @@ export default async function ReportsPage({
   const dishesTotalQty = paidItems.reduce((s, i) => s + i.qty, 0);
 
   const cancelledCount = (await commercialCancellations(restaurantId, {
+    ...summaryOrders,
     createdAt: { gte: start, lt: end },
   })).length;
 

@@ -8,6 +8,7 @@ export type IconName =
   | "serve"
   | "calendar"
   | "orders"
+  | "deliveryBag"
   | "menu"
   | "business"
   | "settings"
@@ -57,6 +58,12 @@ const paths: Record<IconName, React.ReactNode> = {
     <>
       <rect x="3" y="5" width="18" height="16" rx="2" />
       <path d="M7 3v4m10-4v4M3 11h18m-14 4h3m4 0h3" />
+    </>
+  ),
+  deliveryBag: (
+    <>
+      <path d="M5 8h14l1 13H4L5 8ZM8 9V6a4 4 0 0 1 8 0v3" />
+      <path d="M9 14h6m-2-2 2 2-2 2" />
     </>
   ),
   orders: (
@@ -134,6 +141,7 @@ export function routeIcon(href: string): IconName {
         "": "overview",
         tables: "tables",
         kitchen: "kitchen",
+        rappi: "deliveryBag",
         bar: "bar",
         serve: "serve",
         reservas: "calendar",

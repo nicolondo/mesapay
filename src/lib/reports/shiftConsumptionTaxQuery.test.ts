@@ -27,7 +27,7 @@ describe("batched shift consumption tax projection", () => {
     const rows = await loadShiftConsumptionTax("tenant", [payments[0], payments[2]]);
     expect([...rows]).toEqual([["a", t(0)], ["c", t(0)]]);
     expect(m.paymentFindMany).toHaveBeenCalledExactlyOnceWith({
-      where: { orderId: { in: ["order"] }, order: { restaurantId: "tenant" }, status: { in: ["approved", "refunded"] } },
+      where: { orderId: { in: ["order"] }, order: { restaurantId: "tenant", isRappi: false }, status: { in: ["approved", "refunded"] } },
       select: { id: true, orderId: true, amountCents: true, tipCents: true, settledAt: true, createdAt: true },
     });
     expect(m.queryRaw).toHaveBeenCalledTimes(1);
@@ -43,7 +43,7 @@ describe("batched shift consumption tax projection", () => {
     m.queryRaw.mockResolvedValue([]);
     const rows = await loadShiftConsumptionTax("tenant", [payments[0], { id: "foreign", orderId: "foreign-order" }]);
     expect([...rows]).toEqual([["a", t(0, 1)], ["foreign", t(0, 1)]]);
-    expect(m.paymentFindMany.mock.calls[0][0].where.order).toEqual({ restaurantId: "tenant" });
+    expect(m.paymentFindMany.mock.calls[0][0].where.order).toEqual({ restaurantId: "tenant", isRappi: false });
   });
 
   it("uses one selection and one fiscal batch for all global and personal windows", async () => {
@@ -61,7 +61,7 @@ describe("batched shift consumption tax projection", () => {
     expect(m.paymentFindMany).toHaveBeenCalledTimes(2);
     expect(m.queryRaw).toHaveBeenCalledTimes(1);
     expect(m.paymentFindMany.mock.calls[0][0].where).toEqual({
-      order: { restaurantId: "tenant" }, status: "approved", OR: [
+      order: { restaurantId: "tenant", isRappi: false }, status: "approved", OR: [
         { collectedByUserId: "waiter", settledAt: { gte: time, lte: time } },
         { collectedByUserId: "waiter", settledAt: { gte: new Date(time.getTime() + 1) } },
         { shiftId: { in: ["global"] } },

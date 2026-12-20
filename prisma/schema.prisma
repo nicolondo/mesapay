@@ -8,6 +8,8 @@ datasource db {
 }
 
 model Restaurant {
+  rappiStores RappiStore[]
+  rappiMappings RappiMapping[]
   creditNotes CreditNote[]
   supportDocuments SupportDocument[]
 
@@ -660,6 +662,8 @@ model PlanConfig {
 /// necesidad de redeploy, pero está pensado para crecer (otros
 /// toggles plataforma-wide). La fila usa id="singleton" como pk.
 model PlatformConfig {
+  rappiSecretsEnc String?
+  rappiPaused Boolean @default(false)
   crmMcpSalesEnabled Boolean @default(false)
   id                            String   @id @default("singleton")
   /// "mock" | "sandbox" | "production". Usamos String en vez de enum
@@ -1539,6 +1543,7 @@ model Category {
 }
 
 model MenuItem {
+  rappiMappings RappiMapping[]
   id           String     @id @default(cuid())
   restaurantId String
   restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
@@ -1599,6 +1604,11 @@ enum OrderType {
 }
 
 model Order {
+  isRappi Boolean @default(false)
+  /// Sólo análisis de gestión. El total técnico conserva total_order.
+  rappiProductsCents Int?
+  rappiPartnerCents Int?
+  rappiOrder RappiOrder?
   stockConsumptionAttempts Int @default(0)
   stockConsumptionRetryAt DateTime?
   id           String     @id @default(cuid())
@@ -1929,6 +1939,7 @@ model DishRating {
 }
 
 enum PaymentMethod {
+  rappi
   demo_card
   demo_cash
   wompi_card
@@ -6301,4 +6312,117 @@ model AiModelEvent {
   sentAt     DateTime?
 
   @@index([createdAt])
+}
+
+/// Vinculación exclusiva por store.internal_id. No se reutiliza entre comercios.
+model RappiStore {
+  id                 String @id @default(cuid())
+  restaurantId       String
+  restaurant         Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  storeId            String @unique
+  webhookSecretEnc   String?
+  eventSecretsEnc    String?
+  enabled            Boolean @default(true)
+  autoAccept         Boolean @default(false)
+  pollEnabled        Boolean @default(false)
+  consumeStock       Boolean @default(false)
+  deadlineMinutes    Int @default(4)
+  cookingMinutes     Int @default(15)
+  lastPollAt         DateTime?
+  orders             RappiOrder[]
+  events             RappiEvent[]
+  @@index([restaurantId])
+}
+
+enum RappiState {
+  scheduled
+  pending
+  taking
+  rejecting
+  taken
+  accepted
+  notifying
+  ready
+  rejected
+  cancelled
+  expired
+  unreadable
+  discarded
+}
+
+/// taken = confirmación remota durable, falta crear el pedido local.
+model RappiOrder {
+  id               String @id @default(cuid())
+  storeKey         String
+  store            RappiStore @relation(fields: [storeKey], references: [id], onDelete: Cascade)
+  externalId       String
+  state            RappiState
+  orderId          String? @unique
+  order            Order? @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  deadlineAt       DateTime?
+  takenAt          DateTime?
+  readyAt          DateTime?
+  cancelledAt      DateTime?
+  rejectedAt       DateTime?
+  cancellation     String?
+  cookingMinutes   Int?
+  rejection        String?
+  attempt          String?
+  attemptedAt      DateTime?
+  lastError        String?
+  readyAttempts    Int @default(0)
+  consumeStock     Boolean @default(false)
+  deliveryMethod   String?
+  paymentMethod    String?
+  actedBy          String?
+  // Listo puede ser obra de otra persona. Conservar la decisión original
+  // y reconocer el aviso por tipo para no ocultar una cancelación posterior.
+  decisionActor    String?
+  decisionDevice   String?
+  noticeAck        String @default("")
+  firstNameEnc     String?
+  partialItems     String[] @default([])
+  restaurantCash   Boolean @default(false)
+  totals           Json?
+  discounts        Json?
+  deliveryDiscount Json?
+  items            Json?
+  placeAt          String?
+  minMinutes       Int?
+  maxMinutes       Int?
+  @@unique([storeKey, externalId])
+  @@index([storeKey, state, updatedAt])
+}
+
+/// Una fila por recepción autenticada, incluso repetida. Crudo cifrado (puede incluir PII).
+model RappiEvent {
+  id           String @id @default(cuid())
+  storeKey     String
+  store        RappiStore @relation(fields: [storeKey], references: [id], onDelete: Cascade)
+  externalId   String?
+  kind         String
+  rawEnc       String?
+  receivedAt   DateTime @default(now())
+  result       String
+  @@index([storeKey, externalId, receivedAt])
+  @@index([receivedAt])
+}
+
+model RappiMapping {
+  id           String @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  kind         String
+  by           String
+  value        String
+  /// Para toppings el mismo SKU puede aparecer en varios platos.
+  scope        String @default("")
+  menuItemId   String
+  menuItem     MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+  modifierId   String?
+  optionLabel  String?
+  @@unique([restaurantId, kind, scope, by, value])
+  @@index([menuItemId])
 }

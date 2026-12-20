@@ -1,3 +1,4 @@
+import { helpAccess } from "../access";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -27,6 +28,8 @@ export default async function HelpCategoryPage({ params }: Params) {
   const t = await getTranslations("help");
   const category = helpCategory(locale, categoria);
   if (!category) notFound();
+  const allowed = await helpAccess(categoria);
+  const articles = category.articles.filter(a => allowed(a.slug));
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6 sm:py-8">
@@ -47,7 +50,7 @@ export default async function HelpCategoryPage({ params }: Params) {
           </h1>
           <p className="mt-2 text-base leading-relaxed text-op-muted">{category.description}</p>
           <p className="mt-2 text-xs font-medium text-op-muted">
-            {t("categoryArticleCount", { count: category.articles.length })}
+            {t("categoryArticleCount", { count: articles.length })}
           </p>
         </div>
       </header>
@@ -57,7 +60,7 @@ export default async function HelpCategoryPage({ params }: Params) {
       </div>
 
       <ul className="overflow-hidden rounded-2xl border border-op-border bg-op-surface">
-        {category.articles.map((a) => (
+        {articles.map((a) => (
           <li key={a.slug} className="border-b border-op-border last:border-b-0">
             <Link
               href={`${OPERATOR_HELP_BASE}/${category.id}/${a.slug}`}

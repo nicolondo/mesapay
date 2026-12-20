@@ -9,6 +9,7 @@ import { useVisibleEventSource } from "@/lib/useVisibleEventSource";
 import { useBatchedRefresh } from "@/lib/useBatchedRefresh";
 import { isRefreshMessage } from "@/lib/liveRefresh";
 import { PlacedByLine } from "@/components/PlacedByLine";
+import { RappiCancellations } from "./RappiCancellations";
 import { NewOrderChime } from "./NewOrderChime";
 import { ServeAllControl, type ServeAllOutcome } from "./ServeAllControl";
 import { cancellationRequiresAdmin } from "@/lib/orders/cancellationPolicy";
@@ -62,6 +63,7 @@ type Round = {
     tableKind?: string;
     servingMode: "asReady" | "together";
     orderType: "dineIn" | "pickup";
+    isRappi?: boolean;
     pickupName: string | null;
     /** Nombre con el que se llama al cliente (POS de mostrador). */
     customerName?: string | null;
@@ -99,6 +101,7 @@ const NEXT_STATUS: Record<KitchenStatus, KitchenStatus | null> = {
 };
 
 export function KitchenBoard({
+  rappi = false,
   tenantSlug,
   serviceMode,
   rounds,
@@ -108,6 +111,7 @@ export function KitchenBoard({
   barSubStation = null,
   viewerRole = null,
 }: {
+  rappi?: boolean;
   tenantSlug: string;
   serviceMode: "table" | "counter";
   rounds: Round[];
@@ -125,6 +129,7 @@ export function KitchenBoard({
   viewerRole?: string | null;
 }) {
   const tr = useTranslations("kitchen");
+  const trRappi = useTranslations("rappi");
   const COLUMNS = boardMode === "bar" ? COLUMNS_BAR : COLUMNS_KITCHEN;
   const router = useRouter();
   const [, startTx] = useTransition();
@@ -150,9 +155,10 @@ export function KitchenBoard({
   useVisibleEventSource(
     `/api/tenant/${tenantSlug}/events`,
     (es) => es.addEventListener("message", (event) => {
+      if (rappi && event.data.includes("order.round_cancelled")) window.dispatchEvent(new Event("rappi.cancelled"));
       if (isRefreshMessage(event.data)) refreshBoard();
     }),
-    refreshBoard,
+    () => { refreshBoard(); if (rappi) window.dispatchEvent(new Event("rappi.cancelled")); },
   );
 
   async function advanceItems(itemIds: string[], to: KitchenStatus) {
@@ -408,7 +414,7 @@ export function KitchenBoard({
                     key={r.id + "-" + col.key}
                     className={"rounded-xl border-2 bg-op-bg p-3 " + col.tint}
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className={"flex items-center justify-between gap-2"+(r.order.isRappi?" flex-wrap":"")}>
                       <RoundHeading
                         round={r}
                         serviceMode={serviceMode}
@@ -439,6 +445,7 @@ export function KitchenBoard({
                         de la mesa y el código, un punto más grande que el
                         encabezado para leerlo desde el pase. El nombre del
                         comensal sigue yendo por plato. */}
+                    {r.order.isRappi && <p className="mt-2 text-xs text-op-muted">{trRappi("kitchenManaged")}</p>}
                     <PlacedByLine
                       name={r.placedByName}
                       role={r.placedByRole}
@@ -479,6 +486,7 @@ export function KitchenBoard({
                                 status === "in_kitchen"
                               }
                               nowMs={nowMs}
+                              rappiManaged={r.order.isRappi}
                               cancelLocked={cancellationRequiresAdmin(viewerRole, {
                                 ...i,
                                 kitchenStatus: status,
@@ -561,6 +569,7 @@ export function KitchenBoard({
     <>
       {/* Pitido agudo cuando entra un pedido nuevo (ronda nunca vista en
           esta página) + control para activarlo/silenciarlo y probarlo. */}
+      {rappi && <RappiCancellations slug={tenantSlug} station={boardMode} sub={barSubStation}/>}
       <NewOrderChime
         board={boardMode}
         itemIds={rounds.flatMap((r) => r.items.map((i) => i.id))}
@@ -592,6 +601,7 @@ function ItemRow({
   showCountdown,
   nowMs,
   cancelOpen,
+  rappiManaged,
   cancelLocked,
   onCancelOpen,
   onCancelClose,
@@ -607,6 +617,7 @@ function ItemRow({
   showCountdown: boolean;
   nowMs: number;
   cancelOpen: boolean;
+  rappiManaged?: boolean;
   cancelLocked: boolean;
   onCancelOpen: () => void;
   onCancelClose: () => void;
@@ -704,12 +715,12 @@ function ItemRow({
     </div>
     {/* Cancelar POR PRODUCTO: cada plato tiene su propio control (presets +
         motivo + "no disponible"). Los ya servidos no se cancelan acá. */}
-    {!served && cancelLocked && (
+    {!served && !rappiManaged && cancelLocked && (
       <p className="mt-1 text-[11px] leading-snug text-op-muted">
         {tr("preparedCancellationAdminOnly")}
       </p>
     )}
-    {!served && !cancelLocked && (
+    {!served && !rappiManaged && !cancelLocked && (
       <CancelControl
         cardKey={item.id}
         open={cancelOpen}
@@ -846,9 +857,13 @@ function RoundHeading({
     pickupName: round.order.pickupName,
     shortCode: round.order.shortCode,
   });
-  // Recogida y mesa quedan EXACTAMENTE como estaban: este PR sólo agrega
-  // el titular para la venta de caja, que es la que no tenía dónde poner
-  // el nombre del cliente.
+  // En una columna angosta, pasar los tiempos a otra fila antes que
+  // recortar el identificador que necesita la estación para despachar.
+  if (round.order.isRappi && round.order.pickupName) {
+    return <strong data-rappi-code className="text-lg text-op-text leading-tight [overflow-wrap:anywhere]">
+      {round.order.pickupName}
+    </strong>;
+  }
   if (place.kind === "pickup") {
     return (
       <div className="font-mono text-[11px] tracking-wider text-op-muted uppercase truncate">

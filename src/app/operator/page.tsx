@@ -1,3 +1,4 @@
+import { summaryOrders } from "@/lib/rappi/policy";
 import { displayOrderCode } from "@/lib/orderCode";
 import { orderPlace, orderPlaceLabel } from "@/lib/orders/orderPlace";
 import Link from "next/link";
@@ -107,7 +108,7 @@ export default async function OperatorHome() {
     db.orderItem.groupBy({
       by: ["nameSnapshot"],
       where: {
-        order: { restaurantId, status: "paid", paidAt: { gte: today } },
+        order: { restaurantId, ...summaryOrders, status: "paid", paidAt: { gte: today } },
         cancelledAt: null,
         OR: [{ roundId: null }, { round: { status: { not: "cancelled" } } }],
       },

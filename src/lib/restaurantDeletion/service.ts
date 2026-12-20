@@ -194,7 +194,7 @@ async function deleteInTransaction(
   if (blockers.length) throw new RestaurantDeletionError("blocked", { blockers });
 
   // ── 1. Leer todo ────────────────────────────────────────────────────────
-  const snapshot = await takeSnapshot(restaurantId, tx);
+  const snapshot = await takeSnapshot(restaurantId, tx, true);
   const info = await tx.restaurant.findUniqueOrThrow({
     where: { id: restaurantId },
     select: { name: true, slug: true, legalName: true, taxId: true, country: true },
@@ -289,7 +289,7 @@ async function deleteInTransaction(
   await tx.$executeRaw`SET LOCAL app.ingredient_barcodes_restore = '1'`;
 
   const models = new Map(tenantModels().map((m) => [m.name, m]));
-  for (const name of topologicalOrder().delete) {
+  for (const name of topologicalOrder(true).delete) {
     const model = models.get(name)!;
     await delegate(tx, model).deleteMany({ where: tenantDeletionWhere(model, restaurantId) });
   }

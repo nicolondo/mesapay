@@ -5,6 +5,7 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getActiveRestaurantId } from "@/lib/activeRestaurant";
 import { formatItemSelections } from "@/lib/modifiers";
+import { hasRappi } from "@/lib/rappi/api";
 import { KitchenBoard } from "../kitchen/KitchenBoard";
 import { BarSubTabs } from "./BarSubTabs";
 
@@ -100,6 +101,7 @@ export default async function BarPage({
         serverNow={serverNowMs}
         soundScope={activeSub ?? ""}
         barSubStation={activeSub}
+        rappi={await hasRappi(tenant)}
         tenantSlug={tenant.slug}
         serviceMode={tenant.serviceMode}
         rounds={rounds.map((r) => ({
@@ -117,6 +119,7 @@ export default async function BarPage({
           tableKind: r.order.table.kind,
           servingMode: r.order.servingMode,
           orderType: r.order.orderType as "dineIn" | "pickup",
+          isRappi: r.order.isRappi,
           pickupName: r.order.pickupName,
           customerName: r.order.customerName,
           etaMinutes: r.order.etaMinutes,

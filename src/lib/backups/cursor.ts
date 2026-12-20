@@ -52,9 +52,13 @@ function scope(model: TenantModel, where: Record<string, unknown>, depth = 0): P
   return Prisma.join(clauses, " AND ");
 }
 
+export function needsSmallBatches(model: TenantModel) {
+  return model.fields.some(f => f.type === "Bytes") || model.name === "BreBCharge";
+}
+
 /** Stream already serialized rows, without hydrating the entire Prisma graph. */
 export async function* modelBatches(tx: Client, model: TenantModel, restaurantId: string) {
-  const small = model.fields.some(f => f.type === "Bytes") || model.name === "BreBCharge";
+  const small = needsSmallBatches(model);
   await tx.$executeRaw`DECLARE backup_source NO SCROLL CURSOR FOR
     SELECT row_to_json(s)::text AS body FROM (
       SELECT ${Prisma.join(model.fields.map(column))} FROM ${ident(model.name)} t

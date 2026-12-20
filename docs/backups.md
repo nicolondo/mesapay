@@ -36,7 +36,8 @@ Código en `src/lib/backups/`:
   binarios o QR de Bre-B. Se conserva la representación de las filas de v1
   (fechas ISO, Decimal/BigInt como string, Bytes en base64, Json tal cual).
 - `reader.ts` — comprueba comercio, versión y cobertura sin traer el documento
-  completo a Node. Usa cursores de PostgreSQL para leer tanto v1 como v2.
+  completo a Node. PostgreSQL descomprime el JSONB una sola vez al consultar
+  la cabecera. El lector usa cursores tanto para v1 como para v2.
   La restauración bloquea la misma revisión de la copia que se validó. Si la
   fila desapareció o cambió, aborta antes del borrado.
 - `restore.ts` — la restauración, en **una transacción** (timeout 10 min):
@@ -86,11 +87,14 @@ se guarda v2 en la misma columna JSONB, sin migración. El campo
 `compressed` enumera las tablas guardadas por bloques. En cada una,
 `tables[modelo]` es un array de cadenas base64, cada una con un gzip
 independiente de `{ restaurantId, name, offset, rows }`. El resto de las
-tablas mantiene los arrays de filas. Los bloques mayores de 1 MiB se
-subdividen hasta llegar a una fila. Los lotes se comprimen por separado
-y se depositan en una tabla temporal privada que desaparece al acabar la
-transacción. PostgreSQL ensambla el JSONB final con los bloques ya
-comprimidos. El rol necesita permiso TEMP en la base.
+tablas mantiene los arrays de filas. El escritor agrupa las filas de varias
+consultas hasta 1 MiB de JSON UTF-8 por bloque. Los binarios y QR conservan
+el máximo de cuatro filas por bloque. Una fila que supere 1 MiB se guarda
+sola. El lector también admite los bloques v2 anteriores de 32 filas y
+entrega las filas descomprimidas a Prisma en lotes de hasta 64.
+Los bloques comprimidos se depositan en una tabla temporal privada que
+desaparece al acabar la transacción. PostgreSQL ensambla el JSONB final
+con los bloques ya comprimidos. El rol necesita permiso TEMP en la base.
 
 El tamaño indicado al operador (`sizeBytes`) cuenta bytes UTF-8 del JSON
 lógico sin comprimir. Puede variar ligeramente respecto a v1 porque

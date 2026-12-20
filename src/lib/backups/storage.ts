@@ -5,13 +5,14 @@ import { gzip } from "node:zlib";
 import { BackupError } from "./errors";
 import { expiresAtFor } from "./retention";
 import { serializeRow, type SnapshotRow } from "./serialize";
-import { modelBatches } from "./cursor";
+import { modelBatches, needsSmallBatches } from "./cursor";
 import { SNAPSHOT_VERSION, type Client } from "./snapshot";
 import { LIVE_ONLY, restaurantFields, tenantModels } from "./tables";
 
 const compress = promisify(gzip);
 export const BLOCK_VERSION = 2;
 const INLINE_LIMIT = 256 * 1024;
+const BLOCK_LIMIT = 1024 * 1024;
 
 type Metadata = {
   restaurantId: string;
@@ -40,24 +41,10 @@ export async function writeBackup(tx: Client, args: Metadata) {
     return rows.reduce((n, row) => n + Buffer.byteLength(row), rows.length - 1);
   }
 
-  async function stage(name: string, offset: number, rows: string[]): Promise<void> {
-    const prefix = JSON.stringify({ restaurantId, name, offset }).slice(0, -1) + ',"rows":[';
-    const length = Buffer.byteLength(prefix) + rowBytes(rows) + 2;
-    if (rows.length > 1 && length > 1024 * 1024) {
-      const half = Math.floor(rows.length / 2);
-      await stage(name, offset, rows.slice(0, half));
-      await stage(name, offset + half, rows.slice(half));
-      return;
-    }
-    // Write directly to a UTF-8 buffer. Joining a page into a JS string
-    // first can double its size and promote it into V8's large-object space.
-    const json = Buffer.alloc(length);
-    let pos = json.write(prefix);
-    for (const row of rows) {
-      pos += json.write(row, pos);
-      pos += json.write(",", pos);
-    }
-    json.write("]}", pos - 1);
+  // Reuse a single buffer across tables. Never retain pages of JS strings
+  // while fetching the next page, or pass unused bytes to gzip.
+  let scratch: Buffer | undefined;
+  async function stage(name: string, offset: number, json: Buffer) {
     if (!compressed.length) {
       await tx.$executeRaw`CREATE TEMP TABLE backup_parts (
         model text, position integer, body text, PRIMARY KEY (model, position)
@@ -73,6 +60,41 @@ export async function writeBackup(tx: Client, args: Metadata) {
     if (LIVE_ONLY.has(name)) continue;
     tables[name] = [];
     let count = 0;
+    const small = needsSmallBatches(model);
+    let offset = 0;
+    let block: Buffer | undefined;
+    let position = 0;
+    let blockRows = 0;
+
+    async function flush() {
+      if (!block) return;
+      // Replace the final comma with the array and object terminators.
+      block.write("]}", position - 1);
+      await stage(name, offset, block.subarray(0, position + 1));
+      offset += blockRows;
+      blockRows = 0;
+      block = undefined;
+    }
+
+    async function append(rows: string[]) {
+      for (const row of rows) {
+        const length = Buffer.byteLength(row);
+        if (block && position + length + 2 > BLOCK_LIMIT) await flush();
+        if (!block) {
+          const prefix = JSON.stringify({ restaurantId, name, offset }).slice(0, -1) + ',"rows":[';
+          const needed = Buffer.byteLength(prefix) + length + 2;
+          // A single oversized row has its own buffer and cannot share a block.
+          block = needed > BLOCK_LIMIT ? Buffer.alloc(needed) : (scratch ??= Buffer.alloc(BLOCK_LIMIT));
+          position = block.write(prefix);
+        }
+        position += block.write(row, position);
+        block[position++] = 0x2c; // comma
+        blockRows++;
+      }
+      // Do not combine binary documents or QR images from different fetches.
+      if (small) await flush();
+    }
+
     for await (const rows of modelBatches(tx, model, restaurantId)) {
       const bytes = rowBytes(rows);
       payloadBytes += bytes + (count ? 1 : 0);
@@ -83,13 +105,14 @@ export async function writeBackup(tx: Client, args: Metadata) {
         // At most one small batch was retained for this table.
         if (tables[name].length) {
           inline -= rowBytes(tables[name]);
-          await stage(name, 0, tables[name]);
+          await append(tables[name]);
           tables[name] = [];
         }
-        await stage(name, count, rows);
+        await append(rows);
       }
       count += rows.length;
     }
+    await flush();
     tableCounts[name] = count;
   }
   const now = new Date();

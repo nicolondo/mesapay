@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { Prisma } from "@prisma/client";
 import { expect, it } from "vitest";
+import { backupHeaderQuery, readBackup } from "../src/lib/backups/reader";
 import { db } from "../src/lib/db";
 
 const url = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
@@ -76,8 +79,9 @@ it("restores cross-page references from v1 and v2 and rolls back a truncated blo
   try {
     await db.restaurant.create({ data: { id: restaurantId, slug: restaurantId, name: "Panadería" } });
     await db.category.create({ data: { id: parentId, restaurantId, slug: "parent", label: "Parent" } });
+    // Force two gzip blocks so removing block 1 exercises rollback mid-restore.
     await db.category.createMany({ data: Array.from({ length: 260 }, (_, i) => ({
-      id: childId + i, restaurantId, slug: "child-" + i, label: "Child " + i, parentId,
+      id: childId + i, restaurantId, slug: "child-" + i, label: "Child ".repeat(700) + i, parentId,
     })) });
     const expense = { restaurantId, category: "Servicios", amountCents: 2500, date: new Date() };
     await db.expense.create({ data: { ...expense, id: parentId, recurring: true } });
@@ -113,6 +117,103 @@ it("restores cross-page references from v1 and v2 and rolls back a truncated blo
     await expect(restoreSnapshot({ restaurantId, backupId: packed.id })).rejects.toMatchObject({ code: "backup_version_unsupported" });
     expect(await db.category.findUnique({ where: { id: parentId } })).toMatchObject({ label: "Still here" });
     expect(await db.category.count({ where: { restaurantId } })).toBe(261);
+  } finally {
+    await db.restaurant.deleteMany({ where: { id: restaurantId } });
+    await db.$disconnect();
+  }
+}, 60_000);
+
+it("reads a large v1 header with one TOAST fetch, including the array lengths", async () => {
+  const id = randomUUID();
+  // Compare buffer accesses to one known read of this toasted value. Include
+  // cache hits so this also detects repeated decompression on a warm server.
+  async function buffers(query: Prisma.Sql) {
+    const [row] = await db.$queryRaw<{ "QUERY PLAN": { Plan: Record<string, number> }[] }[]>
+      `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${query}`;
+    const plan = row["QUERY PLAN"][0].Plan;
+    return plan["Shared Hit Blocks"] + plan["Shared Read Blocks"];
+  }
+  try {
+    await db.restaurant.create({ data: { id, slug: id, name: "Café" } });
+    await db.$executeRaw`INSERT INTO "RestaurantBackup"
+      (id, "restaurantId", kind, "sizeBytes", "tableCounts", data, "expiresAt")
+      SELECT ${id}, ${id}, 'manual', octet_length(doc::text), '{"Order":16000}', doc, now() + interval '1 day'
+      FROM (SELECT jsonb_build_object('version', 1, 'restaurantId', ${id}::text, 'restaurant', '{}'::jsonb,
+        'tables', jsonb_build_object('Order', jsonb_agg(jsonb_build_object('id', md5(i::text))))) AS doc
+        FROM generate_series(1, 16000) i) s`;
+    const once = await buffers(Prisma.sql`SELECT data->'version' FROM "RestaurantBackup"
+      WHERE id = ${id} AND "restaurantId" = ${id}`);
+    const query = backupHeaderQuery(id, id);
+    const actual = await buffers(query);
+    console.log("backup_header_buffers", { once, actual });
+    expect(once).toBeGreaterThan(10);
+    expect(actual).toBeLessThan(once * 1.5);
+    expect(await db.$queryRaw(query)).toMatchObject([{ version: 1, restaurantId: id, lengths: { Order: 16000 } }]);
+  } finally {
+    await db.restaurant.deleteMany({ where: { id } });
+    await db.$disconnect();
+  }
+});
+
+it("groups ordinary pages up to 1 MiB, keeps binary batches small and still reads 32-row v2", async () => {
+  const { createBackup, restoreSnapshot, takeSnapshot } = await import("../src/lib/backups");
+  const restaurantId = randomUUID();
+  try {
+    await db.restaurant.create({ data: { id: restaurantId, slug: restaurantId, name: "Café" } });
+    await db.category.createMany({ data: Array.from({ length: 625 }, (_, i) => ({
+      id: restaurantId + i, restaurantId, slug: "cat-" + i, label: "Café 🍔".repeat(200) + i,
+    })) });
+    await db.dianDocument.createMany({ data: Array.from({ length: 9 }, (_, i) => ({
+      restaurantId, state: "accepted", xmlZip: new Uint8Array(i === 4 ? 850_000 : 256).fill(i),
+    })) });
+    await db.breBCharge.createMany({ data: Array.from({ length: 9 }, (_, i) => ({
+      restaurantId, mode: "mock", amountCents: 12345, qrImage: "data:image/png;base64," + Buffer.alloc(200, i).toString("base64"),
+    })) });
+    const original = await takeSnapshot(restaurantId);
+    const fresh = await createBackup({ restaurantId, kind: "manual" });
+    const [copy] = await db.$queryRaw<{ categories: string[]; docs: string[]; qr: string[] }[]>`
+      SELECT data->'tables'->'Category' AS categories, data->'tables'->'DianDocument' AS docs,
+        data->'tables'->'BreBCharge' AS qr
+      FROM "RestaurantBackup" WHERE id = ${fresh.id}`;
+    const decode = (value: string) => gunzipSync(Buffer.from(value, "base64"));
+    const parts = copy.categories.map(decode);
+    expect(parts).toHaveLength(2);
+    expect(parts[0].length).toBeGreaterThan(950 * 1024);
+    expect(parts.every(p => p.length <= 1024 * 1024)).toBe(true);
+    expect(copy.qr.map(v => JSON.parse(decode(v).toString()).rows.length)).toEqual([4, 4, 1]);
+    const docs = copy.docs.map(decode);
+    expect(docs.some(p => p.length > 1024 * 1024)).toBe(true);
+    for (const part of docs) {
+      expect(JSON.parse(part.toString()).rows.length).toBeLessThanOrEqual(part.length > 1024 * 1024 ? 1 : 4);
+    }
+
+    const source = await readBackup(restaurantId, fresh.id);
+    await db.$transaction(async tx => {
+      let count = 0;
+      for await (const batch of source.batches(tx, "Category")) {
+        expect(batch.length).toBeLessThanOrEqual(64);
+        count += batch.length;
+      }
+      expect(count).toBe(625);
+    });
+
+    // Repack just this table as produced by the previous v2 writer.
+    const rows = original.data.tables.Category;
+    const old: string[] = [];
+    for (let offset = 0; offset < rows.length; offset += 32) {
+      old.push(gzipSync(JSON.stringify({
+        restaurantId, name: "Category", offset, rows: rows.slice(offset, offset + 32),
+      })).toString("base64"));
+    }
+    for (const legacy of [false, true]) {
+      if (legacy) await db.$executeRaw`UPDATE "RestaurantBackup"
+        SET data = jsonb_set(data, '{tables,Category}', ${JSON.stringify(old)}::jsonb) WHERE id = ${fresh.id}`;
+      await db.category.deleteMany({ where: { restaurantId } });
+      await db.dianDocument.deleteMany({ where: { restaurantId } });
+      const result = await restoreSnapshot({ restaurantId, backupId: fresh.id });
+      expect(result.pruned).toEqual({});
+      expect((await takeSnapshot(restaurantId)).data.tables).toEqual(original.data.tables);
+    }
   } finally {
     await db.restaurant.deleteMany({ where: { id: restaurantId } });
     await db.$disconnect();

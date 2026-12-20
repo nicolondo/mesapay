@@ -1,5 +1,6 @@
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
+import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { BackupError } from "./errors";
 import type { SnapshotRow } from "./serialize";
@@ -7,6 +8,7 @@ import { SNAPSHOT_VERSION, type Client } from "./snapshot";
 import { BLOCK_VERSION } from "./storage";
 
 const decompress = promisify(gunzip);
+const PACKED_BATCH_SIZE = 64;
 
 type Header = {
   revision: string;
@@ -23,18 +25,32 @@ type Header = {
 
 export type ReadTable = (name: string) => AsyncIterable<SnapshotRow[]>;
 
-export async function readBackup(restaurantId: string, backupId: string) {
-  // Never select data itself, even for v1. Only inspect the arrays' shape.
-  const [header] = await db.$queryRaw<Header[]>`
-    SELECT xmin::text AS revision, "sizeBytes", "tableCounts", data->'version' AS version,
-      data->>'restaurantId' AS "restaurantId", data->'restaurant' AS restaurant,
-      data->>'takenAt' AS "takenAt", data->'compressed' AS compressed,
-      CASE WHEN jsonb_typeof(data->'tables') = 'object' THEN (
+export function backupHeaderQuery(restaurantId: string, backupId: string) {
+  // An empty JSON path returns the whole detoasted value. Merely selecting
+  // "data" would retain the TOAST pointer and decompress it per operator.
+  // OFFSET 0 keeps PostgreSQL from inlining either expensive projection.
+  return Prisma.sql`
+    SELECT revision, "sizeBytes", "tableCounts", version, "restaurantId", restaurant, "takenAt", compressed,
+      CASE WHEN jsonb_typeof(tables) = 'object' THEN (
         SELECT coalesce(jsonb_object_agg(key, CASE WHEN jsonb_typeof(value) = 'array'
           THEN jsonb_array_length(value) END), '{}'::jsonb)
-        FROM jsonb_each(data->'tables')
+        FROM jsonb_each(tables)
       ) END AS lengths
-    FROM "RestaurantBackup" WHERE id = ${backupId} AND "restaurantId" = ${restaurantId}`;
+    FROM (
+      SELECT revision, "sizeBytes", "tableCounts", doc->'version' AS version,
+        doc->>'restaurantId' AS "restaurantId", doc->'restaurant' AS restaurant,
+        doc->>'takenAt' AS "takenAt", doc->'compressed' AS compressed, doc->'tables' AS tables
+      FROM (
+        SELECT xmin::text AS revision, "sizeBytes", "tableCounts", data #> '{}' AS doc
+        FROM "RestaurantBackup" WHERE id = ${backupId} AND "restaurantId" = ${restaurantId}
+        OFFSET 0
+      ) snapshot
+      OFFSET 0
+    ) header`;
+}
+
+export async function readBackup(restaurantId: string, backupId: string) {
+  const [header] = await db.$queryRaw<Header[]>(backupHeaderQuery(restaurantId, backupId));
   if (!header) throw new BackupError("backup_not_found");
   const { version, lengths, tableCounts, revision } = header;
   if (!lengths || header.restaurantId !== restaurantId ||
@@ -101,7 +117,15 @@ export async function readBackup(restaurantId: string, backupId: string) {
           throw new BackupError("backup_version_unsupported");
         }
         count += rows.length;
-        yield rows;
+        // A 1 MiB gzip input block can hold thousands of rows. Keep the
+        // ORM insert batches independent of the storage format.
+        if (packed && rows.length > PACKED_BATCH_SIZE) {
+          for (let i = 0; i < rows.length; i += PACKED_BATCH_SIZE) {
+            yield rows.slice(i, i + PACKED_BATCH_SIZE);
+          }
+        } else {
+          yield rows;
+        }
       }
     } finally {
       await tx.$executeRaw`CLOSE backup_rows`;

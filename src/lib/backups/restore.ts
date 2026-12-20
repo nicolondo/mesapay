@@ -6,7 +6,8 @@ import { protectRappi } from "./rappi";
 import { BackupError } from "./errors";
 import { deserializeRow, type SnapshotRow } from "./serialize";
 import { createBackup } from "./service";
-import { delegate, SNAPSHOT_VERSION, type Client, type SnapshotData } from "./snapshot";
+import { delegate, SNAPSHOT_VERSION, type Client } from "./snapshot";
+import { readBackup, type BackupSource, type ReadTable } from "./reader";
 import {
   backupModelNames,
   delegateName,
@@ -96,16 +97,10 @@ const IN_CHUNK = 1000;
 /** Older snapshots only had Ingredient.barcode. Preserve all backed-up
  * aliases and fill missing primary records before disabling the sync trigger.
  * Ambiguous ownership is rejected before making any destructive writes. */
-function completeIngredientBarcodes(data: SnapshotData, restaurantId: string): SnapshotRow[] {
-  const stored = data.tables.IngredientBarcode;
-  if ("IngredientBarcode" in data.tables && !Array.isArray(stored)) {
-    throw new BackupError("backup_missing_tables", { missing: ["IngredientBarcode"] });
-  }
-  const ingredients = Array.isArray(data.tables.Ingredient)
-    ? data.tables.Ingredient.filter((row) => row.restaurantId === restaurantId)
-    : [];
+function completeIngredientBarcodes(data: BackupSource, restaurantId: string): SnapshotRow[] {
+  const ingredients = data.ingredients.filter(row => row.restaurantId === restaurantId);
   const ingredientIds = new Set(ingredients.map((row) => row.id));
-  const rows = stored ?? [];
+  const rows = data.barcodes;
   const owners = new Map<unknown, unknown>();
   for (const row of rows) {
     // Keep these rows until the restore filter can report them as pruned.
@@ -169,29 +164,15 @@ export async function restoreSnapshot(args: {
   backupId: string;
   actorId?: string | null;
 }): Promise<RestoreResult> {
-  const backup = await db.restaurantBackup.findUnique({
-    where: { id: args.backupId },
-    select: { restaurantId: true, data: true },
-  });
-  if (!backup || backup.restaurantId !== args.restaurantId) throw new BackupError("backup_not_found");
-
-  const data = backup.data as unknown as SnapshotData | null;
-  if (
-    !data ||
-    data.version !== SNAPSHOT_VERSION ||
-    data.restaurantId !== args.restaurantId ||
-    typeof data.tables !== "object" ||
-    data.tables === null
-  ) {
-    throw new BackupError("backup_version_unsupported");
-  }
+  const data = await readBackup(args.restaurantId, args.backupId);
+  if (data.restaurantId !== args.restaurantId) throw new BackupError("backup_not_found");
 
   // Fiscal credit reservations and their global sequence cannot be rolled back.
   // Lo mismo con los documentos soporte y sus notas de ajuste: un número ya
   // transmitido a la DIAN no puede desaparecer ni repetirse.
   if (
-    data.tables.CreditNote?.length ||
-    data.tables.SupportDocument?.length ||
+    data.lengths.CreditNote ||
+    data.lengths.SupportDocument ||
     await db.creditNote.count({ where: { restaurantId: args.restaurantId } }) ||
     await db.supportDocument.count({ where: { restaurantId: args.restaurantId } })
   ) {
@@ -200,19 +181,12 @@ export async function restoreSnapshot(args: {
 
   // Additive tables absent from older snapshots start empty. CreditNote is
   // safe only after the live-history guard (rechecked under lock below).
-  const compatibleData: SnapshotData = {
-    ...data,
-    tables: {
-      ...data.tables,
-      ...(!("CreditNote" in data.tables) ? { CreditNote: [] } : {}),
-      ...(!("SupportDocument" in data.tables) ? { SupportDocument: [] } : {}),
-      ...(!("SupplierInvoiceAlias" in data.tables) ? { SupplierInvoiceAlias: [] } : {}),
-      IngredientBarcode: completeIngredientBarcodes(data, args.restaurantId),
-    },
-  };
-  const missing = backupModelNames().filter((name) => !Array.isArray(compatibleData.tables[name]));
-  if (!data.restaurant || typeof data.restaurant !== "object") missing.unshift(RESTAURANT_MODEL);
+  const additive = new Set(["CreditNote", "SupportDocument", "SupplierInvoiceAlias", "IngredientBarcode"]);
+  const missing = backupModelNames().filter(name => data.lengths[name] == null &&
+    !(data.version === SNAPSHOT_VERSION && additive.has(name) && !(name in data.lengths)));
+  if (!data.restaurant || typeof data.restaurant !== "object" || Array.isArray(data.restaurant)) missing.unshift(RESTAURANT_MODEL);
   if (missing.length) throw new BackupError("backup_missing_tables", { missing });
+  const barcodes = completeIngredientBarcodes(data, args.restaurantId);
 
   const pre = await createBackup({
     restaurantId: args.restaurantId,
@@ -221,7 +195,7 @@ export async function restoreSnapshot(args: {
   });
 
   const result = await db.$transaction(
-    (tx) => restoreInTransaction(tx, args.restaurantId, compatibleData),
+    (tx) => restoreInTransaction(tx, args.restaurantId, data, barcodes),
     RESTORE_TX_OPTIONS,
   );
   return { ...result, preRestoreBackupId: pre.id };
@@ -230,11 +204,14 @@ export async function restoreSnapshot(args: {
 async function restoreInTransaction(
   tx: Client,
   restaurantId: string,
-  data: SnapshotData,
+  data: BackupSource,
+  barcodes: SnapshotRow[],
 ): Promise<Omit<RestoreResult, "preRestoreBackupId">> {
   // Una restauración por comercio a la vez; el 947 sólo separa este lock de
   // los otros advisory locks del proyecto (731 stock, 733 facturas, 917 bonos).
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${restaurantId}), 947)`;
+
+  await data.lock(tx);
 
   // Recheck under the same lock used by credit-note creation, closing the
   // gap between pre-restore backup and destructive writes.
@@ -249,7 +226,8 @@ async function restoreInTransaction(
 
   const models = new Map(tenantModels().map((m) => [m.name, m]));
   const order = topologicalOrder();
-  const live = await protectRappi(tx, restaurantId, data.tables);
+  const read: ReadTable = name => data.batches(tx, name);
+  const live = await protectRappi(tx, restaurantId, read);
 
   for (const name of order.delete) {
     const model = models.get(name)!;
@@ -261,36 +239,71 @@ async function restoreInTransaction(
   const restored: Record<string, number> = {};
   const pruned: Record<string, number> = {};
   const dropped = new Map<string, Set<unknown>>();
-  const aliasSuppliers = new Set(data.tables.Supplier.filter((row) => row.restaurantId === restaurantId).map((row) => row.id));
-  const aliasIngredients = new Set(data.tables.Ingredient.filter((row) => row.restaurantId === restaurantId).map((row) => row.id));
+  const aliasSuppliers = new Set<unknown>();
+  const aliasIngredients = new Set<unknown>();
   const snapshotCutoff = typeof data.restaurant.businessDayCutoffHour === "number"
     ? data.restaurant.businessDayCutoffHour : 0;
+
+  async function* batches(name: string) {
+    if (name === "IngredientBarcode") {
+      for (let i = 0; i < barcodes.length; i += 256) yield barcodes.slice(i, i + 256);
+    } else if (live) {
+      yield* live.batches(name);
+    } else {
+      yield* read(name);
+    }
+  }
+
   for (const name of order.insert) {
     const model = models.get(name)!;
-    const raw = data.tables[name].map((row) => {
-      const restored = deserializeRow(model.fields, row);
-      // Restaurant is restored after its tables. Fill old snapshots here so
-      // the INSERT trigger cannot use the live restaurant's different cutoff.
-      // An existing date remains authoritative even if the policy changed.
-      if (name === "Shift" && restored.businessDate == null && restored.openedAt instanceof Date) {
-        return {
-          ...restored,
-          businessDate: new Date(`${bogotaBusinessDateIso(restored.openedAt, snapshotCutoff)}T00:00:00.000Z`),
-        };
+    restored[name] = 0;
+    // Only the cross-batch references must survive until all parents exist.
+    const references: { id: string; parent: string }[] = [];
+    for await (const batch of batches(name)) {
+      const raw = batch.map(row => {
+        const item = deserializeRow(model.fields, row);
+        // Restore the historical cutoff before the trigger sees the live one.
+        if (name === "Shift" && item.businessDate == null && item.openedAt instanceof Date) {
+          item.businessDate = new Date(`${bogotaBusinessDateIso(item.openedAt, snapshotCutoff)}T00:00:00.000Z`);
+        }
+        return item;
+      });
+      const scoped = name === "SupplierInvoiceAlias"
+        ? raw.filter(row => aliasSuppliers.has(row.supplierId) && aliasIngredients.has(row.ingredientId))
+        : name === "IngredientBarcode"
+          ? raw.filter(row => row.restaurantId === restaurantId && aliasIngredients.has(row.ingredientId))
+          : raw;
+      const rows = await sanitizeForeignKeys(tx, model, scoped, models, dropped);
+      if (raw.length !== rows.length) pruned[name] = (pruned[name] ?? 0) + raw.length - rows.length;
+      for (const row of rows) {
+        if (row.restaurantId === restaurantId) {
+          if (name === "Ingredient") aliasIngredients.add(row.id);
+          if (name === "Supplier") aliasSuppliers.add(row.id);
+        }
+        const field = name === "Category" ? "parentId" : name === "Expense" ? "templateId" : null;
+        if (field && row[field] != null) {
+          references.push({ id: String(row.id), parent: String(row[field]) });
+          row[field] = null;
+        }
       }
-      return restored;
-    });
-    // A learned name cannot point to a parent outside this restaurant's
-    // snapshot, even if that foreign ID happens to exist in the live DB.
-    const scoped = name === "SupplierInvoiceAlias"
-      ? raw.filter((row) => aliasSuppliers.has(row.supplierId) && aliasIngredients.has(row.ingredientId))
-      : name === "IngredientBarcode"
-        ? raw.filter((row) => row.restaurantId === restaurantId && aliasIngredients.has(row.ingredientId))
-        : raw;
-    const rows = orderSelfReferencing(model, await sanitizeForeignKeys(tx, model, scoped, models, dropped));
-    if (raw.length !== rows.length) pruned[name] = raw.length - rows.length;
-    await insertRows(tx, model, rows);
-    restored[name] = rows.length;
+      await insertRows(tx, model, rows);
+      restored[name] += rows.length;
+    }
+    // No Prisma @updatedAt changes. An absent parent leaves the nullable FK null.
+    for (let i = 0; i < references.length; i += IN_CHUNK) {
+      const pairs = JSON.stringify(references.slice(i, i + IN_CHUNK));
+      if (name === "Category") {
+        await tx.$executeRaw`UPDATE "Category" c SET "parentId" = p.id
+          FROM jsonb_to_recordset(${pairs}::jsonb) r(id text, parent text)
+          JOIN "Category" p ON p.id = r.parent AND p."restaurantId" = ${restaurantId}
+          WHERE c.id = r.id AND c."restaurantId" = ${restaurantId}`;
+      } else {
+        await tx.$executeRaw`UPDATE "Expense" e SET "templateId" = p.id
+          FROM jsonb_to_recordset(${pairs}::jsonb) r(id text, parent text)
+          JOIN "Expense" p ON p.id = r.parent AND p."restaurantId" = ${restaurantId}
+          WHERE e.id = r.id AND e."restaurantId" = ${restaurantId}`;
+      }
+    }
   }
 
   await live?.relink();
@@ -332,27 +345,11 @@ async function sanitizeForeignKeys(
       return [{ ...row, [fk.field]: null }];
     });
   }
-  // Auto-referencias (Category.parentId, Expense.templateId): el padre tiene
-  // que estar entre las supervivientes. Iterar: descartar uno puede dejar
-  // huérfano a otro.
-  for (const fk of model.foreignKeys.filter((k) => k.target === model.name)) {
-    let changed = true;
-    while (changed) {
-      changed = false;
-      const ids = new Set(survivors.map((r) => r[model.idField]));
-      survivors = survivors.flatMap((row) => {
-        const value = row[fk.field];
-        if (value == null || ids.has(value)) return [row];
-        if (fk.required) {
-          droppedHere.add(row[model.idField]);
-          changed = true;
-          return [];
-        }
-        return [{ ...row, [fk.field]: null }];
-      });
-    }
+  if (droppedHere.size) {
+    const all = dropped.get(model.name) ?? new Set<unknown>();
+    for (const id of droppedHere) all.add(id);
+    dropped.set(model.name, all);
   }
-  if (droppedHere.size) dropped.set(model.name, droppedHere);
   return survivors;
 }
 
@@ -370,30 +367,6 @@ async function missingOutsideIds(tx: Client, fk: ForeignKey, rows: SnapshotRow[]
     for (const row of existing) found.add(row[fk.targetField]);
   }
   return new Set(ids.filter((id) => !found.has(id)));
-}
-
-/** Padres antes que hijos dentro de la misma tabla (auto-referencias). */
-export function orderSelfReferencing(model: TenantModel, rows: SnapshotRow[]): SnapshotRow[] {
-  const selfKeys = model.foreignKeys.filter((k) => k.target === model.name);
-  if (!selfKeys.length) return rows;
-  const byId = new Map(rows.map((r) => [r[model.idField], r]));
-  const placed = new Set<unknown>();
-  const visiting = new Set<unknown>();
-  const out: SnapshotRow[] = [];
-  const visit = (row: SnapshotRow) => {
-    const id = row[model.idField];
-    if (placed.has(id) || visiting.has(id)) return;
-    visiting.add(id);
-    for (const fk of selfKeys) {
-      const parent = byId.get(row[fk.field]);
-      if (parent) visit(parent);
-    }
-    visiting.delete(id);
-    placed.add(id);
-    out.push(row);
-  };
-  for (const row of rows) visit(row);
-  return out;
 }
 
 async function insertRows(tx: Client, model: TenantModel, rows: SnapshotRow[]): Promise<void> {

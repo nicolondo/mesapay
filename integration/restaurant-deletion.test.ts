@@ -7,7 +7,7 @@ import JSZip from "jszip";
 import { Prisma } from "@prisma/client";
 import { db } from "../src/lib/db";
 import { createBackup } from "../src/lib/backups";
-import { deleteRestaurant, getDeletionPreview, isRestaurantDeletionError } from "../src/lib/restaurantDeletion";
+import { deleteRestaurant, getDeletedRestaurantArchive, getDeletionPreview, isRestaurantDeletionError } from "../src/lib/restaurantDeletion";
 
 const url = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
 if (!["127.0.0.1", "localhost"].includes(url.hostname) || !/^\/mesapay_.*(?:test|validation)$/.test(url.pathname)) {
@@ -303,6 +303,9 @@ describe("eliminar un comercio en PostgreSQL", () => {
     // Archivo final: fila de plataforma con el ZIP completo.
     const archive = await db.deletedRestaurantArchive.findUniqueOrThrow({ where: { id: result.archiveId } });
     expect(archive).toMatchObject({ deletedRestaurantId: target, slug: fixture, taxId: "900111222", deletedByEmail: actor.email });
+    const download = await getDeletedRestaurantArchive(result.archiveId);
+    expect(download?.archiveBytes).toBe(archive.archive.length);
+    expect(new Uint8Array(await new Response(download!.archive).arrayBuffer())).toEqual(archive.archive);
     const zip = await JSZip.loadAsync(archive.archive);
     const data = JSON.parse(await zip.file("data/restaurant.json")!.async("string"));
     expect(data.snapshot.version).toBe(1);

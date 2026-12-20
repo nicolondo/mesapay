@@ -30,8 +30,15 @@ Código en `src/lib/backups/`:
     `CommissionEntry`, `CrmLead`, `AuditEvent`);
   - credenciales y alta de pagos (`KushkiDocument`, `KushkiWebhookEvent`,
     `DianConfig`).
-- `snapshot.ts` — lee cada tabla en lotes de 1000 y la serializa a JSON
+- `storage.ts` — crea las copias manuales, automáticas y previas a restaurar.
+  Recorre cada tabla por clave primaria en una transacción `REPEATABLE READ`.
+  Lee por cursor hasta 32 filas por consulta, 4 para documentos con
+  binarios o QR de Bre-B. Se conserva la representación de las filas de v1
   (fechas ISO, Decimal/BigInt como string, Bytes en base64, Json tal cual).
+- `reader.ts` — comprueba comercio, versión y cobertura sin traer el documento
+  completo a Node. Usa cursores de PostgreSQL para leer tanto v1 como v2.
+  La restauración bloquea la misma revisión de la copia que se validó. Si la
+  fila desapareció o cambió, aborta antes del borrado.
 - `restore.ts` — la restauración, en **una transacción** (timeout 10 min):
   1. la copia tiene que ser de ese comercio;
   2. **guardia de cobertura**: si hoy existe una tabla del comercio que la
@@ -60,10 +67,47 @@ Código en `src/lib/backups/`:
 - `retention.ts` — 7 días, automáticas y manuales.
 - `service.ts` — crear / listar (sin el payload) / borrar / corrida diaria.
 
-**No incluye**: archivos subidos (logo, fotos de platos, documentos: viven en
-`/opt/mesapay/shared/uploads`), usuarios del panel y contraseñas, llaves y
-certificados. Al restaurar, las sesiones de los comensales identificados se
-cierran (cuelgan de `Diner`, que se reemplaza); vuelven a entrar con su clave.
+Los uploads (logos, fotos, documentos) siguen en
+`/opt/mesapay/shared/uploads`. Solo se copian sus referencias. Los datos
+guardados directamente en las filas, como XML fiscales, ZIP firmados y QR
+de Bre-B, sí viajan en la copia. La fila de Restaurant puede contener
+credenciales cifradas de Kushki, que nunca se aplican al restaurar. Quedan
+fuera los usuarios del panel, los documentos de alta, la configuración
+DIAN y las tablas de integración de Rappi. Se respeta el estado en vivo de
+los pedidos Rappi y sus efectos en inventario e impresión. Al restaurar, se
+reemplaza `Diner` y se cierran las sesiones de los comensales identificados.
+Pueden volver a entrar con su clave.
+
+### Formatos y compatibilidad
+
+Las copias pequeñas mantienen el JSON v1. Si una tabla ocupa más de un
+lote o se supera el presupuesto conjunto de 256 KiB para filas sin comprimir,
+se guarda v2 en la misma columna JSONB, sin migración. El campo
+`compressed` enumera las tablas guardadas por bloques. En cada una,
+`tables[modelo]` es un array de cadenas base64, cada una con un gzip
+independiente de `{ restaurantId, name, offset, rows }`. El resto de las
+tablas mantiene los arrays de filas. Los bloques mayores de 1 MiB se
+subdividen hasta llegar a una fila. Los lotes se comprimen por separado
+y se depositan en una tabla temporal privada que desaparece al acabar la
+transacción. PostgreSQL ensambla el JSONB final con los bloques ya
+comprimidos. El rol necesita permiso TEMP en la base.
+
+El tamaño indicado al operador (`sizeBytes`) cuenta bytes UTF-8 del JSON
+lógico sin comprimir. Puede variar ligeramente respecto a v1 porque
+PostgreSQL conserva espacios en los valores JSON anidados. Para medir
+almacenamiento se usa `pg_column_size(data)`.
+El coste en Node depende del lote y del tamaño de cada fila. PostgreSQL
+todavía debe poder ensamblar una fila con el contenido comprimido.
+La restauración comprueba pertenencia, orden y cantidades de los bloques.
+Si se trunca una secuencia, se revierte la transacción.
+
+Una versión anterior de la aplicación rechazará v2. Si hay que revertir
+el despliegue, conservar un lector v2 para restaurar esas copias. La
+purga y los listados solo usan metadatos en ambas versiones.
+
+El archivo final de un comercio eliminado conserva
+`data/restaurant.json` en formato v1 dentro del ZIP. La descarga administrativa
+lee el ZIP por tramos de 512 KiB a medida que el cliente consume la respuesta.
 
 ### Rutas y UI
 
@@ -78,10 +122,12 @@ cierran (cuelgan de `Diner`, que se reemplaza); vuelven a entrar con su clave.
 
 ### Corrida automática
 
-`POST /api/cron/backups-daily` (header `x-cron-secret`) → `runDailyBackups()`:
-una copia `auto` por comercio si no tiene una de las últimas 20 h, y después la
-purga de vencidas. Timer: `docs/cron/mesapay-backups-daily.{service,timer}` a
-las 04:00.
+El temporizador `docs/cron/mesapay-backups-daily.{service,timer}` llama a
+`POST /api/cron/backups-daily` con la cabecera `x-cron-secret` a las 04:00.
+`runDailyBackups()` recorre páginas de 100 comercios, uno a la vez. Crea
+una copia `auto` por comercio si no tiene una de las últimas 20 h.
+Si un comercio falla, incrementa `failed` y continúa. Al final purga las
+vencidas. Un reintento omite los comercios con copia reciente.
 
 ```bash
 sudo cp docs/cron/mesapay-backups-daily.service docs/cron/mesapay-backups-daily.timer /etc/systemd/system/

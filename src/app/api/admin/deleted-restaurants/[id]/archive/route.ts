@@ -32,7 +32,7 @@ async function GETHandler(_req: Request, { params }: { params: Promise<{ id: str
     headers: {
       "Content-Type": "application/zip",
       "Content-Disposition": `attachment; filename="mesapay-archive-${slug}-${day}.zip"`,
-      "Content-Length": String(archive.archive.length),
+      "Content-Length": String(archive.archiveBytes),
       "Cache-Control": "private, no-store, max-age=0",
       "X-Content-Type-Options": "nosniff",
       "X-Archive-Sha256": archive.archiveSha256,

@@ -19,7 +19,14 @@ beforeEach(() => {
     slug: "sonymelona",
     name: "Son y Melona",
     deletedAt: new Date("2026-10-31T12:00:00.000Z"),
-    archive: new Uint8Array([80, 75, 3, 4]),
+    archiveBytes: 4,
+    archive: new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array([80, 75]));
+        controller.enqueue(new Uint8Array([3, 4]));
+        controller.close();
+      },
+    }),
     archiveSha256: "abc",
   });
 });
@@ -39,6 +46,7 @@ describe("descarga del archivo final", () => {
   it("devuelve el ZIP como adjunto y lo deja en la auditoría", async () => {
     const res = await get();
     expect(res.status).toBe(200);
+    expect(res.headers.get("content-length")).toBe("4");
     expect(res.headers.get("content-type")).toBe("application/zip");
     expect(res.headers.get("content-disposition")).toBe('attachment; filename="mesapay-archive-sonymelona-2026-10-31.zip"');
     expect(res.headers.get("cache-control")).toContain("no-store");

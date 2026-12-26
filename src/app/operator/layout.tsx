@@ -345,7 +345,7 @@ async function OperatorLayoutContent({
   return wrap(
     <div className="op-app-shell flex flex-col bg-op-bg text-op-text overflow-hidden">
       {billAlert}
-      {banners}
+      <div data-behind-modal="" className="contents">{banners}</div>
           <header data-behind-modal="" className="print:hidden border-b border-op-border bg-op-surface shrink-0 z-10">
             <div className="flex items-center justify-between px-4 md:px-6 py-3 gap-3">
               <div className="flex items-center gap-4 md:gap-6 min-w-0">

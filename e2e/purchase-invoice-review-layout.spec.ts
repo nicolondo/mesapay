@@ -134,7 +134,7 @@ type Measure = {
   wrapped: string[];
 };
 
-async function setup(page: Page, options: { adminOnlyCharge?: boolean } = {}) {
+async function setup(page: Page, options: { adminOnlyCharge?: boolean; membershipDueSoon?: boolean } = {}) {
   page.setDefaultTimeout(15_000);
   const token = randomUUID();
   const password = `Rev-${token}`;
@@ -144,6 +144,8 @@ async function setup(page: Page, options: { adminOnlyCharge?: boolean } = {}) {
     name: "Bar La Esquina (prueba)", slug: `revisar-factura-${token}`,
     enabledModules: ["inventory", "purchasing"], purchaseIvaDeductible: false,
     adminOnlyCharge: options.adminOnlyCharge === true,
+    // Plan pagado que vence en 2 días: la franja «tu suscripción está por vencer».
+    ...(options.membershipDueSoon ? { plan: "basic" as const, periodEndsAt: new Date(Date.now() + 2 * 86_400_000) } : {}),
   } });
   tenants.push(restaurant.id);
   const user = await db.user.create({ data: {
@@ -201,7 +203,7 @@ async function setup(page: Page, options: { adminOnlyCharge?: boolean } = {}) {
   });
   expect(login.ok()).toBe(true);
 
-  async function openInvoice(options: { lines?: Line[]; extraCents?: number; fileUrl?: string } = {}) {
+  async function openInvoice(options: { lines?: Line[]; extraCents?: number; fileUrl?: string; keepPage?: boolean } = {}) {
     const lines = (options.lines ?? LINES).map(([description, quantity, unit, unitPesos, taxPct]) => ({
       description, quantity, unit, unitPriceCents: Math.round(unitPesos * 100), lineTotalCents: Math.round(unitPesos * 100 * quantity),
       taxPct: String(taxPct), confidence: 1, lineTotalTaxBasis: "net" as const, unitPriceTaxBasis: "net" as const, lineIncCents: 0,
@@ -219,7 +221,7 @@ async function setup(page: Page, options: { adminOnlyCharge?: boolean } = {}) {
     expect(read.status()).toBe(200);
     const body = await read.json() as { upload: { fileUrl: string; extraction: unknown }; match: { lines: { decision?: string }[] } };
     nextOcr = { uploadId: upload.id, fileUrl: body.upload.fileUrl, extraction: body.upload.extraction, match: body.match };
-    await page.goto("/operator/compras");
+    if (!options.keepPage) await page.goto("/operator/compras");
     await page.waitForFunction(() => {
       const inputs = document.querySelectorAll("#inv-upload-file");
       return inputs.length === 1 && Object.keys(inputs[0]).some((key) => key.startsWith("__react"));
@@ -865,6 +867,104 @@ test("B1: el aviso «Pidieron la cuenta» conserva foco y clics, llegue antes o 
   await expect(dialog(page)).toHaveCount(0);
   expect(await page.evaluate(() => document.querySelectorAll("[inert]").length)).toBe(0);
   await expect.poll(() => page.evaluate(() => document.activeElement?.hasAttribute("data-invoice-upload") ?? false)).toBe(true);
+});
+
+
+/** El elemento con el foco está dentro del aviso «Pidieron la cuenta». */
+const focusInAlert = (page: Page) => page.evaluate(() => !!document.activeElement?.closest('[role="alertdialog"]'));
+
+test("B1: con el aviso de cuenta encima, el teclado no llega a la revisión (Tab → Shift+Tab → Enter), en los dos órdenes", async ({ page }) => {
+  test.skip(MEASURE_ONLY || test.info().project.name !== "desktop", "Teclado de escritorio");
+  const f = await setup(page, { adminOnlyCharge: true, membershipDueSoon: true });
+  await page.setViewportSize(LOW[0]);
+  const alert = page.getByRole("alertdialog");
+  const d = dialog(page);
+  let posts = 0;
+  page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/confirm")) posts++; });
+
+  async function keysStayInAlert() {
+    const url = page.url();
+    for (const key of ["Tab", "Shift+Tab", "Tab", "Tab", "Shift+Tab"]) {
+      await page.keyboard.press(key);
+      expect(await focusInAlert(page), `tras ${key}`).toBe(true);
+    }
+    // Enter sobre «Cerrar» (el foco vuelve a él) cierra el aviso y nada más.
+    await alert.getByRole("button", { name: bill.dismiss, exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(alert).toHaveCount(0);
+    expect(page.url()).toBe(url);
+    expect(posts).toBe(0);
+  }
+
+  // 1) El aviso llega con la revisión abierta y lista para confirmar.
+  const { upload } = await f.openInvoice({ lines: [["PIMIENTA GUAYABITA", 1, "kg", 38_000, 5]], extraCents: 0 });
+  const name = d.getByTestId("new-ingredient-row").getByLabel(t.invDecideNewName, { exact: true });
+  await name.fill("Pimienta negra");
+  await press(d.getByTestId("new-ingredients-create"));
+  const rowName = d.getByTestId("invoice-review-line").first();
+  await press(rowName.getByRole("button", { name: "Detalles de la línea 1", exact: true }));
+  const detailsName = rowName.getByRole("textbox", { name: new RegExp(`^${t.invReviewNewIngredientName}`) });
+  await detailsName.focus();
+  f.requestBill(2);
+  await expect(alert).toBeVisible({ timeout: 10_000 });
+  await expect.poll(() => focusInAlert(page)).toBe(true);
+  // Las franjas del panel (aquí, la suscripción por vencer) quedan detrás e inertes.
+  expect(await page.evaluate(() => [...document.querySelectorAll('a[href="/operator/settings/suscripcion"]')]
+    .every((a) => a.closest("[inert]") !== null))).toBe(true);
+  await keysStayInAlert();
+  // Mientras el aviso estuvo encima, la revisión era inerte; ahora ya no.
+  // El foco vuelve al control que lo tenía y la revisión sigue intacta.
+  await expect(detailsName).toBeFocused();
+  await expect(detailsName).toHaveValue("Pimienta negra");
+  expect(await d.evaluate((el) => el.closest("[inert]") === null)).toBe(true);
+  expect((await db.purchaseInvoiceUpload.findUniqueOrThrow({ where: { id: upload.id } })).status).toBe("pending");
+  // Después, la revisión funciona normal: Tab no sale de ella (ni a la franja).
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press(i % 3 === 2 ? "Shift+Tab" : "Tab");
+    expect(await page.evaluate((title) => !!document.activeElement?.closest(`[role="dialog"][aria-label="${title}"]`), t.invReviewTitle)).toBe(true);
+  }
+
+  // 2) La revisión se abre con el aviso ya presente: el foco se queda en «Cerrar».
+  f.requestBill(4);
+  await page.goto("/operator/compras");
+  await expect(alert).toBeVisible({ timeout: 10_000 });
+  await f.openInvoice({ lines: [["SAL MARINA", 2, "kg", 3_900, 0]], extraCents: 0, keepPage: true });
+  await expect(alert.getByRole("button", { name: bill.dismiss, exact: true })).toBeFocused();
+  await keysStayInAlert();
+  await expect.poll(() => page.evaluate((title) => !!document.activeElement?.closest(`[role="dialog"][aria-label="${title}"]`), t.invReviewTitle)).toBe(true);
+  await expect(d).toBeVisible();
+  await press(d.getByRole("button", { name: t.cancel, exact: true }).last());
+  expect(await page.evaluate(() => document.querySelectorAll("[inert]").length)).toBe(0);
+  expect(posts).toBe(0);
+});
+
+test("B1: en otra pantalla sin revisión, el aviso de cuenta contiene el Tab; Escape, «Cerrar» e «Ir a cobrar» como siempre", async ({ page }) => {
+  test.skip(MEASURE_ONLY || test.info().project.name === "tablet", "Escritorio y celular");
+  const f = await setup(page, { adminOnlyCharge: true });
+  const alert = page.getByRole("alertdialog");
+  await page.goto("/operator/orders");
+  f.requestBill(7);
+  await expect(alert).toBeVisible({ timeout: 10_000 });
+  await expect.poll(() => focusInAlert(page)).toBe(true);
+  if (!test.info().project.use.hasTouch) {
+    for (const key of ["Tab", "Tab", "Shift+Tab", "Shift+Tab", "Shift+Tab"]) {
+      await page.keyboard.press(key);
+      expect(await focusInAlert(page), `tras ${key}`).toBe(true);
+    }
+    await page.keyboard.press("Escape");
+    await expect(alert).toHaveCount(0);
+    f.requestBill(8);
+    await expect(alert).toBeVisible({ timeout: 10_000 });
+  }
+  await press(alert.getByRole("button", { name: bill.dismiss, exact: true }));
+  await expect(alert).toHaveCount(0);
+  f.requestBill(9);
+  await expect(alert).toBeVisible({ timeout: 10_000 });
+  const popup = page.waitForEvent("popup");
+  await press(alert.getByRole("link", { name: bill.charge, exact: true }));
+  (await popup).close();
+  await expect(alert).toHaveCount(0);
+  expect(await page.evaluate(() => document.querySelectorAll("[inert]").length)).toBe(0);
 });
 
 /** Quién recibe el clic en el centro y en los extremos de un control: él mismo. */

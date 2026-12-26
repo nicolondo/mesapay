@@ -142,8 +142,9 @@ export function OperatorCockpit({
           </span>
         </div>
 
-        {/* Banners (impersonation / membership) rendereados server-side */}
-        {banners}
+        {/* Banners (impersonation / membership) rendereados server-side.
+            Van detrás del velo de un modal de página: inertes mientras tanto. */}
+        <div data-behind-modal="" className="contents">{banners}</div>
 
         {/* Barra de acciones: buscar orden + accesos rápidos. Persistente
             arriba del contenido en todas las pantallas del operador. */}

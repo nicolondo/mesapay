@@ -23,6 +23,7 @@ import { InvoiceReviewProgress, type ReviewStage } from "./InvoiceReviewProgress
 import { reviewBlockers, type ReviewBlocker } from "@/lib/erp/invoiceReviewBlockers";
 import { invoiceAckKey } from "@/lib/erp/invoiceAckKey";
 import { useMediaQuery } from "./oc/useMediaQuery";
+import { MODAL_LEVEL, registerModalLayer, subscribeModalLayers, topModalLayer } from "@/components/ui/modalLayers";
 import { InvoiceReviewLines, MatchStatusChip } from "./InvoiceReviewLines";
 import {
   columnLineAmounts,
@@ -2024,42 +2025,90 @@ function InvoiceReviewSheet({
     }
   }
 
-  // Modal de verdad: mientras la revisión está abierta, lo que queda DETRÁS
-  // es inerte (ni Tab, ni clic, ni foco por puntero llegan a sus enlaces).
-  // Lista explícita: la pantalla de Compras (lo que comparte el contenedor
-  // principal con la revisión) y la navegación del panel (`data-behind-modal`).
-  // Nunca las capas globales que se pintan encima (el aviso «Pidieron la
-  // cuenta», otros diálogos, avisos): esas conservan foco y clics.
+  // Modal de verdad. Regla de capas (`modalLayers`): solo la capa modal de
+  // más arriba recibe teclado, foco y clics.
+  // 1) Mientras la revisión está abierta, lo que queda DETRÁS es inerte. Lista
+  //    explícita: la pantalla de Compras (lo que comparte el contenedor
+  //    principal con la revisión) y lo marcado `data-behind-modal` (navegación
+  //    y franjas del panel, que quedan detrás del velo). Nunca una capa que
+  //    se pinta encima (otros diálogos, el aviso «Pidieron la cuenta»). Se
+  //    recalcula si se cierra un diálogo que estaba abierto al abrirla.
+  // 2) Mientras otra capa modal está encima (un aviso prioritario registrado o
+  //    un `<dialog>` modal), la revisión ENTERA es inerte y su trampa de foco y
+  //    su observador no actúan; al cerrarse, recupera el control que tenía el foco.
   const overlayRef = useRef<HTMLDivElement>(null);
+  // El foco que había al abrir (p. ej., «Cerrar» de un aviso que ya estaba encima).
+  const [openingFocus] = useState(() => document.activeElement as HTMLElement | null);
+  const coveredRef = useRef(false);
+  const lastFocus = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const overlay = overlayRef.current;
     if (!overlay) return;
-    const page = overlay.closest("main") ?? overlay.parentElement;
-    const behind: Element[] = [...document.querySelectorAll("[data-behind-modal]")];
-    for (let node: Element | null = overlay; node && node !== page && node.parentElement; node = node.parentElement) {
-      for (const sibling of node.parentElement.children) {
-        if (sibling !== node) behind.push(sibling);
-      }
-    }
+    const made = new Set<Element>();
     const layered = (el: Element) => el.matches('dialog, [role="dialog"], [role="alertdialog"]')
       || !!el.querySelector('dialog[open], [role="dialog"], [role="alertdialog"]');
-    const made = behind.filter((el) => !el.hasAttribute("inert") && !layered(el) && !(el instanceof HTMLScriptElement));
-    made.forEach((el) => el.setAttribute("inert", ""));
-    return () => made.forEach((el) => el.removeAttribute("inert"));
-  }, []);
-  // Un aviso prioritario (alertdialog) que ya estaba en pantalla conserva el
-  // foco; cuando se cierra, o si el control enfocado desaparece, el foco
-  // vuelve a la revisión y no al documento.
-  useEffect(() => {
-    const priority = () => [...document.querySelectorAll<HTMLElement>('[role="alertdialog"]')]
-      .find((el) => !dialogRef.current?.contains(el));
-    priority()?.querySelector<HTMLElement>("button:not(:disabled), a[href]")?.focus();
-    const observer = new MutationObserver(() => {
-      const active = document.activeElement;
-      if ((active == null || active === document.body) && !priority()) restoreLostFocus();
-    });
+    const apply = () => {
+      const page = overlay.closest("main") ?? overlay.parentElement;
+      const behind: Element[] = [...document.querySelectorAll("[data-behind-modal]")];
+      for (let node: Element | null = overlay; node && node !== page && node.parentElement; node = node.parentElement) {
+        for (const sibling of node.parentElement.children) {
+          if (sibling !== node) behind.push(sibling);
+        }
+      }
+      for (const el of behind) {
+        if (made.has(el) || el.hasAttribute("inert") || layered(el) || el instanceof HTMLScriptElement) continue;
+        el.setAttribute("inert", "");
+        made.add(el);
+      }
+    };
+    apply();
+    const observer = new MutationObserver(apply);
     observer.observe(document.body, { childList: true, subtree: true });
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      made.forEach((el) => el.removeAttribute("inert"));
+    };
+  }, []);
+  useEffect(() => {
+    const root = dialogRef.current;
+    const overlay = overlayRef.current;
+    if (!root || !overlay) return;
+    const unregister = registerModalLayer(root, MODAL_LEVEL.page);
+    const covered = () => topModalLayer() !== root || document.querySelector("dialog:modal") != null;
+    const sync = () => {
+      const now = covered();
+      if (now === coveredRef.current) return;
+      coveredRef.current = now;
+      overlay.inert = now;
+      if (!now) {
+        const back = lastFocus.current;
+        if (back?.isConnected && root.contains(back)) back.focus({ preventScroll: true });
+        else restoreLostFocus();
+      }
+    };
+    sync();
+    if (coveredRef.current) {
+      // Abierta debajo de un aviso: el foco se queda donde estaba, en el aviso.
+      const top = topModalLayer();
+      const target = openingFocus && top?.contains(openingFocus)
+        ? openingFocus : top?.querySelector<HTMLElement>("button:not(:disabled), a[href]");
+      target?.focus({ preventScroll: true });
+    }
+    const stopLayers = subscribeModalLayers(sync);
+    // Un `<dialog>` modal que se abre o se cierra, y el control enfocado que
+    // desaparece (el foco vuelve a un punto cercano de la revisión).
+    const observer = new MutationObserver(() => {
+      sync();
+      const active = document.activeElement;
+      if (!coveredRef.current && (active == null || active === document.body)) restoreLostFocus();
+    });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
+    return () => {
+      stopLayers();
+      observer.disconnect();
+      unregister();
+      overlay.inert = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // Al cerrar, el foco vuelve a quien abrió la revisión («Leer factura»), que
@@ -2093,11 +2142,13 @@ function InvoiceReviewSheet({
       .filter((el) => el.getClientRects().length > 0);
     const at = focusables.indexOf(event.target as HTMLElement);
     focusNeighbors.current = { before: at > 0 ? focusables[at - 1] : null, after: at >= 0 ? focusables[at + 1] ?? null : null };
+    lastFocus.current = event.target as HTMLElement;
   }
   function restoreLostFocus() {
     requestAnimationFrame(() => requestAnimationFrame(() => {
       const root = dialogRef.current;
-      if (!root || root.contains(document.activeElement)) return;
+      // Con una capa encima, el foco es de esa capa.
+      if (!root || coveredRef.current || root.contains(document.activeElement)) return;
       const { before, after } = focusNeighbors.current;
       const next = [after, before].find((el) => el?.isConnected && root.contains(el));
       (next ?? root).focus({ preventScroll: !next });

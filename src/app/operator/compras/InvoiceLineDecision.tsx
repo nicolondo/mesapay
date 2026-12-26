@@ -20,7 +20,7 @@ import {
 } from "@/lib/erp/invoiceReviewDecision";
 import { chooseInvoiceIngredient } from "@/lib/erp/invoiceReviewAlias";
 import { cleanIngredientName, findIngredientCandidates, VISIBLE_CANDIDATES } from "@/lib/erp/ingredientCandidates";
-import { inputCls, type IngredientRef } from "./shared";
+import { inputCls, NameField, type IngredientRef } from "./shared";
 import { ArchivedBadge, CandidateFacts, unitSymbols } from "./SimilarIngredientsNotice";
 
 type Props = {
@@ -89,16 +89,18 @@ export function InvoiceLineDecision({ line: l, catalog, ingredients, aiBusy, onC
   const visible = candidates.filter((c, i) => showAll || i < VISIBLE_CANDIDATES || aiBacks(c.id));
   const hidden = candidates.length - visible.length;
   // scroll-mt: al llevar el foco aquí, la cabecera fija de la tabla no lo tapa.
-  const panel = "scroll-mt-28 rounded-xl border border-terracotta/40 bg-terracotta/[0.06] p-3 space-y-2";
+  const panel = "scroll-mt-12 rounded-xl border border-terracotta/40 bg-terracotta/[0.06] p-2.5 space-y-2";
 
   // «Es un insumo nuevo» (o un nombre nuevo que se parece a otro): nombre y avisos.
   if (!l.pendingDecision) {
     return (
-      <div data-testid="invoice-line-decision" data-decision-key={l.key} className={panel}>
+      <div data-testid="invoice-line-decision" data-decision-key={l.key} className={panel}
+        data-review-pending={warnings.length > 0 ? `l:${l.key}` : undefined}>
         <label className="block text-xs font-medium" htmlFor={`new-name-${l.key}`}>{t("invDecideNewName")}</label>
         <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-2">
-          <input id={`new-name-${l.key}`} type="text" value={l.ingredientName} maxLength={120} className={inputCls}
-            onChange={(e) => onChange({ ingredientName: e.target.value, manuallySelected: true, aliasUnavailable: false })} />
+          <NameField id={`new-name-${l.key}`} value={l.ingredientName} maxLength={120} className={inputCls}
+            data-review-pending={l.ingredientName.trim() ? undefined : `n:${l.key}`}
+            onChange={(ingredientName) => onChange({ ingredientName, manuallySelected: true, aliasUnavailable: false })} />
           <select value={l.measureKind} aria-label={t("invReviewMeasureKind")} className={inputCls + " sm:w-40"}
             onChange={(e) => onChange(chooseInvoiceIngredient(l, { id: null, name: l.ingredientName, measureKind: e.target.value as MeasureKind }))}>
             <option value="mass">{t("invReviewMeasureMass")}</option>
@@ -139,8 +141,8 @@ export function InvoiceLineDecision({ line: l, catalog, ingredients, aiBusy, onC
   }
 
   return (
-    <div data-testid="invoice-line-decision" data-decision-key={l.key} className={panel}>
-      <div>
+    <div data-testid="invoice-line-decision" data-decision-key={l.key} className={panel} data-review-pending={`l:${l.key}`}>
+      <div className="flex flex-wrap items-baseline gap-x-2">
         <p className="text-sm font-medium">{t("invDecideTitle")}</p>
         {l.sourceDescription && <p className="text-[11px] text-op-muted break-words">{t("invDecideSource", { text: l.sourceDescription })}</p>}
       </div>
@@ -150,7 +152,7 @@ export function InvoiceLineDecision({ line: l, catalog, ingredients, aiBusy, onC
           <li key={c.id}>
             <button type="button" onClick={() => void pick(c)} disabled={restoring != null}
               data-testid="invoice-candidate"
-              className="w-full min-h-[44px] rounded-lg border border-op-border bg-op-surface px-3 py-2 text-left hover:border-op-text/40 focus-visible:border-op-text/60 disabled:opacity-60">
+              className="w-full min-h-[44px] rounded-lg border border-op-border bg-op-surface px-3 py-1.5 text-left hover:border-op-text/40 focus-visible:border-op-text/60 disabled:opacity-60">
               <span className="flex flex-wrap items-center gap-1.5">
                 <span className="text-sm font-medium break-words">{c.name}</span>
                 {!c.active && <ArchivedBadge />}

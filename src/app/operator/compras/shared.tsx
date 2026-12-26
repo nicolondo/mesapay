@@ -5,7 +5,7 @@
 // POST de creación. Las usan «Nueva orden» (oc/) y la revisión de facturas,
 // la recepción y el resto de ComprasClient.
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { BARCODE_MAX_LENGTH } from "@/lib/erp/barcode";
 import { DISPLAY_UNITS, MEASURE_KINDS, type MeasureKind } from "@/lib/erp/units";
@@ -447,3 +447,32 @@ export function IngredientInlineForm({
 
 export const inputCls =
   "w-full min-h-[44px] px-3 rounded-lg border border-op-border bg-op-bg text-sm focus:outline-none focus:border-op-text/40";
+
+/**
+ * Nombre de un insumo en un campo que crece en líneas: el nombre completo se
+ * ve siempre, también en una columna estrecha (un `input` lo recortaba).
+ * Es una sola línea de texto: Enter no agrega saltos y se quitan al pegar.
+ */
+export function NameField({ value, onChange, className, ...rest }: Omit<
+  React.TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChange" | "rows"
+> & { value: string; onChange: (value: string) => void }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => {
+      el.style.height = "auto";
+      el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [value]);
+  return (
+    <textarea ref={ref} rows={1} value={value} {...rest}
+      onChange={(e) => onChange(e.target.value.replace(/[\r\n]+/g, " "))}
+      onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
+      className={"block resize-none overflow-hidden leading-snug py-1.5 " + (className ?? "")} />
+  );
+}

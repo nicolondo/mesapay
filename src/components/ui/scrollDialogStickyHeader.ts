@@ -70,3 +70,11 @@ export const scrollDialogStickyHeaderCrm =
 /** Pie de acciones al final del cuerpo scroll (gastos): sticky bottom dentro del cuerpo. */
 export const scrollDialogStickyFooterOp =
   `sticky bottom-0 z-20 -mx-5 sm:-mx-6 px-5 sm:px-6 pt-3 mt-1 border-op-border bg-op-surface border-t`;
+
+/**
+ * Cabecera baja (~56 px) para popups de trabajo largo en pantallas bajas: el
+ * título, acciones de la vista y la ✕ en una franja; en el celular lo que no
+ * cabe baja a una segunda fila.
+ */
+export const scrollDialogStickyHeaderOpCompact =
+  `shrink-0 z-20 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b rounded-t-3xl border-op-border bg-op-surface px-4 py-1.5 md:px-5`;

@@ -6,14 +6,14 @@
 // fila y con la cabecera fija; en el celular y la tableta, dos líneas por
 // ítem con su cabecera fija. Lo secundario (cambiar el insumo, recordar el
 // nombre, presentación, descuento, desglose) va en «Detalles» de cada fila.
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import type { Locale } from "@/i18n/config";
 import { formatMoney, numberFormatter } from "@/lib/format";
 import { MoneyInput } from "@/components/MoneyInput";
 import { sanitizeDecimalInput } from "@/lib/decimalInput";
 import { chooseInvoiceIngredient } from "@/lib/erp/invoiceReviewAlias";
-import { chooseCandidate } from "@/lib/erp/invoiceReviewDecision";
+import { chooseCandidate, inNewBlock } from "@/lib/erp/invoiceReviewDecision";
 import {
   reviewLineAmounts,
   reviewLineDiscountDetail,
@@ -29,12 +29,23 @@ import { DiscountControl } from "./DiscountControl";
 import { InvoiceLineTaxToggle } from "./InvoiceLineTaxToggle";
 import { controlCls } from "./oc/cells";
 import { useMediaQuery } from "./oc/useMediaQuery";
-import { Field, inputCls, type IngredientRef } from "./shared";
+import { Field, inputCls, NameField, type IngredientRef } from "./shared";
 import { InvoiceLineDecision, showsDecision } from "./InvoiceLineDecision";
 import type { IngredientCandidate, PreparedCatalog } from "@/lib/erp/ingredientCandidates";
 
 /** La tabla de una fila por ítem necesita ~1.150 px. */
 export const INVOICE_TABLE_QUERY = "(min-width: 1280px)";
+/**
+ * Ancho del contenedor desde el que cabe la tabla. Se mide el contenedor, no
+ * la ventana: con la factura al lado, las líneas tienen menos ancho.
+ */
+const INVOICE_TABLE_MIN_WIDTH = 1380;
+/** Filas compactas con todos los campos en una sola fila de controles. */
+const COMPACT_WIDE_MIN_WIDTH = 910;
+/** Filas compactas con dos filas de controles de cuatro campos. */
+const COMPACT_MEDIUM_MIN_WIDTH = 520;
+/** Por debajo, un importe por fila (celular muy estrecho). */
+const COMPACT_NARROW_MIN_WIDTH = 340;
 
 export type InvoiceColumnInfo = { header: string | null; scope: TaxCellScope | null } | null;
 
@@ -53,7 +64,28 @@ type Props = {
   /** La IA está revisando las líneas por decidir. */
   aiBusy: boolean;
   onRestore: (candidate: IngredientCandidate) => Promise<boolean>;
+  /** Líneas con algo que impide confirmar y es destino de «Siguiente pendiente». */
+  targets?: Map<number, LineTarget>;
 };
+
+export type LineTarget = "name" | "qty" | "amounts" | "alias";
+
+/**
+ * Dónde se marca el destino de una línea para «Siguiente pendiente» (el
+ * control que lo resuelve). El nombre de una línea del bloque o con el panel
+ * de decisión a la vista lo marca ese bloque o panel, no la fila.
+ */
+function pendingSpots(l: InvoiceReviewLine, props: Props, open: boolean) {
+  const target = props.targets?.get(l.key);
+  const nameHere = target === "name" && !inNewBlock(l) && !(showsDecision(l, props.catalog) && !l.pendingDecision);
+  return {
+    details: nameHere && !open ? `n:${l.key}` : target === "alias" ? `r:${l.key}` : undefined,
+    name: nameHere && open ? `n:${l.key}` : undefined,
+    qty: target === "qty" ? `r:${l.key}` : undefined,
+    cost: target === "amounts" && l.taxPct != null ? `r:${l.key}` : undefined,
+    rate: target === "amounts" && l.taxPct == null ? `r:${l.key}` : undefined,
+  };
+}
 
 const SCOPE_LABEL: Record<TaxCellScope, string> = {
   unit: "invRecScopeUnit",
@@ -109,8 +141,34 @@ function lineView(l: InvoiceReviewLine) {
 }
 
 export function InvoiceReviewLines(props: Props) {
-  const desktop = useMediaQuery(INVOICE_TABLE_QUERY);
-  return desktop ? <LinesTable {...props} /> : <LinesCompact {...props} />;
+  const ref = useRef<HTMLDivElement>(null);
+  const width = useElementWidth(ref);
+  const wideWindow = useMediaQuery(INVOICE_TABLE_QUERY);
+  // Hasta medir el contenedor (primer render), la ventana decide.
+  const desktop = width == null ? wideWindow : width >= INVOICE_TABLE_MIN_WIDTH;
+  const variant: CompactVariant = width == null || width >= COMPACT_WIDE_MIN_WIDTH ? "wide"
+    : width >= COMPACT_MEDIUM_MIN_WIDTH ? "medium" : width >= COMPACT_NARROW_MIN_WIDTH ? "narrow" : "tiny";
+  return (
+    <div ref={ref} className="min-w-0">
+      {desktop ? <LinesTable {...props} /> : <LinesCompact {...props} variant={variant} />}
+    </div>
+  );
+}
+
+/** Ancho de un elemento, al día con sus cambios de tamaño (null sin medir). */
+function useElementWidth(ref: RefObject<HTMLElement | null>): number | null {
+  const [width, setWidth] = useState<number | null>(null);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const observer = new ResizeObserver((entries) => {
+      const next = Math.round(entries[0]?.contentRect.width ?? 0);
+      setWidth((previous) => (previous === next ? previous : next));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  return width;
 }
 
 function useColumnLabels(columns: Props["columns"]) {
@@ -133,20 +191,23 @@ function LinesTable(props: Props) {
   return (
     <table className="w-full table-fixed border-separate border-spacing-0 text-sm" data-testid="invoice-lines-table">
       <colgroup>
+        {/* Anchos para la mayor cantidad válida (11 caracteres, p. ej.,
+            123456.789) y el mayor importe (13, p. ej., 21,474,836.47) a 16 px
+            sin recortar; el estado cabe sin pisar «Quitar línea». */}
         <col className="w-[30px]" />
         <col />
-        <col className="w-[68px]" />
+        <col className="w-[124px]" />
         <col className="w-[70px]" />
-        <col className="w-[112px]" />
-        <col className="w-[120px]" />
-        <col className="w-[172px]" />
-        <col className="w-[108px]" />
+        <col className="w-[140px]" />
+        <col className="w-[140px]" />
+        <col className="w-[222px]" />
+        <col className="w-[140px]" />
         <col className="w-[44px]" />
-        <col className="w-[116px]" />
-        <col className="w-[88px]" />
+        <col className="w-[124px]" />
+        <col className="w-[132px]" />
         <col className="w-[36px]" />
       </colgroup>
-      <thead className="sticky -top-5 z-10">
+      <thead className="sticky -top-3 z-10" data-sticky-head="">
         <tr className="bg-op-surface">
           <th className={th} scope="col"><span className="sr-only">{t("invRowDetails")}</span></th>
           <th className={th + " text-left"} scope="col">{t("invTblItem")}</th>
@@ -155,12 +216,12 @@ function LinesTable(props: Props) {
           <th className={th + " text-right"} scope="col">{t("invTblUnitPrice")}</th>
           <th className={th + " text-right"} scope="col">{t("invTblLineTotal")}</th>
           <th className={th + " text-right"} scope="col">
-            <span className="block truncate">{labels.iva.name}</span>
-            {labels.iva.scope && <span className="block normal-case tracking-normal truncate">{labels.iva.scope}</span>}
+            <span className="block break-words">{labels.iva.name}</span>
+            {labels.iva.scope && <span className="block normal-case tracking-normal break-words">{labels.iva.scope}</span>}
           </th>
           <th className={th + " text-right"} scope="col">
-            <span className="block truncate">{labels.consumo.name}</span>
-            {labels.consumo.scope && <span className="block normal-case tracking-normal truncate">{labels.consumo.scope}</span>}
+            <span className="block break-words">{labels.consumo.name}</span>
+            {labels.consumo.scope && <span className="block normal-case tracking-normal break-words">{labels.consumo.scope}</span>}
           </th>
           <th className={th + " text-center"} scope="col" title={t("invLineTaxIncluded")}>{t("invTblTaxIncluded")}</th>
           <th className={th + " text-right"} scope="col">{t("invTblFinal")}</th>
@@ -181,6 +242,7 @@ function TableRow({ line: l, index, ...props }: Props & { line: InvoiceReviewLin
   const [open, setOpen] = useState(false);
   const detailsId = useId();
   const view = lineView(l);
+  const spots = pendingSpots(l, props, open);
   const money = (cents: number) => formatMoney(cents, { currency: props.currency, locale, fractionDigits: "auto" });
   const change = (changes: Partial<InvoiceReviewLine>) => props.onChange(l.key, changes);
   const name = l.ingredientName.trim() || t("invReviewNewIngredientName");
@@ -191,17 +253,18 @@ function TableRow({ line: l, index, ...props }: Props & { line: InvoiceReviewLin
     <tbody data-testid="invoice-review-line" className="group">
       <tr className="group-hover:bg-op-bg/60 group-focus-within:bg-op-bg/80 transition-colors">
         <td className={td + " pl-1"}>
-          <DetailsButton open={open} controls={detailsId} onToggle={() => setOpen(!open)} n={index + 1} />
+          <DetailsButton open={open} controls={detailsId} onToggle={() => setOpen(!open)} n={index + 1} pendingId={spots.details} />
         </td>
         <td className={td + " min-w-0"}>
-          <div className="truncate text-[13px] font-medium" title={name}>{name}</div>
+          {/* Nombres completos: se parten en líneas, nunca se recortan. */}
+          <div className="break-words text-[13px] font-medium leading-snug">{name}</div>
           {l.sourceDescription && (
-            <div className="truncate text-[10px] text-op-muted" title={l.sourceDescription}>
+            <div className="break-words text-[10px] text-op-muted leading-snug">
               {t("invAliasSource", { name: l.sourceDescription })}
             </div>
           )}
         </td>
-        <td className={td}>
+        <td className={td} data-review-pending={spots.qty}>
           <input type="text" inputMode={presentation ? "numeric" : "decimal"}
             value={presentation ? l.presentations : l.qty}
             onChange={(e) => change(presentation ? { presentations: e.target.value.replace(/\D/g, "") } : { qty: sanitizeDecimalInput(e.target.value) })}
@@ -218,7 +281,7 @@ function TableRow({ line: l, index, ...props }: Props & { line: InvoiceReviewLin
             onChange={(cost) => change({ amountKind: "unit", cost })}
             className={controlCls("cell", "text-right tabular-nums" + (l.amountKind === "unit" ? "" : " text-op-muted"))} />
         </td>
-        <td className={td}>
+        <td className={td} data-review-pending={spots.cost}>
           <MoneyInput value={l.amountKind === "line" ? l.cost : view.lineCents == null ? "" : String(view.lineCents / 100)}
             fractionDigits={2} ariaLabel={label(t("invTblLineTotal"))}
             onChange={(cost) => change({ amountKind: "line", cost })}
@@ -226,7 +289,7 @@ function TableRow({ line: l, index, ...props }: Props & { line: InvoiceReviewLin
         </td>
         <td className={td}>
           <div className="flex items-center gap-0.5">
-            <div className="w-[58px] shrink-0">
+            <div className="w-[80px] shrink-0" data-review-pending={spots.rate}>
               <RateSelect line={l} taxRates={props.taxRates} onChange={change} ariaLabel={label(t("fieldTaxPct"))} />
             </div>
             <MoneyInput value={l.taxAmount} fractionDigits={2}
@@ -245,7 +308,7 @@ function TableRow({ line: l, index, ...props }: Props & { line: InvoiceReviewLin
         <td className={td + " text-center"}>
           <TaxIncludedBox line={l} onChange={change} ariaLabel={label(t("invLineTaxIncluded"))} />
         </td>
-        <td className={td + " text-right tabular-nums text-[13px] font-medium"}>
+        <td className={td + " text-right tabular-nums text-[13px] font-medium whitespace-nowrap"} data-numeric="">
           {view.amounts ? money(view.amounts.totalCents) : <span className="text-op-muted">{"—"}</span>}
         </td>
         <td className={td}>
@@ -268,7 +331,7 @@ function TableRow({ line: l, index, ...props }: Props & { line: InvoiceReviewLin
         <tr id={detailsId}>
           <td className="border-b border-op-border" />
           <td colSpan={11} className="px-1 pb-3 pt-1 border-b border-op-border">
-            <LineDetails line={l} {...props} wide />
+            <LineDetails line={l} {...props} wide nameTarget={spots.name} />
           </td>
         </tr>
       )}
@@ -276,69 +339,177 @@ function TableRow({ line: l, index, ...props }: Props & { line: InvoiceReviewLin
   );
 }
 
-/* ─────────────── Celular y tableta: dos líneas por ítem ─────────────── */
+/* ──────────── Filas compactas (con la factura al lado, tableta, celular) ──────────── */
 
-const COMPACT_GRID = "grid grid-cols-[minmax(0,40px)_minmax(0,44px)_minmax(0,1.2fr)_minmax(0,50px)_minmax(0,1fr)] gap-1";
+type CompactVariant = "wide" | "medium" | "narrow" | "tiny";
+type CompactField = "qty" | "unit" | "unitPrice" | "lineTotal" | "rate" | "taxAmount" | "inc" | "incl";
+
+/**
+ * Qué campos van en cada fila de controles según el ancho, con la misma
+ * rejilla para la cabecera fija y para cada ítem (las columnas siempre
+ * corresponden a lo que hay debajo). Anchos mínimos para una cantidad de 6
+ * cifras con decimales, la unidad, la tarifa e importes de 9 cifras.
+ */
+const COMPACT_LAYOUTS: Record<CompactVariant, { grid: string; fields: CompactField[] }[]> = {
+  // Cantidad: 7.5rem (11 caracteres a 16 px); importes: al menos 8rem (13).
+  wide: [{
+    grid: "grid-cols-[7.5rem_4.75rem_minmax(8rem,1fr)_minmax(8rem,1fr)_5.5rem_minmax(8rem,1fr)_minmax(8rem,1fr)_3rem]",
+    fields: ["qty", "unit", "unitPrice", "lineTotal", "rate", "taxAmount", "inc", "incl"],
+  }],
+  medium: [
+    { grid: "grid-cols-[7.5rem_4.75rem_minmax(8rem,1fr)_minmax(8rem,1fr)]", fields: ["qty", "unit", "unitPrice", "lineTotal"] },
+    { grid: "grid-cols-[5.5rem_minmax(8rem,1fr)_minmax(8rem,1fr)_3rem]", fields: ["rate", "taxAmount", "inc", "incl"] },
+  ],
+  // Celular: tres filas, dos importes por fila (cada uno con su cifra entera).
+  narrow: [
+    { grid: "grid-cols-[minmax(7.5rem,1fr)_4.75rem_5.5rem]", fields: ["qty", "unit", "rate"] },
+    { grid: "grid-cols-[minmax(0,1fr)_minmax(0,1fr)]", fields: ["unitPrice", "lineTotal"] },
+    { grid: "grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3rem]", fields: ["taxAmount", "inc", "incl"] },
+  ],
+  // Celular muy estrecho (~320 px): un importe por fila.
+  tiny: [
+    { grid: "grid-cols-[minmax(0,1fr)_4.75rem_3rem]", fields: ["qty", "unit", "incl"] },
+    { grid: "grid-cols-[minmax(0,1fr)]", fields: ["unitPrice"] },
+    { grid: "grid-cols-[minmax(0,1fr)]", fields: ["lineTotal"] },
+    { grid: "grid-cols-[5.5rem_minmax(0,1fr)]", fields: ["rate", "taxAmount"] },
+    { grid: "grid-cols-[minmax(0,1fr)]", fields: ["inc"] },
+  ],
+};
+const RIGHT_ALIGNED = new Set<CompactField>(["qty", "unitPrice", "lineTotal", "taxAmount", "inc"]);
 /** Controles de la línea compacta: bajos y con el número completo a la vista. */
 const COMPACT_INPUT =
-  "w-full h-8 px-1 rounded-md border border-op-border/60 bg-transparent text-[13px] text-op-text placeholder:text-op-muted/70 focus:border-op-text/40 focus:bg-op-surface focus:outline-none disabled:opacity-40";
+  "w-full h-8 px-1.5 rounded-md border border-op-border/60 bg-transparent text-[13px] text-op-text placeholder:text-op-muted/70 focus:border-op-text/40 focus:bg-op-surface focus:outline-none disabled:opacity-40";
 
-function LinesCompact(props: Props) {
+function LinesCompact({ variant, ...props }: Props & { variant: CompactVariant }) {
   const t = useTranslations("opErp");
   const labels = useColumnLabels(props.columns);
-  const head = "font-mono text-[9px] tracking-[0.06em] uppercase text-op-muted truncate";
+  // Con el mismo margen interno que los campos: cada rótulo queda sobre el suyo.
+  const head = "px-1.5 font-mono text-[9px] leading-tight tracking-[0.06em] uppercase text-op-muted break-words";
+  const fieldLabel: Record<CompactField, string> = {
+    qty: t("invTblQty"),
+    unit: t("invTblUnit"),
+    unitPrice: t("invTblUnitPrice"),
+    lineTotal: t("invTblLineTotal"),
+    // Rótulos cortos: una línea por fila de controles, también en el celular.
+    rate: t("invTblIvaRate"),
+    taxAmount: labels.iva.scope ? `${t("invTblIvaAmount")} · ${labels.iva.scope}` : t("invTblIvaAmount"),
+    inc: labels.consumo.scope ? `${labels.consumo.name} · ${labels.consumo.scope}` : labels.consumo.name,
+    incl: t("invTblTaxIncluded"),
+  };
   return (
-    <div data-testid="invoice-lines-compact">
-      <div className={"sticky -top-5 z-10 bg-op-surface border-b border-op-border py-1 pl-8 pr-1 " + COMPACT_GRID} aria-hidden="true">
-        <span className={head + " text-right"}>{t("invTblQty")}</span>
-        <span className={head}>{t("invTblUnit")}</span>
-        <span className={head + " text-right"}>{t("invTblLineTotal")}</span>
-        <span className={head}>{labels.iva.name}</span>
-        <span className={head + " text-right"}>{labels.consumo.scope ? `${labels.consumo.name} · ${labels.consumo.scope}` : labels.consumo.name}</span>
+    <div data-testid="invoice-lines-compact" data-variant={variant}>
+      <div className="sticky -top-3 z-10 bg-op-surface border-b border-op-border py-1 pl-8 pr-1 space-y-0.5" aria-hidden="true" data-sticky-head="">
+        {COMPACT_LAYOUTS[variant].map((group) => (
+          <div key={group.fields.join()} className={"grid gap-1 items-end " + group.grid}>
+            {group.fields.map((field) => (
+              <span key={field} className={head + (RIGHT_ALIGNED.has(field) ? " text-right" : field === "incl" ? " text-center whitespace-nowrap" : "")}>
+                {fieldLabel[field]}
+              </span>
+            ))}
+          </div>
+        ))}
       </div>
-      {props.lines.map((l, index) => <CompactRow key={l.key} line={l} index={index} {...props} />)}
+      {props.lines.map((l, index) => <CompactRow key={l.key} line={l} index={index} variant={variant} {...props} />)}
     </div>
   );
 }
 
-function CompactRow({ line: l, index, ...props }: Props & { line: InvoiceReviewLine; index: number }) {
+function CompactRow({ line: l, index, variant, ...props }: Props & { line: InvoiceReviewLine; index: number; variant: CompactVariant }) {
   const t = useTranslations("opErp");
   const locale = useLocale() as Locale;
   const [open, setOpen] = useState(false);
   const detailsId = useId();
   const view = lineView(l);
+  const spots = pendingSpots(l, props, open);
   const money = (cents: number) => formatMoney(cents, { currency: props.currency, locale, fractionDigits: "auto" });
   const change = (changes: Partial<InvoiceReviewLine>) => props.onChange(l.key, changes);
   const name = l.ingredientName.trim() || t("invReviewNewIngredientName");
   const label = (col: string) => `${col} · ${name}`;
   const presentation = l.qtyMode === "presentation" && l.suggestedPresentation;
+  const shown = new Set(COMPACT_LAYOUTS[variant].flatMap((group) => group.fields));
+  const control = (field: CompactField) => {
+    switch (field) {
+      case "qty":
+        return (
+          <input type="text" inputMode={presentation ? "numeric" : "decimal"}
+            value={presentation ? l.presentations : l.qty}
+            onChange={(e) => change(presentation ? { presentations: e.target.value.replace(/\D/g, "") } : { qty: sanitizeDecimalInput(e.target.value) })}
+            onFocus={(e) => e.currentTarget.select()}
+            aria-label={label(t("invTblQty"))}
+            className={COMPACT_INPUT + " text-right tabular-nums"} />
+        );
+      case "unit":
+        return <UnitCell line={l} onChange={change} ariaLabel={label(t("invTblUnit"))} compact />;
+      case "unitPrice":
+        return (
+          <MoneyInput value={l.amountKind === "unit" ? l.cost : view.unitCents == null ? "" : String(view.unitCents / 100)}
+            fractionDigits={2} ariaLabel={label(t("invTblUnitPrice"))}
+            onChange={(cost) => change({ amountKind: "unit", cost })}
+            className={COMPACT_INPUT + " text-right tabular-nums" + (l.amountKind === "unit" ? "" : " text-op-muted")} />
+        );
+      case "lineTotal":
+        return (
+          <MoneyInput value={l.amountKind === "line" ? l.cost : view.lineCents == null ? "" : String(view.lineCents / 100)}
+            fractionDigits={2} ariaLabel={label(t("invTblLineTotal"))}
+            onChange={(cost) => change({ amountKind: "line", cost })}
+            className={COMPACT_INPUT + " text-right tabular-nums" + (l.amountKind === "line" ? "" : " text-op-muted")} />
+        );
+      case "rate":
+        return <RateSelect line={l} taxRates={props.taxRates} onChange={change} ariaLabel={label(t("fieldTaxPct"))} compact />;
+      case "taxAmount":
+        return (
+          <MoneyInput value={l.taxAmount} fractionDigits={2}
+            placeholder={view.amounts ? money(view.amounts.taxCents) : ""}
+            ariaLabel={label(t("invLineVatAmount"))}
+            onChange={(taxAmount) => change({ taxAmount })}
+            className={COMPACT_INPUT + " text-right tabular-nums"} />
+        );
+      case "inc":
+        return (
+          <MoneyInput value={l.incAmount} fractionDigits={2} placeholder="0"
+            ariaLabel={label(t("invLineIncAmount"))}
+            onChange={(incAmount) => change({ incAmount })}
+            className={COMPACT_INPUT + " text-right tabular-nums" + (l.incNeedsReview && !l.incAmount.trim() ? " border-terracotta/60 bg-terracotta/5" : "")} />
+        );
+      case "incl":
+        return (
+          <span className="flex h-8 items-center justify-center">
+            <TaxIncludedBox line={l} onChange={change} ariaLabel={label(t("invLineTaxIncluded"))} />
+          </span>
+        );
+    }
+  };
   return (
-    <div data-testid="invoice-review-line" className="border-b border-op-border py-1 pr-1">
-      <div className="flex items-center gap-1.5 min-h-[28px]">
-        <DetailsButton open={open} controls={detailsId} onToggle={() => setOpen(!open)} n={index + 1} />
-        <span className="flex-1 min-w-0 truncate text-[13px] font-medium" title={l.sourceDescription ?? name}>{name}</span>
-        <StatusChips line={l} needsReview={view.needsReview} compact />
-        <span className="shrink-0 tabular-nums text-[13px] font-medium">
-          {view.amounts ? money(view.amounts.totalCents) : "—"}
+    <div data-testid="invoice-review-line" className="border-b border-op-border py-1.5 pr-1">
+      <div className="flex items-start gap-1.5 min-h-[28px]">
+        <DetailsButton open={open} controls={detailsId} onToggle={() => setOpen(!open)} n={index + 1} pendingId={spots.details} />
+        {/* Nombres completos: se parten en líneas, nunca se recortan. */}
+        <span className="flex-1 min-w-0 pt-1">
+          <span className="block break-words text-[13px] font-medium leading-snug">{name}</span>
+          {l.sourceDescription && (
+            <span className="block break-words text-[10px] text-op-muted leading-snug">
+              {t("invAliasSource", { name: l.sourceDescription })}
+            </span>
+          )}
+        </span>
+        <span className="flex flex-wrap items-center justify-end gap-1.5 pt-1 shrink-0 max-w-[55%]">
+          <StatusChips line={l} needsReview={view.needsReview} compact />
+          <span className="tabular-nums text-[13px] font-medium whitespace-nowrap" data-numeric="">
+            {view.amounts ? money(view.amounts.totalCents) : "—"}
+          </span>
         </span>
       </div>
-      <div className={"pl-8 " + COMPACT_GRID}>
-        <input type="text" inputMode={presentation ? "numeric" : "decimal"}
-          value={presentation ? l.presentations : l.qty}
-          onChange={(e) => change(presentation ? { presentations: e.target.value.replace(/\D/g, "") } : { qty: sanitizeDecimalInput(e.target.value) })}
-          onFocus={(e) => e.currentTarget.select()}
-          aria-label={label(t("invTblQty"))}
-          className={COMPACT_INPUT + " text-right tabular-nums"} />
-        <UnitCell line={l} onChange={change} ariaLabel={label(t("invTblUnit"))} compact />
-        <MoneyInput value={l.amountKind === "line" ? l.cost : view.lineCents == null ? "" : String(view.lineCents / 100)}
-          fractionDigits={2} ariaLabel={label(t("invTblLineTotal"))}
-          onChange={(cost) => change({ amountKind: "line", cost })}
-          className={COMPACT_INPUT + " text-right tabular-nums"} />
-        <RateSelect line={l} taxRates={props.taxRates} onChange={change} ariaLabel={label(t("fieldTaxPct"))} compact />
-        <MoneyInput value={l.incAmount} fractionDigits={2} placeholder="0"
-          ariaLabel={label(t("invLineIncAmount"))}
-          onChange={(incAmount) => change({ incAmount })}
-          className={COMPACT_INPUT + " text-right tabular-nums" + (l.incNeedsReview && !l.incAmount.trim() ? " border-terracotta/60 bg-terracotta/5" : "")} />
+      <div className="pl-8 pt-1 space-y-1">
+        {COMPACT_LAYOUTS[variant].map((group) => (
+          <div key={group.fields.join()} className={"grid gap-1 items-center " + group.grid}>
+            {group.fields.map((field) => (
+              <div key={field} className="min-w-0"
+                data-review-pending={field === "qty" ? spots.qty : field === "lineTotal" ? spots.cost : field === "rate" ? spots.rate : undefined}>
+                {control(field)}
+              </div>
+            ))}
+          </div>
+        ))}
       </div>
       {showsDecision(l, props.catalog) && (
         <div className="pl-8 pt-2">
@@ -348,7 +519,8 @@ function CompactRow({ line: l, index, ...props }: Props & { line: InvoiceReviewL
       )}
       {open && (
         <div id={detailsId} className="pl-8 pt-2 pb-2">
-          <LineDetails line={l} {...props} wide={false} />
+          <LineDetails line={l} {...props} wide={false} nameTarget={spots.name}
+            showUnitPrice={!shown.has("unitPrice")} showTaxAmount={!shown.has("taxAmount")} />
         </div>
       )}
     </div>
@@ -357,10 +529,12 @@ function CompactRow({ line: l, index, ...props }: Props & { line: InvoiceReviewL
 
 /* ───────────────────────────── Celdas ─────────────────────────────── */
 
-function DetailsButton({ open, controls, onToggle, n }: { open: boolean; controls: string; onToggle: () => void; n: number }) {
+function DetailsButton({ open, controls, onToggle, n, pendingId }: {
+  open: boolean; controls: string; onToggle: () => void; n: number; pendingId?: string;
+}) {
   const t = useTranslations("opErp");
   return (
-    <button type="button" onClick={onToggle} aria-expanded={open} aria-controls={controls}
+    <button type="button" onClick={onToggle} aria-expanded={open} aria-controls={controls} data-review-pending={pendingId}
       aria-label={t("invRowDetailsOf", { n })} title={t("invRowDetails")}
       className="w-7 h-7 shrink-0 inline-flex items-center justify-center rounded-md text-op-muted hover:text-ink hover:bg-op-bg">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
@@ -387,7 +561,7 @@ function UnitCell({ line: l, onChange, ariaLabel, compact = false }: {
 }) {
   if (l.qtyMode === "presentation" && l.suggestedPresentation) {
     return (
-      <span className="block truncate text-xs text-op-muted px-1" title={l.suggestedPresentation.presentationLabel}>
+      <span className="block break-words leading-tight text-xs text-op-muted px-1">
         {l.suggestedPresentation.presentationLabel}
       </span>
     );
@@ -458,7 +632,8 @@ function StatusChips({ line: l, needsReview, compact = false }: { line: InvoiceR
 
 function LineDetails({
   line: l, currency, ingredients, ingredientsError, onRetryIngredients, onChange, onRemove, columns, wide,
-}: Props & { line: InvoiceReviewLine; wide: boolean }) {
+  showUnitPrice = !wide, showTaxAmount = !wide, nameTarget,
+}: Props & { line: InvoiceReviewLine; wide: boolean; showUnitPrice?: boolean; showTaxAmount?: boolean; nameTarget?: string }) {
   const t = useTranslations("opErp");
   const locale = useLocale() as Locale;
   const [ingQ, setIngQ] = useState("");
@@ -530,8 +705,8 @@ function LineDetails({
               {t("invReviewUseExistingIngredient")}
             </button>
             <Field label={t("invReviewNewIngredientName")} required>
-              <input type="text" value={l.ingredientName} maxLength={120} className={inputCls}
-                onChange={(e) => change({ ingredientName: e.target.value, manuallySelected: true, aliasUnavailable: false })} />
+              <NameField value={l.ingredientName} maxLength={120} className={inputCls} data-review-pending={nameTarget}
+                onChange={(ingredientName) => change({ ingredientName, manuallySelected: true, aliasUnavailable: false })} />
             </Field>
             <Field label={t("invReviewMeasureKind")}>
               <select value={l.measureKind} className={inputCls}
@@ -571,17 +746,22 @@ function LineDetails({
 
       {/* Importe, descuento e impuestos */}
       <div className="space-y-2 min-w-0">
-        {!wide && (
+        {/* Lo que la fila compacta no muestra ya a la vista. */}
+        {(showUnitPrice || showTaxAmount) && (
           <div className="grid grid-cols-2 gap-2">
-            <Field label={`${t("invTblUnitPrice")} (${currency})`}>
-              <MoneyInput value={l.amountKind === "unit" ? l.cost : ""} fractionDigits={2}
-                placeholder={unitCents == null ? "" : money(unitCents)}
-                onChange={(cost) => change({ amountKind: "unit", cost })} className={inputCls} />
-            </Field>
-            <Field label={t("invLineVatAmount")}>
-              <MoneyInput value={l.taxAmount} fractionDigits={2} placeholder={t("invLineAutomatic")}
-                onChange={(taxAmount) => change({ taxAmount })} className={inputCls} />
-            </Field>
+            {showUnitPrice && (
+              <Field label={`${t("invTblUnitPrice")} (${currency})`}>
+                <MoneyInput value={l.amountKind === "unit" ? l.cost : ""} fractionDigits={2}
+                  placeholder={unitCents == null ? "" : money(unitCents)}
+                  onChange={(cost) => change({ amountKind: "unit", cost })} className={inputCls} />
+              </Field>
+            )}
+            {showTaxAmount && (
+              <Field label={t("invLineVatAmount")}>
+                <MoneyInput value={l.taxAmount} fractionDigits={2} placeholder={t("invLineAutomatic")}
+                  onChange={(taxAmount) => change({ taxAmount })} className={inputCls} />
+              </Field>
+            )}
           </div>
         )}
         <div className="rounded-xl border border-op-border bg-op-surface px-3 py-2">

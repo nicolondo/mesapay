@@ -87,12 +87,15 @@ export function OperatorCockpit({
 
   return (
     <div className="op-app-shell md:grid md:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[264px_minmax(0,1fr)] bg-op-bg text-op-text overflow-hidden">
-      <a href="#operator-content" className="mp-skip-link">
+      {/* `data-behind-modal`: la navegación que un diálogo modal de página
+          (p. ej., «Revisar factura») vuelve inerte mientras está abierto. */}
+      <a href="#operator-content" className="mp-skip-link" data-behind-modal="">
         {ux("skipContent")}
       </a>
       {/* Riel desktop. print:hidden — el chrome del panel no va al papel
           (páginas como los QRs de mesa se imprimen desde acá). */}
       <aside
+        data-behind-modal=""
         className="hidden md:flex print:hidden sticky top-0 h-full min-h-0"
         style={WORKSPACE_RAIL_THEME}
       >
@@ -102,7 +105,7 @@ export function OperatorCockpit({
       {/* Columna de contenido */}
       <div className="flex min-w-0 min-h-0 flex-col h-full overflow-hidden">
         {/* Topbar móvil (hamburguesa) */}
-        <div className="md:hidden print:hidden shrink-0 flex items-center gap-3 px-4 h-14 border-b border-op-border bg-op-surface">
+        <div data-behind-modal="" className="md:hidden print:hidden shrink-0 flex items-center gap-3 px-4 h-14 border-b border-op-border bg-op-surface">
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
@@ -139,12 +142,15 @@ export function OperatorCockpit({
           </span>
         </div>
 
-        {/* Banners (impersonation / membership) rendereados server-side */}
-        {banners}
+        {/* Banners (impersonation / membership) rendereados server-side.
+            Van detrás del velo de un modal de página: inertes mientras tanto. */}
+        <div data-behind-modal="" className="contents">{banners}</div>
 
         {/* Barra de acciones: buscar orden + accesos rápidos. Persistente
             arriba del contenido en todas las pantallas del operador. */}
-        <CockpitTopbar navItems={navItems} searchRecentScope={searchRecentScope} />
+        <div data-behind-modal="" className="contents">
+          <CockpitTopbar navItems={navItems} searchRecentScope={searchRecentScope} />
+        </div>
 
         {/* Único scroller del contenido. Como vive en el layout, sobrevive a
             la navegación y conservaría el scroll de la pantalla anterior:

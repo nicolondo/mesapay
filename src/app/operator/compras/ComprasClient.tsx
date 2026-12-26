@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { trapTabWithin, useDialogFocus } from "@/components/ui/focusTrap";
 import { fixReviewPriceAsTotal, resolveReviewInvoice, reviewLineQtyBase, type InvoiceReviewLine } from "@/lib/erp/invoiceReviewLine";
 import { prefillInvoiceDiscounts } from "@/lib/erp/invoiceDiscount";
 import { applyInvoiceSupplierMatch, resetInvoiceSupplier } from "@/lib/erp/invoiceReviewAlias";
@@ -10,7 +11,6 @@ import {
   applyServerSimilar,
   confirmNewBlock,
   inNewBlock,
-  similarNewLines,
   undecidedLines,
 } from "@/lib/erp/invoiceReviewDecision";
 import { NewIngredientsBlock } from "./NewIngredientsBlock";
@@ -18,7 +18,12 @@ import type { AiLineDecision } from "@/lib/erp/invoiceCandidateAiShared";
 import { initialInvoicePrice, parseInvoiceTaxPct, type InvoiceTaxBasis } from "@/lib/erp/invoiceAmounts";
 import { inferPurchaseInvoiceTaxBases } from "@/lib/erp/invoiceTaxBasis";
 import { InvoiceTaxColumns, reviewableTaxColumns } from "./InvoiceTaxColumns";
-import { InvoiceReconcileSummary } from "./InvoiceReconcileSummary";
+import { InvoiceReconcileAck, InvoiceReconcileDetail, InvoiceReconcileStatus } from "./InvoiceReconcileSummary";
+import { InvoiceReviewProgress, type ReviewStage } from "./InvoiceReviewProgress";
+import { reviewBlockers, type ReviewBlocker } from "@/lib/erp/invoiceReviewBlockers";
+import { invoiceAckKey } from "@/lib/erp/invoiceAckKey";
+import { useMediaQuery } from "./oc/useMediaQuery";
+import { MODAL_LEVEL, registerModalLayer, subscribeModalLayers, topModalLayer } from "@/components/ui/modalLayers";
 import { InvoiceReviewLines, MatchStatusChip } from "./InvoiceReviewLines";
 import {
   columnLineAmounts,
@@ -49,6 +54,7 @@ import { useLocale, useTranslations } from "next-intl";
 import {
   scrollDialogBodyScroll,
   scrollDialogStickyHeaderOp,
+  scrollDialogStickyHeaderOpCompact,
   scrollDialogStickyHeaderOpGap2,
 } from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
@@ -1156,6 +1162,7 @@ function InvoiceUploadButton({
       {/* La carga ocupa las 2 columnas del grid (fila propia). */}
       <button
         type="button"
+        data-invoice-upload=""
         disabled={busy}
         onClick={() => inputRef.current?.click()}
         aria-describedby={err ? errorId : undefined}
@@ -1315,6 +1322,8 @@ function matchLineToReviewLine(m: MatchLine, index: number): InvoiceReviewLine {
 }
 
 const INV_MODE_STORAGE_KEY = "mesapay:invReviewMode";
+/** Factura al lado de las líneas en escritorio: abierta salvo que se oculte. */
+const INV_EVIDENCE_STORAGE_KEY = "mesapay:invReviewEvidence";
 
 function InvoiceReviewSheet({
   result,
@@ -1338,6 +1347,25 @@ function InvoiceReviewSheet({
   const isPdf = /\.pdf(\?|$)/i.test(fileUrl);
   /** En móvil: contraer la evidencia para llegar antes a los campos. */
   const [previewCompact, setPreviewCompact] = useState(false);
+  // Desde lg la factura va en una columna fija al lado de las líneas (sin
+  // scroll propio) y se puede ocultar para dar todo el ancho a las líneas.
+  const sidePane = useMediaQuery("(min-width: 1024px)");
+  const [evidenceOpen, setEvidenceOpen] = useState(() => {
+    try {
+      return window.localStorage.getItem(INV_EVIDENCE_STORAGE_KEY) !== "hidden";
+    } catch {
+      return true;
+    }
+  });
+  function toggleEvidence() {
+    const next = !evidenceOpen;
+    setEvidenceOpen(next);
+    try {
+      window.localStorage.setItem(INV_EVIDENCE_STORAGE_KEY, next ? "shown" : "hidden");
+    } catch {
+      // Sin persistencia; no es bloqueante.
+    }
+  }
   // Desde md la evidencia queda fija arriba del cuerpo: su alto (más el
   // enlace «Ver PDF») cabe entre la cabecera y el pie fijo de totales, si no
   // el final del recorrido le cortaba la parte de arriba.
@@ -1702,8 +1730,13 @@ function InvoiceReviewSheet({
     return reasons;
   }, [reconcile.hasDifferences, extraction.taxColumns, manualColumns, lines, t]);
   const needsAck = reviewReasons.length > 0;
-  // The acknowledgement is for THESE differences: any new one asks again.
-  const ackKey = JSON.stringify([reconcile.rows.map((r) => [r.key, r.diffCents]), reviewReasons]);
+  // The acknowledgement is for THESE differences and THESE amounts: any new
+  // difference, and any edit of an amount (also moving a retention from one
+  // concept to another with the same total), asks again.
+  const ackKey = invoiceAckKey({
+    rows: reconcile.rows, reasons: reviewReasons, extras, adjustmentCents,
+    lines: resolved.lines, orderDiscount: resolved.orderDiscount,
+  });
   const [ackedKey, setAckedKey] = useState<string | null>(null);
   const acked = ackedKey === ackKey;
   // Descuentos: avisos, nunca recálculos silenciosos del IVA impreso.
@@ -1868,12 +1901,271 @@ function InvoiceReviewSheet({
   const [newWarn, setNewWarn] = useState(false);
   const newBlockCount = lines.filter(inNewBlock).length;
 
+  // Lo que impide confirmar, UNA sola fuente de verdad (la misma validación de
+  // siempre, en el mismo orden): Confirmar actúa sobre el primero y el
+  // progreso de la cabecera se deriva de la lista completa, por etapas:
+  // decisiones («N de M decisiones pendientes»: pares, líneas por decidir y
+  // nombres vacíos) → confirmar los insumos nuevos → completar datos → la
+  // casilla de diferencias. «Siguiente pendiente» recorre lo de la etapa.
+  const hasSupplier = !!supplier || (creatingSupplier && newSupplierName.trim() !== "");
+  const blockers = useMemo(() => reviewBlockers({
+    hasSupplier, lines, catalog, unallocatedConsumption, needsAck, acked,
+    amountsReady: lines.map((_, index) => resolved.lines[index] != null),
+  }), [hasSupplier, lines, catalog, unallocatedConsumption, needsAck, acked, resolved]);
+  const pendingDecisionIds = blockers.flatMap((b) => b.kind === "pair" ? [`p:${b.a}-${b.b}`]
+    : b.kind === "undecided" ? [`l:${b.key}`] : b.kind === "noName" ? [`n:${b.key}`] : []);
+  const fixBlockers = blockers.filter((b) => ["supplier", "noLines", "unallocatedConsumption", "alias", "qty", "amounts"].includes(b.kind));
+  const reviewStage: ReviewStage = pendingDecisionIds.length > 0 ? "decide"
+    : blockers.some((b) => b.kind === "newBlock") ? "create"
+      : fixBlockers.length > 0 ? "fix" : blockers.some((b) => b.kind === "ack") ? "ack" : "done";
+  const [seenDecisionIds, setSeenDecisionIds] = useState<string[]>([]);
+  const unseenDecisionIds = pendingDecisionIds.filter((id) => !seenDecisionIds.includes(id));
+  if (unseenDecisionIds.length > 0) setSeenDecisionIds([...seenDecisionIds, ...unseenDecisionIds]);
+  const [hadSteps, setHadSteps] = useState(false);
+  if (reviewStage !== "done" && !hadSteps) setHadSteps(true);
+  // Destinos de «Siguiente pendiente» que dependen de la etapa (los demás
+  // los marca cada componente con la misma condición que el bloqueo).
+  const lineTargets = useMemo(() => {
+    const targets = new Map<number, "name" | "qty" | "amounts" | "alias">();
+    for (const b of blockers) {
+      if (b.kind === "noName") targets.set(b.key, "name");
+      else if (reviewStage === "fix" && (b.kind === "qty" || b.kind === "amounts" || b.kind === "alias") && !targets.has(b.key)) {
+        targets.set(b.key, b.kind);
+      }
+    }
+    return targets;
+  }, [blockers, reviewStage]);
+  const fixTarget = (kind: ReviewBlocker["kind"]) => reviewStage === "fix" && fixBlockers.some((b) => b.kind === kind);
+  const dialogRef = useDialogFocus<HTMLDivElement>();
+  const lastTarget = useRef<{ id: string; index: number } | null>(null);
+
+  // Pie: el detalle «Factura vs MESAPAY» se ve de entrada solo en ventanas
+  // altas, dentro del pie; en las bajas es una capa sobre las líneas (con su
+  // propio scroll) que nunca empuja ni tapa la casilla ni los botones.
+  const tallWindow = useMediaQuery("(min-width: 768px) and (min-height: 880px)");
+  const [detailChoice, setDetailChoice] = useState<boolean | null>(null);
+  const detailOpen = detailChoice ?? tallWindow;
+  const detailLayer = detailOpen && !tallWindow;
+  const [ackWarn, setAckWarn] = useState(false);
+  const ackRef = useRef<HTMLInputElement>(null);
+
+  /** «Siguiente pendiente»: el siguiente destino de la etapa, en orden, con el foco. */
+  function goToNextPending() {
+    // La capa del detalle taparía el destino: se cierra antes de ir.
+    if (detailLayer) {
+      setDetailChoice(false);
+      requestAnimationFrame(() => requestAnimationFrame(focusNextTarget));
+      return;
+    }
+    focusNextTarget();
+  }
+  function focusNextTarget() {
+    const targets = [...(dialogRef.current?.querySelectorAll<HTMLElement>("[data-review-pending]") ?? [])];
+    if (targets.length === 0) return;
+    const ids = targets.map((el) => el.dataset.reviewPending ?? "");
+    const inside = targets.findIndex((el) => el.contains(document.activeElement));
+    const last = lastTarget.current;
+    const lastAt = last ? ids.indexOf(last.id) : -1;
+    // Tras el último visitado; si ya se resolvió, el que ocupa ahora su lugar.
+    const index = inside >= 0 ? (inside + 1) % targets.length
+      : lastAt >= 0 ? (lastAt + 1) % targets.length
+        : last ? (last.index < targets.length ? last.index : 0) : 0;
+    const target = targets[index];
+    lastTarget.current = { id: ids[index], index };
+    const focusable = target.matches("button, input, textarea, select")
+      ? target
+      : target.querySelector<HTMLElement>("input:not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled)");
+    revealTarget(target, focusable);
+    focusable?.focus({ preventScroll: true });
+  }
+
+  /**
+   * Lleva un destino a la vista debajo de los títulos fijos de las columnas
+   * (de alto variable): se mide lo que tapan y se desplaza lo justo.
+   */
+  function revealTarget(target: HTMLElement, control?: HTMLElement | null) {
+    const content = contentRef.current;
+    if (!content || !content.contains(target)) {
+      target.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    target.scrollIntoView({ block: "start" });
+    const box = (control ?? target).getBoundingClientRect();
+    let covered = content.getBoundingClientRect().top;
+    for (const head of content.querySelectorAll<HTMLElement>("[data-sticky-head]")) {
+      const h = head.getBoundingClientRect();
+      if (h.height > 0 && h.top <= box.top + 1 && h.bottom > covered) covered = h.bottom;
+    }
+    if (box.top < covered + 8) content.scrollTop -= covered + 8 - box.top;
+  }
+
+  // Un aviso deja de mostrarse en cuanto desaparece su causa (la misma lista).
+  const ERR_CAUSE: Record<string, ReviewBlocker["kind"][]> = {
+    [t("invRecAckRequired")]: ["ack"],
+    [t("invDecideErrServer")]: ["undecided"],
+    [t("invNewErrUnconfirmed")]: ["newBlock", "pair"],
+    [t("invNewErrPairs")]: ["newBlock", "pair"],
+    [t("invLineUnallocatedConsumption")]: ["unallocatedConsumption"],
+    [t("invReviewErrNoSupplier")]: ["supplier"],
+    [t("invReviewErrNoLines")]: ["noLines"],
+    [t("invReviewErrNoLineIngredient")]: ["noName"],
+    [t("invReviewErrLineQty")]: ["qty"],
+    [t("invLineReviewAmounts")]: ["amounts"],
+    [t("invAliasUnavailable")]: ["alias"],
+  };
+  const errCause = err == null ? undefined : ERR_CAUSE[err];
+  const shownErr = errCause && !blockers.some((b) => errCause.includes(b.kind)) ? null : err;
+
+  /** Escape solo cierra la capa del detalle (cerrar la revisión, como siempre: ✕ o Cancelar). */
+  function onDialogKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    trapTabWithin(event);
+    if (event.key === "Escape" && detailLayer && !event.defaultPrevented) {
+      event.preventDefault();
+      setDetailChoice(false);
+    }
+  }
+
+  // Modal de verdad. Regla de capas (`modalLayers`): solo la capa modal de
+  // más arriba recibe teclado, foco y clics.
+  // 1) Mientras la revisión está abierta, lo que queda DETRÁS es inerte. Lista
+  //    explícita: la pantalla de Compras (lo que comparte el contenedor
+  //    principal con la revisión) y lo marcado `data-behind-modal` (navegación
+  //    y franjas del panel, que quedan detrás del velo). Nunca una capa que
+  //    se pinta encima (otros diálogos, el aviso «Pidieron la cuenta»). Se
+  //    recalcula si se cierra un diálogo que estaba abierto al abrirla.
+  // 2) Mientras otra capa modal está encima (un aviso prioritario registrado o
+  //    un `<dialog>` modal), la revisión ENTERA es inerte y su trampa de foco y
+  //    su observador no actúan; al cerrarse, recupera el control que tenía el foco.
+  const overlayRef = useRef<HTMLDivElement>(null);
+  // El foco que había al abrir (p. ej., «Cerrar» de un aviso que ya estaba encima).
+  const [openingFocus] = useState(() => document.activeElement as HTMLElement | null);
+  const coveredRef = useRef(false);
+  const lastFocus = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const overlay = overlayRef.current;
+    if (!overlay) return;
+    const made = new Set<Element>();
+    const layered = (el: Element) => el.matches('dialog, [role="dialog"], [role="alertdialog"]')
+      || !!el.querySelector('dialog[open], [role="dialog"], [role="alertdialog"]');
+    const apply = () => {
+      const page = overlay.closest("main") ?? overlay.parentElement;
+      const behind: Element[] = [...document.querySelectorAll("[data-behind-modal]")];
+      for (let node: Element | null = overlay; node && node !== page && node.parentElement; node = node.parentElement) {
+        for (const sibling of node.parentElement.children) {
+          if (sibling !== node) behind.push(sibling);
+        }
+      }
+      for (const el of behind) {
+        if (made.has(el) || el.hasAttribute("inert") || layered(el) || el instanceof HTMLScriptElement) continue;
+        el.setAttribute("inert", "");
+        made.add(el);
+      }
+    };
+    apply();
+    const observer = new MutationObserver(apply);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      made.forEach((el) => el.removeAttribute("inert"));
+    };
+  }, []);
+  useEffect(() => {
+    const root = dialogRef.current;
+    const overlay = overlayRef.current;
+    if (!root || !overlay) return;
+    const unregister = registerModalLayer(root, MODAL_LEVEL.page);
+    const covered = () => topModalLayer() !== root || document.querySelector("dialog:modal") != null;
+    const sync = () => {
+      const now = covered();
+      if (now === coveredRef.current) return;
+      coveredRef.current = now;
+      overlay.inert = now;
+      if (!now) {
+        const back = lastFocus.current;
+        if (back?.isConnected && root.contains(back)) back.focus({ preventScroll: true });
+        else restoreLostFocus();
+      }
+    };
+    sync();
+    if (coveredRef.current) {
+      // Abierta debajo de un aviso: el foco se queda donde estaba, en el aviso.
+      const top = topModalLayer();
+      const target = openingFocus && top?.contains(openingFocus)
+        ? openingFocus : top?.querySelector<HTMLElement>("button:not(:disabled), a[href]");
+      target?.focus({ preventScroll: true });
+    }
+    const stopLayers = subscribeModalLayers(sync);
+    // Un `<dialog>` modal que se abre o se cierra, y el control enfocado que
+    // desaparece (el foco vuelve a un punto cercano de la revisión).
+    const observer = new MutationObserver(() => {
+      sync();
+      const active = document.activeElement;
+      if (!coveredRef.current && (active == null || active === document.body)) restoreLostFocus();
+    });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
+    return () => {
+      stopLayers();
+      observer.disconnect();
+      unregister();
+      overlay.inert = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Al cerrar, el foco vuelve a quien abrió la revisión («Leer factura»), que
+  // no es el campo de archivo oculto.
+  useEffect(() => () => {
+    requestAnimationFrame(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      document.querySelector<HTMLElement>("[data-invoice-upload]")?.focus({ preventScroll: true });
+    });
+  }, []);
+  // Si algo aparece encima (p. ej., un par «parecen el mismo» al renombrar),
+  // el control que se está editando sigue a la vista.
+  const contentRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    const active = document.activeElement as HTMLElement | null;
+    if (!content || !active || !content.contains(active)) return;
+    const box = active.getBoundingClientRect();
+    const view = content.getBoundingClientRect();
+    if (box.bottom > view.bottom || box.top < view.top) active.scrollIntoView({ block: "nearest" });
+  }, [lines]);
+  // Si el control enfocado desaparece (p. ej., «Crear estos N insumos» o un
+  // resultado de búsqueda), el foco vuelve a un punto cercano del diálogo y
+  // no al documento.
+  const focusNeighbors = useRef<{ before: HTMLElement | null; after: HTMLElement | null }>({ before: null, after: null });
+  function rememberNeighbors(event: React.FocusEvent<HTMLDivElement>) {
+    const root = dialogRef.current;
+    if (!root) return;
+    const focusables = [...root.querySelectorAll<HTMLElement>(
+      'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)')]
+      .filter((el) => el.getClientRects().length > 0);
+    const at = focusables.indexOf(event.target as HTMLElement);
+    focusNeighbors.current = { before: at > 0 ? focusables[at - 1] : null, after: at >= 0 ? focusables[at + 1] ?? null : null };
+    lastFocus.current = event.target as HTMLElement;
+  }
+  function restoreLostFocus() {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const root = dialogRef.current;
+      // Con una capa encima, el foco es de esa capa.
+      if (!root || coveredRef.current || root.contains(document.activeElement)) return;
+      const { before, after } = focusNeighbors.current;
+      const next = [after, before].find((el) => el?.isConnected && root.contains(el));
+      (next ?? root).focus({ preventScroll: !next });
+    }));
+  }
+
+  // La factura: si no hay archivo o no carga, se dice en vez de dejar un hueco.
+  const [evidenceFailed, setEvidenceFailed] = useState(false);
+  const hasEvidence = fileUrl.trim() !== "";
+
   function focusNewBlock() {
     requestAnimationFrame(() => {
       const block = document.querySelector<HTMLElement>('[data-testid="new-ingredients-block"]');
-      // «start» + scroll-mt del bloque: queda debajo de la cabecera fija.
-      block?.scrollIntoView({ block: "start", behavior: "smooth" });
-      block?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
+      // El primer control del bloque (el nombre es un textarea), a la vista.
+      const control = block?.querySelector<HTMLElement>("textarea, input, button");
+      if (block) revealTarget(block, control);
+      control?.focus({ preventScroll: true });
     });
   }
 
@@ -1881,10 +2173,10 @@ function InvoiceReviewSheet({
   function focusDecision(key: number) {
     requestAnimationFrame(() => {
       const panel = document.querySelector<HTMLElement>(`[data-decision-key="${key}"]`);
-      // «start» + scroll-mt del panel: la cabecera fija de la tabla no tapa
-      // sus botones (un panel alto centrado quedaba cortado por arriba).
-      panel?.scrollIntoView({ block: "start", behavior: "smooth" });
-      panel?.querySelector<HTMLElement>("button, input")?.focus({ preventScroll: true });
+      // Debajo de los títulos fijos de la tabla (se mide lo que tapan).
+      const control = panel?.querySelector<HTMLElement>("button, input, textarea");
+      if (panel) revealTarget(panel, control);
+      control?.focus({ preventScroll: true });
     });
   }
 
@@ -1892,46 +2184,49 @@ function InvoiceReviewSheet({
     if (busyRef.current || supplierMatchBusy || supplierMatchError) return;
     setErr(null);
     setConflict(null);
-    // Proveedor: existente o nombre nuevo.
-    if (!supplier && (!creatingSupplier || !newSupplierName.trim())) {
-      setErr(t("invReviewErrNoSupplier"));
-      return;
-    }
-    if (lines.length === 0) {
-      setErr(t("invReviewErrNoLines"));
-      return;
-    }
-    if (unallocatedConsumption) {
-      setErr(t("invLineUnallocatedConsumption"));
-      return;
-    }
-    if (needsAck && !acked) {
-      setErr(t("invRecAckRequired"));
-      return;
-    }
-    // Insumos parecidos: ninguna línea por decidir, ningún nombre nuevo que se
-    // parezca a otro sin confirmar. Foco en la primera.
-    const undecided = undecidedLines(lines, catalog);
-    if (undecided.length > 0) {
-      setDecideWarn(true);
-      focusDecision(undecided[0].key);
-      return;
-    }
-    // Dos líneas nuevas que parecen el mismo insumo: una persona decide si es
-    // uno solo o son dos. La segunda vuelve al bloque, donde está el aviso.
-    const pairs = similarNewLines(lines);
-    if (pairs.length > 0) {
-      const back = new Set(pairs.map((p) => p.b));
-      setLines((previous) => previous.map((line) => (back.has(line.key) ? { ...line, confirmedNew: false } : line)));
-      setNewWarn(true);
-      focusNewBlock();
-      return;
-    }
-    // Nada se crea en silencio: los insumos nuevos se confirman en su bloque.
-    if (lines.some(inNewBlock)) {
-      setNewWarn(true);
-      focusNewBlock();
-      return;
+    // Lo primero que impide confirmar (la misma lista que el progreso), con
+    // el mismo mensaje y el mismo foco de siempre.
+    const first = blockers[0];
+    if (first) {
+      switch (first.kind) {
+        case "supplier": setErr(t("invReviewErrNoSupplier")); return;
+        case "noLines": setErr(t("invReviewErrNoLines")); return;
+        case "unallocatedConsumption": setErr(t("invLineUnallocatedConsumption")); return;
+        case "ack":
+          // A la casilla (resaltada y con el foco) con el porqué; la diferencia
+          // ya está en la franja y la tabla completa en «Ver detalle».
+          setErr(t("invRecAckRequired"));
+          setAckWarn(true);
+          requestAnimationFrame(() => {
+            ackRef.current?.scrollIntoView({ block: "nearest" });
+            ackRef.current?.focus();
+          });
+          return;
+        // Insumos parecidos: ninguna línea por decidir, ningún nombre nuevo que
+        // se parezca a otro sin confirmar. Foco en la primera.
+        case "undecided":
+          setDecideWarn(true);
+          focusDecision(first.key);
+          return;
+        // Dos líneas nuevas que parecen el mismo insumo: una persona decide si
+        // es uno solo o son dos. La segunda vuelve al bloque, donde está el aviso.
+        case "pair": {
+          const back = new Set(blockers.flatMap((b) => (b.kind === "pair" ? [b.b] : [])));
+          setLines((previous) => previous.map((line) => (back.has(line.key) ? { ...line, confirmedNew: false } : line)));
+          setNewWarn(true);
+          focusNewBlock();
+          return;
+        }
+        // Nada se crea en silencio: los insumos nuevos se confirman en su bloque.
+        case "newBlock":
+          setNewWarn(true);
+          focusNewBlock();
+          return;
+        case "alias": setErr(t("invAliasUnavailable")); return;
+        case "noName": setErr(t("invReviewErrNoLineIngredient")); return;
+        case "qty": setErr(t("invReviewErrLineQty")); return;
+        case "amounts": setErr(t("invLineReviewAmounts")); return;
+      }
     }
     // Validación por línea: insumo, cantidad y costo.
     const payloadLines: {
@@ -2104,188 +2399,230 @@ function InvoiceReviewSheet({
     }
   }
 
+  // La factura: imagen (clic → otra pestaña) o PDF. Si no carga, se dice.
+  const evidenceMedia = (mediaClass: string) => evidenceFailed ? (
+    <p role="status" className="p-4 text-xs text-op-muted">{t("invReviewEvidenceUnavailable")}</p>
+  ) : isPdf ? (
+    <iframe src={fileUrl} title={t("invReviewImageAlt")} className={mediaClass} />
+  ) : (
+    <a href={fileUrl} target="_blank" rel="noopener noreferrer" className="block min-h-0">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={fileUrl} alt={t("invReviewImageAlt")} className={`${mediaClass} object-contain`}
+        onError={() => setEvidenceFailed(true)} />
+    </a>
+  );
+
   return (
     <div
+      ref={overlayRef}
       // Sin cierre al tocar afuera: es un formulario, y un clic perdido borraba lo digitado.
-      className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
+      // Un clic en el velo tampoco saca el foco del diálogo.
+      onMouseDown={(e) => { if (e.target === e.currentTarget) e.preventDefault(); }}
+      className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-4"
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={t("invReviewTitle")}
-        className="w-full md:max-w-3xl xl:max-w-[1360px] bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh] flex flex-col overflow-hidden"
+        // El foco entra al abrir, el Tab da la vuelta dentro (el fondo es
+        // inerte) y vuelve a quien lo abrió al cerrar.
+        tabIndex={-1}
+        onKeyDown={onDialogKeyDown}
+        onFocus={rememberNeighbors}
+        onClickCapture={restoreLostFocus}
+        onKeyUpCapture={restoreLostFocus}
+        // Sin anillo en el contenedor (el foco de entrada es programático; los
+        // controles conservan el suyo): la regla global sin capa ganaba a outline-none.
+        style={{ outline: "none" }}
+        // Aprovecha el alto de la ventana: en un portátil bajo cada línea cuenta.
+        className="w-full md:max-w-3xl lg:max-w-[1880px] bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh] md:max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className={scrollDialogStickyHeaderOp}>
-          <h2 className="font-display text-2xl">{t("invReviewTitle")}</h2>
+        {/* Cabecera baja: título, progreso de las decisiones, la factura y la ✕. */}
+        <div className={scrollDialogStickyHeaderOpCompact}>
+          <h2 className="font-display text-xl md:text-2xl leading-tight">{t("invReviewTitle")}</h2>
+          {((sidePane && hasEvidence) || reviewStage !== "done" || hadSteps) && (
+            <div className="max-sm:order-last max-sm:basis-full sm:flex-1 flex flex-wrap items-center sm:justify-end gap-2 min-w-0">
+              <InvoiceReviewProgress
+                stage={reviewStage}
+                pending={pendingDecisionIds.length}
+                total={seenDecisionIds.length}
+                newToConfirm={newBlockCount}
+                hadSteps={hadSteps}
+                onNext={goToNextPending}
+              />
+              {sidePane && hasEvidence && (
+                <button type="button" onClick={toggleEvidence} aria-pressed={evidenceOpen}
+                  className="mp-btn mp-btn--secondary mp-btn--sm whitespace-nowrap">
+                  {evidenceOpen ? t("invReviewEvidenceHide") : t("invReviewEvidenceShow")}
+                </button>
+              )}
+            </div>
+          )}
           <button
             type="button"
             onClick={closeReview}
             disabled={busy}
-            className="text-op-muted text-sm shrink-0 min-h-[44px] min-w-[44px] -mt-2 -mr-2"
+            className="text-op-muted text-sm shrink-0 min-h-[44px] min-w-[44px] -mr-2"
             aria-label={t("cancel")}
           >
             {"✕"}
           </button>
         </div>
-        {/* Sin relleno abajo: el pie fijo lleva el suyo; con relleno, el
-            contenido asomaba por debajo del pie al desplazar. */}
-        <div className={`${scrollDialogBodyScroll} px-5 pt-4`}>
-        <fieldset disabled={busy} className="min-w-0">
-        <p className="text-[11px] text-op-muted mb-4">{t("invReviewHint")}</p>
 
-        <div className="grid md:grid-cols-2 gap-4 items-start">
-          {/* Evidencia: imagen o PDF original */}
-          <div className="order-1 md:order-2 md:sticky md:top-0 md:self-start z-[1] min-w-0">
-            <button
-              type="button"
-              className="md:hidden mb-2 text-xs font-medium text-terracotta min-h-[44px]"
-              onClick={() => setPreviewCompact((c) => !c)}
-            >
-              {previewCompact ? t("invReviewPreviewExpand") : t("invReviewPreviewCollapse")}
-            </button>
-            {isPdf ? (
-              <div className="rounded-2xl border border-op-border overflow-hidden bg-op-bg">
-                <iframe
-                  src={fileUrl}
-                  title={t("invReviewImageAlt")}
-                  className={previewMediaClass}
-                />
-                <a
-                  href={fileUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block px-3 py-2 text-center text-xs font-medium text-op-muted hover:text-ink border-t border-op-border"
-                >
-                  {t("invReviewViewPdf")}
-                </a>
-              </div>
-            ) : (
-              <a
-                href={fileUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="block rounded-2xl border border-op-border overflow-hidden bg-op-bg"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={fileUrl}
-                  alt={t("invReviewImageAlt")}
-                  className={`${previewMediaClass} object-contain`}
-                />
-              </a>
-            )}
-          </div>
-
-          {/* Datos editables */}
-          <div className="order-2 md:order-1 space-y-3">
-            {/* Resumen emparejado/nuevo (F4): qué se va a crear de un vistazo */}
-            {(matchCounts.existing > 0 || matchCounts.toCreate > 0 || matchCounts.pending > 0) && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {matchCounts.existing > 0 && (
-                  <span className="px-2 h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-[#2E7D32]/15 text-[#2E7D32]">
-                    {t("invReviewSummaryExisting", { count: matchCounts.existing })}
-                  </span>
-                )}
-                {matchCounts.toCreate > 0 && (
-                  <span className="px-2 h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-op-info/12 text-op-info">
-                    {t("invReviewSummaryNew", { count: matchCounts.toCreate })}
-                  </span>
-                )}
-                {matchCounts.pending > 0 && (
-                  <span className="px-2 h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-terracotta text-bone">
-                    {t("invReviewSummaryPending", { count: matchCounts.pending })}
-                  </span>
-                )}
-              </div>
-            )}
-
-            {/* Encabezado: proveedor */}
-            <div className="flex items-center gap-2 flex-wrap">
-              <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted">
-                {t("invReviewSupplierSection")}
-              </div>
-              {supplier ? (
-                <MatchStatusChip existing />
-              ) : creatingSupplier ? (
-                <MatchStatusChip existing={false} />
-              ) : null}
-              {extraction.documentType === "cuenta_de_cobro" && (
-                <span className="px-2 h-5 inline-flex items-center rounded-full text-[10px] font-medium border border-op-border bg-op-bg text-op-muted">
-                  {t("invReviewDocCuentaCobro")}
+        {/* Cuerpo: un solo scroll (las líneas) y, desde lg, la factura fija al
+            lado. En ventanas bajas «Ver detalle» se abre como capa aquí. */}
+        <div className="relative flex-1 min-h-0 flex">
+        {/* `relative`: los textos solo para lectores de pantalla (absolutos) de
+            filas lejanas quedan dentro del scroll y no estiran el diálogo. */}
+        <div ref={contentRef} data-testid="invoice-review-content" className={`${scrollDialogBodyScroll} relative min-w-0 px-4 md:px-5 pt-3 pb-5`}
+          // Al entrar el foco en las líneas, la capa del detalle se cierra: nunca
+          // queda un control enfocado debajo de ella.
+          onFocus={() => { if (detailLayer) setDetailChoice(false); }}>
+        <fieldset disabled={busy} className="min-w-0 space-y-4">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <p className="text-[11px] text-op-muted flex-1 min-w-[16rem]">{t("invReviewHint")}</p>
+          {/* Resumen emparejado/nuevo (F4): qué se va a crear de un vistazo */}
+          {(matchCounts.existing > 0 || matchCounts.toCreate > 0 || matchCounts.pending > 0) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {matchCounts.existing > 0 && (
+                <span className="px-2 h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-[#2E7D32]/15 text-[#2E7D32] whitespace-nowrap">
+                  {t("invReviewSummaryExisting", { count: matchCounts.existing })}
+                </span>
+              )}
+              {matchCounts.toCreate > 0 && (
+                <span className="px-2 h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-op-info/12 text-op-info whitespace-nowrap">
+                  {t("invReviewSummaryNew", { count: matchCounts.toCreate })}
+                </span>
+              )}
+              {matchCounts.pending > 0 && (
+                <span className="px-2 h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-terracotta text-bone whitespace-nowrap">
+                  {t("invReviewSummaryPending", { count: matchCounts.pending })}
                 </span>
               )}
             </div>
-            {extraction.documentType === "cuenta_de_cobro" && (
-              <p className="text-[11px] text-op-muted -mt-1.5">
-                {t("invReviewDocCuentaCobroHint")}
-              </p>
-            )}
+          )}
+        </div>
 
-            {creatingSupplier ? (
-              <>
-                <Field label={t("invReviewNewSupplierName")} required>
-                  <input
-                    type="text"
-                    value={newSupplierName}
-                    onChange={(e) => setNewSupplierName(e.target.value)}
-                    maxLength={120}
-                    className={inputCls}
-                  />
-                </Field>
-                <Field label={t("invReviewNewSupplierNit")}>
-                  <input
-                    type="text"
-                    value={newSupplierNit}
-                    onChange={(e) => setNewSupplierNit(e.target.value)}
-                    maxLength={40}
-                    className={inputCls}
-                  />
-                </Field>
-                {suppliers.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setCreatingSupplier(false)}
-                    className="text-[11px] font-medium text-op-muted hover:text-ink"
+        <div className={sidePane || !hasEvidence ? "" : "grid md:grid-cols-2 gap-4 items-start"}>
+          {/* Evidencia en el celular y la tableta: arriba, plegable. */}
+          {!sidePane && hasEvidence && (
+            <div data-testid="invoice-evidence" className="order-1 md:order-2 md:sticky md:top-0 md:self-start z-[1] min-w-0">
+              <button
+                type="button"
+                className="md:hidden mb-2 text-xs font-medium text-terracotta min-h-[44px]"
+                onClick={() => setPreviewCompact((c) => !c)}
+              >
+                {previewCompact ? t("invReviewPreviewExpand") : t("invReviewPreviewCollapse")}
+              </button>
+              <div className="rounded-2xl border border-op-border overflow-hidden bg-op-bg">
+                {evidenceMedia(previewMediaClass)}
+                {isPdf && (
+                  <a
+                    href={fileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block px-3 py-2 text-center text-xs font-medium text-op-muted hover:text-ink border-t border-op-border"
                   >
-                    {t("invReviewUseExistingSupplier")}
-                  </button>
+                    {t("invReviewViewPdf")}
+                  </a>
                 )}
-              </>
-            ) : (
-              // Proveedor con autocompletado (nombre o NIT). Viene elegido si
-              // la IA lo reconoció; «Crear proveedor» abre el alta de arriba
-              // con lo escrito o, si no se escribió nada, con lo que leyó la IA.
-              <SupplierCombobox
-                id="inv-supplier"
-                suppliers={supplierOptions}
-                value={supplier?.id ?? null}
-                onChange={(id, s) => {
-                  if ((id ?? null) === (supplier?.id ?? null)) return;
-                  void changeReviewSupplier(s ? { id: s.id, name: s.name, taxId: s.taxId } : null);
-                }}
-                onCreateRequested={(text) => {
-                  const typed = splitSupplierText(text);
-                  if (supplier) void changeReviewSupplier(null);
-                  setNewSupplierName(typed.name || newSupplierName || extraction.supplierName || "");
-                  setNewSupplierNit(typed.taxId || newSupplierNit || extraction.supplierNit || "");
-                  setCreatingSupplier(true);
-                }}
-                aria-label={t("invReviewSupplierSection")}
-              />
-            )}
-
-            {supplierMatchBusy && <p role="status" className="text-xs text-op-muted">{t("invAliasLoading")}</p>}
-            {supplierMatchError && (
-              <div role="alert" className="text-xs text-danger">
-                {t("invAliasLoadError")}
-                <button type="button" className="mp-btn mp-btn--secondary mp-btn--sm mt-2" onClick={() => { void changeReviewSupplier(supplier, true); }}>
-                  {t("invAliasRetry")}
-                </button>
               </div>
-            )}
+            </div>
+          )}
 
-            <div className="grid grid-cols-2 gap-2">
+          {/* Datos editables: proveedor, número y fecha en una fila si cabe. */}
+          <div className="@container order-2 md:order-1 space-y-3 min-w-0">
+            <div className="grid gap-3 @2xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,1fr)] @2xl:items-end">
+              <div className="space-y-2 min-w-0">
+                {/* Encabezado: proveedor */}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted">
+                    {t("invReviewSupplierSection")}
+                  </div>
+                  {supplier ? (
+                    <MatchStatusChip existing />
+                  ) : creatingSupplier ? (
+                    <MatchStatusChip existing={false} />
+                  ) : null}
+                  {extraction.documentType === "cuenta_de_cobro" && (
+                    <span className="px-2 h-5 inline-flex items-center rounded-full text-[10px] font-medium border border-op-border bg-op-bg text-op-muted">
+                      {t("invReviewDocCuentaCobro")}
+                    </span>
+                  )}
+                </div>
+                {extraction.documentType === "cuenta_de_cobro" && (
+                  <p className="text-[11px] text-op-muted -mt-1">
+                    {t("invReviewDocCuentaCobroHint")}
+                  </p>
+                )}
+
+                <div data-review-pending={fixTarget("supplier") ? "supplier" : undefined} className="space-y-2">
+                {creatingSupplier ? (
+                  <>
+                    <Field label={t("invReviewNewSupplierName")} required>
+                      <input
+                        type="text"
+                        value={newSupplierName}
+                        onChange={(e) => setNewSupplierName(e.target.value)}
+                        maxLength={120}
+                        className={inputCls}
+                      />
+                    </Field>
+                    <Field label={t("invReviewNewSupplierNit")}>
+                      <input
+                        type="text"
+                        value={newSupplierNit}
+                        onChange={(e) => setNewSupplierNit(e.target.value)}
+                        maxLength={40}
+                        className={inputCls}
+                      />
+                    </Field>
+                    {suppliers.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setCreatingSupplier(false)}
+                        className="text-[11px] font-medium text-op-muted hover:text-ink"
+                      >
+                        {t("invReviewUseExistingSupplier")}
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  // Proveedor con autocompletado (nombre o NIT). Viene elegido si
+                  // la IA lo reconoció; «Crear proveedor» abre el alta de arriba
+                  // con lo escrito o, si no se escribió nada, con lo que leyó la IA.
+                  <SupplierCombobox
+                    id="inv-supplier"
+                    suppliers={supplierOptions}
+                    value={supplier?.id ?? null}
+                    onChange={(id, s) => {
+                      if ((id ?? null) === (supplier?.id ?? null)) return;
+                      void changeReviewSupplier(s ? { id: s.id, name: s.name, taxId: s.taxId } : null);
+                    }}
+                    onCreateRequested={(text) => {
+                      const typed = splitSupplierText(text);
+                      if (supplier) void changeReviewSupplier(null);
+                      setNewSupplierName(typed.name || newSupplierName || extraction.supplierName || "");
+                      setNewSupplierNit(typed.taxId || newSupplierNit || extraction.supplierNit || "");
+                      setCreatingSupplier(true);
+                    }}
+                    aria-label={t("invReviewSupplierSection")}
+                  />
+                )}
+
+                </div>
+                {supplierMatchBusy && <p role="status" className="text-xs text-op-muted">{t("invAliasLoading")}</p>}
+                {supplierMatchError && (
+                  <div role="alert" className="text-xs text-danger">
+                    {t("invAliasLoadError")}
+                    <button type="button" className="mp-btn mp-btn--secondary mp-btn--sm mt-2" onClick={() => { void changeReviewSupplier(supplier, true); }}>
+                      {t("invAliasRetry")}
+                    </button>
+                  </div>
+                )}
+              </div>
               <Field label={t("invReviewFieldInvoiceNumber")}>
                 <input
                   type="text"
@@ -2307,20 +2644,18 @@ function InvoiceReviewSheet({
 
             <InvoiceTaxColumns columns={reviewColumns} scopes={columnScopes} manual={manualColumns}
               onChange={changeColumnScope} />
-
           </div>
         </div>
 
-        {/* Líneas: una fila por ítem (escritorio) o dos líneas (celular), con
-            la cabecera fija; lo secundario en «Detalles» de cada fila. */}
-        <div className="mt-4 space-y-2">
-          {/* Líneas */}
+        {/* Líneas: una fila por ítem (si cabe la tabla) o dos líneas, con la
+            cabecera fija; lo secundario en «Detalles» de cada fila. */}
+        <div className="space-y-2">
           <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted pt-1">
             {t("invReviewLinesSection")}
           </div>
 
           <NewIngredientsBlock lines={lines} catalog={catalog} ingredients={ingredients}
-            onChange={updateLine} onRestore={restoreIngredient}
+            onChange={updateLine} onRestore={restoreIngredient} nextStep={reviewStage === "create"}
             onConfirm={(keys) => setLines((previous) => confirmNewBlock(previous, new Set(keys)))} />
 
           <InvoiceReviewLines
@@ -2336,10 +2671,12 @@ function InvoiceReviewSheet({
             catalog={catalog}
             aiBusy={aiBusy}
             onRestore={restoreIngredient}
+            targets={lineTargets}
           />
 
           <button
             type="button"
+            data-review-pending={fixTarget("noLines") ? "add" : undefined}
             onClick={addManualLine}
             className="mp-btn mp-btn--secondary mp-btn--block"
           >
@@ -2347,201 +2684,247 @@ function InvoiceReviewSheet({
           </button>
 
           {incompleteAmounts && <p role="status" className="text-xs text-terracotta">{t("invLineReviewAmounts")}</p>}
-
         </div>
 
-        <div className="grid md:grid-cols-2 gap-3 mt-4 items-start">
-          <div className="space-y-3 min-w-0">
-            {/* Descuento del total: se prorratea entre las líneas igual que en
-                el servidor; los totales están en el pie fijo «Factura vs MESAPAY». */}
-            <div className="rounded-xl bg-op-bg/50 border border-op-border overflow-hidden">
-              <DiscountControl
-                id="inv-order-discount"
-                label={t("orderDiscountLabel")}
-                raw={orderDiscRaw}
-                isPct={orderDiscIsPct}
-                currency={currency}
-                onChange={(raw, isPct) => {
-                  setOrderDiscRaw(raw);
-                  setOrderDiscIsPct(isPct);
-                  setOrderDiscFromInvoice(false);
-                }}
-                hint={orderDiscFromInvoice ? t("invDiscOrderFromInvoice") : undefined}
-                className="px-3 py-2 border-b border-op-border"
-              />
-            </div>
-
-            {unplacedDiscount != null && (
-              <div role="status" className="rounded-xl border border-[#C98A2E]/30 bg-[#C98A2E]/10 p-3 text-[11px] text-[#7F5A1F]">
-                {t("invDiscUnplaced", { amount: formatMoney(unplacedDiscount, { currency, locale, fractionDigits: "auto" }) })}
-              </div>
-            )}
-            {taxBeforeDiscount && (
-              <div role="status" className="rounded-xl border border-[#C98A2E]/30 bg-[#C98A2E]/10 p-3 text-[11px] text-[#7F5A1F]">
-                {t("invDiscTaxBeforeDiscount")}
-              </div>
-            )}
-            {discountTaxMismatch && printedTaxCents != null && (
-              <div role="status" className="rounded-xl border border-[#C98A2E]/30 bg-[#C98A2E]/10 p-3 text-[11px] text-[#7F5A1F]">
-                {t("invDiscTaxMismatch", {
-                  computed: formatMoney(resolved.taxCents, { currency, locale, fractionDigits: "auto" }),
-                  printed: formatMoney(printedTaxCents, { currency, locale, fractionDigits: "auto" }),
-                })}
-              </div>
-            )}
-
-            {extraction.notes?.trim() && (
-              <div className="rounded-xl border border-[#C98A2E]/30 bg-[#C98A2E]/10 p-3">
-                <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-[#7F5A1F] mb-0.5">
-                  {t("invReviewNotesLabel")}
-                </div>
-                <div className="text-[11px] text-[#7F5A1F]">
-                  {extraction.notes}
-                </div>
-              </div>
-            )}
-
-          </div>
-          <div className="space-y-3 min-w-0">
-            {/* Otros impuestos del documento (ERP A3): INC + retenciones. La IA
-                los prellena; el operador los verifica/corrige. INC suma,
-                retenciones restan al total a pagar. */}
-            <div className="rounded-xl border border-op-border bg-op-bg/50 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted">
-                  {t("invTaxOtherSection")}
-                </div>
-                {/* Sugerencia con los conceptos ACTIVOS del comercio (umbral
-                    UVT incluido) — Contabilidad → Impuestos → Retenciones. */}
-                <button
-                  type="button"
-                  onClick={suggestRetentions}
-                  disabled={retSuggestBusy || totals.subtotalCents <= 0}
-                  className="text-[11px] text-terracotta hover:underline disabled:opacity-40 shrink-0"
-                >
-                  {retSuggestBusy
-                    ? t("invTaxSuggesting")
-                    : t("invTaxSuggestRetentions")}
-                </button>
-              </div>
-              {(
-                [
-                  ["inc", t("invLineUnassignedInc"), incPesos, setIncPesos],
-                  [
-                    "retefuente",
-                    t("invTaxRetefuente"),
-                    retefuentePesos,
-                    setRetefuentePesos,
-                  ],
-                  ["reteiva", t("invTaxReteIva"), reteIvaPesos, setReteIvaPesos],
-                  ["reteica", t("invTaxReteIca"), reteIcaPesos, setReteIcaPesos],
-                ] as [string, string, string, (v: string) => void][]
-              ).map(([key, label, value, setter]) => (
-                <div
-                  key={key}
-                  className="flex items-center justify-between gap-2"
-                >
-                  <label
-                    htmlFor={`invtax-${key}`}
-                    className="text-xs text-op-muted"
-                  >
-                    {label}
-                  </label>
-                  <MoneyInput
-                    id={`invtax-${key}`}
-                    value={value}
-                    fractionDigits={2}
-                    onChange={setter}
-                    ariaLabel={label}
-                    placeholder="0"
-                    className="w-32 min-h-[36px] px-2 rounded-lg border border-op-border bg-op-surface text-sm text-right"
+        <div className="@container">
+            <div className="grid @3xl:grid-cols-2 gap-3 items-start">
+              <div className="space-y-3 min-w-0">
+                {/* Descuento del total: se prorratea entre las líneas igual que en
+                    el servidor; los totales están en el pie fijo «Factura vs MESAPAY». */}
+                <div className="rounded-xl bg-op-bg/50 border border-op-border overflow-hidden">
+                  <DiscountControl
+                    id="inv-order-discount"
+                    label={t("orderDiscountLabel")}
+                    raw={orderDiscRaw}
+                    isPct={orderDiscIsPct}
+                    currency={currency}
+                    onChange={(raw, isPct) => {
+                      setOrderDiscRaw(raw);
+                      setOrderDiscIsPct(isPct);
+                      setOrderDiscFromInvoice(false);
+                    }}
+                    hint={orderDiscFromInvoice ? t("invDiscOrderFromInvoice") : undefined}
+                    className="px-3 py-2 border-b border-op-border"
                   />
                 </div>
-              ))}
-              <p className="text-[11px] text-op-muted">{t("invLineIncFooterHint")}</p>
-              {unallocatedConsumption && <p role="alert" className="text-xs text-danger">{t("invLineUnallocatedConsumption")}</p>}
-              {retainedCents > 0 ? (
-                // Con retenciones: el total de la factura, lo que practicas
-                // y el neto a pagar al proveedor (restadas una sola vez).
-                <div className="border-t border-op-border pt-2 space-y-1 text-sm tabular-nums">
-                  <div className="flex items-center justify-between">
-                    <span>{t("invRecInvoiceTotal")}</span>
-                    <span>{formatMoney(invoiceTotalCents, { currency, locale, fractionDigits: "auto" })}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-op-muted">
-                    <span>{t("invRecRetentions")}</span>
-                    <span>{`− ${formatMoney(retainedCents, { currency, locale, fractionDigits: "auto" })}`}</span>
-                  </div>
-                  <div className="flex items-center justify-between font-medium">
-                    <span>{t("invRecNetPayable")}</span>
-                    <span>{formatMoney(payableCents, { currency, locale, fractionDigits: "auto" })}</span>
-                  </div>
-                  <p className="text-[10px] text-op-muted">{t("invTaxRetentionNote")}</p>
-                </div>
-              ) : (
-                <div className="flex items-center justify-between border-t border-op-border pt-2 text-sm font-medium">
-                  <span>{t("invTaxGrandTotal")}</span>
-                  <span>{formatMoney(payableCents, { currency, locale, fractionDigits: "auto" })}</span>
-                </div>
-              )}
-            </div>
 
-            {/* Switch borrador / recibir (D5) */}
-            <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted pt-1">
-              {t("invReviewModeSection")}
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  ["draft", t("invReviewModeDraft")],
-                  ["receive", t("invReviewModeReceive")],
-                ] as ["draft" | "receive", string][]
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => changeMode(value)}
-                  className={
-                    "min-h-[44px] px-2 rounded-xl border text-sm font-medium transition-colors " +
-                    (mode === value
-                      ? "border-ink bg-ink text-bone"
-                      : "border-op-border bg-op-bg hover:bg-op-surface")
-                  }
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+                {unplacedDiscount != null && (
+                  <div role="status" className="rounded-xl border border-[#C98A2E]/30 bg-[#C98A2E]/10 p-3 text-[11px] text-[#7F5A1F]">
+                    {t("invDiscUnplaced", { amount: formatMoney(unplacedDiscount, { currency, locale, fractionDigits: "auto" }) })}
+                  </div>
+                )}
+                {taxBeforeDiscount && (
+                  <div role="status" className="rounded-xl border border-[#C98A2E]/30 bg-[#C98A2E]/10 p-3 text-[11px] text-[#7F5A1F]">
+                    {t("invDiscTaxBeforeDiscount")}
+                  </div>
+                )}
+                {discountTaxMismatch && printedTaxCents != null && (
+                  <div role="status" className="rounded-xl border border-[#C98A2E]/30 bg-[#C98A2E]/10 p-3 text-[11px] text-[#7F5A1F]">
+                    {t("invDiscTaxMismatch", {
+                      computed: formatMoney(resolved.taxCents, { currency, locale, fractionDigits: "auto" }),
+                      printed: formatMoney(printedTaxCents, { currency, locale, fractionDigits: "auto" }),
+                    })}
+                  </div>
+                )}
 
-            {mode === "receive" && (
-              <Field label={t("invReviewDueDateLabel")}>
-                <input
-                  type="date"
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
-                  className={inputCls}
-                />
-              </Field>
-            )}
-          </div>
+                {extraction.notes?.trim() && (
+                  <div className="rounded-xl border border-[#C98A2E]/30 bg-[#C98A2E]/10 p-3">
+                    <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-[#7F5A1F] mb-0.5">
+                      {t("invReviewNotesLabel")}
+                    </div>
+                    <div className="text-[11px] text-[#7F5A1F]">
+                      {extraction.notes}
+                    </div>
+                  </div>
+                )}
+
+              </div>
+              <div className="space-y-3 min-w-0">
+                {/* Otros impuestos del documento (ERP A3): INC + retenciones. La IA
+                    los prellena; el operador los verifica/corrige. INC suma,
+                    retenciones restan al total a pagar. */}
+                <div className="rounded-xl border border-op-border bg-op-bg/50 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted">
+                      {t("invTaxOtherSection")}
+                    </div>
+                    {/* Sugerencia con los conceptos ACTIVOS del comercio (umbral
+                        UVT incluido) — Contabilidad → Impuestos → Retenciones. */}
+                    <button
+                      type="button"
+                      onClick={suggestRetentions}
+                      disabled={retSuggestBusy || totals.subtotalCents <= 0}
+                      className="text-[11px] text-terracotta hover:underline disabled:opacity-40 shrink-0"
+                    >
+                      {retSuggestBusy
+                        ? t("invTaxSuggesting")
+                        : t("invTaxSuggestRetentions")}
+                    </button>
+                  </div>
+                  {(
+                    [
+                      ["inc", t("invLineUnassignedInc"), incPesos, setIncPesos],
+                      [
+                        "retefuente",
+                        t("invTaxRetefuente"),
+                        retefuentePesos,
+                        setRetefuentePesos,
+                      ],
+                      ["reteiva", t("invTaxReteIva"), reteIvaPesos, setReteIvaPesos],
+                      ["reteica", t("invTaxReteIca"), reteIcaPesos, setReteIcaPesos],
+                    ] as [string, string, string, (v: string) => void][]
+                  ).map(([key, label, value, setter]) => (
+                    <div
+                      key={key}
+                      data-review-pending={key === "inc" && fixTarget("unallocatedConsumption") ? "inc" : undefined}
+                      className="flex items-center justify-between gap-2"
+                    >
+                      <label
+                        htmlFor={`invtax-${key}`}
+                        className="text-xs text-op-muted"
+                      >
+                        {label}
+                      </label>
+                      <MoneyInput
+                        id={`invtax-${key}`}
+                        value={value}
+                        fractionDigits={2}
+                        onChange={setter}
+                        ariaLabel={label}
+                        placeholder="0"
+                        className="w-32 min-h-[36px] px-2 rounded-lg border border-op-border bg-op-surface text-sm text-right"
+                      />
+                    </div>
+                  ))}
+                  <p className="text-[11px] text-op-muted">{t("invLineIncFooterHint")}</p>
+                  {unallocatedConsumption && <p role="alert" className="text-xs text-danger">{t("invLineUnallocatedConsumption")}</p>}
+                  {retainedCents > 0 ? (
+                    // Con retenciones: el total de la factura, lo que practicas
+                    // y el neto a pagar al proveedor (restadas una sola vez).
+                    <div className="border-t border-op-border pt-2 space-y-1 text-sm tabular-nums">
+                      <div className="flex items-center justify-between">
+                        <span>{t("invRecInvoiceTotal")}</span>
+                        <span>{formatMoney(invoiceTotalCents, { currency, locale, fractionDigits: "auto" })}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-op-muted">
+                        <span>{t("invRecRetentions")}</span>
+                        <span>{`− ${formatMoney(retainedCents, { currency, locale, fractionDigits: "auto" })}`}</span>
+                      </div>
+                      <div className="flex items-center justify-between font-medium">
+                        <span>{t("invRecNetPayable")}</span>
+                        <span>{formatMoney(payableCents, { currency, locale, fractionDigits: "auto" })}</span>
+                      </div>
+                      <p className="text-[10px] text-op-muted">{t("invTaxRetentionNote")}</p>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between border-t border-op-border pt-2 text-sm font-medium">
+                      <span>{t("invTaxGrandTotal")}</span>
+                      <span>{formatMoney(payableCents, { currency, locale, fractionDigits: "auto" })}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Switch borrador / recibir (D5) */}
+                <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted pt-1">
+                  {t("invReviewModeSection")}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      ["draft", t("invReviewModeDraft")],
+                      ["receive", t("invReviewModeReceive")],
+                    ] as ["draft" | "receive", string][]
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => changeMode(value)}
+                      className={
+                        "min-h-[44px] px-2 rounded-xl border text-sm font-medium transition-colors " +
+                        (mode === value
+                          ? "border-ink bg-ink text-bone"
+                          : "border-op-border bg-op-bg hover:bg-op-surface")
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {mode === "receive" && (
+                  <Field label={t("invReviewDueDateLabel")}>
+                    <input
+                      type="date"
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                      className={inputCls}
+                    />
+                  </Field>
+                )}
+              </div>
+            </div>
+        </div>
+        </fieldset>
         </div>
 
-        {/* Pie fijo: «Factura vs MESAPAY» siempre a la vista mientras se
-            recorren las líneas, con la confirmación y los botones. Con
-            diferencias, guardar exige confirmarlo explícitamente. */}
-        <div className="sticky bottom-0 z-20 -mx-5 mt-4 px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] md:pb-4 bg-op-surface border-t border-op-border shadow-[0_-10px_18px_-14px_rgba(0,0,0,0.35)] space-y-2">
-          <InvoiceReconcileSummary
-            rows={reconcile.rows}
-            currency={currency}
-            reasons={reviewReasons}
-            needsAck={needsAck}
-            acked={acked}
-            onAck={(value) => setAckedKey(value ? ackKey : null)}
-            roundingSuggestion={roundingSuggestion}
-            onUseRounding={() => { if (roundingSuggestion != null) setAdjustmentCents(roundingSuggestion); }}
-            adjustmentCents={adjustmentCents}
-            onClearRounding={() => setAdjustmentCents(0)}
-          />
+        {/* Escritorio: la factura fija al lado, sin scroll propio. Oculta se
+            queda montada (un PDF conserva su página al volver a mostrarlo). */}
+        {sidePane && hasEvidence && (
+          <aside data-testid="invoice-evidence" aria-label={t("invReviewImageAlt")} hidden={!evidenceOpen}
+            className="w-[clamp(280px,30%,480px)] shrink-0 flex flex-col gap-2 border-l border-op-border bg-op-bg/40 p-3">
+            <div className="flex-1 min-h-0 flex flex-col rounded-xl border border-op-border overflow-hidden bg-op-bg [&>*]:flex-1 [&>*]:min-h-0">
+              {evidenceMedia("w-full h-full")}
+            </div>
+            {!evidenceFailed && (
+              <a
+                href={fileUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-center text-xs font-medium text-op-muted hover:text-op-text"
+              >
+                {isPdf ? t("invReviewViewPdf") : t("invReviewEvidenceOpen")}
+              </a>
+            )}
+          </aside>
+        )}
+
+        {/* Ventanas bajas: «Factura vs MESAPAY» completo como capa sobre las
+            líneas, acotada al alto del cuerpo y con su propio scroll; el pie
+            (casilla y botones) sigue a la vista. */}
+        {detailOpen && !tallWindow && (
+          <div data-testid="invoice-reconcile-layer"
+            className="absolute inset-x-0 bottom-0 z-30 max-h-full overflow-y-auto border-t border-op-border bg-op-surface px-4 md:px-5 py-2.5 shadow-[0_-12px_24px_-12px_rgba(0,0,0,0.35)]">
+            {/* Mientras se guarda o se descarta, nada de aquí se puede cambiar. */}
+            <fieldset disabled={busy} className="min-w-0">
+              <InvoiceReconcileDetail
+                rows={reconcile.rows}
+                currency={currency}
+                reasons={reviewReasons}
+                adjustmentCents={adjustmentCents}
+                onClearRounding={() => setAdjustmentCents(0)}
+              />
+            </fieldset>
+          </div>
+        )}
+        </div>
+
+        {/* Pie fijo, fuera del scroll: en una ventana baja, UNA franja con el
+            estado de «Factura vs MESAPAY» (la tabla completa en «Ver
+            detalle»), la casilla cuando hay diferencias y los botones. */}
+        <fieldset
+          disabled={busy}
+          data-testid="invoice-review-footer"
+          className="min-w-0 shrink-0 border-t border-op-border bg-op-surface px-4 md:px-5 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] md:pb-2.5 space-y-1.5 shadow-[0_-10px_18px_-14px_rgba(0,0,0,0.35)]"
+        >
+          {detailOpen && tallWindow && (
+            <InvoiceReconcileDetail
+              rows={reconcile.rows}
+              currency={currency}
+              reasons={reviewReasons}
+              adjustmentCents={adjustmentCents}
+              onClearRounding={() => setAdjustmentCents(0)}
+            />
+          )}
 
           {decideWarn && undecidedCount > 0 && (
             <div role="alert" className="text-xs text-danger">{t("invDecideErrPending", { count: undecidedCount })}</div>
@@ -2549,7 +2932,7 @@ function InvoiceReviewSheet({
           {newWarn && newBlockCount > 0 && undecidedCount === 0 && (
             <div role="alert" className="text-xs text-danger">{t("invNewErrPending", { count: newBlockCount })}</div>
           )}
-          {err && <div role="alert" className="text-xs text-danger">{err}</div>}
+          {shownErr && <div role="alert" className="text-xs text-danger">{shownErr}</div>}
           {duplicate && (
             <DuplicateDocumentAlert
               code={duplicate.code}
@@ -2562,21 +2945,47 @@ function InvoiceReviewSheet({
               }}
             />
           )}
-
-          <div className="flex items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={discard}
-              disabled={busy}
-              className="min-h-[44px] px-4 rounded-full text-sm font-medium text-danger hover:bg-danger/10 disabled:opacity-40"
-            >
-              {t("invReviewDiscard")}
-            </button>
-            <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <div className="min-w-0 flex-1 basis-[18rem]">
+              <InvoiceReconcileStatus
+                rows={reconcile.rows}
+                currency={currency}
+                needsAck={needsAck}
+                reasons={reviewReasons}
+                expanded={detailOpen}
+                onToggle={() => setDetailChoice(!detailOpen)}
+                roundingSuggestion={roundingSuggestion}
+                onUseRounding={() => { if (roundingSuggestion != null) setAdjustmentCents(roundingSuggestion); }}
+              />
+            </div>
+            {needsAck && (
+              <InvoiceReconcileAck
+                acked={acked}
+                warn={ackWarn}
+                isNextStep={reviewStage === "ack"}
+                inputRef={ackRef}
+                onAck={(value) => {
+                  setAckedKey(value ? ackKey : null);
+                  if (value) {
+                    setAckWarn(false);
+                    setErr((current) => (current === t("invRecAckRequired") ? null : current));
+                  }
+                }}
+              />
+            )}
+            <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto sm:ml-auto">
+              <button
+                type="button"
+                onClick={discard}
+                disabled={busy}
+                className="mr-auto sm:mr-0 min-h-[44px] px-3 rounded-full text-sm font-medium text-danger hover:bg-danger/10 disabled:opacity-40 whitespace-nowrap"
+              >
+                {t("invReviewDiscard")}
+              </button>
               <button
                 type="button"
                 onClick={closeReview}
-                className="mp-btn mp-btn--secondary"
+                className="mp-btn mp-btn--secondary whitespace-nowrap"
               >
                 {t("cancel")}
               </button>
@@ -2584,15 +2993,13 @@ function InvoiceReviewSheet({
                 type="button"
                 onClick={confirm}
                 disabled={busy || supplierMatchBusy || supplierMatchError}
-                className="mp-btn mp-btn--primary"
+                className="mp-btn mp-btn--primary whitespace-nowrap"
               >
                 {busy ? t("invReviewConfirming") : t("invReviewConfirm")}
               </button>
             </div>
           </div>
-        </div>
         </fieldset>
-        </div>
       </div>
     </div>
   );

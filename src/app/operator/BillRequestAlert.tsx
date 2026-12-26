@@ -7,6 +7,8 @@ import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import type { BillRequestMethod } from "@/lib/events";
 import { useVisibleEventSource } from "@/lib/useVisibleEventSource";
+import { trapTabWithin } from "@/components/ui/focusTrap";
+import { MODAL_LEVEL, registerModalLayer } from "@/components/ui/modalLayers";
 
 /**
  * Aviso de PANTALLA COMPLETA para el administrador: "la mesa X pidió la
@@ -154,6 +156,7 @@ export function BillRequestAlert({ tenantSlug }: { tenantSlug: string }) {
   const router = useRouter();
   const items = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   const dismissRef = useRef<HTMLButtonElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
 
   useVisibleEventSource(
     `/api/tenant/${tenantSlug}/events`,
@@ -201,6 +204,14 @@ export function BillRequestAlert({ tenantSlug }: { tenantSlug: string }) {
     dismissRef.current?.focus();
   }, [current?.key]);
 
+  // Es la capa modal de más arriba mientras está abierto: lo que haya debajo
+  // (p. ej., «Revisar factura») queda inerte y no recibe el teclado.
+  const open = current != null;
+  useEffect(() => {
+    if (!open || !rootRef.current) return;
+    return registerModalLayer(rootRef.current, MODAL_LEVEL.priority);
+  }, [open]);
+
   if (!current) return null;
 
   const where =
@@ -209,9 +220,12 @@ export function BillRequestAlert({ tenantSlug }: { tenantSlug: string }) {
 
   return (
     <div
+      ref={rootRef}
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="bill-alert-title"
+      // Tab y Shift+Tab dan la vuelta dentro del aviso.
+      onKeyDown={trapTabWithin}
       className="fixed inset-0 z-[100] flex items-center justify-center p-5 print:hidden"
       style={{
         background:

@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
-import { expiresAtFor, purgeExpiredBackups } from "./retention";
-import { takeSnapshot } from "./snapshot";
+import { purgeExpiredBackups } from "./retention";
+import { writeBackup } from "./storage";
 
 export type BackupKind = "manual" | "auto" | "pre_restore";
 
@@ -37,26 +37,7 @@ export async function createBackup(args: {
   // REPEATABLE READ: todas las tablas se leen del mismo instante. Sin esto,
   // una copia tomada en plena operación puede traer un ítem cuya cuenta se
   // creó después de leer Order — y esa copia no restaura.
-  const snapshot = await db.$transaction(
-    (tx) => takeSnapshot(args.restaurantId, tx),
-    SNAPSHOT_TX_OPTIONS,
-  );
-  const now = new Date();
-  const row = await db.restaurantBackup.create({
-    data: {
-      restaurantId: args.restaurantId,
-      kind: args.kind,
-      createdById: args.createdById ?? null,
-      note: args.note?.trim() || null,
-      sizeBytes: snapshot.sizeBytes,
-      tableCounts: snapshot.tableCounts,
-      data: snapshot.data as unknown as Prisma.InputJsonValue,
-      createdAt: now,
-      expiresAt: expiresAtFor(now),
-    },
-    select: { id: true, sizeBytes: true, createdAt: true, expiresAt: true },
-  });
-  return { ...row, tableCounts: snapshot.tableCounts };
+  return db.$transaction((tx) => writeBackup(tx, args), SNAPSHOT_TX_OPTIONS);
 }
 
 /** Lista sin el payload (`data`): puede pesar megas. */
@@ -102,6 +83,24 @@ export async function countActiveManualBackups(restaurantId: string, now: Date =
   return db.restaurantBackup.count({ where: { restaurantId, kind: "manual", expiresAt: { gt: now } } });
 }
 
+async function* restaurantIds() {
+  let last: { id: string; createdAt: Date } | undefined;
+  for (;;) {
+    const page: { id: string; createdAt: Date }[] = await db.restaurant.findMany({
+      select: { id: true, createdAt: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      where: last && { OR: [
+        { createdAt: { gt: last.createdAt } },
+        { createdAt: last.createdAt, id: { gt: last.id } },
+      ] },
+      take: 100,
+    });
+    for (const row of page) yield row.id;
+    if (page.length < 100) return;
+    last = page[page.length - 1];
+  }
+}
+
 /**
  * Corrida diaria (cron): una copia `auto` por comercio, salvo que ya tenga
  * una de las últimas 20 h (una corrida repetida no duplica), y después la
@@ -114,12 +113,13 @@ export async function runDailyBackups(now: Date = new Date()): Promise<{
   failed: number;
   purged: number;
 }> {
-  const restaurants = await db.restaurant.findMany({ select: { id: true }, orderBy: { createdAt: "asc" } });
+  let restaurants = 0;
   const since = new Date(now.getTime() - AUTO_BACKUP_MIN_INTERVAL_MS);
   let created = 0;
   let skipped = 0;
   let failed = 0;
-  for (const { id } of restaurants) {
+  for await (const id of restaurantIds()) {
+    restaurants++;
     try {
       const recent = await db.restaurantBackup.findFirst({
         where: { restaurantId: id, kind: "auto", createdAt: { gte: since } },
@@ -140,5 +140,5 @@ export async function runDailyBackups(now: Date = new Date()): Promise<{
     }
   }
   const purged = await purgeExpiredBackups(now);
-  return { restaurants: restaurants.length, created, skipped, failed, purged };
+  return { restaurants, created, skipped, failed, purged };
 }

@@ -50,7 +50,7 @@ const mocks = vi.hoisted(() => {
     },
   );
   const db = {
-    restaurantBackup: { findUnique: backupFind },
+
     creditNote: { count: creditCount },
     supportDocument: { count: supportDocCount },
     $transaction: vi.fn(async (run: (tx: unknown) => unknown) => run(tx)),
@@ -58,6 +58,21 @@ const mocks = vi.hoisted(() => {
   return { log, raw, query, restaurantFind, restaurantUpdate, backupFind, createBackup, delegates, delegateFor, db, creditCount, supportDocCount };
 });
 vi.mock("@/lib/db", () => ({ db: mocks.db }));
+vi.mock("./reader", () => ({
+  async readBackup() {
+    const { restaurantId, data } = await mocks.backupFind();
+    const tables: Record<string, unknown[]> = data.tables;
+    return {
+      ...data, restaurantId, lock: async () => {},
+      lengths: Object.fromEntries(Object.entries(tables).map(([key, value]) => [key, value?.length ?? null])),
+      ingredients: tables.Ingredient ?? [],
+      barcodes: tables.IngredientBarcode ?? [],
+      async *batches(_tx: unknown, name: string) {
+        if (tables[name]?.length) yield tables[name];
+      },
+    };
+  },
+}));
 vi.mock("./service", () => ({ createBackup: mocks.createBackup }));
 import { BackupError } from "./errors";
 import { restoreSnapshot } from "./restore";

@@ -413,8 +413,27 @@ export async function listDeletedRestaurants() {
 
 /** ZIP del archivo final para descargar. null si no existe. */
 export async function getDeletedRestaurantArchive(id: string) {
-  return db.deletedRestaurantArchive.findUnique({
+  const meta = await db.deletedRestaurantArchive.findUnique({
     where: { id },
-    select: { id: true, slug: true, name: true, deletedAt: true, archive: true, archiveSha256: true },
+    select: { id: true, slug: true, name: true, deletedAt: true, archiveBytes: true, archiveSha256: true },
   });
+  if (!meta) return null;
+  // El ZIP ya está comprimido. Leer bytea bajo demanda, sin fijar una
+  // conexión durante toda la descarga ni copiar el ZIP entero en Prisma.
+  let offset = 0;
+  const archive = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const length = Math.min(512 * 1024, meta.archiveBytes - offset);
+      if (length > 0) {
+        const [part] = await db.$queryRaw<{ bytes: Uint8Array }[]>`
+          SELECT substring(archive FROM ${offset + 1}::int FOR ${length}::int) AS bytes
+          FROM "DeletedRestaurantArchive" WHERE id = ${id} AND "archiveSha256" = ${meta.archiveSha256}`;
+        if (part?.bytes.length !== length) throw new Error("archive_incomplete");
+        controller.enqueue(part.bytes);
+        offset += length;
+      }
+      if (offset === meta.archiveBytes) controller.close();
+    },
+  }, { highWaterMark: 0 });
+  return { ...meta, archive };
 }

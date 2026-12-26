@@ -2,7 +2,9 @@
  * Copias de seguridad por comercio.
  *
  *   tables.ts    — qué modelos son "del comercio" (derivado del DMMF).
- *   snapshot.ts  — leer todo a JSON.
+ *   storage.ts   — escritura incremental de copias v1/v2.
+ *   reader.ts    — lectura por cursor de ambas versiones.
+ *   snapshot.ts  — formato v1 para el archivo final de eliminación.
  *   restore.ts   — reemplazar todo desde un JSON, en una transacción.
  *   retention.ts — 7 días.
  *   service.ts   — crear / listar / borrar / corrida diaria.

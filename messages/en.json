@@ -10175,7 +10175,7 @@
     "invReviewEvidenceOpen": "Open in a new tab",
     "invProgressPending": "{pending} of {total, plural, one {# decision pending} other {# decisions pending}}",
     "invProgressNext": "Next pending",
-    "invProgressNewStep": "{count, plural, one {Confirm the new ingredient} other {Confirm the # new ingredients}}",
+    "invProgressNewStep": "{count, plural, one {Confirm # line as a new ingredient} other {Confirm # lines as new ingredients}}",
     "invProgressDone": "All decided",
     "invRecAckShort": "I checked the differences: save it as is",
     "invRecRowsDiffer": "{count, plural, one {# row doesn't match} other {# rows don't match}}",

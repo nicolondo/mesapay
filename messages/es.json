@@ -10175,7 +10175,7 @@
     "invReviewEvidenceOpen": "Abrir en otra pestaña",
     "invProgressPending": "{pending} de {total, plural, one {# decisión pendiente} other {# decisiones pendientes}}",
     "invProgressNext": "Siguiente pendiente",
-    "invProgressNewStep": "{count, plural, one {Confirma el insumo nuevo} other {Confirma los # insumos nuevos}}",
+    "invProgressNewStep": "{count, plural, one {Confirma # línea como insumo nuevo} other {Confirma # líneas como insumos nuevos}}",
     "invProgressDone": "Todo decidido",
     "invRecAckShort": "Revisé las diferencias: guardarla así",
     "invRecRowsDiffer": "{count, plural, one {# renglón no cuadra} other {# renglones no cuadran}}",

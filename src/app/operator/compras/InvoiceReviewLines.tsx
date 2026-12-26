@@ -41,7 +41,7 @@ export const INVOICE_TABLE_QUERY = "(min-width: 1280px)";
  */
 const INVOICE_TABLE_MIN_WIDTH = 1380;
 /** Filas compactas con todos los campos en una sola fila de controles. */
-const COMPACT_WIDE_MIN_WIDTH = 900;
+const COMPACT_WIDE_MIN_WIDTH = 910;
 /** Filas compactas con dos filas de controles de cuatro campos. */
 const COMPACT_MEDIUM_MIN_WIDTH = 520;
 /** Por debajo, un importe por fila (celular muy estrecho). */
@@ -207,7 +207,7 @@ function LinesTable(props: Props) {
         <col className="w-[132px]" />
         <col className="w-[36px]" />
       </colgroup>
-      <thead className="sticky -top-3 z-10">
+      <thead className="sticky -top-3 z-10" data-sticky-head="">
         <tr className="bg-op-surface">
           <th className={th} scope="col"><span className="sr-only">{t("invRowDetails")}</span></th>
           <th className={th + " text-left"} scope="col">{t("invTblItem")}</th>
@@ -353,22 +353,22 @@ type CompactField = "qty" | "unit" | "unitPrice" | "lineTotal" | "rate" | "taxAm
 const COMPACT_LAYOUTS: Record<CompactVariant, { grid: string; fields: CompactField[] }[]> = {
   // Cantidad: 7.5rem (11 caracteres a 16 px); importes: al menos 8rem (13).
   wide: [{
-    grid: "grid-cols-[7.5rem_4.75rem_minmax(8rem,1fr)_minmax(8rem,1fr)_5.5rem_minmax(8rem,1fr)_minmax(8rem,1fr)_2.5rem]",
+    grid: "grid-cols-[7.5rem_4.75rem_minmax(8rem,1fr)_minmax(8rem,1fr)_5.5rem_minmax(8rem,1fr)_minmax(8rem,1fr)_3rem]",
     fields: ["qty", "unit", "unitPrice", "lineTotal", "rate", "taxAmount", "inc", "incl"],
   }],
   medium: [
     { grid: "grid-cols-[7.5rem_4.75rem_minmax(8rem,1fr)_minmax(8rem,1fr)]", fields: ["qty", "unit", "unitPrice", "lineTotal"] },
-    { grid: "grid-cols-[5.5rem_minmax(8rem,1fr)_minmax(8rem,1fr)_2.5rem]", fields: ["rate", "taxAmount", "inc", "incl"] },
+    { grid: "grid-cols-[5.5rem_minmax(8rem,1fr)_minmax(8rem,1fr)_3rem]", fields: ["rate", "taxAmount", "inc", "incl"] },
   ],
   // Celular: tres filas, dos importes por fila (cada uno con su cifra entera).
   narrow: [
     { grid: "grid-cols-[minmax(7.5rem,1fr)_4.75rem_5.5rem]", fields: ["qty", "unit", "rate"] },
     { grid: "grid-cols-[minmax(0,1fr)_minmax(0,1fr)]", fields: ["unitPrice", "lineTotal"] },
-    { grid: "grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2.5rem]", fields: ["taxAmount", "inc", "incl"] },
+    { grid: "grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3rem]", fields: ["taxAmount", "inc", "incl"] },
   ],
   // Celular muy estrecho (~320 px): un importe por fila.
   tiny: [
-    { grid: "grid-cols-[minmax(0,1fr)_4.75rem_2.5rem]", fields: ["qty", "unit", "incl"] },
+    { grid: "grid-cols-[minmax(0,1fr)_4.75rem_3rem]", fields: ["qty", "unit", "incl"] },
     { grid: "grid-cols-[minmax(0,1fr)]", fields: ["unitPrice"] },
     { grid: "grid-cols-[minmax(0,1fr)]", fields: ["lineTotal"] },
     { grid: "grid-cols-[5.5rem_minmax(0,1fr)]", fields: ["rate", "taxAmount"] },
@@ -398,11 +398,11 @@ function LinesCompact({ variant, ...props }: Props & { variant: CompactVariant }
   };
   return (
     <div data-testid="invoice-lines-compact" data-variant={variant}>
-      <div className="sticky -top-3 z-10 bg-op-surface border-b border-op-border py-1 pl-8 pr-1 space-y-0.5" aria-hidden="true">
+      <div className="sticky -top-3 z-10 bg-op-surface border-b border-op-border py-1 pl-8 pr-1 space-y-0.5" aria-hidden="true" data-sticky-head="">
         {COMPACT_LAYOUTS[variant].map((group) => (
           <div key={group.fields.join()} className={"grid gap-1 items-end " + group.grid}>
             {group.fields.map((field) => (
-              <span key={field} className={head + (RIGHT_ALIGNED.has(field) ? " text-right" : field === "incl" ? " text-center" : "")}>
+              <span key={field} className={head + (RIGHT_ALIGNED.has(field) ? " text-right" : field === "incl" ? " text-center whitespace-nowrap" : "")}>
                 {fieldLabel[field]}
               </span>
             ))}

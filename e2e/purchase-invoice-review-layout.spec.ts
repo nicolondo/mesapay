@@ -134,7 +134,7 @@ type Measure = {
   wrapped: string[];
 };
 
-async function setup(page: Page) {
+async function setup(page: Page, options: { adminOnlyCharge?: boolean } = {}) {
   page.setDefaultTimeout(15_000);
   const token = randomUUID();
   const password = `Rev-${token}`;
@@ -143,6 +143,7 @@ async function setup(page: Page) {
   const restaurant = await db.restaurant.create({ data: {
     name: "Bar La Esquina (prueba)", slug: `revisar-factura-${token}`,
     enabledModules: ["inventory", "purchasing"], purchaseIvaDeductible: false,
+    adminOnlyCharge: options.adminOnlyCharge === true,
   } });
   tenants.push(restaurant.id);
   const user = await db.user.create({ data: {
@@ -178,6 +179,21 @@ async function setup(page: Page) {
   await page.route("**/candidates-ai", (route) => route.fulfill({ json: { decisions: [
     { sourceLineIndex: 0, verdict: "same", ingredientId: wine.id, confidence: "medium", reason: "Mismo vino; la factura añade el tamaño." },
   ] } }));
+  // Canal de eventos del comercio, simulado: «Pidieron la cuenta» llega
+  // cuando la prueba lo pide (el navegador se reconecta cada 300 ms).
+  let billRequest: unknown = null;
+  await page.route("**/api/tenant/*/events", (route) => {
+    const event = billRequest;
+    billRequest = null;
+    return route.fulfill({
+      status: 200,
+      headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
+      body: `retry: 300\n\n${event ? `data: ${JSON.stringify(event)}\n\n` : ""}`,
+    });
+  });
+  function requestBill(tableNumber: number) {
+    billRequest = { type: "order.bill_requested", orderId: randomUUID(), shortCode: "AB12", tableNumber, source: "diner" };
+  }
   const csrf = await (await page.request.get("/api/auth/csrf")).json();
   const login = await page.request.post("/api/auth/callback/credentials", {
     headers: { ...headers, "X-Auth-Return-Redirect": "1" },
@@ -208,14 +224,15 @@ async function setup(page: Page) {
       const inputs = document.querySelectorAll("#inv-upload-file");
       return inputs.length === 1 && Object.keys(inputs[0]).some((key) => key.startsWith("__react"));
     });
+    // Catálogo cargado (los avisos de parecidos dependen de él).
+    const catalog = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/operator/ingredients");
     await page.locator("#inv-upload-file").setInputFiles({ name: "factura.png", mimeType: "image/png", buffer: Buffer.from("ocr") });
     await expect(page.getByRole("heading", { name: t.invReviewTitle, exact: true })).toBeVisible();
-    // Catálogo cargado (los avisos de parecidos dependen de él).
-    await page.waitForLoadState("networkidle");
+    await catalog;
     return { upload, match: body.match };
   }
 
-  return { restaurant, supplier, wine, blue, napkin, lemon, openInvoice };
+  return { restaurant, supplier, wine, blue, napkin, lemon, openInvoice, requestBill };
 }
 
 function invoiceSvg(): string {
@@ -331,6 +348,8 @@ async function measure(page: Page, vp: Viewport): Promise<Measure> {
     const wrapped = [
       ...(headerRow ? [...headerRow.querySelectorAll("button, [role=status]")] : []),
       ...(footerEl ? [...footerEl.querySelectorAll('button, [data-testid="invoice-reconcile-status"] > span, label')] : []),
+      // Los títulos fijos de las columnas compactas, uno por línea (p. ej., «INCL.»).
+      ...dialog.querySelectorAll("[data-sticky-head] span"),
     ].filter((el) => (el as HTMLElement).offsetParent !== null && lines(el) > 1).map((el) => el.textContent?.trim() ?? "");
     return {
       viewport: `${vp.width}×${vp.height}`,
@@ -561,7 +580,7 @@ test("recorre todas las decisiones con el progreso a la vista y guarda con la ca
   await press(panels.filter({ hasText: "LIMONES" }).getByTestId("invoice-candidate").filter({ hasText: f.lemon.name }));
   await expect(panels).toHaveCount(0);
   // Se cuentan las líneas nuevas a confirmar, como siempre.
-  await expect(progress).toContainText("Confirma los 26 insumos nuevos");
+  await expect(progress).toContainText("Confirma 26 líneas como insumos nuevos");
   await expect(d.getByRole("heading", { name: "26 insumos nuevos por crear" })).toBeVisible();
   await shotStep(page, "b-decisiones-resueltas");
 
@@ -658,7 +677,7 @@ test("el progreso sale de la misma validación de Confirmar: nombres vacíos, pa
   const progress = d.getByTestId("invoice-review-progress");
   const next = progress.getByRole("button", { name: t.invProgressNext, exact: true });
   const rows = d.getByTestId("invoice-review-line");
-  await expect(progress).toContainText("Confirma los 2 insumos nuevos");
+  await expect(progress).toContainText("Confirma 2 líneas como insumos nuevos");
   // Un nombre vacío en el bloque: pendiente, y «Siguiente pendiente» lleva al campo.
   const names = d.getByTestId("new-ingredient-row").getByLabel(t.invDecideNewName, { exact: true });
   await names.nth(1).fill("");
@@ -796,6 +815,148 @@ test("modal de verdad: el fondo es inerte y un clic en el velo no saca el foco (
   await press(d.getByRole("button", { name: t.cancel, exact: true }).last());
   await expect(d).toHaveCount(0);
   expect(await page.evaluate(() => document.querySelectorAll("[inert]").length)).toBe(0);
+});
+
+
+const bill = es.billAlert;
+
+test("B1: el aviso «Pidieron la cuenta» conserva foco y clics, llegue antes o después de abrir la revisión", async ({ page }) => {
+  test.skip(MEASURE_ONLY || test.info().project.name === "tablet", "Escritorio y celular");
+  const f = await setup(page, { adminOnlyCharge: true });
+  const alert = page.getByRole("alertdialog");
+  const inside = () => page.evaluate((title) => !!document.activeElement?.closest(`[role="dialog"][aria-label="${title}"]`), t.invReviewTitle);
+
+  // 1) El aviso ya está en pantalla cuando se abre la revisión.
+  f.requestBill(3);
+  await f.openInvoice({ lines: [["PIMIENTA GUAYABITA", 1, "kg", 38_000, 5]] });
+  await expect(alert).toBeVisible();
+  expect(await alert.evaluate((el) => el.closest("[inert]") === null)).toBe(true);
+  // Conserva el foco y su «Cerrar» recibe el clic (no la factura de detrás).
+  await expect.poll(() => alert.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  const pages = page.context().pages().length;
+  await press(alert.getByRole("button", { name: bill.dismiss, exact: true }));
+  await expect(alert).toHaveCount(0);
+  expect(page.context().pages().length).toBe(pages);
+  // Al cerrarlo, el foco vuelve a la revisión.
+  await expect.poll(inside).toBe(true);
+
+  // 2) El aviso llega con la revisión abierta: «Ir a cobrar» recibe su propio evento.
+  f.requestBill(5);
+  await expect(alert).toBeVisible({ timeout: 10_000 });
+  await expect.poll(() => alert.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  const popup = page.waitForEvent("popup");
+  await press(alert.getByRole("link", { name: bill.charge, exact: true }));
+  (await popup).close();
+  await expect(alert).toHaveCount(0);
+  await expect.poll(inside).toBe(true);
+
+  // R1 sigue cerrada: velo → Tab → Enter no sale de la revisión.
+  if (test.info().project.name === "desktop") {
+    await page.mouse.click(5, 4);
+    await page.keyboard.press("Tab");
+    const url = page.url();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(300);
+    expect(page.url()).toBe(url);
+    expect(await inside()).toBe(true);
+  }
+  // Al cerrar la revisión no queda nada inerte y el foco vuelve a «Leer factura».
+  await press(dialog(page).getByRole("button", { name: t.cancel, exact: true }).last());
+  await expect(dialog(page)).toHaveCount(0);
+  expect(await page.evaluate(() => document.querySelectorAll("[inert]").length)).toBe(0);
+  await expect.poll(() => page.evaluate(() => document.activeElement?.hasAttribute("data-invoice-upload") ?? false)).toBe(true);
+});
+
+/** Quién recibe el clic en el centro y en los extremos de un control: él mismo. */
+async function expectNotCovered(locator: Locator, what: string) {
+  const hits = await locator.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const y = r.top + r.height / 2;
+    return [r.left + 4, r.left + r.width / 2, r.right - 4].map((x) => {
+      const hit = document.elementFromPoint(x, y);
+      return hit === el || el.contains(hit) ? "propio" : `${hit?.tagName}.${hit?.getAttribute("data-sticky-head") != null ? "títulos" : hit?.className}`;
+    });
+  });
+  expect(hits, what).toEqual(["propio", "propio", "propio"]);
+}
+
+test("B2: «Siguiente pendiente» deja el nombre, la cantidad y la tarifa a la vista, no bajo los títulos fijos", async ({ page }) => {
+  test.skip(MEASURE_ONLY || test.info().project.name === "tablet", "Escritorio y celular");
+  const f = await setup(page);
+  const desktop = test.info().project.name === "desktop";
+  if (desktop) await page.setViewportSize(LOW[0]);
+  await f.openInvoice({ lines: [
+    ["PIMIENTA GUAYABITA", 1, "kg", 38_000, 5], ["SAL MARINA", 2, "kg", 3_900, 0], ["CERVEZA CLUB COLOMBIA", 24, "un", 3_150, 19],
+    ["AGUA CON GAS", 24, "un", 2_300, 19], ["SODA BRETAÑA", 24, "un", 2_100, 19],
+  ], extraCents: 0 });
+  const d = dialog(page);
+  const next = d.getByTestId("invoice-review-progress").getByRole("button", { name: t.invProgressNext, exact: true });
+  // Confirmar con el bloque pendiente lleva el foco al nombre (como en main), a la vista.
+  await press(d.getByRole("button", { name: t.invReviewConfirm, exact: true }));
+  const firstNew = d.getByTestId("new-ingredient-row").first().getByLabel(t.invDecideNewName, { exact: true });
+  await expect(firstNew).toBeFocused();
+  await expectNotCovered(firstNew, "nombre en el bloque");
+  await press(d.getByTestId("new-ingredients-create"));
+  const rows = d.getByTestId("invoice-review-line");
+  // Nombre vacío en Detalles de la línea 4.
+  await press(rows.nth(3).getByRole("button", { name: "Detalles de la línea 4", exact: true }));
+  const name = rows.nth(3).getByRole("textbox", { name: new RegExp(`^${t.invReviewNewIngredientName}`) });
+  await name.fill("");
+  await d.getByTestId("invoice-review-content").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await press(next);
+  await expect(name).toBeFocused();
+  await expectNotCovered(name, "nombre");
+  await name.fill("Agua con gas");
+  await press(rows.nth(3).getByRole("button", { name: "Detalles de la línea 4", exact: true }));
+  // Cantidad vacía (línea 2) y tarifa sin elegir (línea 3): «completa los datos».
+  await rows.nth(1).getByLabel(`${t.invTblQty} · Sal Marina`, { exact: true }).fill("");
+  await rows.nth(2).getByLabel(`${t.fieldTaxPct} · Cerveza Club Colombia`, { exact: true }).selectOption("");
+  await d.getByTestId("invoice-review-content").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect(d.getByTestId("invoice-review-progress")).toContainText(t.invProgressFixStep);
+  await press(next);
+  const qty = rows.nth(1).getByLabel(`${t.invTblQty} · Sal Marina`, { exact: true });
+  await expect(qty).toBeFocused();
+  await expectNotCovered(qty, "cantidad");
+  await press(next);
+  const rate = rows.nth(2).getByLabel(`${t.fieldTaxPct} · Cerveza Club Colombia`, { exact: true });
+  await expect(rate).toBeFocused();
+  await expectNotCovered(rate, "tarifa");
+  if (desktop) {
+    // También en la tabla de una fila por ítem (1600×730, sin la factura al lado).
+    await page.setViewportSize({ width: 1600, height: 730 });
+    await press(d.getByRole("button", { name: t.invReviewEvidenceHide, exact: true }));
+    await expect(d.getByTestId("invoice-lines-table")).toBeVisible();
+    await d.getByTestId("invoice-review-content").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await press(next);
+    await expect(qty).toBeFocused();
+    await expectNotCovered(qty, "cantidad en la tabla");
+    await press(d.getByRole("button", { name: t.invReviewEvidenceShow, exact: true }));
+  }
+});
+
+test("B3: mientras se guarda, nada del pie ni de la capa del detalle se puede cambiar", async ({ page }) => {
+  test.skip(MEASURE_ONLY || test.info().project.name !== "desktop", "Escritorio");
+  const f = await setup(page);
+  await page.setViewportSize(LOW[0]);
+  // $32 por encima: cabe como ajuste al peso.
+  const { upload } = await f.openInvoice({ lines: [["ACEITE DE GIRASOL 3 LT", 2, "un", 36_500, 19]], extraCents: 3_200 });
+  const d = dialog(page);
+  await press(d.getByTestId("new-ingredients-create"));
+  await press(d.getByRole("button", { name: /^Usar \+ \$\s?32/ }));
+  const footer = d.getByTestId("invoice-review-footer");
+  await press(footer.getByRole("button", { name: t.invRecShowDetail, exact: true }));
+  const clear = d.getByRole("button", { name: t.invRecClearRounding, exact: true });
+  await expect(clear).toBeEnabled();
+  // La respuesta se retiene: «Creando orden…» a la vista.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(`**/purchase-invoices/${upload.id}/confirm`, async (route) => { await held; await route.continue(); });
+  await press(d.getByRole("button", { name: t.invReviewConfirm, exact: true }));
+  await expect(d.getByRole("button", { name: t.invReviewConfirming, exact: true })).toBeVisible();
+  await expect(clear).toBeDisabled();
+  for (const button of await footer.getByRole("button").all()) await expect(button).toBeDisabled();
+  release();
+  await expect(d).toHaveCount(0);
 });
 
 /** En la tabla, filas cuyo estado se superpone con «Quitar línea». */

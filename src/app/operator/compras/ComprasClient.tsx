@@ -1161,6 +1161,7 @@ function InvoiceUploadButton({
       {/* La carga ocupa las 2 columnas del grid (fila propia). */}
       <button
         type="button"
+        data-invoice-upload=""
         disabled={busy}
         onClick={() => inputRef.current?.click()}
         aria-describedby={err ? errorId : undefined}
@@ -1970,11 +1971,31 @@ function InvoiceReviewSheet({
         : last ? (last.index < targets.length ? last.index : 0) : 0;
     const target = targets[index];
     lastTarget.current = { id: ids[index], index };
-    target.scrollIntoView({ block: target.closest('[data-testid="invoice-review-footer"]') ? "nearest" : "start", behavior: "smooth" });
     const focusable = target.matches("button, input, textarea, select")
       ? target
       : target.querySelector<HTMLElement>("input:not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled)");
+    revealTarget(target, focusable);
     focusable?.focus({ preventScroll: true });
+  }
+
+  /**
+   * Lleva un destino a la vista debajo de los títulos fijos de las columnas
+   * (de alto variable): se mide lo que tapan y se desplaza lo justo.
+   */
+  function revealTarget(target: HTMLElement, control?: HTMLElement | null) {
+    const content = contentRef.current;
+    if (!content || !content.contains(target)) {
+      target.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    target.scrollIntoView({ block: "start" });
+    const box = (control ?? target).getBoundingClientRect();
+    let covered = content.getBoundingClientRect().top;
+    for (const head of content.querySelectorAll<HTMLElement>("[data-sticky-head]")) {
+      const h = head.getBoundingClientRect();
+      if (h.height > 0 && h.top <= box.top + 1 && h.bottom > covered) covered = h.bottom;
+    }
+    if (box.top < covered + 8) content.scrollTop -= covered + 8 - box.top;
   }
 
   // Un aviso deja de mostrarse en cuanto desaparece su causa (la misma lista).
@@ -2003,20 +2024,51 @@ function InvoiceReviewSheet({
     }
   }
 
-  // Modal de verdad: mientras la revisión está abierta, todo lo de detrás es
-  // inerte (ni Tab, ni clic, ni foco por puntero llegan a sus enlaces).
+  // Modal de verdad: mientras la revisión está abierta, lo que queda DETRÁS
+  // es inerte (ni Tab, ni clic, ni foco por puntero llegan a sus enlaces).
+  // Lista explícita: la pantalla de Compras (lo que comparte el contenedor
+  // principal con la revisión) y la navegación del panel (`data-behind-modal`).
+  // Nunca las capas globales que se pintan encima (el aviso «Pidieron la
+  // cuenta», otros diálogos, avisos): esas conservan foco y clics.
   const overlayRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const made: Element[] = [];
-    for (let node: Element | null = overlayRef.current; node && node !== document.body; node = node.parentElement) {
-      for (const sibling of node.parentElement?.children ?? []) {
-        if (sibling !== node && !sibling.hasAttribute("inert") && !(sibling instanceof HTMLScriptElement)) {
-          sibling.setAttribute("inert", "");
-          made.push(sibling);
-        }
+    const overlay = overlayRef.current;
+    if (!overlay) return;
+    const page = overlay.closest("main") ?? overlay.parentElement;
+    const behind: Element[] = [...document.querySelectorAll("[data-behind-modal]")];
+    for (let node: Element | null = overlay; node && node !== page && node.parentElement; node = node.parentElement) {
+      for (const sibling of node.parentElement.children) {
+        if (sibling !== node) behind.push(sibling);
       }
     }
+    const layered = (el: Element) => el.matches('dialog, [role="dialog"], [role="alertdialog"]')
+      || !!el.querySelector('dialog[open], [role="dialog"], [role="alertdialog"]');
+    const made = behind.filter((el) => !el.hasAttribute("inert") && !layered(el) && !(el instanceof HTMLScriptElement));
+    made.forEach((el) => el.setAttribute("inert", ""));
     return () => made.forEach((el) => el.removeAttribute("inert"));
+  }, []);
+  // Un aviso prioritario (alertdialog) que ya estaba en pantalla conserva el
+  // foco; cuando se cierra, o si el control enfocado desaparece, el foco
+  // vuelve a la revisión y no al documento.
+  useEffect(() => {
+    const priority = () => [...document.querySelectorAll<HTMLElement>('[role="alertdialog"]')]
+      .find((el) => !dialogRef.current?.contains(el));
+    priority()?.querySelector<HTMLElement>("button:not(:disabled), a[href]")?.focus();
+    const observer = new MutationObserver(() => {
+      const active = document.activeElement;
+      if ((active == null || active === document.body) && !priority()) restoreLostFocus();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Al cerrar, el foco vuelve a quien abrió la revisión («Leer factura»), que
+  // no es el campo de archivo oculto.
+  useEffect(() => () => {
+    requestAnimationFrame(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      document.querySelector<HTMLElement>("[data-invoice-upload]")?.focus({ preventScroll: true });
+    });
   }, []);
   // Si algo aparece encima (p. ej., un par «parecen el mismo» al renombrar),
   // el control que se está editando sigue a la vista.
@@ -2059,9 +2111,10 @@ function InvoiceReviewSheet({
   function focusNewBlock() {
     requestAnimationFrame(() => {
       const block = document.querySelector<HTMLElement>('[data-testid="new-ingredients-block"]');
-      // «start» + scroll-mt del bloque: queda debajo de la cabecera fija.
-      block?.scrollIntoView({ block: "start", behavior: "smooth" });
-      block?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
+      // El primer control del bloque (el nombre es un textarea), a la vista.
+      const control = block?.querySelector<HTMLElement>("textarea, input, button");
+      if (block) revealTarget(block, control);
+      control?.focus({ preventScroll: true });
     });
   }
 
@@ -2069,10 +2122,10 @@ function InvoiceReviewSheet({
   function focusDecision(key: number) {
     requestAnimationFrame(() => {
       const panel = document.querySelector<HTMLElement>(`[data-decision-key="${key}"]`);
-      // «start» + scroll-mt del panel: la cabecera fija de la tabla no tapa
-      // sus botones (un panel alto centrado quedaba cortado por arriba).
-      panel?.scrollIntoView({ block: "start", behavior: "smooth" });
-      panel?.querySelector<HTMLElement>("button, input")?.focus({ preventScroll: true });
+      // Debajo de los títulos fijos de la tabla (se mide lo que tapan).
+      const control = panel?.querySelector<HTMLElement>("button, input, textarea");
+      if (panel) revealTarget(panel, control);
+      control?.focus({ preventScroll: true });
     });
   }
 
@@ -2790,13 +2843,16 @@ function InvoiceReviewSheet({
         {detailOpen && !tallWindow && (
           <div data-testid="invoice-reconcile-layer"
             className="absolute inset-x-0 bottom-0 z-30 max-h-full overflow-y-auto border-t border-op-border bg-op-surface px-4 md:px-5 py-2.5 shadow-[0_-12px_24px_-12px_rgba(0,0,0,0.35)]">
-            <InvoiceReconcileDetail
-              rows={reconcile.rows}
-              currency={currency}
-              reasons={reviewReasons}
-              adjustmentCents={adjustmentCents}
-              onClearRounding={() => setAdjustmentCents(0)}
-            />
+            {/* Mientras se guarda o se descarta, nada de aquí se puede cambiar. */}
+            <fieldset disabled={busy} className="min-w-0">
+              <InvoiceReconcileDetail
+                rows={reconcile.rows}
+                currency={currency}
+                reasons={reviewReasons}
+                adjustmentCents={adjustmentCents}
+                onClearRounding={() => setAdjustmentCents(0)}
+              />
+            </fieldset>
           </div>
         )}
         </div>

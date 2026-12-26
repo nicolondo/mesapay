@@ -25,7 +25,6 @@ import {
   chooseCandidate,
   inNewBlock,
   markDistinctLines,
-  distinctNewIngredients,
   newBlockReady,
   newNameWarnings,
   sameAsLine,
@@ -43,7 +42,7 @@ type Props = {
   /** «Crear estos N insumos». */
   onConfirm: (keys: number[]) => void;
   onRestore: (candidate: IngredientCandidate) => Promise<boolean>;
-  /** No quedan decisiones: el botón de crear es el siguiente paso pendiente. */
+  /** No quedan decisiones: crear (y sus avisos) es el siguiente paso pendiente. */
   nextStep?: boolean;
 };
 
@@ -63,21 +62,21 @@ export function NewIngredientsBlock({ lines, catalog, ingredients, onChange, onC
   const t = useTranslations("opErp");
   const rows = lines.filter(inNewBlock);
   const ready = useMemo(() => newBlockReady(lines, catalog), [lines, catalog]);
-  const rowKeys = new Set(rows.map((l) => l.key));
   const byKey = new Map(lines.map((l) => [l.key, l]));
-  const pairs = similarNewLines(lines).filter((p) => rowKeys.has(p.a) || rowKeys.has(p.b));
-  if (rows.length === 0) return null;
+  // Todos los pares (también entre líneas ya confirmadas, p. ej., tras
+  // renombrar una): Confirmar los bloquea, así que se ven aquí.
+  const pairs = similarNewLines(lines);
+  if (rows.length === 0 && pairs.length === 0) return null;
   const waiting = rows.length - ready.length;
-  // Insumos distintos (dos líneas «uno solo» crean uno), como lo que se crea.
-  const toCreate = distinctNewIngredients(rows);
-  const readyCount = distinctNewIngredients(ready);
   return (
-    <section data-testid="new-ingredients-block" aria-labelledby="new-ingredients-title"
+    <section data-testid="new-ingredients-block" aria-labelledby={rows.length > 0 ? "new-ingredients-title" : undefined}
       className="@container scroll-mt-3 rounded-2xl border border-op-info/30 bg-op-info/[0.04] px-3 py-2.5 space-y-2">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-        <h3 id="new-ingredients-title" className="text-sm font-semibold">{t("invNewBlockTitle", { count: toCreate })}</h3>
-        <p className="text-[11px] text-op-muted">{t("invNewBlockHint")}</p>
-      </div>
+      {rows.length > 0 && (
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          <h3 id="new-ingredients-title" className="text-sm font-semibold">{t("invNewBlockTitle", { count: rows.length })}</h3>
+          <p className="text-[11px] text-op-muted">{t("invNewBlockHint")}</p>
+        </div>
+      )}
       {pairs.length > 0 && (
         <ul className="space-y-1.5">
           {pairs.map((p) => {
@@ -114,6 +113,7 @@ export function NewIngredientsBlock({ lines, catalog, ingredients, onChange, onC
           })}
         </ul>
       )}
+      {rows.length > 0 && (<>
       <div aria-hidden="true"
         className="hidden @3xl:grid @3xl:grid-cols-[minmax(0,0.7fr)_minmax(0,1.4fr)_10.5rem_2.5rem] gap-x-2 px-0.5 font-mono text-[10px] tracking-[0.08em] uppercase text-op-muted">
         <span>{t("invNewColSource")}</span>
@@ -122,7 +122,7 @@ export function NewIngredientsBlock({ lines, catalog, ingredients, onChange, onC
       </div>
       <ul className="divide-y divide-op-border/70 border-y border-op-border/70">
         {rows.map((l) => (
-          <NewRow key={l.key} line={l} catalog={catalog} ingredients={ingredients}
+          <NewRow key={l.key} line={l} catalog={catalog} ingredients={ingredients} nextStep={nextStep}
             onChange={(changes) => onChange(l.key, changes)} onRestore={onRestore} />
         ))}
       </ul>
@@ -134,15 +134,17 @@ export function NewIngredientsBlock({ lines, catalog, ingredients, onChange, onC
           data-review-pending={nextStep && ready.length > 0 ? "create" : undefined}
           onClick={() => onConfirm(ready.map((l) => l.key))}
           className="scroll-mt-3 mp-btn mp-btn--primary w-full @md:w-auto">
-          {t("invNewBlockCreate", { count: readyCount })}
+          {t("invNewBlockCreate", { count: ready.length })}
         </button>
       </div>
+      </>)}
     </section>
   );
 }
 
-function NewRow({ line: l, catalog, ingredients, onChange, onRestore }: {
+function NewRow({ line: l, catalog, ingredients, nextStep, onChange, onRestore }: {
   line: InvoiceReviewLine;
+  nextStep: boolean;
   catalog: PreparedCatalog | null;
   ingredients: IngredientRef[] | null;
   onChange: (changes: Partial<InvoiceReviewLine>) => void;
@@ -183,7 +185,7 @@ function NewRow({ line: l, catalog, ingredients, onChange, onRestore }: {
       </p>
       {/* Sin nombre no se puede crear: es un pendiente («Siguiente pendiente» llega aquí). */}
       <NameField value={l.ingredientName} maxLength={120} className={"@xs:col-span-2 @md:col-span-1 " + CONTROL}
-        data-review-pending={l.ingredientName.trim() ? undefined : `w:${l.key}`}
+        data-review-pending={l.ingredientName.trim() ? undefined : `n:${l.key}`}
         aria-label={t("invDecideNewName")} placeholder={t("invDecideNewName")}
         onChange={(ingredientName) => onChange({ ingredientName, aliasUnavailable: false })} />
       <select value={l.measureKind} aria-label={t("invReviewMeasureKind")} className={CONTROL + " px-2"}
@@ -203,7 +205,7 @@ function NewRow({ line: l, catalog, ingredients, onChange, onRestore }: {
         <span className="@xs:sr-only">{searchLabel}</span>
       </button>
       {warnings.length > 0 && (
-        <div role="alert" data-review-pending={`w:${l.key}`} className="scroll-mt-3 col-span-full space-y-1 pb-0.5">
+        <div role="alert" data-review-pending={nextStep ? `w:${l.key}` : undefined} className="scroll-mt-3 col-span-full space-y-1 pb-0.5">
           <p className="text-xs font-medium text-terracotta">{t("invDecideNameWarning")}</p>
           {warnings.map((c) => (
             <div key={c.id} className="flex flex-col @xl:flex-row @xl:items-center gap-1.5 border-l-[3px] border-terracotta/60 pl-2.5">

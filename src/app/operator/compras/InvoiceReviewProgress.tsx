@@ -6,13 +6,14 @@
 //    insumo, nombres nuevos vacíos o parecidos a uno del catálogo y líneas
 //    que se parecen a uno existente;
 // 2) «Confirma los N insumos nuevos» (el botón de su bloque);
-// 3) «Marca que revisaste las diferencias» (la casilla del pie).
+// 3) completar datos que falten (proveedor, cantidades, importes…);
+// 4) «Marca que revisaste las diferencias» (la casilla del pie).
 // «Siguiente pendiente» recorre en orden lo que cuenta la etapa actual y
-// termina en la casilla. «Todo decidido» solo cuando no falta ninguna de las
-// tres. Va en la cabecera fija: se ve siempre mientras se recorren líneas.
+// termina en la casilla. «Todo decidido» solo cuando la validación de Confirmar
+// pasa. Va en la cabecera fija: se ve siempre mientras se recorren líneas.
 import { useTranslations } from "next-intl";
 
-export type ReviewStage = "decide" | "create" | "ack" | "done";
+export type ReviewStage = "decide" | "create" | "fix" | "ack" | "done";
 
 export function InvoiceReviewProgress({ stage, pending, total, newToConfirm, hadSteps, onNext }: {
   stage: ReviewStage;
@@ -20,7 +21,7 @@ export function InvoiceReviewProgress({ stage, pending, total, newToConfirm, had
   pending: number;
   /** Decisiones que ha tenido esta factura (las tomadas y las que faltan). */
   total: number;
-  /** Insumos nuevos distintos por confirmar en su bloque. */
+  /** Líneas nuevas por confirmar en su bloque. */
   newToConfirm: number;
   /** Hubo alguna etapa por cumplir (si no, no se muestra «Todo decidido»). */
   hadSteps: boolean;
@@ -31,7 +32,8 @@ export function InvoiceReviewProgress({ stage, pending, total, newToConfirm, had
   if (stage === "done" && !hadSteps) return null;
   const text = stage === "decide" ? t("invProgressPending", { pending, total: Math.max(total, pending) })
     : stage === "create" ? t("invProgressNewStep", { count: newToConfirm })
-      : stage === "ack" ? t("invProgressAckStep") : t("invProgressDone");
+      : stage === "fix" ? t("invProgressFixStep")
+        : stage === "ack" ? t("invProgressAckStep") : t("invProgressDone");
   const tone = stage === "decide" ? " bg-terracotta text-bone"
     : stage === "done" ? " bg-[#2E7D32]/15 text-[#2E7D32]" : " bg-op-info/12 text-op-info";
   return (

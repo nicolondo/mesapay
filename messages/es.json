@@ -10182,11 +10182,11 @@
     "invRecNoPrintedShort": "Total de la factura no leído",
     "invNewColSource": "En la factura",
     "invProgressAckStep": "Marca que revisaste las diferencias",
-    "invReviewConfirmClose": "¿Cerrar la revisión? La factura sigue pendiente, pero se pierden los cambios que hiciste aquí.",
     "invReviewEvidenceUnavailable": "No se pudo mostrar la factura.",
     "invRecComparing": "Se compara: {label}",
     "invTblIvaRate": "% IVA",
-    "invTblIvaAmount": "Valor IVA"
+    "invTblIvaAmount": "Valor IVA",
+    "invProgressFixStep": "Completa los datos marcados"
   },
   "opDian": {
     "title": "Facturación electrónica DIAN",

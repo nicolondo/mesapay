@@ -13,7 +13,7 @@ import { formatMoney, numberFormatter } from "@/lib/format";
 import { MoneyInput } from "@/components/MoneyInput";
 import { sanitizeDecimalInput } from "@/lib/decimalInput";
 import { chooseInvoiceIngredient } from "@/lib/erp/invoiceReviewAlias";
-import { chooseCandidate } from "@/lib/erp/invoiceReviewDecision";
+import { chooseCandidate, inNewBlock } from "@/lib/erp/invoiceReviewDecision";
 import {
   reviewLineAmounts,
   reviewLineDiscountDetail,
@@ -39,11 +39,13 @@ export const INVOICE_TABLE_QUERY = "(min-width: 1280px)";
  * Ancho del contenedor desde el que cabe la tabla. Se mide el contenedor, no
  * la ventana: con la factura al lado, las líneas tienen menos ancho.
  */
-const INVOICE_TABLE_MIN_WIDTH = 1250;
+const INVOICE_TABLE_MIN_WIDTH = 1380;
 /** Filas compactas con todos los campos en una sola fila de controles. */
-const COMPACT_WIDE_MIN_WIDTH = 860;
+const COMPACT_WIDE_MIN_WIDTH = 900;
 /** Filas compactas con dos filas de controles de cuatro campos. */
 const COMPACT_MEDIUM_MIN_WIDTH = 520;
+/** Por debajo, un importe por fila (celular muy estrecho). */
+const COMPACT_NARROW_MIN_WIDTH = 340;
 
 export type InvoiceColumnInfo = { header: string | null; scope: TaxCellScope | null } | null;
 
@@ -62,7 +64,28 @@ type Props = {
   /** La IA está revisando las líneas por decidir. */
   aiBusy: boolean;
   onRestore: (candidate: IngredientCandidate) => Promise<boolean>;
+  /** Líneas con algo que impide confirmar y es destino de «Siguiente pendiente». */
+  targets?: Map<number, LineTarget>;
 };
+
+export type LineTarget = "name" | "qty" | "amounts" | "alias";
+
+/**
+ * Dónde se marca el destino de una línea para «Siguiente pendiente» (el
+ * control que lo resuelve). El nombre de una línea del bloque o con el panel
+ * de decisión a la vista lo marca ese bloque o panel, no la fila.
+ */
+function pendingSpots(l: InvoiceReviewLine, props: Props, open: boolean) {
+  const target = props.targets?.get(l.key);
+  const nameHere = target === "name" && !inNewBlock(l) && !(showsDecision(l, props.catalog) && !l.pendingDecision);
+  return {
+    details: nameHere && !open ? `n:${l.key}` : target === "alias" ? `r:${l.key}` : undefined,
+    name: nameHere && open ? `n:${l.key}` : undefined,
+    qty: target === "qty" ? `r:${l.key}` : undefined,
+    cost: target === "amounts" && l.taxPct != null ? `r:${l.key}` : undefined,
+    rate: target === "amounts" && l.taxPct == null ? `r:${l.key}` : undefined,
+  };
+}
 
 const SCOPE_LABEL: Record<TaxCellScope, string> = {
   unit: "invRecScopeUnit",
@@ -124,7 +147,7 @@ export function InvoiceReviewLines(props: Props) {
   // Hasta medir el contenedor (primer render), la ventana decide.
   const desktop = width == null ? wideWindow : width >= INVOICE_TABLE_MIN_WIDTH;
   const variant: CompactVariant = width == null || width >= COMPACT_WIDE_MIN_WIDTH ? "wide"
-    : width >= COMPACT_MEDIUM_MIN_WIDTH ? "medium" : "narrow";
+    : width >= COMPACT_MEDIUM_MIN_WIDTH ? "medium" : width >= COMPACT_NARROW_MIN_WIDTH ? "narrow" : "tiny";
   return (
     <div ref={ref} className="min-w-0">
       {desktop ? <LinesTable {...props} /> : <LinesCompact {...props} variant={variant} />}
@@ -168,16 +191,17 @@ function LinesTable(props: Props) {
   return (
     <table className="w-full table-fixed border-separate border-spacing-0 text-sm" data-testid="invoice-lines-table">
       <colgroup>
-        {/* Anchos para cantidades de 6 cifras con decimales e importes de 9
-            cifras sin recortar; el estado cabe sin pisar «Quitar línea». */}
+        {/* Anchos para la mayor cantidad válida (11 caracteres, p. ej.,
+            123456.789) y el mayor importe (13, p. ej., 21,474,836.47) a 16 px
+            sin recortar; el estado cabe sin pisar «Quitar línea». */}
         <col className="w-[30px]" />
         <col />
-        <col className="w-[84px]" />
-        <col className="w-[70px]" />
         <col className="w-[124px]" />
-        <col className="w-[132px]" />
-        <col className="w-[196px]" />
-        <col className="w-[116px]" />
+        <col className="w-[70px]" />
+        <col className="w-[140px]" />
+        <col className="w-[140px]" />
+        <col className="w-[222px]" />
+        <col className="w-[140px]" />
         <col className="w-[44px]" />
         <col className="w-[124px]" />
         <col className="w-[132px]" />
@@ -218,6 +242,7 @@ function TableRow({ line: l, index, ...props }: Props & { line: InvoiceReviewLin
   const [open, setOpen] = useState(false);
   const detailsId = useId();
   const view = lineView(l);
+  const spots = pendingSpots(l, props, open);
   const money = (cents: number) => formatMoney(cents, { currency: props.currency, locale, fractionDigits: "auto" });
   const change = (changes: Partial<InvoiceReviewLine>) => props.onChange(l.key, changes);
   const name = l.ingredientName.trim() || t("invReviewNewIngredientName");
@@ -228,7 +253,7 @@ function TableRow({ line: l, index, ...props }: Props & { line: InvoiceReviewLin
     <tbody data-testid="invoice-review-line" className="group">
       <tr className="group-hover:bg-op-bg/60 group-focus-within:bg-op-bg/80 transition-colors">
         <td className={td + " pl-1"}>
-          <DetailsButton open={open} controls={detailsId} onToggle={() => setOpen(!open)} n={index + 1} />
+          <DetailsButton open={open} controls={detailsId} onToggle={() => setOpen(!open)} n={index + 1} pendingId={spots.details} />
         </td>
         <td className={td + " min-w-0"}>
           {/* Nombres completos: se parten en líneas, nunca se recortan. */}
@@ -239,7 +264,7 @@ function TableRow({ line: l, index, ...props }: Props & { line: InvoiceReviewLin
             </div>
           )}
         </td>
-        <td className={td}>
+        <td className={td} data-review-pending={spots.qty}>
           <input type="text" inputMode={presentation ? "numeric" : "decimal"}
             value={presentation ? l.presentations : l.qty}
             onChange={(e) => change(presentation ? { presentations: e.target.value.replace(/\D/g, "") } : { qty: sanitizeDecimalInput(e.target.value) })}
@@ -256,7 +281,7 @@ function TableRow({ line: l, index, ...props }: Props & { line: InvoiceReviewLin
             onChange={(cost) => change({ amountKind: "unit", cost })}
             className={controlCls("cell", "text-right tabular-nums" + (l.amountKind === "unit" ? "" : " text-op-muted"))} />
         </td>
-        <td className={td}>
+        <td className={td} data-review-pending={spots.cost}>
           <MoneyInput value={l.amountKind === "line" ? l.cost : view.lineCents == null ? "" : String(view.lineCents / 100)}
             fractionDigits={2} ariaLabel={label(t("invTblLineTotal"))}
             onChange={(cost) => change({ amountKind: "line", cost })}
@@ -264,7 +289,7 @@ function TableRow({ line: l, index, ...props }: Props & { line: InvoiceReviewLin
         </td>
         <td className={td}>
           <div className="flex items-center gap-0.5">
-            <div className="w-[80px] shrink-0">
+            <div className="w-[80px] shrink-0" data-review-pending={spots.rate}>
               <RateSelect line={l} taxRates={props.taxRates} onChange={change} ariaLabel={label(t("fieldTaxPct"))} />
             </div>
             <MoneyInput value={l.taxAmount} fractionDigits={2}
@@ -306,7 +331,7 @@ function TableRow({ line: l, index, ...props }: Props & { line: InvoiceReviewLin
         <tr id={detailsId}>
           <td className="border-b border-op-border" />
           <td colSpan={11} className="px-1 pb-3 pt-1 border-b border-op-border">
-            <LineDetails line={l} {...props} wide />
+            <LineDetails line={l} {...props} wide nameTarget={spots.name} />
           </td>
         </tr>
       )}
@@ -316,7 +341,7 @@ function TableRow({ line: l, index, ...props }: Props & { line: InvoiceReviewLin
 
 /* ──────────── Filas compactas (con la factura al lado, tableta, celular) ──────────── */
 
-type CompactVariant = "wide" | "medium" | "narrow";
+type CompactVariant = "wide" | "medium" | "narrow" | "tiny";
 type CompactField = "qty" | "unit" | "unitPrice" | "lineTotal" | "rate" | "taxAmount" | "inc" | "incl";
 
 /**
@@ -326,19 +351,28 @@ type CompactField = "qty" | "unit" | "unitPrice" | "lineTotal" | "rate" | "taxAm
  * cifras con decimales, la unidad, la tarifa e importes de 9 cifras.
  */
 const COMPACT_LAYOUTS: Record<CompactVariant, { grid: string; fields: CompactField[] }[]> = {
+  // Cantidad: 7.5rem (11 caracteres a 16 px); importes: al menos 8rem (13).
   wide: [{
-    grid: "grid-cols-[5.5rem_4.75rem_minmax(0,1fr)_minmax(0,1fr)_5.5rem_minmax(0,1fr)_minmax(0,1fr)_2.5rem]",
+    grid: "grid-cols-[7.5rem_4.75rem_minmax(8rem,1fr)_minmax(8rem,1fr)_5.5rem_minmax(8rem,1fr)_minmax(8rem,1fr)_2.5rem]",
     fields: ["qty", "unit", "unitPrice", "lineTotal", "rate", "taxAmount", "inc", "incl"],
   }],
   medium: [
-    { grid: "grid-cols-[5.5rem_4.75rem_minmax(0,1fr)_minmax(0,1fr)]", fields: ["qty", "unit", "unitPrice", "lineTotal"] },
-    { grid: "grid-cols-[5.5rem_minmax(0,1fr)_minmax(0,1fr)_2.5rem]", fields: ["rate", "taxAmount", "inc", "incl"] },
+    { grid: "grid-cols-[7.5rem_4.75rem_minmax(8rem,1fr)_minmax(8rem,1fr)]", fields: ["qty", "unit", "unitPrice", "lineTotal"] },
+    { grid: "grid-cols-[5.5rem_minmax(8rem,1fr)_minmax(8rem,1fr)_2.5rem]", fields: ["rate", "taxAmount", "inc", "incl"] },
   ],
   // Celular: tres filas, dos importes por fila (cada uno con su cifra entera).
   narrow: [
-    { grid: "grid-cols-[minmax(0,1fr)_4.75rem_5.5rem]", fields: ["qty", "unit", "rate"] },
+    { grid: "grid-cols-[minmax(7.5rem,1fr)_4.75rem_5.5rem]", fields: ["qty", "unit", "rate"] },
     { grid: "grid-cols-[minmax(0,1fr)_minmax(0,1fr)]", fields: ["unitPrice", "lineTotal"] },
     { grid: "grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2.5rem]", fields: ["taxAmount", "inc", "incl"] },
+  ],
+  // Celular muy estrecho (~320 px): un importe por fila.
+  tiny: [
+    { grid: "grid-cols-[minmax(0,1fr)_4.75rem_2.5rem]", fields: ["qty", "unit", "incl"] },
+    { grid: "grid-cols-[minmax(0,1fr)]", fields: ["unitPrice"] },
+    { grid: "grid-cols-[minmax(0,1fr)]", fields: ["lineTotal"] },
+    { grid: "grid-cols-[5.5rem_minmax(0,1fr)]", fields: ["rate", "taxAmount"] },
+    { grid: "grid-cols-[minmax(0,1fr)]", fields: ["inc"] },
   ],
 };
 const RIGHT_ALIGNED = new Set<CompactField>(["qty", "unitPrice", "lineTotal", "taxAmount", "inc"]);
@@ -349,7 +383,8 @@ const COMPACT_INPUT =
 function LinesCompact({ variant, ...props }: Props & { variant: CompactVariant }) {
   const t = useTranslations("opErp");
   const labels = useColumnLabels(props.columns);
-  const head = "font-mono text-[9px] leading-tight tracking-[0.06em] uppercase text-op-muted break-words";
+  // Con el mismo margen interno que los campos: cada rótulo queda sobre el suyo.
+  const head = "px-1.5 font-mono text-[9px] leading-tight tracking-[0.06em] uppercase text-op-muted break-words";
   const fieldLabel: Record<CompactField, string> = {
     qty: t("invTblQty"),
     unit: t("invTblUnit"),
@@ -385,6 +420,7 @@ function CompactRow({ line: l, index, variant, ...props }: Props & { line: Invoi
   const [open, setOpen] = useState(false);
   const detailsId = useId();
   const view = lineView(l);
+  const spots = pendingSpots(l, props, open);
   const money = (cents: number) => formatMoney(cents, { currency: props.currency, locale, fractionDigits: "auto" });
   const change = (changes: Partial<InvoiceReviewLine>) => props.onChange(l.key, changes);
   const name = l.ingredientName.trim() || t("invReviewNewIngredientName");
@@ -446,7 +482,7 @@ function CompactRow({ line: l, index, variant, ...props }: Props & { line: Invoi
   return (
     <div data-testid="invoice-review-line" className="border-b border-op-border py-1.5 pr-1">
       <div className="flex items-start gap-1.5 min-h-[28px]">
-        <DetailsButton open={open} controls={detailsId} onToggle={() => setOpen(!open)} n={index + 1} />
+        <DetailsButton open={open} controls={detailsId} onToggle={() => setOpen(!open)} n={index + 1} pendingId={spots.details} />
         {/* Nombres completos: se parten en líneas, nunca se recortan. */}
         <span className="flex-1 min-w-0 pt-1">
           <span className="block break-words text-[13px] font-medium leading-snug">{name}</span>
@@ -466,7 +502,12 @@ function CompactRow({ line: l, index, variant, ...props }: Props & { line: Invoi
       <div className="pl-8 pt-1 space-y-1">
         {COMPACT_LAYOUTS[variant].map((group) => (
           <div key={group.fields.join()} className={"grid gap-1 items-center " + group.grid}>
-            {group.fields.map((field) => <div key={field} className="min-w-0">{control(field)}</div>)}
+            {group.fields.map((field) => (
+              <div key={field} className="min-w-0"
+                data-review-pending={field === "qty" ? spots.qty : field === "lineTotal" ? spots.cost : field === "rate" ? spots.rate : undefined}>
+                {control(field)}
+              </div>
+            ))}
           </div>
         ))}
       </div>
@@ -478,7 +519,7 @@ function CompactRow({ line: l, index, variant, ...props }: Props & { line: Invoi
       )}
       {open && (
         <div id={detailsId} className="pl-8 pt-2 pb-2">
-          <LineDetails line={l} {...props} wide={false}
+          <LineDetails line={l} {...props} wide={false} nameTarget={spots.name}
             showUnitPrice={!shown.has("unitPrice")} showTaxAmount={!shown.has("taxAmount")} />
         </div>
       )}
@@ -488,10 +529,12 @@ function CompactRow({ line: l, index, variant, ...props }: Props & { line: Invoi
 
 /* ───────────────────────────── Celdas ─────────────────────────────── */
 
-function DetailsButton({ open, controls, onToggle, n }: { open: boolean; controls: string; onToggle: () => void; n: number }) {
+function DetailsButton({ open, controls, onToggle, n, pendingId }: {
+  open: boolean; controls: string; onToggle: () => void; n: number; pendingId?: string;
+}) {
   const t = useTranslations("opErp");
   return (
-    <button type="button" onClick={onToggle} aria-expanded={open} aria-controls={controls}
+    <button type="button" onClick={onToggle} aria-expanded={open} aria-controls={controls} data-review-pending={pendingId}
       aria-label={t("invRowDetailsOf", { n })} title={t("invRowDetails")}
       className="w-7 h-7 shrink-0 inline-flex items-center justify-center rounded-md text-op-muted hover:text-ink hover:bg-op-bg">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
@@ -589,8 +632,8 @@ function StatusChips({ line: l, needsReview, compact = false }: { line: InvoiceR
 
 function LineDetails({
   line: l, currency, ingredients, ingredientsError, onRetryIngredients, onChange, onRemove, columns, wide,
-  showUnitPrice = !wide, showTaxAmount = !wide,
-}: Props & { line: InvoiceReviewLine; wide: boolean; showUnitPrice?: boolean; showTaxAmount?: boolean }) {
+  showUnitPrice = !wide, showTaxAmount = !wide, nameTarget,
+}: Props & { line: InvoiceReviewLine; wide: boolean; showUnitPrice?: boolean; showTaxAmount?: boolean; nameTarget?: string }) {
   const t = useTranslations("opErp");
   const locale = useLocale() as Locale;
   const [ingQ, setIngQ] = useState("");
@@ -662,7 +705,7 @@ function LineDetails({
               {t("invReviewUseExistingIngredient")}
             </button>
             <Field label={t("invReviewNewIngredientName")} required>
-              <NameField value={l.ingredientName} maxLength={120} className={inputCls}
+              <NameField value={l.ingredientName} maxLength={120} className={inputCls} data-review-pending={nameTarget}
                 onChange={(ingredientName) => change({ ingredientName, manuallySelected: true, aliasUnavailable: false })} />
             </Field>
             <Field label={t("invReviewMeasureKind")}>

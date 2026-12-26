@@ -99,6 +99,7 @@ export function InvoiceLineDecision({ line: l, catalog, ingredients, aiBusy, onC
         <label className="block text-xs font-medium" htmlFor={`new-name-${l.key}`}>{t("invDecideNewName")}</label>
         <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-2">
           <NameField id={`new-name-${l.key}`} value={l.ingredientName} maxLength={120} className={inputCls}
+            data-review-pending={l.ingredientName.trim() ? undefined : `n:${l.key}`}
             onChange={(ingredientName) => onChange({ ingredientName, manuallySelected: true, aliasUnavailable: false })} />
           <select value={l.measureKind} aria-label={t("invReviewMeasureKind")} className={inputCls + " sm:w-40"}
             onChange={(e) => onChange(chooseInvoiceIngredient(l, { id: null, name: l.ingredientName, measureKind: e.target.value as MeasureKind }))}>

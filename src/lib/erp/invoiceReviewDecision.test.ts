@@ -4,9 +4,7 @@ import type { InvoiceReviewLine } from "./invoiceReviewLine";
 import { applyInvoiceSupplierMatch } from "./invoiceReviewAlias";
 import {
   confirmNewBlock,
-  distinctNewIngredients,
   inNewBlock,
-  returnSimilarToBlock,
   markDistinctLines,
   newBlockReady,
   sameAsLine,
@@ -164,34 +162,5 @@ describe("bloque «N insumos nuevos por crear»", () => {
     expect(newBlockReady([a, two, c], catalog).map((l) => l.key)).toEqual([1, 2, 3]);
     // El mismo nombre con otra medida también es un par (no se fusiona solo).
     expect(similarNewLines([a, fresh(4, "LIMON TAHITI", { measureKind: "count" })])).toEqual([{ a: 1, b: 4, sameName: true, exactName: false }]);
-  });
-});
-
-describe("conteo y pares de insumos nuevos en la revisión", () => {
-  const nueva = (key: number, ingredientName: string, overrides: Partial<InvoiceReviewLine> = {}) =>
-    line({ key, ingredientName, sourceDescription: ingredientName.toUpperCase(), candidates: [], pendingDecision: false, ...overrides });
-
-  it("cuenta insumos distintos: dos líneas «uno solo» crean uno, sin importar mayúsculas ni tildes", () => {
-    expect(distinctNewIngredients([
-      nueva(1, "Aguardiente sin Azucar 750 ml"), nueva(2, "Aguardiente sin azúcar 750 ml"), nueva(3, "Sal marina"),
-    ])).toBe(2);
-    // Misma palabra con otra medida: son dos insumos.
-    expect(distinctNewIngredients([nueva(1, "Sal", { measureKind: "mass" }), nueva(2, "Sal", { measureKind: "count" })])).toBe(2);
-    // Un nombre vacío no se junta con otro vacío: cada uno es un pendiente.
-    expect(distinctNewIngredients([nueva(1, ""), nueva(2, " ")])).toBe(2);
-  });
-
-  it("una línea ya confirmada que al renombrarla se parece a otra nueva vuelve al bloque", () => {
-    const pimienta = nueva(1, "Pimienta Guayabita", { confirmedNew: true });
-    const aceite = nueva(2, "Pimienta Guayavita", { confirmedNew: true });
-    const vueltas = returnSimilarToBlock([pimienta, aceite]);
-    expect(vueltas.map(inNewBlock)).toEqual([false, true]);
-    expect(similarNewLines(vueltas)).toHaveLength(1);
-    // Sin pares, devuelve las mismas líneas (sin trabajo para React).
-    const sinPar = [pimienta, nueva(2, "Aceite de girasol", { confirmedNew: true })];
-    expect(returnSimilarToBlock(sinPar)).toBe(sinPar);
-    // Un par que ya está en el bloque no se toca.
-    const enBloque = [nueva(1, "Pimienta Guayabita"), nueva(2, "Pimienta Guayavita")];
-    expect(returnSimilarToBlock(enBloque)).toBe(enBloque);
   });
 });

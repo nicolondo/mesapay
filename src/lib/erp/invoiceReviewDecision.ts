@@ -168,33 +168,3 @@ export function applyServerSimilar(line: InvoiceReviewLine, candidates: Ingredie
     rememberMatch: false,
   };
 }
-
-/**
- * Insumos distintos que crearían estas líneas: dos líneas con el mismo
- * nombre (sin importar mayúsculas ni tildes) y la misma medida crean uno
- * solo («Es uno solo»). Cada línea sin nombre cuenta aparte.
- */
-export function distinctNewIngredients(lines: InvoiceReviewLine[]): number {
-  const seen = new Set<string>();
-  let unnamed = 0;
-  for (const line of lines) {
-    const name = line.ingredientName.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ");
-    if (!name) unnamed += 1;
-    else seen.add(`${line.measureKind}|${name}`);
-  }
-  return seen.size + unnamed;
-}
-
-/**
- * Una línea ya confirmada como nueva que, al renombrarla, se parece a otra
- * línea nueva vuelve al bloque «insumos nuevos por crear», donde se decide
- * «uno solo o dos» (lo mismo que hace Confirmar, pero en cuanto ocurre).
- * Sin cambios devuelve el mismo arreglo.
- */
-export function returnSimilarToBlock(lines: InvoiceReviewLine[]): InvoiceReviewLine[] {
-  const byKey = new Map(lines.map((l) => [l.key, l]));
-  const back = new Set(similarNewLines(lines)
-    .filter((p) => !inNewBlock(byKey.get(p.a)!) && !inNewBlock(byKey.get(p.b)!))
-    .map((p) => p.b));
-  return back.size === 0 ? lines : lines.map((l) => (back.has(l.key) ? { ...l, confirmedNew: false } : l));
-}

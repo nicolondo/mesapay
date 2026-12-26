@@ -10182,11 +10182,11 @@
     "invRecNoPrintedShort": "Invoice total not read",
     "invNewColSource": "On the invoice",
     "invProgressAckStep": "Confirm you checked the differences",
-    "invReviewConfirmClose": "Close the review? The invoice stays pending, but the changes you made here will be lost.",
     "invReviewEvidenceUnavailable": "The invoice could not be displayed.",
     "invRecComparing": "Compared: {label}",
     "invTblIvaRate": "VAT %",
-    "invTblIvaAmount": "VAT amount"
+    "invTblIvaAmount": "VAT amount",
+    "invProgressFixStep": "Complete the highlighted details"
   },
   "opDian": {
     "title": "DIAN electronic invoicing",

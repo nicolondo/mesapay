@@ -86,8 +86,8 @@ const LINES: Line[] = [
   ["ANGELICA ZAPATA MALBEC 750 ML", 6, "un", 98_500, 19],
   ["AGUARDIENTE SIN AZUCAR 750 ML", 24, "un", 42_900, 19],
   ["AGUARDIENTE SIN AZU 750 ML", 12, "un", 42_900, 19],
-  ["WHISKY OLD PARR 12 AÑOS 750 ML", 3, "un", 189_900, 19],
-  ["TEQUILA JOSE CUERVO ESPECIAL REPOSADO 750 ML", 4, "un", 112_400, 19],
+  ["WHISKY OLD PARR 12 AÑOS 750 ML", 1, "un", 189_900, 19],
+  ["TEQUILA JOSE CUERVO ESPECIAL REPOSADO 750 ML", 1, "un", 112_400, 19],
   ["GINEBRA TANQUERAY LONDON DRY 700 ML", 3, "un", 134_000, 19],
   ["VODKA ABSOLUT AZUL 700 ML", 4, "un", 79_900, 19],
   ["SERVILLETAS DE MESA", 10, "un", 6_800, 19],
@@ -102,14 +102,15 @@ const LINES: Line[] = [
   ["JUGO DE NARANJA NATURAL 1 LT", 6, "un", 9_800, 19],
   ["PIMIENTA GUAYABITA", 1, "kg", 38_000, 5],
   ["PIMIENTA GUAYAVITA", 1, "kg", 38_000, 5],
-  ["AZUCAR BLANCA X KG", 1250, "g", 4.3, 5],
-  ["SAL MARINA X KG", 1234.5, "kg", 39, 0],
+  // Cifras extremas válidas (R3): 123456789 g a $0,01 y 123456.789 kg.
+  ["AZUCAR BLANCA X KG", 123456789, "g", 0.01, 0],
+  ["SAL MARINA X KG", 123456.789, "kg", 1, 5],
   ["ACEITE DE GIRASOL 3 LT", 2, "un", 36_500, 19],
   ["LIMONES TAHITI X KG", 1250, "g", 10, 19],
   ["ARROZ BLANCO X KG", 10, "kg", 4_100, 0],
-  // 6 cifras de cantidad y el mayor importe que admite una línea (centavos
-  // en entero de 32 bits: hasta $21.474.836,47), con centavos: 11,109,805.44.
-  ["HIELO EN CUBOS BOLSA 2 KG", 123456, "un", 89.99, 0],
+  // Un valor UNITARIO de 13 caracteres (los importes se guardan en centavos
+  // en entero de 32 bits: hasta $21.474.836,47): 11,109,805.44.
+  ["HIELO EN CUBOS BOLSA 2 KG", 1, "un", 11_109_805.44, 0],
   ["HUEVOS AA X 30", 2, "un", 18_900, 0],
   ["BOLSA BASURA NEGRA 90X110", 4, "un", 12_300, 19],
   ["TOALLA DE COCINA X 6", 3, "un", 14_200, 19],
@@ -478,12 +479,20 @@ test("portátil bajo: el contenido manda, el pie es una franja y se ven varias d
   await expect(evidence).toBeHidden();
   const after = await dialog(page).getByTestId("invoice-review-content").evaluate((el) => el.clientWidth);
   expect(after).toBeGreaterThan(before + 200);
-  // Sin la factura al lado, la tabla de una fila por ítem: tampoco recorta
-  // nada y el estado no pisa «Quitar línea».
+  // Sin la factura al lado tampoco se recorta nada: a 1366 (filas de una
+  // sola fila de controles) y a 1920 (la tabla de una fila por ítem, donde el
+  // estado no pisa «Quitar línea»).
+  const withoutEvidence = await measure(page, LOW[0]);
+  if (SHOTS) {
+    await dialog(page).getByTestId("invoice-review-line").first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await page.screenshot({ animations: "disabled", path: path.join(SHOTS, "1366x625-6-lineas-sin-factura.png") });
+  }
+  expect(withoutEvidence.clipped, "1366×625 sin factura: nada recortado").toEqual([]);
+  const tableMeasure = await measure(page, TALL[0]);
   await expect(dialog(page).getByTestId("invoice-lines-table")).toBeVisible();
-  const tableMeasure = await measure(page, LOW[0]);
-  expect(tableMeasure.clipped, "tabla a 1366×625: nada recortado").toEqual([]);
+  expect(tableMeasure.clipped, "tabla a 1920×950: nada recortado").toEqual([]);
   expect(await statusOverRemove(page), "tabla: el estado no pisa «Quitar línea»").toEqual([]);
+  await page.setViewportSize(LOW[0]);
   await press(dialog(page).getByRole("button", { name: t.invReviewEvidenceShow, exact: true }));
   await expect(evidence.getByRole("img", { name: t.invReviewImageAlt })).toBeVisible();
 
@@ -551,16 +560,16 @@ test("recorre todas las decisiones con el progreso a la vista y guarda con la ca
   await expect(panels).toHaveCount(1);
   await press(panels.filter({ hasText: "LIMONES" }).getByTestId("invoice-candidate").filter({ hasText: f.lemon.name }));
   await expect(panels).toHaveCount(0);
-  // 26 líneas nuevas, dos pares «uno solo»: se crean 24 insumos y así se dice.
-  await expect(progress).toContainText("Confirma los 24 insumos nuevos");
-  await expect(d.getByRole("heading", { name: "24 insumos nuevos por crear" })).toBeVisible();
+  // Se cuentan las líneas nuevas a confirmar, como siempre.
+  await expect(progress).toContainText("Confirma los 26 insumos nuevos");
+  await expect(d.getByRole("heading", { name: "26 insumos nuevos por crear" })).toBeVisible();
   await shotStep(page, "b-decisiones-resueltas");
 
   // Siguiente: el botón de crear los insumos nuevos.
   await press(next);
   const create = d.getByTestId("new-ingredients-create");
   await expect(create).toBeFocused();
-  await expect(create).toHaveText("Crear estos 24 insumos");
+  await expect(create).toHaveText("Crear estos 26 insumos");
   await press(create);
   await expect(d.getByTestId("new-ingredients-block")).toHaveCount(0);
 
@@ -585,6 +594,30 @@ test("recorre todas las decisiones con el progreso a la vista y guarda con la ca
   await expect(d.getByRole("alert").filter({ hasText: t.invRecAckRequired })).toHaveCount(0);
   await expect(progress).toContainText(t.invProgressDone);
   if (test.info().project.name === "webkit-mobile") await expect(progress).toBeHidden();
+
+  // R2: dos líneas cambian precio de lista y descuento en pesos sin cambiar
+  // ningún total (lista, descuento y neto suman igual): lo enviado cambia,
+  // así que la casilla se vuelve a pedir.
+  const rowsAll = d.getByTestId("invoice-review-line");
+  async function setLine(index: number, name: string, total: string, discount: string) {
+    const row = rowsAll.nth(index);
+    const details = row.getByRole("button", { name: `Detalles de la línea ${index + 1}`, exact: true });
+    if ((await details.getAttribute("aria-expanded")) !== "true") await press(details);
+    await row.getByLabel(`${t.invTblLineTotal} · ${name}`, { exact: true }).fill(total);
+    const unit = row.getByRole("button", { name: t.discountToggleUnit, exact: true });
+    if ((await unit.textContent())?.trim() === "%") await press(unit);
+    await row.getByLabel(t.invDiscLineLabel, { exact: true }).fill(discount);
+  }
+  await setLine(0, f.wine.name, "591000", "100");
+  await setLine(1, "Aguardiente sin Azucar 750 ml", "1029600", "200");
+  await expect(ack).not.toBeChecked();
+  await press(ack);
+  await expect(ack).toBeChecked();
+  await setLine(0, f.wine.name, "591100", "200");
+  await setLine(1, "Aguardiente sin Azucar 750 ml", "1029500", "100");
+  await expect(ack).not.toBeChecked();
+  await press(ack);
+  for (const index of [0, 1]) await press(rowsAll.nth(index).getByRole("button", { name: `Detalles de la línea ${index + 1}`, exact: true }));
 
   // Mover una retención a otro concepto con el mismo total vuelve a pedir la casilla.
   await d.getByLabel(t.invTaxRetefuente, { exact: true }).fill("500");
@@ -615,7 +648,7 @@ test("recorre todas las decisiones con el progreso a la vista y guarda con la ca
   for (const id of [f.wine.id, f.napkin.id, f.blue.id, f.lemon.id]) expect(ids.has(id)).toBe(true);
 });
 
-test("renombrar crea un par a la vista; un nombre vacío es un pendiente; los avisos viejos se van", async ({ page }) => {
+test("el progreso sale de la misma validación de Confirmar: nombres vacíos, pares tras renombrar, avisos que se van", async ({ page }) => {
   test.skip(MEASURE_ONLY, "Solo medición");
   const f = await setup(page);
   if (test.info().project.name === "desktop") await page.setViewportSize(LOW[0]);
@@ -624,8 +657,9 @@ test("renombrar crea un par a la vista; un nombre vacío es un pendiente; los av
   const d = dialog(page);
   const progress = d.getByTestId("invoice-review-progress");
   const next = progress.getByRole("button", { name: t.invProgressNext, exact: true });
+  const rows = d.getByTestId("invoice-review-line");
   await expect(progress).toContainText("Confirma los 2 insumos nuevos");
-  // Un nombre vacío: pendiente, y «Siguiente pendiente» lleva al campo.
+  // Un nombre vacío en el bloque: pendiente, y «Siguiente pendiente» lleva al campo.
   const names = d.getByTestId("new-ingredient-row").getByLabel(t.invDecideNewName, { exact: true });
   await names.nth(1).fill("");
   await expect(progress).toContainText("1 de 1 decisión pendiente");
@@ -635,24 +669,75 @@ test("renombrar crea un par a la vista; un nombre vacío es un pendiente; los av
   await press(d.getByTestId("new-ingredients-create"));
   await expect(d.getByTestId("new-ingredients-block")).toHaveCount(0);
 
-  // Renombrar en Detalles una línea ya confirmada para que se parezca a otra:
-  // el par aparece de inmediato en el bloque y cuenta como pendiente.
-  await press(d.getByRole("button", { name: "Detalles de la línea 2", exact: true }));
-  await d.getByLabel(t.invReviewNewIngredientName).fill("Pimienta Guayavita");
-  await expect(d.getByTestId("new-ingredients-pair")).toHaveCount(1);
+  // R4: vaciar el nombre FUERA del bloque (en Detalles) también es un
+  // pendiente con destino; el aviso de Confirmar se retira al resolverlo.
+  await press(rows.nth(0).getByRole("button", { name: "Detalles de la línea 1", exact: true }));
+  const firstName = rows.nth(0).getByRole("textbox", { name: new RegExp(`^${t.invReviewNewIngredientName}`) });
+  await firstName.fill("");
   await expect(progress).toContainText("1 de 2 decisiones pendientes");
+  await press(next);
+  await expect(firstName).toBeFocused();
+  await firstName.fill("Pimienta Guayabita");
+  await press(rows.nth(0).getByRole("button", { name: "Detalles de la línea 1", exact: true }));
+
+  // R7: renombrar una línea confirmada para que se parezca a otra muestra el
+  // par, sin devolver ninguna línea al bloque ni mover la edición.
+  await press(rows.nth(1).getByRole("button", { name: "Detalles de la línea 2", exact: true }));
+  const secondName = rows.nth(1).getByRole("textbox", { name: new RegExp(`^${t.invReviewNewIngredientName}`) });
+  await secondName.fill("Pimienta Guayavita");
+  await expect(d.getByTestId("new-ingredients-pair")).toHaveCount(1);
+  await expect(d.getByTestId("new-ingredient-row")).toHaveCount(0);
+  await expect(secondName).toBeFocused();
+  await expect(secondName).toBeInViewport();
+  await expect(progress).toContainText("1 de 3 decisiones pendientes");
   await press(next);
   await expectFocusVisible(page);
   await press(d.getByTestId("new-ingredients-pair").getByRole("button", { name: t.invNewPairTwo, exact: true }));
-  await press(d.getByTestId("new-ingredients-create"));
+  await expect(d.getByTestId("new-ingredients-pair")).toHaveCount(0);
+  await expect(d.getByTestId("new-ingredient-row")).toHaveCount(0);
 
-  // Confirmar sin la casilla avisa; usar el ajuste al peso quita la causa y el aviso.
+  // Solo falta la casilla: Confirmar avisa; usar el ajuste al peso quita la causa y el aviso.
+  await expect(progress).toContainText(t.invProgressAckStep);
   await press(d.getByRole("button", { name: t.invReviewConfirm, exact: true }));
   await expect(d.getByRole("alert").filter({ hasText: t.invRecAckRequired })).toBeVisible();
   await press(d.getByRole("button", { name: /^Usar \+ \$\s?32/ }));
   await expect(d.getByTestId("invoice-reconcile-status")).toContainText(t.invRecAllMatch);
   await expect(d.getByRole("alert").filter({ hasText: t.invRecAckRequired })).toHaveCount(0);
   await expect(progress).toContainText(t.invProgressDone);
+
+  // El aviso de Confirmar por un nombre vacío se retira al escribirlo.
+  await f.openInvoice({ lines: [["SAL MARINA", 2, "kg", 3_900, 0]], extraCents: 0 });
+  await press(d.getByTestId("new-ingredients-create"));
+  await press(d.getByRole("button", { name: "Detalles de la línea 1", exact: true }));
+  const salt = d.getByTestId("invoice-review-line").first().getByRole("textbox", { name: new RegExp(`^${t.invReviewNewIngredientName}`) });
+  await salt.fill("");
+  await press(d.getByRole("button", { name: t.invReviewConfirm, exact: true }));
+  await expect(d.getByRole("alert").filter({ hasText: t.invReviewErrNoLineIngredient })).toBeVisible();
+  await salt.fill("Sal marina");
+  await expect(d.getByRole("alert").filter({ hasText: t.invReviewErrNoLineIngredient })).toHaveCount(0);
+  await expect(progress).toContainText(t.invProgressDone);
+});
+
+test("la capa de «Ver detalle» nunca tapa el control enfocado", async ({ page }) => {
+  test.skip(MEASURE_ONLY || test.info().project.name === "tablet", "Escritorio y celular");
+  const f = await setup(page);
+  await page.setViewportSize({ width: 667, height: 375 });
+  await f.openInvoice();
+  const d = dialog(page);
+  const detail = d.getByTestId("invoice-reconcile-detail");
+  const footer = d.getByTestId("invoice-review-footer");
+  await press(footer.getByRole("button", { name: t.invRecShowDetail, exact: true }));
+  await expect(detail).toBeVisible();
+  // «Siguiente pendiente» cierra la capa antes de llevar el foco.
+  await press(d.getByTestId("invoice-review-progress").getByRole("button", { name: t.invProgressNext, exact: true }));
+  await expect(detail).toHaveCount(0);
+  await expectFocusVisible(page);
+  // Con teclado: el foco que entra a las líneas también la cierra.
+  await press(footer.getByRole("button", { name: t.invRecShowDetail, exact: true }));
+  await expect(detail).toBeVisible();
+  await d.getByTestId("invoice-review-content").getByRole("button").first().focus();
+  await expect(detail).toHaveCount(0);
+  await expectFocusVisible(page);
 });
 
 test("sin factura que mostrar no queda un hueco; si no carga, se dice", async ({ page }) => {
@@ -666,25 +751,51 @@ test("sin factura que mostrar no queda un hueco; si no carga, se dice", async ({
   await expect(dialog(page).getByTestId("invoice-evidence")).toContainText(t.invReviewEvidenceUnavailable);
 });
 
-test("el teclado no se sale del diálogo y Escape pregunta antes de cerrar", async ({ page }) => {
+test("modal de verdad: el fondo es inerte y un clic en el velo no saca el foco (velo → Tab → Enter)", async ({ page }) => {
   test.skip(MEASURE_ONLY || test.info().project.name !== "desktop", "Escritorio");
   const f = await setup(page);
-  await f.openInvoice({ lines: [["SAL MARINA", 2, "kg", 3_900, 0]] });
+  await f.openInvoice({ lines: [["PIMIENTA GUAYABITA", 1, "kg", 38_000, 5]] });
+  const d = dialog(page);
   const inside = () => page.evaluate((title) => !!document.activeElement?.closest(`[role="dialog"][aria-label="${title}"]`), t.invReviewTitle);
   await expect.poll(inside).toBe(true);
-  for (let i = 0; i < 60; i++) {
-    await page.keyboard.press(i < 40 ? "Tab" : "Shift+Tab");
+  const name = d.getByTestId("new-ingredient-row").getByLabel(t.invDecideNewName, { exact: true });
+  await name.fill("Pimienta negra");
+  // Lo de detrás es inerte (sus enlaces no reciben foco ni clics).
+  expect(await page.evaluate(() => [...document.querySelectorAll("a[href]")]
+    .filter((a) => !a.closest('[role="dialog"]')).every((a) => a.closest("[inert]") !== null))).toBe(true);
+  // R1: clic en el margen del velo → Tab → Enter: el foco sigue dentro, no se navega y se conserva lo escrito.
+  await page.mouse.click(5, 4);
+  expect(await inside(), "tras el clic en el velo").toBe(true);
+  await page.keyboard.press("Tab");
+  expect(await inside(), "tras Tab").toBe(true);
+  const url = page.url();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(300);
+  expect(page.url()).toBe(url);
+  await expect(d).toBeVisible();
+  await expect(name).toHaveValue("Pimienta negra");
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.press(i < 25 ? "Tab" : "Shift+Tab");
     expect(await inside(), `Tab ${i + 1}`).toBe(true);
   }
-  // Escape: se pregunta; si se cancela, la revisión sigue abierta.
-  let asked = "";
-  page.once("dialog", (dlg) => { asked = dlg.message(); void dlg.dismiss(); });
+  // Escape no cierra la revisión ni pregunta nada (como siempre).
+  let asked = false;
+  page.once("dialog", (dlg) => { asked = true; void dlg.dismiss(); });
   await page.keyboard.press("Escape");
-  await expect.poll(() => asked).toBe(t.invReviewConfirmClose);
-  await expect(dialog(page)).toBeVisible();
-  page.once("dialog", (dlg) => void dlg.accept());
+  await page.waitForTimeout(200);
+  expect(asked).toBe(false);
+  await expect(d).toBeVisible();
+  // Si el control enfocado desaparece («Crear este insumo» con teclado), el foco sigue en el diálogo.
+  await d.getByTestId("new-ingredients-create").focus();
+  await page.keyboard.press("Enter");
+  await expect(d.getByTestId("new-ingredients-block")).toHaveCount(0);
+  await expect.poll(inside).toBe(true);
   await page.keyboard.press("Escape");
-  await expect(dialog(page)).toHaveCount(0);
+  await expect(d).toBeVisible();
+  // Al cerrar, el fondo vuelve a ser utilizable.
+  await press(d.getByRole("button", { name: t.cancel, exact: true }).last());
+  await expect(d).toHaveCount(0);
+  expect(await page.evaluate(() => document.querySelectorAll("[inert]").length)).toBe(0);
 });
 
 /** En la tabla, filas cuyo estado se superpone con «Quitar línea». */

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { trapTabWithin, useDialogFocus } from "@/components/ui/focusTrap";
 import { fixReviewPriceAsTotal, resolveReviewInvoice, reviewLineQtyBase, type InvoiceReviewLine } from "@/lib/erp/invoiceReviewLine";
 import { prefillInvoiceDiscounts } from "@/lib/erp/invoiceDiscount";
@@ -10,11 +10,7 @@ import {
   applyAiDecision,
   applyServerSimilar,
   confirmNewBlock,
-  distinctNewIngredients,
   inNewBlock,
-  newNameWarnings,
-  returnSimilarToBlock,
-  similarNewLines,
   undecidedLines,
 } from "@/lib/erp/invoiceReviewDecision";
 import { NewIngredientsBlock } from "./NewIngredientsBlock";
@@ -23,7 +19,9 @@ import { initialInvoicePrice, parseInvoiceTaxPct, type InvoiceTaxBasis } from "@
 import { inferPurchaseInvoiceTaxBases } from "@/lib/erp/invoiceTaxBasis";
 import { InvoiceTaxColumns, reviewableTaxColumns } from "./InvoiceTaxColumns";
 import { InvoiceReconcileAck, InvoiceReconcileDetail, InvoiceReconcileStatus } from "./InvoiceReconcileSummary";
-import { InvoiceReviewProgress } from "./InvoiceReviewProgress";
+import { InvoiceReviewProgress, type ReviewStage } from "./InvoiceReviewProgress";
+import { reviewBlockers, type ReviewBlocker } from "@/lib/erp/invoiceReviewBlockers";
+import { invoiceAckKey } from "@/lib/erp/invoiceAckKey";
 import { useMediaQuery } from "./oc/useMediaQuery";
 import { InvoiceReviewLines, MatchStatusChip } from "./InvoiceReviewLines";
 import {
@@ -1733,12 +1731,10 @@ function InvoiceReviewSheet({
   // The acknowledgement is for THESE differences and THESE amounts: any new
   // difference, and any edit of an amount (also moving a retention from one
   // concept to another with the same total), asks again.
-  const ackKey = JSON.stringify([
-    reconcile.rows.map((r) => [r.key, r.diffCents]), reviewReasons,
-    [extras.incCents, extras.retefuenteCents, extras.reteIvaCents, extras.reteIcaCents, adjustmentCents],
-    resolved.lines.map((l) => (l ? [l.netCents, l.taxCents, l.incCents] : null)),
-    [resolved.orderDiscount.pct, resolved.orderDiscount.cents],
-  ]);
+  const ackKey = invoiceAckKey({
+    rows: reconcile.rows, reasons: reviewReasons, extras, adjustmentCents,
+    lines: resolved.lines, orderDiscount: resolved.orderDiscount,
+  });
   const [ackedKey, setAckedKey] = useState<string | null>(null);
   const acked = ackedKey === ackKey;
   // Descuentos: avisos, nunca recálculos silenciosos del IVA impreso.
@@ -1757,9 +1753,7 @@ function InvoiceReviewSheet({
   const matchCounts = useMemo(() => {
     const existing = lines.filter((l) => l.ingredientId).length;
     const pending = lines.filter((l) => !l.ingredientId && l.pendingDecision).length;
-    // Insumos que se crearán: dos líneas «uno solo» crean uno.
-    const toCreate = distinctNewIngredients(lines.filter((l) => !l.ingredientId && !l.pendingDecision));
-    return { existing, pending, toCreate };
+    return { existing, pending, toCreate: lines.length - existing - pending };
   }, [lines]);
 
   // Sugerir retenciones con los conceptos activos del comercio (base
@@ -1800,7 +1794,7 @@ function InvoiceReviewSheet({
       // allocation, not an additional tax. Consume the unassigned balance.
       if (assigned > 0) setIncPesos(value => centsToPesosDigits(Math.max(0, pesosDigitsToCents(value) - assigned)));
     }
-    setLines((prev) => returnSimilarToBlock(
+    setLines((prev) =>
       prev.map((l) => {
         if (l.key !== key) return l;
         const base = (changes.qtyMode != null && changes.qtyMode !== l.qtyMode)
@@ -1816,7 +1810,7 @@ function InvoiceReviewSheet({
           ...(edited ? { discountFromInvoice: false, discountUnmatched: false } : {}),
           ...(resetTax || changed("taxAmount") ? { taxBeforeDiscount: false } : {}) };
       }),
-    ));
+    );
   }
 
   function removeLine(key: number) {
@@ -1905,36 +1899,65 @@ function InvoiceReviewSheet({
   const [newWarn, setNewWarn] = useState(false);
   const newBlockCount = lines.filter(inNewBlock).length;
 
-  // Progreso por etapas, con la MISMA validación que bloquea Confirmar:
-  // 1) decisiones (cada par «parecen el mismo», cada nombre nuevo vacío o con
-  //    un parecido y cada línea por decidir), «N de M decisiones pendientes»;
-  // 2) confirmar los insumos nuevos de su bloque;
-  // 3) marcar que se revisaron las diferencias con la factura.
-  // «Siguiente pendiente» recorre en orden lo de la etapa actual (lo que el
-  // contador cuenta) y termina en la casilla cuando es lo único que falta.
-  const blockPairs = useMemo(() => {
-    const blockKeys = new Set(lines.filter(inNewBlock).map((l) => l.key));
-    return similarNewLines(lines).filter((p) => blockKeys.has(p.a) || blockKeys.has(p.b));
-  }, [lines]);
-  const pendingDecisionIds = useMemo(() => [
-    ...blockPairs.map((p) => `p:${p.a}-${p.b}`),
-    ...lines.filter((l) => inNewBlock(l) && (!l.ingredientName.trim() || newNameWarnings(l, catalog).length > 0))
-      .map((l) => `w:${l.key}`),
-    ...undecidedLines(lines, catalog).map((l) => `l:${l.key}`),
-  ], [lines, catalog, blockPairs]);
+  // Lo que impide confirmar, UNA sola fuente de verdad (la misma validación de
+  // siempre, en el mismo orden): Confirmar actúa sobre el primero y el
+  // progreso de la cabecera se deriva de la lista completa, por etapas:
+  // decisiones («N de M decisiones pendientes»: pares, líneas por decidir y
+  // nombres vacíos) → confirmar los insumos nuevos → completar datos → la
+  // casilla de diferencias. «Siguiente pendiente» recorre lo de la etapa.
+  const hasSupplier = !!supplier || (creatingSupplier && newSupplierName.trim() !== "");
+  const blockers = useMemo(() => reviewBlockers({
+    hasSupplier, lines, catalog, unallocatedConsumption, needsAck, acked,
+    amountsReady: lines.map((_, index) => resolved.lines[index] != null),
+  }), [hasSupplier, lines, catalog, unallocatedConsumption, needsAck, acked, resolved]);
+  const pendingDecisionIds = blockers.flatMap((b) => b.kind === "pair" ? [`p:${b.a}-${b.b}`]
+    : b.kind === "undecided" ? [`l:${b.key}`] : b.kind === "noName" ? [`n:${b.key}`] : []);
+  const fixBlockers = blockers.filter((b) => ["supplier", "noLines", "unallocatedConsumption", "alias", "qty", "amounts"].includes(b.kind));
+  const reviewStage: ReviewStage = pendingDecisionIds.length > 0 ? "decide"
+    : blockers.some((b) => b.kind === "newBlock") ? "create"
+      : fixBlockers.length > 0 ? "fix" : blockers.some((b) => b.kind === "ack") ? "ack" : "done";
   const [seenDecisionIds, setSeenDecisionIds] = useState<string[]>([]);
   const unseenDecisionIds = pendingDecisionIds.filter((id) => !seenDecisionIds.includes(id));
   if (unseenDecisionIds.length > 0) setSeenDecisionIds([...seenDecisionIds, ...unseenDecisionIds]);
-  const newToCreate = distinctNewIngredients(lines.filter(inNewBlock));
-  const reviewStage: "decide" | "create" | "ack" | "done" = pendingDecisionIds.length > 0 ? "decide"
-    : newBlockCount > 0 ? "create" : needsAck && !acked ? "ack" : "done";
   const [hadSteps, setHadSteps] = useState(false);
   if (reviewStage !== "done" && !hadSteps) setHadSteps(true);
+  // Destinos de «Siguiente pendiente» que dependen de la etapa (los demás
+  // los marca cada componente con la misma condición que el bloqueo).
+  const lineTargets = useMemo(() => {
+    const targets = new Map<number, "name" | "qty" | "amounts" | "alias">();
+    for (const b of blockers) {
+      if (b.kind === "noName") targets.set(b.key, "name");
+      else if (reviewStage === "fix" && (b.kind === "qty" || b.kind === "amounts" || b.kind === "alias") && !targets.has(b.key)) {
+        targets.set(b.key, b.kind);
+      }
+    }
+    return targets;
+  }, [blockers, reviewStage]);
+  const fixTarget = (kind: ReviewBlocker["kind"]) => reviewStage === "fix" && fixBlockers.some((b) => b.kind === kind);
   const dialogRef = useDialogFocus<HTMLDivElement>();
   const lastTarget = useRef<{ id: string; index: number } | null>(null);
 
+  // Pie: el detalle «Factura vs MESAPAY» se ve de entrada solo en ventanas
+  // altas, dentro del pie; en las bajas es una capa sobre las líneas (con su
+  // propio scroll) que nunca empuja ni tapa la casilla ni los botones.
+  const tallWindow = useMediaQuery("(min-width: 768px) and (min-height: 880px)");
+  const [detailChoice, setDetailChoice] = useState<boolean | null>(null);
+  const detailOpen = detailChoice ?? tallWindow;
+  const detailLayer = detailOpen && !tallWindow;
+  const [ackWarn, setAckWarn] = useState(false);
+  const ackRef = useRef<HTMLInputElement>(null);
+
   /** «Siguiente pendiente»: el siguiente destino de la etapa, en orden, con el foco. */
   function goToNextPending() {
+    // La capa del detalle taparía el destino: se cierra antes de ir.
+    if (detailLayer) {
+      setDetailChoice(false);
+      requestAnimationFrame(() => requestAnimationFrame(focusNextTarget));
+      return;
+    }
+    focusNextTarget();
+  }
+  function focusNextTarget() {
     const targets = [...(dialogRef.current?.querySelectorAll<HTMLElement>("[data-review-pending]") ?? [])];
     if (targets.length === 0) return;
     const ids = targets.map((el) => el.dataset.reviewPending ?? "");
@@ -1950,36 +1973,83 @@ function InvoiceReviewSheet({
     target.scrollIntoView({ block: target.closest('[data-testid="invoice-review-footer"]') ? "nearest" : "start", behavior: "smooth" });
     const focusable = target.matches("button, input, textarea, select")
       ? target
-      : target.querySelector<HTMLElement>("input:not(:disabled), textarea:not(:disabled), button:not(:disabled)");
+      : target.querySelector<HTMLElement>("input:not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled)");
     focusable?.focus({ preventScroll: true });
   }
 
-  // Pie: el detalle «Factura vs MESAPAY» se ve de entrada solo en ventanas
-  // altas, dentro del pie; en las bajas es una capa sobre las líneas (con su
-  // propio scroll) que nunca empuja ni tapa la casilla ni los botones.
-  const tallWindow = useMediaQuery("(min-width: 768px) and (min-height: 880px)");
-  const [detailChoice, setDetailChoice] = useState<boolean | null>(null);
-  const detailOpen = detailChoice ?? tallWindow;
-  const [ackWarn, setAckWarn] = useState(false);
-  const ackRef = useRef<HTMLInputElement>(null);
-  // Un aviso deja de mostrarse en cuanto desaparece su causa.
-  const staleErr = err != null && (
-    (err === t("invRecAckRequired") && (!needsAck || acked))
-    || (err === t("invDecideErrServer") && undecidedCount === 0)
-    || ((err === t("invNewErrUnconfirmed") || err === t("invNewErrPairs")) && newBlockCount === 0)
-    || (err === t("invLineUnallocatedConsumption") && !unallocatedConsumption));
-  const shownErr = staleErr ? null : err;
+  // Un aviso deja de mostrarse en cuanto desaparece su causa (la misma lista).
+  const ERR_CAUSE: Record<string, ReviewBlocker["kind"][]> = {
+    [t("invRecAckRequired")]: ["ack"],
+    [t("invDecideErrServer")]: ["undecided"],
+    [t("invNewErrUnconfirmed")]: ["newBlock", "pair"],
+    [t("invNewErrPairs")]: ["newBlock", "pair"],
+    [t("invLineUnallocatedConsumption")]: ["unallocatedConsumption"],
+    [t("invReviewErrNoSupplier")]: ["supplier"],
+    [t("invReviewErrNoLines")]: ["noLines"],
+    [t("invReviewErrNoLineIngredient")]: ["noName"],
+    [t("invReviewErrLineQty")]: ["qty"],
+    [t("invLineReviewAmounts")]: ["amounts"],
+    [t("invAliasUnavailable")]: ["alias"],
+  };
+  const errCause = err == null ? undefined : ERR_CAUSE[err];
+  const shownErr = errCause && !blockers.some((b) => errCause.includes(b.kind)) ? null : err;
 
-  /** Escape: cierra la capa del detalle; si no hay, pregunta antes de cerrar. */
+  /** Escape solo cierra la capa del detalle (cerrar la revisión, como siempre: ✕ o Cancelar). */
   function onDialogKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     trapTabWithin(event);
-    if (event.key !== "Escape" || event.defaultPrevented || busyRef.current) return;
-    event.preventDefault();
-    if (detailOpen && !tallWindow) {
+    if (event.key === "Escape" && detailLayer && !event.defaultPrevented) {
+      event.preventDefault();
       setDetailChoice(false);
-      return;
     }
-    if (window.confirm(t("invReviewConfirmClose"))) closeReview();
+  }
+
+  // Modal de verdad: mientras la revisión está abierta, todo lo de detrás es
+  // inerte (ni Tab, ni clic, ni foco por puntero llegan a sus enlaces).
+  const overlayRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const made: Element[] = [];
+    for (let node: Element | null = overlayRef.current; node && node !== document.body; node = node.parentElement) {
+      for (const sibling of node.parentElement?.children ?? []) {
+        if (sibling !== node && !sibling.hasAttribute("inert") && !(sibling instanceof HTMLScriptElement)) {
+          sibling.setAttribute("inert", "");
+          made.push(sibling);
+        }
+      }
+    }
+    return () => made.forEach((el) => el.removeAttribute("inert"));
+  }, []);
+  // Si algo aparece encima (p. ej., un par «parecen el mismo» al renombrar),
+  // el control que se está editando sigue a la vista.
+  const contentRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    const active = document.activeElement as HTMLElement | null;
+    if (!content || !active || !content.contains(active)) return;
+    const box = active.getBoundingClientRect();
+    const view = content.getBoundingClientRect();
+    if (box.bottom > view.bottom || box.top < view.top) active.scrollIntoView({ block: "nearest" });
+  }, [lines]);
+  // Si el control enfocado desaparece (p. ej., «Crear estos N insumos» o un
+  // resultado de búsqueda), el foco vuelve a un punto cercano del diálogo y
+  // no al documento.
+  const focusNeighbors = useRef<{ before: HTMLElement | null; after: HTMLElement | null }>({ before: null, after: null });
+  function rememberNeighbors(event: React.FocusEvent<HTMLDivElement>) {
+    const root = dialogRef.current;
+    if (!root) return;
+    const focusables = [...root.querySelectorAll<HTMLElement>(
+      'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)')]
+      .filter((el) => el.getClientRects().length > 0);
+    const at = focusables.indexOf(event.target as HTMLElement);
+    focusNeighbors.current = { before: at > 0 ? focusables[at - 1] : null, after: at >= 0 ? focusables[at + 1] ?? null : null };
+  }
+  function restoreLostFocus() {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const root = dialogRef.current;
+      if (!root || root.contains(document.activeElement)) return;
+      const { before, after } = focusNeighbors.current;
+      const next = [after, before].find((el) => el?.isConnected && root.contains(el));
+      (next ?? root).focus({ preventScroll: !next });
+    }));
   }
 
   // La factura: si no hay archivo o no carga, se dice en vez de dejar un hueco.
@@ -2010,53 +2080,49 @@ function InvoiceReviewSheet({
     if (busyRef.current || supplierMatchBusy || supplierMatchError) return;
     setErr(null);
     setConflict(null);
-    // Proveedor: existente o nombre nuevo.
-    if (!supplier && (!creatingSupplier || !newSupplierName.trim())) {
-      setErr(t("invReviewErrNoSupplier"));
-      return;
-    }
-    if (lines.length === 0) {
-      setErr(t("invReviewErrNoLines"));
-      return;
-    }
-    if (unallocatedConsumption) {
-      setErr(t("invLineUnallocatedConsumption"));
-      return;
-    }
-    if (needsAck && !acked) {
-      // A la casilla (resaltada y con el foco) con el porqué; la diferencia
-      // ya está en la franja y la tabla completa en «Ver detalle».
-      setErr(t("invRecAckRequired"));
-      setAckWarn(true);
-      requestAnimationFrame(() => {
-        ackRef.current?.scrollIntoView({ block: "nearest" });
-        ackRef.current?.focus();
-      });
-      return;
-    }
-    // Insumos parecidos: ninguna línea por decidir, ningún nombre nuevo que se
-    // parezca a otro sin confirmar. Foco en la primera.
-    const undecided = undecidedLines(lines, catalog);
-    if (undecided.length > 0) {
-      setDecideWarn(true);
-      focusDecision(undecided[0].key);
-      return;
-    }
-    // Dos líneas nuevas que parecen el mismo insumo: una persona decide si es
-    // uno solo o son dos. La segunda vuelve al bloque, donde está el aviso.
-    const pairs = similarNewLines(lines);
-    if (pairs.length > 0) {
-      const back = new Set(pairs.map((p) => p.b));
-      setLines((previous) => previous.map((line) => (back.has(line.key) ? { ...line, confirmedNew: false } : line)));
-      setNewWarn(true);
-      focusNewBlock();
-      return;
-    }
-    // Nada se crea en silencio: los insumos nuevos se confirman en su bloque.
-    if (lines.some(inNewBlock)) {
-      setNewWarn(true);
-      focusNewBlock();
-      return;
+    // Lo primero que impide confirmar (la misma lista que el progreso), con
+    // el mismo mensaje y el mismo foco de siempre.
+    const first = blockers[0];
+    if (first) {
+      switch (first.kind) {
+        case "supplier": setErr(t("invReviewErrNoSupplier")); return;
+        case "noLines": setErr(t("invReviewErrNoLines")); return;
+        case "unallocatedConsumption": setErr(t("invLineUnallocatedConsumption")); return;
+        case "ack":
+          // A la casilla (resaltada y con el foco) con el porqué; la diferencia
+          // ya está en la franja y la tabla completa en «Ver detalle».
+          setErr(t("invRecAckRequired"));
+          setAckWarn(true);
+          requestAnimationFrame(() => {
+            ackRef.current?.scrollIntoView({ block: "nearest" });
+            ackRef.current?.focus();
+          });
+          return;
+        // Insumos parecidos: ninguna línea por decidir, ningún nombre nuevo que
+        // se parezca a otro sin confirmar. Foco en la primera.
+        case "undecided":
+          setDecideWarn(true);
+          focusDecision(first.key);
+          return;
+        // Dos líneas nuevas que parecen el mismo insumo: una persona decide si
+        // es uno solo o son dos. La segunda vuelve al bloque, donde está el aviso.
+        case "pair": {
+          const back = new Set(blockers.flatMap((b) => (b.kind === "pair" ? [b.b] : [])));
+          setLines((previous) => previous.map((line) => (back.has(line.key) ? { ...line, confirmedNew: false } : line)));
+          setNewWarn(true);
+          focusNewBlock();
+          return;
+        }
+        // Nada se crea en silencio: los insumos nuevos se confirman en su bloque.
+        case "newBlock":
+          setNewWarn(true);
+          focusNewBlock();
+          return;
+        case "alias": setErr(t("invAliasUnavailable")); return;
+        case "noName": setErr(t("invReviewErrNoLineIngredient")); return;
+        case "qty": setErr(t("invReviewErrLineQty")); return;
+        case "amounts": setErr(t("invLineReviewAmounts")); return;
+      }
     }
     // Validación por línea: insumo, cantidad y costo.
     const payloadLines: {
@@ -2244,7 +2310,10 @@ function InvoiceReviewSheet({
 
   return (
     <div
+      ref={overlayRef}
       // Sin cierre al tocar afuera: es un formulario, y un clic perdido borraba lo digitado.
+      // Un clic en el velo tampoco saca el foco del diálogo.
+      onMouseDown={(e) => { if (e.target === e.currentTarget) e.preventDefault(); }}
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-4"
     >
       <div
@@ -2252,10 +2321,13 @@ function InvoiceReviewSheet({
         role="dialog"
         aria-modal="true"
         aria-label={t("invReviewTitle")}
-        // El foco entra al abrir, el Tab da la vuelta dentro y vuelve a quien
-        // lo abrió al cerrar; Escape pregunta antes de perder lo revisado.
+        // El foco entra al abrir, el Tab da la vuelta dentro (el fondo es
+        // inerte) y vuelve a quien lo abrió al cerrar.
         tabIndex={-1}
         onKeyDown={onDialogKeyDown}
+        onFocus={rememberNeighbors}
+        onClickCapture={restoreLostFocus}
+        onKeyUpCapture={restoreLostFocus}
         // Sin anillo en el contenedor (el foco de entrada es programático; los
         // controles conservan el suyo): la regla global sin capa ganaba a outline-none.
         style={{ outline: "none" }}
@@ -2272,7 +2344,7 @@ function InvoiceReviewSheet({
                 stage={reviewStage}
                 pending={pendingDecisionIds.length}
                 total={seenDecisionIds.length}
-                newToConfirm={newToCreate}
+                newToConfirm={newBlockCount}
                 hadSteps={hadSteps}
                 onNext={goToNextPending}
               />
@@ -2300,7 +2372,10 @@ function InvoiceReviewSheet({
         <div className="relative flex-1 min-h-0 flex">
         {/* `relative`: los textos solo para lectores de pantalla (absolutos) de
             filas lejanas quedan dentro del scroll y no estiran el diálogo. */}
-        <div data-testid="invoice-review-content" className={`${scrollDialogBodyScroll} relative min-w-0 px-4 md:px-5 pt-3 pb-5`}>
+        <div ref={contentRef} data-testid="invoice-review-content" className={`${scrollDialogBodyScroll} relative min-w-0 px-4 md:px-5 pt-3 pb-5`}
+          // Al entrar el foco en las líneas, la capa del detalle se cierra: nunca
+          // queda un control enfocado debajo de ella.
+          onFocus={() => { if (detailLayer) setDetailChoice(false); }}>
         <fieldset disabled={busy} className="min-w-0 space-y-4">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <p className="text-[11px] text-op-muted flex-1 min-w-[16rem]">{t("invReviewHint")}</p>
@@ -2379,6 +2454,7 @@ function InvoiceReviewSheet({
                   </p>
                 )}
 
+                <div data-review-pending={fixTarget("supplier") ? "supplier" : undefined} className="space-y-2">
                 {creatingSupplier ? (
                   <>
                     <Field label={t("invReviewNewSupplierName")} required>
@@ -2432,6 +2508,7 @@ function InvoiceReviewSheet({
                   />
                 )}
 
+                </div>
                 {supplierMatchBusy && <p role="status" className="text-xs text-op-muted">{t("invAliasLoading")}</p>}
                 {supplierMatchError && (
                   <div role="alert" className="text-xs text-danger">
@@ -2490,10 +2567,12 @@ function InvoiceReviewSheet({
             catalog={catalog}
             aiBusy={aiBusy}
             onRestore={restoreIngredient}
+            targets={lineTargets}
           />
 
           <button
             type="button"
+            data-review-pending={fixTarget("noLines") ? "add" : undefined}
             onClick={addManualLine}
             className="mp-btn mp-btn--secondary mp-btn--block"
           >
@@ -2593,6 +2672,7 @@ function InvoiceReviewSheet({
                   ).map(([key, label, value, setter]) => (
                     <div
                       key={key}
+                      data-review-pending={key === "inc" && fixTarget("unallocatedConsumption") ? "inc" : undefined}
                       className="flex items-center justify-between gap-2"
                     >
                       <label

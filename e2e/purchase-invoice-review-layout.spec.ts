@@ -1,0 +1,515 @@
+// «Revisar factura» legible en un portátil de pantalla baja (queja del dueño:
+// «esta página quedó peor que la que teníamos antes, no deja ver bien la
+// información»). Una factura real de licores y abarrotes: 30 líneas, 26
+// insumos nuevos (3 pares que «parecen el mismo»), 4 líneas por decidir
+// frente a insumos parecidos y un total que no cuadra con la factura.
+//
+// Mide lo que el dueño ve: el alto útil con scroll para las líneas y las
+// decisiones (sin lo que tapan la cabecera y el pie fijos) frente al alto de la
+// ventana, cuántas decisiones se ven a la vez, y recorre todas hasta guardar.
+//
+// La lectura de la factura (OCR) se simula con una carga YA leída y guardada;
+// el emparejamiento, el catálogo y la confirmación usan la API y la base
+// aislada de verdad. La recomendación de la IA se simula: nunca la IA real.
+//
+// REVIEW_LAYOUT_SHOTS_DIR=<dir> guarda capturas por tamaño de ventana.
+// REVIEW_LAYOUT_MEASURE_ONLY=1 solo mide y captura (para la versión anterior).
+import { test, expect, type Page, type Locator } from "@playwright/test";
+import { PrismaClient } from "@prisma/client";
+import bcrypt from "bcryptjs";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, mkdirSync } from "node:fs";
+import path from "node:path";
+import es from "../messages/es.json";
+
+const application = new URL(process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3300");
+const database = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/invalid");
+test.skip(
+  !["localhost", "127.0.0.1"].includes(application.hostname)
+    || !["localhost", "127.0.0.1"].includes(database.hostname)
+    || !/^\/mesapay_.*(?:test|validation)$/.test(database.pathname),
+  "Requiere app y base locales aisladas",
+);
+test.setTimeout(240_000);
+test.use({ actionTimeout: 15_000, navigationTimeout: 60_000 });
+
+const db = new PrismaClient();
+const t = es.opErp;
+const SHOTS = process.env.REVIEW_LAYOUT_SHOTS_DIR;
+const MEASURE_ONLY = process.env.REVIEW_LAYOUT_MEASURE_ONLY === "1";
+const tenants: string[] = [];
+
+test.afterAll(async () => {
+  for (const restaurantId of tenants) {
+    await db.stockMovement.deleteMany({ where: { restaurantId } });
+    await db.purchaseOrder.deleteMany({ where: { restaurantId } });
+    await db.supplierInvoiceAlias.deleteMany({ where: { supplier: { restaurantId } } });
+    await db.purchaseInvoiceUpload.deleteMany({ where: { restaurantId } });
+    await db.ingredient.deleteMany({ where: { restaurantId } });
+    await db.supplier.deleteMany({ where: { restaurantId } });
+    await db.user.deleteMany({ where: { restaurantId } });
+    await db.restaurant.deleteMany({ where: { id: restaurantId } });
+  }
+  await db.$disconnect();
+});
+
+/** Ventanas bajas de portátil (alto útil del navegador) donde se exige el 60 %. */
+const LOW = [
+  { width: 1366, height: 625 },
+  { width: 1280, height: 600 },
+  { width: 1536, height: 730 },
+  { width: 1024, height: 700 },
+];
+const MOBILE = { width: 390, height: 800 };
+const TALL = [
+  { width: 1920, height: 950 },
+  { width: 820, height: 1100 },
+];
+
+/** Una línea de la factura: descripción, cantidad, unidad, valor unitario (pesos) e IVA. */
+type Line = [description: string, qty: number, unit: string, unitPesos: number, taxPct: number];
+// 4 por decidir (parecidos a insumos del catálogo), 26 nuevos (3 pares que
+// parecen el mismo) y nombres largos de licor como los de una factura real.
+const LINES: Line[] = [
+  ["ANGELICA ZAPATA MALBEC 750 ML", 6, "un", 98_500, 19],
+  ["AGUARDIENTE SIN AZUCAR 750 ML", 24, "un", 42_900, 19],
+  ["AGUARDIENTE SIN AZU 750 ML", 12, "un", 42_900, 19],
+  ["WHISKY OLD PARR 12 AÑOS 750 ML", 3, "un", 189_900, 19],
+  ["TEQUILA JOSE CUERVO ESPECIAL REPOSADO 750 ML", 4, "un", 112_400, 19],
+  ["GINEBRA TANQUERAY LONDON DRY 700 ML", 3, "un", 134_000, 19],
+  ["VODKA ABSOLUT AZUL 700 ML", 4, "un", 79_900, 19],
+  ["SERVILLETAS DE MESA", 10, "un", 6_800, 19],
+  ["RON VIEJO DE CALDAS TRADICIONAL 750 ML", 12, "un", 46_500, 19],
+  ["RON VIEJO DE CALDAS TRADICONAL 750 ML", 6, "un", 46_500, 19],
+  ["CERVEZA CLUB COLOMBIA DORADA 330 ML", 48, "un", 3_150, 19],
+  ["CERVEZA AGUILA LIGHT LATA 330 ML", 48, "un", 2_700, 19],
+  ["AGUA CON GAS 600 ML", 24, "un", 2_300, 19],
+  ["SODA BRETAÑA 300 ML", 24, "un", 2_100, 19],
+  ["GASEOSA GINGER ALE 350 ML", 24, "un", 2_400, 19],
+  ["QUESO AZUL X KG", 2, "kg", 98_000, 0],
+  ["JUGO DE NARANJA NATURAL 1 LT", 6, "un", 9_800, 19],
+  ["PIMIENTA GUAYABITA", 1, "kg", 38_000, 5],
+  ["PIMIENTA GUAYAVITA", 1, "kg", 38_000, 5],
+  ["AZUCAR BLANCA X KG", 10, "kg", 4_300, 5],
+  ["SAL MARINA X KG", 5, "kg", 3_900, 0],
+  ["ACEITE DE GIRASOL 3 LT", 2, "un", 36_500, 19],
+  ["LIMONES TAHITI X KG", 8, "kg", 5_200, 0],
+  ["ARROZ BLANCO X KG", 10, "kg", 4_100, 0],
+  ["HIELO EN CUBOS BOLSA 2 KG", 20, "un", 4_500, 19],
+  ["HUEVOS AA X 30", 2, "un", 18_900, 0],
+  ["BOLSA BASURA NEGRA 90X110", 4, "un", 12_300, 19],
+  ["TOALLA DE COCINA X 6", 3, "un", 14_200, 19],
+  ["AMARGO DE ANGOSTURA 200 ML", 2, "un", 52_000, 19],
+  ["SIROPE DE GOMA 750 ML", 3, "un", 18_400, 19],
+];
+/** La factura imprime $12.345 más de lo que suman sus líneas: hay que revisarla. */
+const PRINTED_EXTRA_CENTS = 1_234_500;
+
+type Viewport = { width: number; height: number };
+type Measure = {
+  viewport: string; dialog: number; header: number; footer: number; useful: number; ratio: number;
+  nestedScrollers: number; visibleItems: number | null; horizontalOverflow: boolean;
+  /** Nombres de insumos nuevos que no caben en su campo. */
+  truncatedNames: string[];
+  /** Importes, chips y botones de la cabecera y el pie partidos en dos líneas. */
+  wrapped: string[];
+};
+
+async function setup(page: Page) {
+  page.setDefaultTimeout(15_000);
+  const token = randomUUID();
+  const password = `Rev-${token}`;
+  const headers = { "x-real-ip": `127.3.${parseInt(token.slice(0, 2), 16)}.${parseInt(token.slice(2, 4), 16)}` };
+  await page.setExtraHTTPHeaders(headers);
+  const restaurant = await db.restaurant.create({ data: {
+    name: "Bar La Esquina (prueba)", slug: `revisar-factura-${token}`,
+    enabledModules: ["inventory", "purchasing"], purchaseIvaDeductible: false,
+  } });
+  tenants.push(restaurant.id);
+  const user = await db.user.create({ data: {
+    email: `revisar-factura-${token}@example.test`, passwordHash: await bcrypt.hash(password, 4),
+    role: "operator", restaurantId: restaurant.id,
+  } });
+  const supplier = await db.supplier.create({ data: { restaurantId: restaurant.id, name: "Distribuidora Licores del Valle", taxId: "900555111" } });
+  const make = (name: string, measureKind: "mass" | "volume" | "count", active = true) =>
+    db.ingredient.create({ data: { restaurantId: restaurant.id, name, measureKind, active } });
+  const wine = await make("Vino Angelica Zapata Malbec", "count");
+  await make("Angelica Zapata Malbec 375 ml", "count");
+  const blue = await make("Queso azul", "mass", false);
+  const napkin = await make("Servilleta de mesa", "count");
+  const lemon = await make("Limón tahití", "mass");
+  await make("Huevo Rojo", "count");
+
+  let nextOcr: unknown = null;
+  await page.route(/^https?:\/\//, (route) => (
+    ["localhost", "127.0.0.1"].includes(new URL(route.request().url()).hostname) ? route.continue() : route.abort()
+  ));
+  // La imagen de la factura: un documento sintético con sus líneas (portrait).
+  await page.route("**/review-invoice.png", (route) => route.fulfill({
+    contentType: "image/svg+xml",
+    body: invoiceSvg(),
+  }));
+  await page.route("**/api/operator/purchase-invoices", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const response = nextOcr;
+    nextOcr = null;
+    await route.fulfill({ json: response });
+  });
+  // Recomendación simulada para las líneas por decidir: nunca la IA real.
+  await page.route("**/candidates-ai", (route) => route.fulfill({ json: { decisions: [
+    { sourceLineIndex: 0, verdict: "same", ingredientId: wine.id, confidence: "medium", reason: "Mismo vino; la factura añade el tamaño." },
+  ] } }));
+  const csrf = await (await page.request.get("/api/auth/csrf")).json();
+  const login = await page.request.post("/api/auth/callback/credentials", {
+    headers: { ...headers, "X-Auth-Return-Redirect": "1" },
+    form: { csrfToken: csrf.csrfToken, email: user.email, password, callbackUrl: `${application.origin}/operator/compras` },
+  });
+  expect(login.ok()).toBe(true);
+
+  async function openInvoice() {
+    const lines = LINES.map(([description, quantity, unit, unitPesos, taxPct]) => ({
+      description, quantity, unit, unitPriceCents: unitPesos * 100, lineTotalCents: unitPesos * 100 * quantity,
+      taxPct: String(taxPct), confidence: 1, lineTotalTaxBasis: "net" as const, unitPriceTaxBasis: "net" as const, lineIncCents: 0,
+    }));
+    const subtotal = lines.reduce((sum, l) => sum + l.lineTotalCents, 0);
+    const tax = lines.reduce((sum, l) => sum + Math.round(l.lineTotalCents * Number(l.taxPct) / 100), 0);
+    const extraction = {
+      documentType: "factura", supplierNit: supplier.taxId, supplierName: supplier.name,
+      supplierInvoiceNumber: `FE-${randomUUID().slice(0, 6).toUpperCase()}`, issueDate: "2026-12-20", currency: "COP",
+      lines, invoiceSubtotalCents: subtotal, invoiceTaxCents: tax, invoiceTotalCents: subtotal + tax + PRINTED_EXTRA_CENTS,
+      invoiceIncCents: 0, retefuenteCents: 0, reteIvaCents: 0, reteIcaCents: 0, confidence: 1, notes: "",
+    };
+    const upload = await db.purchaseInvoiceUpload.create({ data: { restaurantId: restaurant.id, fileUrl: "/review-invoice.png", extraction } });
+    const read = await page.request.get(`/api/operator/purchase-invoices/${upload.id}`);
+    expect(read.status()).toBe(200);
+    const body = await read.json() as { upload: { fileUrl: string; extraction: unknown }; match: { lines: { decision?: string }[] } };
+    nextOcr = { uploadId: upload.id, fileUrl: body.upload.fileUrl, extraction: body.upload.extraction, match: body.match };
+    await page.goto("/operator/compras");
+    await page.waitForFunction(() => {
+      const inputs = document.querySelectorAll("#inv-upload-file");
+      return inputs.length === 1 && Object.keys(inputs[0]).some((key) => key.startsWith("__react"));
+    });
+    await page.locator("#inv-upload-file").setInputFiles({ name: "factura.png", mimeType: "image/png", buffer: Buffer.from("ocr") });
+    await expect(page.getByRole("heading", { name: t.invReviewTitle, exact: true })).toBeVisible();
+    // Catálogo cargado (los avisos de parecidos dependen de él).
+    await page.waitForLoadState("networkidle");
+    return { upload, match: body.match };
+  }
+
+  return { restaurant, supplier, wine, blue, napkin, lemon, openInvoice };
+}
+
+function invoiceSvg(): string {
+  const rows = LINES.map(([d, q, u, p], i) =>
+    `<text x="24" y="${150 + i * 22}" font-size="13">${d}</text><text x="470" y="${150 + i * 22}" font-size="13">${q} ${u}</text>`
+    + `<text x="560" y="${150 + i * 22}" font-size="13">$${p.toLocaleString("es-CO")}</text>`).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="680" height="900" viewBox="0 0 680 900">`
+    + `<rect width="680" height="900" fill="#fff"/><text x="24" y="48" font-size="22" font-weight="bold">DISTRIBUIDORA LICORES DEL VALLE</text>`
+    + `<text x="24" y="76" font-size="13">NIT 900555111 · Factura electrónica de venta</text>`
+    + `<text x="24" y="124" font-size="12" font-weight="bold">DESCRIPCIÓN</text>${rows}</svg>`;
+}
+
+const dialog = (page: Page) => page.getByRole("dialog", { name: t.invReviewTitle, exact: true });
+
+/**
+ * Alto útil con scroll: el área visible del cuerpo que desplaza menos lo que
+ * tapan sus elementos fijos (pie, barras) de ancho completo. También cuenta
+ * las decisiones e insumos nuevos que se ven enteros con el bloque arriba.
+ */
+async function measure(page: Page, vp: Viewport): Promise<Measure> {
+  await page.setViewportSize(vp);
+  await page.waitForTimeout(250);
+  return page.evaluate(({ title, vp }) => {
+    const dialog = document.querySelector<HTMLElement>(`[role="dialog"][aria-label="${title}"]`)!;
+    const vh = window.innerHeight;
+    const scrolls = (el: HTMLElement) => /(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 4;
+    const scrollers = [...dialog.querySelectorAll<HTMLElement>("*")].filter(scrolls);
+    const body = scrollers.sort((a, b) => b.clientHeight - a.clientHeight)[0]!;
+    const usefulArea = () => {
+      const r = body.getBoundingClientRect();
+      let top = Math.max(0, r.top);
+      let bottom = Math.min(vh, r.bottom);
+      for (const el of body.querySelectorAll<HTMLElement>("*")) {
+        const s = getComputedStyle(el);
+        if (s.position !== "sticky") continue;
+        const e = el.getBoundingClientRect();
+        if (e.height === 0 || e.width < r.width * 0.6) continue;
+        if (s.bottom !== "auto" && Math.abs(e.bottom - Math.min(vh, r.bottom)) < 3) bottom = Math.min(bottom, e.top);
+        else if (s.top !== "auto" && e.top <= top + 3 && e.bottom > top) top = Math.max(top, e.bottom);
+      }
+      return { top, bottom };
+    };
+    body.scrollTop = 0;
+    const area = usefulArea();
+    const box = dialog.getBoundingClientRect();
+    const header = dialog.querySelector<HTMLElement>("h2")?.closest<HTMLElement>("div, header");
+    // Pie: lo que queda del diálogo debajo del área útil.
+    const footer = Math.max(0, Math.round(Math.min(vh, box.bottom) - area.bottom));
+    // Decisiones e insumos nuevos visibles a la vez, con el bloque arriba.
+    const block = dialog.querySelector<HTMLElement>('[data-testid="new-ingredients-block"]');
+    let visibleItems: number | null = null;
+    if (block) {
+      block.scrollIntoView({ block: "start" });
+      const shown = usefulArea();
+      visibleItems = [...dialog.querySelectorAll<HTMLElement>(
+        '[data-testid="new-ingredients-pair"], [data-testid="new-ingredient-row"], [data-testid="invoice-line-decision"]',
+      )].filter((el) => {
+        const e = el.getBoundingClientRect();
+        return e.height > 0 && e.top >= shown.top - 1 && e.bottom <= shown.bottom + 1;
+      }).length;
+      body.scrollTop = 0;
+    }
+    // Nombres completos: el texto del campo cabe sin desplazarse.
+    const truncatedNames = [...dialog.querySelectorAll<HTMLInputElement>('[data-testid="new-ingredient-row"] input[type="text"]')]
+      .filter((input) => input.scrollWidth > input.clientWidth + 1).map((input) => input.value);
+    // Sin saltos de línea en importes, chips y botones de la cabecera y el pie.
+    // Líneas del TEXTO (no de los iconos): fondos distintos de sus rectángulos.
+    const lines = (el: Element) => {
+      const bottoms = new Set<number>();
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent?.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const r of range.getClientRects()) if (r.width > 0) bottoms.add(Math.round(r.bottom / 4));
+      }
+      return bottoms.size;
+    };
+    const headerRow = dialog.querySelector("h2")?.parentElement;
+    const footerEl = dialog.querySelector('[data-testid="invoice-review-footer"]');
+    const wrapped = [
+      ...(headerRow ? [...headerRow.querySelectorAll("button, [role=status]")] : []),
+      ...(footerEl ? [...footerEl.querySelectorAll('button, [data-testid="invoice-reconcile-status"] > span, label')] : []),
+    ].filter((el) => (el as HTMLElement).offsetParent !== null && lines(el) > 1).map((el) => el.textContent?.trim() ?? "");
+    return {
+      viewport: `${vp.width}×${vp.height}`,
+      dialog: Math.round(Math.min(vh, box.bottom) - Math.max(0, box.top)),
+      header: Math.round(header?.getBoundingClientRect().height ?? 0),
+      footer,
+      useful: Math.round(area.bottom - area.top),
+      ratio: Math.round(((area.bottom - area.top) / vh) * 1000) / 1000,
+      nestedScrollers: scrollers.length - 1,
+      visibleItems,
+      horizontalOverflow: dialog.scrollWidth > dialog.clientWidth + 1 || body.scrollWidth > body.clientWidth + 1,
+      truncatedNames,
+      wrapped,
+    };
+  }, { title: t.invReviewTitle, vp });
+}
+
+function report(rows: Measure[]) {
+  const file = process.env.REVIEW_LAYOUT_REPORT;
+  const project = test.info().project.name;
+  for (const row of rows) {
+    console.log(`[medida ${project}] ${JSON.stringify(row)}`);
+    if (file) appendFileSync(file, JSON.stringify({ project, ...row }) + "\n");
+  }
+}
+
+async function shots(page: Page, vp: Viewport) {
+  if (!SHOTS) return;
+  mkdirSync(SHOTS, { recursive: true });
+  await page.setViewportSize(vp);
+  await page.waitForTimeout(250);
+  const name = `${vp.width}x${vp.height}`;
+  const scroller = () => page.evaluate((title) => {
+    const d = document.querySelector<HTMLElement>(`[role="dialog"][aria-label="${title}"]`)!;
+    const all = [...d.querySelectorAll<HTMLElement>("*")].filter((el) =>
+      /(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 4);
+    const body = all.sort((a, b) => b.clientHeight - a.clientHeight)[0]!;
+    body.setAttribute("data-shot-scroller", "1");
+  }, t.invReviewTitle);
+  await scroller();
+  const body = page.locator("[data-shot-scroller]");
+  await body.evaluate((el) => { el.scrollTop = 0; });
+  await page.screenshot({ animations: "disabled", path: path.join(SHOTS, `${name}-1-inicio.png`) });
+  const block = dialog(page).getByTestId("new-ingredients-block");
+  if (await block.count()) {
+    await block.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await page.screenshot({ animations: "disabled", path: path.join(SHOTS, `${name}-2-insumos-nuevos.png`) });
+    // El tema oscuro del panel del operador (data-op-theme).
+    await page.evaluate(() => document.documentElement.setAttribute("data-op-theme", "dark"));
+    await page.screenshot({ animations: "disabled", path: path.join(SHOTS, `${name}-2-insumos-nuevos-oscuro.png`) });
+    await page.evaluate(() => document.documentElement.removeAttribute("data-op-theme"));
+  }
+  const lines = dialog(page).getByTestId("invoice-review-line");
+  if (await lines.count()) {
+    await lines.first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await page.screenshot({ animations: "disabled", path: path.join(SHOTS, `${name}-3-lineas.png`) });
+  }
+  await body.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await page.screenshot({ animations: "disabled", path: path.join(SHOTS, `${name}-4-final.png`) });
+  await body.evaluate((el) => { el.scrollTop = 0; el.removeAttribute("data-shot-scroller"); });
+}
+
+/** Clic o toque, según el proyecto (WebKit iPhone usa tap()). */
+async function press(locator: Locator) {
+  if (test.info().project.use.hasTouch) await locator.tap();
+  else await locator.click();
+}
+
+test("portátil bajo: el contenido manda, el pie es una franja y se ven varias decisiones", async ({ page }) => {
+  const project = test.info().project.name;
+  test.skip(project === "tablet", "Escritorio mide todos los tamaños; el celular el suyo");
+  const mobile = project === "webkit-mobile";
+  const f = await setup(page);
+  const { match } = await f.openInvoice();
+  // Los datos son los de la queja: 26 nuevos y 4 por decidir.
+  const decisions = match.lines.map((l) => l.decision);
+  if (!MEASURE_ONLY) {
+    expect(decisions.filter((d) => d === "new")).toHaveLength(26);
+    expect(decisions.filter((d) => d === "decide")).toHaveLength(4);
+    await expect(dialog(page).getByTestId("new-ingredients-pair")).toHaveCount(3);
+  }
+
+  const sizes = mobile ? [MOBILE] : [...LOW, ...TALL];
+  const rows: Measure[] = [];
+  for (const vp of sizes) rows.push(await measure(page, vp));
+  report(rows);
+  for (const vp of sizes) await shots(page, vp);
+  if (MEASURE_ONLY) return;
+
+  for (const row of rows) {
+    expect.soft(row.horizontalOverflow, `${row.viewport}: sin desborde horizontal`).toBe(false);
+    expect.soft(row.nestedScrollers, `${row.viewport}: un solo scroll principal`).toBe(0);
+    // En el celular un nombre de 44 letras no cabe en 390 px (se informa, no se exige).
+    if (!mobile) expect.soft(row.truncatedNames, `${row.viewport}: nombres completos`).toEqual([]);
+    expect.soft(row.wrapped, `${row.viewport}: sin saltos de línea en importes, chips y botones`).toEqual([]);
+  }
+  if (mobile) {
+    // En el celular el pie tampoco se come la pantalla.
+    expect(rows[0].ratio, "390×800: área útil").toBeGreaterThanOrEqual(0.6);
+  } else {
+    for (const row of rows.slice(0, LOW.length)) {
+      expect.soft(row.ratio, `${row.viewport}: área útil ≥ 60 % del alto`).toBeGreaterThanOrEqual(0.6);
+      expect.soft(row.header, `${row.viewport}: cabecera compacta`).toBeLessThanOrEqual(60);
+    }
+    expect(rows[0].visibleItems ?? 0, "1366×625: al menos 5 decisiones/insumos a la vez").toBeGreaterThanOrEqual(5);
+    expect(rows.slice(0, LOW.length).every((row) => row.ratio >= 0.6)).toBe(true);
+    await page.setViewportSize(LOW[0]);
+  }
+
+  // Pie plegado: una franja con el estado y «Ver detalle» para la tabla completa.
+  const footer = dialog(page).getByTestId("invoice-review-footer");
+  const table = footer.getByRole("table");
+  if (!mobile) {
+    // En una ventana alta la tabla completa se ve de entrada; en una baja, no.
+    await page.setViewportSize(TALL[0]);
+    await expect(table).toBeVisible();
+    await page.setViewportSize(LOW[0]);
+  }
+  await expect(footer.getByTestId("invoice-reconcile-status")).toContainText(t.invRecPending);
+  await expect(table).toHaveCount(0);
+  await press(footer.getByRole("button", { name: t.invRecShowDetail, exact: true }));
+  await expect(table).toBeVisible();
+  await expect(table).toContainText(mobile ? t.invRecInvoiceTotal : t.invRecDifferenceRow);
+  await press(footer.getByRole("button", { name: t.invRecHideDetail, exact: true }));
+  await expect(table).toHaveCount(0);
+  if (mobile) return;
+
+  // La evidencia se puede plegar en escritorio para dar ancho a las líneas.
+  const evidence = dialog(page).getByTestId("invoice-evidence");
+  await expect(evidence.getByRole("img", { name: t.invReviewImageAlt })).toBeVisible();
+  const before = await dialog(page).getByTestId("invoice-review-content").evaluate((el) => el.clientWidth);
+  await press(dialog(page).getByRole("button", { name: t.invReviewEvidenceHide, exact: true }));
+  await expect(evidence.getByRole("img", { name: t.invReviewImageAlt })).toHaveCount(0);
+  const after = await dialog(page).getByTestId("invoice-review-content").evaluate((el) => el.clientWidth);
+  expect(after).toBeGreaterThan(before + 200);
+  await press(dialog(page).getByRole("button", { name: t.invReviewEvidenceShow, exact: true }));
+  await expect(evidence.getByRole("img", { name: t.invReviewImageAlt })).toBeVisible();
+});
+
+test("recorre todas las decisiones con el progreso a la vista y guarda con la casilla", async ({ page }) => {
+  test.skip(MEASURE_ONLY, "Solo medición");
+  const f = await setup(page);
+  if (test.info().project.name === "desktop") await page.setViewportSize(LOW[0]);
+  const { upload } = await f.openInvoice();
+  const d = dialog(page);
+  const progress = d.getByTestId("invoice-review-progress");
+  await expect(progress).toContainText("7 de 7 decisiones pendientes");
+  await shotStep(page, "a-progreso");
+
+  // «Siguiente pendiente» lleva a la primera decisión, visible y con el foco.
+  await press(progress.getByRole("button", { name: t.invProgressNext, exact: true }));
+  await expectFocusVisible(page);
+
+  // Pares que parecen el mismo: uno solo (aguardiente) y dos distintos.
+  const pairs = d.getByTestId("new-ingredients-pair");
+  await expect(pairs).toHaveCount(3);
+  await expect(pairs.first()).toContainText("«Aguardiente sin Azucar 750 ml»");
+  await press(pairs.filter({ hasText: "Aguardiente" }).getByRole("button", { name: t.invNewPairOne, exact: true }));
+  await expect(pairs).toHaveCount(2);
+  await expect(progress).toContainText("6 de 7 decisiones pendientes");
+  await press(pairs.filter({ hasText: "Ron" }).getByRole("button", { name: t.invNewPairTwo, exact: true }));
+  await press(pairs.filter({ hasText: "Pimienta" }).getByRole("button", { name: t.invNewPairOne, exact: true }));
+  await expect(pairs).toHaveCount(0);
+  await expect(progress).toContainText("4 de 7 decisiones pendientes");
+
+  // Las 4 líneas por decidir, una tras otra con «Siguiente pendiente».
+  const panels = d.getByTestId("invoice-line-decision");
+  await expect(panels).toHaveCount(4);
+  await press(progress.getByRole("button", { name: t.invProgressNext, exact: true }));
+  await expectFocusVisible(page);
+  await press(panels.filter({ hasText: "ANGELICA" }).getByTestId("invoice-candidate").filter({ hasText: f.wine.name }));
+  await press(panels.filter({ hasText: "SERVILLETAS" }).getByTestId("invoice-candidate").filter({ hasText: f.napkin.name }));
+  page.once("dialog", (dlg) => void dlg.accept());
+  await press(panels.filter({ hasText: "QUESO AZUL" }).getByTestId("invoice-candidate").filter({ hasText: f.blue.name }));
+  await expect(panels).toHaveCount(1);
+  await press(panels.filter({ hasText: "LIMONES" }).getByTestId("invoice-candidate").filter({ hasText: f.lemon.name }));
+  await expect(panels).toHaveCount(0);
+  await expect(progress).toContainText("Confirma los 26 insumos nuevos");
+  await shotStep(page, "b-decisiones-resueltas");
+
+  // Siguiente: el botón de crear los insumos nuevos (26 líneas; dos pares eran uno solo: 24 insumos).
+  await press(progress.getByRole("button", { name: t.invProgressNext, exact: true }));
+  const create = d.getByTestId("new-ingredients-create");
+  await expect(create).toBeFocused();
+  await expect(create).toHaveText("Crear estos 26 insumos");
+  await press(create);
+  await expect(d.getByTestId("new-ingredients-block")).toHaveCount(0);
+  await expect(progress).toContainText(t.invProgressDone);
+  if (test.info().project.name === "webkit-mobile") await expect(progress).toBeHidden();
+
+  // Confirmar con la casilla pendiente: lleva a ella y lo explica.
+  await press(d.getByRole("button", { name: t.invReviewModeDraft, exact: true }));
+  await press(d.getByRole("button", { name: t.invReviewConfirm, exact: true }));
+  const ack = d.getByRole("checkbox", { name: t.invRecAckShort });
+  await expect(d.getByRole("alert").filter({ hasText: t.invRecAckRequired })).toBeVisible();
+  await expect(ack).toBeFocused();
+  await expect(ack).toBeInViewport();
+  expect((await db.purchaseInvoiceUpload.findUniqueOrThrow({ where: { id: upload.id } })).status).toBe("pending");
+  await shotStep(page, "c-casilla-pendiente");
+  await press(ack);
+  await expect(ack).toBeChecked();
+
+  const response = page.waitForResponse((r) => r.url().endsWith(`/purchase-invoices/${upload.id}/confirm`) && r.request().method() === "POST");
+  await press(d.getByRole("button", { name: t.invReviewConfirm, exact: true }));
+  const done = await response;
+  expect(done.status(), await done.text()).toBe(201);
+  await expect(d).toHaveCount(0);
+  const saved = await db.purchaseInvoiceUpload.findUniqueOrThrow({ where: { id: upload.id } });
+  const order = await db.purchaseOrder.findUniqueOrThrow({ where: { id: saved.purchaseOrderId! }, include: { items: true } });
+  expect(order.items).toHaveLength(30);
+  // 6 del catálogo + 24 nuevos (aguardiente y pimienta, uno solo cada uno).
+  expect(await db.ingredient.count({ where: { restaurantId: f.restaurant.id } })).toBe(6 + 24);
+  expect((await db.ingredient.findUniqueOrThrow({ where: { id: f.blue.id } })).active).toBe(true);
+  const ids = new Set(order.items.map((i) => i.ingredientId));
+  for (const id of [f.wine.id, f.napkin.id, f.blue.id, f.lemon.id]) expect(ids.has(id)).toBe(true);
+});
+
+async function shotStep(page: Page, name: string) {
+  if (!SHOTS) return;
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ animations: "disabled", path: path.join(SHOTS, `${test.info().project.name}-recorrido-${name}.png`) });
+}
+
+/** El elemento con foco se ve y no lo tapa la cabecera ni el pie fijos. */
+async function expectFocusVisible(page: Page) {
+  await expect.poll(() => page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null;
+    if (!el || el === document.body) return "sin foco";
+    const box = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + Math.min(12, box.width / 2), box.top + Math.min(8, box.height / 2));
+    return hit && (hit === el || el.contains(hit)) ? "visible" : `tapado por ${hit?.tagName}`;
+  }), { timeout: 5_000 }).toBe("visible");
+}

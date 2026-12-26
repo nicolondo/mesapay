@@ -10,6 +10,7 @@ import {
   applyServerSimilar,
   confirmNewBlock,
   inNewBlock,
+  newNameWarnings,
   similarNewLines,
   undecidedLines,
 } from "@/lib/erp/invoiceReviewDecision";
@@ -18,7 +19,9 @@ import type { AiLineDecision } from "@/lib/erp/invoiceCandidateAiShared";
 import { initialInvoicePrice, parseInvoiceTaxPct, type InvoiceTaxBasis } from "@/lib/erp/invoiceAmounts";
 import { inferPurchaseInvoiceTaxBases } from "@/lib/erp/invoiceTaxBasis";
 import { InvoiceTaxColumns, reviewableTaxColumns } from "./InvoiceTaxColumns";
-import { InvoiceReconcileSummary } from "./InvoiceReconcileSummary";
+import { InvoiceReconcileAck, InvoiceReconcileDetail, InvoiceReconcileStatus } from "./InvoiceReconcileSummary";
+import { InvoiceReviewProgress } from "./InvoiceReviewProgress";
+import { useMediaQuery } from "./oc/useMediaQuery";
 import { InvoiceReviewLines, MatchStatusChip } from "./InvoiceReviewLines";
 import {
   columnLineAmounts,
@@ -49,6 +52,7 @@ import { useLocale, useTranslations } from "next-intl";
 import {
   scrollDialogBodyScroll,
   scrollDialogStickyHeaderOp,
+  scrollDialogStickyHeaderOpCompact,
   scrollDialogStickyHeaderOpGap2,
 } from "@/components/ui/scrollDialogStickyHeader";
 import type { Locale } from "@/i18n/config";
@@ -1315,6 +1319,8 @@ function matchLineToReviewLine(m: MatchLine, index: number): InvoiceReviewLine {
 }
 
 const INV_MODE_STORAGE_KEY = "mesapay:invReviewMode";
+/** Factura al lado de las líneas en escritorio: abierta salvo que se oculte. */
+const INV_EVIDENCE_STORAGE_KEY = "mesapay:invReviewEvidence";
 
 function InvoiceReviewSheet({
   result,
@@ -1338,6 +1344,25 @@ function InvoiceReviewSheet({
   const isPdf = /\.pdf(\?|$)/i.test(fileUrl);
   /** En móvil: contraer la evidencia para llegar antes a los campos. */
   const [previewCompact, setPreviewCompact] = useState(false);
+  // Desde lg la factura va en una columna fija al lado de las líneas (sin
+  // scroll propio) y se puede ocultar para dar todo el ancho a las líneas.
+  const sidePane = useMediaQuery("(min-width: 1024px)");
+  const [evidenceOpen, setEvidenceOpen] = useState(() => {
+    try {
+      return window.localStorage.getItem(INV_EVIDENCE_STORAGE_KEY) !== "hidden";
+    } catch {
+      return true;
+    }
+  });
+  function toggleEvidence() {
+    const next = !evidenceOpen;
+    setEvidenceOpen(next);
+    try {
+      window.localStorage.setItem(INV_EVIDENCE_STORAGE_KEY, next ? "shown" : "hidden");
+    } catch {
+      // Sin persistencia; no es bloqueante.
+    }
+  }
   // Desde md la evidencia queda fija arriba del cuerpo: su alto (más el
   // enlace «Ver PDF») cabe entre la cabecera y el pie fijo de totales, si no
   // el final del recorrido le cortaba la parte de arriba.
@@ -1868,6 +1893,45 @@ function InvoiceReviewSheet({
   const [newWarn, setNewWarn] = useState(false);
   const newBlockCount = lines.filter(inNewBlock).length;
 
+  // Progreso: cada par «parecen el mismo», cada línea por decidir y cada
+  // nombre nuevo con un parecido es una decisión. El total recuerda las ya
+  // tomadas para decir «3 de 7 decisiones pendientes».
+  const pendingDecisionIds = useMemo(() => {
+    const blockKeys = new Set(lines.filter(inNewBlock).map((l) => l.key));
+    return [
+      ...similarNewLines(lines).filter((p) => blockKeys.has(p.a) || blockKeys.has(p.b)).map((p) => `p:${p.a}-${p.b}`),
+      ...undecidedLines(lines, catalog).map((l) => `l:${l.key}`),
+      ...lines.filter((l) => blockKeys.has(l.key) && newNameWarnings(l, catalog).length > 0).map((l) => `w:${l.key}`),
+    ];
+  }, [lines, catalog]);
+  const [seenDecisionIds, setSeenDecisionIds] = useState<string[]>([]);
+  const unseenDecisionIds = pendingDecisionIds.filter((id) => !seenDecisionIds.includes(id));
+  if (unseenDecisionIds.length > 0) setSeenDecisionIds([...seenDecisionIds, ...unseenDecisionIds]);
+  const [hadNewBlock, setHadNewBlock] = useState(false);
+  if (newBlockCount > 0 && !hadNewBlock) setHadNewBlock(true);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  /** «Siguiente pendiente»: la próxima decisión (o crear los nuevos), con el foco. */
+  function goToNextPending() {
+    const targets = [...(contentRef.current?.querySelectorAll<HTMLElement>("[data-review-pending]") ?? [])];
+    if (targets.length === 0) return;
+    const current = targets.findIndex((el) => el.contains(document.activeElement));
+    const target = targets[(current + 1) % targets.length];
+    target.scrollIntoView({ block: "start", behavior: "smooth" });
+    const focusable = target.matches("button, input")
+      ? target
+      : target.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled)");
+    focusable?.focus({ preventScroll: true });
+  }
+
+  // Pie: el detalle «Factura vs MESAPAY» se ve de entrada solo en ventanas
+  // altas; en las bajas es una franja con «Ver detalle».
+  const tallWindow = useMediaQuery("(min-width: 768px) and (min-height: 880px)");
+  const [detailChoice, setDetailChoice] = useState<boolean | null>(null);
+  const detailOpen = detailChoice ?? tallWindow;
+  const [ackWarn, setAckWarn] = useState(false);
+  const ackRef = useRef<HTMLInputElement>(null);
+
   function focusNewBlock() {
     requestAnimationFrame(() => {
       const block = document.querySelector<HTMLElement>('[data-testid="new-ingredients-block"]');
@@ -1906,7 +1970,14 @@ function InvoiceReviewSheet({
       return;
     }
     if (needsAck && !acked) {
+      // A la casilla (resaltada y con el foco) con el porqué; la diferencia
+      // ya está en la franja y la tabla completa en «Ver detalle».
       setErr(t("invRecAckRequired"));
+      setAckWarn(true);
+      requestAnimationFrame(() => {
+        ackRef.current?.scrollIntoView({ block: "nearest" });
+        ackRef.current?.focus();
+      });
       return;
     }
     // Insumos parecidos: ninguna línea por decidir, ningún nombre nuevo que se
@@ -2104,188 +2175,204 @@ function InvoiceReviewSheet({
     }
   }
 
+  // La factura: imagen (clic → otra pestaña) o PDF.
+  const evidenceMedia = (mediaClass: string) => isPdf ? (
+    <iframe src={fileUrl} title={t("invReviewImageAlt")} className={mediaClass} />
+  ) : (
+    <a href={fileUrl} target="_blank" rel="noopener noreferrer" className="block min-h-0">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={fileUrl} alt={t("invReviewImageAlt")} className={`${mediaClass} object-contain`} />
+    </a>
+  );
+
   return (
     <div
       // Sin cierre al tocar afuera: es un formulario, y un clic perdido borraba lo digitado.
-      className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-6"
+      className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-4"
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t("invReviewTitle")}
-        className="w-full md:max-w-3xl xl:max-w-[1360px] bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh] flex flex-col overflow-hidden"
+        // Aprovecha el alto de la ventana: en un portátil bajo cada línea cuenta.
+        className="w-full md:max-w-3xl lg:max-w-[1880px] bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh] md:max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className={scrollDialogStickyHeaderOp}>
-          <h2 className="font-display text-2xl">{t("invReviewTitle")}</h2>
+        {/* Cabecera baja: título, progreso de las decisiones, la factura y la ✕. */}
+        <div className={scrollDialogStickyHeaderOpCompact}>
+          <h2 className="font-display text-xl md:text-2xl leading-tight">{t("invReviewTitle")}</h2>
+          {(sidePane || pendingDecisionIds.length > 0 || newBlockCount > 0 || hadNewBlock || seenDecisionIds.length > 0) && (
+            <div className="order-last basis-full md:order-none md:basis-auto md:flex-1 flex flex-wrap items-center md:justify-end gap-2 min-w-0">
+              <InvoiceReviewProgress
+                pending={pendingDecisionIds.length}
+                total={seenDecisionIds.length}
+                newToConfirm={pendingDecisionIds.length === 0 ? newBlockCount : 0}
+                done={seenDecisionIds.length > 0 || hadNewBlock}
+                onNext={goToNextPending}
+              />
+              {sidePane && (
+                <button type="button" onClick={toggleEvidence} aria-pressed={evidenceOpen}
+                  className="mp-btn mp-btn--secondary mp-btn--sm whitespace-nowrap">
+                  {evidenceOpen ? t("invReviewEvidenceHide") : t("invReviewEvidenceShow")}
+                </button>
+              )}
+            </div>
+          )}
           <button
             type="button"
             onClick={closeReview}
             disabled={busy}
-            className="text-op-muted text-sm shrink-0 min-h-[44px] min-w-[44px] -mt-2 -mr-2"
+            className="text-op-muted text-sm shrink-0 min-h-[44px] min-w-[44px] -mr-2"
             aria-label={t("cancel")}
           >
             {"✕"}
           </button>
         </div>
-        {/* Sin relleno abajo: el pie fijo lleva el suyo; con relleno, el
-            contenido asomaba por debajo del pie al desplazar. */}
-        <div className={`${scrollDialogBodyScroll} px-5 pt-4`}>
-        <fieldset disabled={busy} className="min-w-0">
-        <p className="text-[11px] text-op-muted mb-4">{t("invReviewHint")}</p>
 
-        <div className="grid md:grid-cols-2 gap-4 items-start">
-          {/* Evidencia: imagen o PDF original */}
-          <div className="order-1 md:order-2 md:sticky md:top-0 md:self-start z-[1] min-w-0">
-            <button
-              type="button"
-              className="md:hidden mb-2 text-xs font-medium text-terracotta min-h-[44px]"
-              onClick={() => setPreviewCompact((c) => !c)}
-            >
-              {previewCompact ? t("invReviewPreviewExpand") : t("invReviewPreviewCollapse")}
-            </button>
-            {isPdf ? (
-              <div className="rounded-2xl border border-op-border overflow-hidden bg-op-bg">
-                <iframe
-                  src={fileUrl}
-                  title={t("invReviewImageAlt")}
-                  className={previewMediaClass}
-                />
-                <a
-                  href={fileUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block px-3 py-2 text-center text-xs font-medium text-op-muted hover:text-ink border-t border-op-border"
-                >
-                  {t("invReviewViewPdf")}
-                </a>
-              </div>
-            ) : (
-              <a
-                href={fileUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="block rounded-2xl border border-op-border overflow-hidden bg-op-bg"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={fileUrl}
-                  alt={t("invReviewImageAlt")}
-                  className={`${previewMediaClass} object-contain`}
-                />
-              </a>
-            )}
-          </div>
-
-          {/* Datos editables */}
-          <div className="order-2 md:order-1 space-y-3">
-            {/* Resumen emparejado/nuevo (F4): qué se va a crear de un vistazo */}
-            {(matchCounts.existing > 0 || matchCounts.toCreate > 0 || matchCounts.pending > 0) && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {matchCounts.existing > 0 && (
-                  <span className="px-2 h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-[#2E7D32]/15 text-[#2E7D32]">
-                    {t("invReviewSummaryExisting", { count: matchCounts.existing })}
-                  </span>
-                )}
-                {matchCounts.toCreate > 0 && (
-                  <span className="px-2 h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-op-info/12 text-op-info">
-                    {t("invReviewSummaryNew", { count: matchCounts.toCreate })}
-                  </span>
-                )}
-                {matchCounts.pending > 0 && (
-                  <span className="px-2 h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-terracotta text-bone">
-                    {t("invReviewSummaryPending", { count: matchCounts.pending })}
-                  </span>
-                )}
-              </div>
-            )}
-
-            {/* Encabezado: proveedor */}
-            <div className="flex items-center gap-2 flex-wrap">
-              <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted">
-                {t("invReviewSupplierSection")}
-              </div>
-              {supplier ? (
-                <MatchStatusChip existing />
-              ) : creatingSupplier ? (
-                <MatchStatusChip existing={false} />
-              ) : null}
-              {extraction.documentType === "cuenta_de_cobro" && (
-                <span className="px-2 h-5 inline-flex items-center rounded-full text-[10px] font-medium border border-op-border bg-op-bg text-op-muted">
-                  {t("invReviewDocCuentaCobro")}
+        {/* Cuerpo: un solo scroll (las líneas) y, desde lg, la factura fija al lado. */}
+        <div className="flex-1 min-h-0 flex">
+        <div ref={contentRef} data-testid="invoice-review-content" className={`${scrollDialogBodyScroll} min-w-0 px-4 md:px-5 pt-3 pb-5`}>
+        <fieldset disabled={busy} className="min-w-0 space-y-4">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <p className="text-[11px] text-op-muted flex-1 min-w-[16rem]">{t("invReviewHint")}</p>
+          {/* Resumen emparejado/nuevo (F4): qué se va a crear de un vistazo */}
+          {(matchCounts.existing > 0 || matchCounts.toCreate > 0 || matchCounts.pending > 0) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {matchCounts.existing > 0 && (
+                <span className="px-2 h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-[#2E7D32]/15 text-[#2E7D32] whitespace-nowrap">
+                  {t("invReviewSummaryExisting", { count: matchCounts.existing })}
+                </span>
+              )}
+              {matchCounts.toCreate > 0 && (
+                <span className="px-2 h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-op-info/12 text-op-info whitespace-nowrap">
+                  {t("invReviewSummaryNew", { count: matchCounts.toCreate })}
+                </span>
+              )}
+              {matchCounts.pending > 0 && (
+                <span className="px-2 h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-terracotta text-bone whitespace-nowrap">
+                  {t("invReviewSummaryPending", { count: matchCounts.pending })}
                 </span>
               )}
             </div>
-            {extraction.documentType === "cuenta_de_cobro" && (
-              <p className="text-[11px] text-op-muted -mt-1.5">
-                {t("invReviewDocCuentaCobroHint")}
-              </p>
-            )}
+          )}
+        </div>
 
-            {creatingSupplier ? (
-              <>
-                <Field label={t("invReviewNewSupplierName")} required>
-                  <input
-                    type="text"
-                    value={newSupplierName}
-                    onChange={(e) => setNewSupplierName(e.target.value)}
-                    maxLength={120}
-                    className={inputCls}
-                  />
-                </Field>
-                <Field label={t("invReviewNewSupplierNit")}>
-                  <input
-                    type="text"
-                    value={newSupplierNit}
-                    onChange={(e) => setNewSupplierNit(e.target.value)}
-                    maxLength={40}
-                    className={inputCls}
-                  />
-                </Field>
-                {suppliers.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setCreatingSupplier(false)}
-                    className="text-[11px] font-medium text-op-muted hover:text-ink"
+        <div className={sidePane ? "" : "grid md:grid-cols-2 gap-4 items-start"}>
+          {/* Evidencia en el celular y la tableta: arriba, plegable. */}
+          {!sidePane && (
+            <div data-testid="invoice-evidence" className="order-1 md:order-2 md:sticky md:top-0 md:self-start z-[1] min-w-0">
+              <button
+                type="button"
+                className="md:hidden mb-2 text-xs font-medium text-terracotta min-h-[44px]"
+                onClick={() => setPreviewCompact((c) => !c)}
+              >
+                {previewCompact ? t("invReviewPreviewExpand") : t("invReviewPreviewCollapse")}
+              </button>
+              <div className="rounded-2xl border border-op-border overflow-hidden bg-op-bg">
+                {evidenceMedia(previewMediaClass)}
+                {isPdf && (
+                  <a
+                    href={fileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block px-3 py-2 text-center text-xs font-medium text-op-muted hover:text-ink border-t border-op-border"
                   >
-                    {t("invReviewUseExistingSupplier")}
-                  </button>
+                    {t("invReviewViewPdf")}
+                  </a>
                 )}
-              </>
-            ) : (
-              // Proveedor con autocompletado (nombre o NIT). Viene elegido si
-              // la IA lo reconoció; «Crear proveedor» abre el alta de arriba
-              // con lo escrito o, si no se escribió nada, con lo que leyó la IA.
-              <SupplierCombobox
-                id="inv-supplier"
-                suppliers={supplierOptions}
-                value={supplier?.id ?? null}
-                onChange={(id, s) => {
-                  if ((id ?? null) === (supplier?.id ?? null)) return;
-                  void changeReviewSupplier(s ? { id: s.id, name: s.name, taxId: s.taxId } : null);
-                }}
-                onCreateRequested={(text) => {
-                  const typed = splitSupplierText(text);
-                  if (supplier) void changeReviewSupplier(null);
-                  setNewSupplierName(typed.name || newSupplierName || extraction.supplierName || "");
-                  setNewSupplierNit(typed.taxId || newSupplierNit || extraction.supplierNit || "");
-                  setCreatingSupplier(true);
-                }}
-                aria-label={t("invReviewSupplierSection")}
-              />
-            )}
-
-            {supplierMatchBusy && <p role="status" className="text-xs text-op-muted">{t("invAliasLoading")}</p>}
-            {supplierMatchError && (
-              <div role="alert" className="text-xs text-danger">
-                {t("invAliasLoadError")}
-                <button type="button" className="mp-btn mp-btn--secondary mp-btn--sm mt-2" onClick={() => { void changeReviewSupplier(supplier, true); }}>
-                  {t("invAliasRetry")}
-                </button>
               </div>
-            )}
+            </div>
+          )}
 
-            <div className="grid grid-cols-2 gap-2">
+          {/* Datos editables: proveedor, número y fecha en una fila si cabe. */}
+          <div className="@container order-2 md:order-1 space-y-3 min-w-0">
+            <div className="grid gap-3 @2xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,1fr)] @2xl:items-end">
+              <div className="space-y-2 min-w-0">
+                {/* Encabezado: proveedor */}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted">
+                    {t("invReviewSupplierSection")}
+                  </div>
+                  {supplier ? (
+                    <MatchStatusChip existing />
+                  ) : creatingSupplier ? (
+                    <MatchStatusChip existing={false} />
+                  ) : null}
+                  {extraction.documentType === "cuenta_de_cobro" && (
+                    <span className="px-2 h-5 inline-flex items-center rounded-full text-[10px] font-medium border border-op-border bg-op-bg text-op-muted">
+                      {t("invReviewDocCuentaCobro")}
+                    </span>
+                  )}
+                </div>
+                {extraction.documentType === "cuenta_de_cobro" && (
+                  <p className="text-[11px] text-op-muted -mt-1">
+                    {t("invReviewDocCuentaCobroHint")}
+                  </p>
+                )}
+
+                {creatingSupplier ? (
+                  <>
+                    <Field label={t("invReviewNewSupplierName")} required>
+                      <input
+                        type="text"
+                        value={newSupplierName}
+                        onChange={(e) => setNewSupplierName(e.target.value)}
+                        maxLength={120}
+                        className={inputCls}
+                      />
+                    </Field>
+                    <Field label={t("invReviewNewSupplierNit")}>
+                      <input
+                        type="text"
+                        value={newSupplierNit}
+                        onChange={(e) => setNewSupplierNit(e.target.value)}
+                        maxLength={40}
+                        className={inputCls}
+                      />
+                    </Field>
+                    {suppliers.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setCreatingSupplier(false)}
+                        className="text-[11px] font-medium text-op-muted hover:text-ink"
+                      >
+                        {t("invReviewUseExistingSupplier")}
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  // Proveedor con autocompletado (nombre o NIT). Viene elegido si
+                  // la IA lo reconoció; «Crear proveedor» abre el alta de arriba
+                  // con lo escrito o, si no se escribió nada, con lo que leyó la IA.
+                  <SupplierCombobox
+                    id="inv-supplier"
+                    suppliers={supplierOptions}
+                    value={supplier?.id ?? null}
+                    onChange={(id, s) => {
+                      if ((id ?? null) === (supplier?.id ?? null)) return;
+                      void changeReviewSupplier(s ? { id: s.id, name: s.name, taxId: s.taxId } : null);
+                    }}
+                    onCreateRequested={(text) => {
+                      const typed = splitSupplierText(text);
+                      if (supplier) void changeReviewSupplier(null);
+                      setNewSupplierName(typed.name || newSupplierName || extraction.supplierName || "");
+                      setNewSupplierNit(typed.taxId || newSupplierNit || extraction.supplierNit || "");
+                      setCreatingSupplier(true);
+                    }}
+                    aria-label={t("invReviewSupplierSection")}
+                  />
+                )}
+
+                {supplierMatchBusy && <p role="status" className="text-xs text-op-muted">{t("invAliasLoading")}</p>}
+                {supplierMatchError && (
+                  <div role="alert" className="text-xs text-danger">
+                    {t("invAliasLoadError")}
+                    <button type="button" className="mp-btn mp-btn--secondary mp-btn--sm mt-2" onClick={() => { void changeReviewSupplier(supplier, true); }}>
+                      {t("invAliasRetry")}
+                    </button>
+                  </div>
+                )}
+              </div>
               <Field label={t("invReviewFieldInvoiceNumber")}>
                 <input
                   type="text"
@@ -2307,20 +2394,18 @@ function InvoiceReviewSheet({
 
             <InvoiceTaxColumns columns={reviewColumns} scopes={columnScopes} manual={manualColumns}
               onChange={changeColumnScope} />
-
           </div>
         </div>
 
-        {/* Líneas: una fila por ítem (escritorio) o dos líneas (celular), con
-            la cabecera fija; lo secundario en «Detalles» de cada fila. */}
-        <div className="mt-4 space-y-2">
-          {/* Líneas */}
+        {/* Líneas: una fila por ítem (si cabe la tabla) o dos líneas, con la
+            cabecera fija; lo secundario en «Detalles» de cada fila. */}
+        <div className="space-y-2">
           <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted pt-1">
             {t("invReviewLinesSection")}
           </div>
 
           <NewIngredientsBlock lines={lines} catalog={catalog} ingredients={ingredients}
-            onChange={updateLine} onRestore={restoreIngredient}
+            onChange={updateLine} onRestore={restoreIngredient} nextStep={pendingDecisionIds.length === 0}
             onConfirm={(keys) => setLines((previous) => confirmNewBlock(previous, new Set(keys)))} />
 
           <InvoiceReviewLines
@@ -2347,201 +2432,224 @@ function InvoiceReviewSheet({
           </button>
 
           {incompleteAmounts && <p role="status" className="text-xs text-terracotta">{t("invLineReviewAmounts")}</p>}
-
         </div>
 
-        <div className="grid md:grid-cols-2 gap-3 mt-4 items-start">
-          <div className="space-y-3 min-w-0">
-            {/* Descuento del total: se prorratea entre las líneas igual que en
-                el servidor; los totales están en el pie fijo «Factura vs MESAPAY». */}
-            <div className="rounded-xl bg-op-bg/50 border border-op-border overflow-hidden">
-              <DiscountControl
-                id="inv-order-discount"
-                label={t("orderDiscountLabel")}
-                raw={orderDiscRaw}
-                isPct={orderDiscIsPct}
-                currency={currency}
-                onChange={(raw, isPct) => {
-                  setOrderDiscRaw(raw);
-                  setOrderDiscIsPct(isPct);
-                  setOrderDiscFromInvoice(false);
-                }}
-                hint={orderDiscFromInvoice ? t("invDiscOrderFromInvoice") : undefined}
-                className="px-3 py-2 border-b border-op-border"
-              />
-            </div>
-
-            {unplacedDiscount != null && (
-              <div role="status" className="rounded-xl border border-[#C98A2E]/30 bg-[#C98A2E]/10 p-3 text-[11px] text-[#7F5A1F]">
-                {t("invDiscUnplaced", { amount: formatMoney(unplacedDiscount, { currency, locale, fractionDigits: "auto" }) })}
-              </div>
-            )}
-            {taxBeforeDiscount && (
-              <div role="status" className="rounded-xl border border-[#C98A2E]/30 bg-[#C98A2E]/10 p-3 text-[11px] text-[#7F5A1F]">
-                {t("invDiscTaxBeforeDiscount")}
-              </div>
-            )}
-            {discountTaxMismatch && printedTaxCents != null && (
-              <div role="status" className="rounded-xl border border-[#C98A2E]/30 bg-[#C98A2E]/10 p-3 text-[11px] text-[#7F5A1F]">
-                {t("invDiscTaxMismatch", {
-                  computed: formatMoney(resolved.taxCents, { currency, locale, fractionDigits: "auto" }),
-                  printed: formatMoney(printedTaxCents, { currency, locale, fractionDigits: "auto" }),
-                })}
-              </div>
-            )}
-
-            {extraction.notes?.trim() && (
-              <div className="rounded-xl border border-[#C98A2E]/30 bg-[#C98A2E]/10 p-3">
-                <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-[#7F5A1F] mb-0.5">
-                  {t("invReviewNotesLabel")}
-                </div>
-                <div className="text-[11px] text-[#7F5A1F]">
-                  {extraction.notes}
-                </div>
-              </div>
-            )}
-
-          </div>
-          <div className="space-y-3 min-w-0">
-            {/* Otros impuestos del documento (ERP A3): INC + retenciones. La IA
-                los prellena; el operador los verifica/corrige. INC suma,
-                retenciones restan al total a pagar. */}
-            <div className="rounded-xl border border-op-border bg-op-bg/50 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted">
-                  {t("invTaxOtherSection")}
-                </div>
-                {/* Sugerencia con los conceptos ACTIVOS del comercio (umbral
-                    UVT incluido) — Contabilidad → Impuestos → Retenciones. */}
-                <button
-                  type="button"
-                  onClick={suggestRetentions}
-                  disabled={retSuggestBusy || totals.subtotalCents <= 0}
-                  className="text-[11px] text-terracotta hover:underline disabled:opacity-40 shrink-0"
-                >
-                  {retSuggestBusy
-                    ? t("invTaxSuggesting")
-                    : t("invTaxSuggestRetentions")}
-                </button>
-              </div>
-              {(
-                [
-                  ["inc", t("invLineUnassignedInc"), incPesos, setIncPesos],
-                  [
-                    "retefuente",
-                    t("invTaxRetefuente"),
-                    retefuentePesos,
-                    setRetefuentePesos,
-                  ],
-                  ["reteiva", t("invTaxReteIva"), reteIvaPesos, setReteIvaPesos],
-                  ["reteica", t("invTaxReteIca"), reteIcaPesos, setReteIcaPesos],
-                ] as [string, string, string, (v: string) => void][]
-              ).map(([key, label, value, setter]) => (
-                <div
-                  key={key}
-                  className="flex items-center justify-between gap-2"
-                >
-                  <label
-                    htmlFor={`invtax-${key}`}
-                    className="text-xs text-op-muted"
-                  >
-                    {label}
-                  </label>
-                  <MoneyInput
-                    id={`invtax-${key}`}
-                    value={value}
-                    fractionDigits={2}
-                    onChange={setter}
-                    ariaLabel={label}
-                    placeholder="0"
-                    className="w-32 min-h-[36px] px-2 rounded-lg border border-op-border bg-op-surface text-sm text-right"
+        <div className="@container">
+            <div className="grid @3xl:grid-cols-2 gap-3 items-start">
+              <div className="space-y-3 min-w-0">
+                {/* Descuento del total: se prorratea entre las líneas igual que en
+                    el servidor; los totales están en el pie fijo «Factura vs MESAPAY». */}
+                <div className="rounded-xl bg-op-bg/50 border border-op-border overflow-hidden">
+                  <DiscountControl
+                    id="inv-order-discount"
+                    label={t("orderDiscountLabel")}
+                    raw={orderDiscRaw}
+                    isPct={orderDiscIsPct}
+                    currency={currency}
+                    onChange={(raw, isPct) => {
+                      setOrderDiscRaw(raw);
+                      setOrderDiscIsPct(isPct);
+                      setOrderDiscFromInvoice(false);
+                    }}
+                    hint={orderDiscFromInvoice ? t("invDiscOrderFromInvoice") : undefined}
+                    className="px-3 py-2 border-b border-op-border"
                   />
                 </div>
-              ))}
-              <p className="text-[11px] text-op-muted">{t("invLineIncFooterHint")}</p>
-              {unallocatedConsumption && <p role="alert" className="text-xs text-danger">{t("invLineUnallocatedConsumption")}</p>}
-              {retainedCents > 0 ? (
-                // Con retenciones: el total de la factura, lo que practicas
-                // y el neto a pagar al proveedor (restadas una sola vez).
-                <div className="border-t border-op-border pt-2 space-y-1 text-sm tabular-nums">
-                  <div className="flex items-center justify-between">
-                    <span>{t("invRecInvoiceTotal")}</span>
-                    <span>{formatMoney(invoiceTotalCents, { currency, locale, fractionDigits: "auto" })}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-op-muted">
-                    <span>{t("invRecRetentions")}</span>
-                    <span>{`− ${formatMoney(retainedCents, { currency, locale, fractionDigits: "auto" })}`}</span>
-                  </div>
-                  <div className="flex items-center justify-between font-medium">
-                    <span>{t("invRecNetPayable")}</span>
-                    <span>{formatMoney(payableCents, { currency, locale, fractionDigits: "auto" })}</span>
-                  </div>
-                  <p className="text-[10px] text-op-muted">{t("invTaxRetentionNote")}</p>
-                </div>
-              ) : (
-                <div className="flex items-center justify-between border-t border-op-border pt-2 text-sm font-medium">
-                  <span>{t("invTaxGrandTotal")}</span>
-                  <span>{formatMoney(payableCents, { currency, locale, fractionDigits: "auto" })}</span>
-                </div>
-              )}
-            </div>
 
-            {/* Switch borrador / recibir (D5) */}
-            <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted pt-1">
-              {t("invReviewModeSection")}
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  ["draft", t("invReviewModeDraft")],
-                  ["receive", t("invReviewModeReceive")],
-                ] as ["draft" | "receive", string][]
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => changeMode(value)}
-                  className={
-                    "min-h-[44px] px-2 rounded-xl border text-sm font-medium transition-colors " +
-                    (mode === value
-                      ? "border-ink bg-ink text-bone"
-                      : "border-op-border bg-op-bg hover:bg-op-surface")
-                  }
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+                {unplacedDiscount != null && (
+                  <div role="status" className="rounded-xl border border-[#C98A2E]/30 bg-[#C98A2E]/10 p-3 text-[11px] text-[#7F5A1F]">
+                    {t("invDiscUnplaced", { amount: formatMoney(unplacedDiscount, { currency, locale, fractionDigits: "auto" }) })}
+                  </div>
+                )}
+                {taxBeforeDiscount && (
+                  <div role="status" className="rounded-xl border border-[#C98A2E]/30 bg-[#C98A2E]/10 p-3 text-[11px] text-[#7F5A1F]">
+                    {t("invDiscTaxBeforeDiscount")}
+                  </div>
+                )}
+                {discountTaxMismatch && printedTaxCents != null && (
+                  <div role="status" className="rounded-xl border border-[#C98A2E]/30 bg-[#C98A2E]/10 p-3 text-[11px] text-[#7F5A1F]">
+                    {t("invDiscTaxMismatch", {
+                      computed: formatMoney(resolved.taxCents, { currency, locale, fractionDigits: "auto" }),
+                      printed: formatMoney(printedTaxCents, { currency, locale, fractionDigits: "auto" }),
+                    })}
+                  </div>
+                )}
 
-            {mode === "receive" && (
-              <Field label={t("invReviewDueDateLabel")}>
-                <input
-                  type="date"
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
-                  className={inputCls}
-                />
-              </Field>
-            )}
-          </div>
+                {extraction.notes?.trim() && (
+                  <div className="rounded-xl border border-[#C98A2E]/30 bg-[#C98A2E]/10 p-3">
+                    <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-[#7F5A1F] mb-0.5">
+                      {t("invReviewNotesLabel")}
+                    </div>
+                    <div className="text-[11px] text-[#7F5A1F]">
+                      {extraction.notes}
+                    </div>
+                  </div>
+                )}
+
+              </div>
+              <div className="space-y-3 min-w-0">
+                {/* Otros impuestos del documento (ERP A3): INC + retenciones. La IA
+                    los prellena; el operador los verifica/corrige. INC suma,
+                    retenciones restan al total a pagar. */}
+                <div className="rounded-xl border border-op-border bg-op-bg/50 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted">
+                      {t("invTaxOtherSection")}
+                    </div>
+                    {/* Sugerencia con los conceptos ACTIVOS del comercio (umbral
+                        UVT incluido) — Contabilidad → Impuestos → Retenciones. */}
+                    <button
+                      type="button"
+                      onClick={suggestRetentions}
+                      disabled={retSuggestBusy || totals.subtotalCents <= 0}
+                      className="text-[11px] text-terracotta hover:underline disabled:opacity-40 shrink-0"
+                    >
+                      {retSuggestBusy
+                        ? t("invTaxSuggesting")
+                        : t("invTaxSuggestRetentions")}
+                    </button>
+                  </div>
+                  {(
+                    [
+                      ["inc", t("invLineUnassignedInc"), incPesos, setIncPesos],
+                      [
+                        "retefuente",
+                        t("invTaxRetefuente"),
+                        retefuentePesos,
+                        setRetefuentePesos,
+                      ],
+                      ["reteiva", t("invTaxReteIva"), reteIvaPesos, setReteIvaPesos],
+                      ["reteica", t("invTaxReteIca"), reteIcaPesos, setReteIcaPesos],
+                    ] as [string, string, string, (v: string) => void][]
+                  ).map(([key, label, value, setter]) => (
+                    <div
+                      key={key}
+                      className="flex items-center justify-between gap-2"
+                    >
+                      <label
+                        htmlFor={`invtax-${key}`}
+                        className="text-xs text-op-muted"
+                      >
+                        {label}
+                      </label>
+                      <MoneyInput
+                        id={`invtax-${key}`}
+                        value={value}
+                        fractionDigits={2}
+                        onChange={setter}
+                        ariaLabel={label}
+                        placeholder="0"
+                        className="w-32 min-h-[36px] px-2 rounded-lg border border-op-border bg-op-surface text-sm text-right"
+                      />
+                    </div>
+                  ))}
+                  <p className="text-[11px] text-op-muted">{t("invLineIncFooterHint")}</p>
+                  {unallocatedConsumption && <p role="alert" className="text-xs text-danger">{t("invLineUnallocatedConsumption")}</p>}
+                  {retainedCents > 0 ? (
+                    // Con retenciones: el total de la factura, lo que practicas
+                    // y el neto a pagar al proveedor (restadas una sola vez).
+                    <div className="border-t border-op-border pt-2 space-y-1 text-sm tabular-nums">
+                      <div className="flex items-center justify-between">
+                        <span>{t("invRecInvoiceTotal")}</span>
+                        <span>{formatMoney(invoiceTotalCents, { currency, locale, fractionDigits: "auto" })}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-op-muted">
+                        <span>{t("invRecRetentions")}</span>
+                        <span>{`− ${formatMoney(retainedCents, { currency, locale, fractionDigits: "auto" })}`}</span>
+                      </div>
+                      <div className="flex items-center justify-between font-medium">
+                        <span>{t("invRecNetPayable")}</span>
+                        <span>{formatMoney(payableCents, { currency, locale, fractionDigits: "auto" })}</span>
+                      </div>
+                      <p className="text-[10px] text-op-muted">{t("invTaxRetentionNote")}</p>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between border-t border-op-border pt-2 text-sm font-medium">
+                      <span>{t("invTaxGrandTotal")}</span>
+                      <span>{formatMoney(payableCents, { currency, locale, fractionDigits: "auto" })}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Switch borrador / recibir (D5) */}
+                <div className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted pt-1">
+                  {t("invReviewModeSection")}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      ["draft", t("invReviewModeDraft")],
+                      ["receive", t("invReviewModeReceive")],
+                    ] as ["draft" | "receive", string][]
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => changeMode(value)}
+                      className={
+                        "min-h-[44px] px-2 rounded-xl border text-sm font-medium transition-colors " +
+                        (mode === value
+                          ? "border-ink bg-ink text-bone"
+                          : "border-op-border bg-op-bg hover:bg-op-surface")
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {mode === "receive" && (
+                  <Field label={t("invReviewDueDateLabel")}>
+                    <input
+                      type="date"
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                      className={inputCls}
+                    />
+                  </Field>
+                )}
+              </div>
+            </div>
+        </div>
+        </fieldset>
         </div>
 
-        {/* Pie fijo: «Factura vs MESAPAY» siempre a la vista mientras se
-            recorren las líneas, con la confirmación y los botones. Con
-            diferencias, guardar exige confirmarlo explícitamente. */}
-        <div className="sticky bottom-0 z-20 -mx-5 mt-4 px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] md:pb-4 bg-op-surface border-t border-op-border shadow-[0_-10px_18px_-14px_rgba(0,0,0,0.35)] space-y-2">
-          <InvoiceReconcileSummary
-            rows={reconcile.rows}
-            currency={currency}
-            reasons={reviewReasons}
-            needsAck={needsAck}
-            acked={acked}
-            onAck={(value) => setAckedKey(value ? ackKey : null)}
-            roundingSuggestion={roundingSuggestion}
-            onUseRounding={() => { if (roundingSuggestion != null) setAdjustmentCents(roundingSuggestion); }}
-            adjustmentCents={adjustmentCents}
-            onClearRounding={() => setAdjustmentCents(0)}
-          />
+        {/* Escritorio: la factura fija al lado, sin scroll propio. */}
+        {sidePane && evidenceOpen && (
+          <aside data-testid="invoice-evidence" aria-label={t("invReviewImageAlt")}
+            className="w-[clamp(280px,30%,480px)] shrink-0 flex flex-col gap-2 border-l border-op-border bg-op-bg/40 p-3">
+            <div className="flex-1 min-h-0 flex flex-col rounded-xl border border-op-border overflow-hidden bg-op-bg [&>*]:flex-1 [&>*]:min-h-0">
+              {evidenceMedia("w-full h-full")}
+            </div>
+            <a
+              href={fileUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-center text-xs font-medium text-op-muted hover:text-ink"
+            >
+              {isPdf ? t("invReviewViewPdf") : t("invReviewEvidenceOpen")}
+            </a>
+          </aside>
+        )}
+        </div>
+
+        {/* Pie fijo, fuera del scroll: en una ventana baja, UNA franja con el
+            estado de «Factura vs MESAPAY» (la tabla completa en «Ver
+            detalle»), la casilla cuando hay diferencias y los botones. */}
+        <fieldset
+          disabled={busy}
+          data-testid="invoice-review-footer"
+          className="min-w-0 shrink-0 border-t border-op-border bg-op-surface px-4 md:px-5 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] md:pb-2.5 space-y-1.5 shadow-[0_-10px_18px_-14px_rgba(0,0,0,0.35)]"
+        >
+          {detailOpen && (
+            <InvoiceReconcileDetail
+              rows={reconcile.rows}
+              currency={currency}
+              reasons={reviewReasons}
+              adjustmentCents={adjustmentCents}
+              onClearRounding={() => setAdjustmentCents(0)}
+            />
+          )}
 
           {decideWarn && undecidedCount > 0 && (
             <div role="alert" className="text-xs text-danger">{t("invDecideErrPending", { count: undecidedCount })}</div>
@@ -2562,21 +2670,46 @@ function InvoiceReviewSheet({
               }}
             />
           )}
-
-          <div className="flex items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={discard}
-              disabled={busy}
-              className="min-h-[44px] px-4 rounded-full text-sm font-medium text-danger hover:bg-danger/10 disabled:opacity-40"
-            >
-              {t("invReviewDiscard")}
-            </button>
-            <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <div className="min-w-0 flex-1 basis-[20rem]">
+              <InvoiceReconcileStatus
+                rows={reconcile.rows}
+                currency={currency}
+                needsAck={needsAck}
+                reasons={reviewReasons}
+                expanded={detailOpen}
+                onToggle={() => setDetailChoice(!detailOpen)}
+                roundingSuggestion={roundingSuggestion}
+                onUseRounding={() => { if (roundingSuggestion != null) setAdjustmentCents(roundingSuggestion); }}
+              />
+            </div>
+            {needsAck && (
+              <InvoiceReconcileAck
+                acked={acked}
+                warn={ackWarn}
+                inputRef={ackRef}
+                onAck={(value) => {
+                  setAckedKey(value ? ackKey : null);
+                  if (value) {
+                    setAckWarn(false);
+                    setErr((current) => (current === t("invRecAckRequired") ? null : current));
+                  }
+                }}
+              />
+            )}
+            <div className="flex items-center gap-2 w-full md:w-auto md:ml-auto">
+              <button
+                type="button"
+                onClick={discard}
+                disabled={busy}
+                className="mr-auto md:mr-0 min-h-[44px] px-3 rounded-full text-sm font-medium text-danger hover:bg-danger/10 disabled:opacity-40 whitespace-nowrap"
+              >
+                {t("invReviewDiscard")}
+              </button>
               <button
                 type="button"
                 onClick={closeReview}
-                className="mp-btn mp-btn--secondary"
+                className="mp-btn mp-btn--secondary whitespace-nowrap"
               >
                 {t("cancel")}
               </button>
@@ -2584,15 +2717,13 @@ function InvoiceReviewSheet({
                 type="button"
                 onClick={confirm}
                 disabled={busy || supplierMatchBusy || supplierMatchError}
-                className="mp-btn mp-btn--primary"
+                className="mp-btn mp-btn--primary whitespace-nowrap"
               >
                 {busy ? t("invReviewConfirming") : t("invReviewConfirm")}
               </button>
             </div>
           </div>
-        </div>
         </fieldset>
-        </div>
       </div>
     </div>
   );

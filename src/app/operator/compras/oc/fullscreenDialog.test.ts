@@ -146,8 +146,8 @@ describe("diálogos a pantalla completa en el celular", () => {
     // Terminan en el borde inferior del viewport fijo; desde md: quedan
     // centradas y ahí el relleno extra sería espacio muerto. El relleno va
     // en el cuerpo que desplaza (la raíz es una columna con la cabecera
-    // fuera del scroll). La de revisión de factura lo pone en el pie
-    // pegajoso que lleva dentro.
+    // fuera del scroll). La de revisión de factura lo pone en su pie fijo,
+    // también fuera del scroll (debajo del cuerpo).
     const compras = leer("src/app/operator/compras/ComprasClient.tsx");
     const hojas = [...compras.matchAll(/rounded-t-3xl[^"]*max-h-\[92dvh\][^"]*/g)].map((m) => m[0]);
     expect(hojas.length).toBeGreaterThanOrEqual(6);
@@ -158,11 +158,12 @@ describe("diálogos a pantalla completa en el celular", () => {
       expect(hoja, `hoja sin área segura: ${hoja.slice(0, 60)}…`).toMatch(/env\(safe-area-inset-bottom/);
       expect(hoja, `hoja sin reinicio en md: ${hoja.slice(0, 60)}…`).toMatch(/md:pb-/);
     }
-    const pegajosos = [...compras.matchAll(/className="sticky bottom-0[^"]*"/g)].map((m) => m[0]);
-    expect(pegajosos.length).toBeGreaterThanOrEqual(1);
-    for (const pie of pegajosos) {
-      expect(pie, `pie pegajoso sin área segura: ${pie.slice(0, 60)}…`).toMatch(/env\(safe-area-inset-bottom/);
-      expect(pie, `pie pegajoso sin reinicio en md: ${pie.slice(0, 60)}…`).toMatch(/md:pb-/);
+    const pies = [...compras.matchAll(/data-testid="invoice-review-footer"\s+className="([^"]*)"/g)].map((m) => m[1]);
+    expect(pies).toHaveLength(1);
+    for (const pie of pies) {
+      expect(pie, "pie fijo fuera del scroll").toMatch(/\bshrink-0\b/);
+      expect(pie, `pie sin área segura: ${pie.slice(0, 60)}…`).toMatch(/env\(safe-area-inset-bottom/);
+      expect(pie, `pie sin reinicio en md: ${pie.slice(0, 60)}…`).toMatch(/md:pb-/);
     }
   });
 });

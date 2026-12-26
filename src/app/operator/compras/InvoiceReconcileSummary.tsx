@@ -1,19 +1,20 @@
 "use client";
 
 // «Factura vs MESAPAY»: cada renglón del pie de la factura frente a lo que
-// se va a guardar, con ✓ o la diferencia exacta. Va en el pie fijo de la
-// revisión, así los totales se ven mientras se recorren las líneas: en
-// escritorio como una tabla horizontal de tres filas; en el celular, una
-// línea con el total y el detalle desplegable. Si algo no cuadra (o una
-// columna de impuesto no se pudo comprobar), guardar exige marcar que se
-// revisó: nunca se da por buena en silencio.
+// se va a guardar, con ✓ o la diferencia exacta. Vive en el pie fijo de la
+// revisión, que en una pantalla baja es UNA franja: el estado en una línea
+// (cuadra / por revisar, total de la factura, total MESAPAY y diferencia) y
+// «Ver detalle» despliega la tabla completa (en escritorio, una tabla
+// horizontal de tres filas; en el celular, un renglón por concepto). Si algo
+// no cuadra (o una columna de impuesto no se pudo comprobar), guardar exige
+// marcar la casilla: nunca se da por buena en silencio.
 //
 // Con retenciones: «Total factura» (antes de retenciones) − «Retenciones que
 // practicas» = «Neto a pagar al proveedor». El total impreso se compara en la
 // fila con la que cuadra (la factura electrónica lo trae antes de las
 // retenciones; algunos proveedores, ya restadas), así la retención nunca se
 // ve restada dos veces.
-import { useState } from "react";
+import type { RefObject } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import type { Locale } from "@/i18n/config";
 import { formatMoney } from "@/lib/format";
@@ -30,32 +31,13 @@ const ROW_LABEL: Record<ReconcileRowKey, string> = {
   retentions: "invRecRetentions",
   payable: "invRecNetPayable",
 };
-/** Filas que se ven siempre, también con el detalle cerrado en el celular. */
-const KEY_ROWS = new Set<ReconcileRowKey>(["total", "retentions", "payable"]);
 /** Totales: en negrita. Las de después del total de la factura, separadas. */
 const EMPHASIS = new Set<ReconcileRowKey>(["total", "payable"]);
 const AFTER_TOTAL = new Set<ReconcileRowKey>(["retentions", "payable"]);
+export const RECONCILE_DETAIL_ID = "inv-reconcile-detail";
 
-export function InvoiceReconcileSummary({
-  rows, currency, reasons, needsAck, acked, onAck, roundingSuggestion, onUseRounding, adjustmentCents, onClearRounding,
-}: {
-  rows: ReconcileRow[];
-  currency: string;
-  /** Motivos (ya traducidos) por los que la factura queda por revisar. */
-  reasons: string[];
-  needsAck: boolean;
-  acked: boolean;
-  onAck: (acked: boolean) => void;
-  /** Diferencia del total que cabe como ajuste al peso (null si no aplica). */
-  roundingSuggestion: number | null;
-  onUseRounding: () => void;
-  adjustmentCents: number;
-  onClearRounding: () => void;
-}) {
-  const t = useTranslations("opErp");
+function useAmounts(currency: string) {
   const locale = useLocale() as Locale;
-  const wide = useMediaQuery("(min-width: 768px)");
-  const [expanded, setExpanded] = useState(false);
   // Cents are shown only when the amount has them (a rounding of $0,32 must
   // never read as "$0").
   const money = (cents: number) => formatMoney(cents, { currency, locale, fractionDigits: "auto" });
@@ -64,6 +46,107 @@ export function InvoiceReconcileSummary({
   // la factura y el neto a pagar.
   const amount = (row: ReconcileRow, cents: number) => cents === 0 ? money(cents)
     : row.key === "adjustment" ? signed(cents) : row.key === "retentions" ? `− ${money(Math.abs(cents))}` : money(cents);
+  return { money, signed, amount };
+}
+
+/** El total impreso con el que se compara (antes o después de retenciones). */
+function comparedTotal(rows: ReconcileRow[]): ReconcileRow | null {
+  return rows.find(row => row.key === "total" && row.printedCents != null)
+    ?? rows.find(row => row.key === "payable" && row.printedCents != null)
+    ?? null;
+}
+
+/**
+ * La franja: «Factura vs MESAPAY · Por revisar · Factura $X · MESAPAY $Y ·
+ * Diferencia −$Z · Ver detalle», en una línea en escritorio.
+ */
+export function InvoiceReconcileStatus({
+  rows, currency, needsAck, reasons, expanded, onToggle, roundingSuggestion, onUseRounding,
+}: {
+  rows: ReconcileRow[];
+  currency: string;
+  needsAck: boolean;
+  /** Motivos (ya traducidos) por los que queda por revisar: al pasar el ratón por el chip. */
+  reasons: string[];
+  expanded: boolean;
+  onToggle: () => void;
+  /** Diferencia del total que cabe como ajuste al peso (null si no aplica). */
+  roundingSuggestion: number | null;
+  onUseRounding: () => void;
+}) {
+  const t = useTranslations("opErp");
+  const { money, signed } = useAmounts(currency);
+  const compared = comparedTotal(rows);
+  const gross = rows.find(row => row.key === "total") ?? rows.find(row => row.key === "payable");
+  const diff = compared ? compared.computedCents - compared.printedCents! : 0;
+  const otherDiffs = rows.filter(row => row !== compared && row.diffCents != null && row.diffCents !== 0).length;
+  const nowrap = "whitespace-nowrap";
+  return (
+    <div data-testid="invoice-reconcile-status" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums">
+      <h3 id="inv-reconcile-title" className={"font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted " + nowrap}>
+        {t("invRecTitle")}
+      </h3>
+      {needsAck ? (
+        <span title={reasons.join(" · ") || undefined}
+          className={"px-2 h-5 inline-flex items-center rounded-full text-[10px] font-medium bg-[#C98A2E]/15 text-[#7F5A1F] " + nowrap}>
+          {t("invRecPending")}
+        </span>
+      ) : compared && (
+        <span className={"px-2 h-5 inline-flex items-center rounded-full text-[10px] font-medium bg-[#2E7D32]/15 text-[#2E7D32] " + nowrap}>
+          {t("invRecAllMatch")}
+        </span>
+      )}
+      {compared ? (
+        <>
+          <span className={"text-op-muted " + nowrap}>
+            {t("invRecInvoice")} <span className="text-op-text">{money(compared.printedCents!)}</span>
+          </span>
+          <span className={nowrap}>
+            {t("invRecMesapay")} <span className="font-semibold">{money(compared.computedCents)}</span>
+            {diff === 0 && <span className="ml-1 text-[#2E7D32]" aria-label={t("invRecMatchesAria")}>{"✓"}</span>}
+          </span>
+          {diff !== 0 && (
+            <span className={"font-medium text-terracotta " + nowrap}>{t("invRecDifferenceRow")} {signed(diff)}</span>
+          )}
+        </>
+      ) : (
+        <>
+          {gross && (
+            <span className={nowrap}>
+              {t("invRecMesapay")} <span className="font-semibold">{money(gross.computedCents)}</span>
+            </span>
+          )}
+          <span className={"text-op-muted " + nowrap}>{t("invRecNoPrintedShort")}</span>
+        </>
+      )}
+      {otherDiffs > 0 && <span className={"text-[#7F5A1F] " + nowrap}>{t("invRecRowsDiffer", { count: otherDiffs })}</span>}
+      {roundingSuggestion != null && (
+        <button type="button" onClick={onUseRounding} className="text-[11px] font-medium text-terracotta hover:underline min-h-[28px]">
+          {t("invRecUseRounding", { amount: signed(roundingSuggestion) })}
+        </button>
+      )}
+      <button type="button" onClick={onToggle} aria-expanded={expanded} aria-controls={RECONCILE_DETAIL_ID}
+        className={"min-h-[28px] text-[11px] font-medium text-op-muted hover:text-op-text underline underline-offset-2 decoration-op-border " + nowrap}>
+        {t(expanded ? "invRecHideDetail" : "invRecShowDetail")}
+      </button>
+    </div>
+  );
+}
+
+/** La tabla completa «Factura vs MESAPAY» con sus notas y motivos. */
+export function InvoiceReconcileDetail({
+  rows, currency, reasons, adjustmentCents, onClearRounding,
+}: {
+  rows: ReconcileRow[];
+  currency: string;
+  /** Motivos (ya traducidos) por los que la factura queda por revisar. */
+  reasons: string[];
+  adjustmentCents: number;
+  onClearRounding: () => void;
+}) {
+  const t = useTranslations("opErp");
+  const wide = useMediaQuery("(min-width: 768px)");
+  const { signed, amount } = useAmounts(currency);
   const printedTotal = rows.find(row => row.key === "total")?.printedCents
     ?? rows.find(row => row.key === "payable")?.printedCents ?? null;
   const hasRetentions = rows.some(row => row.key === "payable");
@@ -75,31 +158,7 @@ export function InvoiceReconcileSummary({
     : <span className="text-terracotta font-medium">{signed(row.computedCents - row.printedCents!)}</span>;
 
   return (
-    <section aria-labelledby="inv-reconcile-title" className="space-y-1.5">
-      <div className="flex items-center gap-2 flex-wrap">
-        <h3 id="inv-reconcile-title" className="font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted">
-          {t("invRecTitle")}
-        </h3>
-        {needsAck ? (
-          <span className="px-2 h-5 inline-flex items-center rounded-full text-[10px] font-medium bg-[#C98A2E]/15 text-[#7F5A1F]">
-            {t("invRecPending")}
-          </span>
-        ) : printedTotal != null && (
-          <span className="px-2 h-5 inline-flex items-center rounded-full text-[10px] font-medium bg-[#2E7D32]/15 text-[#2E7D32]">
-            {t("invRecAllMatch")}
-          </span>
-        )}
-        {roundingSuggestion != null && (
-          <button type="button" onClick={onUseRounding} className="text-[11px] font-medium text-terracotta hover:underline">
-            {t("invRecUseRounding", { amount: signed(roundingSuggestion) })}
-          </button>
-        )}
-        <button type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}
-          className="ml-auto text-[11px] font-medium text-op-muted hover:text-ink">
-          {t(expanded ? "invRecHideDetail" : "invRecShowDetail")}
-        </button>
-      </div>
-
+    <div id={RECONCILE_DETAIL_ID} data-testid="invoice-reconcile-detail" className="space-y-1.5">
       {wide ? (
         // Concepts as columns: Factura / MESAPAY / ✓ or difference.
         <div role="table" aria-labelledby="inv-reconcile-title" className="text-[11px] tabular-nums grid gap-x-3 gap-y-0.5"
@@ -108,7 +167,7 @@ export function InvoiceReconcileSummary({
             <span role="columnheader" />
             {rows.map(row => (
               <span key={row.key} role="columnheader" title={t(ROW_LABEL[row.key])}
-                className={"text-right text-[10px] text-op-muted truncate" + (EMPHASIS.has(row.key) ? " font-medium text-ink" : "")
+                className={"text-right text-[10px] text-op-muted truncate" + (EMPHASIS.has(row.key) ? " font-medium text-op-text" : "")
                   + (AFTER_TOTAL.has(row.key) ? " border-l border-op-border" : "")}>
                 {t(ROW_LABEL[row.key])}
               </span>
@@ -117,7 +176,7 @@ export function InvoiceReconcileSummary({
           <div role="row" className="contents">
             <span role="rowheader" className="text-op-muted">{t("invRecInvoice")}</span>
             {rows.map(row => (
-              <span key={row.key} role="cell" className={"text-right text-op-muted truncate"
+              <span key={row.key} role="cell" className={"text-right text-op-muted whitespace-nowrap"
                 + (AFTER_TOTAL.has(row.key) ? " border-l border-op-border" : "")}>
                 {row.printedCents == null ? t("invRecNotPrinted") : amount(row, row.printedCents)}
               </span>
@@ -126,7 +185,7 @@ export function InvoiceReconcileSummary({
           <div role="row" className="contents">
             <span role="rowheader" className="text-op-muted">{t("invRecMesapay")}</span>
             {rows.map(row => (
-              <span key={row.key} role="cell" className={"text-right truncate" + (EMPHASIS.has(row.key) ? " font-medium text-xs" : "")
+              <span key={row.key} role="cell" className={"text-right whitespace-nowrap" + (EMPHASIS.has(row.key) ? " font-medium text-xs" : "")
                 + (AFTER_TOTAL.has(row.key) ? " border-l border-op-border" : "")}>
                 {amount(row, row.computedCents)}{" "}{row.diffCents === 0 && status(row)}
               </span>
@@ -136,7 +195,7 @@ export function InvoiceReconcileSummary({
             <div role="row" className="contents">
               <span role="rowheader" className="text-op-muted">{t("invRecDifferenceRow")}</span>
               {rows.map(row => (
-                <span key={row.key} role="cell" className={"text-right truncate text-[10px]"
+                <span key={row.key} role="cell" className={"text-right whitespace-nowrap text-[11px]"
                   + (AFTER_TOTAL.has(row.key) ? " border-l border-op-border" : "")}>
                   {row.diffCents != null && row.diffCents !== 0 ? status(row) : null}
                 </span>
@@ -145,24 +204,29 @@ export function InvoiceReconcileSummary({
           )}
         </div>
       ) : (
-        <div className="text-[11px] tabular-nums">
-          {(expanded ? rows : rows.filter(row => KEY_ROWS.has(row.key) || (row.diffCents != null && row.diffCents !== 0))).map(row => (
-            <div key={row.key} className={"grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-2 py-0.5"
+        <div role="table" aria-labelledby="inv-reconcile-title" className="text-[11px] tabular-nums">
+          <div role="row" className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 pb-0.5 text-[10px] text-op-muted">
+            <span role="columnheader" />
+            <span role="columnheader" className="text-right">{t("invRecInvoice")}</span>
+            <span role="columnheader" className="text-right">{t("invRecMesapay")}</span>
+          </div>
+          {rows.map(row => (
+            <div key={row.key} role="row" className={"grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 py-0.5"
               + (EMPHASIS.has(row.key) ? " font-medium text-xs" : "") + (row.key === "payable" ? " border-t border-op-border" : "")}>
-              <span className="truncate">{t(ROW_LABEL[row.key])}</span>
-              <span className="text-right text-op-muted">
+              <span role="rowheader" className="truncate">{t(ROW_LABEL[row.key])}</span>
+              <span role="cell" className="text-right text-op-muted whitespace-nowrap">
                 {row.printedCents == null ? t("invRecNotPrinted") : amount(row, row.printedCents)}
               </span>
-              <span className="text-right">{amount(row, row.computedCents)} {status(row)}</span>
+              <span role="cell" className="text-right whitespace-nowrap">{amount(row, row.computedCents)} {status(row)}</span>
             </div>
           ))}
         </div>
       )}
 
-      {expanded && (
+      {(adjustmentCents !== 0 || printedTotal == null || printedBasisNote || reasons.length > 0) && (
         <div className="text-[11px] text-op-muted space-y-0.5">
           {adjustmentCents !== 0 && (
-            <button type="button" onClick={onClearRounding} className="font-medium hover:text-ink">
+            <button type="button" onClick={onClearRounding} className="font-medium hover:text-op-text">
               {t("invRecClearRounding")}
             </button>
           )}
@@ -175,16 +239,25 @@ export function InvoiceReconcileSummary({
           )}
         </div>
       )}
-      {needsAck && (
-        <label className="flex items-start gap-2 rounded-lg border border-[#C98A2E]/30 bg-[#C98A2E]/5 px-2 py-1.5 text-xs text-ink">
-          <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-ink" checked={acked}
-            onChange={event => onAck(event.target.checked)} />
-          <span>
-            {t("invRecAck")}
-            {!expanded && reasons.length > 0 && <span className="block text-[10px] text-[#7F5A1F]">{reasons[0]}{reasons.length > 1 ? ` (+${reasons.length - 1})` : ""}</span>}
-          </span>
-        </label>
-      )}
-    </section>
+    </div>
+  );
+}
+
+/** «Revisé las diferencias: guardarla así», en una línea junto a los botones. */
+export function InvoiceReconcileAck({ acked, onAck, warn, inputRef }: {
+  acked: boolean;
+  onAck: (acked: boolean) => void;
+  /** Se intentó confirmar sin marcarla: resaltada. */
+  warn: boolean;
+  inputRef: RefObject<HTMLInputElement | null>;
+}) {
+  const t = useTranslations("opErp");
+  return (
+    <label className={"inline-flex items-center gap-2 rounded-lg border px-2.5 min-h-[36px] text-xs font-medium text-op-text cursor-pointer "
+      + (warn && !acked ? "border-terracotta bg-terracotta/10 ring-2 ring-terracotta/40" : "border-[#C98A2E]/35 bg-[#C98A2E]/10")}>
+      <input ref={inputRef} type="checkbox" className="h-4 w-4 shrink-0 accent-ink" checked={acked}
+        aria-describedby="inv-reconcile-title" onChange={event => onAck(event.target.checked)} />
+      <span>{t("invRecAckShort")}</span>
+    </label>
   );
 }

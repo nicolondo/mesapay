@@ -10169,7 +10169,18 @@
     "impRowDistinct": "Son distintos",
     "simReasonPlural": "Singular o plural",
     "invNewPairExactName": "Estas dos tienen el mismo nombre con otra unidad y no pueden ser dos insumos: usa uno solo o cambia el nombre de una.",
-    "impRowSameNameOtherUnit": "Otra fila del archivo se llama igual («{name}») con otra unidad: usa una sola o cambia el nombre de esta."
+    "impRowSameNameOtherUnit": "Otra fila del archivo se llama igual («{name}») con otra unidad: usa una sola o cambia el nombre de esta.",
+    "invReviewEvidenceHide": "Ocultar factura",
+    "invReviewEvidenceShow": "Ver factura",
+    "invReviewEvidenceOpen": "Abrir en otra pestaña",
+    "invProgressPending": "{pending} de {total, plural, one {# decisión pendiente} other {# decisiones pendientes}}",
+    "invProgressNext": "Siguiente pendiente",
+    "invProgressNewStep": "{count, plural, one {Confirma el insumo nuevo} other {Confirma los # insumos nuevos}}",
+    "invProgressDone": "Todo decidido",
+    "invRecAckShort": "Revisé las diferencias: guardarla así",
+    "invRecRowsDiffer": "{count, plural, one {# renglón no cuadra} other {# renglones no cuadran}}",
+    "invRecNoPrintedShort": "Total de la factura no leído",
+    "invNewColSource": "En la factura"
   },
   "opDian": {
     "title": "Facturación electrónica DIAN",

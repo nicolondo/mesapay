@@ -6,7 +6,7 @@
 // fila y con la cabecera fija; en el celular y la tableta, dos líneas por
 // ítem con su cabecera fija. Lo secundario (cambiar el insumo, recordar el
 // nombre, presentación, descuento, desglose) va en «Detalles» de cada fila.
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import type { Locale } from "@/i18n/config";
 import { formatMoney, numberFormatter } from "@/lib/format";
@@ -35,6 +35,11 @@ import type { IngredientCandidate, PreparedCatalog } from "@/lib/erp/ingredientC
 
 /** La tabla de una fila por ítem necesita ~1.150 px. */
 export const INVOICE_TABLE_QUERY = "(min-width: 1280px)";
+/**
+ * Ancho del contenedor desde el que cabe la tabla. Se mide el contenedor, no
+ * la ventana: con la factura al lado, las líneas tienen menos ancho.
+ */
+const INVOICE_TABLE_MIN_WIDTH = 1100;
 
 export type InvoiceColumnInfo = { header: string | null; scope: TaxCellScope | null } | null;
 
@@ -109,8 +114,32 @@ function lineView(l: InvoiceReviewLine) {
 }
 
 export function InvoiceReviewLines(props: Props) {
-  const desktop = useMediaQuery(INVOICE_TABLE_QUERY);
-  return desktop ? <LinesTable {...props} /> : <LinesCompact {...props} />;
+  const ref = useRef<HTMLDivElement>(null);
+  const width = useElementWidth(ref);
+  const wideWindow = useMediaQuery(INVOICE_TABLE_QUERY);
+  // Hasta medir el contenedor (primer render), la ventana decide.
+  const desktop = width == null ? wideWindow : width >= INVOICE_TABLE_MIN_WIDTH;
+  return (
+    <div ref={ref} className="min-w-0">
+      {desktop ? <LinesTable {...props} /> : <LinesCompact {...props} />}
+    </div>
+  );
+}
+
+/** Ancho de un elemento, al día con sus cambios de tamaño (null sin medir). */
+function useElementWidth(ref: RefObject<HTMLElement | null>): number | null {
+  const [width, setWidth] = useState<number | null>(null);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const observer = new ResizeObserver((entries) => {
+      const next = Math.round(entries[0]?.contentRect.width ?? 0);
+      setWidth((previous) => (previous === next ? previous : next));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  return width;
 }
 
 function useColumnLabels(columns: Props["columns"]) {
@@ -146,7 +175,7 @@ function LinesTable(props: Props) {
         <col className="w-[88px]" />
         <col className="w-[36px]" />
       </colgroup>
-      <thead className="sticky -top-5 z-10">
+      <thead className="sticky -top-3 z-10">
         <tr className="bg-op-surface">
           <th className={th} scope="col"><span className="sr-only">{t("invRowDetails")}</span></th>
           <th className={th + " text-left"} scope="col">{t("invTblItem")}</th>
@@ -289,7 +318,7 @@ function LinesCompact(props: Props) {
   const head = "font-mono text-[9px] tracking-[0.06em] uppercase text-op-muted truncate";
   return (
     <div data-testid="invoice-lines-compact">
-      <div className={"sticky -top-5 z-10 bg-op-surface border-b border-op-border py-1 pl-8 pr-1 " + COMPACT_GRID} aria-hidden="true">
+      <div className={"sticky -top-3 z-10 bg-op-surface border-b border-op-border py-1 pl-8 pr-1 " + COMPACT_GRID} aria-hidden="true">
         <span className={head + " text-right"}>{t("invTblQty")}</span>
         <span className={head}>{t("invTblUnit")}</span>
         <span className={head + " text-right"}>{t("invTblLineTotal")}</span>

@@ -10169,7 +10169,18 @@
     "impRowDistinct": "They're different",
     "simReasonPlural": "Singular or plural",
     "invNewPairExactName": "These two have the same name with another unit and can't be two ingredients: use just one or rename one of them.",
-    "impRowSameNameOtherUnit": "Another row in the file has the same name (“{name}”) with another unit: use just one or rename this one."
+    "impRowSameNameOtherUnit": "Another row in the file has the same name (“{name}”) with another unit: use just one or rename this one.",
+    "invReviewEvidenceHide": "Hide invoice",
+    "invReviewEvidenceShow": "Show invoice",
+    "invReviewEvidenceOpen": "Open in a new tab",
+    "invProgressPending": "{pending} of {total, plural, one {# decision pending} other {# decisions pending}}",
+    "invProgressNext": "Next pending",
+    "invProgressNewStep": "{count, plural, one {Confirm the new ingredient} other {Confirm the # new ingredients}}",
+    "invProgressDone": "All decided",
+    "invRecAckShort": "I checked the differences: save it as is",
+    "invRecRowsDiffer": "{count, plural, one {# row doesn't match} other {# rows don't match}}",
+    "invRecNoPrintedShort": "Invoice total not read",
+    "invNewColSource": "On the invoice"
   },
   "opDian": {
     "title": "DIAN electronic invoicing",

@@ -20,7 +20,7 @@ import {
 } from "@/lib/erp/invoiceReviewDecision";
 import { chooseInvoiceIngredient } from "@/lib/erp/invoiceReviewAlias";
 import { cleanIngredientName, findIngredientCandidates, VISIBLE_CANDIDATES } from "@/lib/erp/ingredientCandidates";
-import { inputCls, type IngredientRef } from "./shared";
+import { inputCls, NameField, type IngredientRef } from "./shared";
 import { ArchivedBadge, CandidateFacts, unitSymbols } from "./SimilarIngredientsNotice";
 
 type Props = {
@@ -95,11 +95,11 @@ export function InvoiceLineDecision({ line: l, catalog, ingredients, aiBusy, onC
   if (!l.pendingDecision) {
     return (
       <div data-testid="invoice-line-decision" data-decision-key={l.key} className={panel}
-        data-review-pending={warnings.length > 0 ? "" : undefined}>
+        data-review-pending={warnings.length > 0 ? `l:${l.key}` : undefined}>
         <label className="block text-xs font-medium" htmlFor={`new-name-${l.key}`}>{t("invDecideNewName")}</label>
         <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-2">
-          <input id={`new-name-${l.key}`} type="text" value={l.ingredientName} maxLength={120} className={inputCls}
-            onChange={(e) => onChange({ ingredientName: e.target.value, manuallySelected: true, aliasUnavailable: false })} />
+          <NameField id={`new-name-${l.key}`} value={l.ingredientName} maxLength={120} className={inputCls}
+            onChange={(ingredientName) => onChange({ ingredientName, manuallySelected: true, aliasUnavailable: false })} />
           <select value={l.measureKind} aria-label={t("invReviewMeasureKind")} className={inputCls + " sm:w-40"}
             onChange={(e) => onChange(chooseInvoiceIngredient(l, { id: null, name: l.ingredientName, measureKind: e.target.value as MeasureKind }))}>
             <option value="mass">{t("invReviewMeasureMass")}</option>
@@ -140,7 +140,7 @@ export function InvoiceLineDecision({ line: l, catalog, ingredients, aiBusy, onC
   }
 
   return (
-    <div data-testid="invoice-line-decision" data-decision-key={l.key} className={panel} data-review-pending="">
+    <div data-testid="invoice-line-decision" data-decision-key={l.key} className={panel} data-review-pending={`l:${l.key}`}>
       <div className="flex flex-wrap items-baseline gap-x-2">
         <p className="text-sm font-medium">{t("invDecideTitle")}</p>
         {l.sourceDescription && <p className="text-[11px] text-op-muted break-words">{t("invDecideSource", { text: l.sourceDescription })}</p>}

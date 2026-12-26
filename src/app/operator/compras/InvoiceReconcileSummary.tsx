@@ -80,21 +80,31 @@ export function InvoiceReconcileStatus({
   const gross = rows.find(row => row.key === "total") ?? rows.find(row => row.key === "payable");
   const diff = compared ? compared.computedCents - compared.printedCents! : 0;
   const otherDiffs = rows.filter(row => row !== compared && row.diffCents != null && row.diffCents !== 0).length;
+  // Solo con retenciones de verdad (no en $0) importa qué total se compara.
+  const hasRetentions = rows.some(row => row.key === "retentions" && ((row.printedCents ?? 0) !== 0 || row.computedCents !== 0));
   const nowrap = "whitespace-nowrap";
   return (
     <div data-testid="invoice-reconcile-status" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums">
-      <h3 id="inv-reconcile-title" className={"font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted " + nowrap}>
+      {/* Por debajo de 768 px la franja cabe en menos líneas sin el rótulo
+          (el lector de pantalla lo sigue leyendo). */}
+      <h3 id="inv-reconcile-title" className={"max-md:sr-only font-mono text-[10px] tracking-[0.15em] uppercase text-op-muted " + nowrap}>
         {t("invRecTitle")}
       </h3>
       {needsAck ? (
-        <span title={reasons.join(" · ") || undefined}
-          className={"px-2 h-5 inline-flex items-center rounded-full text-[10px] font-medium bg-[#C98A2E]/15 text-[#7F5A1F] " + nowrap}>
+        // Accionable (toque o teclado): abre el detalle con los motivos.
+        <button type="button" onClick={onToggle} aria-expanded={expanded} aria-controls={RECONCILE_DETAIL_ID}
+          title={reasons.join(" · ") || undefined}
+          className={"px-2 min-h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-op-warn/15 text-op-warn " + nowrap}>
           {t("invRecPending")}
-        </span>
+        </button>
       ) : compared && (
-        <span className={"px-2 h-5 inline-flex items-center rounded-full text-[10px] font-medium bg-[#2E7D32]/15 text-[#2E7D32] " + nowrap}>
+        <span className={"px-2 min-h-6 inline-flex items-center rounded-full text-[11px] font-medium bg-[#2E7D32]/15 text-[#2E7D32] " + nowrap}>
           {t("invRecAllMatch")}
         </span>
+      )}
+      {compared && hasRetentions && (
+        // Con retenciones: qué total se compara (antes o después de restarlas).
+        <span className={"text-op-muted " + nowrap}>{t("invRecComparing", { label: t(ROW_LABEL[compared.key]) })}</span>
       )}
       {compared ? (
         <>
@@ -119,7 +129,7 @@ export function InvoiceReconcileStatus({
           <span className={"text-op-muted " + nowrap}>{t("invRecNoPrintedShort")}</span>
         </>
       )}
-      {otherDiffs > 0 && <span className={"text-[#7F5A1F] " + nowrap}>{t("invRecRowsDiffer", { count: otherDiffs })}</span>}
+      {otherDiffs > 0 && <span className={"text-op-warn " + nowrap}>{t("invRecRowsDiffer", { count: otherDiffs })}</span>}
       {roundingSuggestion != null && (
         <button type="button" onClick={onUseRounding} className="text-[11px] font-medium text-terracotta hover:underline min-h-[28px]">
           {t("invRecUseRounding", { amount: signed(roundingSuggestion) })}
@@ -167,7 +177,7 @@ export function InvoiceReconcileDetail({
             <span role="columnheader" />
             {rows.map(row => (
               <span key={row.key} role="columnheader" title={t(ROW_LABEL[row.key])}
-                className={"text-right text-[10px] text-op-muted truncate" + (EMPHASIS.has(row.key) ? " font-medium text-op-text" : "")
+                className={"text-right text-[10px] leading-tight text-op-muted break-words" + (EMPHASIS.has(row.key) ? " font-medium text-op-text" : "")
                   + (AFTER_TOTAL.has(row.key) ? " border-l border-op-border" : "")}>
                 {t(ROW_LABEL[row.key])}
               </span>
@@ -213,7 +223,7 @@ export function InvoiceReconcileDetail({
           {rows.map(row => (
             <div key={row.key} role="row" className={"grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 py-0.5"
               + (EMPHASIS.has(row.key) ? " font-medium text-xs" : "") + (row.key === "payable" ? " border-t border-op-border" : "")}>
-              <span role="rowheader" className="truncate">{t(ROW_LABEL[row.key])}</span>
+              <span role="rowheader" className="break-words">{t(ROW_LABEL[row.key])}</span>
               <span role="cell" className="text-right text-op-muted whitespace-nowrap">
                 {row.printedCents == null ? t("invRecNotPrinted") : amount(row, row.printedCents)}
               </span>
@@ -233,7 +243,7 @@ export function InvoiceReconcileDetail({
           {printedTotal == null && <p>{t("invRecNoPrintedTotal")}</p>}
           {printedBasisNote && <p>{t(printedBasisNote)}</p>}
           {reasons.length > 0 && (
-            <ul className="list-disc pl-4 space-y-0.5 text-[#7F5A1F]">
+            <ul className="list-disc pl-4 space-y-0.5 text-op-warn">
               {reasons.map(reason => <li key={reason}>{reason}</li>)}
             </ul>
           )}
@@ -244,17 +254,19 @@ export function InvoiceReconcileDetail({
 }
 
 /** «Revisé las diferencias: guardarla así», en una línea junto a los botones. */
-export function InvoiceReconcileAck({ acked, onAck, warn, inputRef }: {
+export function InvoiceReconcileAck({ acked, onAck, warn, inputRef, isNextStep }: {
   acked: boolean;
   onAck: (acked: boolean) => void;
   /** Se intentó confirmar sin marcarla: resaltada. */
   warn: boolean;
+  /** Es lo único que falta: destino de «Siguiente pendiente». */
+  isNextStep: boolean;
   inputRef: RefObject<HTMLInputElement | null>;
 }) {
   const t = useTranslations("opErp");
   return (
-    <label className={"inline-flex items-center gap-2 rounded-lg border px-2.5 min-h-[36px] text-xs font-medium text-op-text cursor-pointer "
-      + (warn && !acked ? "border-terracotta bg-terracotta/10 ring-2 ring-terracotta/40" : "border-[#C98A2E]/35 bg-[#C98A2E]/10")}>
+    <label data-review-pending={isNextStep ? "ack" : undefined} className={"inline-flex items-center gap-2 rounded-lg border px-2.5 min-h-[36px] text-xs font-medium text-op-text cursor-pointer "
+      + (warn && !acked ? "border-terracotta bg-terracotta/10 ring-2 ring-terracotta/40" : "border-op-warn/35 bg-op-warn/10")}>
       <input ref={inputRef} type="checkbox" className="h-4 w-4 shrink-0 accent-ink" checked={acked}
         aria-describedby="inv-reconcile-title" onChange={event => onAck(event.target.checked)} />
       <span>{t("invRecAckShort")}</span>

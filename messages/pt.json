@@ -10180,7 +10180,13 @@
     "invRecAckShort": "Revisei as diferenças: salvar assim",
     "invRecRowsDiffer": "{count, plural, one {# linha não confere} other {# linhas não conferem}}",
     "invRecNoPrintedShort": "Total da fatura não lido",
-    "invNewColSource": "Na fatura"
+    "invNewColSource": "Na fatura",
+    "invProgressAckStep": "Marque que revisou as diferenças",
+    "invReviewConfirmClose": "Fechar a revisão? A fatura continua pendente, mas as alterações feitas aqui serão perdidas.",
+    "invReviewEvidenceUnavailable": "Não foi possível mostrar a fatura.",
+    "invRecComparing": "Comparado: {label}",
+    "invTblIvaRate": "% IVA",
+    "invTblIvaAmount": "Valor IVA"
   },
   "opDian": {
     "title": "Faturação eletrónica DIAN",

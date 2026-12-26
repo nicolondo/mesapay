@@ -350,7 +350,8 @@ test("dos líneas nuevas que parecen el mismo insumo: el bloque pregunta «uno s
 
   await pair.getByRole("button", { name: t.invNewPairOne, exact: true }).click();
   await expect(block.getByTestId("new-ingredients-pair")).toHaveCount(0);
-  await expect(block.getByTestId("new-ingredients-create")).toHaveText("Crear estos 3 insumos");
+  // Tres líneas, «uno solo» en la pimienta: se crean dos insumos, y así se dice.
+  await expect(block.getByTestId("new-ingredients-create")).toHaveText("Crear estos 2 insumos");
   await block.getByTestId("new-ingredients-create").click();
   const order = await confirm(page, upload.id);
   const ids = [...new Set(order.items.map((i) => i.ingredientId))];

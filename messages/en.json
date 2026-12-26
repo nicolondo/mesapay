@@ -10180,7 +10180,13 @@
     "invRecAckShort": "I checked the differences: save it as is",
     "invRecRowsDiffer": "{count, plural, one {# row doesn't match} other {# rows don't match}}",
     "invRecNoPrintedShort": "Invoice total not read",
-    "invNewColSource": "On the invoice"
+    "invNewColSource": "On the invoice",
+    "invProgressAckStep": "Confirm you checked the differences",
+    "invReviewConfirmClose": "Close the review? The invoice stays pending, but the changes you made here will be lost.",
+    "invReviewEvidenceUnavailable": "The invoice could not be displayed.",
+    "invRecComparing": "Compared: {label}",
+    "invTblIvaRate": "VAT %",
+    "invTblIvaAmount": "VAT amount"
   },
   "opDian": {
     "title": "DIAN electronic invoicing",

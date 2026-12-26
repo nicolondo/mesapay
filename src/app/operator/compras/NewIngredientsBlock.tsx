@@ -25,12 +25,13 @@ import {
   chooseCandidate,
   inNewBlock,
   markDistinctLines,
+  distinctNewIngredients,
   newBlockReady,
   newNameWarnings,
   sameAsLine,
   similarNewLines,
 } from "@/lib/erp/invoiceReviewDecision";
-import { inputCls, type IngredientRef } from "./shared";
+import { inputCls, NameField, type IngredientRef } from "./shared";
 import { ArchivedBadge, CandidateFacts, unitSymbols } from "./SimilarIngredientsNotice";
 import { searchIngredients } from "./InvoiceLineDecision";
 
@@ -52,10 +53,10 @@ type Props = {
  * desde 28rem, nombre, medida y buscador en una fila; desde 48rem, todo en
  * una fila con «en la factura» a la izquierda. El nombre completo cabe.
  */
-const ROW_GRID = "grid-cols-[minmax(0,1fr)_auto] @md:grid-cols-[minmax(0,1fr)_8.5rem_2.5rem] @md:items-center "
-  + "@3xl:grid-cols-[minmax(0,0.7fr)_minmax(0,1.4fr)_9rem_2.5rem]";
+const ROW_GRID = "grid-cols-1 @xs:grid-cols-[minmax(0,1fr)_2.5rem] @md:grid-cols-[minmax(0,1fr)_10.5rem_2.5rem] @md:items-center "
+  + "@3xl:grid-cols-[minmax(0,0.7fr)_minmax(0,1.4fr)_10.5rem_2.5rem]";
 /** Controles: altos para el dedo en el celular, compactos en escritorio. */
-const CONTROL = "w-full min-h-[44px] @md:min-h-0 @md:h-9 px-2.5 rounded-lg border border-op-border bg-op-bg text-sm "
+const CONTROL = "w-full min-h-[44px] @md:min-h-9 px-2.5 rounded-lg border border-op-border bg-op-bg text-sm "
   + "focus:outline-none focus:border-op-text/40";
 
 export function NewIngredientsBlock({ lines, catalog, ingredients, onChange, onConfirm, onRestore, nextStep = false }: Props) {
@@ -67,11 +68,14 @@ export function NewIngredientsBlock({ lines, catalog, ingredients, onChange, onC
   const pairs = similarNewLines(lines).filter((p) => rowKeys.has(p.a) || rowKeys.has(p.b));
   if (rows.length === 0) return null;
   const waiting = rows.length - ready.length;
+  // Insumos distintos (dos líneas «uno solo» crean uno), como lo que se crea.
+  const toCreate = distinctNewIngredients(rows);
+  const readyCount = distinctNewIngredients(ready);
   return (
     <section data-testid="new-ingredients-block" aria-labelledby="new-ingredients-title"
       className="@container scroll-mt-3 rounded-2xl border border-op-info/30 bg-op-info/[0.04] px-3 py-2.5 space-y-2">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-        <h3 id="new-ingredients-title" className="text-sm font-semibold">{t("invNewBlockTitle", { count: rows.length })}</h3>
+        <h3 id="new-ingredients-title" className="text-sm font-semibold">{t("invNewBlockTitle", { count: toCreate })}</h3>
         <p className="text-[11px] text-op-muted">{t("invNewBlockHint")}</p>
       </div>
       {pairs.length > 0 && (
@@ -81,7 +85,7 @@ export function NewIngredientsBlock({ lines, catalog, ingredients, onChange, onC
             const b = byKey.get(p.b);
             if (!a || !b) return null;
             return (
-              <li key={`${p.a}-${p.b}`} role="alert" data-testid="new-ingredients-pair" data-review-pending=""
+              <li key={`${p.a}-${p.b}`} role="alert" data-testid="new-ingredients-pair" data-review-pending={`p:${p.a}-${p.b}`}
                 className="scroll-mt-3 grid gap-1.5 @xl:grid-cols-[minmax(0,1fr)_auto] @xl:items-center rounded-r-lg border-l-[3px] border-terracotta bg-terracotta/[0.07] pl-2.5 pr-2 py-1.5">
                 <div className="min-w-0">
                   <p className="text-[11px] font-medium text-terracotta">{t(p.exactName ? "invNewPairExactName" : "invNewPairTitle")}</p>
@@ -111,7 +115,7 @@ export function NewIngredientsBlock({ lines, catalog, ingredients, onChange, onC
         </ul>
       )}
       <div aria-hidden="true"
-        className="hidden @3xl:grid @3xl:grid-cols-[minmax(0,0.7fr)_minmax(0,1.4fr)_9rem_2.5rem] gap-x-2 px-0.5 font-mono text-[10px] tracking-[0.08em] uppercase text-op-muted">
+        className="hidden @3xl:grid @3xl:grid-cols-[minmax(0,0.7fr)_minmax(0,1.4fr)_10.5rem_2.5rem] gap-x-2 px-0.5 font-mono text-[10px] tracking-[0.08em] uppercase text-op-muted">
         <span>{t("invNewColSource")}</span>
         <span>{t("invDecideNewName")}</span>
         <span>{t("invReviewMeasureKind")}</span>
@@ -127,10 +131,10 @@ export function NewIngredientsBlock({ lines, catalog, ingredients, onChange, onC
           <p className="text-[11px] text-op-muted mr-auto">{t("invNewBlockWaiting", { count: waiting })}</p>
         )}
         <button type="button" data-testid="new-ingredients-create" disabled={ready.length === 0}
-          data-review-pending={nextStep && ready.length > 0 ? "" : undefined}
+          data-review-pending={nextStep && ready.length > 0 ? "create" : undefined}
           onClick={() => onConfirm(ready.map((l) => l.key))}
           className="scroll-mt-3 mp-btn mp-btn--primary w-full @md:w-auto">
-          {t("invNewBlockCreate", { count: ready.length })}
+          {t("invNewBlockCreate", { count: readyCount })}
         </button>
       </div>
     </section>
@@ -169,7 +173,7 @@ function NewRow({ line: l, catalog, ingredients, onChange, onRestore }: {
 
   return (
     <li data-testid="new-ingredient-row" className={"grid gap-x-2 gap-y-1 py-1.5 px-0.5 " + ROW_GRID}>
-      <p className="col-span-2 @md:col-span-3 @3xl:col-span-1 text-xs text-op-muted break-words">
+      <p className="@xs:col-span-2 @md:col-span-3 @3xl:col-span-1 text-xs text-op-muted break-words">
         {l.sourceDescription && (
           <>
             <span className="@3xl:hidden">{t("invDecideSource", { text: l.sourceDescription })}</span>
@@ -177,26 +181,29 @@ function NewRow({ line: l, catalog, ingredients, onChange, onRestore }: {
           </>
         )}
       </p>
-      <input type="text" value={l.ingredientName} maxLength={120} className={"col-span-2 @md:col-span-1 " + CONTROL}
-        aria-label={t("invDecideNewName")} placeholder={t("invDecideNewName")} title={l.ingredientName}
-        onChange={(e) => onChange({ ingredientName: e.target.value, aliasUnavailable: false })} />
+      {/* Sin nombre no se puede crear: es un pendiente («Siguiente pendiente» llega aquí). */}
+      <NameField value={l.ingredientName} maxLength={120} className={"@xs:col-span-2 @md:col-span-1 " + CONTROL}
+        data-review-pending={l.ingredientName.trim() ? undefined : `w:${l.key}`}
+        aria-label={t("invDecideNewName")} placeholder={t("invDecideNewName")}
+        onChange={(ingredientName) => onChange({ ingredientName, aliasUnavailable: false })} />
       <select value={l.measureKind} aria-label={t("invReviewMeasureKind")} className={CONTROL + " px-2"}
         onChange={(e) => onChange(chooseInvoiceIngredient(l, { id: null, name: l.ingredientName, measureKind: e.target.value as MeasureKind }))}>
         <option value="mass">{t("invReviewMeasureMass")}</option>
         <option value="volume">{t("invReviewMeasureVolume")}</option>
         <option value="count">{t("invReviewMeasureCount")}</option>
       </select>
-      {/* Buscar un insumo existente: un icono en escritorio, el texto en el celular. */}
+      {/* Buscar un insumo existente: un icono junto a la medida; con el texto
+          solo en un bloque muy estrecho, en su propia fila. */}
       <button type="button" title={searchLabel} aria-expanded={searching}
-        className="justify-self-start @md:justify-self-center inline-flex items-center gap-1.5 min-h-[32px] @md:w-9 @md:h-9 @md:justify-center rounded-lg text-[11px] font-medium text-op-muted hover:text-op-text @md:hover:bg-op-bg"
+        className="justify-self-start @xs:justify-self-center inline-flex items-center gap-1.5 min-h-[32px] @xs:w-9 @xs:h-9 @xs:justify-center rounded-lg text-[11px] font-medium text-op-muted hover:text-op-text @xs:hover:bg-op-bg"
         onClick={() => { setSearching((value) => !value); setQuery(""); }}>
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
           {searching ? <path d="M6 6l12 12M18 6L6 18" /> : <><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></>}
         </svg>
-        <span className="@md:sr-only">{searchLabel}</span>
+        <span className="@xs:sr-only">{searchLabel}</span>
       </button>
       {warnings.length > 0 && (
-        <div role="alert" data-review-pending="" className="scroll-mt-3 col-span-full space-y-1 pb-0.5">
+        <div role="alert" data-review-pending={`w:${l.key}`} className="scroll-mt-3 col-span-full space-y-1 pb-0.5">
           <p className="text-xs font-medium text-terracotta">{t("invDecideNameWarning")}</p>
           {warnings.map((c) => (
             <div key={c.id} className="flex flex-col @xl:flex-row @xl:items-center gap-1.5 border-l-[3px] border-terracotta/60 pl-2.5">

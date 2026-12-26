@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { trapTabWithin, useDialogFocus } from "@/components/ui/focusTrap";
 import { fixReviewPriceAsTotal, resolveReviewInvoice, reviewLineQtyBase, type InvoiceReviewLine } from "@/lib/erp/invoiceReviewLine";
 import { prefillInvoiceDiscounts } from "@/lib/erp/invoiceDiscount";
 import { applyInvoiceSupplierMatch, resetInvoiceSupplier } from "@/lib/erp/invoiceReviewAlias";
@@ -9,8 +10,10 @@ import {
   applyAiDecision,
   applyServerSimilar,
   confirmNewBlock,
+  distinctNewIngredients,
   inNewBlock,
   newNameWarnings,
+  returnSimilarToBlock,
   similarNewLines,
   undecidedLines,
 } from "@/lib/erp/invoiceReviewDecision";
@@ -1727,8 +1730,15 @@ function InvoiceReviewSheet({
     return reasons;
   }, [reconcile.hasDifferences, extraction.taxColumns, manualColumns, lines, t]);
   const needsAck = reviewReasons.length > 0;
-  // The acknowledgement is for THESE differences: any new one asks again.
-  const ackKey = JSON.stringify([reconcile.rows.map((r) => [r.key, r.diffCents]), reviewReasons]);
+  // The acknowledgement is for THESE differences and THESE amounts: any new
+  // difference, and any edit of an amount (also moving a retention from one
+  // concept to another with the same total), asks again.
+  const ackKey = JSON.stringify([
+    reconcile.rows.map((r) => [r.key, r.diffCents]), reviewReasons,
+    [extras.incCents, extras.retefuenteCents, extras.reteIvaCents, extras.reteIcaCents, adjustmentCents],
+    resolved.lines.map((l) => (l ? [l.netCents, l.taxCents, l.incCents] : null)),
+    [resolved.orderDiscount.pct, resolved.orderDiscount.cents],
+  ]);
   const [ackedKey, setAckedKey] = useState<string | null>(null);
   const acked = ackedKey === ackKey;
   // Descuentos: avisos, nunca recálculos silenciosos del IVA impreso.
@@ -1747,7 +1757,9 @@ function InvoiceReviewSheet({
   const matchCounts = useMemo(() => {
     const existing = lines.filter((l) => l.ingredientId).length;
     const pending = lines.filter((l) => !l.ingredientId && l.pendingDecision).length;
-    return { existing, pending, toCreate: lines.length - existing - pending };
+    // Insumos que se crearán: dos líneas «uno solo» crean uno.
+    const toCreate = distinctNewIngredients(lines.filter((l) => !l.ingredientId && !l.pendingDecision));
+    return { existing, pending, toCreate };
   }, [lines]);
 
   // Sugerir retenciones con los conceptos activos del comercio (base
@@ -1788,7 +1800,7 @@ function InvoiceReviewSheet({
       // allocation, not an additional tax. Consume the unassigned balance.
       if (assigned > 0) setIncPesos(value => centsToPesosDigits(Math.max(0, pesosDigitsToCents(value) - assigned)));
     }
-    setLines((prev) =>
+    setLines((prev) => returnSimilarToBlock(
       prev.map((l) => {
         if (l.key !== key) return l;
         const base = (changes.qtyMode != null && changes.qtyMode !== l.qtyMode)
@@ -1804,7 +1816,7 @@ function InvoiceReviewSheet({
           ...(edited ? { discountFromInvoice: false, discountUnmatched: false } : {}),
           ...(resetTax || changed("taxAmount") ? { taxBeforeDiscount: false } : {}) };
       }),
-    );
+    ));
   }
 
   function removeLine(key: number) {
@@ -1893,44 +1905,86 @@ function InvoiceReviewSheet({
   const [newWarn, setNewWarn] = useState(false);
   const newBlockCount = lines.filter(inNewBlock).length;
 
-  // Progreso: cada par «parecen el mismo», cada línea por decidir y cada
-  // nombre nuevo con un parecido es una decisión. El total recuerda las ya
-  // tomadas para decir «3 de 7 decisiones pendientes».
-  const pendingDecisionIds = useMemo(() => {
+  // Progreso por etapas, con la MISMA validación que bloquea Confirmar:
+  // 1) decisiones (cada par «parecen el mismo», cada nombre nuevo vacío o con
+  //    un parecido y cada línea por decidir), «N de M decisiones pendientes»;
+  // 2) confirmar los insumos nuevos de su bloque;
+  // 3) marcar que se revisaron las diferencias con la factura.
+  // «Siguiente pendiente» recorre en orden lo de la etapa actual (lo que el
+  // contador cuenta) y termina en la casilla cuando es lo único que falta.
+  const blockPairs = useMemo(() => {
     const blockKeys = new Set(lines.filter(inNewBlock).map((l) => l.key));
-    return [
-      ...similarNewLines(lines).filter((p) => blockKeys.has(p.a) || blockKeys.has(p.b)).map((p) => `p:${p.a}-${p.b}`),
-      ...undecidedLines(lines, catalog).map((l) => `l:${l.key}`),
-      ...lines.filter((l) => blockKeys.has(l.key) && newNameWarnings(l, catalog).length > 0).map((l) => `w:${l.key}`),
-    ];
-  }, [lines, catalog]);
+    return similarNewLines(lines).filter((p) => blockKeys.has(p.a) || blockKeys.has(p.b));
+  }, [lines]);
+  const pendingDecisionIds = useMemo(() => [
+    ...blockPairs.map((p) => `p:${p.a}-${p.b}`),
+    ...lines.filter((l) => inNewBlock(l) && (!l.ingredientName.trim() || newNameWarnings(l, catalog).length > 0))
+      .map((l) => `w:${l.key}`),
+    ...undecidedLines(lines, catalog).map((l) => `l:${l.key}`),
+  ], [lines, catalog, blockPairs]);
   const [seenDecisionIds, setSeenDecisionIds] = useState<string[]>([]);
   const unseenDecisionIds = pendingDecisionIds.filter((id) => !seenDecisionIds.includes(id));
   if (unseenDecisionIds.length > 0) setSeenDecisionIds([...seenDecisionIds, ...unseenDecisionIds]);
-  const [hadNewBlock, setHadNewBlock] = useState(false);
-  if (newBlockCount > 0 && !hadNewBlock) setHadNewBlock(true);
-  const contentRef = useRef<HTMLDivElement>(null);
+  const newToCreate = distinctNewIngredients(lines.filter(inNewBlock));
+  const reviewStage: "decide" | "create" | "ack" | "done" = pendingDecisionIds.length > 0 ? "decide"
+    : newBlockCount > 0 ? "create" : needsAck && !acked ? "ack" : "done";
+  const [hadSteps, setHadSteps] = useState(false);
+  if (reviewStage !== "done" && !hadSteps) setHadSteps(true);
+  const dialogRef = useDialogFocus<HTMLDivElement>();
+  const lastTarget = useRef<{ id: string; index: number } | null>(null);
 
-  /** «Siguiente pendiente»: la próxima decisión (o crear los nuevos), con el foco. */
+  /** «Siguiente pendiente»: el siguiente destino de la etapa, en orden, con el foco. */
   function goToNextPending() {
-    const targets = [...(contentRef.current?.querySelectorAll<HTMLElement>("[data-review-pending]") ?? [])];
+    const targets = [...(dialogRef.current?.querySelectorAll<HTMLElement>("[data-review-pending]") ?? [])];
     if (targets.length === 0) return;
-    const current = targets.findIndex((el) => el.contains(document.activeElement));
-    const target = targets[(current + 1) % targets.length];
-    target.scrollIntoView({ block: "start", behavior: "smooth" });
-    const focusable = target.matches("button, input")
+    const ids = targets.map((el) => el.dataset.reviewPending ?? "");
+    const inside = targets.findIndex((el) => el.contains(document.activeElement));
+    const last = lastTarget.current;
+    const lastAt = last ? ids.indexOf(last.id) : -1;
+    // Tras el último visitado; si ya se resolvió, el que ocupa ahora su lugar.
+    const index = inside >= 0 ? (inside + 1) % targets.length
+      : lastAt >= 0 ? (lastAt + 1) % targets.length
+        : last ? (last.index < targets.length ? last.index : 0) : 0;
+    const target = targets[index];
+    lastTarget.current = { id: ids[index], index };
+    target.scrollIntoView({ block: target.closest('[data-testid="invoice-review-footer"]') ? "nearest" : "start", behavior: "smooth" });
+    const focusable = target.matches("button, input, textarea, select")
       ? target
-      : target.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled)");
+      : target.querySelector<HTMLElement>("input:not(:disabled), textarea:not(:disabled), button:not(:disabled)");
     focusable?.focus({ preventScroll: true });
   }
 
   // Pie: el detalle «Factura vs MESAPAY» se ve de entrada solo en ventanas
-  // altas; en las bajas es una franja con «Ver detalle».
+  // altas, dentro del pie; en las bajas es una capa sobre las líneas (con su
+  // propio scroll) que nunca empuja ni tapa la casilla ni los botones.
   const tallWindow = useMediaQuery("(min-width: 768px) and (min-height: 880px)");
   const [detailChoice, setDetailChoice] = useState<boolean | null>(null);
   const detailOpen = detailChoice ?? tallWindow;
   const [ackWarn, setAckWarn] = useState(false);
   const ackRef = useRef<HTMLInputElement>(null);
+  // Un aviso deja de mostrarse en cuanto desaparece su causa.
+  const staleErr = err != null && (
+    (err === t("invRecAckRequired") && (!needsAck || acked))
+    || (err === t("invDecideErrServer") && undecidedCount === 0)
+    || ((err === t("invNewErrUnconfirmed") || err === t("invNewErrPairs")) && newBlockCount === 0)
+    || (err === t("invLineUnallocatedConsumption") && !unallocatedConsumption));
+  const shownErr = staleErr ? null : err;
+
+  /** Escape: cierra la capa del detalle; si no hay, pregunta antes de cerrar. */
+  function onDialogKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    trapTabWithin(event);
+    if (event.key !== "Escape" || event.defaultPrevented || busyRef.current) return;
+    event.preventDefault();
+    if (detailOpen && !tallWindow) {
+      setDetailChoice(false);
+      return;
+    }
+    if (window.confirm(t("invReviewConfirmClose"))) closeReview();
+  }
+
+  // La factura: si no hay archivo o no carga, se dice en vez de dejar un hueco.
+  const [evidenceFailed, setEvidenceFailed] = useState(false);
+  const hasEvidence = fileUrl.trim() !== "";
 
   function focusNewBlock() {
     requestAnimationFrame(() => {
@@ -2175,13 +2229,16 @@ function InvoiceReviewSheet({
     }
   }
 
-  // La factura: imagen (clic → otra pestaña) o PDF.
-  const evidenceMedia = (mediaClass: string) => isPdf ? (
+  // La factura: imagen (clic → otra pestaña) o PDF. Si no carga, se dice.
+  const evidenceMedia = (mediaClass: string) => evidenceFailed ? (
+    <p role="status" className="p-4 text-xs text-op-muted">{t("invReviewEvidenceUnavailable")}</p>
+  ) : isPdf ? (
     <iframe src={fileUrl} title={t("invReviewImageAlt")} className={mediaClass} />
   ) : (
     <a href={fileUrl} target="_blank" rel="noopener noreferrer" className="block min-h-0">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={fileUrl} alt={t("invReviewImageAlt")} className={`${mediaClass} object-contain`} />
+      <img src={fileUrl} alt={t("invReviewImageAlt")} className={`${mediaClass} object-contain`}
+        onError={() => setEvidenceFailed(true)} />
     </a>
   );
 
@@ -2191,9 +2248,17 @@ function InvoiceReviewSheet({
       className="fixed inset-0 z-50 bg-ink/40 flex items-end md:items-center justify-center p-0 md:p-4"
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={t("invReviewTitle")}
+        // El foco entra al abrir, el Tab da la vuelta dentro y vuelve a quien
+        // lo abrió al cerrar; Escape pregunta antes de perder lo revisado.
+        tabIndex={-1}
+        onKeyDown={onDialogKeyDown}
+        // Sin anillo en el contenedor (el foco de entrada es programático; los
+        // controles conservan el suyo): la regla global sin capa ganaba a outline-none.
+        style={{ outline: "none" }}
         // Aprovecha el alto de la ventana: en un portátil bajo cada línea cuenta.
         className="w-full md:max-w-3xl lg:max-w-[1880px] bg-op-surface rounded-t-3xl md:rounded-3xl border border-op-border max-h-[92dvh] md:max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
@@ -2201,16 +2266,17 @@ function InvoiceReviewSheet({
         {/* Cabecera baja: título, progreso de las decisiones, la factura y la ✕. */}
         <div className={scrollDialogStickyHeaderOpCompact}>
           <h2 className="font-display text-xl md:text-2xl leading-tight">{t("invReviewTitle")}</h2>
-          {(sidePane || pendingDecisionIds.length > 0 || newBlockCount > 0 || hadNewBlock || seenDecisionIds.length > 0) && (
-            <div className="order-last basis-full md:order-none md:basis-auto md:flex-1 flex flex-wrap items-center md:justify-end gap-2 min-w-0">
+          {((sidePane && hasEvidence) || reviewStage !== "done" || hadSteps) && (
+            <div className="max-sm:order-last max-sm:basis-full sm:flex-1 flex flex-wrap items-center sm:justify-end gap-2 min-w-0">
               <InvoiceReviewProgress
+                stage={reviewStage}
                 pending={pendingDecisionIds.length}
                 total={seenDecisionIds.length}
-                newToConfirm={pendingDecisionIds.length === 0 ? newBlockCount : 0}
-                done={seenDecisionIds.length > 0 || hadNewBlock}
+                newToConfirm={newToCreate}
+                hadSteps={hadSteps}
                 onNext={goToNextPending}
               />
-              {sidePane && (
+              {sidePane && hasEvidence && (
                 <button type="button" onClick={toggleEvidence} aria-pressed={evidenceOpen}
                   className="mp-btn mp-btn--secondary mp-btn--sm whitespace-nowrap">
                   {evidenceOpen ? t("invReviewEvidenceHide") : t("invReviewEvidenceShow")}
@@ -2229,9 +2295,12 @@ function InvoiceReviewSheet({
           </button>
         </div>
 
-        {/* Cuerpo: un solo scroll (las líneas) y, desde lg, la factura fija al lado. */}
-        <div className="flex-1 min-h-0 flex">
-        <div ref={contentRef} data-testid="invoice-review-content" className={`${scrollDialogBodyScroll} min-w-0 px-4 md:px-5 pt-3 pb-5`}>
+        {/* Cuerpo: un solo scroll (las líneas) y, desde lg, la factura fija al
+            lado. En ventanas bajas «Ver detalle» se abre como capa aquí. */}
+        <div className="relative flex-1 min-h-0 flex">
+        {/* `relative`: los textos solo para lectores de pantalla (absolutos) de
+            filas lejanas quedan dentro del scroll y no estiran el diálogo. */}
+        <div data-testid="invoice-review-content" className={`${scrollDialogBodyScroll} relative min-w-0 px-4 md:px-5 pt-3 pb-5`}>
         <fieldset disabled={busy} className="min-w-0 space-y-4">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <p className="text-[11px] text-op-muted flex-1 min-w-[16rem]">{t("invReviewHint")}</p>
@@ -2257,9 +2326,9 @@ function InvoiceReviewSheet({
           )}
         </div>
 
-        <div className={sidePane ? "" : "grid md:grid-cols-2 gap-4 items-start"}>
+        <div className={sidePane || !hasEvidence ? "" : "grid md:grid-cols-2 gap-4 items-start"}>
           {/* Evidencia en el celular y la tableta: arriba, plegable. */}
-          {!sidePane && (
+          {!sidePane && hasEvidence && (
             <div data-testid="invoice-evidence" className="order-1 md:order-2 md:sticky md:top-0 md:self-start z-[1] min-w-0">
               <button
                 type="button"
@@ -2405,7 +2474,7 @@ function InvoiceReviewSheet({
           </div>
 
           <NewIngredientsBlock lines={lines} catalog={catalog} ingredients={ingredients}
-            onChange={updateLine} onRestore={restoreIngredient} nextStep={pendingDecisionIds.length === 0}
+            onChange={updateLine} onRestore={restoreIngredient} nextStep={reviewStage === "create"}
             onConfirm={(keys) => setLines((previous) => confirmNewBlock(previous, new Set(keys)))} />
 
           <InvoiceReviewLines
@@ -2614,22 +2683,41 @@ function InvoiceReviewSheet({
         </fieldset>
         </div>
 
-        {/* Escritorio: la factura fija al lado, sin scroll propio. */}
-        {sidePane && evidenceOpen && (
-          <aside data-testid="invoice-evidence" aria-label={t("invReviewImageAlt")}
+        {/* Escritorio: la factura fija al lado, sin scroll propio. Oculta se
+            queda montada (un PDF conserva su página al volver a mostrarlo). */}
+        {sidePane && hasEvidence && (
+          <aside data-testid="invoice-evidence" aria-label={t("invReviewImageAlt")} hidden={!evidenceOpen}
             className="w-[clamp(280px,30%,480px)] shrink-0 flex flex-col gap-2 border-l border-op-border bg-op-bg/40 p-3">
             <div className="flex-1 min-h-0 flex flex-col rounded-xl border border-op-border overflow-hidden bg-op-bg [&>*]:flex-1 [&>*]:min-h-0">
               {evidenceMedia("w-full h-full")}
             </div>
-            <a
-              href={fileUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-center text-xs font-medium text-op-muted hover:text-ink"
-            >
-              {isPdf ? t("invReviewViewPdf") : t("invReviewEvidenceOpen")}
-            </a>
+            {!evidenceFailed && (
+              <a
+                href={fileUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-center text-xs font-medium text-op-muted hover:text-op-text"
+              >
+                {isPdf ? t("invReviewViewPdf") : t("invReviewEvidenceOpen")}
+              </a>
+            )}
           </aside>
+        )}
+
+        {/* Ventanas bajas: «Factura vs MESAPAY» completo como capa sobre las
+            líneas, acotada al alto del cuerpo y con su propio scroll; el pie
+            (casilla y botones) sigue a la vista. */}
+        {detailOpen && !tallWindow && (
+          <div data-testid="invoice-reconcile-layer"
+            className="absolute inset-x-0 bottom-0 z-30 max-h-full overflow-y-auto border-t border-op-border bg-op-surface px-4 md:px-5 py-2.5 shadow-[0_-12px_24px_-12px_rgba(0,0,0,0.35)]">
+            <InvoiceReconcileDetail
+              rows={reconcile.rows}
+              currency={currency}
+              reasons={reviewReasons}
+              adjustmentCents={adjustmentCents}
+              onClearRounding={() => setAdjustmentCents(0)}
+            />
+          </div>
         )}
         </div>
 
@@ -2641,7 +2729,7 @@ function InvoiceReviewSheet({
           data-testid="invoice-review-footer"
           className="min-w-0 shrink-0 border-t border-op-border bg-op-surface px-4 md:px-5 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] md:pb-2.5 space-y-1.5 shadow-[0_-10px_18px_-14px_rgba(0,0,0,0.35)]"
         >
-          {detailOpen && (
+          {detailOpen && tallWindow && (
             <InvoiceReconcileDetail
               rows={reconcile.rows}
               currency={currency}
@@ -2657,7 +2745,7 @@ function InvoiceReviewSheet({
           {newWarn && newBlockCount > 0 && undecidedCount === 0 && (
             <div role="alert" className="text-xs text-danger">{t("invNewErrPending", { count: newBlockCount })}</div>
           )}
-          {err && <div role="alert" className="text-xs text-danger">{err}</div>}
+          {shownErr && <div role="alert" className="text-xs text-danger">{shownErr}</div>}
           {duplicate && (
             <DuplicateDocumentAlert
               code={duplicate.code}
@@ -2670,8 +2758,8 @@ function InvoiceReviewSheet({
               }}
             />
           )}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <div className="min-w-0 flex-1 basis-[20rem]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <div className="min-w-0 flex-1 basis-[18rem]">
               <InvoiceReconcileStatus
                 rows={reconcile.rows}
                 currency={currency}
@@ -2687,6 +2775,7 @@ function InvoiceReviewSheet({
               <InvoiceReconcileAck
                 acked={acked}
                 warn={ackWarn}
+                isNextStep={reviewStage === "ack"}
                 inputRef={ackRef}
                 onAck={(value) => {
                   setAckedKey(value ? ackKey : null);
@@ -2697,12 +2786,12 @@ function InvoiceReviewSheet({
                 }}
               />
             )}
-            <div className="flex items-center gap-2 w-full md:w-auto md:ml-auto">
+            <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto sm:ml-auto">
               <button
                 type="button"
                 onClick={discard}
                 disabled={busy}
-                className="mr-auto md:mr-0 min-h-[44px] px-3 rounded-full text-sm font-medium text-danger hover:bg-danger/10 disabled:opacity-40 whitespace-nowrap"
+                className="mr-auto sm:mr-0 min-h-[44px] px-3 rounded-full text-sm font-medium text-danger hover:bg-danger/10 disabled:opacity-40 whitespace-nowrap"
               >
                 {t("invReviewDiscard")}
               </button>

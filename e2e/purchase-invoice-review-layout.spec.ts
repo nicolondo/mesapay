@@ -61,6 +61,18 @@ const LOW = [
   { width: 1024, height: 700 },
 ];
 const MOBILE = { width: 390, height: 800 };
+/** 1366×768 con zoom del navegador (110 %, 125 %, 150 %): el alto útil en píxeles CSS. */
+const ZOOM = [
+  { width: 1242, height: 698 },
+  { width: 1093, height: 614 },
+  { width: 911, height: 512 },
+];
+/** Celular apaisado y uno muy chico. */
+const ODD = [
+  { width: 844, height: 390 },
+  { width: 667, height: 375 },
+  { width: 320, height: 568 },
+];
 const TALL = [
   { width: 1920, height: 950 },
   { width: 820, height: 1100 },
@@ -86,16 +98,18 @@ const LINES: Line[] = [
   ["AGUA CON GAS 600 ML", 24, "un", 2_300, 19],
   ["SODA BRETAÑA 300 ML", 24, "un", 2_100, 19],
   ["GASEOSA GINGER ALE 350 ML", 24, "un", 2_400, 19],
-  ["QUESO AZUL X KG", 2, "kg", 98_000, 0],
+  ["QUESO AZUL X KG", 12.5, "kg", 98_000, 0],
   ["JUGO DE NARANJA NATURAL 1 LT", 6, "un", 9_800, 19],
   ["PIMIENTA GUAYABITA", 1, "kg", 38_000, 5],
   ["PIMIENTA GUAYAVITA", 1, "kg", 38_000, 5],
-  ["AZUCAR BLANCA X KG", 10, "kg", 4_300, 5],
-  ["SAL MARINA X KG", 5, "kg", 3_900, 0],
+  ["AZUCAR BLANCA X KG", 1250, "g", 4.3, 5],
+  ["SAL MARINA X KG", 1234.5, "kg", 39, 0],
   ["ACEITE DE GIRASOL 3 LT", 2, "un", 36_500, 19],
-  ["LIMONES TAHITI X KG", 8, "kg", 5_200, 0],
+  ["LIMONES TAHITI X KG", 1250, "g", 10, 19],
   ["ARROZ BLANCO X KG", 10, "kg", 4_100, 0],
-  ["HIELO EN CUBOS BOLSA 2 KG", 20, "un", 4_500, 19],
+  // 6 cifras de cantidad y el mayor importe que admite una línea (centavos
+  // en entero de 32 bits: hasta $21.474.836,47), con centavos: 11,109,805.44.
+  ["HIELO EN CUBOS BOLSA 2 KG", 123456, "un", 89.99, 0],
   ["HUEVOS AA X 30", 2, "un", 18_900, 0],
   ["BOLSA BASURA NEGRA 90X110", 4, "un", 12_300, 19],
   ["TOALLA DE COCINA X 6", 3, "un", 14_200, 19],
@@ -111,6 +125,10 @@ type Measure = {
   nestedScrollers: number; visibleItems: number | null; horizontalOverflow: boolean;
   /** Nombres de insumos nuevos que no caben en su campo. */
   truncatedNames: string[];
+  /** Campos, números y nombres de las líneas que no caben en su caja. */
+  clipped: string[];
+  /** Lo que sobra en la raíz del diálogo (debe ser 0). */
+  rootOverflow: number;
   /** Importes, chips y botones de la cabecera y el pie partidos en dos líneas. */
   wrapped: string[];
 };
@@ -166,9 +184,9 @@ async function setup(page: Page) {
   });
   expect(login.ok()).toBe(true);
 
-  async function openInvoice() {
-    const lines = LINES.map(([description, quantity, unit, unitPesos, taxPct]) => ({
-      description, quantity, unit, unitPriceCents: unitPesos * 100, lineTotalCents: unitPesos * 100 * quantity,
+  async function openInvoice(options: { lines?: Line[]; extraCents?: number; fileUrl?: string } = {}) {
+    const lines = (options.lines ?? LINES).map(([description, quantity, unit, unitPesos, taxPct]) => ({
+      description, quantity, unit, unitPriceCents: Math.round(unitPesos * 100), lineTotalCents: Math.round(unitPesos * 100 * quantity),
       taxPct: String(taxPct), confidence: 1, lineTotalTaxBasis: "net" as const, unitPriceTaxBasis: "net" as const, lineIncCents: 0,
     }));
     const subtotal = lines.reduce((sum, l) => sum + l.lineTotalCents, 0);
@@ -176,10 +194,10 @@ async function setup(page: Page) {
     const extraction = {
       documentType: "factura", supplierNit: supplier.taxId, supplierName: supplier.name,
       supplierInvoiceNumber: `FE-${randomUUID().slice(0, 6).toUpperCase()}`, issueDate: "2026-12-20", currency: "COP",
-      lines, invoiceSubtotalCents: subtotal, invoiceTaxCents: tax, invoiceTotalCents: subtotal + tax + PRINTED_EXTRA_CENTS,
+      lines, invoiceSubtotalCents: subtotal, invoiceTaxCents: tax, invoiceTotalCents: subtotal + tax + (options.extraCents ?? PRINTED_EXTRA_CENTS),
       invoiceIncCents: 0, retefuenteCents: 0, reteIvaCents: 0, reteIcaCents: 0, confidence: 1, notes: "",
     };
-    const upload = await db.purchaseInvoiceUpload.create({ data: { restaurantId: restaurant.id, fileUrl: "/review-invoice.png", extraction } });
+    const upload = await db.purchaseInvoiceUpload.create({ data: { restaurantId: restaurant.id, fileUrl: options.fileUrl ?? "/review-invoice.png", extraction } });
     const read = await page.request.get(`/api/operator/purchase-invoices/${upload.id}`);
     expect(read.status()).toBe(200);
     const body = await read.json() as { upload: { fileUrl: string; extraction: unknown }; match: { lines: { decision?: string }[] } };
@@ -240,6 +258,8 @@ async function measure(page: Page, vp: Viewport): Promise<Measure> {
       return { top, bottom };
     };
     body.scrollTop = 0;
+    // La raíz del diálogo no desplaza nada (si desplaza, la cabecera se va).
+    const rootOverflow = dialog.scrollHeight - dialog.clientHeight;
     const area = usefulArea();
     const box = dialog.getBoundingClientRect();
     const header = dialog.querySelector<HTMLElement>("h2")?.closest<HTMLElement>("div, header");
@@ -260,8 +280,38 @@ async function measure(page: Page, vp: Viewport): Promise<Measure> {
       body.scrollTop = 0;
     }
     // Nombres completos: el texto del campo cabe sin desplazarse.
-    const truncatedNames = [...dialog.querySelectorAll<HTMLInputElement>('[data-testid="new-ingredient-row"] input[type="text"]')]
-      .filter((input) => input.scrollWidth > input.clientWidth + 1).map((input) => input.value);
+    const truncatedNames = [...dialog.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      '[data-testid="new-ingredient-row"] input[type="text"], [data-testid="new-ingredient-row"] textarea')]
+      .filter((input) => input.scrollWidth > input.clientWidth + 1 || input.scrollHeight > input.clientHeight + 1).map((input) => input.value);
+    // Ningún campo, número ni nombre de las líneas recortado: los inputs por
+    // scrollWidth, los select por el ancho del texto elegido (con la flecha),
+    // y los textos de cifras o con «truncate» por su caja.
+    (document.activeElement as HTMLElement | null)?.blur();
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    const clipped: string[] = [];
+    const rows = dialog.querySelectorAll<HTMLElement>('[data-testid="invoice-review-line"], [data-testid="new-ingredient-row"]');
+    for (const row of rows) {
+      for (const field of row.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input:not([type=checkbox]), select")) {
+        if (field.offsetParent === null) continue;
+        const cs = getComputedStyle(field);
+        if (field instanceof HTMLSelectElement) {
+          ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+          const text = field.options[field.selectedIndex]?.text ?? "";
+          const room = field.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 20;
+          if (ctx.measureText(text).width > room + 0.5) clipped.push(`select «${text}» (${field.getAttribute("aria-label")})`);
+        } else if (field.scrollWidth > field.clientWidth + 1) {
+          clipped.push(`campo «${field.value}» (${field.getAttribute("aria-label")})`);
+        }
+      }
+      for (const area of row.querySelectorAll<HTMLTextAreaElement>("textarea")) {
+        if (area.offsetParent !== null && (area.scrollHeight > area.clientHeight + 1 || area.scrollWidth > area.clientWidth + 1)) {
+          clipped.push(`nombre «${area.value}»`);
+        }
+      }
+      for (const el of row.querySelectorAll<HTMLElement>("[data-numeric], .truncate")) {
+        if (el.offsetParent !== null && el.scrollWidth > el.clientWidth + 1) clipped.push(`texto «${el.textContent?.trim()}»`);
+      }
+    }
     // Sin saltos de línea en importes, chips y botones de la cabecera y el pie.
     // Líneas del TEXTO (no de los iconos): fondos distintos de sus rectángulos.
     const lines = (el: Element) => {
@@ -292,7 +342,9 @@ async function measure(page: Page, vp: Viewport): Promise<Measure> {
       visibleItems,
       horizontalOverflow: dialog.scrollWidth > dialog.clientWidth + 1 || body.scrollWidth > body.clientWidth + 1,
       truncatedNames,
+      clipped,
       wrapped,
+      rootOverflow,
     };
   }, { title: t.invReviewTitle, vp });
 }
@@ -339,6 +391,13 @@ async function shots(page: Page, vp: Viewport) {
   }
   await body.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await page.screenshot({ animations: "disabled", path: path.join(SHOTS, `${name}-4-final.png`) });
+  // «Ver detalle» abierto: la casilla y los botones siguen a la vista.
+  const show = dialog(page).getByTestId("invoice-review-footer").getByRole("button", { name: t.invRecShowDetail, exact: true });
+  if (await show.count()) {
+    await show.click();
+    await page.screenshot({ animations: "disabled", path: path.join(SHOTS, `${name}-5-detalle-abierto.png`) });
+    await dialog(page).getByTestId("invoice-review-footer").getByRole("button", { name: t.invRecHideDetail, exact: true }).click();
+  }
   await body.evaluate((el) => { el.scrollTop = 0; el.removeAttribute("data-shot-scroller"); });
 }
 
@@ -362,10 +421,19 @@ test("portátil bajo: el contenido manda, el pie es una franja y se ven varias d
     await expect(dialog(page).getByTestId("new-ingredients-pair")).toHaveCount(3);
   }
 
-  const sizes = mobile ? [MOBILE] : [...LOW, ...TALL];
+  const sizes = mobile ? [MOBILE] : [...LOW, ...TALL, ...ZOOM, ...ODD];
   const rows: Measure[] = [];
   for (const vp of sizes) rows.push(await measure(page, vp));
   report(rows);
+  const table = dialog(page).getByTestId("invoice-reconcile-detail");
+  if (!mobile) {
+    // En una ventana alta la tabla completa se ve de entrada; en una baja, no
+    // (antes de las capturas, que la abren y cierran).
+    await page.setViewportSize(TALL[0]);
+    await expect(table).toBeVisible();
+    await page.setViewportSize(LOW[0]);
+    await expect(table).toHaveCount(0);
+  }
   for (const vp of sizes) await shots(page, vp);
   if (MEASURE_ONLY) return;
 
@@ -374,6 +442,8 @@ test("portátil bajo: el contenido manda, el pie es una franja y se ven varias d
     expect.soft(row.nestedScrollers, `${row.viewport}: un solo scroll principal`).toBe(0);
     // En el celular un nombre de 44 letras no cabe en 390 px (se informa, no se exige).
     if (!mobile) expect.soft(row.truncatedNames, `${row.viewport}: nombres completos`).toEqual([]);
+    expect.soft(row.clipped, `${row.viewport}: ninguna cifra, unidad ni nombre recortado`).toEqual([]);
+    expect.soft(row.rootOverflow, `${row.viewport}: la raíz del diálogo no desplaza`).toBeLessThanOrEqual(1);
     expect.soft(row.wrapped, `${row.viewport}: sin saltos de línea en importes, chips y botones`).toEqual([]);
   }
   if (mobile) {
@@ -391,13 +461,6 @@ test("portátil bajo: el contenido manda, el pie es una franja y se ven varias d
 
   // Pie plegado: una franja con el estado y «Ver detalle» para la tabla completa.
   const footer = dialog(page).getByTestId("invoice-review-footer");
-  const table = footer.getByRole("table");
-  if (!mobile) {
-    // En una ventana alta la tabla completa se ve de entrada; en una baja, no.
-    await page.setViewportSize(TALL[0]);
-    await expect(table).toBeVisible();
-    await page.setViewportSize(LOW[0]);
-  }
   await expect(footer.getByTestId("invoice-reconcile-status")).toContainText(t.invRecPending);
   await expect(table).toHaveCount(0);
   await press(footer.getByRole("button", { name: t.invRecShowDetail, exact: true }));
@@ -412,11 +475,29 @@ test("portátil bajo: el contenido manda, el pie es una franja y se ven varias d
   await expect(evidence.getByRole("img", { name: t.invReviewImageAlt })).toBeVisible();
   const before = await dialog(page).getByTestId("invoice-review-content").evaluate((el) => el.clientWidth);
   await press(dialog(page).getByRole("button", { name: t.invReviewEvidenceHide, exact: true }));
-  await expect(evidence.getByRole("img", { name: t.invReviewImageAlt })).toHaveCount(0);
+  await expect(evidence).toBeHidden();
   const after = await dialog(page).getByTestId("invoice-review-content").evaluate((el) => el.clientWidth);
   expect(after).toBeGreaterThan(before + 200);
+  // Sin la factura al lado, la tabla de una fila por ítem: tampoco recorta
+  // nada y el estado no pisa «Quitar línea».
+  await expect(dialog(page).getByTestId("invoice-lines-table")).toBeVisible();
+  const tableMeasure = await measure(page, LOW[0]);
+  expect(tableMeasure.clipped, "tabla a 1366×625: nada recortado").toEqual([]);
+  expect(await statusOverRemove(page), "tabla: el estado no pisa «Quitar línea»").toEqual([]);
   await press(dialog(page).getByRole("button", { name: t.invReviewEvidenceShow, exact: true }));
   await expect(evidence.getByRole("img", { name: t.invReviewImageAlt })).toBeVisible();
+
+  // «Ver detalle» abierto en ventanas bajas, apaisadas y con zoom: la casilla
+  // y los tres botones siguen a la vista y sin tapar.
+  for (const vp of [LOW[0], LOW[1], LOW[3], ZOOM[1], ZOOM[2], ...ODD]) {
+    await page.setViewportSize(vp);
+    const show = footer.getByRole("button", { name: t.invRecShowDetail, exact: true });
+    if (await show.count()) await press(show);
+    await expect(table).toBeVisible();
+    expect(await actionsReachable(page), `${vp.width}×${vp.height} con el detalle abierto`).toEqual([]);
+    expect(await clippedTexts(page), `${vp.width}×${vp.height}: nada recortado con el detalle abierto`).toEqual([]);
+    await press(footer.getByRole("button", { name: t.invRecHideDetail, exact: true }));
+  }
 });
 
 test("recorre todas las decisiones con el progreso a la vista y guarda con la casilla", async ({ page }) => {
@@ -426,12 +507,25 @@ test("recorre todas las decisiones con el progreso a la vista y guarda con la ca
   const { upload } = await f.openInvoice();
   const d = dialog(page);
   const progress = d.getByTestId("invoice-review-progress");
+  const next = progress.getByRole("button", { name: t.invProgressNext, exact: true });
   await expect(progress).toContainText("7 de 7 decisiones pendientes");
+  // El foco entra al diálogo al abrirlo.
+  await expect.poll(() => page.evaluate((title) => !!document.activeElement?.closest(`[role="dialog"][aria-label="${title}"]`), t.invReviewTitle)).toBe(true);
   await shotStep(page, "a-progreso");
 
-  // «Siguiente pendiente» lleva a la primera decisión, visible y con el foco.
-  await press(progress.getByRole("button", { name: t.invProgressNext, exact: true }));
-  await expectFocusVisible(page);
+  // «Siguiente pendiente» avanza en orden: 7 destinos distintos (3 pares,
+  // 4 líneas) y vuelve al primero; con el ratón y con el teclado.
+  const visited: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    if (i % 2 === 0) await press(next);
+    else { await next.focus(); await page.keyboard.press("Enter"); }
+    await expectFocusVisible(page);
+    visited.push(await page.evaluate(() => (document.activeElement?.closest("[data-review-pending]") as HTMLElement | null)?.dataset.reviewPending ?? ""));
+  }
+  expect(new Set(visited.slice(0, 7)).size, visited.join(" ")).toBe(7);
+  expect(visited.slice(0, 3).every((id) => id.startsWith("p:"))).toBe(true);
+  expect(visited.slice(3, 7).every((id) => id.startsWith("l:"))).toBe(true);
+  expect(visited[7]).toBe(visited[0]);
 
   // Pares que parecen el mismo: uno solo (aguardiente) y dos distintos.
   const pairs = d.getByTestId("new-ingredients-pair");
@@ -445,10 +539,10 @@ test("recorre todas las decisiones con el progreso a la vista y guarda con la ca
   await expect(pairs).toHaveCount(0);
   await expect(progress).toContainText("4 de 7 decisiones pendientes");
 
-  // Las 4 líneas por decidir, una tras otra con «Siguiente pendiente».
+  // Las 4 líneas por decidir.
   const panels = d.getByTestId("invoice-line-decision");
   await expect(panels).toHaveCount(4);
-  await press(progress.getByRole("button", { name: t.invProgressNext, exact: true }));
+  await press(next);
   await expectFocusVisible(page);
   await press(panels.filter({ hasText: "ANGELICA" }).getByTestId("invoice-candidate").filter({ hasText: f.wine.name }));
   await press(panels.filter({ hasText: "SERVILLETAS" }).getByTestId("invoice-candidate").filter({ hasText: f.napkin.name }));
@@ -457,28 +551,52 @@ test("recorre todas las decisiones con el progreso a la vista y guarda con la ca
   await expect(panels).toHaveCount(1);
   await press(panels.filter({ hasText: "LIMONES" }).getByTestId("invoice-candidate").filter({ hasText: f.lemon.name }));
   await expect(panels).toHaveCount(0);
-  await expect(progress).toContainText("Confirma los 26 insumos nuevos");
+  // 26 líneas nuevas, dos pares «uno solo»: se crean 24 insumos y así se dice.
+  await expect(progress).toContainText("Confirma los 24 insumos nuevos");
+  await expect(d.getByRole("heading", { name: "24 insumos nuevos por crear" })).toBeVisible();
   await shotStep(page, "b-decisiones-resueltas");
 
-  // Siguiente: el botón de crear los insumos nuevos (26 líneas; dos pares eran uno solo: 24 insumos).
-  await press(progress.getByRole("button", { name: t.invProgressNext, exact: true }));
+  // Siguiente: el botón de crear los insumos nuevos.
+  await press(next);
   const create = d.getByTestId("new-ingredients-create");
   await expect(create).toBeFocused();
-  await expect(create).toHaveText("Crear estos 26 insumos");
+  await expect(create).toHaveText("Crear estos 24 insumos");
   await press(create);
   await expect(d.getByTestId("new-ingredients-block")).toHaveCount(0);
-  await expect(progress).toContainText(t.invProgressDone);
-  if (test.info().project.name === "webkit-mobile") await expect(progress).toBeHidden();
+
+  // Falta la casilla: el progreso lo dice (nunca «Todo decidido» con
+  // Confirmar bloqueado) y «Siguiente pendiente» lleva a ella.
+  const ack = d.getByRole("checkbox", { name: t.invRecAckShort });
+  await expect(progress).toContainText(t.invProgressAckStep);
+  await press(next);
+  await expect(ack).toBeFocused();
+  await expect(ack).toBeInViewport();
 
   // Confirmar con la casilla pendiente: lleva a ella y lo explica.
   await press(d.getByRole("button", { name: t.invReviewModeDraft, exact: true }));
   await press(d.getByRole("button", { name: t.invReviewConfirm, exact: true }));
-  const ack = d.getByRole("checkbox", { name: t.invRecAckShort });
   await expect(d.getByRole("alert").filter({ hasText: t.invRecAckRequired })).toBeVisible();
   await expect(ack).toBeFocused();
   await expect(ack).toBeInViewport();
   expect((await db.purchaseInvoiceUpload.findUniqueOrThrow({ where: { id: upload.id } })).status).toBe("pending");
   await shotStep(page, "c-casilla-pendiente");
+  await press(ack);
+  await expect(ack).toBeChecked();
+  await expect(d.getByRole("alert").filter({ hasText: t.invRecAckRequired })).toHaveCount(0);
+  await expect(progress).toContainText(t.invProgressDone);
+  if (test.info().project.name === "webkit-mobile") await expect(progress).toBeHidden();
+
+  // Mover una retención a otro concepto con el mismo total vuelve a pedir la casilla.
+  await d.getByLabel(t.invTaxRetefuente, { exact: true }).fill("500");
+  await expect(ack).not.toBeChecked();
+  // Con retenciones, la franja dice qué total compara.
+  await expect(d.getByTestId("invoice-reconcile-status")).toContainText(`Se compara: ${t.invRecInvoiceTotal}`);
+  await press(ack);
+  await d.getByLabel(t.invTaxRetefuente, { exact: true }).fill("100");
+  await d.getByLabel(t.invTaxReteIva, { exact: true }).fill("400");
+  await expect(ack).not.toBeChecked();
+  await d.getByLabel(t.invTaxRetefuente, { exact: true }).fill("");
+  await d.getByLabel(t.invTaxReteIva, { exact: true }).fill("");
   await press(ack);
   await expect(ack).toBeChecked();
 
@@ -497,6 +615,119 @@ test("recorre todas las decisiones con el progreso a la vista y guarda con la ca
   for (const id of [f.wine.id, f.napkin.id, f.blue.id, f.lemon.id]) expect(ids.has(id)).toBe(true);
 });
 
+test("renombrar crea un par a la vista; un nombre vacío es un pendiente; los avisos viejos se van", async ({ page }) => {
+  test.skip(MEASURE_ONLY, "Solo medición");
+  const f = await setup(page);
+  if (test.info().project.name === "desktop") await page.setViewportSize(LOW[0]);
+  // Total impreso $32 por encima: cabe como ajuste al peso.
+  await f.openInvoice({ lines: [["PIMIENTA GUAYABITA", 1, "kg", 38_000, 5], ["ACEITE DE GIRASOL 3 LT", 2, "un", 36_500, 19]], extraCents: 3_200 });
+  const d = dialog(page);
+  const progress = d.getByTestId("invoice-review-progress");
+  const next = progress.getByRole("button", { name: t.invProgressNext, exact: true });
+  await expect(progress).toContainText("Confirma los 2 insumos nuevos");
+  // Un nombre vacío: pendiente, y «Siguiente pendiente» lleva al campo.
+  const names = d.getByTestId("new-ingredient-row").getByLabel(t.invDecideNewName, { exact: true });
+  await names.nth(1).fill("");
+  await expect(progress).toContainText("1 de 1 decisión pendiente");
+  await press(next);
+  await expect(names.nth(1)).toBeFocused();
+  await names.nth(1).fill("Aceite de girasol 3 l");
+  await press(d.getByTestId("new-ingredients-create"));
+  await expect(d.getByTestId("new-ingredients-block")).toHaveCount(0);
+
+  // Renombrar en Detalles una línea ya confirmada para que se parezca a otra:
+  // el par aparece de inmediato en el bloque y cuenta como pendiente.
+  await press(d.getByRole("button", { name: "Detalles de la línea 2", exact: true }));
+  await d.getByLabel(t.invReviewNewIngredientName).fill("Pimienta Guayavita");
+  await expect(d.getByTestId("new-ingredients-pair")).toHaveCount(1);
+  await expect(progress).toContainText("1 de 2 decisiones pendientes");
+  await press(next);
+  await expectFocusVisible(page);
+  await press(d.getByTestId("new-ingredients-pair").getByRole("button", { name: t.invNewPairTwo, exact: true }));
+  await press(d.getByTestId("new-ingredients-create"));
+
+  // Confirmar sin la casilla avisa; usar el ajuste al peso quita la causa y el aviso.
+  await press(d.getByRole("button", { name: t.invReviewConfirm, exact: true }));
+  await expect(d.getByRole("alert").filter({ hasText: t.invRecAckRequired })).toBeVisible();
+  await press(d.getByRole("button", { name: /^Usar \+ \$\s?32/ }));
+  await expect(d.getByTestId("invoice-reconcile-status")).toContainText(t.invRecAllMatch);
+  await expect(d.getByRole("alert").filter({ hasText: t.invRecAckRequired })).toHaveCount(0);
+  await expect(progress).toContainText(t.invProgressDone);
+});
+
+test("sin factura que mostrar no queda un hueco; si no carga, se dice", async ({ page }) => {
+  test.skip(MEASURE_ONLY || test.info().project.name !== "desktop", "Escritorio");
+  const f = await setup(page);
+  await f.openInvoice({ lines: [["SAL MARINA", 2, "kg", 3_900, 0]], fileUrl: "" });
+  await expect(dialog(page).getByTestId("invoice-evidence")).toHaveCount(0);
+  await expect(dialog(page).getByRole("button", { name: t.invReviewEvidenceHide, exact: true })).toHaveCount(0);
+  await page.route("**/missing-invoice.png", (route) => route.fulfill({ status: 404, body: "" }));
+  await f.openInvoice({ lines: [["SAL MARINA", 2, "kg", 3_900, 0]], fileUrl: "/missing-invoice.png" });
+  await expect(dialog(page).getByTestId("invoice-evidence")).toContainText(t.invReviewEvidenceUnavailable);
+});
+
+test("el teclado no se sale del diálogo y Escape pregunta antes de cerrar", async ({ page }) => {
+  test.skip(MEASURE_ONLY || test.info().project.name !== "desktop", "Escritorio");
+  const f = await setup(page);
+  await f.openInvoice({ lines: [["SAL MARINA", 2, "kg", 3_900, 0]] });
+  const inside = () => page.evaluate((title) => !!document.activeElement?.closest(`[role="dialog"][aria-label="${title}"]`), t.invReviewTitle);
+  await expect.poll(inside).toBe(true);
+  for (let i = 0; i < 60; i++) {
+    await page.keyboard.press(i < 40 ? "Tab" : "Shift+Tab");
+    expect(await inside(), `Tab ${i + 1}`).toBe(true);
+  }
+  // Escape: se pregunta; si se cancela, la revisión sigue abierta.
+  let asked = "";
+  page.once("dialog", (dlg) => { asked = dlg.message(); void dlg.dismiss(); });
+  await page.keyboard.press("Escape");
+  await expect.poll(() => asked).toBe(t.invReviewConfirmClose);
+  await expect(dialog(page)).toBeVisible();
+  page.once("dialog", (dlg) => void dlg.accept());
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toHaveCount(0);
+});
+
+/** En la tabla, filas cuyo estado se superpone con «Quitar línea». */
+async function statusOverRemove(page: Page): Promise<string[]> {
+  return page.evaluate((remove) => [...document.querySelectorAll<HTMLElement>('[data-testid="invoice-lines-table"] tbody tr:first-child')]
+    .flatMap((tr) => {
+      const button = tr.querySelector<HTMLElement>(`button[aria-label="${remove}"]`);
+      const chip = tr.querySelector<HTMLElement>("td:nth-last-child(2) span span");
+      if (!button || !chip) return [];
+      const a = chip.getBoundingClientRect();
+      const b = button.getBoundingClientRect();
+      return a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom ? [chip.textContent ?? ""] : [];
+    }), t.invReviewRemoveLine);
+}
+
+/** Textos del diálogo recortados con «…» o que no caben en su caja (cifras y rótulos). */
+async function clippedTexts(page: Page): Promise<string[]> {
+  return page.evaluate((title) => {
+    const d = document.querySelector<HTMLElement>(`[role="dialog"][aria-label="${title}"]`)!;
+    return [...d.querySelectorAll<HTMLElement>('.truncate, [role="cell"], [role="columnheader"], [role="rowheader"], [data-numeric]')]
+      .filter((el) => el.offsetParent !== null && el.scrollWidth > el.clientWidth + 1)
+      .map((el) => el.textContent?.trim() ?? "");
+  }, t.invReviewTitle);
+}
+
+/** La casilla y los botones del pie: dentro de la ventana y sin nada encima. */
+async function actionsReachable(page: Page): Promise<string[]> {
+  return page.evaluate((names) => {
+    const footer = document.querySelector<HTMLElement>('[data-testid="invoice-review-footer"]')!;
+    const targets = [
+      ...names.map((name) => [...footer.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent?.trim() === name)),
+      footer.querySelector<HTMLElement>('input[type="checkbox"]'),
+    ];
+    return targets.flatMap((el, i) => {
+      if (!el) return [`falta ${names[i] ?? "casilla"}`];
+      const r = el.getBoundingClientRect();
+      if (r.top < 0 || r.bottom > window.innerHeight + 0.5 || r.left < 0 || r.right > window.innerWidth + 0.5) return [`${names[i] ?? "casilla"} fuera de la ventana`];
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return hit && (hit === el || el.contains(hit) || hit.contains(el)) ? [] : [`${names[i] ?? "casilla"} tapado por ${hit?.tagName}`];
+    });
+  }, [t.invReviewDiscard, t.cancel, t.invReviewConfirm, t.invRecHideDetail]);
+}
+
 async function shotStep(page: Page, name: string) {
   if (!SHOTS) return;
   mkdirSync(SHOTS, { recursive: true });
@@ -513,3 +744,22 @@ async function expectFocusVisible(page: Page) {
     return hit && (hit === el || el.contains(hit)) ? "visible" : `tapado por ${hit?.tagName}`;
   }), { timeout: 5_000 }).toBe("visible");
 }
+
+test("captura con zoom del navegador al 125 % en 1366×768", async ({ browser }) => {
+  test.skip(!SHOTS || MEASURE_ONLY || test.info().project.name !== "desktop", "Solo para capturas");
+  // 1366×768 con zoom 125 %: 1093×614 px CSS dibujados a escala 1,25.
+  const context = await browser.newContext({ ...test.info().project.use, viewport: { width: 1093, height: 614 }, deviceScaleFactor: 1.25 });
+  const page = await context.newPage();
+  const f = await setup(page);
+  await f.openInvoice();
+  mkdirSync(SHOTS!, { recursive: true });
+  await page.screenshot({ animations: "disabled", path: path.join(SHOTS!, "zoom125-1366x768-1-inicio.png") });
+  await dialog(page).getByTestId("new-ingredients-block").evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await page.screenshot({ animations: "disabled", path: path.join(SHOTS!, "zoom125-1366x768-2-insumos-nuevos.png") });
+  await dialog(page).getByTestId("invoice-review-line").first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await page.screenshot({ animations: "disabled", path: path.join(SHOTS!, "zoom125-1366x768-3-lineas.png") });
+  await dialog(page).getByTestId("invoice-review-footer").getByRole("button", { name: t.invRecShowDetail, exact: true }).click();
+  await page.screenshot({ animations: "disabled", path: path.join(SHOTS!, "zoom125-1366x768-5-detalle-abierto.png") });
+  expect(await actionsReachable(page)).toEqual([]);
+  await context.close();
+});

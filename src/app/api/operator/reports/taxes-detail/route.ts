@@ -122,6 +122,7 @@ async function GETHandler(req: Request) {
     purchases: detail.purchases,
     expenses: detail.expenses,
     practicadas: detail.practicadas,
+    otrosMovimientos: selected.flatMap((s) => s.movements),
     pendientes: selected.flatMap((s) => s.pending),
     aFavor: detail.aFavor,
     stats: detail.stats,

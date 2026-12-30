@@ -81,20 +81,35 @@ export function PracticedRetentions({ section, period, currency }: {
       setSort((prev) => cycleTableSort(prev, column)),
   });
   const link = "font-medium underline underline-offset-2 hover:text-op-accent";
-  function row(r: PracticedRow) {
+  function voucher(r: PracticedRow) {
     const entry = entryHref(r.entryId);
+    return entry ? <Link prefetch={false} className={link} href={entry}>{labels.voucher(r)}</Link> : labels.voucher(r);
+  }
+  function day(r: PracticedRow) {
     const date = formatDate(r.dateIso, { locale, timeZone: "UTC", timeStyle: undefined, dateStyle: undefined,
       year: "numeric", month: "2-digit", day: "2-digit" });
+    return <time dateTime={r.dateIso.slice(0, 10)}>{date}</time>;
+  }
+  function documentLink(r: PracticedRow) {
+    if (!r.href) return labels.document(r);
+    return <>
+      {!r.document && <span className="block text-op-muted">{labels.document(r)}</span>}
+      <Link prefetch={false} className={link} href={r.href}>
+        {r.document ? labels.document(r) : t(r.source === "purchase" ? "retViewPurchase" : "retViewExpense")}
+      </Link>
+    </>;
+  }
+  function row(r: PracticedRow) {
     const rate = r.rate === null ? "—" : (r.calculated ? "≈ " : "") +
       formatPercent(r.rate, { locale, minimumFractionDigits: 2, maximumFractionDigits: 4 });
     const cells = [
-      <time key="date" dateTime={r.dateIso.slice(0, 10)}>{date}</time>,
+      day(r),
       r.party || "—", r.nit || "—",
       <div key="document">
-        {r.href ? <Link prefetch={false} className={link} href={r.href}>{labels.document(r)}</Link> : labels.document(r)}
+        {documentLink(r)}
         <div className="mt-1 text-xs text-op-muted">
           <span className={r.mismatch || r.headerMismatch || r.voided ? "font-medium text-danger" : ""}>{labels.origin(r)}</span>
-          {entry && <Link prefetch={false} className={"block " + link} href={entry}>{labels.voucher(r)}</Link>}
+          <div>{voucher(r)}</div>
         </div>
       </div>,
       <span key="concept">{labels.concept(r)}<span className="block text-xs tabular text-op-muted">{r.accountCode}</span></span>,
@@ -112,6 +127,20 @@ export function PracticedRetentions({ section, period, currency }: {
     );
   }
 
+  function movement(r: PracticedRow) {
+    const cells = [day(r), r.party || "—", r.nit || "—", labels.movementOrigin(r), voucher(r), money(r.valorCents)];
+    return (
+      <tr key={r.key} data-row="movement" className="border-t border-op-border/60">
+        {cells.map((cell, i) => (
+          <td key={i} className={i === 5 ? "text-right font-semibold" : ""}>
+            <span className={styles.mobileLabel + " text-xs text-op-muted"}>{labels.movementHeaders[i]}</span>
+            <div className={i === 0 || i === 2 || i === 5 ? "whitespace-nowrap tabular" : "min-w-0 [overflow-wrap:anywhere]"}>{cell}</div>
+          </td>
+        ))}
+      </tr>
+    );
+  }
+
   function summary(label: string, value: typeof view.total, total = false) {
     return (
       <tr key={label} className={total ? "border-t border-op-border bg-op-bg font-bold" : "border-t border-op-border/60 font-medium"}>
@@ -122,7 +151,7 @@ export function PracticedRetentions({ section, period, currency }: {
       </tr>
     );
   }
-  const empty = !section.rows.length && !section.pending.length;
+  const { empty } = view;
   return (
     <section aria-label={heading} data-testid={"retentions-" + section.family} className={styles.root + " min-w-0 p-3 sm:p-4"}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -135,23 +164,25 @@ export function PracticedRetentions({ section, period, currency }: {
       </div>
       {empty ? <p className="mt-2 text-sm text-op-muted">{t("retEmpty")}</p> : (
         <>
-          <dl aria-label={t("retReconcile")} className="my-3 flex flex-wrap justify-between gap-x-5 gap-y-2 rounded-xl border border-op-border bg-op-bg/60 px-3 py-2">
+          <dl aria-label={t("retReconcile")} className="my-3 flex flex-wrap gap-x-3 gap-y-3 rounded-xl border border-op-border bg-op-bg/60 px-3 py-3">
             {Object.entries(view.comparison).map(([k, v]) => (
-              <div key={k} className={k.endsWith("Diff") && v !== 0 ? "text-danger" : ""}>
-                <dt className="text-xs">{t(k)}</dt>
+              <div key={k} className={"flex flex-[1_1_8rem] flex-col justify-between " + (k === "retDocDiff" && v !== 0 ? "text-danger" : "")}>
+                <dt className="text-xs text-balance">{t(k)}</dt>
                 <dd data-amount={k} className="mt-0.5 whitespace-nowrap text-sm font-semibold tabular">{money(v)}</dd>
               </div>
             ))}
           </dl>
-          {view.notes.map((key) => <p key={key} className="my-1 text-xs text-op-muted">{t(key)}</p>)}
+          {view.notes.map((key) => <p key={key} className={"my-1 text-xs " + (key === "retDifferenceHint" ? "text-danger" : "text-op-muted")}>{t(key)}</p>)}
           <div className={styles.sort + " no-print"} role="group" aria-label={t("retSort")}>
-            {([0, 1, 4] as const).map((i) => <SortHeaderButton key={i} {...controls(i)} variant="chip" className="normal-case! tracking-normal! text-xs!" />)}
+            {([0, 1, 4] as const).map((i) => <SortHeaderButton key={i} {...controls(i)} variant="chip" className="font-sans! normal-case! tracking-normal! text-xs!" />)}
           </div>
           <div aria-live="polite" className="text-sm">
-            {view.filtered && <p className="my-2">{view.rows.length + view.pending.length ? t("retResults", { count: view.rows.length + view.pending.length }) : t("retNoResults")}</p>}
+            {view.filtered && <p className="my-2">{view.count ? t("retResults", { count: view.count }) : t("retNoResults")}</p>}
+            {view.movements.length > 0 && !view.rows.length && !view.pending.length &&
+              <p className="my-2 text-op-muted">{t(view.filtered ? "retNoMatchingHeld" : "retEmpty")}</p>}
           </div>
           {(view.rows.length > 0 || view.pending.length > 0) && (
-            <table className={styles.table + " w-full text-left text-[13px]"} aria-label={heading}>
+            <table className={styles.table + " " + styles.retained + " w-full text-left text-[13px]"} aria-label={heading}>
               <thead className="text-[11px] font-semibold uppercase text-op-muted">
                 <tr>{labels.headers.slice(0, 8).map((title, i) => i === 0 || i === 1 || i === 4
                   ? <SortableTh key={i} {...controls(i)} />
@@ -169,6 +200,24 @@ export function PracticedRetentions({ section, period, currency }: {
                 </tbody>
               )}
             </table>
+          )}
+          {view.movements.length > 0 && (
+            <section className="mt-6 border-t-2 border-op-border pt-4" data-testid="other-movements">
+              <h4 className="mb-2 text-base font-semibold">{t("retMovements")}</h4>
+              <table className={styles.table + " w-full text-left text-[13px]"} aria-label={t("retMovements")}>
+                <thead className="text-[11px] font-semibold uppercase text-op-muted">
+                  <tr>{labels.movementHeaders.map((title, i) =>
+                    <th key={i} scope="col" className={i === 5 ? "text-right" : ""}>{title}</th>)}</tr>
+                </thead>
+                <tbody>{view.movements.map(movement)}</tbody>
+                <tfoot>
+                  <tr className="border-t border-op-border bg-op-bg font-bold">
+                    <th scope="row" colSpan={5} className="text-left">{t(view.filtered ? "retOtherFiltered" : "retOtherTotal")}</th>
+                    <td className="text-right"><span className={styles.mobileLabel}>{t("colValue")}</span><span className="whitespace-nowrap tabular">{money(view.movementTotal)}</span></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </section>
           )}
         </>
       )}

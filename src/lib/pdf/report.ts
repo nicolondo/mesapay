@@ -97,6 +97,8 @@ export type TableSpec = {
   rowStyles?: (RowStyle | undefined)[];
   /** Cifras negativas en rojo (lectura contable). */
   negativeInRed?: boolean;
+  /** Índices originales de columnas numéricas que señalan una discrepancia. */
+  redColumns?: number[];
   /** Columna con la sangría de `rowStyles` (por defecto la primera de texto). */
   indentColumn?: number;
   /** Ajusta también las demás columnas de texto (documento, origen, etc.). */
@@ -536,16 +538,17 @@ export class PdfReport {
         note: part === 0 ? note : undefined,
         styles: spec.rowStyles,
         negativeInRed: spec.negativeInRed === true,
+        redColumns: spec.redColumns?.map((index) => cols.indexOf(index)),
         wrapCells: spec.wrapCells,
         indentColumn: spec.indentColumn === undefined ? undefined : cols.indexOf(spec.indentColumn),
       });
     });
   }
 
-  private drawChunk({ title, headers, cells, numeric, layout, note, styles, negativeInRed, indentColumn, wrapCells }: {
+  private drawChunk({ title, headers, cells, numeric, layout, note, styles, negativeInRed, redColumns, indentColumn, wrapCells }: {
     title: string; headers: string[]; cells: string[][]; numeric: boolean[];
     layout: { fs: number; widths: number[] }; note?: string;
-    styles?: (RowStyle | undefined)[]; negativeInRed?: boolean; indentColumn?: number; wrapCells?: boolean;
+    styles?: (RowStyle | undefined)[]; negativeInRed?: boolean; redColumns?: number[]; indentColumn?: number; wrapCells?: boolean;
   }) {
     const { fonts } = this;
     const { fs, widths } = layout;
@@ -636,7 +639,7 @@ export class PdfReport {
         lines.forEach((line, li) => {
           const ly = this.y - 3 - (li + 1) * lh + 2.5;
           if (numeric[i]) {
-            const color = negativeInRed && isNegative(line) ? colors.bad : colors.ink;
+            const color = redColumns?.includes(i) || (negativeInRed && isNegative(line)) ? colors.bad : colors.ink;
             this.textRight(line, x + w - PAD, ly, fs, font, color);
           } else this.text(line, x + PAD + indent, ly, fs, font);
         });

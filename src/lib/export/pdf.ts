@@ -48,7 +48,7 @@ export async function renderPdf(doc: ExportDoc, ctx: RenderContext): Promise<Uin
   meta.push([labels.generated, [generated]]);
   report.header({ eyebrow: ctx.restaurantName, title: doc.title, meta });
 
-  for (const section of sectionsToRender(doc)) {
+  for (const section of sectionsToRender(doc).flatMap((s) => [s, ...(s.additionalTables ?? [])])) {
     const note = section.note;
     if (section.rows.length === 0) {
       // Sin datos: los encabezados de la tabla y una fila que lo dice.
@@ -84,7 +84,8 @@ export async function renderPdf(doc: ExportDoc, ctx: RenderContext): Promise<Uin
         emphasis: r.kind && r.kind !== "row" ? r.kind : undefined,
         indent: r.level ?? 0,
       })),
-      negativeInRed: true,
+      negativeInRed: !section.redColumns,
+      redColumns: section.redColumns,
       emptyText: labels.emptyDash,
       optionalColumns: section.wrapCells ? [] : emptyFigureColumns(section),
       optionalNote: labels.omittedColumns,

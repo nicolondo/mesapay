@@ -37,17 +37,22 @@ export type ExportColumn = {
   width?: number;
 };
 
-export type ExportSection = {
+export type ExportTable = {
   /** Título visible (PDF) y nombre de la hoja (Excel, recortado a 31). */
   title: string;
   note?: string;
   /** Conservar identificadores y descripciones completos en tablas anchas. */
   wrapCells?: boolean;
+  /** Si se indica, sólo estas columnas se resaltan en rojo, sin depender del signo. */
+  redColumns?: number[];
   columns: ExportColumn[];
   rows: ExportRow[];
   /** Columna que lleva la sangría de la jerarquía (por defecto la primera de texto). */
   labelColumn?: number;
 };
+
+/** Tablas con sus propios encabezados bajo la principal, en la misma hoja. */
+export type ExportSection = ExportTable & { additionalTables?: ExportTable[] };
 
 /**
  * Secciones a dibujar: las del documento, o —si un reporte no trae ninguna—
@@ -98,13 +103,14 @@ export const col = (header: string, kind: CellKind, width?: number): ExportColum
 
 /** Filas de datos de todo el documento (para los límites de tamaño). */
 export function docRowCount(doc: Pick<ExportDoc, "sections">): number {
-  return doc.sections.reduce((sum, s) => sum + s.rows.length, 0);
+  return doc.sections.reduce((sum, s) => sum + s.rows.length +
+    (s.additionalTables ?? []).reduce((n, table) => n + table.rows.length, 0), 0);
 }
 
 /** Apaisado si alguna tabla tiene muchas columnas (o si el reporte lo pide). */
 export function wantsLandscape(doc: Pick<ExportDoc, "sections" | "landscape">): boolean {
   if (doc.landscape !== undefined) return doc.landscape;
-  return doc.sections.some((s) => s.columns.length > 6);
+  return doc.sections.some((s) => s.columns.length > 6 || s.additionalTables?.some((t) => t.columns.length > 6));
 }
 
 /**

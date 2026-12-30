@@ -320,11 +320,39 @@ describe("exportación", () => {
     expect(dataRows(sheet!)[1]![7]).toBe(25);
     const [none] = await xlsxSheets(await get(url + "&format=xlsx&search=absent"));
     expect(dataRows(none!).flat()).not.toContain("F-77");
+    expect(dataRows(none!).flat()).toContain(I.retNoResults);
+    expect(dataRows(none!).flat()).not.toContain(I.retFiltered);
+    expect(dataRows(none!).at(-1)).toEqual([25, 0, 25, 25, 0]);
+    const empty = await pdfText(await get(url + "&format=pdf&search=absent"));
+    expect(empty.text).toContain(I.retNoResults);
+    expect(empty.text).not.toContain(I.retFiltered);
     const { text } = await pdfText(await get(url + "&format=pdf"));
     expect(text).toContain("F-77");
     expect(text).toContain("2.50");
     h.state.ctx = { error: "forbidden", status: 403 };
     expect((await get(url + "&format=xlsx")).status).toBe(403);
+  });
+
+  it("el filtro puede devolver solo movimientos y conserva la conciliación con el pago sin tercero", async () => {
+    const original = h.state.lines[0]!;
+    original.dateIso = "2026-08-11T05:00:00Z";
+    h.state.lines.push(
+      { ...original, id: "m", entryId: "m", source: "manual", thirdPartyName: "Molinos", thirdPartyTaxId: "00011-1", creditCents: 150 },
+      { ...original, id: "t", entryId: "t", source: "taxpay", debitCents: 1800, creditCents: 0 },
+    );
+    const url = "?desde=2026-08-01&hasta=2026-08-31";
+    const json = await (await get(url)).json();
+    expect(json.practicadas).toHaveLength(1);
+    expect(json.otrosMovimientos).toHaveLength(2);
+    const [sheet] = await xlsxSheets(await get(url + "&retencion=retefuente&format=xlsx&search=000111"));
+    const data = dataRows(sheet!);
+    expect(data.filter((r) => r[0] instanceof Date)).toEqual([
+      [new Date("2026-08-11"), "Molinos", "00011-1", I.retManual, "#000007", 1.50],
+    ]);
+    expect(data.flat()).toContain(I.retMovements);
+    expect(data.flat()).not.toContain(I.retFiltered);
+    expect(data.flat()).not.toContain(es.opErp.jSource_taxpay);
+    expect(data.at(-1)).toEqual([25, -16.5, 8.5, 25, 0]);
   });
 
   it("CSV retirado: 410 explícito", async () => {

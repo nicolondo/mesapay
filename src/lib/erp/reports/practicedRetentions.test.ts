@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { numericCents } from "../ledgerCents";
 import { buildPracticedReport } from "./practicedRetentions";
-import { practicedView } from "./practicedView";
+import { practicedLabels, practicedView } from "./practicedView";
+import { practicedReport } from "./practicedReport";
+import { practicedExport } from "./practicedExport";
 import type { LedgerFact } from "./taxesDrill";
 import type { ExpenseTaxInput, PurchaseTaxInput } from "./taxesDocuments";
 
@@ -21,6 +23,7 @@ const expense: ExpenseTaxInput = {
   ],
 };
 const docs = { purchases: [], expenses: [expense] };
+const t = (k: string) => k;
 const purchase: PurchaseTaxInput = {
   purchaseId: "p", supplierName: "Beta", supplierTaxId: null, document: "OC-0007", internalNumber: true,
   dateIso: "2026-12-01T09:59:59Z", lines: [{ netCents: 280_000_00, taxPct: 19, taxCents: 53_200_00, nonDeductibleTaxCents: 0 }],
@@ -28,6 +31,73 @@ const purchase: PurchaseTaxInput = {
 };
 
 describe("Retenciones por proveedor", () => {
+  it("un centavo documental de más impide atribuir el asiento aunque cubra todo el movimiento", () => {
+    const s = buildPracticedReport(docs, [{ ...line, valueCents: 6_999_99 }], 5).retefuente;
+    expect(s.rows).toMatchObject([{ document: null, valorCents: 6_999_99, mismatch: true }]);
+    expect(s.pending).toHaveLength(2);
+    const v = practicedView(s, { search: "", sort: null }, "es", () => "Cuenta");
+    expect(v.comparison.retDocDiff).toBe(-1);
+    expect(v.notes).toContain("retDifferenceHint");
+  });
+
+  it("practicedReport resuelve la cuenta madre antes de vincular el comprobante diario", async () => {
+    const s = await practicedReport("tenant", { desde: "2026-11-01", hasta: "2026-11-30" },
+      docs, [{ ...line, accountCode: "23650505" }], 5, [
+        { code: "236505", active: true, postable: false },
+        { code: "23650505", active: true, postable: true },
+      ]);
+    expect(s.retefuente.pending).toEqual([]);
+    expect(s.retefuente.rows.map((r) => r.document)).toEqual(["FV-53", "FV-53"]);
+  });
+
+  it("el exportable distingue porcentajes calculados y guardados conservando su valor numérico", () => {
+    const s = buildPracticedReport({ ...docs, purchases: [purchase] },
+      [line, { ...line, source: "purchase", entryId: "p" }], 5).retefuente;
+    const rows = practicedExport(s, "es", t, t, t).rows;
+    const rates = rows.map((r) => r.cells[6]).filter((c) => c?.k === "pct");
+    expect(rates).toEqual(expect.arrayContaining([
+      expect.objectContaining({ v: 0.025, approximate: true }),
+      expect.objectContaining({ v: 0.04, approximate: false }),
+    ]));
+  });
+
+  it("un documento existente sin número se distingue de un asiento sin documento", () => {
+    const labels = practicedLabels(t, t, t);
+    const r = buildPracticedReport(docs, [line], 5).retefuente.rows[0]!;
+    expect(labels.document({ ...r, document: null })).toBe("retNoNumber");
+    expect(labels.document({ ...r, document: null, href: null })).toBe("retNoDoc");
+  });
+
+  it("pago de octubre y compra de noviembre no comparten subtotal aunque muevan la misma cuenta", () => {
+    const s = buildPracticedReport({ purchases: [{ ...purchase, retefuenteCents: 25_000_00 }], expenses: [] }, [
+      { ...line, source: "purchase", valueCents: 25_000_00 },
+      { ...line, source: "taxpay", valueCents: -18_000_00, entryId: "tax", key: "tax" },
+    ], 5).retefuente;
+    const v = practicedView(s, { search: "", sort: null }, "es", (r) => r.accountName);
+    expect(v.total.valorCents).toBe(25_000_00);
+    expect(v.subtotals).toMatchObject([{ valorCents: 25_000_00 }]);
+    expect(v.movementTotal).toBe(-18_000_00);
+    expect(v.comparison).toEqual({ retTotal: 25_000_00, retOther: -18_000_00, retBook: 7_000_00, retDocs: 25_000_00, retDocDiff: 0 });
+    expect(v.notes).not.toContain("retDifferenceHint");
+  });
+
+  it("movimientos solos, búsqueda de tercero y búsqueda sin resultados conservan el período", () => {
+    const s = buildPracticedReport({ purchases: [], expenses: [] }, [
+      { ...line, source: "manual", party: "Taller", nit: "012.345-6" },
+      { ...line, source: "taxpay", entryId: "tax", valueCents: -100 },
+    ], 5).retefuente;
+    for (const search of ["Taller", "012345", "ausente"]) {
+      const filter = { search, sort: null };
+      const v = practicedView(s, filter, "es", (r) => r.accountName);
+      expect(v.rows).toHaveLength(0);
+      expect(v.movements).toHaveLength(search === "ausente" ? 0 : 1);
+      expect(v.comparison.retOther).toBe(6_999_00);
+      const sheet = practicedExport(s, "es", t, t, t, filter);
+      expect(JSON.stringify(sheet)).not.toContain("retFiltered");
+      if (search === "ausente") expect(JSON.stringify(sheet)).toContain("retNoResults");
+    }
+  });
+
   it("expande una línea diaria en conceptos sin asignar la base total del gasto a cada fila", () => {
     const { retefuente: s } = buildPracticedReport(docs, [line], 5);
     expect(s.pending).toEqual([]);
@@ -67,7 +137,8 @@ describe("Retenciones por proveedor", () => {
     for (const change of [{ valueCents: 7_000_01 }, { dateIso: "2026-11-29" }, { accountCode: "236540" }, { source: "manual" }]) {
       const l = { ...line, ...change };
       const s = buildPracticedReport(docs, [l], 5).retefuente;
-      expect(s.rows).toMatchObject([{ document: null, baseCents: null, rate: null, valorCents: l.valueCents }]);
+      expect(l.source === "manual" ? s.movements : s.rows)
+        .toMatchObject([{ document: null, baseCents: null, rate: null, valorCents: l.valueCents }]);
       expect(s.pending).toHaveLength(2);
     }
     expect(buildPracticedReport(docs, [], 5).retefuente.pending).toHaveLength(2);
@@ -97,13 +168,25 @@ describe("Retenciones por proveedor", () => {
     expect(dec.docCents).toBe(0);
   });
 
+  it("una reversa de compra sin documento sigue en lo retenido y una reversa de pago sigue en otros", () => {
+    const reverse = { ...line, source: "manual", reversal: { source: "purchase", day: "2026-10-31" }, valueCents: -90000 };
+    const s = buildPracticedReport({ purchases: [], expenses: [] }, [
+      reverse,
+      { ...reverse, key: "b", entryId: "other", reversal: { source: "taxpay", day: "2026-10-31" }, valueCents: 90000 },
+    ], 5).retefuente;
+    expect(s.rows).toMatchObject([{ source: "purchase", valorCents: -90000, mismatch: true, reversal: true, document: null }]);
+    expect(s.movements).toMatchObject([{ source: "taxpay", valorCents: 90000, reversal: true }]);
+    expect(s.bookCents).toBe(0);
+  });
+
   it("nota, pago y anticipo sólo si mueven la cuenta, sin base ni tarifa inventadas", () => {
-    const ledger = ["supplier_credit_note", "supplier_credit_note_void", "taxpay", "supplier_credit_apply"]
+    const ledger = ["supplier_credit_note", "supplier_credit_note_void", "taxpay", "supplier_credit_apply", "opening", "other"]
       .map((source, i) => ({ ...line, source, valueCents: i === 1 ? 100 : -100 }));
     const s = buildPracticedReport({ purchases: [], expenses: [] }, ledger, 5);
-    expect(s.retefuente.bookCents).toBe(-200);
-    expect(s.retefuente.rows.every((r) => r.rate === null && r.baseCents === null)).toBe(true);
-    expect(s.retefuente.rows).toHaveLength(4);
+    expect(s.retefuente.bookCents).toBe(-400);
+    expect(s.retefuente.movements.every((r) => r.rate === null && r.baseCents === null)).toBe(true);
+    expect(s.retefuente.movements).toHaveLength(6);
+    expect(s.retefuente.rows).toHaveLength(0);
   });
 
   it("por NIT o proveedor, subtotales y conciliación del período independiente de la búsqueda", () => {
@@ -114,7 +197,7 @@ describe("Retenciones por proveedor", () => {
       const v = practicedView(s, { search, sort: { column: "concept", dir: "asc" } }, "es", (r) => r.conceptName ?? "");
       expect(v.rows.map((r) => r.conceptName)).toEqual(["Obras", "Servicios"]);
       expect(v.total).toEqual({ baseCents: 200_000_00, valorCents: 7_000_00 });
-      expect(v.comparison).toMatchObject({ retBookDiff: 0, retDocDiff: -1, retDetail: 13_999_99 });
+      expect(v.comparison).toEqual({ retTotal: 14_000_00, retOther: -1, retBook: 13_999_99, retDocs: 14_000_00, retDocDiff: 0 });
     }
   });
 

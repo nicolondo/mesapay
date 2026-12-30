@@ -40,7 +40,10 @@ export type PracticedRow = {
 
 export type PracticedSection = {
   family: PracticedKind;
+  /** Sólo compras y gastos, incluidas sus reversas. */
   rows: PracticedRow[];
+  /** Pagos de declaraciones, manuales y demás movimientos de la cuenta. */
+  movements: PracticedRow[];
   /** Sólo referencia. No se vuelve a sumar lo que está en las líneas sin identificar. */
   pending: PracticedRow[];
   bookCents: number;
@@ -112,7 +115,7 @@ export function buildPracticedReport(
   postable: (code: string) => string = (code) => code,
 ): PracticedReport {
   const sectionFor = (family: PracticedKind): PracticedSection => ({
-    family, rows: [], pending: [], bookCents: 0,
+    family, rows: [], movements: [], pending: [], bookCents: 0,
     docCents: [...docs.purchases, ...docs.expenses].reduce((s, d) => s + amount(d, family), 0),
   });
   const sections: PracticedReport = {
@@ -133,10 +136,14 @@ export function buildPracticedReport(
   // un documento a ambos, ni escoger por coincidencia de importe.
   const counts = new Map<string, number>();
   const reversals = new Map<string, number>();
+  // Una reversa se contabiliza como manual. Para separar lo practicado de
+  // lo pagado importa el origen del asiento que revierte, no su signo.
+  const origin = (l: LedgerFact) => l.reversal?.source ?? l.source;
+  const isWithholding = (source: string) => source === "expense" || source === "purchase";
   function link(l: LedgerFact) {
-    const source = l.reversal ? l.reversal.source : l.source;
+    const source = origin(l);
     const day = l.reversal ? l.reversal.day : l.dateIso.slice(0, 10);
-    if (!day || (source !== "expense" && source !== "purchase")) return null;
+    if (!day || !isWithholding(source)) return null;
     return groupKey(source, day, l.accountCode, l.family);
   }
   for (const [l] of entries.values()) {
@@ -152,7 +159,7 @@ export function buildPracticedReport(
     const matches = key ? (l.reversal ? originals : groups).get(key) : null;
     const sign = l.reversal ? -1 : 1;
     const attrs = {
-      dateIso: l.dateIso, source: l.source, accountName: l.accountName,
+      dateIso: l.dateIso, source: origin(l), accountName: l.accountName,
       entryId: l.entryId, voucher: l.voucher, voided: l.voided, reversal: !!l.reversal,
     };
     if (key && matches && (l.reversal ? reversals : counts).get(key) === 1 &&
@@ -166,12 +173,13 @@ export function buildPracticedReport(
       }
       if (!l.reversal) groups.delete(key);
     } else {
+      const target = isWithholding(attrs.source) ? section.rows : section.movements;
       for (const line of lines) {
-        section.rows.push({
+        target.push({
           ...attrs, key: line.key, family: l.family, accountCode: l.accountCode,
           party: line.party, nit: line.nit, document: null, internal: false, href: null,
           conceptName: null, baseCents: null, rate: null, calculated: false,
-          valorCents: line.valueCents, mismatch: key !== null,
+          valorCents: line.valueCents, mismatch: isWithholding(attrs.source),
         });
       }
     }

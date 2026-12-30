@@ -104,7 +104,7 @@ async function GETHandler(req: Request) {
     if (!node) {
       for (const kind of practicedKinds) {
         const section = base.practiced[kind];
-        if (section.rows.length || section.pending.length) {
+        if (section.rows.length || section.pending.length || section.movements.length) {
           doc.sections.push(practicedExport(section, locale, t, tRep, makeSourceLabel(tErp)));
         }
       }

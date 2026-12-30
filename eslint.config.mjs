@@ -81,6 +81,7 @@ const MIGRATED = [
   // Formulario de gastos (impuestos, retenciones y alta rápida de
   // proveedor): nació trilingüe, queda blindado.
   "src/app/operator/contabilidad/ExpenseSheet.tsx",
+  "src/app/operator/contabilidad/PracticedRetentions.tsx",
   "src/components/LocaleSwitcher.tsx",
   "src/components/BrowserPrintStatus.tsx",
   // Botón "Imprimir" del staff (por el agente, el navegador de respaldo).

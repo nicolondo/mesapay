@@ -44,6 +44,11 @@ test("Impuestos · detalle, conciliación, orden, búsqueda y exportación", asy
     const setLocale = async (value: string) =>
       page.context().addCookies([{ name: "MESAPAY_LOCALE", value, domain: app.hostname, path: "/" }]);
     await setLocale("es");
+    const filing = await page.request.post("/api/operator/accounting/declaraciones", {
+      data: { form: "retefuente", period: "2026-10", declaredCents: 18_000_00, paidDate: "2026-11-12" },
+    });
+    expect(filing.status()).toBe(201);
+    const { filing: { entryId } } = await filing.json();
     // Un fallo de red en esta sección permite reintentar sin perder el mes.
     await page.route("**/reports/taxes-detail?**", (r) => r.fulfill({ status: 503 }), { times: 1 });
     await page.goto(path);
@@ -51,11 +56,26 @@ test("Impuestos · detalle, conciliación, orden, búsqueda y exportación", asy
     await act(root.getByRole("button", { name: es.opImpuestosRep.retRetry }));
     const panel = page.getByTestId("retentions-retefuente").filter({ visible: true });
     const rows = panel.locator('tr[data-row="posted"]');
-    await expect(rows).toHaveCount(9);
+    await expect(rows).toHaveCount(6);
     await expect(panel).toContainText(supplierName);
     await expect(panel).toContainText("G-0025");
-    await expect(panel.locator('[data-amount="retDetail"]')).toContainText("169,500.50");
-    await expect(panel.locator('[data-amount="retDocDiff"]')).toContainText("12,500.50");
+    const other = panel.getByTestId("other-movements");
+    const movements = other.locator('tr[data-row="movement"]');
+    await expect(movements).toHaveCount(4);
+    const payment = movements.filter({ hasText: es.opErp.jSource_taxpay });
+    await expect(payment).toContainText("18,000");
+    await expect(payment.getByRole("link")).toHaveAttribute("href", new RegExp(entryId));
+    await expect(other).not.toContainText(es.opImpuestosRep.retNoBase);
+    await expect(other.locator("tfoot")).toContainText("-$ 5,499.50");
+    await expect(panel.locator("[data-amount]")).toHaveText(["$ 157,000", "-$ 5,499.50", "$ 151,500.50", "$ 157,000", "$ 0"]);
+    await expect(panel).not.toContainText(es.opImpuestosRep.retDifferenceHint);
+    const diff = panel.locator('[data-amount="retDocDiff"]');
+    const normalColor = await diff.evaluate((el) => getComputedStyle(el).color);
+    expect(await panel.locator('[data-amount="retOther"]').evaluate((el) => getComputedStyle(el).color)).toBe(normalColor);
+    await expect(rows.filter({ hasText: es.opImpuestosRep.retNoNumber }).getByRole("link", {
+      name: es.opImpuestosRep.retViewExpense,
+    })).toHaveAttribute("href", /expense=/);
+    await expect(panel.getByRole("link", { name: es.opImpuestosRep.retNoDoc })).toHaveCount(0);
     await expect(panel.getByRole("link", { name: "FAC-00452" }).first()).toHaveAttribute("href", /expense=/);
     await expect(panel.getByRole("link", { name: /FV-702/ })).toHaveAttribute("href", /compras\?oc=/);
     await expect(panel.getByRole("link", { name: /#000/ }).first()).toHaveAttribute("href", /comprobantes\//);
@@ -63,6 +83,15 @@ test("Impuestos · detalle, conciliación, orden, búsqueda y exportación", asy
       await page.setViewportSize({ width, height: mobile ? 844 : 1000 });
       await page.evaluate(() => document.fonts.ready);
       await checkLayout(root);
+      if (mobile) {
+        const links = await panel.locator("a").evaluateAll((nodes) => nodes.map((el) => el.getBoundingClientRect().height));
+        expect(Math.min(...links)).toBeGreaterThanOrEqual(32);
+        const font = await panel.getByRole("button", { name: /proveedor/i }).first().evaluate((el) => getComputedStyle(el).fontFamily);
+        expect(font).not.toMatch(/mono/i);
+      } else if (width === 1280) {
+        expect((await rows.first().locator("td").nth(1).boundingBox())!.width).toBeGreaterThan(190);
+        expect(await panel.getByRole("link", { name: /OC-0004/ }).evaluate((el) => el.getClientRects().length)).toBe(1);
+      }
       // El scroller del operador corta las capturas más altas que la
       // pantalla. Sólo para la captura se extiende el alto, nunca el ancho.
       const height = Math.ceil((await root.boundingBox())!.height) + 250;
@@ -79,17 +108,25 @@ test("Impuestos · detalle, conciliación, orden, búsqueda y exportación", asy
     }
     await expect(rows.first()).toContainText(supplierName);
     await act(supplier);
-    await expect(rows.first()).toContainText("Taller El Cedro");
+    await expect(rows.first()).toContainText("Molino del Sur");
     const search = panel.getByRole("searchbox");
     await search.fill("sin resultados");
     await expect(panel).toContainText(es.opImpuestosRep.retNoResults);
+    await expect(panel).not.toContainText(es.opImpuestosRep.retFiltered);
+    await expect(other).toHaveCount(0);
+    await search.fill("800400221");
+    await expect(rows).toHaveCount(0);
+    await expect(movements).toHaveCount(3);
+    await expect(other.locator("tfoot")).toContainText("12,500.50");
+    await checkLayout(root);
     await search.fill("alamo");
+    await expect(other).toHaveCount(0);
     await expect(rows).toHaveCount(2);
     await act(col(es.opImpuestosRep.retConcept));
     await expect(rows.first()).toContainText("Honorarios");
     await search.fill("001802345");
     await expect(rows).toHaveCount(2);
-    await expect(panel.locator('[data-amount="retDetail"]')).toContainText("169,500.50");
+    await expect(panel.locator('[data-amount="retTotal"]')).toContainText("157,000");
 
     async function download(format: "xlsx" | "pdf", filtered: boolean) {
       const toggle = panel.getByRole("button", { name: es.accountingExport.export, exact: true });
@@ -111,20 +148,39 @@ test("Impuestos · detalle, conciliación, orden, búsqueda y exportación", asy
         const sheet = wb.worksheets[0]!;
         const data = sheet.getSheetValues().slice(1).filter(Boolean).map((r) => Array.isArray(r) ? r.slice(1) : []);
         const records = data.filter((r) => r[0] instanceof Date);
-        expect(records).toHaveLength(filtered ? 2 : 9);
+        expect(records).toHaveLength(filtered ? 2 : 10);
+        expect(records.filter((r) => typeof r[7] === "number")).toHaveLength(filtered ? 2 : 6);
+        expect(data.at(-1)).toEqual([157000, -5499.50, 151500.50, 157000, 0]);
+        expect(sheet.getRow(sheet.rowCount).getCell(2).numFmt).not.toContain("[Red]");
+        expect(sheet.getRow(sheet.rowCount).getCell(5).font.color?.argb).not.toBe("FFB42318");
+        const movements = records.filter((r) => r[7] == null);
+        if (filtered) expect(movements).toHaveLength(0);
+        else {
+          expect(movements).toHaveLength(4);
+          expect(movements.find((r) => r[3] === es.opErp.jSource_taxpay)?.[5]).toBe(-18000);
+          expect(data.find((r) => r[1] === es.opImpuestosRep.retOtherTotal)?.[5]).toBe(-5499.50);
+          expect(data.find((r) => String(r[1]).startsWith("Subtotal · Cuenta"))?.[7]).toBe(65000);
+        }
         const firstExpense = records.find((r) => r[3] === "FAC-00452")!;
         expect(firstExpense.slice(1, 4)).toEqual([supplierName, "001.802.345-6", "FAC-00452"]);
         expect(firstExpense.slice(5, 8)).toEqual([440000, 0.10, 44000]);
         expect(data.some((r) => String(r[1]).startsWith("Subtotal") && r[7] === 44000)).toBe(true);
         expect(data.find((r) => r[1] === (filtered ? es.opImpuestosRep.retFiltered : es.opImpuestosRep.retTotal))?.[7])
-          .toBe(filtered ? 76000 : 169500.50);
+          .toBe(filtered ? 76000 : 157000);
         if (!filtered) expect(records.find((r) => r[3] === "FV-702")?.[6]).toBe(0.025);
       } else {
         const pdf = await getDocumentProxy(new Uint8Array(bytes));
         const { text } = await extractText(pdf, { mergePages: true });
         expect(text).toContain("FAC-00452");
         expect(text).toContain("Subtotal");
-        expect(text).toContain("169,500.50");
+        expect(text).toContain("151,500.50");
+        expect(text).toContain("157,000");
+        expect(text).toContain("5,499.50");
+        expect(text.includes(es.opImpuestosRep.retMovements)).toBe(!filtered);
+        if (!filtered) {
+          expect(text).toContain("18,000");
+          expect(text).toContain(es.opErp.jSource_taxpay);
+        }
         expect(text.includes("FV-702")).toBe(!filtered);
         if (filtered) expect(text).toContain("76,000");
         if (!filtered) {
@@ -146,12 +202,13 @@ test("Impuestos · detalle, conciliación, orden, búsqueda y exportación", asy
     await expect(rows.first()).toContainText("30/11/2026");
     await act(root.getByRole("button", { name: es.opImpuestosRep.taxKind_reteica, exact: true }));
     await expect(root).toContainText("0.414");
+    await expect(root.getByTestId("other-movements")).toHaveCount(0);
     await act(root.getByRole("button", { name: es.opImpuestosRep.taxKind_reteiva, exact: true }));
     await expect(root).toContainText("15.00");
     for (const [locale, messages] of [["en", en], ["pt", pt]] as const) {
       await setLocale(locale);
       await page.goto(path);
-      await expect(rows).toHaveCount(9);
+      await expect(rows).toHaveCount(6);
       await expect(panel.getByRole("searchbox", { name: messages.opImpuestosRep.retSearch })).toBeVisible();
       await checkLayout(root);
       if (!mobile) {
@@ -163,7 +220,7 @@ test("Impuestos · detalle, conciliación, orden, búsqueda y exportación", asy
     }
     await setLocale("es");
     await page.goto("/operator/reportes/impuestos?desde=2026-11-01&hasta=2026-11-30&abrir=retefuente");
-    await expect(rows).toHaveCount(9);
+    await expect(rows).toHaveCount(6);
     await checkLayout(panel);
     const all = await page.request.get("/api/operator/reports/taxes-aux?desde=2026-11-01&hasta=2026-11-30&nodo=todo&format=xlsx");
     expect(all.ok()).toBe(true);
@@ -174,6 +231,17 @@ test("Impuestos · detalle, conciliación, orden, búsqueda y exportación", asy
     ]);
     const rates = details[2]!.getColumn(7).values;
     expect(rates).toContain(0.00414);
+    // Sólo el comercio de la prueba. Se conserva el asiento ya generado.
+    await db.expense.updateMany({ where: { restaurantId: fixture.restaurantId, number: 25 }, data: { retefuenteCents: 1199999 } });
+    await page.goto(path);
+    await expect(diff).toContainText("0.01");
+    expect(await diff.evaluate((el) => getComputedStyle(el).color)).not.toBe(normalColor);
+    await expect(panel).toContainText(es.opImpuestosRep.retDifferenceHint);
+    await checkLayout(root);
+    const mismatch = await page.request.get("/api/operator/reports/taxes-detail?desde=2026-11-01&hasta=2026-11-30&retencion=retefuente&format=xlsx");
+    const sheet = (await new ExcelJS.Workbook().xlsx.load(await mismatch.body() as unknown as ArrayBuffer)).worksheets[0]!;
+    expect(sheet.getRow(sheet.rowCount).getCell(5).value).toBe(0.01);
+    expect(sheet.getRow(sheet.rowCount).getCell(5).font.color?.argb).toBe("FFB42318");
     await page.goto(path.replace("2026-11", "2026-09"));
     await expect(panel).toContainText(es.opImpuestosRep.retEmpty);
   } finally {

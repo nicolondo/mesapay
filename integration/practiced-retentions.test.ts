@@ -1,4 +1,10 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { POST as recordFiling } from "../src/app/api/operator/accounting/declaraciones/route";
+import { monthRange } from "../src/lib/erp/accounting";
+import { createPurchaseOrder, receivePurchaseOrder } from "../src/lib/erp/purchasing";
+import { generateJournalForMonth } from "../src/lib/erp/posting";
+import { practicedView } from "../src/lib/erp/reports/practicedView";
 import { db } from "../src/lib/db";
 import { accountingMonthRange } from "../src/lib/erp/accountingData";
 import { loadExogenaInputs } from "../src/lib/erp/exogena/queries";
@@ -11,11 +17,55 @@ import { deleteBordersTenant, seedBordersTenant } from "./taxes-period-fixture";
 import { november, seedPracticed, supplierName } from "./practiced-fixture";
 
 vi.mock("../src/lib/events", () => ({ publishOrderEvent: vi.fn() }));
+const scope = vi.hoisted(() => ({ restaurantId: "" }));
+vi.mock("../src/lib/secureApi", () => ({ secureApi: (handler: unknown) => handler }));
+vi.mock("../src/lib/erp/access", () => ({
+  getErpContext: async () => ({ restaurantId: scope.restaurantId, userId: null }),
+  isDenied: () => false,
+}));
 let restaurantId: string;
 beforeAll(async () => { restaurantId = (await seedPracticed()).restaurantId; }, 120_000);
 afterAll(async () => {
   if (restaurantId) await deleteBordersTenant(restaurantId);
   await db.$disconnect();
+});
+
+it("Declaraciones: pagar 18.000 de octubre deja retenidos 25.000 en noviembre y movimiento de 7.000", async () => {
+  const { id } = await db.restaurant.create({ data: {
+    name: "Comedor del Río", slug: "pago-" + randomUUID(), country: "CO", enabledModules: ["accounting", "purchasing"],
+  } });
+  scope.restaurantId = id;
+  try {
+    const supplier = await db.supplier.create({ data: { restaurantId: id, name: "Molinos La Cumbre", taxId: "901222555-9" } });
+    const ingredient = await db.ingredient.create({ data: { restaurantId: id, name: "Harina", measureKind: "mass" } });
+    for (const [month, costCents, retefuenteCents] of [["2026-10", 720_000_00, 18_000_00], ["2026-11", 1_000_000_00, 25_000_00]] as const) {
+      const po = await db.$transaction((tx) => createPurchaseOrder(tx, {
+        restaurantId: id, supplierId: supplier.id, lines: [{ ingredientId: ingredient.id, qtyBase: 1000, expectedCostCents: costCents, taxPct: 0 }],
+      }));
+      await db.$transaction((tx) => receivePurchaseOrder(tx, {
+        restaurantId: id, purchaseOrderId: po.id, ivaDeductible: true,
+        lines: [{ itemId: po.items[0]!.id, qtyBase: 1000, costCents }],
+        retentions: { retefuenteCents, reteIvaCents: 0, reteIcaCents: 0 },
+      }));
+      await db.purchaseOrder.update({ where: { id: po.id }, data: { receivedAt: new Date(month + "-06T16:00:00Z") } });
+      await generateJournalForMonth(id, month, monthRange(month)!, { now: new Date("2027-01-15T15:00:00Z") });
+    }
+    const result = await recordFiling(new Request("http://localhost/api/operator/accounting/declaraciones", {
+      method: "POST", body: JSON.stringify({ form: "retefuente", period: "2026-10", paidDate: "2026-11-12", declaredCents: 18_000_00 }),
+    }));
+    expect(result.status).toBe(201);
+    const { practiced } = await loadTaxesDetailReport(id, november, true);
+    const card = await loadTaxDeclaration(id, (await accountingMonthRange(id, "2026-11"))!);
+    const v = practicedView(practiced.retefuente, { search: "", sort: null }, "es", (r) => r.accountName);
+    expect(card.retefuenteCents).toBe(25_000_00);
+    expect(practiced.retefuente.bookCents).toBe(7_000_00);
+    expect(v.total.valorCents).toBe(card.retefuenteCents);
+    expect(v.subtotals).toMatchObject([{ valorCents: 25_000_00, baseCents: 1_000_000_00 }]);
+    expect(v.movements).toMatchObject([{ source: "taxpay", valorCents: -18_000_00 }]);
+    expect(v.comparison).toEqual({ retTotal: 25_000_00, retOther: -18_000_00, retBook: 7_000_00, retDocs: 25_000_00, retDocDiff: 0 });
+  } finally {
+    await deleteBordersTenant(id);
+  }
 });
 
 it("motor real: cada familia cuadra al centavo contra SQL, tarjeta, cruce, despliegue y exógena", async () => {
@@ -36,7 +86,9 @@ it("motor real: cada familia cuadra al centavo contra SQL, tarjeta, cruce, despl
     expect(sql).toBe(net[family]);
     const section = practiced[family];
     expect(section.pending).toEqual([]);
-    expect(section.rows.reduce((s, r) => s + r.valorCents, 0)).toBe(sql);
+    const held = section.rows.reduce((s, r) => s + r.valorCents, 0);
+    expect(held).toBe([card.retefuenteCents, card.reteIvaCents, card.reteIcaCents][index]);
+    expect(held + section.movements.reduce((s, r) => s + r.valorCents, 0)).toBe(sql);
     expect(section.bookCents).toBe(sql);
     expect(report.cross.find((r) => r.key === family)).toMatchObject({ bookCents: sql, referenceCents: section.docCents });
     expect(drill.drill.taxes.find((r) => r.key === family)).toMatchObject({ bookCents: sql, docCents: section.docCents });
@@ -57,11 +109,13 @@ it("varios documentos y conceptos comparten asiento. Recepciones parciales se cu
   expect(new Set(rows.filter((r) => r.source === "purchase").map((r) => r.entryId)).size).toBe(1);
   expect(p.reteiva.rows.find((r) => r.party === "Molino del Sur")).toMatchObject({ rate: 0.15, baseCents: 38000000 });
   expect(p.reteica.rows[0]!.rate).toBeCloseTo(0.00414, 8);
-  expect(rows.filter((r) => r.voided)).toHaveLength(1);
-  expect(rows.filter((r) => r.reversal)).toMatchObject([{ valorCents: -1500000, source: "manual" }]);
+  const adjustments = p.retefuente.movements;
+  expect(adjustments.filter((r) => r.voided)).toHaveLength(1);
+  expect(adjustments.filter((r) => r.reversal)).toMatchObject([{ valorCents: -1500000, source: "manual" }]);
   // La nota estándar y su anulación sólo tocan IVA, no 2365.
-  expect(rows.some((r) => r.source.startsWith("supplier_credit"))).toBe(false);
-  expect(rows).toHaveLength(9);
+  expect([...rows, ...adjustments].some((r) => r.source.startsWith("supplier_credit"))).toBe(false);
+  expect(rows).toHaveLength(6);
+  expect(adjustments).toHaveLength(3);
   const other = await loadTaxesDetailReport("missing-" + restaurantId, november);
   expect(other.practiced.retefuente.rows).toEqual([]);
 });
@@ -115,4 +169,20 @@ it("reversa automática en diciembre de gasto de noviembre: recupera la foto sin
   expect(p.retefuente.rows.filter((r) => r.party === supplierName)).toHaveLength(2);
   expect(p.retefuente.pending).toEqual([]);
   expect(p.reteica.rows).toMatchObject([{ reversal: true, baseCents: -124000000, valorCents: -513360 }]);
+});
+
+it("reversa de compras de un mes cerrado: recupera las dos órdenes del día de negocio anterior", async () => {
+  await db.accountingConfig.update({ where: { restaurantId }, data: { closedThrough: "2026-11" } });
+  const purchase = await db.journalEntry.findFirstOrThrow({ where: { restaurantId, source: "purchase", date: {
+    gte: new Date("2026-11-30"), lt: new Date("2026-12-01"),
+  } } });
+  expect((await reverseEntry({ restaurantId, actorId: null, entryId: purchase.id })).ok).toBe(true);
+  const { practiced: p } = await loadTaxesDetailReport(restaurantId, { desde: "2026-12-01", hasta: "2026-12-31" });
+  const returns = p.retefuente.rows.filter((r) => r.entryId !== null && r.document?.match(/^(FV-702|OC-0004)$/));
+  expect(returns).toHaveLength(2);
+  expect(returns).toEqual(expect.arrayContaining([
+    expect.objectContaining({ document: "FV-702", baseCents: -60000000, valorCents: -1500000, reversal: true }),
+    expect.objectContaining({ document: "OC-0004", baseCents: -200000000, valorCents: -5000000, reversal: true }),
+  ]));
+  expect(p.retefuente.docCents).toBe(0);
 });

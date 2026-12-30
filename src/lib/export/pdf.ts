@@ -78,6 +78,7 @@ export async function renderPdf(doc: ExportDoc, ctx: RenderContext): Promise<Uin
       rows: section.rows.map((r) =>
         r.cells.map((cell) => (r.kind && r.kind !== "row" && isEmpty(cell) ? "" : formatCell(cell, ctx))),
       ),
+      wrapCells: section.wrapCells,
       indentColumn: labelColumnOf(section),
       rowStyles: section.rows.map((r) => ({
         emphasis: r.kind && r.kind !== "row" ? r.kind : undefined,
@@ -85,7 +86,7 @@ export async function renderPdf(doc: ExportDoc, ctx: RenderContext): Promise<Uin
       })),
       negativeInRed: true,
       emptyText: labels.emptyDash,
-      optionalColumns: emptyFigureColumns(section),
+      optionalColumns: section.wrapCells ? [] : emptyFigureColumns(section),
       optionalNote: labels.omittedColumns,
     });
   }

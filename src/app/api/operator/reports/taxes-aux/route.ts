@@ -12,6 +12,9 @@ import { reportPeriodText } from "@/lib/erp/reports/exportPeriod";
 import { isDrillId } from "@/lib/erp/reports/drillState";
 import { baseReportQuery, periodFromQuery, searchParamsToObject } from "@/lib/erp/reports/params";
 import { currentMonthPeriod, todayIso } from "@/lib/erp/reports/period";
+import { makeSourceLabel } from "@/lib/erp/reports/labels";
+import { practicedExport } from "@/lib/erp/reports/practicedExport";
+import { practicedKinds } from "@/lib/erp/reports/practicedRetentions";
 import { paginate } from "@/lib/erp/reports/taxesDrill";
 import { allTaxesSections, auxRowsSection } from "@/lib/erp/reports/taxesExport";
 import { makeTaxesExportLabels } from "@/lib/erp/reports/taxesLabels";
@@ -98,6 +101,14 @@ async function GETHandler(req: Request) {
       filters: dayStart ? [{ label: t("businessDayLabel"), value: t("businessDayValue", { hour: dayStart }) }] : [],
       sections: fromSalesSections(sections),
     };
+    if (!node) {
+      for (const kind of practicedKinds) {
+        const section = base.practiced[kind];
+        if (section.rows.length || section.pending.length) {
+          doc.sections.push(practicedExport(section, locale, t, tRep, makeSourceLabel(tErp)));
+        }
+      }
+    }
     return exportResponse(doc, q.format, ctx);
   }
 

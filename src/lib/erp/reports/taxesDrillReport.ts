@@ -17,6 +17,8 @@
  * Clave = comercio + período (nunca cruza comercios).
  */
 import { docAuxRow, ledgerAuxRow, type AuxFlag, type AuxRow } from "./auxRows";
+import { practicedReport } from "./practicedReport";
+import type { PracticedReport } from "./practicedRetentions";
 import type { ReportPeriod } from "./period";
 import { taxPeriodRanges } from "./taxesPeriod";
 import { runTaxChecks, type ChecksInput, type CheckResult } from "./taxesChecks";
@@ -45,7 +47,7 @@ import {
   loadSaleTaxTrendDocs,
   type DrillTenant,
 } from "./taxesDrillQueries";
-import type { CurrentSalesTax, ExpenseTaxInput } from "./taxesDocuments";
+import { hasTaxHeader, type CurrentSalesTax, type ExpenseTaxInput } from "./taxesDocuments";
 import { TAX_ACCOUNT_PREFIXES } from "./taxesModel";
 import {
   loadCreditNoteTaxDocs,
@@ -67,6 +69,7 @@ export type TaxesDrillBase = {
   tenant: DrillTenant;
   currentTax: CurrentSalesTax;
   facts: DrillFacts;
+  practiced: PracticedReport;
   drill: TaxDrill;
   recon: Reconciliation;
   /** Entradas de las revisiones, sin la tendencia (la añade la página). */
@@ -124,12 +127,12 @@ async function computeBase(restaurantId: string, period: ReportPeriod): Promise<
   for (const c of concepts) if (!conceptKindByCode.has(c.accountCode)) conceptKindByCode.set(c.accountCode, c.kind);
   const codes = [...conceptKindByCode.keys()];
 
-  const [sales, purchases, expenses, creditNotes, refundsCents, currentTax, accounts, lines, engine, entries, dianCreditNotes, pendingPaymentSales] =
+  const [sales, purchases, allExpenses, creditNotes, refundsCents, currentTax, accounts, lines, engine, entries, dianCreditNotes, pendingPaymentSales] =
     await Promise.all([
       loadSaleTaxDocs(restaurantId, biz.from, biz.to),
       loadPurchaseTaxDocs(restaurantId, biz.from, biz.to),
       // Gastos: FECHA contable dentro del período (el motor los asienta ese día).
-      loadExpenseTaxDocs(restaurantId, cal.from, cal.to),
+      loadExpenseTaxDocs(restaurantId, cal.from, cal.to, { includeStored: true }),
       loadCreditNoteTaxDocs(restaurantId, period.desde, period.hasta),
       loadRefundsCents(restaurantId, biz.from, biz.to),
       loadCurrentSalesTax(restaurantId),
@@ -140,6 +143,7 @@ async function computeBase(restaurantId: string, period: ReportPeriod): Promise<
       loadDianCreditNotes(restaurantId, fiscal.from, fiscal.to),
       loadPendingPaymentSaleDocs(restaurantId, biz.from, biz.to),
     ]);
+  const expenses = allExpenses.filter(hasTaxHeader);
   const rates = concepts.map((c) => ({ kind: c.kind, name: c.name, rateBps: c.rateBps, active: c.active }));
 
   const docs: DocFact[] = [
@@ -183,7 +187,8 @@ async function computeBase(restaurantId: string, period: ReportPeriod): Promise<
     dianCreditNotes,
     pendingPaymentSales,
   };
-  return { period, tenant, currentTax, facts, drill: buildTaxDrill(facts), recon, checksInput };
+  const practiced = await practicedReport(restaurantId, period, { expenses: allExpenses, purchases }, ledger, tenant.cutoffHour, accounts);
+  return { period, tenant, currentTax, facts, practiced, drill: buildTaxDrill(facts), recon, checksInput };
 }
 
 /** Tendencia de los últimos períodos del mismo tipo (documental, como las teselas). */

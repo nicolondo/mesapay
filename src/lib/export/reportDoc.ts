@@ -10,14 +10,14 @@
 export type ExportCell =
   | { k: "text"; v: string | null }
   /** Importe en centavos de la moneda del comercio. */
-  | { k: "money"; cents: number | null }
+  | { k: "money"; cents: number | null; showCents?: boolean }
   /** Fecha `YYYY-MM-DD` o ISO completa. */
   | { k: "date"; iso: string | null }
   | { k: "int"; v: number | null }
   /** Número con dos decimales (tasas, cantidades). */
   | { k: "dec"; v: number | null }
   /** Fracción (0,25 = 25 %). */
-  | { k: "pct"; v: number | null };
+  | { k: "pct"; v: number | null; precise?: boolean; approximate?: boolean };
 
 export type CellKind = ExportCell["k"];
 
@@ -41,6 +41,8 @@ export type ExportSection = {
   /** Título visible (PDF) y nombre de la hoja (Excel, recortado a 31). */
   title: string;
   note?: string;
+  /** Conservar identificadores y descripciones completos en tablas anchas. */
+  wrapCells?: boolean;
   columns: ExportColumn[];
   rows: ExportRow[];
   /** Columna que lleva la sangría de la jerarquía (por defecto la primera de texto). */

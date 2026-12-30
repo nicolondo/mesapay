@@ -1,4 +1,9 @@
 import { secureApi } from "@/lib/secureApi";
+import { z } from "zod";
+import { practicedExport } from "@/lib/erp/reports/practicedExport";
+import { practicedKinds } from "@/lib/erp/reports/practicedRetentions";
+import { practicedColumns } from "@/lib/erp/reports/practicedView";
+import { parseSortParams } from "@/lib/tableSort";
 import { NextResponse } from "next/server";
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Locale } from "@/i18n/config";
@@ -17,13 +22,20 @@ import type { ModuleSlug } from "@/lib/modules";
 
 export const dynamic = "force-dynamic";
 
+const query = baseReportQuery.extend({
+  retencion: z.enum([...practicedKinds, "todas"]).optional(),
+  search: z.string().trim().max(150).optional(),
+  sort: z.string().optional(),
+  dir: z.string().optional(),
+});
+
 const GATE: ModuleSlug[] = ["accounting"];
 
 /**
  * Impuestos detallados: `?desde&hasta[&format=xlsx|pdf]` (sin fechas: el mes
  * en curso). JSON `{ period, sales, purchases, practicadas, aFavor, stats }`
  * (una fila por documento y tarifa —las notas crédito aceptadas, en
- * negativo y con la factura que ajustan—; retenciones por comprobante) o el
+ * negativo y con la factura que ajustan—; retenciones por documento y concepto) o el
  * archivo (Excel o PDF): una sección por bloque (ventas, compras, gastos,
  * retenciones) con Fecha, Documento, NIT, Tercero, Impuesto/Concepto,
  * Tarifa, Base, Valor y su total. `format=csv` → 410 (retirado).
@@ -33,7 +45,7 @@ async function GETHandler(req: Request) {
   if (isDenied(ctx)) {
     return NextResponse.json({ error: ctx.error }, { status: ctx.status });
   }
-  const parsed = baseReportQuery.safeParse(searchParamsToObject(new URL(req.url).searchParams));
+  const parsed = query.safeParse(searchParamsToObject(new URL(req.url).searchParams));
   if (!parsed.success) {
     return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
@@ -45,7 +57,10 @@ async function GETHandler(req: Request) {
   if (!period) {
     return NextResponse.json({ error: "invalid" }, { status: 400 });
   }
-  const detail = await loadTaxesDetailReport(ctx.restaurantId, period);
+  const detail = await loadTaxesDetailReport(ctx.restaurantId, period, !!q.retencion);
+  const kinds = q.retencion && q.retencion !== "todas" ? [q.retencion] : practicedKinds;
+  const selected = kinds.map((k) => detail.practiced[k]);
+  if (q.retencion && !q.format) return NextResponse.json({ sections: selected });
 
   if (q.format) {
     const [t, tRep, tErp, tx, tDrill, locale, cutoffHour] = await Promise.all([
@@ -66,7 +81,7 @@ async function GETHandler(req: Request) {
       practicadas: t("secRetPracticed"),
       aFavor: t("secRetFavor"),
     };
-    const rows = taxesDetailCsvRows(detail, {
+    const rows = taxesDetailCsvRows({ ...detail, practicadas: [] }, {
       sections,
       taxLabel: (kind) => (kind === "iva" ? t("famIva") : t("famInc")),
       finalConsumer: t("finalConsumer"),
@@ -78,7 +93,7 @@ async function GETHandler(req: Request) {
     const doc = taxesDetailDoc(rows, {
       t,
       tRep,
-      // Los cinco bloques salen siempre, también vacíos (con sus encabezados).
+      // El bloque de practicadas se sustituye abajo por sus tres secciones.
       sectionTitles: [sections.sales, sections.purchases, sections.expenses, sections.practicadas, sections.aFavor],
       desde: period.desde,
       hasta: period.hasta,
@@ -87,6 +102,17 @@ async function GETHandler(req: Request) {
       totalLabel: tx("total"),
       timeHeader: tDrill("colTime"),
     });
+    const filter = { sort: parseSortParams(practicedColumns, null, q), search: q.search ?? "" };
+    const practiced = selected.map((section) =>
+      practicedExport(section, locale as Locale, t, tRep, makeSourceLabel(tErp), filter));
+    if (filter.search) doc.filters.push({ label: t("retSearch"), value: filter.search });
+    if (q.retencion) {
+      doc.fileBase = `retenciones-${q.retencion}-${period.desde}-a-${period.hasta}`;
+      doc.title = t("statRetPracticed");
+      doc.sections = practiced;
+    } else {
+      doc.sections.splice(doc.sections.findIndex((s) => s.title === sections.practicadas), 1, ...practiced);
+    }
     return exportResponse(doc, q.format, ctx);
   }
 
@@ -96,6 +122,7 @@ async function GETHandler(req: Request) {
     purchases: detail.purchases,
     expenses: detail.expenses,
     practicadas: detail.practicadas,
+    pendientes: selected.flatMap((s) => s.pending),
     aFavor: detail.aFavor,
     stats: detail.stats,
   });

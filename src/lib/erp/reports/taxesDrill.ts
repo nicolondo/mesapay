@@ -131,6 +131,7 @@ export type LedgerFact = {
   family: FamilyKey;
   source: string;
   entryId: string;
+  reversal?: RetentionLedgerLine["reversal"];
   voucher: string | null;
   dateIso: string;
   accountCode: string;
@@ -505,6 +506,7 @@ export function ledgerFacts(
       family,
       source: l.source,
       entryId: l.entryId,
+      ...(l.reversal && { reversal: l.reversal }),
       voucher: formatVoucherNumber(l.voucherNumber),
       dateIso: l.dateIso,
       accountCode: l.accountCode,

@@ -186,3 +186,23 @@ it("reversa de compras de un mes cerrado: recupera las dos órdenes del día de 
   ]));
   expect(p.retefuente.docCents).toBe(0);
 });
+
+it("regenerar el mes reabierto deja visibles y señaladas las reversas sin original", async () => {
+  const { restaurantId: id } = await seedPracticed();
+  try {
+    await db.accountingConfig.update({ where: { restaurantId: id }, data: { closedThrough: "2026-11" } });
+    const originals = await db.journalEntry.findMany({ where: { restaurantId: id, source: { in: ["expense", "purchase"] },
+      date: { gte: new Date("2026-11-30"), lt: new Date("2026-12-01") } } });
+    expect(originals).toHaveLength(2);
+    for (const entry of originals) expect((await reverseEntry({ restaurantId: id, actorId: null, entryId: entry.id })).ok).toBe(true);
+    await db.accountingConfig.update({ where: { restaurantId: id }, data: { closedThrough: null } });
+    await generateJournalForMonth(id, "2026-11", monthRange("2026-11")!, { now: new Date("2027-01-15T15:00:00Z") });
+    const { practiced } = await loadTaxesDetailReport(id, { desde: "2026-12-01", hasta: "2026-12-31" });
+    const view = practicedView(practiced.retefuente, { search: "", sort: null }, "es", () => "");
+    expect(view.movements.filter(r => r.mismatch && r.reversal)).toHaveLength(2);
+    expect(view.comparison).toMatchObject({ retUnresolved: -6900000 });
+    expect(view.notes).toContain("retUnresolvedHint");
+  } finally {
+    await deleteBordersTenant(id);
+  }
+});

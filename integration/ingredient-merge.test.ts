@@ -105,7 +105,11 @@ describe("ingredient merge in PostgreSQL", () => {
     const output = await ingredient("Base latte");
     const sub = await db.recipe.create({ data: { restaurantId, outputIngredientId: output.id, outputQtyBase: 1000 } });
     const session = await db.stockCount.create({ data: { restaurantId, status: "closed", closedAt: new Date() } });
-    const purchase = await db.purchaseOrder.create({ data: { restaurantId, supplierId, status: "received", number: 7, supplierInvoiceNumber: "AC-572" } });
+    const purchase = await db.purchaseOrder.create({ data: { restaurantId, supplierId, status: "received", number: 7, supplierInvoiceNumber: "AC-572", retefuenteCents: 270000 } });
+    const retention = await db.purchaseOrderRetention.create({ data: {
+      restaurantId, purchaseOrderId: purchase.id, kind: "retefuente", name: "Compras", rateBps: 250,
+      accountCode: "236505", base: "subtotal", baseCents: 10800000, amountCents: 270000,
+    } });
     const credit = await db.supplierCreditNote.create({ data: { restaurantId, supplierId, number: "NC-10", date: new Date(), totalCents: 120000, kind: "return" } });
     const left = await listing(a.id, 750, 3300000);
     const right = await listing(b.id);
@@ -156,6 +160,7 @@ describe("ingredient merge in PostgreSQL", () => {
     expect(await db.recipeItem.findMany({ where: { recipeId: shared.id } })).toMatchObject([{ ...where, qtyBase: 21 }]);
     expect(await db.modifierRecipeItem.findMany({ where })).toMatchObject([{ qtyBase: 11 }]);
     expect(await costs()).toEqual(oldCosts);
+    expect(await db.purchaseOrderRetention.findMany({ where: { purchaseOrderId: purchase.id } })).toEqual([retention]);
     expect(await db.purchaseOrderItem.findMany({ where: { purchaseOrderId: purchase.id }, orderBy: { id: "asc" } }))
       .toEqual(purchaseRows.map((r) => ({ ...r, ...where, supplierItemId: right.id })));
     expect(await db.supplierCreditNoteLine.findMany({ where })).toMatchObject([{ costCents: 60000 }, { costCents: 60000 }]);

@@ -1,6 +1,7 @@
 /** Retenciones practicadas. El asiento diario no guarda los IDs de sus
  * documentos. Sólo se abre un grupo si se puede explicar TODO su movimiento
  * por origen, día del motor, cuenta e impuesto, hasta el último centavo. */
+import { matchesPurchaseRetentions, retentionAmountForRate } from "../purchaseRetentions";
 import { ENGINE } from "../engineCodes";
 import { docHref } from "./auxRows";
 import { purchaseLineTaxCents, type ExpenseTaxInput, type PurchaseTaxInput } from "./taxesDocuments";
@@ -36,6 +37,7 @@ export type PracticedRow = {
   reversal: boolean;
   mismatch: boolean;
   headerMismatch?: boolean;
+  adjusted?: boolean;
 };
 
 export type PracticedSection = {
@@ -67,14 +69,16 @@ function append<T>(groups: Map<string, T[]>, key: string, item: T) {
 function documentGroups({ purchases, expenses }: RetentionDocuments, cutoff: number, postable: (code: string) => string) {
   const groups = new Map<string, PracticedRow[]>();
   function add(doc: ExpenseTaxInput | PurchaseTaxInput, family: PracticedKind, valorCents: number,
-    base: number, saved?: NonNullable<ExpenseTaxInput["retentions"]>[number], index = 0, headerMismatch = false) {
+    base: number, saved?: NonNullable<ExpenseTaxInput["retentions"] | PurchaseTaxInput["retentions"]>[number], index = 0, headerMismatch = false) {
     if (!valorCents) return;
     const expense = "expenseId" in doc;
     const source = expense ? "expense" : "purchase";
     const id = expense ? doc.expenseId : doc.purchaseId;
     const day = engineDay(expense ? "gastos" : "compras", doc.dateIso, cutoff)!;
-    const accountCode = postable(saved?.accountCode || accounts[family]);
-    const baseCents = saved || base > 0 ? base : null;
+    // En compras el asiento usa la cuenta del motor por familia, siempre.
+    const accountCode = postable((expense && saved && "accountCode" in saved && saved.accountCode) || accounts[family]);
+    const baseCents = base > 0 || (expense && saved) ? base : null;
+    const tariff = saved?.rateBps;
     append(groups, groupKey(source, day, accountCode, family), {
       key: [source, id, family, saved?.id ?? index].join(":"),
       family, dateIso: day, source, accountCode, accountName: "",
@@ -83,8 +87,9 @@ function documentGroups({ purchases, expenses }: RetentionDocuments, cutoff: num
       internal: expense ? !doc.supplierDocument && !!doc.internalNumber : !!doc.internalNumber,
       href: expense ? doc.href : docHref("purchase", id),
       conceptName: saved?.name ?? null,
-      baseCents, rate: saved ? saved.rateBps / 10_000 : baseCents ? valorCents / baseCents : null,
-      calculated: !saved && baseCents !== null, valorCents,
+      baseCents, rate: tariff != null ? tariff / 10_000 : baseCents ? valorCents / baseCents : null,
+      calculated: tariff == null && baseCents !== null, valorCents,
+      ...(!expense && tariff != null && retentionAmountForRate(tariff, base) !== valorCents && { adjusted: true }),
       entryId: null, voucher: null, voided: false, reversal: false, mismatch: false, headerMismatch,
     });
   }
@@ -92,6 +97,12 @@ function documentGroups({ purchases, expenses }: RetentionDocuments, cutoff: num
   for (const p of purchases) {
     // Una OC recibida, incluso por partes: la cabecera YA incluye lo
     // retenido al recibir. No sumar receptionRetentionCents otra vez.
+    if (p.retentions?.length && matchesPurchaseRetentions(p, p.retentions)) {
+      for (const r of p.retentions) {
+        if (isPracticed(r.kind)) add(p, r.kind, r.amountCents, r.baseCents, r);
+      }
+      continue;
+    }
     const net = p.lines.reduce((sum, l) => sum + l.netCents, 0);
     const iva = p.lines.reduce((sum, l) => sum + (l.taxCents ?? purchaseLineTaxCents(l.netCents, l.taxPct)), 0);
     for (const k of practicedKinds) add(p, k, amount(p, k), k === "reteiva" ? iva : net);
@@ -179,7 +190,7 @@ export function buildPracticedReport(
           ...attrs, key: line.key, family: l.family, accountCode: l.accountCode,
           party: line.party, nit: line.nit, document: null, internal: false, href: null,
           conceptName: null, baseCents: null, rate: null, calculated: false,
-          valorCents: line.valueCents, mismatch: isWithholding(attrs.source),
+          valorCents: line.valueCents, mismatch: isWithholding(attrs.source) || (!!line.reversal && !line.reversal.source),
         });
       }
     }

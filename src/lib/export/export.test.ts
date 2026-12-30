@@ -68,6 +68,20 @@ describe("sheetName", () => {
 });
 
 describe("renderXlsx", () => {
+  it("en conciliación sólo la diferencia se marca en rojo, no el signo negativo de un pago", async () => {
+    const d = doc();
+    d.sections[0]!.additionalTables = [{
+      title: "Conciliación", redColumns: [1], columns: [col("Pagos", "money"), col("Diferencia", "money")],
+      rows: [{ kind: "total", cells: [money(-18_000_00), money(-1_000_00)] }],
+    }];
+    const [sheet] = (await load(await renderXlsx(d, testContext()))).worksheets;
+    const row = sheet!.getRow(sheet!.rowCount);
+    expect(row.getCell(1).value).toBe(-18000);
+    expect(row.getCell(1).numFmt).not.toContain("[Red]");
+    expect(row.getCell(1).font.color?.argb).not.toBe("FFB42318");
+    expect(row.getCell(2).font.color?.argb).toBe("FFB42318");
+  });
+
   it("encabezado del comercio, panel congelado e importes como números con moneda", async () => {
     const wb = await load(await renderXlsx(doc(), testContext()));
     const ws = wb.worksheets[0]!;
@@ -205,6 +219,17 @@ describe("renderPdf", () => {
 });
 
 describe("límites", () => {
+  it("el tope del PDF cuenta también las filas de pagos y conciliación", async () => {
+    const d = doc();
+    const columns = [col("Importe", "money")];
+    d.sections[0]!.additionalTables = [
+      { title: "Pagos", columns, rows: Array.from({ length: 5996 }, () => ({ cells: [money(-100)] })) },
+      { title: "Conciliación", columns, rows: [{ cells: [money(0)] }] },
+    ];
+    expect(docRowCount(d)).toBe(6001);
+    expect((await renderExport(d, "pdf", testContext())).status).toBe(413);
+  });
+
   it("413 si el documento supera el tope del formato", async () => {
     const big = doc({
       sections: [{ title: "X", columns: [col("A", "int")], rows: Array.from({ length: 6_001 }, (_, i) => ({ cells: [int(i)] })) }],

@@ -129,7 +129,15 @@ async function POSTHandler(req: Request) {
     },
     cfg.uvtCents,
   );
-  return NextResponse.json(result);
+  // El revisor de facturas permite editar los totales. Conservar aparte
+  // las líneas sugeridas para validar su vigencia al confirmar la compra.
+  const byId = new Map(concepts.map(c => [c.id, c]));
+  const retentionLines = result.lines.map(line => {
+    const { base, rateBps } = byId.get(line.conceptId)!;
+    const baseCents = base === "tax" ? parsed.data.taxCents : parsed.data.subtotalCents;
+    return { ...line, rateBps, base, baseCents };
+  });
+  return NextResponse.json({ ...result, retentionLines });
 }
 
 export const GET = secureApi(GETHandler);

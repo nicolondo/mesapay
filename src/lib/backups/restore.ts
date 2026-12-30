@@ -182,8 +182,13 @@ export async function restoreSnapshot(args: {
   // Additive tables absent from older snapshots start empty. CreditNote is
   // safe only after the live-history guard (rechecked under lock below).
   const additive = new Set(["CreditNote", "SupportDocument", "SupplierInvoiceAlias", "IngredientBarcode"]);
-  const missing = backupModelNames().filter(name => data.lengths[name] == null &&
-    !(data.version === SNAPSHOT_VERSION && additive.has(name) && !(name in data.lengths)));
+  const missing = backupModelNames().filter(name => {
+    if (name in data.lengths) return data.lengths[name] == null;
+    // La foto llegó después del formato por bloques. readBackup ya verificó
+    // que en v2 tampoco figure en tableCounts ni en compressed si falta.
+    if (name === "PurchaseOrderRetention") return false;
+    return data.version !== SNAPSHOT_VERSION || !additive.has(name);
+  });
   if (!data.restaurant || typeof data.restaurant !== "object" || Array.isArray(data.restaurant)) missing.unshift(RESTAURANT_MODEL);
   if (missing.length) throw new BackupError("backup_missing_tables", { missing });
   const barcodes = completeIngredientBarcodes(data, args.restaurantId);
@@ -239,6 +244,8 @@ async function restoreInTransaction(
   const restored: Record<string, number> = {};
   const pruned: Record<string, number> = {};
   const dropped = new Map<string, Set<unknown>>();
+  const purchases = new Set<unknown>();
+  const concepts = new Set<unknown>();
   const aliasSuppliers = new Set<unknown>();
   const aliasIngredients = new Set<unknown>();
   const snapshotCutoff = typeof data.restaurant.businessDayCutoffHour === "number"
@@ -268,15 +275,21 @@ async function restoreInTransaction(
         }
         return item;
       });
-      const scoped = name === "SupplierInvoiceAlias"
-        ? raw.filter(row => aliasSuppliers.has(row.supplierId) && aliasIngredients.has(row.ingredientId))
-        : name === "IngredientBarcode"
-          ? raw.filter(row => row.restaurantId === restaurantId && aliasIngredients.has(row.ingredientId))
-          : raw;
+      let scoped = raw;
+      if (name === "SupplierInvoiceAlias") {
+        scoped = raw.filter(row => aliasSuppliers.has(row.supplierId) && aliasIngredients.has(row.ingredientId));
+      } else if (name === "IngredientBarcode") {
+        scoped = raw.filter(row => row.restaurantId === restaurantId && aliasIngredients.has(row.ingredientId));
+      } else if (name === "PurchaseOrderRetention") {
+        scoped = raw.filter(row => row.restaurantId === restaurantId && purchases.has(row.purchaseOrderId)
+          && (row.conceptId == null || concepts.has(row.conceptId)));
+      }
       const rows = await sanitizeForeignKeys(tx, model, scoped, models, dropped);
       if (raw.length !== rows.length) pruned[name] = (pruned[name] ?? 0) + raw.length - rows.length;
       for (const row of rows) {
         if (row.restaurantId === restaurantId) {
+          if (name === "PurchaseOrder") purchases.add(row.id);
+          if (name === "RetentionConcept") concepts.add(row.id);
           if (name === "Ingredient") aliasIngredients.add(row.id);
           if (name === "Supplier") aliasSuppliers.add(row.id);
         }

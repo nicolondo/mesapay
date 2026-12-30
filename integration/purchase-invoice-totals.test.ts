@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { db } from "../src/lib/db";
+import { PATCH as editOrder } from "../src/app/api/operator/purchase-orders/[id]/route";
 import { POST as confirmInvoice } from "../src/app/api/operator/purchase-invoices/[id]/confirm/route";
 import { POST as payOrder } from "../src/app/api/operator/purchase-orders/[id]/payments/route";
 import { DELETE as deletePayment } from "../src/app/api/operator/purchase-orders/[id]/payments/[paymentId]/route";
@@ -231,5 +232,52 @@ describe("supplier invoice explicit VAT and fixed consumption", () => {
     expect(await db.purchaseOrder.count({ where: { restaurantId: scope.restaurantId } })).toBe(0);
     expect(await db.stockMovement.count({ where: { restaurantId: scope.restaurantId } })).toBe(0);
     expect((await db.purchaseInvoiceUpload.findUniqueOrThrow({ where: { id: uploadId } })).status).toBe("pending");
+  });
+});
+
+describe("detalle de retenciones de la factura confirmada", () => {
+  async function suggestion() {
+    const c = await db.retentionConcept.create({ data: { restaurantId: scope.restaurantId, name: "Compras (2,5%)",
+      kind: "retefuente", rateBps: 250, base: "subtotal", accountCode: "236505", active: true, thresholdUvt: 0 } });
+    return { retefuenteCents: 212085, retentionLines: [{ conceptId: c.id, name: c.name, kind: c.kind,
+      rateBps: 250, base: c.base, baseCents: 8483400, amountCents: 212085 }] };
+  }
+  const photos = (purchaseOrderId: string) => db.purchaseOrderRetention.findMany({ where: { purchaseOrderId } });
+  const patch = (id: string, body: object) => editOrder(new Request("http://localhost", {
+    method: "PATCH", body: JSON.stringify(body),
+  }), { params: Promise.resolve({ id }) });
+
+  it.each(["receive", "draft"] as const)("conserva la sugerencia al confirmar en modo %s, recibir y editar la factura", async mode => {
+    const order = await savedOrder((await confirm(mode, await suggestion())).response);
+    const original = await photos(order.id);
+    expect(original).toMatchObject([{ name: "Compras (2,5%)", amountCents: BigInt(212085) }]);
+    if (mode === "draft") {
+      await db.$transaction(tx => receivePurchaseOrder(tx, {
+        restaurantId: scope.restaurantId, purchaseOrderId: order.id,
+        lines: [{ itemId: order.items[0]!.id, qtyBase: 2000, costCents: 8483400 }],
+      }));
+    }
+    expect((await patch(order.id, { action: "update_invoice", supplierInvoiceNumber: "A-905" })).status).toBe(200);
+    expect(await photos(order.id)).toEqual(original);
+    expect(await db.purchaseOrder.findUnique({ where: { id: order.id } })).toMatchObject({
+      retefuenteCents: 212085, receptionRetentionCents: 0, status: "received", supplierInvoiceNumber: "A-905",
+    });
+  });
+
+  it("sin detalle, con totales editados, retención retirada o importe cero no asigna el concepto", async () => {
+    const data = await suggestion();
+    for (const b of [{ retefuenteCents: 212085 }, { ...data, retefuenteCents: 212086 }, { ...data, retefuenteCents: 0 }, {}]) {
+      const order = await savedOrder((await confirm("receive", b)).response);
+      expect(await photos(order.id)).toEqual([]);
+    }
+  });
+
+  it("anular un borrador conserva el historial sin causar impuestos y eliminarlo borra la foto", async () => {
+    const order = await savedOrder((await confirm("draft", await suggestion())).response);
+    expect((await patch(order.id, { action: "cancel" })).status).toBe(200);
+    expect(await photos(order.id)).toHaveLength(1);
+    expect(await loadPurchaseTaxDocs(scope.restaurantId, range.from, range.to)).toEqual([]);
+    await db.purchaseOrder.delete({ where: { id: order.id } });
+    expect(await photos(order.id)).toEqual([]);
   });
 });

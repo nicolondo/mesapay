@@ -130,7 +130,7 @@ async function computeBase(restaurantId: string, period: ReportPeriod): Promise<
   const [sales, purchases, allExpenses, creditNotes, refundsCents, currentTax, accounts, lines, engine, entries, dianCreditNotes, pendingPaymentSales] =
     await Promise.all([
       loadSaleTaxDocs(restaurantId, biz.from, biz.to),
-      loadPurchaseTaxDocs(restaurantId, biz.from, biz.to),
+      loadPurchaseTaxDocs(restaurantId, biz.from, biz.to, { includeStored: true }),
       // Gastos: FECHA contable dentro del período (el motor los asienta ese día).
       loadExpenseTaxDocs(restaurantId, cal.from, cal.to, { includeStored: true }),
       loadCreditNoteTaxDocs(restaurantId, period.desde, period.hasta),

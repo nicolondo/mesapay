@@ -1,4 +1,8 @@
 import type { Prisma, PurchaseOrderStatus } from "@prisma/client";
+import { z } from "zod";
+import { ENGINE } from "./engineCodes";
+import { readCents } from "./ledgerCents";
+import { conceptRateBps } from "./retencionesCore";
 import { lockStock } from "@/lib/orderLock";
 import { applyStockMovement } from "@/lib/erp/stock";
 import { normalizeTaxPct, PURCHASE_LINE_AMOUNTS_SELECT, purchaseLineAmounts, purchaseOrderTotals, receivedPurchaseLineAmounts } from "@/lib/erp/purchaseTax";
@@ -8,6 +12,11 @@ import { NO_LINE_TAX, resolveLineTaxDefault } from "@/lib/erp/purchaseLineTaxDef
 import { lineTaxSourcesFor } from "@/lib/erp/ingredientPurchaseTaxHistory";
 import {
   purchaseRetentionError,
+  matchesPurchaseRetentions,
+  PURCHASE_RETENTION_KINDS,
+  retentionConceptBaseCents,
+  type PurchaseRetentionInput,
+  type RetentionDoc,
   retentionTotalCents,
   type PurchaseRetentionTotals,
 } from "@/lib/erp/purchaseRetentions";
@@ -328,7 +337,66 @@ export type ReceiveLine = {
   incCents?: number | null;
 };
 
+export const retentionLinesSchema = z.array(z.object({
+  conceptId: z.string().min(1).nullable(),
+  kind: z.enum(PURCHASE_RETENTION_KINDS),
+  name: z.string().nullable(),
+  rateBps: z.number().nonnegative().nullable(),
+  base: z.enum(["subtotal", "tax"]),
+  baseCents: z.number().int().nonnegative(),
+  amountCents: z.number().int().nonnegative(),
+})).max(200).optional();
+
 const EMPTY_RETENTIONS: PurchaseRetentionTotals = { retefuenteCents: 0, reteIvaCents: 0, reteIcaCents: 0 };
+
+/**
+ * Bajo el candado de la OC, después de escribir la cabecera en la misma tx.
+ * Una factura sustituye el detalle. Una entrega sólo añade sus líneas si
+ * también está íntegra la foto anterior. Nunca reconstruir entregas pasadas
+ * con el catálogo actual, ni repartir un total a mano entre conceptos.
+ */
+export async function savePurchaseRetentions(tx: Prisma.TransactionClient, args: {
+  restaurantId: string;
+  purchaseOrderId: string;
+  previous?: PurchaseRetentionTotals;
+  totals: PurchaseRetentionTotals;
+  doc: Pick<RetentionDoc, "baseCents" | "ivaCents">;
+  lines?: PurchaseRetentionInput[];
+}) {
+  const { restaurantId, purchaseOrderId, totals, doc, previous, lines = [] } = args;
+  const where = { restaurantId, purchaseOrderId };
+  const ids = [...new Set(lines.flatMap(l => l.conceptId ? [l.conceptId] : []))];
+  const concepts = new Map((ids.length ? await tx.retentionConcept.findMany({
+    where: { restaurantId, id: { in: ids } },
+  }) : []).map(c => [c.id, c]));
+  if (concepts.size !== ids.length) throw new PurchasingError("line_invalid");
+
+  const incoming = lines.filter(l => l.amountCents > 0);
+  const valid = matchesPurchaseRetentions(totals, incoming) && incoming.every(l => {
+    if (l.baseCents !== retentionConceptBaseCents(l, doc)) return false;
+    if (!l.conceptId) return l.rateBps === null && l.name === null && l.base === (l.kind === "reteiva" ? "tax" : "subtotal");
+    const c = concepts.get(l.conceptId)!;
+    return c.kind === l.kind && c.base === l.base && c.name === l.name && conceptRateBps(c) === l.rateBps;
+  });
+  const prior = previous && valid ? await readCents(tx.purchaseOrderRetention.findMany({
+    where, select: { kind: true, amountCents: true },
+  })) : [];
+  const complete = valid && (!previous || matchesPurchaseRetentions(previous, prior));
+  if (!previous || !complete) await tx.purchaseOrderRetention.deleteMany({ where });
+  if (!complete) return;
+  // Guardar la cuenta del concepto como dato histórico. Si no hubo
+  // concepto, sólo consta la cuenta que usa el motor por tipo.
+  const accounts = { retefuente: ENGINE.RETEFUENTE, reteiva: ENGINE.RETEIVA, reteica: ENGINE.RETEICA };
+  if (incoming.length) await tx.purchaseOrderRetention.createMany({
+    data: incoming.map(l => {
+      const c = l.conceptId ? concepts.get(l.conceptId) : null;
+      return {
+        ...where, kind: l.kind, conceptId: c?.id, name: c?.name, rateBps: c?.rateBps, ratePpm: c?.ratePpm,
+        base: l.base, baseCents: l.baseCents, amountCents: l.amountCents, accountCode: c?.accountCode ?? accounts[l.kind],
+      };
+    }),
+  });
+}
 
 /**
  * Recepción (total o parcial) de una OC. Por cada línea: purchase_in vía
@@ -350,6 +418,7 @@ export async function receivePurchaseOrder(
      * las de la compra.
      */
     retentions?: PurchaseRetentionTotals | null;
+    retentionLines?: PurchaseRetentionInput[];
     createdById?: string | null;
   },
 ) {
@@ -595,6 +664,11 @@ export async function receivePurchaseOrder(
       : { status: "partially_received" }),
     },
   });
+  if (retained > 0 || args.retentionLines?.length) {
+    await savePurchaseRetentions(tx, {
+      restaurantId, purchaseOrderId, previous: po, totals: retentions, doc: reception, lines: args.retentionLines,
+    });
+  }
 
   return { purchaseOrder: updated, complete };
 }

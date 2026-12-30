@@ -1,11 +1,15 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { db } from "../src/lib/db";
+import { savePurchaseRetentions } from "../src/lib/erp/purchasing";
+import { loadTaxesDetailReport } from "../src/lib/erp/reports/taxesReport";
 import { monthRange } from "../src/lib/erp/accounting";
 import { generateJournalForMonth } from "../src/lib/erp/posting";
 import { loadPurchasesBook } from "../src/lib/erp/accountingData";
 import { purchaseOrderTotals } from "../src/lib/erp/purchaseTax";
 import { purchaseRetentionTotals, suggestPurchaseRetentions } from "../src/lib/erp/purchaseRetentions";
+import { POST as previewRetentions } from "../src/app/api/operator/accounting/retenciones/route";
+import { POST as confirmInvoice } from "../src/app/api/operator/purchase-invoices/[id]/confirm/route";
 import { POST as createOrder } from "../src/app/api/operator/purchase-orders/route";
 import { POST as receiveOrder } from "../src/app/api/operator/purchase-orders/[id]/receive/route";
 import { POST as payOrder } from "../src/app/api/operator/purchase-orders/[id]/payments/route";
@@ -127,6 +131,7 @@ describe("«Ya recibí esta mercancía»: compra manual recibida con consumo, IV
       ],
       receive: {
         supplierInvoiceNumber: "FE-901",
+        retentionLines: suggestPurchaseRetentions(ctx.concepts, { baseCents: 160_000_000, ivaCents: 11_400_000 }, ctx.uvtCents),
         retefuenteCents: 4_000_000,
         reteIvaCents: 1_710_000,
         reteIcaCents: 1_120_000,
@@ -144,6 +149,13 @@ describe("«Ya recibí esta mercancía»: compra manual recibida con consumo, IV
       reteIcaCents: 1_120_000,
       receptionRetentionCents: 6_830_000,
     });
+    const photos = await db.purchaseOrderRetention.findMany({ where: { purchaseOrderId: po.id } });
+    expect(photos).toHaveLength(3);
+    expect(photos).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "retefuente", baseCents: BigInt(160000000), amountCents: BigInt(4000000), rateBps: 250 }),
+      expect.objectContaining({ kind: "reteiva", base: "tax", baseCents: BigInt(11400000), amountCents: BigInt(1710000) }),
+      expect.objectContaining({ kind: "reteica", baseCents: BigInt(160000000), amountCents: BigInt(1120000), accountCode: "236805" }),
+    ]));
     expect(po.invoiceDueAt).not.toBeNull(); // recepción + 30 días del proveedor
     expect(po.items[0]).toMatchObject({ taxPct: 0, expectedIncCents: 8_000_000, receivedCostCents: 100_000_000, receivedQtyBase: 24 });
     // Kardex: el consumo entra al costo; el IVA (descontable) no.
@@ -272,5 +284,179 @@ describe("orden recibida por partes: impuesto de la factura y retenciones por en
     await db.purchaseOrder.update({ where: { id: po.id }, data: { receivedAt: RECEIVED_AT } });
     const byAccount = await purchaseEntry(scope.restaurantId);
     expect(Object.fromEntries(byAccount)).toEqual({ "143505": 1_240_000, "220505": -1_240_000 });
+  });
+});
+
+describe("foto de retenciones de compra", () => {
+  const month = { desde: "2026-10-01", hasta: "2026-10-31" };
+  const photos = (purchaseOrderId: string) => db.purchaseOrderRetention.findMany({ where: { purchaseOrderId } });
+  async function draft() {
+    const res = await create({ lines: [{ ingredientId: beerId, qtyBase: 20, expectedCostCents: 200000000, taxPct: 0 }] });
+    const { order } = await res.json();
+    return load(order.id);
+  }
+  const manual = { conceptId: null, kind: "retefuente", base: "subtotal", name: null, rateBps: null,
+    baseCents: 100000000, amountCents: 2300000 };
+  const delivery = (itemId: string) => ({
+    lines: [{ itemId, qtyBase: 10, costCents: 100000000 }], retefuenteCents: manual.amountCents, retentionLines: [manual],
+  });
+  const concept = (name: string, rateBps: number, restaurantId = scope.restaurantId) => db.retentionConcept.create({
+    data: { restaurantId, name, kind: "retefuente", rateBps, accountCode: "236540", active: true, base: "subtotal", thresholdUvt: 0 },
+  });
+
+  it("Sugerir en factura → confirmar después de otra recepción: conserva cada concepto y deja intacta la OC anterior", async () => {
+    const restaurantId = scope.restaurantId;
+    await activateConcepts(restaurantId);
+    const first = await draft();
+    const body = delivery(first.items[0]!.id);
+    expect((await receive(first.id, { ...body, lines: [{ ...body.lines[0]!, qtyBase: 20 }] })).status).toBe(200);
+    const before = await photos(first.id);
+    const services = await concept("Servicios complementarios", 400);
+    const result = await previewRetentions(new Request("http://localhost", json({ subtotalCents: 100000000, taxCents: 19000000 })));
+    expect(result.status).toBe(200);
+    const { retentionLines, retefuenteCents, reteIvaCents, reteIcaCents } = await result.json();
+    expect(retentionLines).toHaveLength(4);
+    expect(retefuenteCents).toBe(6500000);
+    const upload = await db.purchaseInvoiceUpload.create({ data: {
+      restaurantId, fileUrl: "/uploads/sintetica.pdf", status: "pending", extraction: {},
+    } });
+    const res = await confirmInvoice(new Request("http://localhost", json({
+      supplierId, supplierInvoiceNumber: "SV-981", mode: "receive",
+      lines: [{ ingredientId: oilId, qtyBase: 20000, expectedCostCents: 100000000, taxPct: 19 }],
+      retentionLines, retefuenteCents, reteIvaCents, reteIcaCents,
+    })), { params: Promise.resolve({ id: upload.id }) });
+    expect(res.status).toBe(201);
+    const { order } = await res.json();
+    expect(order.id).not.toBe(first.id);
+    expect(await photos(first.id)).toEqual(before);
+    const saved = await photos(order.id);
+    expect(saved).toHaveLength(4);
+    expect(saved).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: services.name, accountCode: "236540", amountCents: BigInt(4000000) }),
+      expect.objectContaining({ kind: "reteiva", baseCents: BigInt(19000000), amountCents: BigInt(2850000) }),
+    ]));
+    await db.purchaseOrder.update({ where: { id: order.id }, data: { receivedAt: RECEIVED_AT } });
+    await purchaseEntry(restaurantId);
+    const { practiced } = await loadTaxesDetailReport(restaurantId, month, true);
+    const rows = practiced.retefuente.rows.filter(r => r.document === "SV-981");
+    expect(rows).toHaveLength(2);
+    expect(rows.map(r => r.valorCents).sort()).toEqual([2500000, 4000000]);
+    expect(rows.every(r => r.accountCode === "236505" && !r.calculated)).toBe(true);
+  });
+
+  it("una línea por entrega y concepto, aun al cambiar de mes, editar el valor o borrar el concepto", async () => {
+    const po = await draft();
+    const itemId = po.items[0]!.id;
+    const a = await concept("Compras de alimentos", 250);
+    const b = await concept("Otra compra", 350);
+    const first = { ...manual, conceptId: a.id, name: a.name, rateBps: a.rateBps };
+    const second = { ...manual, conceptId: b.id, name: b.name, rateBps: b.rateBps, amountCents: 3500000 };
+    const post = (row: typeof first) => receive(po.id, { ...delivery(itemId), retentionLines: [row], retefuenteCents: row.amountCents });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-09-30T18:00:00Z"));
+      expect((await post(first)).status).toBe(200);
+      expect((await load(po.id)).receivedAt).toBeNull();
+      expect((await photos(po.id))).toMatchObject([{ name: a.name, amountCents: BigInt(2300000), rateBps: 250 }]);
+      vi.setSystemTime(RECEIVED_AT);
+      expect((await post(second)).status).toBe(200);
+    } finally { vi.useRealTimers(); }
+    await db.retentionConcept.update({ where: { id: a.id }, data: { name: "Nuevo", rateBps: 100 } });
+    await db.retentionConcept.delete({ where: { id: b.id } });
+    expect(await photos(po.id)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: b.name, conceptId: null, amountCents: BigInt(3500000) }),
+    ]));
+    expect(await load(po.id)).toMatchObject({ retefuenteCents: 5800000, receptionRetentionCents: 5800000 });
+    await purchaseEntry(scope.restaurantId);
+    const report = () => loadTaxesDetailReport(scope.restaurantId, month, true);
+    const section = (await report()).practiced.retefuente;
+    expect(section.rows).toHaveLength(2);
+    expect(section.rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ conceptName: a.name, rate: 0.025, calculated: false, adjusted: true, valorCents: 2300000 }),
+      expect.objectContaining({ conceptName: b.name, rate: 0.035, calculated: false, valorCents: 3500000 }),
+    ]));
+    expect(section.docCents).toBe(section.bookCents);
+    expect((await loadTaxesDetailReport(scope.restaurantId, { desde: "2026-09-01", hasta: "2026-09-30" }, true))
+      .practiced.retefuente.rows).toHaveLength(0);
+    await db.purchaseOrderRetention.updateMany({ where: { purchaseOrderId: po.id }, data: { amountCents: { increment: 1 } } });
+    expect((await report()).practiced.retefuente.rows).toMatchObject([
+      { calculated: true, conceptName: null, baseCents: 200000000, valorCents: 5800000 },
+    ]);
+  });
+
+  it("no duplica la última recepción aunque dos operadores la envíen a la vez", async () => {
+    const po = await draft();
+    const body = delivery(po.items[0]!.id);
+    expect((await receive(po.id, body)).status).toBe(200);
+    const results = await Promise.all([receive(po.id, body), receive(po.id, body)]);
+    expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+    expect((await load(po.id)).retefuenteCents).toBe(4600000);
+    expect(await photos(po.id)).toMatchObject([{ name: null, rateBps: null }, { name: null, rateBps: null }]);
+  });
+
+  it.each(["sin líneas", "suma distinta", "base distinta", "entrega anterior sin detalle"])(
+    "no deja foto parcial si hay %s", async (reason) => {
+      const po = await draft();
+      const body = delivery(po.items[0]!.id);
+      const legacy = { ...body, retentionLines: undefined };
+      const old = reason === "entrega anterior sin detalle";
+      expect((await receive(po.id, old ? legacy : body)).status).toBe(200);
+      const next = reason === "sin líneas" ? legacy : reason === "suma distinta" ? { ...body, retefuenteCents: 2300001 }
+        : reason === "base distinta" ? { ...body, retentionLines: [{ ...manual, baseCents: 99000000 }] } : body;
+      expect((await receive(po.id, next)).status).toBe(200);
+      expect(await photos(po.id)).toEqual([]);
+      expect((await load(po.id)).retefuenteCents).toBe(2300000 + next.retefuenteCents);
+    },
+  );
+
+  it("sustituye toda la foto al reemplazar la cabecera y la retira si se quitan las retenciones", async () => {
+    // Ningún PATCH actual edita las retenciones. Ejercitar el modo de
+    // reemplazo que usa la confirmación, con una cabecera ya existente.
+    const po = await draft();
+    const replace = async (amountCents: number) => db.$transaction(async tx => {
+      const totals = { retefuenteCents: amountCents, reteIcaCents: 0, reteIvaCents: 0 };
+      await tx.purchaseOrder.update({ where: { id: po.id }, data: totals });
+      await savePurchaseRetentions(tx, {
+        restaurantId: scope.restaurantId, purchaseOrderId: po.id, totals, doc: { baseCents: 200000000, ivaCents: 0 },
+        lines: amountCents ? [{ ...manual, kind: "retefuente", base: "subtotal", baseCents: 200000000, amountCents }] : [],
+      });
+    });
+    await replace(5000000);
+    await replace(4500000);
+    expect(await photos(po.id)).toMatchObject([{ amountCents: BigInt(4500000) }]);
+    await replace(0);
+    expect(await photos(po.id)).toEqual([]);
+  });
+
+  it("rechaza un concepto ajeno sin registrar inventario ni modificar la orden", async () => {
+    const po = await draft();
+    const other = await db.restaurant.create({ data: { name: "Otro", slug: randomUUID() } });
+    tenants.push(other.id);
+    const foreign = await concept("Compras", 230, other.id);
+    const res = await receive(po.id, { ...delivery(po.items[0]!.id), retentionLines: [
+      { ...manual, name: foreign.name, rateBps: 230, conceptId: foreign.id },
+    ] });
+    expect(res.status).toBe(400);
+    expect(await load(po.id)).toMatchObject({ status: "draft", movements: [], retefuenteCents: 0 });
+    expect(await photos(po.id)).toHaveLength(0);
+  });
+
+  it("conserva 4,14 por mil y una base mayor a INT4 en el detalle", async () => {
+    const c = await db.retentionConcept.create({ data: { restaurantId: scope.restaurantId, name: "Bogotá 4,14",
+      kind: "reteica", rateBps: 41, ratePpm: 4140, base: "subtotal", thresholdUvt: 0, accountCode: "236805", active: true } });
+    const res = await create({
+      lines: [beerId, oilId].map(ingredientId => ({ ingredientId, qtyBase: 20000, expectedCostCents: 1500000000, taxPct: 0 })),
+      receive: { reteIcaCents: 12420000, retentionLines: [
+        { ...manual, name: c.name, conceptId: c.id, kind: c.kind, baseCents: 3000000000, rateBps: 41.4, amountCents: 12420000 },
+      ] },
+    });
+    expect(res.status).toBe(201);
+    const { order } = await res.json();
+    expect(await photos(order.id)).toMatchObject([{ ratePpm: 4140, rateBps: 41, baseCents: BigInt(3000000000) }]);
+    await db.purchaseOrder.update({ where: { id: order.id }, data: { receivedAt: RECEIVED_AT } });
+    await purchaseEntry(scope.restaurantId);
+    const { practiced } = await loadTaxesDetailReport(scope.restaurantId, month, true);
+    expect(practiced.reteica.rows).toMatchObject([{ baseCents: 3000000000, valorCents: 12420000, calculated: false }]);
+    expect(practiced.reteica.rows[0]!.rate).toBeCloseTo(0.00414, 10);
   });
 });

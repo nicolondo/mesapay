@@ -166,13 +166,13 @@ export function PracticedRetentions({ section, period, currency }: {
         <>
           <dl aria-label={t("retReconcile")} className="my-3 flex flex-wrap gap-x-3 gap-y-3 rounded-xl border border-op-border bg-op-bg/60 px-3 py-3">
             {Object.entries(view.comparison).map(([k, v]) => (
-              <div key={k} className={"flex flex-[1_1_8rem] flex-col justify-between " + (k === "retDocDiff" && v !== 0 ? "text-danger" : "")}>
+              <div key={k} className={"flex flex-[1_1_8rem] flex-col justify-between " + ((k === "retDocDiff" && v !== 0) || k === "retUnresolved" ? "text-danger" : "")}>
                 <dt className="text-xs text-balance">{t(k)}</dt>
                 <dd data-amount={k} className="mt-0.5 whitespace-nowrap text-sm font-semibold tabular">{money(v)}</dd>
               </div>
             ))}
           </dl>
-          {view.notes.map((key) => <p key={key} className={"my-1 text-xs " + (key === "retDifferenceHint" ? "text-danger" : "text-op-muted")}>{t(key)}</p>)}
+          {view.notes.map((key) => <p key={key} className={"my-1 text-xs " + (key === "retDifferenceHint" || key === "retUnresolvedHint" ? "text-danger" : "text-op-muted")}>{t(key)}</p>)}
           <div className={styles.sort + " no-print"} role="group" aria-label={t("retSort")}>
             {([0, 1, 4] as const).map((i) => <SortHeaderButton key={i} {...controls(i)} variant="chip" className="font-sans! normal-case! tracking-normal! text-xs!" />)}
           </div>

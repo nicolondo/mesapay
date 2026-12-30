@@ -25,6 +25,7 @@ import {
   retentionConceptBaseCents,
   suggestPurchaseRetentions,
   PURCHASE_RETENTION_KINDS,
+  type PurchaseRetentionInput,
   type PurchaseRetentionError,
   type PurchaseRetentionKind,
   type PurchaseRetentionTotals,
@@ -185,6 +186,7 @@ export type InvoiceRetentions = {
   suggests: boolean;
   amountOf: (l: RetentionLineState) => number;
   totals: PurchaseRetentionTotals;
+  retentionLines: PurchaseRetentionInput[];
   error: PurchaseRetentionError | null;
   edit: (fn: (cur: RetentionLineState[]) => RetentionLineState[]) => void;
   reset: () => void;
@@ -226,13 +228,18 @@ export function useInvoiceRetentions(
   const lines = edited ?? suggestedLines;
   const amountOf = (l: RetentionLineState) =>
     l.amountCents ?? retentionAmountForRate(l.rateBps ?? 0, retentionConceptBaseCents(l, doc));
-  const totals = purchaseRetentionTotals(lines.map((l) => ({ kind: l.kind, amountCents: amountOf(l) })));
+  const retentionLines = lines.map(l => ({
+    conceptId: l.conceptId, kind: l.kind, name: l.name, rateBps: l.rateBps, base: l.base,
+    baseCents: retentionConceptBaseCents(l, doc), amountCents: amountOf(l),
+  })).filter(l => l.amountCents > 0);
+  const totals = purchaseRetentionTotals(retentionLines);
   return {
     lines,
     suggested: edited === null,
     suggests,
     amountOf,
     totals,
+    retentionLines,
     error: purchaseRetentionError(totals, doc),
     edit: (fn) => setEdited((prev) => fn(prev ?? suggestedLines)),
     reset: () => setEdited(null),

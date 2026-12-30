@@ -49,7 +49,7 @@ import {
 import { DEFAULT_INC_PCT, lineIncCents, lineTaxEditable, receptionLineTax, type LineTaxChoice } from "@/lib/erp/purchaseLineTax";
 import { sanitizeDecimalInput } from "@/lib/decimalInput";
 import { parseDiscountInput, persistedOrderDiscounts, resolveOrderDiscounts } from "@/lib/erp/purchaseDiscount";
-import { retentionTotalCents } from "@/lib/erp/purchaseRetentions";
+import { retentionTotalCents, type PurchaseRetentionInput } from "@/lib/erp/purchaseRetentions";
 import { useLocale, useTranslations } from "next-intl";
 import {
   scrollDialogBodyScroll,
@@ -1761,6 +1761,7 @@ function InvoiceReviewSheet({
   // Sugerir retenciones con los conceptos activos del comercio (base
   // subtotal/IVA + umbrales UVT). Prellena los tres campos; el operador
   // puede ajustar a mano después.
+  const [suggestedLines, setSuggestedLines] = useState<PurchaseRetentionInput[]>();
   const [retSuggestBusy, setRetSuggestBusy] = useState(false);
   async function suggestRetentions() {
     setRetSuggestBusy(true);
@@ -1778,7 +1779,9 @@ function InvoiceReviewSheet({
           retefuenteCents: number;
           reteIvaCents: number;
           reteIcaCents: number;
+          retentionLines?: PurchaseRetentionInput[];
         };
+        setSuggestedLines(j.retentionLines);
         setRetefuentePesos(centsToPesosDigits(j.retefuenteCents) ?? "");
         setReteIvaPesos(centsToPesosDigits(j.reteIvaCents) ?? "");
         setReteIcaPesos(centsToPesosDigits(j.reteIcaCents) ?? "");
@@ -2327,6 +2330,7 @@ function InvoiceReviewSheet({
             invoiceDueAt:
               mode === "receive" && dueDate ? dateInputToIso(dueDate) : null,
             incCents: extras.incCents,
+            retentionLines: suggestedLines,
             retefuenteCents: extras.retefuenteCents,
             reteIvaCents: extras.reteIvaCents,
             reteIcaCents: extras.reteIcaCents,
@@ -4177,7 +4181,7 @@ function ReceiveSheet({
       {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ lines: payload, ...retentions.totals }),
+        body: JSON.stringify({ lines: payload, ...retentions.totals, retentionLines: retentions.retentionLines }),
       },
     );
     setBusy(false);

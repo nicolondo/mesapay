@@ -107,7 +107,7 @@ export async function loadTaxesDetailReport(
   const { conceptsByCode, conceptKindByCode, codes } = conceptMaps(concepts);
   const [sales, purchases, expenses, creditNotes, accounts, ledgerLines] = await Promise.all([
     onlyRetentions ? [] : loadSaleTaxDocs(restaurantId, biz.from, biz.to),
-    loadPurchaseTaxDocs(restaurantId, biz.from, biz.to),
+    loadPurchaseTaxDocs(restaurantId, biz.from, biz.to, { includeStored: true }),
     loadExpenseTaxDocs(restaurantId, cal.from, cal.to, { includeStored: true }),
     onlyRetentions ? [] : loadCreditNoteTaxDocs(restaurantId, period.desde, period.hasta),
     loadTaxAccounts(restaurantId, RETENTION_PREFIXES, codes),

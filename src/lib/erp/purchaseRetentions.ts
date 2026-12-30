@@ -108,6 +108,23 @@ export function suggestPurchaseRetentions<T extends RetentionConceptInput & { ac
   });
 }
 
+/** Al añadir por tipo (sin concepto), el operador sólo conoce base e importe. */
+export type PurchaseRetentionInput = Omit<SuggestedPurchaseRetention, "conceptId" | "name" | "rateBps"> & {
+  conceptId: string | null;
+  name: string | null;
+  rateBps: number | null;
+};
+
+/** No interpretar una foto parcial como si explicara el documento entero. */
+export function matchesPurchaseRetentions(
+  header: PurchaseRetentionTotals, lines: readonly { kind: string; amountCents: number }[],
+) {
+  if (!lines.every((l) => isPurchaseRetentionKind(l.kind) && Number.isSafeInteger(l.amountCents) && l.amountCents > 0)) return false;
+  const sum = purchaseRetentionTotals(lines);
+  return sum.retefuenteCents === header.retefuenteCents && sum.reteIvaCents === header.reteIvaCents &&
+    sum.reteIcaCents === header.reteIcaCents;
+}
+
 /** Suma por tipo de las retenciones de la factura (las tres columnas de la compra). */
 export function purchaseRetentionTotals(lines: readonly { kind: string; amountCents: number }[]): PurchaseRetentionTotals {
   const out: PurchaseRetentionTotals = { retefuenteCents: 0, reteIvaCents: 0, reteIcaCents: 0 };

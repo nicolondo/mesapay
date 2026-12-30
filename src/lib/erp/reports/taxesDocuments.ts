@@ -67,6 +67,14 @@ export type SaleTaxInput = {
 
 export type PurchaseTaxInput = {
   purchaseId: string;
+  retentions?: readonly {
+    id: string;
+    kind: string;
+    name: string | null;
+    rateBps: number | null;
+    baseCents: number;
+    amountCents: number;
+  }[];
   internalNumber?: boolean;
   /** Factura del proveedor si se capturó; si no, el consecutivo de la OC. */
   document: string;

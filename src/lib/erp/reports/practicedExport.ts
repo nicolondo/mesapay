@@ -57,11 +57,11 @@ export function practicedExport(
   }
   if (!view.empty) {
     const keys = Object.keys(view.comparison);
-    const different = view.comparison.retDocDiff !== 0;
+    const warnings = ["retDifferenceHint", "retUnresolvedHint"].filter(key => view.notes.includes(key));
     additionalTables.push({
       title: t("retReconcile"),
-      note: different ? t("retDifferenceHint") : undefined,
-      redColumns: different ? [keys.indexOf("retDocDiff")] : [],
+      note: warnings.map(t).join(" ") || undefined,
+      redColumns: keys.flatMap((k, i) => (k === "retDocDiff" && view.comparison.retDocDiff !== 0) || k === "retUnresolved" ? [i] : []),
       columns: keys.map((key) => col(t(key), "money")),
       rows: [{ kind: "total", cells: Object.values(view.comparison).map(exact) }],
     });
@@ -73,6 +73,6 @@ export function practicedExport(
     columns: kinds.map((kind, i) => col(labels.headers[i]!, kind)),
     rows,
     additionalTables,
-    note: view.notes.filter((key) => key !== "retDifferenceHint").map((key) => t(key)).join(" "),
+    note: view.notes.filter((key) => key !== "retDifferenceHint" && key !== "retUnresolvedHint").map((key) => t(key)).join(" "),
   };
 }

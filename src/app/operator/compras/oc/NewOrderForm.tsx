@@ -524,6 +524,7 @@ export function NewOrderForm({
         invoiceNumber,
         invoiceDueAt,
         retentions: retentions.totals,
+        retentionLines: retentions.retentionLines,
       });
       const possibleDuplicate = allowPossibleDuplicate.current ? "allow" : "check";
       allowPossibleDuplicate.current = false;

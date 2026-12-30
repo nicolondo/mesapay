@@ -5,6 +5,9 @@ import ExcelJS from "exceljs";
 import { extractText, getDocumentProxy } from "unpdf";
 import { seedPracticed, supplierName } from "../integration/practiced-fixture";
 import { deleteBordersTenant } from "../integration/taxes-period-fixture";
+import { monthRange } from "../src/lib/erp/accounting";
+import { generateJournalForMonth } from "../src/lib/erp/posting";
+import { bogotaBusinessDateIso } from "../src/lib/bogota";
 import { db } from "../src/lib/db";
 import es from "../messages/es.json";
 import en from "../messages/en.json";
@@ -83,9 +86,9 @@ test("Impuestos · detalle, conciliación, orden, búsqueda y exportación", asy
       await page.setViewportSize({ width, height: mobile ? 844 : 1000 });
       await page.evaluate(() => document.fonts.ready);
       await checkLayout(root);
+      const links = await panel.locator("a").evaluateAll((nodes) => nodes.map((el) => el.getBoundingClientRect().height));
+      expect(Math.min(...links)).toBeGreaterThanOrEqual(32);
       if (mobile) {
-        const links = await panel.locator("a").evaluateAll((nodes) => nodes.map((el) => el.getBoundingClientRect().height));
-        expect(Math.min(...links)).toBeGreaterThanOrEqual(32);
         const font = await panel.getByRole("button", { name: /proveedor/i }).first().evaluate((el) => getComputedStyle(el).fontFamily);
         expect(font).not.toMatch(/mono/i);
       } else if (width === 1280) {
@@ -247,5 +250,136 @@ test("Impuestos · detalle, conciliación, orden, búsqueda y exportación", asy
   } finally {
     await deleteBordersTenant(fixture.restaurantId);
     await db.$disconnect();
+  }
+});
+
+test("Nueva orden recibida → concepto y tarifa originales en Impuestos, Excel y PDF", async ({ page }, info) => {
+  const dir = process.env.RETENTION_EVIDENCE ?? info.outputPath();
+  mkdirSync(dir, { recursive: true });
+  const mobile = info.project.name === "mobile";
+  const act = (el: Locator) => mobile ? el.tap() : el.click();
+  const t = es.opErp;
+  const fixture = await seedPracticed();
+  const { restaurantId } = fixture;
+  try {
+    const supplier = await db.supplier.create({ data: {
+      restaurantId, name: "Harinas y Cereales de la Sabana S.A.S.", taxId: "001.740.682-5",
+    } });
+    const ingredient = await db.ingredient.create({ data: { restaurantId, name: "Harina panadera", measureKind: "mass" } });
+    await db.supplierIngredient.create({ data: {
+      supplierId: supplier.id, ingredientId: ingredient.id, presentationLabel: "Bulto 50 kg",
+      contentQty: 50000, lastPriceCents: 18000000,
+    } });
+    await page.route(/^https?:\/\//, route =>
+      ["localhost", "127.0.0.1"].includes(new URL(route.request().url()).hostname) ? route.continue() : route.abort());
+    const csrf = await (await page.request.get("/api/auth/csrf")).json();
+    await page.request.post("/api/auth/callback/credentials", {
+      headers: { "X-Auth-Return-Redirect": "1" },
+      form: { csrfToken: csrf.csrfToken, email: fixture.email, password: fixture.password, callbackUrl: app.origin + "/operator/compras" },
+    });
+    await page.context().addCookies([{ name: "MESAPAY_LOCALE", value: "es", domain: app.hostname, path: "/" }]);
+    expect((await page.request.get("/api/operator/purchase-orders/tax-context")).ok()).toBe(true);
+    const concept = await db.retentionConcept.update({ where: {
+      id: (await db.retentionConcept.findFirstOrThrow({ where: { restaurantId, catalogKey: "compras_declarante" } })).id,
+    }, data: { active: true, name: "Compras de insumos" } });
+    // Una compra del cliente anterior para contrastar el ≈ y el subtotal.
+    const prior = await db.ingredient.create({ data: { restaurantId, name: "Sal fina", measureKind: "mass" } });
+    const legacy = await page.request.post("/api/operator/purchase-orders", { data: {
+      supplierId: supplier.id, lines: [{ ingredientId: prior.id, qtyBase: 150000, expectedCostCents: 54000000, taxPct: 0 }],
+      receive: { supplierInvoiceNumber: "HC-1540", retefuenteCents: 1350000 },
+    } });
+    expect(legacy.status()).toBe(201);
+    await page.goto("/operator/compras");
+    await act(page.locator("#operator-content").getByRole("button", { name: t.newOrder, exact: true }));
+    const form = page.getByTestId("oc-form");
+    await form.getByRole("combobox", { name: t.fieldSupplier, exact: true }).fill("Harinas");
+    await act(form.getByRole("option", { name: /^Harinas y Cereales/ }));
+    if (mobile) {
+      await act(page.getByTestId("oc-add-mobile"));
+      const sheet = page.getByRole("dialog", { name: t.ocAddProduct, exact: true });
+      await sheet.getByRole("combobox", { name: t.fieldIngredient, exact: true }).fill("Harina");
+      await act(sheet.getByRole("option", { name: /^Harina panadera/ }).first());
+      await sheet.getByRole("textbox", { name: t.fieldQty, exact: true }).fill("12");
+      await act(sheet.getByRole("button", { name: t.ocDone, exact: true }));
+    } else {
+      const table = page.getByTestId("oc-lines-table");
+      await table.getByRole("combobox", { name: t.ocItemOfLine.replace("{n}", "1") }).fill("Harina");
+      await act(page.getByRole("option", { name: /^Harina panadera/ }).first());
+      await table.getByRole("textbox", { name: t.fieldQty + " · " + ingredient.name }).fill("12");
+    }
+    await act(page.getByTestId("oc-received-now"));
+    await page.locator("#oc-invoice-number").fill("HC-1586");
+    const editor = page.getByTestId("invoice-retentions");
+    const amount = editor.getByRole("textbox", { name: concept.name, exact: true });
+    await expect(amount).toHaveValue(/^54[.,]000$/);
+    // Adición y retiro de una manual. Al restablecer sólo viaja la sugerida.
+    await editor.getByRole("combobox").selectOption("kind:reteica");
+    await editor.locator("li").last().getByRole("textbox").fill("2500");
+    await act(editor.locator("li").last().getByRole("button"));
+    await amount.fill("50000");
+    await act(editor.getByRole("button", { name: t.poRetReset }));
+    await expect(amount).toHaveValue(/^54[.,]000$/);
+    const created = page.waitForResponse(r => r.url().endsWith("/api/operator/purchase-orders") && r.request().method() === "POST");
+    await act(page.getByTestId("oc-submit"));
+    const response = await created;
+    expect(response.status()).toBe(201);
+    const { order } = await response.json();
+    expect(order.status).toBe("received");
+    expect(await db.purchaseOrderRetention.findMany({ where: { restaurantId, purchaseOrderId: order.id } }))
+      .toMatchObject([{ conceptId: concept.id, rateBps: 250, amountCents: BigInt(5400000), baseCents: BigInt(216000000) }]);
+    // El catálogo de hoy ya no coincide con la tarifa usada al recibir.
+    await db.retentionConcept.update({ where: { id: concept.id }, data: { name: "Compras nuevas", rateBps: 300, ratePpm: 30000 } });
+    const month = bogotaBusinessDateIso(new Date(order.receivedAt), 5).slice(0, 7);
+    await generateJournalForMonth(restaurantId, month, monthRange(month)!);
+    await page.goto("/operator/contabilidad?tab=impuestos&month=" + month);
+    const root = page.getByTestId("monthly-retentions");
+    const panel = root.getByTestId("retentions-retefuente").filter({ visible: true });
+    const row = panel.locator('tr[data-row="posted"]').filter({ hasText: "HC-1586" });
+    for (const value of [concept.name, "2.50%", "54,000", "2,160,000", supplier.taxId!]) await expect(row).toContainText(value);
+    await expect(row).not.toContainText("≈");
+    await expect(panel.locator('tr[data-row="posted"]').filter({ hasText: "HC-1540" })).toContainText("≈");
+    await expect(panel.getByRole("rowheader", { name: "Subtotal · " + concept.name })).toBeVisible();
+    await expect(panel.locator('[data-amount="retDocDiff"]')).toHaveText("$ 0");
+    for (const width of mobile ? [390] : [1280, 820]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate(() => document.fonts.ready);
+      await checkLayout(root);
+      const links = await panel.locator("a").evaluateAll(nodes => nodes.map(el => el.getBoundingClientRect().height));
+      expect(Math.min(...links)).toBeGreaterThanOrEqual(32);
+      await page.setViewportSize({ width, height: Math.ceil((await root.boundingBox())!.height) + 250 });
+      await root.screenshot({ path: join(dir, "compras-" + width + ".png"), animations: "disabled", scale: "css" });
+    }
+    for (const format of ["xlsx", "pdf"]) {
+      await act(panel.getByRole("button", { name: es.accountingExport.export, exact: true }));
+      const [result, download] = await Promise.all([
+        page.waitForResponse(r => r.url().includes("taxes-detail?") && r.url().includes("format=" + format)),
+        mobile ? null : page.waitForEvent("download"),
+        act(panel.getByRole("menuitem", { name: format === "xlsx" ? es.accountingExport.excel : es.accountingExport.pdf })),
+      ]);
+      expect(result.ok()).toBe(true);
+      const bytes = download ? readFileSync(await download.path()) : await result.body();
+      writeFileSync(join(dir, "compras-" + info.project.name + "." + format), bytes);
+      if (format === "xlsx") {
+        const wb = new ExcelJS.Workbook();
+        await wb.xlsx.load(bytes as unknown as ArrayBuffer);
+        const records: ExcelJS.Row[] = [];
+        wb.worksheets[0]!.eachRow(r => { if (r.getCell(4).value === "HC-1586") records.push(r); });
+        expect(records).toHaveLength(1);
+        const r = records[0]!;
+        expect(r.getCell(3).value).toBe(supplier.taxId);
+        expect(r.getCell(5).value).toContain(concept.name);
+        expect(r.getCell(6).value).toBe(2160000);
+        expect(r.getCell(7).value).toBe(0.025);
+        expect(r.getCell(7).numFmt).not.toContain("≈");
+        expect(r.getCell(8).value).toBe(54000);
+      } else {
+        const { text } = await extractText(await getDocumentProxy(new Uint8Array(bytes)), { mergePages: true });
+        const flat = text.replace(/\s+/g, " ");
+        expect(flat).toMatch(/HC-1586 Compras de insumos.*?2,160,000 2\.50%.*?54,000/);
+        expect(flat).toContain("Subtotal · Compras de insumos");
+      }
+    }
+  } finally {
+    await deleteBordersTenant(restaurantId);
   }
 });

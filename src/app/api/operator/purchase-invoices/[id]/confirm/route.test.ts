@@ -42,6 +42,7 @@ const tx = {
     findMany: async () => [],
   },
   $executeRaw: async () => 0,
+  purchaseOrderRetention: { deleteMany: vi.fn() },
   purchaseOrder: { update: (...a: unknown[]) => m.orderUpdate(...a), findUniqueOrThrow: async () => ({ items: [] }) },
 };
 vi.mock("@/lib/db", () => ({

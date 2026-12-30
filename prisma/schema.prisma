@@ -500,6 +500,7 @@ model Restaurant {
   stockMovements         StockMovement[]
   stockCounts            StockCount[]
   purchaseOrders         PurchaseOrder[]
+  purchaseOrderRetentions PurchaseOrderRetention[]
   recipes                Recipe[]
   expenses               Expense[]
   expenseLines           ExpenseLine[]
@@ -2585,6 +2586,7 @@ model PurchaseOrder {
   updatedAt   DateTime @updatedAt
 
   items          PurchaseOrderItem[]
+  retentions     PurchaseOrderRetention[]
   movements      StockMovement[]
   priceHistory   SupplierPriceHistory[]
   invoiceUploads PurchaseInvoiceUpload[]
@@ -2595,6 +2597,33 @@ model PurchaseOrder {
   @@unique([restaurantId, number])
   @@index([restaurantId, status])
   @@index([restaurantId, invoiceDueAt])
+}
+
+/// Una línea por retención practicada al confirmar la factura o recibir una
+/// entrega. Sólo se usa si explica las tres columnas de la orden completa.
+model PurchaseOrderRetention {
+  id              String            @id @default(cuid())
+  purchaseOrderId String
+  purchaseOrder   PurchaseOrder     @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  restaurantId    String
+  restaurant      Restaurant        @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  conceptId       String?
+  concept         RetentionConcept? @relation(fields: [conceptId], references: [id], onDelete: SetNull)
+
+  kind        String
+  /// Sin nombre ni tarifa si se digitó sólo el importe por tipo.
+  name        String?
+  rateBps     Int?
+  ratePpm     Int?
+  base        String
+  baseCents   BigInt
+  amountCents BigInt
+  accountCode String
+  createdAt   DateTime @default(now())
+
+  @@index([purchaseOrderId])
+  @@index([restaurantId])
+  @@index([conceptId])
 }
 
 model PurchaseOrderItem {
@@ -4571,6 +4600,7 @@ model RetentionConcept {
   createdAt    DateTime   @default(now())
 
   expenseRetentions ExpenseRetention[]
+  purchaseOrderRetentions PurchaseOrderRetention[]
 
   @@index([restaurantId])
 }

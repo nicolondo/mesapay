@@ -214,6 +214,9 @@ export function restaurantFields(): DmmfField[] {
  * (`{ order: { restaurantId } }`). Sirve igual para findMany y deleteMany.
  */
 export function ownerWhere(model: TenantModel, restaurantId: string): Record<string, unknown> {
+  if (model.name === "PurchaseOrderRetention") {
+    return { restaurantId, purchaseOrder: { restaurantId }, OR: [{ conceptId: null }, { concept: { restaurantId } }] };
+  }
   // Barcode ownership is stored on both sides. Export only consistent
   // tenant links, including when a row was introduced outside the API.
   if (model.name === "IngredientBarcode") {

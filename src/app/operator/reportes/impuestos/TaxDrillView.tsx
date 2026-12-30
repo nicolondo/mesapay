@@ -1,5 +1,7 @@
 "use client";
 
+import { PracticedRetentions } from "../../contabilidad/PracticedRetentions";
+import { isPracticed, type PracticedReport } from "@/lib/erp/reports/practicedRetentions";
 import { useLocale, useTranslations } from "next-intl";
 import type { Locale } from "@/i18n/config";
 import { formatMoney } from "@/lib/format";
@@ -35,11 +37,13 @@ const WITH_SHORT: ReadonlySet<DrillTaxKey> = new Set(["inc", "iva"]);
 
 export function TaxDrillView({
   taxes,
+  practiced,
   others,
   currency,
   query,
 }: {
   taxes: DrillTax[];
+  practiced: PracticedReport;
   others: TaxDrill["others"];
   currency: string;
   query: Record<string, string>;
@@ -111,6 +115,7 @@ export function TaxDrillView({
             >
               <TaxPanel
                 tax={x}
+                practiced={practiced}
                 drill={drill}
                 money={money}
                 docLabel={docLabel}
@@ -175,6 +180,7 @@ export function TaxDrillView({
 
 function TaxPanel({
   tax: x,
+  practiced,
   drill,
   money,
   docLabel,
@@ -183,6 +189,7 @@ function TaxPanel({
   query,
 }: {
   tax: DrillTax;
+  practiced: PracticedReport;
   drill: ReturnType<typeof useDrillOpen>;
   money: (c: number) => string;
   docLabel: (n: DrillDocNode) => string;
@@ -195,6 +202,10 @@ function TaxPanel({
   const total = "flex flex-wrap items-baseline justify-between gap-x-4 border-t border-op-border/60 px-4 py-2 text-sm font-semibold md:pl-10";
   return (
     <div className="border-t border-op-border/60 pb-2">
+      {isPracticed(x.key) && (
+        <PracticedRetentions key={query.desde + query.hasta} section={practiced[x.key]}
+          period={{ desde: query.desde!, hasta: query.hasta! }} currency={currency} />
+      )}
       <h3 className={groupTitle}>{t("groupDocs")}</h3>
       {x.docNodes.length === 0 ? (
         <p className="px-4 py-2 text-sm text-op-muted md:pl-10">{t("noDocs")}</p>

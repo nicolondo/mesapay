@@ -174,7 +174,7 @@ export default async function ImpuestosPage({ searchParams }: { searchParams: Se
         currency={gate.currency}
       />
 
-      <TaxDrillView taxes={taxes} others={base.drill.others} currency={gate.currency} query={query} />
+      <TaxDrillView practiced={base.practiced} taxes={taxes} others={base.drill.others} currency={gate.currency} query={query} />
     </ReportShell>
   );
 }

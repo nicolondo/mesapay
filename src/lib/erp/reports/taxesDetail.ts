@@ -67,6 +67,7 @@ export type RetentionLedgerLine = TaxLedgerLine & {
   voucherNumber: number | null;
   source: string;
   status?: string | null;
+  reversal?: { source: string | null; day: string | null };
   memo?: string | null;
   thirdPartyName?: string | null;
   thirdPartyTaxId?: string | null;

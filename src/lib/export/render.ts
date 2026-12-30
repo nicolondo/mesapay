@@ -61,13 +61,15 @@ export function formatCell(cell: ExportCell, ctx: Pick<RenderContext, "currency"
     case "text":
       return cell.v === null || cell.v === "" ? "" : cleanText(cell.v);
     case "money":
-      return cell.cents === null ? dash : formatMoney(cell.cents, { currency: ctx.currency, locale: ctx.locale });
+      return cell.cents === null ? dash : formatMoney(cell.cents, { currency: ctx.currency, locale: ctx.locale, fractionDigits: cell.showCents ? 2 : undefined });
     case "int":
       return cell.v === null ? dash : formatNumber(cell.v, { locale: ctx.locale });
     case "dec":
       return cell.v === null ? dash : formatNumber(cell.v, { locale: ctx.locale, minimumFractionDigits: 2, maximumFractionDigits: 2 });
     case "pct":
-      return cell.v === null ? dash : formatPercent(cell.v, { locale: ctx.locale });
+      return cell.v === null ? dash : (cell.approximate ? "≈ " : "") + formatPercent(cell.v, {
+        locale: ctx.locale, ...(cell.precise && { minimumFractionDigits: 2, maximumFractionDigits: 4 }),
+      });
     case "date": {
       const d = cell.iso ? civilDate(cell.iso) : null;
       return d

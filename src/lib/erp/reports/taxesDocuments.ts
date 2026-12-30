@@ -67,6 +67,7 @@ export type SaleTaxInput = {
 
 export type PurchaseTaxInput = {
   purchaseId: string;
+  internalNumber?: boolean;
   /** Factura del proveedor si se capturó; si no, el consecutivo de la OC. */
   document: string;
   /** Recepción completa de la compra, ISO (UTC). */
@@ -99,9 +100,17 @@ export function expenseIvaGroupsOf(e: ExpenseTaxInput): readonly ExpenseIvaGroup
   return e.ivaGroups ?? [{ pct: e.ivaPct, baseCents: e.baseCents, ivaCents: e.ivaCents, nonDeductibleIvaCents: e.nonDeductibleIvaCents }];
 }
 
+/** Conserva el filtro documental aunque el detalle también lea retenciones
+ * guardadas en gastos sin impuestos en la cabecera. */
+export function hasTaxHeader(e: ExpenseTaxInput) {
+  return e.ivaCents > 0 || e.incCents > 0 || e.retefuenteCents > 0 || e.reteIvaCents > 0 || e.reteIcaCents > 0;
+}
+
 /** Un gasto con impuestos o retenciones en el período (origen «gastos»). */
 export type ExpenseTaxInput = {
   expenseId: string;
+  supplierDocument?: string | null;
+  internalNumber?: string | null;
   /** Número del documento soporte; si no tiene, la categoría del gasto. */
   document: string;
   /** Fecha contable del gasto, ISO (mediodía de Colombia). */
@@ -134,6 +143,8 @@ export type ExpenseTaxInput = {
    * Opcional: sin ellas, el despliegue cae a los totales por tipo.
    */
   retentions?: readonly {
+    id?: string;
+    accountCode?: string;
     kind: string;
     name: string;
     rateBps: number;

@@ -217,7 +217,7 @@ describe("JSON", () => {
       expect.objectContaining({ document: "F-77", party: "Distribuidora", pct: 19, baseCents: 100_000, valorCents: 19_000 }),
     ]);
     expect(body.practicadas).toEqual([
-      expect.objectContaining({ accountCode: "236505", voucher: "#000007", conceptName: "Compras (2,5%)", valorCents: 2_500 }),
+      expect.objectContaining({ accountCode: "236505", voucher: "#000007", conceptName: null, mismatch: true, valorCents: 2_500 }),
     ]);
     expect(body.aFavor).toEqual([
       expect.objectContaining({ accountCode: "135515", voucher: null, party: "Cliente S.A.", valorCents: 1_000 }),
@@ -302,6 +302,59 @@ describe("gastos (origen aparte)", () => {
 });
 
 describe("exportación", () => {
+  it("retención seleccionada: gate, filtros, número de factura, base y tarifa efectiva numéricas", async () => {
+    expect((await get("?retencion=otro")).status).toBe(400);
+    expect((await get("?retencion=reteica&format=csv")).status).toBe(410);
+    h.state.lines[0]!.dateIso = "2026-08-11T05:00:00Z";
+    const url = "?desde=2026-08-01&hasta=2026-08-31&retencion=retefuente";
+    const body = await (await get(url)).json();
+    expect(h.getErpContext).toHaveBeenCalledWith(["accounting"]);
+    expect(body.sections).toHaveLength(1);
+    expect(body.sections[0].rows).toMatchObject([{ document: "F-77", rate: 0.025, calculated: true }]);
+    const [sheet] = await xlsxSheets(await get(url + "&format=xlsx&search=800.111"));
+    expect(dataRows(sheet!)[0]).toEqual([
+      new Date("2026-08-11T00:00:00Z"), "Distribuidora", "800111222", "F-77",
+      expect.stringContaining("236505"), 1000, 0.025, 25, es.opErp.jSource_purchase, "#000007",
+    ]);
+    expect(dataRows(sheet!)[1]![5]).toBe(1000);
+    expect(dataRows(sheet!)[1]![7]).toBe(25);
+    const [none] = await xlsxSheets(await get(url + "&format=xlsx&search=absent"));
+    expect(dataRows(none!).flat()).not.toContain("F-77");
+    expect(dataRows(none!).flat()).toContain(I.retNoResults);
+    expect(dataRows(none!).flat()).not.toContain(I.retFiltered);
+    expect(dataRows(none!).at(-1)).toEqual([25, 0, 25, 25, 0]);
+    const empty = await pdfText(await get(url + "&format=pdf&search=absent"));
+    expect(empty.text).toContain(I.retNoResults);
+    expect(empty.text).not.toContain(I.retFiltered);
+    const { text } = await pdfText(await get(url + "&format=pdf"));
+    expect(text).toContain("F-77");
+    expect(text).toContain("2.50");
+    h.state.ctx = { error: "forbidden", status: 403 };
+    expect((await get(url + "&format=xlsx")).status).toBe(403);
+  });
+
+  it("el filtro puede devolver solo movimientos y conserva la conciliación con el pago sin tercero", async () => {
+    const original = h.state.lines[0]!;
+    original.dateIso = "2026-08-11T05:00:00Z";
+    h.state.lines.push(
+      { ...original, id: "m", entryId: "m", source: "manual", thirdPartyName: "Molinos", thirdPartyTaxId: "00011-1", creditCents: 150 },
+      { ...original, id: "t", entryId: "t", source: "taxpay", debitCents: 1800, creditCents: 0 },
+    );
+    const url = "?desde=2026-08-01&hasta=2026-08-31";
+    const json = await (await get(url)).json();
+    expect(json.practicadas).toHaveLength(1);
+    expect(json.otrosMovimientos).toHaveLength(2);
+    const [sheet] = await xlsxSheets(await get(url + "&retencion=retefuente&format=xlsx&search=000111"));
+    const data = dataRows(sheet!);
+    expect(data.filter((r) => r[0] instanceof Date)).toEqual([
+      [new Date("2026-08-11"), "Molinos", "00011-1", I.retManual, "#000007", 1.50],
+    ]);
+    expect(data.flat()).toContain(I.retMovements);
+    expect(data.flat()).not.toContain(I.retFiltered);
+    expect(data.flat()).not.toContain(es.opErp.jSource_taxpay);
+    expect(data.at(-1)).toEqual([25, -16.5, 8.5, 25, 0]);
+  });
+
   it("CSV retirado: 410 explícito", async () => {
     expect((await get("?desde=2026-08-01&hasta=2026-08-31&format=csv")).status).toBe(410);
   });
@@ -338,8 +391,8 @@ describe("exportación", () => {
       'attachment; filename="impuestos-detallados-2026-08-01-a-2026-08-31-casa-teresita.xlsx"',
     );
     const sheets = await xlsxSheets(res);
-    // Los cinco bloques salen siempre, en su orden (los vacíos con encabezados y «sin datos»).
-    expect(sheets.map((x) => x.name)).toEqual([sheet(I.secSales), sheet(I.secPurchases), sheet(I.secExpenses), sheet(I.secRetPracticed), sheet(I.secRetFavor)]);
+    // Los siete bloques salen siempre, en su orden (los vacíos con encabezados y «sin datos»).
+    expect(sheets.map((x) => x.name)).toEqual([sheet(I.secSales), sheet(I.secPurchases), sheet(I.secExpenses), sheet(I.tile_retefuente), sheet(I.tile_reteiva), sheet(I.tile_reteica), sheet(I.secRetFavor)]);
     expect(dataRows(sheets[2]!).flat()).toContain("Sin datos para este periodo.");
     expect(headerRow(sheets[0]!)).toEqual([
       "Fecha", "Hora", "Documento", "NIT", "Tercero",
@@ -349,7 +402,10 @@ describe("exportación", () => {
       // El cobro lleva su hora de Bogotá al lado de la fecha (que sigue siendo fecha).
       new Date("2026-08-10T00:00:00Z"), "10:00", "FESM1", undefined, "Consumidor final", "Impoconsumo", "8 %", 1000, 80,
     ]);
-    expect(dataRows(sheets[3]!)[0]!.at(-1)).toBe(25);
+    expect(dataRows(sheets[3]!)[0]![7]).toBe(25);
+    expect(dataRows(sheets[3]!)[0]![3]).toBe(I.retNoDoc);
+    expect(dataRows(sheets[3]!).flat()).toContain(I.retPending);
+    expect(dataRows(sheets[6]!)[0]!.at(-1)).toBe(10);
   });
 
   it("PDF: título y secciones", async () => {
@@ -364,14 +420,14 @@ describe("exportación", () => {
     expect(text).toMatch(/De las 5:00\s?a\.\s?m\. a las 5:00\s?a\.\s?m\. del día siguiente/);
   });
 
-  it("período sin impuestos: los cinco bloques con sus encabezados y «sin datos» (Excel válido) y el PDF lo dice", async () => {
+  it("período sin impuestos: los siete bloques con sus encabezados y «sin datos» (Excel válido) y el PDF lo dice", async () => {
     h.state.sales = [];
     h.state.purchases = [];
     h.state.expenses = [];
     h.state.creditNotes = [];
     h.state.lines = [];
     const sheets = await xlsxSheets(await get("?desde=2026-08-01&hasta=2026-08-31&format=xlsx"));
-    expect(sheets).toHaveLength(5);
+    expect(sheets).toHaveLength(7);
     for (const sheet of sheets) {
       expect(headerRow(sheet)[0]).toBe(es.opReportes.colDate);
       expect(dataRows(sheet)).toEqual([[es.accountingExport.noRows]]);

@@ -102,19 +102,23 @@ it("varios documentos y conceptos comparten asiento. Recepciones parciales se cu
   const rows = p.retefuente.rows;
   expect(rows.filter((r) => r.document === "FAC-00452")).toHaveLength(2);
   expect(rows.find((r) => r.document === "G-0025")).toMatchObject({ party: null, internal: true, valorCents: 1200000 });
-  expect(rows.find((r) => r.party === "Molino del Sur")).toMatchObject({
+  const deliveries = rows.filter(r => r.party === "Molino del Sur");
+  expect(deliveries).toHaveLength(2);
+  for (const row of deliveries) expect(row).toMatchObject({
     nit: null, dateIso: expect.stringMatching(/^2026-11-30/), document: "OC-0004", internal: true,
-    baseCents: 200000000, rate: 0.025, calculated: true, valorCents: 5000000,
+    baseCents: 100000000, rate: 0.025, calculated: true, valorCents: 2500000,
   });
+  expect(new Set(deliveries.map(r => r.key)).size).toBe(2);
   expect(new Set(rows.filter((r) => r.source === "purchase").map((r) => r.entryId)).size).toBe(1);
-  expect(p.reteiva.rows.find((r) => r.party === "Molino del Sur")).toMatchObject({ rate: 0.15, baseCents: 38000000 });
+  expect(p.reteiva.rows.filter(r => r.party === "Molino del Sur").map(r => [r.rate, r.baseCents, r.valorCents]))
+    .toEqual([[0.15, 19000000, 2850000], [0.15, 19000000, 2850000]]);
   expect(p.reteica.rows[0]!.rate).toBeCloseTo(0.00414, 8);
   const adjustments = p.retefuente.movements;
   expect(adjustments.filter((r) => r.voided)).toHaveLength(1);
   expect(adjustments.filter((r) => r.reversal)).toMatchObject([{ valorCents: -1500000, source: "manual" }]);
   // La nota estándar y su anulación sólo tocan IVA, no 2365.
   expect([...rows, ...adjustments].some((r) => r.source.startsWith("supplier_credit"))).toBe(false);
-  expect(rows).toHaveLength(6);
+  expect(rows).toHaveLength(7);
   expect(adjustments).toHaveLength(3);
   const other = await loadTaxesDetailReport("missing-" + restaurantId, november);
   expect(other.practiced.retefuente.rows).toEqual([]);
@@ -179,11 +183,10 @@ it("reversa de compras de un mes cerrado: recupera las dos órdenes del día de 
   expect((await reverseEntry({ restaurantId, actorId: null, entryId: purchase.id })).ok).toBe(true);
   const { practiced: p } = await loadTaxesDetailReport(restaurantId, { desde: "2026-12-01", hasta: "2026-12-31" });
   const returns = p.retefuente.rows.filter((r) => r.entryId !== null && r.document?.match(/^(FV-702|OC-0004)$/));
-  expect(returns).toHaveLength(2);
-  expect(returns).toEqual(expect.arrayContaining([
-    expect.objectContaining({ document: "FV-702", baseCents: -60000000, valorCents: -1500000, reversal: true }),
-    expect.objectContaining({ document: "OC-0004", baseCents: -200000000, valorCents: -5000000, reversal: true }),
-  ]));
+  expect(returns).toHaveLength(3);
+  expect(returns.find(r => r.document === "FV-702")).toMatchObject({ baseCents: -60000000, valorCents: -1500000, reversal: true });
+  expect(returns.filter(r => r.document === "OC-0004").map(r => [r.baseCents, r.valorCents, r.reversal]))
+    .toEqual([[-100000000, -2500000, true], [-100000000, -2500000, true]]);
   expect(p.retefuente.docCents).toBe(0);
 });
 

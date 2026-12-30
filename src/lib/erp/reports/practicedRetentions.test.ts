@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { matchesPurchaseRetentions } from "../purchaseRetentions";
 import { numericCents } from "../ledgerCents";
 import { buildPracticedReport } from "./practicedRetentions";
 import { practicedLabels, practicedView } from "./practicedView";
@@ -42,6 +43,23 @@ describe("Retenciones por proveedor", () => {
     expect(group(797999).rows).toMatchObject([{ conceptName: null, calculated: true, rate: 0.025 }]);
   });
 
+  it("ni una diferencia sólo en reteICA ni una línea en cero acreditan una foto completa", () => {
+    const header = { ...purchase, reteIvaCents: 0, reteIcaCents: 9800 };
+    const rows = [{ kind: "retefuente", amountCents: 700000 }, { kind: "reteica", amountCents: 9800 }];
+    expect(matchesPurchaseRetentions(header, rows)).toBe(true);
+    expect(matchesPurchaseRetentions({ ...header, reteIcaCents: 9801 }, rows)).toBe(false);
+    expect(matchesPurchaseRetentions(header, [...rows, { kind: "reteiva", amountCents: 0 }])).toBe(false);
+  });
+
+  it("enlaza la compra por la cuenta del motor aunque la foto traiga una cuenta distinta", () => {
+    const saved = { id: "f", name: "Servicios", kind: "retefuente", rateBps: 250, baseCents: 28000000,
+      amountCents: 700000, accountCode: "236540" };
+    const s = buildPracticedReport({ expenses: [], purchases: [{ ...purchase, reteIvaCents: 0, retentions: [saved] }] },
+      [{ ...line, source: "purchase" }], 5).retefuente;
+    expect(s.pending).toEqual([]);
+    expect(s.rows).toMatchObject([{ conceptName: "Servicios", accountCode: "236505", mismatch: false }]);
+  });
+
   it("conserva tarifas y separa dos conceptos de una misma compra incluso al reversar", () => {
     const rows = [
       { id: "m", name: null, kind: "retefuente", rateBps: null, baseCents: 20000000, amountCents: 400000 },
@@ -55,7 +73,10 @@ describe("Retenciones por proveedor", () => {
       [null, true, 0.02, -400000], ["Compras", false, 0.025, -300000],
     ]);
     const labels = practicedLabels(t, t, t);
-    expect(labels.origin(s.rows[1]!)).toContain("retAdjusted");
+    expect(labels.origin(s.rows[1]!)).not.toContain("retAdjusted");
+    const exported = practicedExport(s, "es", t, t, t);
+    const adjusted = exported.rows.find(r => r.cells[7]?.k === "money" && r.cells[7].cents === 300000)!;
+    expect(adjusted.cells[8]).toMatchObject({ k: "text", v: "retAdjusted" });
     const v = practicedView(s, { search: "", sort: null }, "es", labels.concept);
     expect(v.subtotals.find(r => r.label === "Compras")).toMatchObject({ valorCents: 0, baseCents: 0 });
   });

@@ -4154,6 +4154,7 @@
     "retEmpty": "No practicaste retenciones en este período.",
     "retResults": "{count, plural, one {# fila} other {# filas}} · La comparación sigue mostrando todo el período.",
     "retNoResults": "Ningún proveedor o NIT coincide con la búsqueda.",
+    "retAmountNote": "Nota del importe",
     "retAdjusted": "Importe ajustado",
     "retUnresolved": "Reversas por revisar",
     "retUnresolvedHint": "Falta el comprobante original de una reversa. Revisa su origen en otros movimientos antes de cerrar el período.",

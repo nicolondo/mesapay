@@ -4154,6 +4154,7 @@
     "retEmpty": "You withheld no tax in this period.",
     "retResults": "{count, plural, one {# row} other {# rows}} · The comparison still covers the full period.",
     "retNoResults": "No supplier or tax ID matches your search.",
+    "retAmountNote": "Amount note",
     "retAdjusted": "Adjusted amount",
     "retUnresolved": "Reversals to review",
     "retUnresolvedHint": "A reversal is missing its original journal entry. Check its source under other movements before closing the period.",

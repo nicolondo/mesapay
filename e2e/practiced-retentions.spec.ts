@@ -9,6 +9,7 @@ import { monthRange } from "../src/lib/erp/accounting";
 import { generateJournalForMonth } from "../src/lib/erp/posting";
 import { bogotaBusinessDateIso } from "../src/lib/bogota";
 import { db } from "../src/lib/db";
+import type { PurchaseInvoiceExtraction } from "../src/lib/anthropic";
 import es from "../messages/es.json";
 import en from "../messages/en.json";
 import pt from "../messages/pt.json";
@@ -59,7 +60,7 @@ test("Impuestos · detalle, conciliación, orden, búsqueda y exportación", asy
     await act(root.getByRole("button", { name: es.opImpuestosRep.retRetry }));
     const panel = page.getByTestId("retentions-retefuente").filter({ visible: true });
     const rows = panel.locator('tr[data-row="posted"]');
-    await expect(rows).toHaveCount(6);
+    await expect(rows).toHaveCount(7);
     await expect(panel).toContainText(supplierName);
     await expect(panel).toContainText("G-0025");
     const other = panel.getByTestId("other-movements");
@@ -93,7 +94,9 @@ test("Impuestos · detalle, conciliación, orden, búsqueda y exportación", asy
         expect(font).not.toMatch(/mono/i);
       } else if (width === 1280) {
         expect((await rows.first().locator("td").nth(1).boundingBox())!.width).toBeGreaterThan(190);
-        expect(await panel.getByRole("link", { name: /OC-0004/ }).evaluate((el) => el.getClientRects().length)).toBe(1);
+        const receipts = panel.getByRole("link", { name: /OC-0004/ });
+        await expect(receipts).toHaveCount(2);
+        expect(await receipts.evaluateAll(links => links.map(el => el.getClientRects().length))).toEqual([1, 1]);
       }
       // El scroller del operador corta las capturas más altas que la
       // pantalla. Sólo para la captura se extiende el alto, nunca el ancho.
@@ -151,14 +154,16 @@ test("Impuestos · detalle, conciliación, orden, búsqueda y exportación", asy
         const sheet = wb.worksheets[0]!;
         const data = sheet.getSheetValues().slice(1).filter(Boolean).map((r) => Array.isArray(r) ? r.slice(1) : []);
         const records = data.filter((r) => r[0] instanceof Date);
-        expect(records).toHaveLength(filtered ? 2 : 10);
-        expect(records.filter((r) => typeof r[7] === "number")).toHaveLength(filtered ? 2 : 6);
+        expect(records).toHaveLength(filtered ? 2 : 11);
+        expect(records.filter((r) => typeof r[7] === "number")).toHaveLength(filtered ? 2 : 7);
         expect(data.at(-1)).toEqual([157000, -5499.50, 151500.50, 157000, 0]);
         expect(sheet.getRow(sheet.rowCount).getCell(2).numFmt).not.toContain("[Red]");
         expect(sheet.getRow(sheet.rowCount).getCell(5).font.color?.argb).not.toBe("FFB42318");
         const movements = records.filter((r) => r[7] == null);
         if (filtered) expect(movements).toHaveLength(0);
         else {
+          expect(records.filter(r => String(r[3]).includes("OC-0004")).map(r => r.slice(5, 8)))
+            .toEqual([[1000000, 0.025, 25000], [1000000, 0.025, 25000]]);
           expect(movements).toHaveLength(4);
           expect(movements.find((r) => r[3] === es.opErp.jSource_taxpay)?.[5]).toBe(-18000);
           expect(data.find((r) => r[1] === es.opImpuestosRep.retOtherTotal)?.[5]).toBe(-5499.50);
@@ -211,7 +216,7 @@ test("Impuestos · detalle, conciliación, orden, búsqueda y exportación", asy
     for (const [locale, messages] of [["en", en], ["pt", pt]] as const) {
       await setLocale(locale);
       await page.goto(path);
-      await expect(rows).toHaveCount(6);
+      await expect(rows).toHaveCount(7);
       await expect(panel.getByRole("searchbox", { name: messages.opImpuestosRep.retSearch })).toBeVisible();
       await checkLayout(root);
       if (!mobile) {
@@ -223,7 +228,7 @@ test("Impuestos · detalle, conciliación, orden, búsqueda y exportación", asy
     }
     await setLocale("es");
     await page.goto("/operator/reportes/impuestos?desde=2026-11-01&hasta=2026-11-30&abrir=retefuente");
-    await expect(rows).toHaveCount(6);
+    await expect(rows).toHaveCount(7);
     await checkLayout(panel);
     const all = await page.request.get("/api/operator/reports/taxes-aux?desde=2026-11-01&hasta=2026-11-30&nodo=todo&format=xlsx");
     expect(all.ok()).toBe(true);
@@ -253,7 +258,7 @@ test("Impuestos · detalle, conciliación, orden, búsqueda y exportación", asy
   }
 });
 
-test("Nueva orden recibida → concepto y tarifa originales en Impuestos, Excel y PDF", async ({ page }, info) => {
+test("Factura leída sin Sugerir y recepción ajustada → Impuestos, Excel y PDF", async ({ page }, info) => {
   const dir = process.env.RETENTION_EVIDENCE ?? info.outputPath();
   mkdirSync(dir, { recursive: true });
   const mobile = info.project.name === "mobile";
@@ -282,13 +287,13 @@ test("Nueva orden recibida → concepto y tarifa originales en Impuestos, Excel 
     const concept = await db.retentionConcept.update({ where: {
       id: (await db.retentionConcept.findFirstOrThrow({ where: { restaurantId, catalogKey: "compras_declarante" } })).id,
     }, data: { active: true, name: "Compras de insumos" } });
-    // Una compra del cliente anterior para contrastar el ≈ y el subtotal.
+    // Una compra sin desglose cuyo importe difiere de la sugerencia (2,4 %).
     const prior = await db.ingredient.create({ data: { restaurantId, name: "Sal fina", measureKind: "mass" } });
-    const legacy = await page.request.post("/api/operator/purchase-orders", { data: {
+    const unmatched = await page.request.post("/api/operator/purchase-orders", { data: {
       supplierId: supplier.id, lines: [{ ingredientId: prior.id, qtyBase: 150000, expectedCostCents: 54000000, taxPct: 0 }],
-      receive: { supplierInvoiceNumber: "HC-1540", retefuenteCents: 1350000 },
+      receive: { supplierInvoiceNumber: "HC-1540", retefuenteCents: 1296000 },
     } });
-    expect(legacy.status()).toBe(201);
+    expect(unmatched.status()).toBe(201);
     await page.goto("/operator/compras");
     await act(page.locator("#operator-content").getByRole("button", { name: t.newOrder, exact: true }));
     const form = page.getByTestId("oc-form");
@@ -319,6 +324,7 @@ test("Nueva orden recibida → concepto y tarifa originales en Impuestos, Excel 
     await amount.fill("50000");
     await act(editor.getByRole("button", { name: t.poRetReset }));
     await expect(amount).toHaveValue(/^54[.,]000$/);
+    await amount.fill("50000");
     const created = page.waitForResponse(r => r.url().endsWith("/api/operator/purchase-orders") && r.request().method() === "POST");
     await act(page.getByTestId("oc-submit"));
     const response = await created;
@@ -326,7 +332,59 @@ test("Nueva orden recibida → concepto y tarifa originales en Impuestos, Excel 
     const { order } = await response.json();
     expect(order.status).toBe("received");
     expect(await db.purchaseOrderRetention.findMany({ where: { restaurantId, purchaseOrderId: order.id } }))
-      .toMatchObject([{ conceptId: concept.id, rateBps: 250, amountCents: BigInt(5400000), baseCents: BigInt(216000000) }]);
+      .toMatchObject([{ conceptId: concept.id, rateBps: 250, amountCents: BigInt(5000000), baseCents: BigInt(216000000) }]);
+
+    // Sólo simular la lectura de la imagen. Emparejar, confirmar, recibir,
+    // contabilizar y exportar pasan por la aplicación y PostgreSQL.
+    const oats = await db.ingredient.create({ data: { restaurantId, name: "Bulto de avena", measureKind: "count" } });
+    const extraction: PurchaseInvoiceExtraction = {
+      documentType: "factura", supplierName: supplier.name, supplierNit: supplier.taxId,
+      supplierInvoiceNumber: "HC-1602", issueDate: bogotaBusinessDateIso(new Date(), 5), currency: "COP",
+      lines: [{ description: oats.name, quantity: 12, unit: "un", unitPriceCents: 15000000, lineTotalCents: 180000000,
+        unitPriceTaxBasis: "net", lineTotalTaxBasis: "net", taxPct: "0", lineTaxCents: 0, lineIncCents: 0, confidence: 1 }],
+      invoiceSubtotalCents: 180000000, invoiceTaxCents: 0, invoiceTotalCents: 180000000, invoiceIncCents: 0,
+      retefuenteCents: 4500000, reteIvaCents: 0, reteIcaCents: 0, confidence: 1, notes: "",
+    };
+    const upload = await db.purchaseInvoiceUpload.create({ data: { restaurantId, fileUrl: "/factura-prueba.png", extraction } });
+    const preview = await page.request.get("/api/operator/purchase-invoices/" + upload.id);
+    expect(preview.ok()).toBe(true);
+    const { match } = await preview.json();
+    expect(match).not.toBeNull();
+    await page.route("**/factura-prueba.png", route => route.fulfill({ contentType: "image/svg+xml", body:
+      '<svg xmlns="http://www.w3.org/2000/svg" width="500" height="300" font-family="sans-serif" fill="#183033">' +
+      '<rect width="100%" height="100%" fill="white"/><text x="22" y="38" font-size="22">Factura HC-1602</text>' +
+      '<text x="22" y="72">Harinas y Cereales de la Sabana S.A.S.</text><text x="22" y="95">NIT 001.740.682-5</text>' +
+      '<text x="22" y="145">12 bultos de avena × $150.000</text><text x="22" y="180">Total $1.800.000</text>' +
+      '<text x="22" y="204">Retención en la fuente $45.000</text><text x="22" y="252">Neto a pagar $1.755.000</text></svg>',
+    }));
+    await page.route("**/api/operator/purchase-invoices", route => route.request().method() === "POST"
+      ? route.fulfill({ json: { uploadId: upload.id, fileUrl: upload.fileUrl, extraction, match } }) : route.continue());
+    await page.goto("/operator/compras");
+    await expect(page.locator("[data-invoice-upload]")).toBeVisible();
+    await page.locator("#inv-upload-file").setInputFiles({ name: "factura-prueba.png", mimeType: "image/png", buffer: Buffer.from("fixture") });
+    const dialog = page.getByRole("dialog", { name: t.invReviewTitle });
+    await expect(dialog).toBeVisible();
+    await act(dialog.getByRole("button", { name: t.invReviewModeReceive, exact: true }));
+    const withholding = dialog.locator("#invtax-retefuente");
+    await expect(withholding).toHaveValue(/^45[.,]000$/);
+    for (const width of mobile ? [390] : [1280, 820]) {
+      await page.setViewportSize({ width, height: mobile ? 844 : 1024 });
+      await page.evaluate(() => document.fonts.ready);
+      await withholding.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await expect(withholding).toBeInViewport();
+      await expect(dialog.getByRole("button", { name: t.invReviewConfirm, exact: true })).toBeEnabled();
+      await page.screenshot({ path: join(dir, "factura-" + width + ".png"), animations: "disabled", scale: "css" });
+    }
+    const confirmed = page.waitForResponse(r => r.url().endsWith("/purchase-invoices/" + upload.id + "/confirm"));
+    await act(dialog.getByRole("button", { name: t.invReviewConfirm, exact: true }));
+    const invoice = await confirmed;
+    expect(invoice.status(), await invoice.text()).toBe(201);
+    const payload = invoice.request().postDataJSON();
+    expect(payload.retentionLines).toBeUndefined();
+    expect(payload.retefuenteCents).toBe(4500000);
+    const invoiceId = (await invoice.json()).order.id;
+    expect(await db.purchaseOrderRetention.findMany({ where: { restaurantId, purchaseOrderId: invoiceId } }))
+      .toMatchObject([{ conceptId: concept.id, rateBps: 250, amountCents: BigInt(4500000), baseCents: BigInt(180000000) }]);
     // El catálogo de hoy ya no coincide con la tarifa usada al recibir.
     await db.retentionConcept.update({ where: { id: concept.id }, data: { name: "Compras nuevas", rateBps: 300, ratePpm: 30000 } });
     const month = bogotaBusinessDateIso(new Date(order.receivedAt), 5).slice(0, 7);
@@ -335,10 +393,16 @@ test("Nueva orden recibida → concepto y tarifa originales en Impuestos, Excel 
     const root = page.getByTestId("monthly-retentions");
     const panel = root.getByTestId("retentions-retefuente").filter({ visible: true });
     const row = panel.locator('tr[data-row="posted"]').filter({ hasText: "HC-1586" });
-    for (const value of [concept.name, "2.50%", "54,000", "2,160,000", supplier.taxId!]) await expect(row).toContainText(value);
+    const read = panel.locator('tr[data-row="posted"]').filter({ hasText: "HC-1602" });
+    for (const value of [concept.name, "2.50%", "45,000", "1,800,000"]) await expect(read).toContainText(value);
+    await expect(read).not.toContainText(/≈|Importe ajustado/);
+    await expect(row.locator("td").nth(7)).toContainText("Importe ajustado");
+    await expect(row.locator("td").nth(3)).not.toContainText("Importe ajustado");
+    for (const value of [concept.name, "2.50%", "50,000", "2,160,000", supplier.taxId!]) await expect(row).toContainText(value);
     await expect(row).not.toContainText("≈");
     await expect(panel.locator('tr[data-row="posted"]').filter({ hasText: "HC-1540" })).toContainText("≈");
-    await expect(panel.getByRole("rowheader", { name: "Subtotal · " + concept.name })).toBeVisible();
+    await expect(panel.getByRole("rowheader", { name: "Subtotal · " + concept.name }).locator("..")).toContainText("95,000");
+    await expect(panel.locator('[data-amount="retTotal"]')).toContainText("107,960");
     await expect(panel.locator('[data-amount="retDocDiff"]')).toHaveText("$ 0");
     for (const width of mobile ? [390] : [1280, 820]) {
       await page.setViewportSize({ width, height: 900 });
@@ -371,11 +435,27 @@ test("Nueva orden recibida → concepto y tarifa originales en Impuestos, Excel 
         expect(r.getCell(6).value).toBe(2160000);
         expect(r.getCell(7).value).toBe(0.025);
         expect(r.getCell(7).numFmt).not.toContain("≈");
-        expect(r.getCell(8).value).toBe(54000);
+        expect(r.getCell(8).value).toBe(50000);
+        expect(r.getCell(9).value).toBe("Importe ajustado");
+        wb.worksheets[0]!.eachRow(record => {
+          if (["HC-1540", "HC-1602"].includes(String(record.getCell(4).value))) records.push(record);
+        });
+        expect(records).toHaveLength(3);
+        const exact = records.find(record => record.getCell(4).value === "HC-1602")!;
+        expect(exact.getCell(5).value).toContain(concept.name);
+        expect(exact.getCell(7).value).toBe(0.025);
+        expect(exact.getCell(7).numFmt).not.toContain("≈");
+        expect(exact.getCell(8).value).toBe(45000);
+        expect(records.find(record => record.getCell(4).value === "HC-1540")!.getCell(7).numFmt).toContain("≈");
       } else {
         const { text } = await extractText(await getDocumentProxy(new Uint8Array(bytes)), { mergePages: true });
         const flat = text.replace(/\s+/g, " ");
-        expect(flat).toMatch(/HC-1586 Compras de insumos.*?2,160,000 2\.50%.*?54,000/);
+        expect(flat).toMatch(/HC-1586 Compras de insumos.*?2,160,000 2\.50%.*?50,000 Importe ajustado/);
+        expect(flat).toMatch(/HC-1602 Compras de insumos.*?1,800,000 2\.50%.*?45,000/);
+        // PdfReport.clean sustituye ≈ por ~ si falta el glifo en Noto Sans Latin.
+        expect(flat).toMatch(/[≈~] Tarifa efectiva/);
+        expect(flat).toMatch(/HC-1540 .*?[≈~] 2\.40%.*?12,960/);
+        expect(flat).toMatch(/Retenido en el período .*?4,500,000 .*?107,960/);
         expect(flat).toContain("Subtotal · Compras de insumos");
       }
     }

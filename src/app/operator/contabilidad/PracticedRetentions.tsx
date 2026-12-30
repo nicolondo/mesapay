@@ -113,14 +113,18 @@ export function PracticedRetentions({ section, period, currency }: {
         </div>
       </div>,
       <span key="concept">{labels.concept(r)}<span className="block text-xs tabular text-op-muted">{r.accountCode}</span></span>,
-      money(r.baseCents), rate, money(r.valorCents),
+      money(r.baseCents), rate,
+      <div key="amount" className="tabular">
+        <span className="whitespace-nowrap">{money(r.valorCents)}</span>
+        {r.adjusted && <span className="mt-1 block text-xs font-medium text-op-muted">{t("retAdjusted")}</span>}
+      </div>,
     ];
     return (
       <tr key={r.key} data-row={r.entryId ? "posted" : "pending"} className="border-t border-op-border/60">
         {cells.map((cell, i) => (
           <td key={i} className={(i >= 5 ? "text-right " : "") + (i === 7 ? "font-semibold " : "")}>
             <span className={styles.mobileLabel + " text-xs text-op-muted"}>{labels.headers[i]}</span>
-            <div className={i === 0 || i === 2 || i >= 5 ? "whitespace-nowrap tabular" : "min-w-0 [overflow-wrap:anywhere]"}>{cell}</div>
+            <div className={i === 0 || i === 2 || i === 5 || i === 6 ? "whitespace-nowrap tabular" : "min-w-0 [overflow-wrap:anywhere]"}>{cell}</div>
           </td>
         ))}
       </tr>

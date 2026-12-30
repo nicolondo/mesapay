@@ -42,7 +42,10 @@ const tx = {
     findMany: async () => [],
   },
   $executeRaw: async () => 0,
-  purchaseOrderRetention: { deleteMany: vi.fn() },
+  $queryRaw: async () => [],
+  auditEvent: { findUnique: async () => null },
+  accountingConfig: { findUnique: async () => null },
+  purchaseOrderRetention: { deleteMany: vi.fn(), createMany: vi.fn() },
   purchaseOrder: { update: (...a: unknown[]) => m.orderUpdate(...a), findUniqueOrThrow: async () => ({ items: [] }) },
 };
 vi.mock("@/lib/db", () => ({

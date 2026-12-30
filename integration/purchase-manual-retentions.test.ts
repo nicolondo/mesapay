@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { db } from "../src/lib/db";
-import { savePurchaseRetentions } from "../src/lib/erp/purchasing";
+import { db, type Prisma } from "../src/lib/db";
+import { receivePurchaseOrder, savePurchaseRetentions } from "../src/lib/erp/purchasing";
 import { loadTaxesDetailReport } from "../src/lib/erp/reports/taxesReport";
 import { monthRange } from "../src/lib/erp/accounting";
 import { generateJournalForMonth } from "../src/lib/erp/posting";
@@ -395,16 +395,20 @@ describe("foto de retenciones de compra", () => {
   });
 
   it.each(["sin líneas", "suma distinta", "base distinta", "entrega anterior sin detalle"])(
-    "no deja foto parcial si hay %s", async (reason) => {
+    "conserva sólo entregas completas y no reconstruye el pasado · %s", async (reason) => {
       const po = await draft();
       const body = delivery(po.items[0]!.id);
       const legacy = { ...body, retentionLines: undefined };
       const old = reason === "entrega anterior sin detalle";
       expect((await receive(po.id, old ? legacy : body)).status).toBe(200);
+      if (old) await db.purchaseOrderRetention.deleteMany({ where: { purchaseOrderId: po.id } });
       const next = reason === "sin líneas" ? legacy : reason === "suma distinta" ? { ...body, retefuenteCents: 2300001 }
         : reason === "base distinta" ? { ...body, retentionLines: [{ ...manual, baseCents: 99000000 }] } : body;
       expect((await receive(po.id, next)).status).toBe(200);
-      expect(await photos(po.id)).toEqual([]);
+      const saved = await photos(po.id);
+      expect(saved).toHaveLength(old ? 0 : 2);
+      expect(saved.every(r => !r.conceptId && r.baseCents === BigInt(manual.baseCents))).toBe(true);
+      expect(saved.reduce((sum, r) => sum + Number(r.amountCents), 0)).toBe(old ? 0 : 2300000 + next.retefuenteCents);
       expect((await load(po.id)).retefuenteCents).toBe(2300000 + next.retefuenteCents);
     },
   );
@@ -428,7 +432,7 @@ describe("foto de retenciones de compra", () => {
     expect(await photos(po.id)).toEqual([]);
   });
 
-  it("rechaza un concepto ajeno sin registrar inventario ni modificar la orden", async () => {
+  it("recibe sin foto si el concepto pertenece a otro comercio", async () => {
     const po = await draft();
     const other = await db.restaurant.create({ data: { name: "Otro", slug: randomUUID() } });
     tenants.push(other.id);
@@ -436,9 +440,154 @@ describe("foto de retenciones de compra", () => {
     const res = await receive(po.id, { ...delivery(po.items[0]!.id), retentionLines: [
       { ...manual, name: foreign.name, rateBps: 230, conceptId: foreign.id },
     ] });
-    expect(res.status).toBe(400);
-    expect(await load(po.id)).toMatchObject({ status: "draft", movements: [], retefuenteCents: 0 });
+    expect(res.status).toBe(200);
+    expect(await load(po.id)).toMatchObject({ status: "partially_received", movements: [{ qtyBase: 10 }], retefuenteCents: 2300000 });
     expect(await photos(po.id)).toHaveLength(0);
+  });
+
+  it("crear y recibir sigue funcionando si el concepto desapareció con la pantalla abierta", async () => {
+    const c = await concept("Compras", 230);
+    await db.retentionConcept.delete({ where: { id: c.id } });
+    const res = await create({
+      lines: [{ ingredientId: beerId, qtyBase: 10, expectedCostCents: manual.baseCents, taxPct: 0 }],
+      receive: { retefuenteCents: manual.amountCents, retentionLines: [
+        { ...manual, conceptId: c.id, name: c.name, rateBps: c.rateBps },
+      ] },
+    });
+    expect(res.status).toBe(201);
+    const { order } = await res.json();
+    expect(await photos(order.id)).toEqual([]);
+    expect(await load(order.id)).toMatchObject({ status: "received", retefuenteCents: manual.amountCents });
+  });
+
+  it("la baja concurrente espera al guardado y sólo desvincula el concepto al terminar", async () => {
+    const po = await draft();
+    const c = await concept("Compras", 230);
+    // Iniciar DELETE en otra conexión justo entre la lectura y el INSERT.
+    // Sin FOR KEY SHARE el borrado termina y createMany falla con P2003.
+    let deletion: Promise<unknown> | undefined;
+    let blocked = false;
+    const client = db.$extends({ query: { purchaseOrderRetention: {
+      async createMany({ args, query }) {
+        let finished = false;
+        let pid = 0;
+        deletion = db.$transaction(async other => {
+          const [session] = await other.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+          pid = session!.pid;
+          await other.retentionConcept.delete({ where: { id: c.id } });
+        }).finally(() => { finished = true; });
+        const until = Date.now() + 2500;
+        while (!finished && Date.now() < until) {
+          if (pid) {
+            const [wait] = await db.$queryRaw<{ blocked: boolean }[]>
+              `SELECT cardinality(pg_blocking_pids(${pid}::int)) > 0 AS blocked`;
+            if (wait?.blocked) { blocked = true; break; }
+          }
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        return query(args);
+      },
+    } } });
+    try {
+      // La extensión sólo intercepta createMany, no cambia el contrato de la transacción.
+      const result = await client.$transaction(tx => receivePurchaseOrder(tx as unknown as Prisma.TransactionClient, {
+        restaurantId: scope.restaurantId, purchaseOrderId: po.id,
+        lines: [{ itemId: po.items[0]!.id, qtyBase: 20, costCents: manual.baseCents }],
+        retentions: { retefuenteCents: manual.amountCents, reteIvaCents: 0, reteIcaCents: 0 },
+        retentionLines: [{ ...manual, kind: "retefuente", base: "subtotal", conceptId: c.id, name: c.name, rateBps: c.rateBps }],
+      }));
+      expect(result.complete).toBe(true);
+    } finally { await deletion; }
+    expect(blocked).toBe(true);
+    expect(await photos(po.id)).toMatchObject([{ name: c.name, conceptId: null, rateBps: 230 }]);
+  });
+
+  it("si la baja posee el bloqueo primero, completa la última entrega sin foto parcial", async () => {
+    const po = await draft();
+    const c = await concept("Compras", 230);
+    const body = delivery(po.items[0]!.id);
+    expect((await receive(po.id, body)).status).toBe(200);
+    expect(await photos(po.id)).toHaveLength(1);
+    await db.$transaction(async other => {
+      await other.retentionConcept.delete({ where: { id: c.id } });
+      const res = await receive(po.id, { ...body, retentionLines: [
+        { ...manual, conceptId: c.id, name: c.name, rateBps: 230 },
+      ] });
+      expect(res.status).toBe(200);
+    });
+    expect(await load(po.id)).toMatchObject({ status: "received", retefuenteCents: 4600000 });
+    expect(await photos(po.id)).toHaveLength(0);
+  });
+
+  it("la baja que está desvinculando la foto anterior tampoco bloquea el inventario", async () => {
+    const po = await draft();
+    const c = await concept("Compras", 230);
+    const body = { ...delivery(po.items[0]!.id), retentionLines: [
+      { ...manual, conceptId: c.id, name: c.name, rateBps: c.rateBps },
+    ] };
+    expect((await receive(po.id, body)).status).toBe(200);
+    await db.$transaction(async other => {
+      await other.retentionConcept.delete({ where: { id: c.id } });
+      expect((await receive(po.id, body)).status).toBe(200);
+    });
+    expect(await load(po.id)).toMatchObject({ status: "received", retefuenteCents: 4600000 });
+    await db.purchaseOrder.update({ where: { id: po.id }, data: { receivedAt: RECEIVED_AT } });
+    await purchaseEntry(scope.restaurantId);
+    const report = await loadTaxesDetailReport(scope.restaurantId, month, true);
+    expect(report.practiced.retefuente.rows).toMatchObject([{
+      conceptName: null, calculated: true, valorCents: 4600000, baseCents: 200000000,
+    }]);
+  });
+
+  it.each([undefined, null, [null], [{ ...manual, amountCents: -1 }], [{ ...manual, amountCents: 0.5 }]])(
+    "cliente anterior o detalle ilegible %j: no bloquea y calcula con el catálogo propio", async retentionLines => {
+      const c = await concept("Compras", 230);
+      const po = await draft();
+      expect((await receive(po.id, { ...delivery(po.items[0]!.id), retentionLines })).status).toBe(200);
+      expect(await photos(po.id)).toMatchObject([{ conceptId: c.id, rateBps: 230, amountCents: BigInt(2300000) }]);
+    },
+  );
+
+  it.each([
+    { name: "Nombre ajeno" }, { rateBps: 333 }, { kind: "reteica" }, { base: "tax", baseCents: 0 },
+  ])("descarta la identidad manipulada %j y conserva el importe de la cabecera", async change => {
+    const c = await concept("Compras", 250);
+    const po = await draft();
+    const kind = "kind" in change ? "reteica" : "retefuente";
+    const res = await receive(po.id, {
+      ...delivery(po.items[0]!.id),
+      ...(kind === "reteica" && { retefuenteCents: 0, reteIcaCents: manual.amountCents }),
+      retentionLines: [{ ...manual, conceptId: c.id, name: c.name, rateBps: c.rateBps, ...change }],
+    });
+    expect(res.status).toBe(200);
+    expect(await photos(po.id)).toMatchObject([{
+      kind, name: null, rateBps: null, conceptId: null, base: "subtotal", baseCents: BigInt(manual.baseCents),
+      amountCents: BigInt(manual.amountCents),
+    }]);
+  });
+
+  it.each([{ name: "Inventado" }, { rateBps: 999 }])("una línea libre con identidad %j no sustituye la sugerencia exacta", async change => {
+    const c = await concept("Compras", 230);
+    const po = await draft();
+    expect((await receive(po.id, { ...delivery(po.items[0]!.id), retentionLines: [{ ...manual, ...change }] })).status).toBe(200);
+    expect(await photos(po.id)).toMatchObject([{ conceptId: c.id, rateBps: c.rateBps, name: c.name }]);
+  });
+
+  it("crear y recibir sin líneas respeta umbral, manual y desactivados", async () => {
+    await activateConcepts(scope.restaurantId);
+    const send = async (base: number, retefuenteCents: number) => {
+      const res = await create({
+        lines: [{ ingredientId: beerId, qtyBase: 10, expectedCostCents: base, taxPct: 0 }],
+        receive: { retefuenteCents },
+      });
+      expect(res.status).toBe(201);
+      return photos((await res.json()).order.id);
+    };
+    expect(await send(1000000, 25000)).toMatchObject([{ conceptId: null }]);
+    expect(await send(200000000, 5000000)).toMatchObject([{ rateBps: 250 }]);
+    await db.retentionConcept.updateMany({ where: { restaurantId: scope.restaurantId, rateBps: 250 }, data: { active: false } });
+    expect(await send(200000000, 5000000)).toMatchObject([{ conceptId: null }]);
+    expect(await send(200000000, 2000000)).toMatchObject([{ conceptId: null }]);
   });
 
   it("conserva 4,14 por mil y una base mayor a INT4 en el detalle", async () => {

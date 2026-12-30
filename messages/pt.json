@@ -4154,6 +4154,7 @@
     "retEmpty": "Você não fez retenções neste período.",
     "retResults": "{count, plural, one {# linha} other {# linhas}} · A comparação continua mostrando todo o período.",
     "retNoResults": "Nenhum fornecedor ou NIT corresponde à busca.",
+    "retAmountNote": "Nota do valor",
     "retAdjusted": "Valor ajustado",
     "retUnresolved": "Estornos a revisar",
     "retUnresolvedHint": "Falta o lançamento original de um estorno. Confira a origem em outros movimentos antes de fechar o período.",

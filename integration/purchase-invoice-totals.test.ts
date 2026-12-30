@@ -264,12 +264,67 @@ describe("detalle de retenciones de la factura confirmada", () => {
     });
   });
 
-  it("sin detalle, con totales editados, retención retirada o importe cero no asigna el concepto", async () => {
-    const data = await suggestion();
-    for (const b of [{ retefuenteCents: 212085 }, { ...data, retefuenteCents: 212086 }, { ...data, retefuenteCents: 0 }, {}]) {
-      const order = await savedOrder((await confirm("receive", b)).response);
-      expect(await photos(order.id)).toEqual([]);
+  it.each(["receive", "draft"] as const)("factura leída sin Sugerir en %s: sólo la coincidencia exacta recibe concepto", async mode => {
+    const { retentionLines } = await suggestion();
+    for (const delta of [0, 1, -1]) {
+      const retefuenteCents = 212085 + delta;
+      const order = await savedOrder((await confirm(mode, { retefuenteCents })).response);
+      expect(await photos(order.id)).toMatchObject([{
+        kind: "retefuente", conceptId: delta ? null : retentionLines[0]!.conceptId,
+        rateBps: delta ? null : 250, name: delta ? null : "Compras (2,5%)",
+        baseCents: BigInt(8483400), amountCents: BigInt(retefuenteCents),
+      }]);
     }
+  });
+
+  it("factura mixta con y sin Sugerir: conserva las otras tarifas al ajustar un tipo", async () => {
+    const { retentionLines } = await suggestion();
+    const add = async (kind: string, rateBps: number, base: string, baseCents: number, amountCents: number) => {
+      const c = await db.retentionConcept.create({ data: { restaurantId: scope.restaurantId, name: kind, kind,
+        rateBps, base, accountCode: kind === "reteiva" ? "236705" : "236805", active: true, thresholdUvt: 0 } });
+      retentionLines.push({ conceptId: c.id, name: c.name, kind, rateBps, base, baseCents, amountCents });
+    };
+    await add("reteiva", 1500, "tax", 424200, 63630);
+    await add("reteica", 70, "subtotal", 8483400, 59384);
+    for (const suggested of [false, true]) {
+      const totals = { retefuenteCents: 212086, reteIvaCents: 63630, reteIcaCents: 59384 };
+      const order = await savedOrder((await confirm("receive", { ...totals, retentionLines: suggested ? retentionLines : undefined })).response);
+      expect(order).toMatchObject(totals);
+      const rows = await photos(order.id);
+      expect(rows).toHaveLength(3);
+      expect(rows).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: "retefuente", rateBps: suggested ? 250 : null, amountCents: BigInt(212086) }),
+        expect.objectContaining({ kind: "reteiva", rateBps: 1500, baseCents: BigInt(424200), amountCents: BigInt(63630) }),
+        expect.objectContaining({ kind: "reteica", rateBps: 70, baseCents: BigInt(8483400), amountCents: BigInt(59384) }),
+      ]));
+    }
+  });
+
+  it("una sugerencia de varios conceptos ajustada no asigna todo el importe a uno de ellos", async () => {
+    const { retentionLines } = await suggestion();
+    const c = await db.retentionConcept.create({ data: { restaurantId: scope.restaurantId, name: "Servicios",
+      kind: "retefuente", rateBps: 400, base: "subtotal", accountCode: "236525", active: true, thresholdUvt: 0 } });
+    retentionLines.push({ ...retentionLines[0]!, conceptId: c.id, name: c.name, rateBps: 400, amountCents: 339336 });
+    const order = await savedOrder((await confirm("receive", { retentionLines, retefuenteCents: 212085 })).response);
+    expect(await photos(order.id)).toMatchObject([{ conceptId: null, rateBps: null, amountCents: BigInt(212085) }]);
+  });
+
+  it("un concepto eliminado no impide confirmar aunque ya no quede retención", async () => {
+    const data = await suggestion();
+    await db.retentionConcept.delete({ where: { id: data.retentionLines[0]!.conceptId } });
+    for (const mode of ["receive", "draft"] as const) {
+      for (const retefuenteCents of [212085, 0]) {
+        const order = await savedOrder((await confirm(mode, { ...data, retefuenteCents })).response);
+        expect(order.retefuenteCents).toBe(retefuenteCents);
+        expect(await photos(order.id)).toEqual([]);
+      }
+    }
+  });
+
+  it("no guarda la sugerencia retirada", async () => {
+    const data = await suggestion();
+    const order = await savedOrder((await confirm("receive", { ...data, retefuenteCents: 0 })).response);
+    expect(await photos(order.id)).toEqual([]);
   });
 
   it("anular un borrador conserva el historial sin causar impuestos y eliminarlo borra la foto", async () => {

@@ -24,7 +24,7 @@ export function practicedLabels(t: T, rep: T, source: T) {
       : t(r.href ? "retNoNumber" : "retNoDoc"),
     voucher: (r: PracticedRow) => r.entryId ? r.voucher ?? rep("unnumbered") : t("retUnlinked"),
     origin: (r: PracticedRow) => [
-      movementOrigin(r), r.adjusted && t("retAdjusted"),
+      movementOrigin(r),
       r.headerMismatch && t("retHeaderMismatch"), r.baseCents === null && t("retNoBase"),
     ].filter(Boolean).join(" · "),
   };

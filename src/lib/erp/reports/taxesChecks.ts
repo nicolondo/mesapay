@@ -1,3 +1,4 @@
+import { retentionCents } from "@/lib/erp/largeAmounts";
 /**
  * IMPUESTOS DEL PERÍODO — «Revisar antes de declarar» (lógica pura). Cada
  * revisión mira UNA cosa que se puede calcular con certeza a partir de los
@@ -250,6 +251,7 @@ export function applicableConcepts(
   kind: string,
   doc: { subtotalCents: number; taxCents: number },
   uvtCents: number,
+  source: "purchase" | "expense" = "purchase",
 ): { concept: RetentionConceptFull; amountCents: number }[] {
   const out: { concept: RetentionConceptFull; amountCents: number }[] = [];
   for (const c of concepts) {
@@ -258,7 +260,7 @@ export function applicableConcepts(
     if (base <= 0) continue;
     const threshold = c.thresholdUvt * uvtCents;
     if (threshold > 0 && doc.subtotalCents < threshold) continue;
-    const amountCents = Math.round((base * c.rateBps) / 10_000);
+    const amountCents = retentionCents(base, c.rateBps, source);
     if (amountCents > 0) out.push({ concept: c, amountCents });
   }
   return out;
@@ -456,7 +458,7 @@ export function runTaxChecks(input: ChecksInput): CheckResult[] {
         );
         pool = pick ? [active[Number(pick.id)]!] : pool;
       }
-      const applicable = applicableConcepts(pool, kind, doc, input.uvtCents);
+      const applicable = applicableConcepts(pool, kind, doc, input.uvtCents, "expense");
       const practiced = kind === "retefuente" ? e.retefuenteCents : kind === "reteiva" ? e.reteIvaCents : e.reteIcaCents;
       if (applicable.length > 0 && practiced === 0) {
         omitidas.push(

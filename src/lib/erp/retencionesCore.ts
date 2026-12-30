@@ -1,3 +1,4 @@
+import { retentionCents } from "@/lib/erp/largeAmounts";
 // Motor PURO de retenciones (retefuente / reteIVA / reteICA): sin BD, así
 // lo importan el server (compras, gastos, cron de recurrentes) y el
 // formulario de gastos en el cliente — la sugerencia en pantalla y la que
@@ -200,6 +201,7 @@ export function computeRetentions(
   concepts: RetentionConceptInput[],
   doc: { subtotalCents: number; taxCents: number },
   uvtCents: number,
+  source: "purchase" | "expense" = "purchase",
 ): RetentionResult {
   const lines: RetentionLine[] = [];
   let retefuente = 0;
@@ -210,7 +212,7 @@ export function computeRetentions(
     if (baseCents <= 0) continue;
     const thresholdCents = c.thresholdUvt * uvtCents;
     if (thresholdCents > 0 && doc.subtotalCents < thresholdCents) continue;
-    const amountCents = Math.round((baseCents * c.rateBps) / 10_000);
+    const amountCents = retentionCents(baseCents, c.rateBps, source);
     if (amountCents <= 0) continue;
     lines.push({
       conceptId: c.id,

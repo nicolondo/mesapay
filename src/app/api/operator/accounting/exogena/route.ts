@@ -1,3 +1,4 @@
+import { readCents } from "@/lib/erp/ledgerCents";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
@@ -49,7 +50,7 @@ async function GETHandler(req: Request) {
         items: { select: PURCHASE_LINE_AMOUNTS_SELECT },
       },
     }),
-    db.expense.findMany({
+    readCents(db.expense.findMany({
       where: {
         restaurantId: ctx.restaurantId,
         date: { gte: from, lt: to },
@@ -63,7 +64,7 @@ async function GETHandler(req: Request) {
         retefuenteCents: true,
         supplier: { select: { id: true, name: true, taxId: true } },
       },
-    }),
+    })),
   ]);
 
   // Agregado por tercero (proveedor).

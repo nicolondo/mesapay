@@ -71,7 +71,7 @@ import { effectiveExpenseLines } from "../expenseLines";
 import { conceptRateBps } from "../retencionesCore";
 
 export { expenseHref };
-import { centsToNumber, type StoredCents } from "../ledgerCents";
+import { centsToNumber, readCents, type StoredCents } from "../ledgerCents";
 // Las mismas definiciones que el motor (`posting.ts`) para el impuesto de
 // las líneas libres.
 import { FREE_LINES_INCLUDE, toFreeLines } from "../accountingData";
@@ -280,7 +280,7 @@ export async function loadExpenseTaxDocs(
   from: Date,
   to: Date,
 ): Promise<ExpenseTaxInput[]> {
-  const rows = await db.expense.findMany({
+  const rows = await readCents(db.expense.findMany({
     where: {
       restaurantId,
       recurring: false,
@@ -320,7 +320,7 @@ export async function loadExpenseTaxDocs(
       },
       supplier: { select: { name: true, taxId: true } },
     },
-  });
+  }));
   return rows.map((e) => ({
     ...expenseTaxGroups(e),
     expenseId: e.id,

@@ -1,3 +1,4 @@
+import { readCents } from "@/lib/erp/ledgerCents";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { getTranslations } from "next-intl/server";
@@ -61,11 +62,11 @@ async function GETHandler(req: Request) {
     loadCogsBook(ctx.restaurantId, range),
     loadInventoryBook(ctx.restaurantId),
     computeTaxSummary(ctx.restaurantId, range),
-    db.expense.findMany({
+    readCents(db.expense.findMany({
       where: { restaurantId: ctx.restaurantId, recurring: false, date: { gte: calendar.from, lt: calendar.to } },
       orderBy: [{ date: "asc" }, { number: "asc" }],
       include: { supplier: { select: { name: true, taxId: true } } },
-    }),
+    })),
   ]);
 
   // ── Ventas ──────────────────────────────────────────────────────────────

@@ -6,6 +6,8 @@
 // descuento, IVA e INC en «Impuestos y retenciones», que cuentan sólo si se
 // abrió esa sección). Con varios, cada ítem trae su valor, impuesto,
 // descuento, cuenta y centro, y el descuento de pie se prorratea.
+import { LEGACY_EXPENSE_MAX_CENTS } from "@/lib/erp/largeAmounts";
+import { centsToNumber } from "@/lib/erp/ledgerCents";
 import { pesosToCents } from "@/lib/format";
 import {
   parseDiscountInput,
@@ -110,6 +112,20 @@ export function itemFromLine(l: ExpenseLineDto, key: number, single: boolean): I
   });
 }
 
+/** El porcentaje fraccionario se guarda en centavos. En gastos grandes,
+ * calcularlo desde los dígitos para no redondear dos veces cerca de 0,5. */
+function expenseDiscount(base: number, raw: string, isPct: boolean) {
+  const discount = parseDiscountInput(raw, isPct);
+  if (base <= LEGACY_EXPENSE_MAX_CENTS || discount.pct == null || Number.isInteger(discount.pct)) {
+    return toPersistedDiscount(base, discount);
+  }
+  const [whole, fraction] = raw.trim().split(/[.,]/);
+  const divisor = BigInt("100" + "0".repeat(fraction.length));
+  const product = BigInt(base) * BigInt(whole + fraction);
+  const cents = centsToNumber((product + divisor / BigInt(2)) / divisor);
+  return { pct: null, cents: cents || null };
+}
+
 /**
  * Del borrador al ítem que se manda. `taxed` = cuentan el descuento y los
  * impuestos del ítem (siempre con varios; con uno, sólo si se abrió
@@ -125,7 +141,7 @@ export function itemLineInput(it: ItemDraft, taxed: boolean): ExpenseLineInput {
     subtotalCents,
   };
   if (!taxed) return base;
-  const disc = toPersistedDiscount(subtotalCents, parseDiscountInput(it.discRaw, it.discIsPct));
+  const disc = expenseDiscount(subtotalCents, it.discRaw, it.discIsPct);
   return {
     ...base,
     discountPct: disc.pct,
@@ -142,7 +158,7 @@ export function footerDiscountInput(lines: readonly ExpenseLineInput[], raw: str
     (s, l) => s + l.subtotalCents - discountAmountCents(l.subtotalCents, { pct: l.discountPct ?? null, cents: l.discountCents ?? null }),
     0,
   );
-  return toPersistedDiscount(afterLines, parseDiscountInput(raw, isPct));
+  return expenseDiscount(afterLines, raw, isPct);
 }
 
 /**
@@ -199,7 +215,7 @@ export function removeItem(
   if (rest.length !== 1) return { items: rest, collapsed: false };
   const only = rest[0]!;
   const subtotal = rawToCents(only.amountRaw);
-  const own = discountAmountCents(subtotal, parseDiscountInput(only.discRaw, only.discIsPct));
+  const own = discountAmountCents(subtotal, expenseDiscount(subtotal, only.discRaw, only.discIsPct));
   const total = own + footerShareCents(only.key);
   return {
     items: [{ ...only, discRaw: centsToRaw(total), discIsPct: false }],
@@ -227,6 +243,6 @@ export function itemsEngageTaxes(items: readonly ItemDraft[]): boolean {
 /** Impuesto al consumo sugerido al elegirlo (8 % de la base del ítem, como en compras). */
 export function suggestedIncRaw(it: ItemDraft): string {
   const subtotal = rawToCents(it.amountRaw);
-  const base = subtotal - discountAmountCents(subtotal, parseDiscountInput(it.discRaw, it.discIsPct));
+  const base = subtotal - discountAmountCents(subtotal, expenseDiscount(subtotal, it.discRaw, it.discIsPct));
   return centsToRaw(Math.round((base * DEFAULT_INC_PCT) / 100));
 }

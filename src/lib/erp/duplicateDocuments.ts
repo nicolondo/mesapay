@@ -26,6 +26,7 @@
 // la segunda espera a que la primera confirme y la ve. No hay índice único:
 // producción puede tener duplicados viejos y la regla depende de la
 // normalización y del NIT, que no caben en un índice.
+import { readCents, type NumericCents } from "@/lib/erp/ledgerCents";
 import type { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { bogotaBusinessDateIso, bogotaDayRange } from "@/lib/bogota";
@@ -151,7 +152,7 @@ const EXPENSE_REF_SELECT = {
 } satisfies Prisma.ExpenseSelect;
 
 type PurchaseRefRow = Prisma.PurchaseOrderGetPayload<{ select: typeof PURCHASE_REF_SELECT }>;
-type ExpenseRefRow = Prisma.ExpenseGetPayload<{ select: typeof EXPENSE_REF_SELECT }>;
+type ExpenseRefRow = NumericCents<Prisma.ExpenseGetPayload<{ select: typeof EXPENSE_REF_SELECT }>>;
 
 /** Lo que se paga de la compra: lo recibido si ya se recibió, si no lo pedido. */
 function purchaseTotals(po: PurchaseRefRow): { expected: number; received: number; shown: number } {
@@ -222,7 +223,7 @@ export async function findDuplicateDocument(
     });
     const po = purchases.find((p) => normalizeDocumentNumber(p.supplierInvoiceNumber) === numberKey);
     if (po) return { code: "duplicate_document", existing: purchaseRef(po) };
-    const expenses = await tx.expense.findMany({
+    const expenses = await readCents(tx.expense.findMany({
       where: {
         restaurantId: check.restaurantId,
         supplierId: { in: supplierIds },
@@ -232,7 +233,7 @@ export async function findDuplicateDocument(
       },
       orderBy: { date: "asc" },
       select: EXPENSE_REF_SELECT,
-    });
+    }));
     const expense = expenses.find((e) => normalizeDocumentNumber(e.documentNumber) === numberKey);
     return expense ? { code: "duplicate_document", existing: expenseRef(expense) } : null;
   }
@@ -256,7 +257,7 @@ export async function findDuplicateDocument(
     return totals.expected === total || totals.received === total;
   });
   if (po) return { code: "possible_duplicate", existing: purchaseRef(po) };
-  const expenses = await tx.expense.findMany({
+  const expenses = await readCents(tx.expense.findMany({
     where: {
       restaurantId: check.restaurantId,
       supplierId: { in: supplierIds },
@@ -266,7 +267,7 @@ export async function findDuplicateDocument(
     },
     orderBy: { date: "asc" },
     select: EXPENSE_REF_SELECT,
-  });
+  }));
   const expense = expenses.find((e) => expensePayableCents(e) === total);
   return expense ? { code: "possible_duplicate", existing: expenseRef(expense) } : null;
 }

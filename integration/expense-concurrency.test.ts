@@ -1,3 +1,4 @@
+import { readCents } from "../src/lib/erp/ledgerCents";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { db } from "../src/lib/db";
@@ -170,7 +171,7 @@ describe("ediciones y abonos simultáneos (PostgreSQL)", () => {
     closeGate();
     const results = await both;
     expect(results.map((r) => r.status)).toEqual([200, 200]);
-    const e = await db.expense.findUniqueOrThrow({ where: { id }, include: { lines: { orderBy: { position: "asc" } } } });
+    const e = await readCents(db.expense.findUniqueOrThrow({ where: { id }, include: { lines: { orderBy: { position: "asc" } } } }));
     expect(e.lines.reduce((s, l) => s + l.costCents, 0)).toBe(e.amountCents);
     expect([210_000, 325_000]).toContain(e.amountCents);
   });
@@ -186,7 +187,7 @@ describe("ediciones y abonos simultáneos (PostgreSQL)", () => {
     closeGate();
     const [edited, paid] = await Promise.all([edit, payment]);
     expect([edited.status, paid.status]).not.toContain(500);
-    const e = await db.expense.findUniqueOrThrow({ where: { id } });
+    const e = await readCents(db.expense.findUniqueOrThrow({ where: { id } }));
     expect(e.paidCents).toBeLessThanOrEqual(e.payableCents);
     // Una de las dos tuvo que rechazarse con su motivo.
     expect([edited.body?.error, paid.body?.error]).toEqual(expect.arrayContaining([expect.stringMatching(/below_paid|exceeds_balance/)]));
@@ -203,7 +204,7 @@ describe("ediciones y abonos simultáneos (PostgreSQL)", () => {
     closeGate();
     const [edited, paid] = await Promise.all([edit, payment]);
     expect([edited.status, paid.status]).not.toContain(500);
-    const e = await db.expense.findUniqueOrThrow({ where: { id } });
+    const e = await readCents(db.expense.findUniqueOrThrow({ where: { id } }));
     expect(e.paidCents).toBeLessThanOrEqual(e.payableCents);
   });
 
@@ -211,7 +212,7 @@ describe("ediciones y abonos simultáneos (PostgreSQL)", () => {
     const id = await create({ amountCents: 1_000_000, dueAt: "2026-10-30T17:00:00.000Z" });
     const results = await Promise.all([pay(id, 600_000), pay(id, 600_000)]);
     expect(results.map((r) => r.status).sort()).toEqual([201, 400]);
-    const e = await db.expense.findUniqueOrThrow({ where: { id }, include: { payments: true } });
+    const e = await readCents(db.expense.findUniqueOrThrow({ where: { id }, include: { payments: true } }));
     expect(e.paidCents).toBe(600_000);
     expect(e.payments.reduce((s, p) => s + p.amountCents, 0)).toBe(600_000);
   });
@@ -275,11 +276,11 @@ describe("ediciones y abonos simultáneos (PostgreSQL)", () => {
     stop.release();
     const paid = await payment;
     expect(paid.status).toBe(201);
-    const rows = await db.expensePayment.findMany({ where: { expenseId: id } });
+    const rows = await readCents(db.expensePayment.findMany({ where: { expenseId: id } }));
     expect(rows).toHaveLength(1);
     // Con proveedor, todo abono es un comprobante de egreso del proveedor.
     expect(rows[0]!.supplierPaymentId).not.toBeNull();
-    expect((await db.expense.findUniqueOrThrow({ where: { id } })).paidCents).toBe(300_000);
+    expect((await readCents(db.expense.findUniqueOrThrow({ where: { id } }))).paidCents).toBe(300_000);
   });
 
   it("la base de datos interrumpe una transacción (interbloqueo): la ruta reintenta y, si no puede, responde 409 controlado", async () => {
@@ -303,7 +304,7 @@ describe("ediciones y abonos simultáneos (PostgreSQL)", () => {
     } finally {
       target.$transaction = original;
     }
-    expect((await db.expense.findUniqueOrThrow({ where: { id } })).amountCents).toBe(250_000);
+    expect((await readCents(db.expense.findUniqueOrThrow({ where: { id } }))).amountCents).toBe(250_000);
   });
 });
 
@@ -313,14 +314,14 @@ describe("el camino normal no cambia (edición, abono y copia recurrente)", () =
     const id = await create({ subtotalCents: 100_000_000, ivaPct: 19, supplierId: s1, dueAt: "2026-10-30T17:00:00.000Z" });
     const edited = await patch(id, { subtotalCents: 120_000_000, ivaPct: 19 });
     expect(edited.status).toBe(200);
-    expect(await db.expense.findUniqueOrThrow({ where: { id } })).toMatchObject({ baseCents: 120_000_000, ivaCents: 22_800_000, amountCents: 120_000_000, payableCents: 142_800_000 });
+    expect(await readCents(db.expense.findUniqueOrThrow({ where: { id } }))).toMatchObject({ baseCents: 120_000_000, ivaCents: 22_800_000, amountCents: 120_000_000, payableCents: 142_800_000 });
     expect((await pay(id, 42_800_000)).status).toBe(201);
-    const withSupplier = await db.expensePayment.findMany({ where: { expenseId: id } });
+    const withSupplier = await readCents(db.expensePayment.findMany({ where: { expenseId: id } }));
     expect(withSupplier.map((p) => [p.amountCents, p.supplierPaymentId != null])).toEqual([[42_800_000, true]]);
     const plain = await create({ amountCents: 500_000, dueAt: "2026-10-30T17:00:00.000Z" });
     expect((await pay(plain, 500_000)).status).toBe(201);
-    expect(await db.expense.findUniqueOrThrow({ where: { id: plain } })).toMatchObject({ paidCents: 500_000, paidAt: expect.any(Date) });
-    expect((await db.expensePayment.findMany({ where: { expenseId: plain } })).map((p) => [p.amountCents, p.supplierPaymentId])).toEqual([[500_000, null]]);
+    expect(await readCents(db.expense.findUniqueOrThrow({ where: { id: plain } }))).toMatchObject({ paidCents: 500_000, paidAt: expect.any(Date) });
+    expect((await readCents(db.expensePayment.findMany({ where: { expenseId: plain } }))).map((p) => [p.amountCents, p.supplierPaymentId])).toEqual([[500_000, null]]);
   });
 });
 

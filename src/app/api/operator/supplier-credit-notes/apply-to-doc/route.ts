@@ -1,3 +1,4 @@
+import { EXPENSE_MAX_CENTS } from "@/lib/erp/expenseTax";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -10,8 +11,8 @@ export const dynamic = "force-dynamic";
 const schema = z.object({
   kind: z.enum(["purchase", "expense"]),
   id: z.string().min(1).max(40),
-  amountCents: z.number().int().min(1).max(2_000_000_000).nullable().optional(),
-});
+  amountCents: z.number().int().min(1).max(EXPENSE_MAX_CENTS).nullable().optional(),
+}).refine((b) => (b.amountCents ?? 0) <= 2_000_000_000 || b.kind === "expense");
 
 /**
  * Uso del saldo a favor del proveedor en UNA factura (compra recibida o

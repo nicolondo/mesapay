@@ -78,31 +78,33 @@ export default async function VoucherPage({ params }: { params: Promise<{ id: st
           {p.note && <Row label={t("fieldNote")} value={p.note} />}
         </dl>
 
-        <table className="w-full text-sm mt-4">
-          <thead>
-            <tr className="border-b border-op-border text-op-muted font-mono text-[10px] tracking-[0.12em] uppercase">
-              <th className="py-2 text-left font-normal">{t("colDoc")}</th>
-              <th className="py-2 text-right font-normal">{t("colCredit")}</th>
-              <th className="py-2 text-right font-normal">{t("colPayment")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {p.docs.map((d) => (
-              <tr key={`${d.kind}:${d.id}`} className="border-b border-op-border/60">
-                <td className="py-2 pr-2">{docLabel(tcFn, d)}</td>
-                <td className="py-2 text-right tabular-nums">{d.creditCents ? money(d.creditCents) : "—"}</td>
-                <td className="py-2 text-right tabular-nums">{d.moneyCents ? money(d.moneyCents) : "—"}</td>
+        <div className="overflow-x-auto print:overflow-visible">
+          <table className="w-full text-sm mt-4">
+            <thead>
+              <tr className="border-b border-op-border text-op-muted font-mono text-[10px] tracking-[0.12em] uppercase">
+                <th className="py-2 text-left font-normal">{t("colDoc")}</th>
+                <th className="py-2 text-right font-normal">{t("colCredit")}</th>
+                <th className="py-2 text-right font-normal">{t("colPayment")}</th>
               </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr className="font-semibold">
-              <td className="py-2">{t("appliedToInvoices")}</td>
-              <td className="py-2 text-right tabular-nums">{money(p.creditAppliedCents)}</td>
-              <td className="py-2 text-right tabular-nums">{money(docsTotal - p.creditAppliedCents)}</td>
-            </tr>
-          </tfoot>
-        </table>
+            </thead>
+            <tbody>
+              {p.docs.map((d) => (
+                <tr key={`${d.kind}:${d.id}`} className="border-b border-op-border/60">
+                  <td className="py-2 pr-2">{docLabel(tcFn, d)}</td>
+                  <td className="py-2 pl-2 text-right tabular-nums whitespace-nowrap">{d.creditCents ? money(d.creditCents) : "—"}</td>
+                  <td className="py-2 pl-2 text-right tabular-nums whitespace-nowrap">{d.moneyCents ? money(d.moneyCents) : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="font-semibold">
+                <td className="py-2">{t("appliedToInvoices")}</td>
+                <td className="py-2 pl-2 text-right tabular-nums whitespace-nowrap">{money(p.creditAppliedCents)}</td>
+                <td className="py-2 pl-2 text-right tabular-nums whitespace-nowrap">{money(docsTotal - p.creditAppliedCents)}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
 
         {p.credits.length > 0 && (
           <div className="mt-4 text-sm">
@@ -119,12 +121,12 @@ export default async function VoucherPage({ params }: { params: Promise<{ id: st
         )}
 
         <div className="mt-6 flex flex-col items-end gap-1 text-sm">
-          <div className="flex gap-6">
+          <div className="flex flex-wrap justify-end gap-x-6 gap-y-1">
             <span className="text-op-muted">{t("totalPaying")}</span>
-            <span className="font-semibold tabular-nums text-lg">{money(p.amountCents)}</span>
+            <span className="font-semibold tabular-nums text-lg whitespace-nowrap">{money(p.amountCents)}</span>
           </div>
           {p.advanceCents > 0 && (
-            <div className="flex gap-6 text-[#7F5A1F]">
+            <div className="flex flex-wrap justify-end gap-x-6 gap-y-1 text-[#7F5A1F]">
               <span>{t("advanceLine")}</span>
               <span className="tabular-nums">{money(p.advanceCents)}</span>
             </div>

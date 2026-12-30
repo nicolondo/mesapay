@@ -35,7 +35,7 @@ import {
   storedNoteSlices,
 } from "../creditNoteAccounting";
 import { creditNoteFiscalDate } from "../creditNoteLedger";
-import { centsToNumber } from "../ledgerCents";
+import { centsToNumber, readCents } from "../ledgerCents";
 import {
   PURCHASE_IN_MOVEMENTS_SELECT,
   PURCHASE_LINE_AMOUNTS_SELECT,
@@ -337,7 +337,7 @@ export async function loadExogenaInputs(restaurantId: string, year: number): Pro
         },
       }),
       // Gastos manuales del año con proveedor (sin plantillas).
-      db.expense.findMany({
+      readCents(db.expense.findMany({
         where: {
           restaurantId,
           date: { gte: from, lt: to },
@@ -355,7 +355,7 @@ export async function loadExogenaInputs(restaurantId: string, year: number): Pro
           reteIvaCents: true,
           supplier: { select: supplierSelect },
         },
-      }),
+      })),
       // Tirillas de órdenes pagadas en el año + solicitud de factura de la orden.
       db.simpleInvoice.findMany({
         where: { restaurantId, order: { status: "paid", paidAt: { gte: from, lt: to } } },
@@ -402,7 +402,7 @@ export async function loadExogenaInputs(restaurantId: string, year: number): Pro
         },
       }),
       // CxP de gastos: gastos con proveedor fechados hasta el 31/12.
-      db.expense.findMany({
+      readCents(db.expense.findMany({
         where: { restaurantId, date: { lt: to }, supplierId: { not: null }, recurring: false },
         select: {
           amountCents: true,
@@ -410,7 +410,7 @@ export async function loadExogenaInputs(restaurantId: string, year: number): Pro
           supplier: { select: supplierSelect },
           payments: { where: { paidAt: { lt: to } }, select: { amountCents: true } },
         },
-      }),
+      })),
       db.taxFiling.findMany({
         where: { restaurantId, period: { startsWith: yearPrefix } },
         select: { form: true, declaredCents: true },

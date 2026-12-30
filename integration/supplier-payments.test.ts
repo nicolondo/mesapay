@@ -157,6 +157,34 @@ describe("pagar a proveedor", () => {
     await expect(voidSupplierPayment(restaurantId, r.id, null, null)).rejects.toMatchObject({ code: "advance_used" });
   });
 
+  it("un anticipo de gasto grande paga otro gasto y no desborda una compra en comprobantes mixtos", async () => {
+    const order = await purchase(1_500_000_000, "2026-01-05T17:00:00.000Z");
+    await db.purchaseOrderItem.create({ data: {
+      ingredientId, purchaseOrderId: order, qtyOrderedBase: 1_000, receivedQtyBase: 1_000,
+      expectedCostCents: 1_500_000_000, receivedCostCents: 1_500_000_000,
+    } });
+    const expense = async (amountCents: number) => ({
+      kind: "expense" as const,
+      id: (await db.expense.create({ data: {
+        restaurantId, supplierId, amountCents, date: new Date(), category: "Servicios",
+      } })).id,
+    });
+    const first = await expense(3_000_000_000);
+    const input = { supplierId, date: today, accountCode: "110505", amountCents: 6_000_000_000, credits: [] };
+    const mixed = await createPaymentRoute(new Request("http://localhost", json({ ...input, docs: [first, P(order)] })));
+    expect(mixed.status).toBe(400);
+    expect(await db.supplierPayment.count({ where: { restaurantId } })).toBe(0);
+    const res = await createPaymentRoute(new Request("http://localhost", json({ ...input, docs: [first] })));
+    expect(res.status).toBe(201);
+    expect((await res.json()).totals.advanceCents).toBe(3_000_000_000);
+    await expect(applySupplierCreditToDoc(restaurantId, P(order), null)).rejects.toMatchObject({ code: "amount_invalid" });
+    expect((await po(order)).paidCents).toBe(0);
+    const next = await expense(3_000_000_000);
+    expect((await applySupplierCreditToDoc(restaurantId, next, null)).appliedCents).toBe(3_000_000_000);
+    expect(await db.expense.findUniqueOrThrow({ where: { id: next.id } })).toMatchObject({ paidCents: BigInt(3_000_000_000) });
+    expect(await loadSupplierCreditBalances(restaurantId, today)).toEqual([]);
+  });
+
   it("anular: las facturas vuelven a deber, las notas recuperan su saldo y el reverso se asienta", async () => {
     const a = await purchase(30_000, "2026-01-05T17:00:00.000Z");
     const n = await createNote(new Request("http://localhost", json({ supplierId, number: "NC-9", date: today, kind: "agreement", totalCents: 10_000, applications: [] })));

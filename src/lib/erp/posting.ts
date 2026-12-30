@@ -38,7 +38,7 @@ import { deferredAmortizationLinesForMonth } from "./deferred";
 import { businessDaysOfMonth, calendarDayOf, dailyEntryDate } from "./businessDays";
 import { resolvePostableCode } from "./chart";
 import { ENGINE, ENGINE_SOURCES } from "./engineCodes";
-import { lineCentsToNumbers } from "./ledgerCents";
+import { lineCentsToNumbers, readCents } from "./ledgerCents";
 import { ivaGeneradoCodeForPct } from "./pucNiif";
 import { loadCreditNoteMonthPosting, loadRefundMonthPosting } from "./creditNoteAccounting";
 import { NO_TIP_POSTING, sumSlices } from "./creditNoteLedger";
@@ -241,7 +241,7 @@ async function buildMonthEntries(
       }),
       // Gastos: `Expense.date` es una FECHA contable (la elige el operador),
       // así que va por día calendario y mes calendario, no de negocio.
-      db.expense.findMany({
+      readCents(db.expense.findMany({
         where: {
           restaurantId,
           recurring: false, // las plantillas no son gasto (igual que el P&L)
@@ -262,12 +262,12 @@ async function buildMonthEntries(
           retentions: { select: { kind: true, accountCode: true, amountCents: true } },
           lines: { orderBy: { position: "asc" } },
         },
-      }),
+      })),
       // Ídem: los cruces de un gasto con una nota crédito van en el bloque 9.
-      db.expensePayment.findMany({
+      readCents(db.expensePayment.findMany({
         where: { restaurantId, paidAt: tsRange, ...NOT_SUPPLIER_LINKED },
         select: { amountCents: true, accountCode: true, paidAt: true },
-      }),
+      })),
     ]);
 
   // IVA por TARIFA y dirección (árbol 2408 abierto en auxiliares): el IVA

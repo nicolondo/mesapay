@@ -139,6 +139,11 @@ export function PayToSupplierSheet({
   const draft = planSupplierPayment({ docs: selectedDocs, credits: selectedCredits, amountCents: 0 });
   const amountCents = amountTouched ? toCents(amount) : draft.totals.netToPayCents;
   const plan = planSupplierPayment({ docs: selectedDocs, credits: selectedCredits, amountCents });
+  // Un gasto grande no cabe en las cuatro columnas de 7rem. El desglose
+  // pasa debajo del documento y los totales se muestran de a dos.
+  const largeAmounts = orderedDocs.some((d) => d.kind === "expense") &&
+    (money(amountCents).length > 12 || money(plan.totals.pendingCents).length > 12 ||
+      orderedDocs.some((d) => money(d.outstandingCents).length > 12));
   const planByKey = new Map(plan.docs.map((d) => [payableKey(d), d]));
   const canSave =
     !!supplierId && !!accountCode && busy === null && (amountCents > 0 || plan.totals.creditsCents > 0) && selectedDocs.length + (amountCents > 0 ? 1 : 0) > 0;
@@ -252,7 +257,7 @@ export function PayToSupplierSheet({
               <p className="text-xs text-op-muted">{t("nothingPending")}</p>
             ) : (
               <div className="border border-op-border rounded-2xl overflow-hidden">
-                <div className="hidden sm:grid grid-cols-[2rem_minmax(0,1fr)_7rem_7rem_7rem_7rem_3.5rem] gap-2 px-3 py-2 border-b border-op-border font-mono text-[9px] tracking-[0.12em] uppercase text-op-muted">
+                {!largeAmounts && <div className="hidden sm:grid grid-cols-[2rem_minmax(0,1fr)_7rem_7rem_7rem_7rem_3.5rem] gap-2 px-3 py-2 border-b border-op-border font-mono text-[9px] tracking-[0.12em] uppercase text-op-muted">
                   <span />
                   <span>{t("colDoc")}</span>
                   <span className="text-right">{t("colBalance")}</span>
@@ -260,28 +265,30 @@ export function PayToSupplierSheet({
                   <span className="text-right">{t("colPayment")}</span>
                   <span className="text-right">{t("colNewBalance")}</span>
                   <span />
-                </div>
+                </div>}
                 {orderedDocs.map((d, i) => {
                   const k = payableKey(d);
                   const on = !skipDocs.has(k);
                   const p = planByKey.get(k);
                   return (
-                    <div key={k} className={"grid grid-cols-[2rem_minmax(0,1fr)_auto] sm:grid-cols-[2rem_minmax(0,1fr)_7rem_7rem_7rem_7rem_3.5rem] gap-2 items-center px-3 py-2 border-b border-op-border last:border-b-0 text-sm" + (on ? "" : " opacity-50")}>
+                    <div key={k} className={"grid grid-cols-[2rem_minmax(0,1fr)_auto] " + (largeAmounts ? "" : "sm:grid-cols-[2rem_minmax(0,1fr)_7rem_7rem_7rem_7rem_3.5rem] ") + "gap-2 items-center px-3 py-2 border-b border-op-border last:border-b-0 text-sm" + (on ? "" : " opacity-50")}>
                       <input type="checkbox" checked={on} onChange={() => setSkipDocs((s) => toggle(s, k))} className="h-5 w-5" aria-label={t("includeDoc", { doc: docLabel(tc, d) })} />
                       <div className="min-w-0">
                         <div className="truncate">{docLabel(tc, d)}</div>
                         <div className="text-[11px] text-op-muted">{tc("dueOn", { date: formatDate(`${d.dueDate}T12:00:00Z`, { locale, timeStyle: undefined }) })}</div>
                         {/* Celular: el desglose en una línea. */}
-                        {on && p && (
+                        {!largeAmounts && on && p && (
                           <div className="sm:hidden text-[11px] text-op-muted tabular-nums">
                             {t("previewLineMobile", { owes: money(d.outstandingCents), credit: money(p.creditCents), pay: money(p.moneyCents), left: money(p.newOutstandingCents) })}
                           </div>
                         )}
                       </div>
-                      <span className="hidden sm:block text-right tabular-nums">{money(d.outstandingCents)}</span>
-                      <span className="hidden sm:block text-right tabular-nums text-[#2F6B4F]">{p && p.creditCents ? `− ${money(p.creditCents)}` : "—"}</span>
-                      <span className="hidden sm:block text-right tabular-nums">{p && p.moneyCents ? `− ${money(p.moneyCents)}` : "—"}</span>
-                      <span className="hidden sm:block text-right tabular-nums font-medium">{p ? money(p.newOutstandingCents) : money(d.outstandingCents)}</span>
+                      {!largeAmounts && (<>
+                        <span className="hidden sm:block text-right tabular-nums">{money(d.outstandingCents)}</span>
+                        <span className="hidden sm:block text-right tabular-nums text-[#2F6B4F]">{p && p.creditCents ? `− ${money(p.creditCents)}` : "—"}</span>
+                        <span className="hidden sm:block text-right tabular-nums">{p && p.moneyCents ? `− ${money(p.moneyCents)}` : "—"}</span>
+                        <span className="hidden sm:block text-right tabular-nums font-medium">{p ? money(p.newOutstandingCents) : money(d.outstandingCents)}</span>
+                      </>)}
                       <div className="flex justify-end gap-0.5">
                         <button type="button" onClick={() => move(k, -1)} disabled={i === 0} className="min-h-[32px] min-w-[24px] text-op-muted disabled:opacity-30" aria-label={t("moveUp")}>
                           {"↑"}
@@ -290,6 +297,21 @@ export function PayToSupplierSheet({
                           {"↓"}
                         </button>
                       </div>
+                      {largeAmounts && (
+                        <dl className="col-span-full grid gap-1 sm:grid-cols-2 sm:gap-x-6">
+                          {([
+                            ["colBalance", d.outstandingCents],
+                            ["colCredit", p?.creditCents ? -p.creditCents : 0],
+                            ["colPayment", p?.moneyCents ? -p.moneyCents : 0],
+                            ["colNewBalance", p?.newOutstandingCents ?? d.outstandingCents],
+                          ] as const).map(([key, cents]) => (
+                            <div key={key} className="flex flex-wrap justify-between gap-x-2 text-xs">
+                              <dt className="text-op-muted">{t(key)}</dt>
+                              <dd className="whitespace-nowrap tabular-nums">{money(cents)}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      )}
                     </div>
                   );
                 })}
@@ -329,13 +351,13 @@ export function PayToSupplierSheet({
             {/* Totales + el campo del monto: «Estás pagando» y «Valor a pagar»
                 eran lo mismo, así que la cuarta tarjeta ES el campo editable
                 (grande, en negrita y a la derecha, como campo de dinero). */}
-            <dl className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <dl className={largeAmounts ? "mt-4 grid gap-2 sm:grid-cols-2" : "mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2"}>
               <Total label={t("totalPending")} value={money(plan.totals.pendingCents)} />
-              <Total label={t("totalCredits")} value={`− ${money(plan.totals.creditsCents)}`} tone="ok" />
-              <Total label={t("totalNet")} value={money(plan.totals.netToPayCents)} strong wide />
+              <Total label={t("totalCredits")} value={plan.totals.creditsCents ? `− ${money(plan.totals.creditsCents)}` : money(0)} tone="ok" />
+              <Total label={t("totalNet")} value={money(plan.totals.netToPayCents)} strong wide={!largeAmounts} />
               <div
                 ref={amountBoxRef}
-                className="col-span-2 sm:col-span-1 rounded-2xl border-2 border-op-text/25 bg-op-bg px-3 py-2 min-w-0 focus-within:border-op-accent"
+                className={(largeAmounts ? "" : "col-span-2 sm:col-span-1 ") + "rounded-2xl border-2 border-op-text/25 bg-op-bg px-3 py-2 min-w-0 focus-within:border-op-accent"}
               >
                 <dt className="font-mono text-[9px] tracking-[0.14em] uppercase text-op-muted truncate">
                   <label htmlFor="pay-supplier-amount">{t("fieldAmount")}</label>
@@ -435,7 +457,7 @@ export function PayToSupplierSheet({
             {err}
           </p>
         )}
-        <div className="mt-5 flex gap-2 justify-end sticky bottom-0 bg-op-surface pt-2 pb-5">
+        <div className="mt-5 flex flex-wrap gap-2 justify-end sticky bottom-0 bg-op-surface pt-2 pb-5">
           <button type="button" onClick={onClose} className="mp-btn mp-btn--ghost">
             {t("cancel")}
           </button>

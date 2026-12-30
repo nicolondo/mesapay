@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Locale } from "@/i18n/config";
 import { expenseHref } from "@/lib/erp/expenseTax";
+import { LEGACY_EXPENSE_MAX_CENTS } from "@/lib/erp/largeAmounts";
 import { formatMoney } from "@/lib/format";
 import {
   buildStatement,
@@ -138,7 +139,10 @@ export default async function CarteraExtractoPage({
   };
 
   const loc = locale as Locale;
-  const money = (c: number) => formatMoney(c, { currency: gate.currency, locale: loc });
+  const largeExpense = data.docs.some(d => d.source === "expense" && d.totalCents > LEGACY_EXPENSE_MAX_CENTS);
+  const money = (c: number) => formatMoney(c, {
+    currency: gate.currency, locale: loc, fractionDigits: largeExpense ? "auto" : undefined,
+  });
   const dateLabel = fmtIsoDate(asOf, loc);
   const name = partnerId === NO_SUPPLIER_ID ? t("noSupplier") : data.partner.name;
   const backHref = `/operator/reportes/cartera?vista=${kind}&hasta=${asOf}`;
@@ -185,6 +189,7 @@ export default async function CarteraExtractoPage({
           <PrintButton />
         </>
       }
+      longAmounts={largeExpense}
       statCols={3}
       stats={
         <>

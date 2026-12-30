@@ -23,6 +23,7 @@
 // cumplen los demás filtros (montos, sin includes); así el conteo de cada
 // pestaña, el «Mostrando X–Y de N» y los totales nunca se contradicen. La
 // página se pide aparte, por id, con todo lo que muestra la pantalla.
+import { readCents, type NumericCents } from "@/lib/erp/ledgerCents";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { resolvePostableCode } from "./chart";
@@ -254,9 +255,11 @@ export async function dropStaleLineMatches<T extends ExpenseHeaderForLines & { i
   return rows.filter((r) => !drop.has(r.id));
 }
 
+type IncludedExpense = NumericCents<Prisma.ExpenseGetPayload<{ include: typeof EXPENSE_INCLUDE }>>;
+
 export type ExpenseListResult = {
   filters: ExpenseListFilters;
-  expenses: Array<ReturnType<typeof withEffectiveLines<Prisma.ExpenseGetPayload<{ include: typeof EXPENSE_INCLUDE }>>> & { overdue: boolean }>;
+  expenses: Array<ReturnType<typeof withEffectiveLines<IncludedExpense>> & { overdue: boolean }>;
   summary: ExpenseListSummary;
   counts: ExpenseStatusCounts;
   page: number;
@@ -278,7 +281,7 @@ export async function loadExpenseList(
   locale?: string,
 ): Promise<ExpenseListResult> {
   const where = await expenseListWhere(restaurantId, filters);
-  const rows = await db.expense.findMany({
+  const rows = await readCents(db.expense.findMany({
     where,
     orderBy: [{ date: "desc" }, { number: "desc" }, { id: "desc" }],
     select: {
@@ -301,7 +304,7 @@ export async function loadExpenseList(
       costCenterId: true,
       lines: { orderBy: { position: "asc" } },
     },
-  }).then((found) => dropStaleLineMatches(restaurantId, filters, found));
+  })).then((found) => dropStaleLineMatches(restaurantId, filters, found));
   const { summary, counts } = summarizeExpenses(rows, filters.status, today);
   const sortable: ExpenseSortRow[] = rows.map((r) => ({
     id: r.id,
@@ -324,7 +327,7 @@ export async function loadExpenseList(
   const page = Math.min(filters.page, pageCount);
   const ids = matching.slice((page - 1) * pageSize, page * pageSize).map((r) => r.id);
   const full = ids.length
-    ? await db.expense.findMany({ where: { id: { in: ids } }, include: EXPENSE_INCLUDE })
+    ? await readCents(db.expense.findMany({ where: { id: { in: ids } }, include: EXPENSE_INCLUDE }))
     : [];
   const byId = new Map(full.map((e) => [e.id, e]));
   const expenses = ids

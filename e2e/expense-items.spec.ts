@@ -6,9 +6,11 @@
 //
 // Requiere la app y la base locales y aisladas (mesapay_*test|validation).
 // GASTOS_ITEMS_SHOTS = carpeta donde dejar las capturas (opcional).
+import { readCents } from "../src/lib/erp/ledgerCents";
 import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { extractText } from "unpdf";
 import ExcelJS from "exceljs";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -61,12 +63,12 @@ async function oneLine(locator: Locator) {
   for (const n of lines) expect(n).toBeLessThanOrEqual(1);
 }
 
-async function fixture(page: Page) {
+async function fixture(page: Page, supplierName = "Refrigeración sintética") {
   const token = randomUUID();
   const password = `Items-local-${token}`;
   const restaurant = await db.restaurant.create({ data: {
     name: "Gastos con ítems de prueba", slug: `expense-items-${token}`, country: "CO",
-    enabledModules: ["accounting"], purchaseIvaDeductible: true,
+    enabledModules: ["accounting", "purchasing"], purchaseIvaDeductible: true,
     kitchenPrintEnabled: false, barPrintEnabled: false, invoiceAutoPrint: false,
   } });
   tenants.push(restaurant.id);
@@ -75,7 +77,7 @@ async function fixture(page: Page) {
     email: `items-${token}@example.test`, passwordHash: await bcrypt.hash(password, 4),
   } });
   const supplier = await db.supplier.create({ data: {
-    restaurantId: restaurant.id, name: "Refrigeración sintética", taxId: "901944469-1", taxIdType: "NIT", personType: "juridica",
+    restaurantId: restaurant.id, name: supplierName, taxId: "901944469-1", taxIdType: "NIT", personType: "juridica",
   } });
   for (const concept of [
     { kind: "retefuente", name: "Servicios de prueba", rateBps: 400, base: "subtotal", accountCode: "236505" },
@@ -200,7 +202,7 @@ test("3 ítems con IVA 19 % y 5 % y retención: guardar, lista con detalle, quit
   const res = await saved;
   expect(res.status(), await res.text()).toBe(201);
   const { expense } = await res.json();
-  const stored = await db.expense.findUniqueOrThrow({ where: { id: expense.id }, include: { lines: { orderBy: { position: "asc" } }, retentions: true } });
+  const stored = await readCents(db.expense.findUniqueOrThrow({ where: { id: expense.id }, include: { lines: { orderBy: { position: "asc" } }, retentions: true } }));
   expect(stored.lines.map((l) => [l.description, l.baseCents, l.ivaPct, l.ivaCents, l.accountCode])).toEqual([
     ["Repuesto nevera", 60_000_000, 19, 11_400_000, null],
     ["Mano de obra", 10_000_000, 19, 1_900_000, "514505"],
@@ -237,7 +239,7 @@ test("3 ítems con IVA 19 % y 5 % y retención: guardar, lista con detalle, quit
   const patched = page.waitForResponse((r) => r.url().endsWith(`/api/operator/expenses/${expense.id}`) && r.request().method() === "PATCH");
   await edit.getByRole("button", { name: "Guardar", exact: true }).click();
   expect((await patched).status()).toBe(200);
-  const after = await db.expense.findUniqueOrThrow({ where: { id: expense.id }, include: { lines: { orderBy: { position: "asc" } } } });
+  const after = await readCents(db.expense.findUniqueOrThrow({ where: { id: expense.id }, include: { lines: { orderBy: { position: "asc" } } } }));
   expect(after.lines.map((l) => l.description)).toEqual(["Repuesto nevera", "Mano de obra"]);
   expect(after).toMatchObject({ baseCents: 70_000_000, ivaCents: 13_300_000 });
 
@@ -319,3 +321,194 @@ test("un ítem con «IVA + consumo» muestra el IVA del documento y el consumo; 
   expect(disc!.width).toBeGreaterThanOrEqual(96);
 });
 
+
+async function checkFigures(page: Page) {
+  const clipped = await page.evaluate(() => {
+    const candidates = document.querySelectorAll('input[inputmode="decimal"], dd, .tabular-nums, .tabular, .mp-btn');
+    return [...candidates].filter((el) => {
+      if (!el.clientWidth || !el.getBoundingClientRect().height) return false;
+      const value = el instanceof HTMLInputElement ? el.value : el.textContent;
+      if (!value || !/\d{3},\d{3}/.test(value)) return false;
+      if (el.scrollWidth > el.clientWidth + 1) return true;
+      if (el instanceof HTMLInputElement || !/^\s*\$?\s*[\d,.]+\s*$/.test(value)) return false;
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return new Set([...range.getClientRects()].map(r => Math.round(r.top))).size > 1;
+    }).map((el) => [el.outerHTML.slice(0, 175), el.scrollWidth, el.clientWidth]);
+  });
+  expect(clipped).toEqual([]);
+  await noHorizontalOverflow(page);
+}
+
+for (const width of [1280, 820, 390]) {
+  test(`Nómina grande a ${width}px: crear, editar, cartera, exportar y pagar en dos abonos`, async ({ page, isMobile }, info) => {
+    test.skip(isMobile !== (width === 390));
+    await page.setViewportSize({ width, height: isMobile ? 844 : 920 });
+    const press = async (el: Locator) => isMobile ? el.tap() : el.click();
+    const { supplier } = await fixture(page, "Servicios de nómina");
+    await openList(page);
+    const dialog = page.getByRole("dialog");
+    const save = dialog.getByRole("button", { name: "Guardar", exact: true });
+    await press(page.getByRole("button", { name: "Nuevo gasto", exact: true }));
+    await dialog.getByRole("combobox", { name: /^Categoría/ }).fill("Nómina");
+    await dialog.getByLabel(/^Fecha/).fill("2026-11-05");
+    const amount = dialog.getByRole("textbox", { name: /^(Monto|Subtotal)/ }).first();
+    await amount.fill("38750000");
+    await amount.scrollIntoViewIfNeeded();
+    await shot(page, info, `nomina-${width}-formulario`);
+    await amount.fill("100000000000.01");
+    await press(save);
+    await expect(dialog.getByRole("alert")).toContainText("100,000,000,000");
+    await checkFigures(page);
+    await amount.fill("38750000");
+    await dialog.getByRole("combobox", { name: /^Proveedor/ }).fill(supplier.name);
+    await press(dialog.getByRole("option", { name: new RegExp(`^${supplier.name}`) }));
+    await press(dialog.getByRole("button", { name: "Agregar ítem", exact: true }));
+    const item = (i: number) => dialog.getByRole("textbox", { name: `Valor sin impuestos del ítem ${i}` });
+    await item(1).fill("25000000");
+    await item(2).fill("13750000");
+    await expect(dialog.getByTestId("expense-items-payable")).toContainText("37,200,000");
+    await checkFigures(page);
+    const cash = dialog.getByRole("checkbox", { name: "Ya está pagado", exact: true });
+    if (await cash.isChecked()) await press(cash);
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/operator/expenses") && r.request().method() === "POST");
+    await press(save);
+    const res = await saved;
+    expect(res.status(), await res.text()).toBe(201);
+    const { expense } = await res.json();
+    expect(expense).toMatchObject({ amountCents: 3_875_000_000, payableCents: 3_720_000_000, retefuenteCents: 155_000_000 });
+    const row = page.getByRole("button", { name: /^Abrir el gasto.*Nómina/ });
+    await expect(row).toBeVisible();
+    await press(page.getByRole("button", { name: /^2 ítems/ }));
+    await oneLine(page.getByTestId("expense-row-items").locator("li > span:last-child"));
+    await checkFigures(page);
+    await page.getByTestId("expense-row-items").scrollIntoViewIfNeeded();
+    await shot(page, info, `nomina-${width}-lista`);
+    await press(row);
+    await item(1).fill("24999999.99");
+    await item(2).fill("13750000.01");
+    await checkFigures(page);
+    const edited = page.waitForResponse((r) => r.url().endsWith(`/expenses/${expense.id}`) && r.request().method() === "PATCH");
+    await press(save);
+    expect((await edited).status()).toBe(200);
+    await expect(dialog).toHaveCount(0);
+
+    const url = "/api/operator/accounting/export?book=expenses&month=2026-11&format=";
+    const wb = new ExcelJS.Workbook();
+    const excel = await (await page.request.get(url + "xlsx")).body();
+    await wb.xlsx.load(excel as unknown as ArrayBuffer);
+    expect(wb.worksheets[0].getSheetValues().flat()).toEqual(expect.arrayContaining([38_750_000, 37_200_000]));
+    const pdf = await (await page.request.get(url + "pdf")).body();
+    const { text } = await extractText(new Uint8Array(pdf), { mergePages: true });
+    expect(text).toContain("38,750,000");
+    expect(text).toContain("37,200,000");
+    if (SHOTS) {
+      fs.writeFileSync(path.join(SHOTS, `nomina-${width}.pdf`), pdf);
+      fs.writeFileSync(path.join(SHOTS, `nomina-${width}.xlsx`), excel);
+    }
+    await page.goto("/operator/reportes/cartera?hasta=2026-11-30");
+    await expect(page.getByText(/37,200,000/).first()).toBeVisible();
+    await checkFigures(page);
+    await shot(page, info, `nomina-${width}-cartera`);
+    await page.goto(`/operator/compras/pagos?pagar=${supplier.id}`);
+    await expect(dialog.locator("#pay-supplier-amount")).toHaveValue("37,200,000");
+    await checkFigures(page);
+    await shot(page, info, `nomina-${width}-comprobante`);
+    await openList(page);
+    for (const [amount, paidCents] of [["30000000", 3_000_000_000], ["7200000", 3_720_000_000]] as const) {
+      await press(row);
+      const payment = dialog.getByRole("textbox", { name: /^Monto pagado/ });
+      await payment.fill(amount);
+      await checkFigures(page);
+      const paid = page.waitForResponse((r) => r.url().endsWith(`/expenses/${expense.id}/payments`));
+      await press(dialog.getByRole("button", { name: "Registrar pago", exact: true }));
+      const response = await paid;
+      expect(response.status(), await response.text()).toBe(201);
+      expect((await response.json()).expense.paidCents).toBe(paidCents);
+      await expect(dialog).toHaveCount(0);
+      await expect(row).toContainText(paidCents === 3_000_000_000 ? "7,200,000" : "Pagado");
+      await checkFigures(page);
+    }
+
+    // La cifra más ancha (centavos incluidos) no debe cortarse al reabrir o pagar.
+    const limit = await page.request.post("/api/operator/expenses", { data: {
+      category: "Límite", supplierId: supplier.id, date: "2026-11-06T17:00:00.000Z",
+      lines: [{ subtotalCents: 9_999_999_999_998 }, { subtotalCents: 1 }],
+    } });
+    expect(limit.status(), await limit.text()).toBe(201);
+    await openList(page);
+    const longRow = page.getByRole("button", { name: /^Abrir el gasto.*Límite/ });
+    await expect(longRow).toContainText("99,999,999,999.99");
+    await checkFigures(page);
+    await press(longRow);
+    await expect(item(1)).toHaveValue("99,999,999,999.98");
+    await expect(dialog.getByRole("textbox", { name: /^Monto pagado/ })).toHaveValue("99,999,999,999.99");
+    await checkFigures(page);
+    await page.goto(`/operator/compras/pagos?pagar=${supplier.id}`);
+    await expect(dialog.locator("#pay-supplier-amount")).toHaveValue("99,999,999,999.99");
+    await checkFigures(page);
+    await shot(page, info, `limite-${width}-comprobante`);
+    await page.goto("/operator/reportes/cartera?hasta=2026-11-30");
+    await expect(page.getByText(/(?:99,999,999,999|100,037,199,999)\.99/).first()).toBeVisible();
+    await checkFigures(page);
+    await shot(page, info, `limite-${width}-cartera`);
+    await page.goto(`/operator/reportes/cartera/proveedor/${supplier.id}?hasta=2026-11-30`);
+    await expect(page.getByText(/99,999,999,999\.99/).filter({ visible: true }).first()).toBeVisible();
+    await shot(page, info, `limite-${width}-extracto`);
+    await checkFigures(page);
+    const largeExcel = await (await page.request.get(url + "xlsx")).body();
+    const largeBook = new ExcelJS.Workbook();
+    await largeBook.xlsx.load(largeExcel as unknown as ArrayBuffer);
+    expect(largeBook.worksheets[0].getSheetValues().flat()).toContain(99_999_999_999.99);
+    const valueCells: ExcelJS.Cell[] = [];
+    largeBook.worksheets[0].eachRow(row => row.eachCell(cell => {
+      if (cell.value === 99_999_999_999.99) valueCells.push(cell);
+    }));
+    for (const cell of valueCells) {
+      expect(cell.numFmt).toContain("#,##0.00");
+      expect(cell.worksheet.getColumn(cell.col).width).toBeGreaterThanOrEqual(20);
+    }
+    const largePdf = await (await page.request.get(url + "pdf")).body();
+    const largeText = await extractText(new Uint8Array(largePdf), { mergePages: true });
+    expect(largeText.text).toContain("99,999,999,999.99");
+    if (SHOTS) {
+      fs.writeFileSync(path.join(SHOTS, `limite-${width}.pdf`), largePdf);
+      fs.writeFileSync(path.join(SHOTS, `limite-${width}.xlsx`), largeExcel);
+    }
+    const { expense: bigExpense } = await limit.json();
+    const paid = await page.request.post(`/api/operator/expenses/${bigExpense.id}/payments`, { data: {
+      amountCents: 9_999_999_999_999, accountCode: "110505",
+    } });
+    expect(paid.status(), await paid.text()).toBe(201);
+    const { voucher } = await paid.json();
+    await page.goto("/operator/compras/pagos");
+    await expect(page.getByText(/99,999,999,999.99/).filter({ visible: true }).first()).toBeVisible();
+    await shot(page, info, `limite-${width}-pagos`);
+    await checkFigures(page);
+    await page.goto(`/operator/compras/pagos/${voucher.id}`);
+    await expect(page.getByText(/99,999,999,999.99/).first()).toBeVisible();
+    await shot(page, info, `limite-${width}-egreso`);
+    await checkFigures(page);
+  });
+}
+
+for (const [lang, createLabel, category, amount, saveLabel, error] of [
+  ["en", "New expense", "Category", "Amount", "Save", "The expense exceeds"],
+  ["pt", "Nova despesa", "Categoria", "Valor", "Salvar", "A despesa ultrapassa"],
+] as const) {
+  test(`mensaje localizado del límite de gasto (${lang})`, async ({ page, isMobile }) => {
+    await fixture(page);
+    await page.context().addCookies([{ name: "MESAPAY_LOCALE", value: lang, domain: application.hostname, path: "/" }]);
+    await openList(page);
+    const press = async (el: Locator) => isMobile ? el.tap() : el.click();
+    await press(page.getByRole("button", { name: createLabel, exact: true }));
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("combobox", { name: new RegExp(`^${category}`) }).fill("Nómina");
+    await dialog.getByRole("textbox", { name: new RegExp(`^${amount}`) }).first().fill("100000000000.01");
+    await press(dialog.getByRole("button", { name: saveLabel, exact: true }));
+    const alert = dialog.getByRole("alert");
+    await expect(alert).toContainText(error);
+    await expect(alert).toContainText("100,000,000,000");
+    await checkFigures(page);
+  });
+}

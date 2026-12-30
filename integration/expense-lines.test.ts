@@ -11,7 +11,7 @@ import { computeMonthPnl } from "../src/lib/erp/accountingData";
 import { generateJournalForMonth } from "../src/lib/erp/posting";
 import { loadTaxesReport } from "../src/lib/erp/reports/taxesReport";
 import { loadRetentionConcepts } from "../src/lib/erp/retenciones";
-import { centsToNumber } from "../src/lib/erp/ledgerCents";
+import { centsToNumber, readCents } from "../src/lib/erp/ledgerCents";
 import { ensureChartOfAccounts } from "../src/lib/erp/ledger";
 import { loadSupportDocDraft } from "../src/lib/dian/supportDocument/source";
 import { effectiveExpenseLines } from "../src/lib/erp/expenseLines";
@@ -127,7 +127,7 @@ describe("gasto de 3 ítems con dos tarifas de IVA y retenciones (PostgreSQL)", 
     const created = await post(THREE());
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     id = created.body.expense!.id;
-    const e = await db.expense.findUniqueOrThrow({ where: { id }, include: { lines: { orderBy: { position: "asc" } }, retentions: true } });
+    const e = await readCents(db.expense.findUniqueOrThrow({ where: { id }, include: { lines: { orderBy: { position: "asc" } }, retentions: true } }));
     // Líneas: 600.000 | 300.000 − 10 % = 270.000 | 100.000 ; pie 10.000 prorrateado sobre 970.000.
     expect(e.lines.map((l) => [l.position, l.baseCents + l.orderDiscountCents, l.orderDiscountCents, l.ivaPct])).toEqual([
       [0, 60_000_000, 618_557, 19],
@@ -148,7 +148,7 @@ describe("gasto de 3 ítems con dos tarifas de IVA y retenciones (PostgreSQL)", 
   });
 
   it("el asiento debita cada ítem a SU cuenta y SU centro, IVA descontable y cuadra al centavo", async () => {
-    const e = await db.expense.findUniqueOrThrow({ where: { id }, include: { lines: true } });
+    const e = await readCents(db.expense.findUniqueOrThrow({ where: { id }, include: { lines: true } }));
     const entries = await journal(rid);
     for (const entry of entries) {
       const d = entry.lines.reduce((s, l) => s + centsToNumber(l.debitCents), 0);
@@ -165,7 +165,7 @@ describe("gasto de 3 ítems con dos tarifas de IVA y retenciones (PostgreSQL)", 
   });
 
   it("Impuestos reparte el IVA por tarifa y el PYG lleva el costo", async () => {
-    const e = await db.expense.findUniqueOrThrow({ where: { id }, include: { lines: true } });
+    const e = await readCents(db.expense.findUniqueOrThrow({ where: { id }, include: { lines: true } }));
     const report = await loadTaxesReport(rid, { desde: "2026-10-01", hasta: "2026-10-31" } as never);
     const bucket = (pct: number) => report.documental.expenses.find((b) => b.kind === "iva" && b.pct === pct)!;
     const at = (pct: number) => e.lines.filter((l) => l.ivaPct === pct);
@@ -190,7 +190,7 @@ describe("gasto de 3 ítems con dos tarifas de IVA y retenciones (PostgreSQL)", 
   });
 
   it("«Impuestos detallados» (y su Excel/PDF): una fila por tarifa con la base de sus ítems", async () => {
-    const e = await db.expense.findUniqueOrThrow({ where: { id }, include: { lines: true } });
+    const e = await readCents(db.expense.findUniqueOrThrow({ where: { id }, include: { lines: true } }));
     const docs = await loadExpenseTaxDocs(rid, new Date("2026-10-01T00:00:00Z"), new Date("2026-11-01T00:00:00Z"));
     const rows = expenseDetailRows(docs.filter((d) => d.expenseId === id));
     const at = (pct: number) => e.lines.filter((l) => l.ivaPct === pct);
@@ -204,7 +204,7 @@ describe("gasto de 3 ítems con dos tarifas de IVA y retenciones (PostgreSQL)", 
   it("documento soporte: una línea por ítem con su tarifa (armado, sin transmitir)", async () => {
     const draft = await loadSupportDocDraft(rid, "expense", id, new Date("2026-10-14T20:00:00Z"));
     expect(draft.lines.map((l) => [l.description, l.ivaPct])).toEqual([["Repuesto nevera", "19.00"], ["Volantes", "5.00"], ["Mano de obra", "19.00"]]);
-    const e = await db.expense.findUniqueOrThrow({ where: { id } });
+    const e = await readCents(db.expense.findUniqueOrThrow({ where: { id } }));
     expect(draft.lines.reduce((s, l) => s + l.lineTotalCents, 0)).toBe(e.baseCents);
     expect(draft.lines.reduce((s, l) => s + l.ivaCents, 0)).toBe(e.ivaCents);
   });
@@ -213,7 +213,7 @@ describe("gasto de 3 ítems con dos tarifas de IVA y retenciones (PostgreSQL)", 
     const body = THREE();
     const res = await patch(id, { lines: [body.lines[0], body.lines[2]], footerDiscountCents: null, retentions: [{ conceptId: concepts.servicios, amountCents: 2_800_000 }] });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    const e = await db.expense.findUniqueOrThrow({ where: { id }, include: { lines: { orderBy: { position: "asc" } } } });
+    const e = await readCents(db.expense.findUniqueOrThrow({ where: { id }, include: { lines: { orderBy: { position: "asc" } } } }));
     expect(e.lines.map((l) => [l.position, l.description, l.baseCents])).toEqual([[0, "Repuesto nevera", 60_000_000], [1, "Mano de obra", 10_000_000]]);
     expect(e).toMatchObject({ baseCents: 70_000_000, ivaCents: 13_300_000, amountCents: 70_000_000, discountCents: 0, payableCents: 80_500_000 });
     const entries = await journal(rid);
@@ -266,11 +266,11 @@ describe("gasto de 3 ítems con dos tarifas de IVA y retenciones (PostgreSQL)", 
       db.expenseLine.create({ data: { expenseId: id, restaurantId: rid, position: 9, subtotalCents: 10, baseCents: 5, costCents: 5 } }),
     ).rejects.toThrow();
     // Lo que no cabe se rechaza con su motivo (nunca un 500 ni un valor truncado).
-    const huge = { ...THREE(), documentNumber: "FE-huge", lines: [{ subtotalCents: 1_500_000_000 }, { subtotalCents: 1_500_000_000 }] };
+    const huge = { ...THREE(), documentNumber: "FE-huge", lines: [{ subtotalCents: 5_000_000_000_000 }, { subtotalCents: 5_000_000_000_001 }] };
     expect(await post(huge)).toEqual({ status: 400, body: { error: "amount_too_large" } });
-    expect((await post({ ...huge, lines: [{ subtotalCents: 3_000_000_000 }] })).body).toEqual({ error: "amount_too_large" });
-    expect((await post({ category: "X", date: "2026-10-14T17:00:00.000Z", amountCents: 2_500_000_000 })).body).toEqual({ error: "amount_too_large" });
-    expect((await post({ ...THREE(), documentNumber: "FE-iva", lines: [{ subtotalCents: 1_900_000_000, ivaPct: 19 }], retentions: [] })).body).toEqual({ error: "amount_too_large" });
+    expect((await post({ ...huge, lines: [{ subtotalCents: 10_000_000_000_001 }] })).body).toEqual({ error: "amount_too_large" });
+    expect((await post({ category: "X", date: "2026-10-14T17:00:00.000Z", amountCents: 10_000_000_000_001 })).body).toEqual({ error: "amount_too_large" });
+    expect((await post({ ...THREE(), documentNumber: "FE-iva", lines: [{ subtotalCents: 9_000_000_000_000, ivaPct: 19 }], retentions: [] })).body).toEqual({ error: "amount_too_large" });
     // Ni más ítems de los permitidos.
     const many = { ...THREE(), documentNumber: "FE-many", lines: Array.from({ length: 51 }, () => ({ subtotalCents: 100 })) };
     expect((await post(many)).body).toEqual({ error: "invalid" });
@@ -294,7 +294,7 @@ describe("IVA no descontable, recurrentes y compatibilidad con la versión anter
         lines: [{ subtotalCents: 1_000_000, ivaPct: 19, accountCode: "514505" }, { subtotalCents: 500_000, ivaPct: 5, accountCode: "529505" }],
       });
       expect(res.status).toBe(201);
-      const e = await db.expense.findUniqueOrThrow({ where: { id: res.body.expense!.id }, include: { lines: { orderBy: { position: "asc" } } } });
+      const e = await readCents(db.expense.findUniqueOrThrow({ where: { id: res.body.expense!.id }, include: { lines: { orderBy: { position: "asc" } } } }));
       expect(e.lines.map((l) => l.costCents)).toEqual([1_190_000, 525_000]);
       const entries = await journal(nd);
       expect(net(entries, "514505")).toBe(1_190_000);
@@ -305,10 +305,10 @@ describe("IVA no descontable, recurrentes y compatibilidad con la versión anter
     }
   });
 
-  it("la copia de una plantilla de 2 ítems lleva los mismos ítems", async () => {
+  it.each([1, 100_000])("la copia de una plantilla de 2 ítems lleva los mismos ítems (factor %i)", async (factor) => {
     const tpl = await post({
       category: "Aseo mensual", date: "2026-10-01T17:00:00.000Z", supplierId,
-      lines: [{ subtotalCents: 2_000_000, ivaPct: 19, accountCode: "514505", costCenterId: kitchen }, { subtotalCents: 1_000_000, accountCode: "529505", costCenterId: hall }],
+      lines: [{ subtotalCents: 2_000_000 * factor, ivaPct: 19, accountCode: "514505", costCenterId: kitchen }, { subtotalCents: 1_000_000 * factor, accountCode: "529505", costCenterId: hall }],
       recurring: true, recurringDay: 18,
     });
     expect(tpl.status).toBe(201);
@@ -322,12 +322,14 @@ describe("IVA no descontable, recurrentes y compatibilidad con la versión anter
     } finally {
       vi.useRealTimers();
     }
-    const copy = await db.expense.findFirstOrThrow({ where: { templateId: tpl.body.expense!.id }, include: { lines: { orderBy: { position: "asc" } } } });
+    const copy = await readCents(db.expense.findFirstOrThrow({ where: { templateId: tpl.body.expense!.id }, include: { lines: { orderBy: { position: "asc" } } } }));
     expect(copy.lines.map((l) => [l.accountCode, l.costCenterId, l.baseCents, l.ivaCents])).toEqual([
-      ["514505", kitchen, 2_000_000, 380_000],
-      ["529505", hall, 1_000_000, 0],
+      ["514505", kitchen, 2_000_000 * factor, 380_000 * factor],
+      ["529505", hall, 1_000_000 * factor, 0],
     ]);
     expect(copy.lines.reduce((s, l) => s + l.costCents, 0)).toBe(copy.amountCents);
+    // La prueba de la migración histórica de ítems exige sólo datos INT4.
+    await db.expense.deleteMany({ where: { id: { in: [copy.id, tpl.body.expense!.id] } } });
   });
 
   it("un gasto creado por la versión anterior (sin ítems) se lee como una línea y se edita bien", async () => {
@@ -340,7 +342,7 @@ describe("IVA no descontable, recurrentes y compatibilidad con la versión anter
     // El formulario de siempre (una línea) lo edita y le crea su fila.
     const edited = await patch(legacy.id, { accountCode: "512010" });
     expect(edited.status).toBe(200);
-    expect(await db.expenseLine.findMany({ where: { expenseId: legacy.id }, select: { accountCode: true, costCenterId: true, costCents: true } })).toEqual([
+    expect(await readCents(db.expenseLine.findMany({ where: { expenseId: legacy.id }, select: { accountCode: true, costCenterId: true, costCents: true } }))).toEqual([
       { accountCode: "512010", costCenterId: hall, costCents: 50_000_000 },
     ]);
   });
@@ -353,7 +355,7 @@ describe("IVA no descontable, recurrentes y compatibilidad con la versión anter
     const id = res.body.expense!.id;
     // Lo que haría el código anterior: sólo conoce la cabecera.
     await db.expense.update({ where: { id }, data: { amountCents: 600_000, baseCents: 600_000, payableCents: 600_000 } });
-    const e = await db.expense.findUniqueOrThrow({ where: { id }, include: { lines: true } });
+    const e = await readCents(db.expense.findUniqueOrThrow({ where: { id }, include: { lines: true } }));
     expect(effectiveExpenseLines(e)).toEqual([expect.objectContaining({ implicit: true, costCents: 600_000, accountCode: "514505" })]);
     // Ningún lector usa esas filas desfasadas: ni el filtro por cuenta de la
     // lista ni el buscador las ven (529505 ya no es de ese gasto), y la
@@ -370,7 +372,7 @@ describe("IVA no descontable, recurrentes y compatibilidad con la versión anter
       lines: [{ subtotalCents: 300_000, accountCode: "514505" }, { subtotalCents: 200_000, accountCode: "529505" }],
     });
     await db.expense.update({ where: { id: two.body.expense!.id }, data: { accountCode: "512010" } });
-    const e2 = await db.expense.findUniqueOrThrow({ where: { id: two.body.expense!.id }, include: { lines: true } });
+    const e2 = await readCents(db.expense.findUniqueOrThrow({ where: { id: two.body.expense!.id }, include: { lines: true } }));
     expect(effectiveExpenseLines(e2)).toEqual([expect.objectContaining({ implicit: true, accountCode: "512010", costCents: 500_000 })]);
     const entries = await journal(rid);
     const day = entries.find((x) => x.date.toISOString().startsWith("2026-10-23"))!;
@@ -389,7 +391,7 @@ describe("migración 20261217120000_expense_lines: relleno idempotente y verific
         accountCode: "529505", costCenterId: kitchen, date: new Date("2026-10-24T17:00:00Z"),
       },
     });
-    const before = await db.expense.findUniqueOrThrow({ where: { id: legacy.id } });
+    const before = await readCents(db.expense.findUniqueOrThrow({ where: { id: legacy.id } }));
     const sql = readFileSync(path.resolve(__dirname, "../prisma/migrations/20261217120000_expense_lines/migration.sql"), "utf8");
     const block = (name: string) => new RegExp(`-- ${name}:start\\n([\\s\\S]*?)-- ${name}:end`).exec(sql)![1]!;
     const backfill = block("backfill").replace(/^\s*--.*$/gm, "").trim().replace(/;$/, "");
@@ -399,7 +401,7 @@ describe("migración 20261217120000_expense_lines: relleno idempotente y verific
     await db.$executeRawUnsafe(backfill);
     await db.$executeRawUnsafe(backfill);
     await db.$executeRawUnsafe(verify);
-    const lines = await db.expenseLine.findMany({ where: { expenseId: legacy.id } });
+    const lines = await readCents(db.expenseLine.findMany({ where: { expenseId: legacy.id } }));
     expect(lines).toEqual([
       expect.objectContaining({
         position: 0, accountCode: "529505", costCenterId: kitchen, subtotalCents: 50_000_037, discountCents: 5_000_011,
@@ -407,9 +409,9 @@ describe("migración 20261217120000_expense_lines: relleno idempotente y verific
       }),
     ]);
     // La cabecera no cambió.
-    expect(await db.expense.findUniqueOrThrow({ where: { id: legacy.id } })).toEqual(before);
+    expect(await readCents(db.expense.findUniqueOrThrow({ where: { id: legacy.id } }))).toEqual(before);
     // Y la fila rellenada describe la cabecera (los lectores la usan tal cual).
-    const withLines = await db.expense.findUniqueOrThrow({ where: { id: legacy.id }, include: { lines: true } });
+    const withLines = await readCents(db.expense.findUniqueOrThrow({ where: { id: legacy.id }, include: { lines: true } }));
     expect(effectiveExpenseLines(withLines)[0]!.implicit).toBe(false);
     // La verificación no es decorativa: una cabecera que no es la suma de sus líneas la hace fallar.
     await db.expense.update({ where: { id: legacy.id }, data: { amountCents: 46_600_027 } });

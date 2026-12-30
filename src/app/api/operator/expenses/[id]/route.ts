@@ -1,3 +1,4 @@
+import { readCents } from "@/lib/erp/ledgerCents";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
@@ -57,7 +58,7 @@ const GATE: ModuleSlug[] = ["accounting"];
 const patchSchema = expenseBodySchema.partial();
 
 async function loadOwned(id: string, restaurantId: string) {
-  const e = await db.expense.findUnique({ where: { id }, include: { retentions: true, lines: EXPENSE_LINES_INCLUDE } });
+  const e = await readCents(db.expense.findUnique({ where: { id }, include: { retentions: true, lines: EXPENSE_LINES_INCLUDE } }));
   if (!e || e.restaurantId !== restaurantId) return null;
   return e;
 }
@@ -153,10 +154,10 @@ async function GETHandler(
     return NextResponse.json({ error: ctx.error }, { status: ctx.status });
   }
   const { id } = await params;
-  const expense = await db.expense.findFirst({
+  const expense = await readCents(db.expense.findFirst({
     where: { id, restaurantId: ctx.restaurantId },
     include: EXPENSE_INCLUDE,
-  });
+  }));
   if (!expense) return NextResponse.json({ error: "not_found" }, { status: 404 });
   return NextResponse.json({ expense: withEffectiveLines(expense) });
 }
@@ -222,10 +223,10 @@ async function PATCHHandler(
     if (lockedDocumentKey != null) await lockSupplierDocument(tx, ctx.restaurantId, preDocumentNumber);
     for (const s of lockedSuppliers) await lockSupplierPayables(tx, ctx.restaurantId, s);
     if (!(await lockExpenseRow(tx, ctx.restaurantId, id))) throw new PatchError("not_found", 404);
-    const existing = await tx.expense.findUniqueOrThrow({
+    const existing = await readCents(tx.expense.findUniqueOrThrow({
       where: { id },
       include: { retentions: true, lines: EXPENSE_LINES_INCLUDE },
-    });
+    }));
 
     // Con la fila bloqueada: ¿los datos frescos piden un candado anterior
     // (documento del proveedor, cuentas por pagar) que no se tomó? Entonces
@@ -330,7 +331,7 @@ async function PATCHHandler(
       await tx.expenseLine.deleteMany({ where: { expenseId: id } });
       await tx.expenseLine.createMany({ data: expenseLineRows(amounts.lines, id, ctx.restaurantId) });
     }
-    const updated = await tx.expense.update({
+    const updated = await readCents(tx.expense.update({
       where: { id },
       data: {
         ...(b.category !== undefined ? { category: b.category } : {}),
@@ -352,7 +353,7 @@ async function PATCHHandler(
         recurringDay: recurring ? recurringDay : null,
       },
       include: EXPENSE_INCLUDE,
-    });
+    }));
     if (checkDocument) {
       await assertNotDuplicateDocument(tx, {
         restaurantId: ctx.restaurantId,

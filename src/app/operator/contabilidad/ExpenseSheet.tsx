@@ -1037,7 +1037,7 @@ export function ExpenseSheet({
         <div className={`${scrollDialogBodyScroll} px-5 pt-4 sm:px-6`}>
         <div className="space-y-3">
           {/* Lo esencial en una grilla: escritorio, Categoría | Fecha y
-              Proveedor | Valor; celular, Categoría, Proveedor y Valor | Fecha. */}
+              Proveedor | Valor; celular, un campo por fila para que quepan doce cifras y centavos. */}
           <div className="grid grid-cols-6 gap-3">
             <div className="col-span-6 order-1 sm:col-span-4">
               <Field label={t("fieldCategory")} required>
@@ -1057,7 +1057,7 @@ export function ExpenseSheet({
                 </datalist>
               </Field>
             </div>
-            <div className={(taxMode || multi ? "col-span-6" : "col-span-3") + " order-4 sm:col-span-2 sm:order-2"}>
+            <div className="col-span-6 order-4 sm:col-span-2 sm:order-2">
               <Field label={t("fieldDate")} required>
                 <input
                   type="date"
@@ -1092,7 +1092,7 @@ export function ExpenseSheet({
             {/* Con impuestos el rótulo y la ayuda son largos: a todo el ancho en
                 el celular. Con varios ítems, el valor va en cada ítem. */}
             {!multi && (
-            <div className={(taxMode ? "col-span-6" : "col-span-3") + " order-3 sm:col-span-3 sm:order-4"}>
+            <div className="col-span-6 order-3 sm:col-span-3 sm:order-4">
               <Field
                 label={taxMode ? t("expenseSubtotalLabel") : t("fieldAmount")}
                 required
@@ -1365,7 +1365,7 @@ export function ExpenseSheet({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
               <Field label={t("fieldDiscount")} hint={t("fieldDiscountHint")}>
                 <MoneyInput value={discountRaw} onChange={setDiscountRaw} fractionDigits={2} className={inputCls} />
               </Field>
@@ -1423,9 +1423,9 @@ export function ExpenseSheet({
                   ) : (
                     <ul className="space-y-2">
                       {lines.map((l, i) => (
-                        <li key={l.conceptId ?? l.sourceId ?? i} className="flex items-center gap-2">
-                          <div className="flex-1 min-w-0">
-                            <div className="text-sm truncate">{l.name}</div>
+                        <li key={l.conceptId ?? l.sourceId ?? i} className="flex flex-wrap items-center gap-2">
+                          <div className="flex-1 min-w-0 basis-full sm:basis-auto">
+                            <div className="text-sm">{l.name}</div>
                             <div className="text-[11px] text-op-muted">
                               {l.base === "tax"
                                 ? t("expenseRetOnTax", { rate: fmtRate(l.rateBps, locale) })
@@ -1441,7 +1441,7 @@ export function ExpenseSheet({
                               )
                             }
                             ariaLabel={l.name}
-                            className="w-32 min-h-[44px] px-3 rounded-lg border border-op-border bg-op-surface text-sm text-right tabular-nums"
+                            className="flex-1 min-w-0 sm:flex-none sm:w-52 min-h-[44px] px-3 rounded-lg border border-op-border bg-op-surface text-sm text-right tabular-nums"
                           />
                           <button
                             type="button"
@@ -1501,11 +1501,11 @@ export function ExpenseSheet({
               )}
               <div className="flex items-baseline justify-between gap-3 border-t border-op-border pt-1.5 mt-1">
                 <dt className="font-medium">{t("expenseSumPayable")}</dt>
-                <dd className="font-semibold tabular-nums">{money(amounts.payableCents)}</dd>
+                <dd className="font-semibold tabular-nums whitespace-nowrap">{money(amounts.payableCents)}</dd>
               </div>
               <div className="flex items-baseline justify-between gap-3">
                 <dt className="text-op-muted">{t("expenseSumCost")}</dt>
-                <dd className="tabular-nums text-op-muted">{money(amounts.costCents)}</dd>
+                <dd className="tabular-nums whitespace-nowrap text-op-muted">{money(amounts.costCents)}</dd>
               </div>
               <p className="text-[10px] text-op-muted">{t("expenseSumCostHint")}</p>
             </dl>
@@ -1906,7 +1906,7 @@ function SummaryRow({ label, value, muted }: { label: string; value: string; mut
   return (
     <div className={`flex items-baseline justify-between gap-3 ${muted ? "text-op-muted" : ""}`}>
       <dt className="text-op-muted">{label}</dt>
-      <dd className="tabular-nums">{value}</dd>
+      <dd className="tabular-nums whitespace-nowrap">{value}</dd>
     </div>
   );
 }
@@ -1977,13 +1977,13 @@ function ExpensePaymentPanel({
 
   return (
     <div className="rounded-2xl border border-op-border bg-op-bg/50 p-3 space-y-2">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <span className="text-sm font-medium">{t("expensePayTitle")}</span>
         <span className="text-[11px] text-op-muted tabular-nums">
           {t("expensePayOutstanding", { amount: formatMoney(outstanding, { currency, locale, fractionDigits: "auto" }) })}
         </span>
       </div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(12rem,1fr)_minmax(9rem,0.8fr)_minmax(0,1fr)]">
       <Field label={t("expensePayAmount")} required>
         <MoneyInput value={amountRaw} onChange={setAmountRaw} fractionDigits={2} className={inputCls} />
       </Field>
@@ -1995,7 +1995,7 @@ function ExpensePaymentPanel({
           className={inputCls}
         />
       </Field>
-      <div className="col-span-2 sm:col-span-1">
+      <div className="min-w-0">
       <CashAccountField
         id={`expense-pay-${expense.id}`}
         label={t("fieldPayFromAccount")}

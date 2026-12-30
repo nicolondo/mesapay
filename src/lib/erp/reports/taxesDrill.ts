@@ -1,3 +1,4 @@
+import { retentionCents } from "@/lib/erp/largeAmounts";
 /**
  * IMPUESTOS DEL PERÍODO — modelo del DESPLIEGUE en tres niveles (lógica
  * pura, sin DB ni React). Responde a «¿qué generó este impuesto?»:
@@ -292,9 +293,10 @@ export function retentionRate(
   baseCents: number,
   amountCents: number,
   concepts: readonly RetentionConceptRate[],
+  source: "purchase" | "expense" = "purchase",
 ): { rateKey: string; pct: number | null; conceptName: string | null } {
   const matches = concepts.filter(
-    (c) => c.kind === kind && baseCents > 0 && Math.round((baseCents * c.rateBps) / 10_000) === amountCents,
+    (c) => c.kind === kind && baseCents > 0 && retentionCents(baseCents, c.rateBps, source) === amountCents,
   );
   const best = matches.find((c) => c.active) ?? matches[0];
   if (best) return { rateKey: String(best.rateBps), pct: best.rateBps / 100, conceptName: best.name };
@@ -465,7 +467,7 @@ export function expenseFacts(
         out.push({
           ...base(kind),
           tax: kind,
-          ...retentionRate(kind, b, rest, concepts),
+          ...retentionRate(kind, b, rest, concepts, "expense"),
           baseCents: b,
           taxCents: signOf(kind, "gastos") * rest,
           grossTaxCents: null,

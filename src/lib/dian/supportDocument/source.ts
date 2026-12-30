@@ -7,6 +7,8 @@
 // la compra ya registraron (base, IVA, retenciones). Si algo de eso no cabe
 // en el anexo, se bloquea con un motivo claro o —si es opcional— se deja
 // fuera del XML y se dice cuál (ver `untransmittedWithholdings`).
+import { LEGACY_EXPENSE_MAX_CENTS, splitLargeAmount } from "@/lib/erp/largeAmounts";
+import { readCents } from "@/lib/erp/ledgerCents";
 import { addDaysIso } from "@/lib/bogota";
 import { db } from "@/lib/db";
 import { dianIssueDateTime } from "@/lib/dian/dianDateTime";
@@ -69,9 +71,10 @@ export type RecordedRetention = {
 const MONEY_TOLERANCE_CENTS = 200;
 
 /** Reparte `amount` en proporción a `weights` (resto mayor): Σ = amount exacto. */
-export function proportionalSplit(amount: number, weights: readonly number[]): number[] {
+export function proportionalSplit(amount: number, weights: readonly number[], exact = false): number[] {
   const total = weights.reduce((a, w) => a + w, 0);
   if (total <= 0) return weights.map(() => 0);
+  if (exact && total > LEGACY_EXPENSE_MAX_CENTS) return splitLargeAmount(amount, weights, false);
   const raw = weights.map((w) => (amount * w) / total);
   const out = raw.map(Math.floor);
   let left = amount - out.reduce((a, v) => a + v, 0);
@@ -99,6 +102,7 @@ export function proportionalSplit(amount: number, weights: readonly number[]): n
 export function applyWithholdings(
   lines: SupportDocLine[],
   recorded: readonly RecordedRetention[],
+  exact = false,
 ): { lines: SupportDocLine[]; untransmitted: UntransmittedWithholding[] } {
   const out = lines.map((l) => ({ ...l, withholdings: [] as SupportDocWithholding[] }));
   const untransmitted: UntransmittedWithholding[] = [];
@@ -122,7 +126,7 @@ export function applyWithholdings(
       continue;
     }
     const pct = (pctTimes100 / 100).toFixed(2);
-    const shares = proportionalSplit(r.amountCents, weights);
+    const shares = proportionalSplit(r.amountCents, weights, exact);
     out.forEach((l, i) => {
       if (weights[i] <= 0) return;
       l.withholdings.push({ schemeId, taxableCents: weights[i], amountCents: shares[i], pct });
@@ -272,6 +276,7 @@ export function draftFromExpense(e: ExpenseForSupportDoc, now: Date): SupportDoc
       rateBps: r.rateBps,
       baseCents: r.baseCents,
     })),
+    true,
   );
   const payable = expensePayableCents(e);
   return {
@@ -416,9 +421,9 @@ export async function loadSupportDocDraft(
   now: Date,
 ): Promise<SupportDocDraft> {
   if (sourceType === "expense") {
-    const e = await db.expense.findFirst({ where: { id: sourceId, restaurantId }, select: EXPENSE_DS_SELECT });
+    const e = await readCents(db.expense.findFirst({ where: { id: sourceId, restaurantId }, select: EXPENSE_DS_SELECT }));
     if (!e) throw new SupportDocError("source_not_found");
-    return draftFromExpense(e as unknown as ExpenseForSupportDoc, now);
+    return draftFromExpense(e, now);
   }
   const p = await db.purchaseOrder.findFirst({ where: { id: sourceId, restaurantId }, select: PURCHASE_DS_SELECT });
   if (!p) throw new SupportDocError("source_not_found");

@@ -38,3 +38,30 @@ export function lineCentsToNumbers<T extends LineCents>(line: T): NumericLineCen
     creditCents: centsToNumber(line.creditCents),
   };
 }
+
+/** Lecturas parciales, relaciones y agregados (_sum) de Prisma. No convierte IDs. */
+export type NumericCents<T> = T extends Date ? T : T extends object ? {
+  [K in keyof T]: K extends `${string}Cents`
+    ? Exclude<T[K], bigint> | (bigint extends T[K] ? number : never)
+    : NumericCents<T[K]>;
+} : T;
+
+/**
+ * Borde de lectura de gastos, comprobantes y soportes. Sólo recorre filas
+ * planas y listas. Conserva fechas, Decimal, bytes y bigint ajenos al dinero.
+ * Las copias leen Prisma directamente y conservan su formato sin pérdidas.
+ */
+export function numericCents<T>(row: T): NumericCents<T> {
+  if (Array.isArray(row)) return row.map(numericCents) as NumericCents<T>;
+  if (!row || typeof row !== "object" || Object.getPrototypeOf(row) !== Object.prototype) {
+    return row as NumericCents<T>;
+  }
+  return Object.fromEntries(Object.entries(row).map(([key, value]) => [
+    key,
+    key.endsWith("Cents") && typeof value === "bigint" ? centsToNumber(value) : numericCents(value),
+  ])) as NumericCents<T>;
+}
+
+export async function readCents<T>(query: PromiseLike<T>): Promise<NumericCents<Awaited<T>>> {
+  return numericCents(await query);
+}

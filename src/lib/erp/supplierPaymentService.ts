@@ -2,6 +2,7 @@
 // Todo bajo el candado de cuentas por pagar del proveedor (supplierPayables);
 // el plan es puro (supplierPaymentPlan.ts) y se RECALCULA aquí con los saldos
 // frescos: la vista previa del formulario es la misma función.
+import { readCents } from "@/lib/erp/ledgerCents";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { isMonthClosed } from "./cierre";
@@ -18,16 +19,16 @@ const TX_OPTS = { maxWait: 10_000, timeout: 30_000 } as const;
 
 /** Anticipos vigentes del proveedor (excedentes de pagos) con saldo. */
 export async function loadSupplierAdvances(client: Client, restaurantId: string, supplierId: string): Promise<PaymentCredit[]> {
-  const payments = await client.supplierPayment.findMany({
+  const payments = await readCents(client.supplierPayment.findMany({
     where: { restaurantId, supplierId, status: "active", advanceCents: { gt: 0 } },
     select: { id: true, number: true, date: true, advanceCents: true },
     orderBy: [{ date: "asc" }, { number: "asc" }],
-  });
+  }));
   if (payments.length === 0) return [];
   const ids = payments.map((p) => p.id);
   const [pp, ep] = await Promise.all([
     client.purchasePayment.groupBy({ by: ["supplierAdvanceId"], where: { restaurantId, supplierAdvanceId: { in: ids } }, _sum: { amountCents: true } }),
-    client.expensePayment.groupBy({ by: ["supplierAdvanceId"], where: { restaurantId, supplierAdvanceId: { in: ids } }, _sum: { amountCents: true } }),
+    readCents(client.expensePayment.groupBy({ by: ["supplierAdvanceId"], where: { restaurantId, supplierAdvanceId: { in: ids } }, _sum: { amountCents: true } })),
   ]);
   const used = new Map<string, number>();
   for (const r of [...pp, ...ep]) if (r.supplierAdvanceId) used.set(r.supplierAdvanceId, (used.get(r.supplierAdvanceId) ?? 0) + (r._sum.amountCents ?? 0));
@@ -102,6 +103,11 @@ export async function applySupplierCreditToDoc(
     const byKey = new Map(all.map((c) => [creditKey(c), c]));
     const credits = all.map((c) => ({ ...c, id: creditKey(c) }));
     const draws = drawFromCredits(credits, want);
+    // Un anticipo nacido de un gasto grande puede exceder el INT4 de la OC.
+    const appliedCents = draws.reduce((s, d) => s + d.amountCents, 0);
+    if (doc.kind === "purchase" && doc.totalCents - doc.outstandingCents + appliedCents > 2_147_483_647) {
+      throw new SupplierCreditError("amount_invalid");
+    }
     for (const d of draws) {
       const c = byKey.get(d.credit.id)!;
       await applyToDoc(tx, {
@@ -114,7 +120,7 @@ export async function applySupplierCreditToDoc(
         ...(c.source === "note" ? { creditNoteId: c.id } : { supplierAdvanceId: c.id }),
       });
     }
-    return { appliedCents: draws.reduce((s, d) => s + d.amountCents, 0) };
+    return { appliedCents };
   }, TX_OPTS);
 }
 
@@ -186,6 +192,11 @@ export async function createSupplierPayment(
       credits: credits as PaymentCredit[],
       amountCents: input.amountCents,
     });
+    // En un comprobante mixto, la parte de compras sigue escribiendo INT4.
+    // Rechazar antes de crear abonos si la OC desbordaría su saldo acumulado.
+    if (plan.docs.some((d) => d.kind === "purchase" && d.totalCents - d.newOutstandingCents > 2_147_483_647)) {
+      throw new SupplierCreditError("amount_invalid");
+    }
     if (input.expectedNetCents != null && input.expectedNetCents !== plan.totals.netToPayCents) {
       throw new SupplierCreditError("plan_changed", 409);
     }

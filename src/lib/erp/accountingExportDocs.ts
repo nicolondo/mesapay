@@ -2,7 +2,8 @@
 // PYG del mes (con ventas por categoría), libros, gastos, comprobantes, plan
 // de cuentas, activos, diferidos, presupuesto, bancos y estados. PURO: recibe las filas ya calculadas (las mismas de la pantalla)
 // y los textos ya traducidos.
-import { col, date, money, pct, text, type ExportDoc, type ExportRow } from "@/lib/export/reportDoc";
+import { col, date, money, pct, text, type ExportCell, type ExportDoc, type ExportRow } from "@/lib/export/reportDoc";
+import { LEGACY_EXPENSE_MAX_CENTS } from "./largeAmounts";
 import type { CategoryLine, Pnl } from "./accounting";
 import type { AssetDto } from "./activosQuery";
 import type { BudgetExecutionRow } from "./budgets";
@@ -244,6 +245,12 @@ export type ExpenseExportItem = {
   costCents: number;
 };
 
+// En una exportación con gastos grandes un centavo puede separar un
+// importe del tope. Mostrarlo también en COP, en la cabecera y los ítems.
+function expenseMoney(cents: number | null): ExportCell {
+  return cents != null && cents % 100 !== 0 ? { k: "money", cents, showCents: true } : money(cents);
+}
+
 type ItemMoney = "subtotalCents" | "discountCents" | "baseCents" | "ivaCents" | "incCents" | "costCents";
 
 /**
@@ -252,7 +259,7 @@ type ItemMoney = "subtotalCents" | "discountCents" | "baseCents" | "ivaCents" | 
  * tiene VARIOS ítems: con gastos de una línea el archivo queda como siempre.
  * Su total de costo es el total de «Monto» de la hoja de gastos.
  */
-function expenseItemsSection(rows: readonly ExpenseExportRow[], t: Tr, totalLabel: string) {
+function expenseItemsSection(rows: readonly ExpenseExportRow[], t: Tr, totalLabel: string, amount: typeof expenseMoney) {
   if (!rows.some((r) => (r.items?.length ?? 0) > 1)) return [];
   const flat = rows.flatMap((r) => (r.items ?? []).map((i) => ({ r, i })));
   const keys: ItemMoney[] = ["subtotalCents", "discountCents", "baseCents"];
@@ -281,14 +288,14 @@ function expenseItemsSection(rows: readonly ExpenseExportRow[], t: Tr, totalLabe
         ...flat.map(({ r, i }) => ({
           cells: [
             text(r.number), date(r.date), text(r.category), text(i.description), text(i.account), text(i.costCenter),
-            ...keys.map((k) => money(i[k])), pct(i.ivaPct / 100), ...after.map((k) => money(i[k])),
+            ...keys.map((k) => amount(i[k])), pct(i.ivaPct / 100), ...after.map((k) => amount(i[k])),
           ],
         })),
         {
           kind: "total" as const,
           cells: [
             text(totalLabel), date(null), text(""), text(""), text(""), text(""),
-            ...keys.map((k) => money(sum(k))), pct(null), ...after.map((k) => money(sum(k))),
+            ...keys.map((k) => amount(sum(k))), pct(null), ...after.map((k) => amount(sum(k))),
           ],
         },
       ],
@@ -322,6 +329,9 @@ export function expensesDoc(
   const { t } = opts;
   const sum = (k: ExpenseMoney) => rows.reduce((s, r) => s + r[k], 0);
   const payable = rows.reduce((s, r) => s + (r.payableCents ?? 0), 0);
+  const large = rows.some(r => Math.max(r.amountCents, r.netCents + r.ivaCents + r.incCents,
+    r.items?.reduce((s, l) => s + l.subtotalCents, 0) ?? 0) > LEGACY_EXPENSE_MAX_CENTS);
+  const amount = large ? expenseMoney : money;
   const moneyKeys: ExpenseMoney[] = ["netCents", "ivaCents", "incCents", "retefuenteCents", "reteIvaCents", "reteIcaCents"];
   return {
     fileBase: opts.fileBase,
@@ -353,8 +363,8 @@ export function expensesDoc(
         rows: [
           ...rows.map((r) => ({
             cells: [
-              text(r.number), date(r.date), text(r.category), text(r.description), text(r.supplier), money(r.amountCents),
-              text(r.supplierTaxId), text(r.document), ...moneyKeys.map((k) => money(r[k])), money(r.payableCents),
+              text(r.number), date(r.date), text(r.category), text(r.description), text(r.supplier), amount(r.amountCents),
+              text(r.supplierTaxId), text(r.document), ...moneyKeys.map((k) => amount(r[k])), amount(r.payableCents),
             ],
           })),
           // El rótulo en la 1.ª columna: es la que el PDF repite si parte la tabla.
@@ -362,13 +372,13 @@ export function expensesDoc(
             ? [
                 {
                   kind: "total" as const,
-                  cells: [text(opts.totalLabel), date(null), text(""), text(""), text(""), money(sum("amountCents")), text(""), text(""), ...moneyKeys.map((k) => money(sum(k))), money(payable)],
+                  cells: [text(opts.totalLabel), date(null), text(""), text(""), text(""), amount(sum("amountCents")), text(""), text(""), ...moneyKeys.map((k) => amount(sum(k))), amount(payable)],
                 },
               ]
             : []),
         ],
       },
-      ...expenseItemsSection(rows, t, opts.totalLabel),
+      ...expenseItemsSection(rows, t, opts.totalLabel, amount),
       ...(opts.nonInventory?.length
         ? [
             {

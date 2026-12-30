@@ -2350,6 +2350,20 @@ a.mp-viz-heat-cell:focus-visible {
 .report-cards {
   display: none;
 }
+/* Los saldos largos de un proveedor requieren el ancho real del reporte,
+   descontando el menú lateral. En papel siempre se usa la tabla. */
+@media screen {
+  .report-print[data-long-amounts] {
+    container: long-report / inline-size;
+  }
+  @container long-report (width < 58rem) {
+    .report-table { display: none; }
+    .report-cards { display: block; }
+    .report-cards dl.grid {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    }
+  }
+}
 .report-indent {
   padding-left: calc(var(--depth, 0) * 16px);
 }
@@ -2477,8 +2491,11 @@ a.mp-viz-heat-cell:focus-visible {
     max-width: 72rem;
   }
 }
+[data-long-amounts] .mp-exp-row {
+  --exp-figures: 12rem 13rem;
+}
 .mp-exp-row {
-  grid-template-columns: 5.25rem 4.75rem minmax(0, 1.1fr) minmax(0, 1.5fr) 8.5rem 9.5rem;
+  grid-template-columns: 5.25rem 4.75rem minmax(0, 1.1fr) minmax(0, 1.5fr) var(--exp-figures, 8.5rem 9.5rem);
   align-items: center;
   column-gap: 0.875rem;
 }

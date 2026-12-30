@@ -1,3 +1,4 @@
+import { EXPENSE_MAX_CENTS } from "@/lib/erp/expenseTax";
 import { secureApi } from "@/lib/secureApi";
 import { z } from "zod";
 import { supportDocApi } from "@/lib/dian/supportDocument/api";
@@ -10,7 +11,7 @@ export const dynamic = "force-dynamic";
 const schema = z.object({
   reasonCode: z.enum(["1", "2", "3", "4", "5"]),
   reasonText: z.string().trim().max(ADJUSTMENT_DESCRIPTION_MAX),
-  amountCents: z.number().int().positive().max(2_000_000_000_00).nullable().optional(),
+  amountCents: z.number().int().positive().max(EXPENSE_MAX_CENTS).nullable().optional(),
 });
 
 /** Nota de ajuste a un documento soporte aceptado (anulación o ajuste de valor). */

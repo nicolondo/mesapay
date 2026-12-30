@@ -8,6 +8,7 @@
  * y un comercio tiene decenas o pocos cientos de proveedores. La pantalla
  * pagina sobre el resultado; la exportación lo lleva entero.
  */
+import { readCents } from "@/lib/erp/ledgerCents";
 import { db } from "@/lib/db";
 import { NO_SUPPLIER_ID } from "./cartera";
 import { cutoffEnd, loadPayablesDocs } from "./carteraQueries";
@@ -83,7 +84,7 @@ export async function loadSupplierReportRows(
       },
     }),
     query.includeExpenses
-      ? db.expense.findMany({
+      ? readCents(db.expense.findMany({
           where: { restaurantId, recurring: false, supplierId: { not: null }, date: { gte: from, lt: to } },
           select: {
             supplierId: true,
@@ -94,7 +95,7 @@ export async function loadSupplierReportRows(
             ivaCents: true,
             incCents: true,
           },
-        })
+        }))
       : Promise.resolve([]),
     // Última compra (toda la historia hasta hoy): OC recibidas completas…
     db.purchaseOrder.groupBy({

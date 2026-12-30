@@ -10,7 +10,7 @@
 export type ExportCell =
   | { k: "text"; v: string | null }
   /** Importe en centavos de la moneda del comercio. */
-  | { k: "money"; cents: number | null }
+  | { k: "money"; cents: number | null; showCents?: boolean }
   /** Fecha `YYYY-MM-DD` o ISO completa. */
   | { k: "date"; iso: string | null }
   | { k: "int"; v: number | null }

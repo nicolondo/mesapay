@@ -10,6 +10,8 @@
 // mostrar "subtotal / descuento / total" como lo trae la factura del
 // proveedor y para reconstruir lo que se digitó.
 
+import { splitLargeAmount } from "./largeAmounts";
+
 export type DiscountInput = {
   /** Porcentaje 0–100. Tiene prioridad sobre `cents` si viene definido. */
   pct?: number | null;
@@ -106,6 +108,7 @@ export type ResolvedLine = {
 export function resolveOrderDiscounts(
   lines: DiscountedLine[],
   orderDiscount: DiscountInput,
+  exactRemainders = false,
 ): { lines: ResolvedLine[]; subtotalCents: number; discountCents: number; netCents: number } {
   const lineDiscounts = lines.map((l) =>
     discountAmountCents(l.listCents, l.discount),
@@ -114,7 +117,9 @@ export function resolveOrderDiscounts(
   const afterLineSum = afterLine.reduce((s, x) => s + x, 0);
 
   const orderTotal = discountAmountCents(afterLineSum, orderDiscount);
-  const orderParts = prorateDiscount(orderTotal, afterLine);
+  const orderParts = exactRemainders
+    ? splitLargeAmount(orderTotal, afterLine, true)
+    : prorateDiscount(orderTotal, afterLine);
 
   const resolved: ResolvedLine[] = lines.map((l, i) => ({
     listCents: l.listCents,

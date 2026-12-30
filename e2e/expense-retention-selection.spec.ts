@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
+import { readCents } from "../src/lib/erp/ledgerCents";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
 
@@ -115,7 +116,7 @@ test("chooses inactive concepts explicitly for one expense, edits values and pre
   const response = await saved;
   expect(response.status()).toBe(201);
   const { expense } = await response.json();
-  const stored = await db.expense.findUniqueOrThrow({ where: { id: expense.id }, include: { retentions: true } });
+  const stored = await readCents(db.expense.findUniqueOrThrow({ where: { id: expense.id }, include: { retentions: true } }));
   expect(stored).toMatchObject({
     supplierId: supplier.id, baseCents: 100_000_000, ivaCents: 19_000_000, amountCents: 100_000_000,
     retefuenteCents: 3_500_000, reteIvaCents: 2_850_000, reteIcaCents: 700_000,

@@ -12,6 +12,7 @@
 // documentos (`FOR UPDATE`) antes de leer su saldo; los saldos se mueven con
 // incrementos atómicos. Dos operaciones simultáneas sobre el mismo
 // proveedor se serializan y la segunda ve el saldo que dejó la primera.
+import { readCents, type NumericCents } from "@/lib/erp/ledgerCents";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { ENGINE } from "./engineCodes";
@@ -61,7 +62,7 @@ const EXPENSE_PAYABLE_SELECT = {
 } satisfies Prisma.ExpenseSelect;
 
 type PoPayableRow = Prisma.PurchaseOrderGetPayload<{ select: typeof PO_PAYABLE_SELECT }>;
-type ExpensePayableRow = Prisma.ExpenseGetPayload<{ select: typeof EXPENSE_PAYABLE_SELECT }>;
+type ExpensePayableRow = NumericCents<Prisma.ExpenseGetPayload<{ select: typeof EXPENSE_PAYABLE_SELECT }>>;
 
 /** Compra recibida → documento por pagar (misma fecha y vencimiento que la cartera). */
 export function purchasePayableDoc(po: PoPayableRow): PayableDocRef {
@@ -128,11 +129,11 @@ export async function loadSupplierPayables(
       select: PO_PAYABLE_SELECT,
       orderBy: { number: "asc" },
     }),
-    client.expense.findMany({
+    readCents(client.expense.findMany({
       where: { restaurantId, supplierId, recurring: false, paidAt: null },
       select: EXPENSE_PAYABLE_SELECT,
       orderBy: { date: "asc" },
-    }),
+    })),
   ]);
   return [...orders.map(purchasePayableDoc), ...expenses.map(expensePayableDoc)].filter((d) => d.outstandingCents > 0);
 }
@@ -208,11 +209,11 @@ export async function applyToDoc(
     },
     select: { id: true },
   });
-  const e = await tx.expense.update({
+  const e = await readCents(tx.expense.update({
     where: { id },
     data: { paidCents: { increment: amountCents } },
     select: { paidCents: true, amountCents: true, payableCents: true },
-  });
+  }));
   if (e.paidCents >= expensePayableCents(e)) {
     await tx.expense.update({ where: { id }, data: { paidAt: at } });
   }
@@ -264,10 +265,10 @@ export async function removeDocRows(
       where: { restaurantId, ...link },
       select: { id: true, purchaseOrderId: true, amountCents: true },
     }),
-    tx.expensePayment.findMany({
+    readCents(tx.expensePayment.findMany({
       where: { restaurantId, ...link },
       select: { id: true, expenseId: true, amountCents: true },
-    }),
+    })),
   ]);
   const touched: Array<{ kind: PayableDocKind; id: string; amountCents: number }> = [];
   const byPo = new Map<string, number>();
@@ -290,11 +291,11 @@ export async function removeDocRows(
     touched.push({ kind: "purchase", id, amountCents: amount });
   }
   for (const [id, amount] of byExpense) {
-    const e = await tx.expense.update({
+    const e = await readCents(tx.expense.update({
       where: { id },
       data: { paidCents: { decrement: amount } },
       select: { paidCents: true, amountCents: true, payableCents: true },
-    });
+    }));
     if (e.paidCents < expensePayableCents(e)) {
       await tx.expense.update({ where: { id }, data: { paidAt: null } });
     }

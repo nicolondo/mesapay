@@ -16,14 +16,15 @@
 // (`Restaurant.purchaseIvaDeductible`, foto guardada en el gasto). Un
 // restaurante que cobra impuesto al consumo normalmente NO descuenta IVA:
 // ahí el IVA es mayor valor del gasto.
+import { retentionCents } from "./largeAmounts";
 import { discountAmountCents } from "./purchaseDiscount";
 import { lineTaxCents } from "./purchaseTax";
 import { computeRetentions, type RetentionConceptInput } from "./retencionesCore";
 import { retentionTopic, type RetentionTopic } from "./retencionesCatalogo";
 import { uvtDelAno } from "./exogena/normativa";
 
-/** Tope de un monto en centavos (cabe en INT4, igual que el resto de gastos). */
-export const EXPENSE_MAX_CENTS = 2_000_000_000;
+/** Tope por documento, antes y después de impuestos ($100.000 millones). */
+export const EXPENSE_MAX_CENTS = 10_000_000_000_000;
 
 /**
  * Tope de lo que la API ACEPTA leer en un monto (entero seguro de JS). Lo
@@ -233,7 +234,7 @@ export function retentionBaseCents(concept: Pick<RetentionConceptInput, "base">,
 /** Monto de una retención con la tarifa del concepto (sin umbral). */
 export function retentionAmountCents(rateBps: number, baseCents: number): number {
   if (baseCents <= 0 || rateBps <= 0) return 0;
-  return Math.round((baseCents * rateBps) / 10_000);
+  return retentionCents(baseCents, rateBps);
 }
 
 /**
@@ -256,7 +257,7 @@ export function suggestExpenseRetentions<T extends ExpenseRetentionConcept>(
     const c = active.find((x) => x.kind === kind);
     if (c) picked.push(c);
   }
-  const result = computeRetentions(picked, { subtotalCents: doc.baseCents, taxCents: doc.ivaCents }, uvtCents);
+  const result = computeRetentions(picked, { subtotalCents: doc.baseCents, taxCents: doc.ivaCents }, uvtCents, "expense");
   const byId = new Map(picked.map((c) => [c.id, c]));
   return result.lines.map((l) => {
     const c = byId.get(l.conceptId)!;

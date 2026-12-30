@@ -34,6 +34,7 @@ function numFormats(ctx: RenderContext) {
   const num = isZeroDecimalCurrency(ctx.currency) ? "#,##0" : "#,##0.00";
   return {
     money: `"${symbol}" ${num};[Red]-"${symbol}" ${num}`,
+    moneyWithCents: `"${symbol}" #,##0.00;[Red]-"${symbol}" #,##0.00`,
     int: "#,##0;[Red]-#,##0",
     dec: "#,##0.00;[Red]-#,##0.00",
     pct: "0.0%;[Red]-0.0%",
@@ -124,7 +125,7 @@ export async function renderXlsx(doc: ExportDoc, ctx: RenderContext): Promise<Bu
       const row = ws.addRow(r.cells.map(cellValue));
       r.cells.forEach((cell, i) => {
         const target = row.getCell(i + 1);
-        if (cell.k === "money") target.numFmt = fmt.money;
+        if (cell.k === "money") target.numFmt = cell.showCents ? fmt.moneyWithCents : fmt.money;
         else if (cell.k === "int") target.numFmt = fmt.int;
         else if (cell.k === "dec") target.numFmt = fmt.dec;
         else if (cell.k === "pct") target.numFmt = fmt.pct;

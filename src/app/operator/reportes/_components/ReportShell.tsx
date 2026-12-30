@@ -51,6 +51,7 @@ export async function ReportShell({
   actions,
   stats,
   statCols = 3,
+  longAmounts = false,
   children,
   note,
   backHref = "/operator/reportes",
@@ -63,6 +64,7 @@ export async function ReportShell({
   actions?: ReactNode;
   stats?: ReactNode;
   statCols?: keyof typeof STAT_COLS;
+  longAmounts?: boolean;
   children?: ReactNode;
   note?: ReactNode;
   backHref?: string;
@@ -119,7 +121,7 @@ export async function ReportShell({
 }`;
 
   return (
-    <div className="report-print p-4 sm:p-6 max-w-6xl mx-auto w-full min-w-0 space-y-4">
+    <div data-long-amounts={longAmounts ? "" : undefined} className="report-print p-4 sm:p-6 max-w-6xl mx-auto w-full min-w-0 space-y-4">
       <style dangerouslySetInnerHTML={{ __html: css }} />
 
       {print && (
@@ -151,7 +153,7 @@ export async function ReportShell({
         </div>
       )}
 
-      {stats && <div className={cx("grid gap-2 sm:gap-3", STAT_COLS[statCols])}>{stats}</div>}
+      {stats && <div className={cx("grid gap-2 sm:gap-3", longAmounts ? "grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))]" : STAT_COLS[statCols])}>{stats}</div>}
 
       {children}
 

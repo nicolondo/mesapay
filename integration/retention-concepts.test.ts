@@ -1,3 +1,4 @@
+import { readCents } from "../src/lib/erp/ledgerCents";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { db } from "../src/lib/db";
@@ -102,7 +103,7 @@ describe("conceptos de retención propios (PostgreSQL)", () => {
       retentions: [{ conceptId: uno.body.concept!.id, amountCents: 500_000 }, { conceptId: ica.body.concept!.id, amountCents: 207_000 }],
     })));
     expect(res.status).toBe(201);
-    const rows = await db.expenseRetention.findMany({ where: { conceptId: { in: [uno.body.concept!.id, ica.body.concept!.id] } }, orderBy: { kind: "asc" } });
+    const rows = await readCents(db.expenseRetention.findMany({ where: { conceptId: { in: [uno.body.concept!.id, ica.body.concept!.id] } }, orderBy: { kind: "asc" } }));
     expect(rows.map((r) => [r.kind, r.rateBps, r.ratePpm, r.amountCents])).toEqual([
       ["retefuente", 100, 10_000, 500_000],
       ["reteica", 41, 4_140, 207_000],

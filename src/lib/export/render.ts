@@ -61,7 +61,7 @@ export function formatCell(cell: ExportCell, ctx: Pick<RenderContext, "currency"
     case "text":
       return cell.v === null || cell.v === "" ? "" : cleanText(cell.v);
     case "money":
-      return cell.cents === null ? dash : formatMoney(cell.cents, { currency: ctx.currency, locale: ctx.locale });
+      return cell.cents === null ? dash : formatMoney(cell.cents, { currency: ctx.currency, locale: ctx.locale, fractionDigits: cell.showCents ? 2 : undefined });
     case "int":
       return cell.v === null ? dash : formatNumber(cell.v, { locale: ctx.locale });
     case "dec":

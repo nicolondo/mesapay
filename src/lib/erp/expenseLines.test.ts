@@ -134,9 +134,9 @@ describe("reglas de los ítems", () => {
     const many = Array.from({ length: EXPENSE_MAX_LINES + 1 }, () => ({ subtotalCents: 100 }));
     expect(expenseLinesError(resolveExpenseLines(many, NONE, true))).toBe("lines_invalid");
     // Lo que no cabe se dice con su propio motivo (nunca un 500 ni un valor truncado).
-    expect(expenseLinesError(resolveExpenseLines([{ subtotalCents: 1_500_000_000 }, { subtotalCents: 1_500_000_000 }], NONE, true))).toBe("amount_too_large");
-    expect(expenseLinesError(resolveExpenseLines([{ subtotalCents: 2_500_000_000 }], NONE, true))).toBe("amount_too_large");
-    expect(expenseLinesError(resolveExpenseLines([{ subtotalCents: 1_900_000_000, ivaPct: 19 }], NONE, true))).toBe("amount_too_large");
+    expect(expenseLinesError(resolveExpenseLines([{ subtotalCents: 5_000_000_000_000 }, { subtotalCents: 5_000_000_000_001 }], NONE, true))).toBe("amount_too_large");
+    expect(expenseLinesError(resolveExpenseLines([{ subtotalCents: 10_000_000_000_001 }], NONE, true))).toBe("amount_too_large");
+    expect(expenseLinesError(resolveExpenseLines([{ subtotalCents: 9_000_000_000_000, ivaPct: 19 }], NONE, true))).toBe("amount_too_large");
   });
 
   it("línea principal = la de mayor costo; tarifa de cabecera = la de la línea con más IVA", () => {

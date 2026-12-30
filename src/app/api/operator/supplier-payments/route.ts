@@ -1,3 +1,4 @@
+import { EXPENSE_MAX_CENTS } from "@/lib/erp/expenseTax";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -17,11 +18,11 @@ const schema = z.object({
   reference: z.string().trim().max(120).nullable().optional(),
   note: z.string().trim().max(500).nullable().optional(),
   attachmentUrl: z.string().regex(/^\/uploads\/[a-z0-9-]+\.(pdf|jpg|png|webp)$/).nullable().optional(),
-  amountCents: z.number().int().min(0).max(2_000_000_000),
+  amountCents: z.number().int().min(0).max(EXPENSE_MAX_CENTS),
   docs: z.array(z.object({ kind: z.enum(["purchase", "expense"]), id })).max(300),
   credits: z.array(z.object({ source: z.enum(["note", "advance"]), id })).max(100).default([]),
   expectedNetCents: z.number().int().nullable().optional(),
-});
+}).refine((b) => (b.amountCents ?? 0) <= 2_000_000_000 || b.docs.some((d) => d.kind === "expense"));
 
 /** Comprobantes de egreso (`?proveedor&pagina`). */
 async function GETHandler(req: Request) {

@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { db, type Prisma } from "../src/lib/db";
 import { receivePurchaseOrder, savePurchaseRetentions } from "../src/lib/erp/purchasing";
@@ -56,6 +56,8 @@ beforeEach(async () => {
   beerId = (await db.ingredient.create({ data: { restaurantId: r.id, name: "Cerveza", measureKind: "count" } })).id;
   oilId = (await db.ingredient.create({ data: { restaurantId: r.id, name: "Aceite", measureKind: "volume" } })).id;
 });
+
+afterEach(() => { vi.restoreAllMocks(); });
 
 afterAll(async () => {
   if (tenants.length) {
@@ -304,6 +306,127 @@ describe("foto de retenciones de compra", () => {
     data: { restaurantId, name, kind: "retefuente", rateBps, accountCode: "236540", active: true, base: "subtotal", thresholdUvt: 0 },
   });
 
+  describe.each(["crear y recibir", "recibir", "confirmar factura"])("atribución · %s", route => {
+    const iva = (name: string) => db.retentionConcept.create({ data: {
+      restaurantId: scope.restaurantId, name, kind: "reteiva", rateBps: 1500, accountCode: "236705",
+      active: true, base: "tax", thresholdUvt: 0,
+    } });
+    async function submit(taxes: Record<string, unknown>) {
+      const lines = [{ ingredientId: beerId, qtyBase: 10, expectedCostCents: 100000000, taxPct: 19 }];
+      let res: Response;
+      if (route === "confirmar factura") {
+        const upload = await db.purchaseInvoiceUpload.create({ data: {
+          restaurantId: scope.restaurantId, fileUrl: "/uploads/prueba.pdf", status: "pending", extraction: {},
+        } });
+        res = await confirmInvoice(new Request("http://localhost", json({ supplierId, lines, mode: "receive", ...taxes })),
+          { params: Promise.resolve({ id: upload.id }) });
+      } else {
+        res = await create({ lines, ...(route === "crear y recibir" && { receive: taxes }) });
+      }
+      expect(res.status).toBe(201);
+      const { order } = await res.json();
+      if (route === "recibir") {
+        const po = await load(order.id);
+        expect((await receive(order.id, {
+          lines: [{ itemId: po.items[0]!.id, qtyBase: 10, costCents: 100000000 }], ...taxes,
+        })).status).toBe(200);
+      }
+      return photos(order.id);
+    }
+
+    it.each(["compras, arriendo y hoteles", "arriendo y hoteles", "dos reteIVA", "manual y carga",
+      "arriendo renombrado", "base distinta", "otro id aunque sólo quede una coincidencia"])(
+      "no atribuye por importe · %s", async scenario => {
+        const vat = scenario === "dos reteIVA";
+        const freight = scenario === "manual y carga";
+        const amountCents = vat ? 2850000 : freight ? 1000000 : 3500000;
+        const taxes: Record<string, unknown> = vat ? { reteIvaCents: amountCents } : { retefuenteCents: amountCents };
+        if (vat) {
+          await iva("ReteIVA compras");
+          await iva("ReteIVA servicios");
+        } else if (freight) {
+          // La provisión a través de la ruta identifica el 1 % como manual.
+          await taxContext(new Request("http://localhost/api/operator/purchase-orders/tax-context"));
+          await concept("Transporte de carga", 100);
+        } else {
+          if (scenario !== "arriendo y hoteles") await concept("Compras (no declarante)", 350);
+          const rent = await concept("Arrendamiento de inmuebles", 350);
+          if (scenario.endsWith("hoteles")) {
+            await concept("Hoteles y restaurantes", 350);
+          } else {
+            const sent = { ...manual, conceptId: rent.id, name: rent.name, rateBps: rent.rateBps, amountCents };
+            if (scenario === "base distinta") sent.baseCents--;
+            else await db.retentionConcept.update({ where: { id: rent.id }, data: {
+              name: "Arriendo actualizado", active: scenario === "arriendo renombrado",
+            } });
+            taxes.retentionLines = [sent];
+          }
+        }
+        expect(await submit(taxes)).toMatchObject([{
+          kind: vat ? "reteiva" : "retefuente", base: vat ? "tax" : "subtotal",
+          baseCents: BigInt(vat ? 19000000 : 100000000), amountCents: BigInt(amountCents),
+          conceptId: null, name: null, rateBps: null, ratePpm: null,
+        }]);
+      },
+    );
+
+    it("respeta la elección expresa entre dos conceptos de igual importe", async () => {
+      await concept("Compras (no declarante)", 350);
+      const rent = await concept("Arrendamiento de inmuebles", 350);
+      const sent = { ...manual, conceptId: rent.id, name: rent.name, rateBps: 350, amountCents: 3500000 };
+      expect(await submit({ retefuenteCents: sent.amountCents, retentionLines: [sent] }))
+        .toMatchObject([{ conceptId: rent.id, name: rent.name, rateBps: 350, amountCents: BigInt(3500000) }]);
+    });
+
+    it("atribuye compras y reteIVA únicas y descarta competidores inactivos o bajo umbral", async () => {
+      const purchase = await concept("Compras", 250);
+      const below = await concept("Otra actividad", 250);
+      await db.retentionConcept.update({ where: { id: below.id }, data: { thresholdUvt: 100 } });
+      const vat = await iva("ReteIVA compras");
+      const inactive = await iva("ReteIVA servicios");
+      await db.retentionConcept.update({ where: { id: inactive.id }, data: { active: false } });
+      const saved = await submit({ retefuenteCents: 2500000, reteIvaCents: 2850000 });
+      expect(saved).toHaveLength(2);
+      expect(saved).toEqual(expect.arrayContaining([
+        expect.objectContaining({ conceptId: purchase.id, rateBps: 250, baseCents: BigInt(100000000) }),
+        expect.objectContaining({ conceptId: vat.id, rateBps: 1500, baseCents: BigInt(19000000) }),
+      ]));
+    });
+  });
+
+  it("aplica la UVT del año de Bogotá al umbral de cada entrega, no a la orden completa", async () => {
+    const c = await concept("Compras", 250);
+    await db.retentionConcept.update({ where: { id: c.id }, data: { thresholdUvt: 20 } });
+    const po = await draft();
+    const body = { ...delivery(po.items[0]!.id), retentionLines: undefined, retefuenteCents: 2500000 };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // $1.000.000 supera 20 UVT de 2025, pero no las de 2026.
+      vi.setSystemTime(new Date("2026-01-01T04:59:00Z"));
+      expect((await receive(po.id, body)).status).toBe(200);
+      expect(await photos(po.id)).toMatchObject([{ conceptId: c.id, rateBps: 250 }]);
+      vi.setSystemTime(new Date("2026-01-01T05:00:00Z"));
+      expect((await receive(po.id, body)).status).toBe(200);
+    } finally { vi.useRealTimers(); }
+    const saved = await photos(po.id);
+    expect(saved).toHaveLength(2);
+    expect(saved.filter(r => r.conceptId === null)).toMatchObject([{
+      rateBps: null, baseCents: BigInt(100000000), amountCents: BigInt(2500000),
+    }]);
+    expect((await load(po.id)).retefuenteCents).toBe(5000000);
+  });
+
+  it("una edición concurrente sin cambio de clave permite guardar la versión confirmada del concepto", async () => {
+    const c = await concept("Compras", 230);
+    const po = await draft();
+    await db.$transaction(async other => {
+      await other.retentionConcept.update({ where: { id: c.id }, data: { name: "Edición en curso" } });
+      const res = await receive(po.id, { ...delivery(po.items[0]!.id), retentionLines: undefined });
+      expect(res.status).toBe(200);
+    });
+    expect(await photos(po.id)).toMatchObject([{ conceptId: c.id, name: "Compras", rateBps: 230 }]);
+  });
+
   it("Sugerir en factura → confirmar después de otra recepción: conserva cada concepto y deja intacta la OC anterior", async () => {
     const restaurantId = scope.restaurantId;
     await activateConcepts(restaurantId);
@@ -448,6 +571,7 @@ describe("foto de retenciones de compra", () => {
   it("crear y recibir sigue funcionando si el concepto desapareció con la pantalla abierta", async () => {
     const c = await concept("Compras", 230);
     await db.retentionConcept.delete({ where: { id: c.id } });
+    const warn = vi.spyOn(console, "warn");
     const res = await create({
       lines: [{ ingredientId: beerId, qtyBase: 10, expectedCostCents: manual.baseCents, taxPct: 0 }],
       receive: { retefuenteCents: manual.amountCents, retentionLines: [
@@ -458,6 +582,9 @@ describe("foto de retenciones de compra", () => {
     const { order } = await res.json();
     expect(await photos(order.id)).toEqual([]);
     expect(await load(order.id)).toMatchObject({ status: "received", retefuenteCents: manual.amountCents });
+    expect(warn).toHaveBeenCalledWith("purchase_snapshot_skipped", {
+      restaurantId: scope.restaurantId, purchaseOrderId: order.id, reason: "concept_unavailable",
+    });
   });
 
   it("la baja concurrente espera al guardado y sólo desvincula el concepto al terminar", async () => {
@@ -508,6 +635,7 @@ describe("foto de retenciones de compra", () => {
     const body = delivery(po.items[0]!.id);
     expect((await receive(po.id, body)).status).toBe(200);
     expect(await photos(po.id)).toHaveLength(1);
+    const warn = vi.spyOn(console, "warn");
     await db.$transaction(async other => {
       await other.retentionConcept.delete({ where: { id: c.id } });
       const res = await receive(po.id, { ...body, retentionLines: [
@@ -517,6 +645,9 @@ describe("foto de retenciones de compra", () => {
     });
     expect(await load(po.id)).toMatchObject({ status: "received", retefuenteCents: 4600000 });
     expect(await photos(po.id)).toHaveLength(0);
+    expect(warn).toHaveBeenCalledWith("purchase_snapshot_skipped", {
+      restaurantId: scope.restaurantId, purchaseOrderId: po.id, reason: "55P03",
+    });
   });
 
   it("la baja que está desvinculando la foto anterior tampoco bloquea el inventario", async () => {

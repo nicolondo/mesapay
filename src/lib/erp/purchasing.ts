@@ -1,4 +1,4 @@
-import type { Prisma, PurchaseOrderStatus, RetentionConcept } from "@prisma/client";
+import { Prisma, type PurchaseOrderStatus, type RetentionConcept } from "@prisma/client";
 import { z } from "zod";
 import { ENGINE } from "./engineCodes";
 import { readCents } from "./ledgerCents";
@@ -383,7 +383,7 @@ export async function savePurchaseRetentions(tx: Prisma.TransactionClient, args:
   await tx.$executeRaw`SAVEPOINT purchase_snapshot`;
   try {
     await writePurchaseSnapshot(tx, args);
-  } catch {
+  } catch (error) {
     await tx.$executeRaw`ROLLBACK TO SAVEPOINT purchase_snapshot`;
     // La cabecera ya incluye la entrega. Descartar cualquier fragmento
     // previo sin arriesgar la operación si la tabla tampoco está disponible.
@@ -400,7 +400,14 @@ export async function savePurchaseRetentions(tx: Prisma.TransactionClient, args:
     } catch {
       await tx.$executeRaw`ROLLBACK TO SAVEPOINT purchase_snapshot`;
     }
-    console.warn("purchase_snapshot_skipped");
+    // P2010 encapsula el SQLSTATE. Nunca registrar el SQL, el mensaje
+    // ni los datos de las líneas, que pueden contener datos del comercio.
+    const known = error instanceof Prisma.PrismaClientKnownRequestError ? error : null;
+    const state = known?.meta?.code;
+    const reason = typeof state === "string" && /^[0-9A-Z]{5}$/.test(state) ? state : known?.code ?? "snapshot_error";
+    console.warn("purchase_snapshot_skipped", {
+      restaurantId: args.restaurantId, purchaseOrderId: args.purchaseOrderId, reason,
+    });
   }
   await tx.$executeRaw`RELEASE SAVEPOINT purchase_snapshot`;
 }
@@ -435,6 +442,8 @@ async function writePurchaseSnapshot(tx: Prisma.TransactionClient, args: Purchas
     catalog.map(c => ({ ...c, manualOnly: c.id === manualId, rateBps: conceptRateBps(c) })),
     purchaseUvtCents(config?.uvtCents), !previous);
   if (!matchesPurchaseRetentions(totals, incoming)) {
+    const reason = ids.some(id => !concepts.has(id)) ? "concept_unavailable" : "totals_mismatch";
+    console.warn("purchase_snapshot_skipped", { ...where, reason });
     if (previous) await tx.purchaseOrderRetention.deleteMany({ where });
     return;
   }

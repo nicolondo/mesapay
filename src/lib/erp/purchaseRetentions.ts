@@ -159,9 +159,21 @@ export function resolvePurchaseRetentionLines(
     // Si la factura sumaba varios conceptos, editar el total no indica
     // cuál sobrevivió, ni siquiera si ahora coincide con uno de ellos.
     const ambiguous = invoice && valid && group.length > 1;
-    const match = ambiguous ? undefined : suggestions.find(l => l.kind === kind && l.amountCents === amountCents);
+    const suggested = suggestions.find(l => l.kind === kind && l.amountCents === amountCents);
+    // Una sugerencia por tipo no prueba que el concepto sea único. Contar
+    // también los manuales y comparar importes redondeados, no tarifas.
+    if (!ambiguous && suggested && group.every(l => !l.conceptId || l.conceptId === suggested.conceptId)) {
+      const matches = computeRetentions(
+        concepts.filter(c => c.active && c.kind === kind),
+        { subtotalCents: doc.baseCents, taxCents: doc.ivaCents }, uvtCents,
+      ).lines.filter(l => l.amountCents === amountCents);
+      if (matches.length === 1 && matches[0]!.conceptId === suggested.conceptId) {
+        result.push(suggested);
+        continue;
+      }
+    }
     const base = baseForKind(kind);
-    result.push(match ?? {
+    result.push({
       kind, amountCents, base, baseCents: retentionConceptBaseCents({ base }, doc),
       name: null, rateBps: null, conceptId: null,
     });

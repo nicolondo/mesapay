@@ -5,6 +5,7 @@ import {
   purchaseRetentionError,
   purchaseRetentionTotals,
   suggestPurchaseRetentions,
+  resolvePurchaseRetentionLines,
 } from "./purchaseRetentions";
 import { UVT_DEFAULT_CENTS } from "./retencionesCore";
 import { purchaseOrderTotals } from "./purchaseTax";
@@ -25,6 +26,36 @@ const COMPRAS = concept("compras", { name: "Compras (2,5%) — umbral 27 UVT" })
 const SERVICIOS = concept("servicios", { name: "Servicios (4%) — umbral 4 UVT", rateBps: 400, thresholdUvt: 4 });
 const RETEIVA = concept("reteiva", { kind: "reteiva", name: "ReteIVA (15% del IVA)", rateBps: 1500, base: "tax", accountCode: "236705" });
 const RETEICA = concept("reteica", { kind: "reteica", name: "ReteICA (7×1.000)", rateBps: 70, thresholdUvt: 0, accountCode: "236805" });
+
+describe("atribución de la compra por importe", () => {
+  const doc = { baseCents: 200_000_000, ivaCents: 38_000_000 };
+  const [suggested] = suggestPurchaseRetentions([COMPRAS], doc, UVT);
+  const totals = { retefuenteCents: 5000001, reteIvaCents: 0, reteIcaCents: 0 };
+
+  it("sólo una factura puede ajustar la sugerencia original separada del total", () => {
+    const resolve = (invoice: boolean, amountCents: number) =>
+      resolvePurchaseRetentionLines(totals, doc, [{ ...suggested!, amountCents }], [COMPRAS], UVT, invoice);
+    expect(resolve(true, 5000000)).toMatchObject([{ conceptId: COMPRAS.id, rateBps: 250, amountCents: 5000001 }]);
+    expect(resolve(false, 5000000)).toMatchObject([{ conceptId: null, rateBps: null, amountCents: 5000001 }]);
+    expect(resolve(true, 4999999)).toMatchObject([{ conceptId: null, rateBps: null, amountCents: 5000001 }]);
+  });
+
+  it("usa la UVT recibida también al descartar un segundo concepto por umbral", () => {
+    const a = concept("Compras", { thresholdUvt: 0 });
+    const b = concept("Servicios", { thresholdUvt: 40 });
+    const resolve = (uvtCents: number) => resolvePurchaseRetentionLines(
+      { ...totals, retefuenteCents: 5000000 }, doc, [], [a, b], uvtCents, false);
+    expect(resolve(5000000)).toMatchObject([{ conceptId: null }]);
+    expect(resolve(5000100)).toMatchObject([{ conceptId: a.id }]);
+  });
+
+  it("también detecta tarifas distintas que redondean al mismo centavo", () => {
+    const a = concept("Compras", { thresholdUvt: 0 });
+    const b = concept("Servicios", { thresholdUvt: 0, rateBps: 251 });
+    expect(resolvePurchaseRetentionLines({ ...totals, retefuenteCents: 25 },
+      { baseCents: 1000, ivaCents: 0 }, [], [a, b], UVT, false)).toMatchObject([{ conceptId: null, rateBps: null }]);
+  });
+});
 
 describe("suggestPurchaseRetentions", () => {
   // 27 UVT = $1.414.098.

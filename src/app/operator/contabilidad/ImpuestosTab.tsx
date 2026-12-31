@@ -7,6 +7,7 @@ import { formatMoney } from "@/lib/format";
 import { MoneyInput } from "@/components/MoneyInput";
 import type { Locale } from "@/i18n/config";
 import { monthRangeUtc } from "@/lib/erp/reports/period";
+import { MonthlyRetentions } from "./PracticedRetentions";
 import { RetencionesConfigCard } from "./RetencionesConfigCard";
 
 type Tax = {
@@ -227,6 +228,8 @@ export function ImpuestosTab({
           </Link>
         </div>
       </Section>
+
+      <MonthlyRetentions month={month} currency={currency} />
 
       <Section title={t("fiscalClosingTitle", { year: data.year })}>
         {closing.exists ? (

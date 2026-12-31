@@ -10,7 +10,7 @@
 import ExcelJS from "exceljs";
 import { isZeroDecimalCurrency } from "@/lib/format";
 import { civilDate, cleanText, currencySymbol, formatCell, formatGeneratedAt, type RenderContext } from "./render";
-import { labelColumnOf, sectionsToRender, wantsLandscape, type ExportCell, type ExportDoc, type ExportRow } from "./reportDoc";
+import { labelColumnOf, sectionsToRender, wantsLandscape, type ExportCell, type ExportDoc, type ExportRow, type ExportTable } from "./reportDoc";
 
 const BAND = "FFEDEBE6";
 const HEADING = "FFF6F4F0";
@@ -106,31 +106,40 @@ export async function renderXlsx(doc: ExportDoc, ctx: RenderContext): Promise<Bu
     ws.addRow([]);
 
     // ── Títulos de columna ──
-    const head = ws.addRow(section.columns.map((c) => safeText(cleanText(c.header))));
-    const headRow = head.number;
-    head.font = { bold: true };
-    head.alignment = { vertical: "middle", wrapText: true };
-    section.columns.forEach((c, i) => {
-      const cell = head.getCell(i + 1);
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: BAND } };
-      cell.border = { bottom: { style: "thin" } };
-      if (c.kind !== "text") cell.alignment = { horizontal: "right", vertical: "middle", wrapText: true };
-    });
+    const addHeaders = (table: ExportTable) => {
+      const head = ws.addRow(table.columns.map((c) => safeText(cleanText(c.header))));
+      head.font = { bold: true };
+      head.alignment = { vertical: "middle", wrapText: true };
+      table.columns.forEach((c, i) => {
+        const cell = head.getCell(i + 1);
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: BAND } };
+        cell.border = { bottom: { style: "thin" } };
+        if (c.kind !== "text") cell.alignment = { horizontal: "right", vertical: "middle", wrapText: true };
+      });
+      return head.number;
+    };
+    const headRow = addHeaders(section);
     ws.views = [{ state: "frozen", xSplit: 0, ySplit: headRow }];
 
     // ── Filas ──
     const firstText = labelColumnOf(section);
     const hierarchical = section.rows.some((r) => (r.level ?? 0) > 0);
-    const addRow = (r: ExportRow) => {
+    const addRow = (r: ExportRow, table: ExportTable) => {
       const row = ws.addRow(r.cells.map(cellValue));
       r.cells.forEach((cell, i) => {
         const target = row.getCell(i + 1);
         if (cell.k === "money") target.numFmt = cell.showCents ? fmt.moneyWithCents : fmt.money;
         else if (cell.k === "int") target.numFmt = fmt.int;
         else if (cell.k === "dec") target.numFmt = fmt.dec;
-        else if (cell.k === "pct") target.numFmt = fmt.pct;
+        else if (cell.k === "pct") target.numFmt = cell.precise
+          ? (cell.approximate ? '"≈ "' : "") + "0.00##%" : fmt.pct;
         else if (cell.k === "date") target.numFmt = fmt.date;
-        else target.numFmt = TEXT_FMT;
+        else {
+          target.numFmt = TEXT_FMT;
+          if (table.wrapCells) target.alignment = { wrapText: true, vertical: "top" };
+        }
+        // En una conciliación el signo negativo de un pago es normal.
+        if (table.redColumns && target.numFmt) target.numFmt = target.numFmt.replace("[Red]", "");
       });
       const level = Math.min(7, r.level ?? 0);
       if (level > 0 && firstText >= 0) {
@@ -139,7 +148,7 @@ export async function renderXlsx(doc: ExportDoc, ctx: RenderContext): Promise<Bu
       if (hierarchical && level > 0) row.outlineLevel = level;
       if (r.kind === "heading" || r.kind === "subtotal" || r.kind === "total") {
         row.font = { bold: true };
-        for (let i = 1; i <= section.columns.length; i++) {
+        for (let i = 1; i <= table.columns.length; i++) {
           const target = row.getCell(i);
           if (r.kind === "heading") target.fill = { type: "pattern", pattern: "solid", fgColor: { argb: HEADING } };
           if (r.kind === "subtotal") target.border = { top: { style: "thin" } };
@@ -149,33 +158,49 @@ export async function renderXlsx(doc: ExportDoc, ctx: RenderContext): Promise<Bu
           }
         }
       }
+      for (const i of table.redColumns ?? []) {
+        const cell = row.getCell(i + 1);
+        cell.font = { ...cell.font, color: { argb: "FFB42318" } };
+      }
     };
     if (section.rows.length === 0) {
       const row = ws.addRow([ctx.labels.noRows]);
       row.getCell(1).font = { italic: true, color: { argb: MUTED } };
     }
-    section.rows.forEach(addRow);
+    section.rows.forEach((row) => addRow(row, section));
+    for (const table of section.additionalTables ?? []) {
+      ws.addRow([]);
+      const title = ws.addRow([safeText(cleanText(table.title))]);
+      title.font = { bold: true, size: 12 };
+      if (table.note) ws.addRow([safeText(cleanText(table.note))]);
+      addHeaders(table);
+      table.rows.forEach((row) => addRow(row, table));
+    }
     if (hierarchical) ws.properties.outlineProperties = { summaryBelow: false, summaryRight: false };
     // Filtro automático sólo en listas planas (en un estado financiero los
     // subtotales dejarían de cuadrar al filtrar).
     const plain = section.rows.every((r) => !r.kind || r.kind === "row");
-    if (plain && section.rows.length > 1) {
+    if (plain && section.rows.length > 1 && !section.additionalTables?.length) {
       ws.autoFilter = { from: { row: headRow, column: 1 }, to: { row: headRow + section.rows.length, column: section.columns.length } };
     }
 
     // ── Anchos ──
-    section.columns.forEach((c, i) => {
+    const adjustWidths = (table: ExportTable) => table.columns.forEach((c, i) => {
       const indentExtra = i === firstText && hierarchical ? 4 : 0;
       const longest = Math.max(
         ...cleanText(c.header).split(" ").map((w) => w.length),
         Math.min(c.header.length, 18),
-        ...section.rows.slice(0, 2000).map((r) => {
+        ...table.rows.slice(0, 2000).map((r) => {
           const cell = r.cells[i];
           return cell ? formatCell(cell, ctx).length + ((r.level ?? 0) > 0 && i === firstText ? (r.level ?? 0) * 2 : 0) : 0;
         }),
       );
-      ws.getColumn(i + 1).width = c.width ?? Math.min(c.kind === "text" ? 60 : 24, Math.max(10, longest + 2 + indentExtra));
+      const column = ws.getColumn(i + 1);
+      const width = c.width ?? Math.min(c.kind === "text" ? 60 : 24, Math.max(10, longest + 2 + indentExtra));
+      column.width = table === section ? width : Math.max(column.width ?? 0, width);
     });
+    adjustWidths(section);
+    section.additionalTables?.forEach(adjustWidths);
 
     // ── Impresión ──
     ws.pageSetup = {
@@ -183,7 +208,7 @@ export async function renderXlsx(doc: ExportDoc, ctx: RenderContext): Promise<Bu
       fitToPage: true,
       fitToWidth: 1,
       fitToHeight: 0,
-      printTitlesRow: `${headRow}:${headRow}`,
+      printTitlesRow: section.additionalTables?.length ? undefined : `${headRow}:${headRow}`,
       margins: { left: 0.5, right: 0.5, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 },
     };
     ws.headerFooter = { oddFooter: `&L${cleanText(ctx.labels.footer).replace(/&/g, "&&")}&R&P / &N` };

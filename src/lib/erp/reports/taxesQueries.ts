@@ -78,7 +78,7 @@ import { FREE_LINES_INCLUDE, toFreeLines } from "../accountingData";
 import { orderFreeLineTaxSlices } from "../salesTaxSlices";
 import type { RetentionLedgerLine } from "./taxesDetail";
 import type { TaxAccount } from "./taxesModel";
-import { expenseDocumentLabel } from "@/lib/erp/expenseNumberFormat";
+import { expenseDocumentLabel, formatExpenseNumber } from "@/lib/erp/expenseNumberFormat";
 
 /** Consecutivo de la OC como documento cuando no se capturó la factura del proveedor. */
 export function purchaseDocumentLabel(
@@ -199,13 +199,21 @@ function saleTaxInputOf(r: SaleDocRow): SaleTaxInput {
   };
 }
 
+// El período normal es un rango. Para reversas de meses cerrados se
+// solicitan sólo los días de origen, sin una consulta por comprobante.
+type TaxDates = [from: Date, to: Date] | [days: { from: Date; to: Date }[]];
+
 export async function loadPurchaseTaxDocs(
   restaurantId: string,
-  from: Date,
-  to: Date,
+  ...range: TaxDates
 ): Promise<PurchaseTaxInput[]> {
   const rows = await db.purchaseOrder.findMany({
-    where: { restaurantId, receivedAt: { gte: from, lt: to } },
+    where: {
+      restaurantId,
+      ...(range.length === 2
+        ? { receivedAt: { gte: range[0], lt: range[1] } }
+        : { OR: range[0].map(({ from, to }) => ({ receivedAt: { gte: from, lt: to } })) }),
+    },
     orderBy: { receivedAt: "asc" },
     select: {
       id: true,
@@ -216,7 +224,7 @@ export async function loadPurchaseTaxDocs(
       retefuenteCents: true,
       reteIvaCents: true,
       reteIcaCents: true,
-      supplier: { select: { name: true, taxId: true } },
+      supplier: { select: { restaurantId: true, name: true, taxId: true } },
       items: {
         select: {
           ...PURCHASE_LINE_AMOUNTS_SELECT,
@@ -229,9 +237,10 @@ export async function loadPurchaseTaxDocs(
   return rows.map((p) => ({
     purchaseId: p.id,
     document: purchaseDocumentLabel(p.supplierInvoiceNumber, p.number),
+    internalNumber: !p.supplierInvoiceNumber?.trim(),
     dateIso: (p.receivedAt ?? new Date(0)).toISOString(),
-    supplierName: p.supplier.name,
-    supplierTaxId: p.supplier.taxId,
+    supplierName: p.supplier.restaurantId === restaurantId ? p.supplier.name : "",
+    supplierTaxId: p.supplier.restaurantId === restaurantId ? p.supplier.taxId : null,
     lines: p.items.map((i, idx) => ({
       netCents: i.receivedCostCents,
       taxPct: i.taxPct,
@@ -277,20 +286,25 @@ function expenseTaxGroups(e: Parameters<typeof effectiveExpenseLines>[0] & { iva
  */
 export async function loadExpenseTaxDocs(
   restaurantId: string,
-  from: Date,
-  to: Date,
+  ...range: TaxDates | [from: Date, to: Date, options: { includeStored: boolean }]
 ): Promise<ExpenseTaxInput[]> {
   const rows = await readCents(db.expense.findMany({
     where: {
       restaurantId,
       recurring: false,
-      date: { gte: from, lt: to },
+      ...(range.length !== 1 ? { date: { gte: range[0], lt: range[1] } }
+        : { AND: { OR: range[0].map(({ from, to }) => ({ date: { gte: from, lt: to } })) } }),
       OR: [
         { ivaCents: { gt: 0 } },
         { incCents: { gt: 0 } },
         { retefuenteCents: { gt: 0 } },
         { reteIvaCents: { gt: 0 } },
         { reteIcaCents: { gt: 0 } },
+        // El motor lee las líneas incluso si la cabecera quedó en cero.
+        // Sólo las consultas del detalle y sus reversas necesitan esas filas.
+        ...(range.length === 1 || range[2]?.includeStored
+          ? [{ retentions: { some: { amountCents: { gt: 0 } } } }]
+          : []),
       ],
     },
     orderBy: { date: "asc" },
@@ -316,20 +330,22 @@ export async function loadExpenseTaxDocs(
       lines: { orderBy: { position: "asc" } },
       retentions: {
         orderBy: { createdAt: "asc" },
-        select: { kind: true, name: true, rateBps: true, ratePpm: true, baseCents: true, amountCents: true },
+        select: { id: true, accountCode: true, kind: true, name: true, rateBps: true, ratePpm: true, baseCents: true, amountCents: true },
       },
-      supplier: { select: { name: true, taxId: true } },
+      supplier: { select: { restaurantId: true, name: true, taxId: true } },
     },
   }));
   return rows.map((e) => ({
     ...expenseTaxGroups(e),
     expenseId: e.id,
     document: expenseDocumentLabel(e, e.category),
+    supplierDocument: e.documentNumber?.trim() || null,
+    internalNumber: formatExpenseNumber(e.number),
     dateIso: e.date.toISOString(),
     category: e.category,
     documentType: e.documentType,
-    supplierName: e.supplier?.name ?? null,
-    supplierTaxId: e.supplier?.taxId ?? null,
+    supplierName: e.supplier?.restaurantId === restaurantId ? e.supplier.name : null,
+    supplierTaxId: e.supplier?.restaurantId === restaurantId ? e.supplier.taxId : null,
     baseCents: expenseBaseCents(e),
     ivaPct: e.ivaPct,
     ivaCents: e.ivaCents,
@@ -499,16 +515,16 @@ export async function loadTaxAccounts(
   restaurantId: string,
   prefixes: readonly string[],
   codes: readonly string[] = [],
-): Promise<TaxAccount[]> {
+): Promise<(TaxAccount & { postable: boolean; active: boolean })[]> {
   const or: Prisma.LedgerAccountWhereInput[] = prefixes.map((p) => ({ code: { startsWith: p } }));
   if (codes.length) or.push({ code: { in: [...codes] } });
   if (!or.length) return [];
   const rows = await db.ledgerAccount.findMany({
     where: { restaurantId, OR: or },
-    select: { code: true, name: true, type: true },
+    select: { code: true, name: true, type: true, postable: true, active: true },
     orderBy: { code: "asc" },
   });
-  return rows.map((a) => ({ code: a.code, name: a.name, type: a.type }));
+  return rows;
 }
 
 type RawTaxLine = {
@@ -523,6 +539,9 @@ type RawTaxLine = {
   source: string;
   status: string;
   memo: string | null;
+  reversalOfId: string | null;
+  originalSource: string | null;
+  originalDate: Date | null;
   thirdPartyName: string | null;
   thirdPartyTaxId: string | null;
 };
@@ -546,9 +565,11 @@ export async function loadTaxLedgerLines(
     SELECT
       l."id", l."entryId", l."accountCode", l."debitCents", l."creditCents",
       e."date", e."voucherNumber", e."source", e."status", e."memo",
-      e."thirdPartyName", e."thirdPartyTaxId"
+      e."thirdPartyName", e."thirdPartyTaxId", e."reversalOfId",
+      orig."source" AS "originalSource", orig."date" AS "originalDate"
     FROM "JournalLine" l
     JOIN "JournalEntry" e ON e."id" = l."entryId"
+    LEFT JOIN "JournalEntry" orig ON orig."id" = e."reversalOfId" AND orig."restaurantId" = e."restaurantId"
     WHERE e."restaurantId" = ${restaurantId}
       AND e."date" >= ${from}
       AND e."date" < ${to}
@@ -566,6 +587,7 @@ export async function loadTaxLedgerLines(
     source: r.source,
     status: r.status,
     memo: r.memo,
+    ...(r.reversalOfId && { reversal: { source: r.originalSource, day: r.originalDate?.toISOString().slice(0, 10) ?? null } }),
     thirdPartyName: r.thirdPartyName,
     thirdPartyTaxId: r.thirdPartyTaxId,
   }));

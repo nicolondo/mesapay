@@ -3,11 +3,13 @@
  * y calcula con los módulos puros. Lo comparten la página y la ruta API
  * para que pantalla y JSON/CSV salgan de la misma cifra.
  */
+import { practicedReport } from "./practicedReport";
+import { ledgerFacts } from "./taxesDrill";
 import type { ReportPeriod } from "./period";
 import { taxPeriodRanges } from "./taxesPeriod";
 import { buildTaxCross, type CrossRow } from "./taxesCross";
-import { buildTaxesDetail, type TaxesDetail } from "./taxesDetail";
-import { aggregateDocumentTaxes, type DocumentTaxes } from "./taxesDocuments";
+import { buildTaxesDetail } from "./taxesDetail";
+import { aggregateDocumentTaxes, hasTaxHeader, type DocumentTaxes } from "./taxesDocuments";
 import {
   buildTaxAccountReport,
   RETENTION_PREFIXES,
@@ -98,17 +100,25 @@ export async function loadTaxesReport(
 export async function loadTaxesDetailReport(
   restaurantId: string,
   period: ReportPeriod,
-): Promise<TaxesDetail> {
+  onlyRetentions = false,
+) {
   const [concepts, cutoffHour] = await Promise.all([loadRetentionConceptRows(restaurantId), loadTaxCutoffHour(restaurantId)]);
   const { business: biz, calendar: cal } = taxPeriodRanges(period, cutoffHour);
-  const { conceptsByCode, codes } = conceptMaps(concepts);
+  const { conceptsByCode, conceptKindByCode, codes } = conceptMaps(concepts);
   const [sales, purchases, expenses, creditNotes, accounts, ledgerLines] = await Promise.all([
-    loadSaleTaxDocs(restaurantId, biz.from, biz.to),
+    onlyRetentions ? [] : loadSaleTaxDocs(restaurantId, biz.from, biz.to),
     loadPurchaseTaxDocs(restaurantId, biz.from, biz.to),
-    loadExpenseTaxDocs(restaurantId, cal.from, cal.to),
-    loadCreditNoteTaxDocs(restaurantId, period.desde, period.hasta),
+    loadExpenseTaxDocs(restaurantId, cal.from, cal.to, { includeStored: true }),
+    onlyRetentions ? [] : loadCreditNoteTaxDocs(restaurantId, period.desde, period.hasta),
     loadTaxAccounts(restaurantId, RETENTION_PREFIXES, codes),
     loadTaxLedgerLines(restaurantId, cal.from, cal.to, RETENTION_PREFIXES, codes),
   ]);
-  return buildTaxesDetail({ sales, purchases, expenses, ledgerLines, accounts, conceptsByCode, creditNotes });
+  const ledger = ledgerFacts(ledgerLines, accounts, conceptKindByCode);
+  const practiced = await practicedReport(restaurantId, period, { expenses, purchases }, ledger, cutoffHour, accounts);
+  const detail = buildTaxesDetail({
+    sales, purchases, expenses: expenses.filter(hasTaxHeader), ledgerLines, accounts, conceptsByCode, creditNotes,
+  });
+  const practicadas = Object.values(practiced).flatMap((section) => section.rows)
+    .sort((a, b) => a.dateIso.localeCompare(b.dateIso) || a.key.localeCompare(b.key));
+  return { ...detail, practicadas, practiced };
 }

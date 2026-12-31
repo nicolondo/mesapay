@@ -97,8 +97,12 @@ export type TableSpec = {
   rowStyles?: (RowStyle | undefined)[];
   /** Cifras negativas en rojo (lectura contable). */
   negativeInRed?: boolean;
+  /** Índices originales de columnas numéricas que señalan una discrepancia. */
+  redColumns?: number[];
   /** Columna con la sangría de `rowStyles` (por defecto la primera de texto). */
   indentColumn?: number;
+  /** Ajusta también las demás columnas de texto (documento, origen, etc.). */
+  wrapCells?: boolean;
   /** Texto de celda vacía («—»): un tramo con todo vacío no se imprime. */
   emptyText?: string;
   /** Partición explícita en tramos (cada uno con sus columnas y título). */
@@ -225,6 +229,8 @@ export class PdfReport {
     // no está en la fuente: se convierte en NBSP en vez de desaparecer.
     for (const ch of value.replace(/\u202f/g, "\u00a0").replace(/[^\S\u00a0]+/g, " ")) {
       if (this.supported.has(ch.codePointAt(0)!)) out += ch;
+      else if (ch === "≈") out += "~";
+      else if (ch === "−") out += "-";
     }
     // Lo descartado no deja dos espacios seguidos.
     return out.replace(/ {2,}/g, " ").trim();
@@ -532,15 +538,17 @@ export class PdfReport {
         note: part === 0 ? note : undefined,
         styles: spec.rowStyles,
         negativeInRed: spec.negativeInRed === true,
+        redColumns: spec.redColumns?.map((index) => cols.indexOf(index)),
+        wrapCells: spec.wrapCells,
         indentColumn: spec.indentColumn === undefined ? undefined : cols.indexOf(spec.indentColumn),
       });
     });
   }
 
-  private drawChunk({ title, headers, cells, numeric, layout, note, styles, negativeInRed, indentColumn }: {
+  private drawChunk({ title, headers, cells, numeric, layout, note, styles, negativeInRed, redColumns, indentColumn, wrapCells }: {
     title: string; headers: string[]; cells: string[][]; numeric: boolean[];
     layout: { fs: number; widths: number[] }; note?: string;
-    styles?: (RowStyle | undefined)[]; negativeInRed?: boolean; indentColumn?: number;
+    styles?: (RowStyle | undefined)[]; negativeInRed?: boolean; redColumns?: number[]; indentColumn?: number; wrapCells?: boolean;
   }) {
     const { fonts } = this;
     const { fs, widths } = layout;
@@ -555,10 +563,29 @@ export class PdfReport {
     // un nivel muy hondo no se coma la columna.
     const indentOf = (ri: number) => Math.min(6, styles?.[ri]?.indent ?? 0) * 9;
     const fontOf = (ri: number) => (styles?.[ri]?.emphasis ? fonts.bold : fonts.regular);
-    const rowLines = cells.map((r, ri) => r.map((value, i) =>
-      i === firstText
-        ? wrapText(value, fontOf(ri), fs, widths[i]! - PAD * 2 - indentOf(ri), 3)
-        : [fitText(value, fontOf(ri), fs, widths[i]! - PAD * 2)]));
+    const rowLines = cells.map((r, ri) => r.map((value, i) => {
+      const width = widths[i]! - PAD * 2 - (i === firstText ? indentOf(ri) : 0);
+      const font = fontOf(ri);
+      if (wrapCells && !numeric[i]) {
+        // Un consecutivo o un nombre largo sin espacios también debe
+        // poder continuar en el siguiente renglón, sin perder caracteres.
+        const words = value.split(" ").map((word) => {
+          if (textWidth(word, font, fs) <= width) return word;
+          const parts: string[] = [];
+          let part = "";
+          for (const ch of word) {
+            if (part && textWidth(part + ch, font, fs) > width) {
+              parts.push(part);
+              part = "";
+            }
+            part += ch;
+          }
+          return [...parts, part].join(" ");
+        });
+        return wrapText(words.join(" "), font, fs, width, 24);
+      }
+      return i === firstText ? wrapText(value, font, fs, width, 3) : [fitText(value, font, fs, width)];
+    }));
     const rowH = (ri: number) => Math.max(...rowLines[ri]!.map((l) => l.length)) * lh + 5;
     const isNegative = (v: string) => /^[-−(]/.test(v.trim());
 
@@ -612,7 +639,7 @@ export class PdfReport {
         lines.forEach((line, li) => {
           const ly = this.y - 3 - (li + 1) * lh + 2.5;
           if (numeric[i]) {
-            const color = negativeInRed && isNegative(line) ? colors.bad : colors.ink;
+            const color = redColumns?.includes(i) || (negativeInRed && isNegative(line)) ? colors.bad : colors.ink;
             this.textRight(line, x + w - PAD, ly, fs, font, color);
           } else this.text(line, x + PAD + indent, ly, fs, font);
         });

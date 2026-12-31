@@ -18,6 +18,7 @@
 // Redondeo: cada línea redondea su IVA una sola vez y el documento es la
 // suma de sus líneas, así que Σ líneas = total del documento al centavo por
 // construcción (no hay un «IVA del documento» que repartir).
+import { LEGACY_EXPENSE_MAX_CENTS } from "./largeAmounts";
 import { resolveOrderDiscounts, type DiscountInput } from "./purchaseDiscount";
 import { lineTaxCents } from "./purchaseTax";
 import { EXPENSE_MAX_CENTS, expenseBaseCents } from "./expenseTax";
@@ -103,6 +104,7 @@ export function resolveExpenseLines(
   const applied = resolveOrderDiscounts(
     lines.map((l, i) => ({ listCents: nonNeg(l.subtotalCents), discount: discounts[i]! })),
     footer,
+    lines.reduce((sum, l) => sum + nonNeg(l.subtotalCents), 0) > LEGACY_EXPENSE_MAX_CENTS,
   );
   const resolved = lines.map((l, i): ResolvedExpenseLine => {
     const a = applied.lines[i]!;
@@ -199,7 +201,7 @@ export type ExpenseLinesError = "lines_invalid" | "line_invalid" | "amount_too_l
 /**
  * Reglas de los ítems (las del documento siguen en `expenseTaxError`):
  * entre 1 y EXPENSE_MAX_LINES, cada uno con base > 0 (un ítem sin valor no
- * es un ítem) y ningún monto ni el total por encima del tope INT4.
+ * es un ítem) y ningún monto ni el total por encima del tope del documento.
  */
 export function expenseLinesError(r: { lines: readonly ResolvedExpenseLine[]; totals: ExpenseLinesTotals }): ExpenseLinesError | null {
   if (r.lines.length < 1 || r.lines.length > EXPENSE_MAX_LINES) return "lines_invalid";
@@ -209,7 +211,7 @@ export function expenseLinesError(r: { lines: readonly ResolvedExpenseLine[]; to
     if (l.ivaPct > 100) return "line_invalid";
   }
   const t = r.totals;
-  // La suma de los ítems tampoco puede pasar del tope (cabe en INTEGER).
+  // La suma de los ítems tampoco puede pasar del tope.
   if (t.subtotalCents > EXPENSE_MAX_CENTS || t.costCents > EXPENSE_MAX_CENTS || t.baseCents + t.ivaCents + t.incCents > EXPENSE_MAX_CENTS) {
     return "amount_too_large";
   }

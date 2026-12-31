@@ -1,3 +1,4 @@
+import { readCents } from "@/lib/erp/ledgerCents";
 import { secureApi } from "@/lib/secureApi";
 import { EXPENSE_TX_OPTS, lockExpenseRow } from "@/lib/erp/expenseLocks";
 import { ExpenseBusyError, RetryWithFreshData, runExpenseTx } from "@/lib/erp/expenseTxRetry";
@@ -7,7 +8,7 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
 import { EXPENSE_INCLUDE } from "@/lib/erp/expenseShared";
-import { expensePayableCents } from "@/lib/erp/expenseTax";
+import { EXPENSE_MAX_CENTS, expensePayableCents } from "@/lib/erp/expenseTax";
 import { loadAccountMap } from "@/lib/erp/ledger";
 import { SupplierCreditError } from "@/lib/erp/supplierCreditNoteService";
 import { createSupplierPayment } from "@/lib/erp/supplierPaymentService";
@@ -19,7 +20,7 @@ export const dynamic = "force-dynamic";
 const GATE: ModuleSlug[] = ["accounting"];
 
 const schema = z.object({
-  amountCents: z.number().int().min(1).max(2_000_000_000),
+  amountCents: z.number().int().min(1).max(EXPENSE_MAX_CENTS),
   paidAt: z.string().datetime().nullable().optional(),
   /** Cuenta del PUC de donde sale la plata (caja, banco…). */
   accountCode: z.string().trim().min(4).max(10),
@@ -104,11 +105,11 @@ async function POSTHandler(
           { anyAccount: true },
         );
         const [payment, expense] = await Promise.all([
-          db.expensePayment.findFirstOrThrow({ where: { supplierPaymentId: voucher.id, expenseId: id } }),
-          db.expense.findUniqueOrThrow({
+          readCents(db.expensePayment.findFirstOrThrow({ where: { supplierPaymentId: voucher.id, expenseId: id } })),
+          readCents(db.expense.findUniqueOrThrow({
             where: { id },
             include: { ...EXPENSE_INCLUDE, payments: { orderBy: { paidAt: "desc" } } },
-          }),
+          })),
         ]);
         return NextResponse.json({ payment, expense, voucher: { id: voucher.id, number: voucher.number } }, { status: 201 });
       } catch (err) {
@@ -134,7 +135,7 @@ async function POSTHandler(
         // expenseLocks.ts): dos abonos a la vez, o un abono y una edición, se
         // serializan y el segundo ve lo que dejó el primero.
         if (!(await lockExpenseRow(tx, ctx.restaurantId, id))) throw new PayError("not_found", 404);
-        const expense = await tx.expense.findUnique({
+        const expense = await readCents(tx.expense.findUnique({
           where: { id },
           select: {
             restaurantId: true,
@@ -144,7 +145,7 @@ async function POSTHandler(
             paidCents: true,
             recurring: true,
           },
-        });
+        }));
         if (!expense || expense.restaurantId !== ctx.restaurantId) {
           throw new PayError("not_found", 404);
         }
@@ -161,7 +162,7 @@ async function POSTHandler(
         }
 
         const paidAt = b.paidAt ? new Date(b.paidAt) : new Date();
-        const payment = await tx.expensePayment.create({
+        const payment = await readCents(tx.expensePayment.create({
           data: {
             restaurantId: ctx.restaurantId,
             expenseId: id,
@@ -171,16 +172,16 @@ async function POSTHandler(
             note: b.note || null,
             createdById: session?.user?.id ?? null,
           },
-        });
+        }));
         const newPaid = expense.paidCents + b.amountCents;
-        const updated = await tx.expense.update({
+        const updated = await readCents(tx.expense.update({
           where: { id },
           data: {
             paidCents: newPaid,
             paidAt: newPaid >= payable ? paidAt : null,
           },
           include: { ...EXPENSE_INCLUDE, payments: { orderBy: { paidAt: "desc" } } },
-        });
+        }));
         return { payment, expense: updated };
       }, EXPENSE_TX_OPTS);
       return NextResponse.json(result, { status: 201 });

@@ -15,7 +15,7 @@ import { auxRowsForNode, clearTaxesDrillCache, loadTaxesDrillBase, taxChecks } f
 import { loadExogenaInputs } from "../src/lib/erp/exogena/queries";
 import { buildExogenaReport } from "../src/lib/erp/exogena/sources";
 import { loadRetentionConcepts } from "../src/lib/erp/retenciones";
-import { centsToNumber } from "../src/lib/erp/ledgerCents";
+import { centsToNumber, readCents } from "../src/lib/erp/ledgerCents";
 
 /**
  * Gastos con impuestos y retenciones contra PostgreSQL real (migración
@@ -103,7 +103,7 @@ describe("retención seleccionada manualmente de un catálogo inactivo", () => {
         { params: Promise.resolve({ id }) },
       );
       expect(patched.status).toBe(200);
-      expect(await db.expense.findUniqueOrThrow({ where: { id }, include: { retentions: true } })).toMatchObject({
+      expect(await readCents(db.expense.findUniqueOrThrow({ where: { id }, include: { retentions: true } }))).toMatchObject({
         retefuenteCents: 5_000_000, payableCents: 114_000_000,
         retentions: [expect.objectContaining({ conceptId: concept.id, amountCents: 5_000_000 })],
       });
@@ -182,7 +182,7 @@ describe("gastos con impuestos (PostgreSQL)", () => {
     // Sin proveedor con IVA: se rechaza.
     expect((await post({ category: "X", date: "2026-10-12T17:00:00.000Z", subtotalCents: 1_000, ivaPct: 19 })).body).toEqual({ error: "supplier_required" });
 
-    const stored = await db.expense.findUniqueOrThrow({ where: { id: paid.body.expense!.id }, include: { retentions: true } });
+    const stored = await readCents(db.expense.findUniqueOrThrow({ where: { id: paid.body.expense!.id }, include: { retentions: true } }));
     expect(stored).toMatchObject({
       amountCents: 100_000_000,
       baseCents: 100_000_000,
@@ -230,7 +230,7 @@ describe("gastos con impuestos (PostgreSQL)", () => {
       [21_600_000, 11_600_000],
       [300_000_000, 300_000_000],
     ]);
-    expect(legacy.payableCents).toBe(0);
+    expect(legacy.payableCents).toBe(BigInt(0));
   });
 
   it("PYG con el costo (base + INC + IVA no descontable); impuestos y exógena con el IVA y lo retenido", async () => {
@@ -266,7 +266,7 @@ describe("gastos con impuestos (PostgreSQL)", () => {
   });
 
   it("editar: no baja del abonado; la copia recurrente recalcula la retención", async () => {
-    const owed = await db.expense.findFirstOrThrow({ where: { restaurantId, category: "Representación" } });
+    const owed = await readCents(db.expense.findFirstOrThrow({ where: { restaurantId, category: "Representación" } }));
     const low = await (patchExpense as unknown as Handler)(
       new Request(`http://localhost/api/operator/expenses/${owed.id}`, { ...json({ subtotalCents: 5_000_000, incCents: 0, retentions: [] }), method: "PATCH" }),
       { params: Promise.resolve({ id: owed.id }) },
@@ -294,7 +294,7 @@ describe("gastos con impuestos (PostgreSQL)", () => {
     const res = await runRecurring(new Request("http://localhost/api/cron/recurring-expenses", { method: "POST", headers: { "x-cron-secret": "s" } }));
     vi.useRealTimers();
     expect(await res.json()).toMatchObject({ created: 1 });
-    const copy = await db.expense.findFirstOrThrow({ where: { templateId: tpl.body.expense!.id }, include: { retentions: true } });
+    const copy = await readCents(db.expense.findFirstOrThrow({ where: { templateId: tpl.body.expense!.id }, include: { retentions: true } }));
     expect(copy).toMatchObject({ ivaCents: 19_000_000, retefuenteCents: 6_000_000, payableCents: 113_000_000, recurring: false });
     expect(copy.retentions).toEqual([expect.objectContaining({ rateBps: 600, amountCents: 6_000_000 })]);
   });

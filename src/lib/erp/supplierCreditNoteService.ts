@@ -2,6 +2,7 @@
 // anular). Cada operación es una transacción con el candado de cuentas por
 // pagar del proveedor (supplierPayables.ts). La lógica de montos, cuentas y
 // reparto es pura (supplierCreditNotes.ts, supplierCreditAllocation.ts).
+import { readCents } from "@/lib/erp/ledgerCents";
 import type { Prisma } from "@prisma/client";
 import { lockStock } from "@/lib/orderLock";
 import { db } from "@/lib/db";
@@ -100,11 +101,11 @@ export async function loadCreditUsage(
       where: { restaurantId, supplierCreditNoteId: { in: ids } },
       _sum: { amountCents: true },
     }),
-    client.expensePayment.groupBy({
+    readCents(client.expensePayment.groupBy({
       by: ["supplierCreditNoteId"],
       where: { restaurantId, supplierCreditNoteId: { in: ids } },
       _sum: { amountCents: true },
-    }),
+    })),
     client.supplierCreditNoteRefund.groupBy({
       by: ["creditNoteId"],
       where: { restaurantId, creditNoteId: { in: ids } },

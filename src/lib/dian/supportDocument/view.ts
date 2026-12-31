@@ -1,5 +1,6 @@
 // Vista del documento soporte para la pantalla (sin XML ni secretos) y los
 // datos del panel de un gasto o una compra.
+import { centsToNumber } from "@/lib/erp/ledgerCents";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { municipioLabel, findMunicipioByCode } from "@/lib/dane/municipios";
@@ -70,10 +71,10 @@ const VIEW_SELECT = {
 function toView(row: Row, all: Row[]): SupportDocView {
   const notes = all.filter((n) => n.adjustsId === row.id && n.state !== "rejected");
   const voided = notes.some((n) => n.reasonCode === VOID_REASON && n.state === "accepted");
-  const adjusted = notes.reduce((a, n) => a + n.subtotalCents, 0);
+  const adjusted = notes.reduce((a, n) => a + centsToNumber(n.subtotalCents), 0);
   const adjustableCents =
     row.kind === "support_document" && row.state === "accepted" && !notes.some((n) => n.reasonCode === VOID_REASON)
-      ? Math.max(0, row.subtotalCents - adjusted)
+      ? Math.max(0, centsToNumber(row.subtotalCents) - adjusted)
       : 0;
   const snap = row.snapshot as unknown as SupportDocSnapshot;
   return {
@@ -87,10 +88,10 @@ function toView(row: Row, all: Row[]): SupportDocView {
     createdAt: row.createdAt.toISOString(),
     errors: Array.isArray(row.errors) ? row.errors.map(String) : [],
     lastError: row.lastError,
-    subtotalCents: row.subtotalCents,
-    taxCents: row.taxCents,
-    withholdingCents: row.withholdingCents,
-    totalCents: row.totalCents,
+    subtotalCents: centsToNumber(row.subtotalCents),
+    taxCents: centsToNumber(row.taxCents),
+    withholdingCents: centsToNumber(row.withholdingCents),
+    totalCents: centsToNumber(row.totalCents),
     reasonCode: row.reasonCode,
     reasonText: row.reasonText,
     adjustsId: row.adjustsId,

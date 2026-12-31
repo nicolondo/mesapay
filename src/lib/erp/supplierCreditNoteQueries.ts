@@ -1,6 +1,7 @@
 // Notas crédito de proveedores — LECTURA (lista, detalle). Todo filtrado por
 // comercio. Una nota tiene decenas de filas por comercio y mes: la lista
 // filtra en SQL y calcula saldos y resumen en memoria sobre lo filtrado.
+import { readCents } from "@/lib/erp/ledgerCents";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { normalizeDocumentNumber } from "./documentNumber";
@@ -160,7 +161,7 @@ export type CreditNoteDetail = {
 };
 
 export async function loadCreditNoteDetail(restaurantId: string, id: string): Promise<CreditNoteDetail | null> {
-  const n = await db.supplierCreditNote.findFirst({
+  const n = await readCents(db.supplierCreditNote.findFirst({
     where: { id, restaurantId },
     include: {
       supplier: { select: { id: true, name: true, taxId: true } },
@@ -181,7 +182,7 @@ export async function loadCreditNoteDetail(restaurantId: string, id: string): Pr
       },
       refunds: { orderBy: { receivedAt: "asc" } },
     },
-  });
+  }));
   if (!n) return null;
   // Cuenta efectiva: la elegida o la del tipo (para mostrarla siempre con su nombre).
   const effective = n.accountCode ?? (isSupplierCreditNoteKind(n.kind) ? defaultCreditNoteAccount(n.kind) : null);

@@ -1,5 +1,6 @@
 // «Pagar a proveedor» — LECTURA: lista de comprobantes de egreso y detalle
 // (para la pantalla y el comprobante imprimible). Todo por comercio.
+import { readCents } from "@/lib/erp/ledgerCents";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 
@@ -35,18 +36,18 @@ export async function loadSupplierPaymentList(
   const where: Prisma.SupplierPaymentWhereInput = { restaurantId, ...(params.supplierId ? { supplierId: params.supplierId } : {}) };
   const page = Math.max(1, params.page ?? 1);
   const [rows, total, sums] = await Promise.all([
-    db.supplierPayment.findMany({
+    readCents(db.supplierPayment.findMany({
       where,
       orderBy: [{ number: "desc" }],
       skip: (page - 1) * SUPPLIER_PAYMENT_PAGE_SIZE,
       take: SUPPLIER_PAYMENT_PAGE_SIZE,
       include: { supplier: { select: { id: true, name: true, taxId: true } } },
-    }),
+    })),
     db.supplierPayment.count({ where }),
-    db.supplierPayment.aggregate({
+    readCents(db.supplierPayment.aggregate({
       where: { ...where, status: "active" },
       _sum: { amountCents: true, creditAppliedCents: true, advanceCents: true },
-    }),
+    })),
   ]);
   const names = await accountNames(restaurantId, rows.map((r) => r.accountCode));
   return {
@@ -97,7 +98,7 @@ export type SupplierPaymentDetail = SupplierPaymentRow & {
 };
 
 export async function loadSupplierPaymentDetail(restaurantId: string, id: string): Promise<SupplierPaymentDetail | null> {
-  const p = await db.supplierPayment.findFirst({
+  const p = await readCents(db.supplierPayment.findFirst({
     where: { id, restaurantId },
     include: {
       supplier: { select: { id: true, name: true, taxId: true } },
@@ -118,7 +119,7 @@ export async function loadSupplierPaymentDetail(restaurantId: string, id: string
       advancePurchaseUses: { select: { amountCents: true } },
       advanceExpenseUses: { select: { amountCents: true } },
     },
-  });
+  }));
   if (!p) return null;
   const names = await accountNames(restaurantId, [p.accountCode]);
   const docs = new Map<string, SupplierPaymentDetail["docs"][number]>();

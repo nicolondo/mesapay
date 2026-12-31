@@ -10,6 +10,7 @@
 // así el asiento y su reverso no dependen de que las filas sigan existiendo
 // (anular las borra). Los cruces de notas crédito y anticipos hechos en el
 // comprobante los asienta el bloque 9 (supplier_credit_apply).
+import { readCents } from "@/lib/erp/ledgerCents";
 import { db } from "@/lib/db";
 import { ENGINE } from "./engineCodes";
 import { netPostingLines, reversePostingLines, type PostingLine } from "./supplierCreditNotes";
@@ -84,11 +85,11 @@ export async function loadSupplierPaymentFacts(
   business: { from: Date; to: Date },
 ): Promise<{ payments: PaymentFact[]; voids: PaymentFact[] }> {
   const [payments, voids] = await Promise.all([
-    db.supplierPayment.findMany({ where: { restaurantId, date: { gte: calendar.from, lt: calendar.to } }, select: SELECT }),
-    db.supplierPayment.findMany({
+    readCents(db.supplierPayment.findMany({ where: { restaurantId, date: { gte: calendar.from, lt: calendar.to } }, select: SELECT })),
+    readCents(db.supplierPayment.findMany({
       where: { restaurantId, status: "voided", voidedAt: { gte: business.from, lt: business.to } },
       select: SELECT,
-    }),
+    })),
   ]);
   return { payments, voids: voids.filter((v) => v.voidedAt != null) };
 }

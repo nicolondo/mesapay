@@ -271,15 +271,17 @@ export function ExpensesTab({
 
   const exportHref = `/api/operator/accounting/export?book=expenses&${expenseListParams({ ...filters, page: 1 }).toString()}`;
   const summary = data?.summary;
+  const longAmounts = summary && [summary.payableCents, summary.outstandingCents, summary.costCents].some(c => money(c).length > 14);
 
   return (
-    <div data-conta-wide className="@container space-y-3">
+    <div data-conta-wide data-long-amounts={longAmounts ? "" : undefined} className="@container space-y-3">
       {/* ── Resumen (del conjunto filtrado completo) y acciones ── */}
       <div className="flex flex-col gap-3 @3xl:flex-row @3xl:items-end @3xl:justify-between">
         <dl
           aria-live="polite"
           className={
-            "grid grid-cols-2 divide-x divide-op-border rounded-xl border border-op-border bg-op-surface transition-opacity @3xl:inline-grid @3xl:grid-cols-[auto_auto_auto] " +
+            "grid divide-op-border rounded-xl border border-op-border bg-op-surface transition-opacity @3xl:inline-grid @3xl:grid-cols-[auto_auto_auto] " +
+            (longAmounts ? "grid-cols-1 divide-y @md:grid-cols-2 @md:divide-x @md:divide-y-0 " : "grid-cols-2 divide-x ") +
             (stale ? "opacity-60" : "")
           }
         >
@@ -781,7 +783,7 @@ function ExpenseRow({
             {multi && <span className="ml-2 text-[11px] text-op-muted">{t("expenseItemsCount", { count: items.length })}</span>}
             {e.documentNumber && <span className="ml-2 font-mono text-[11px] text-op-muted">{e.documentNumber}</span>}
           </span>
-          <span className="text-right font-mono tabular-nums" title={costTitle}>
+          <span className="text-right font-mono tabular-nums whitespace-nowrap" title={costTitle}>
             {money(payable)}
           </span>
           <span className="min-w-0">{pill}</span>
@@ -898,13 +900,13 @@ function Stat({
       </dt>
       <dd
         className={
-          "mt-0.5 truncate font-mono text-base font-medium tabular-nums @3xl:text-lg " +
+          "mt-0.5 whitespace-nowrap font-mono text-sm font-medium tabular-nums @md:text-base @3xl:text-lg " +
           (tone === "danger" ? "text-danger" : tone === "warn" ? "text-[#8F6828] mp-exp-pill--warn" : "")
         }
       >
         {value}
       </dd>
-      {hint && <dd className="truncate text-[10px] text-op-muted">{hint}</dd>}
+      {hint && <dd className="text-[10px] text-op-muted">{hint}</dd>}
     </div>
   );
 }

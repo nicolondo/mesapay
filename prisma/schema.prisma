@@ -2715,14 +2715,14 @@ model SupplierPayment {
   note               String?
   attachmentUrl      String?
   /// Dinero que salió.
-  amountCents        Int
+  amountCents        BigInt
   /// Reparto del dinero, congelado al pagar (el asiento sale de aquí).
-  purchaseCents      Int        @default(0)
-  expenseCents       Int        @default(0)
+  purchaseCents      BigInt     @default(0)
+  expenseCents       BigInt     @default(0)
   /// Excedente: anticipo a favor del comercio.
-  advanceCents       Int        @default(0)
+  advanceCents       BigInt     @default(0)
   /// Notas crédito y anticipos cruzados en el comprobante (informativo).
-  creditAppliedCents Int        @default(0)
+  creditAppliedCents BigInt     @default(0)
   /// active | voided
   status             String     @default("active")
   voidedAt           DateTime?
@@ -3325,7 +3325,7 @@ model Expense {
   /// COSTO del gasto que va al PYG y a la cuenta de gasto: base + INC + IVA
   /// no descontable. Sin impuestos es simplemente el valor del gasto. NO es
   /// lo que se paga cuando hay IVA o retenciones: eso es `payableCents`.
-  amountCents  Int
+  amountCents  BigInt
   // Fecha CONTABLE del gasto (editable) — no confundir con createdAt.
   date         DateTime
 
@@ -3342,24 +3342,24 @@ model Expense {
 
   // ─── Impuestos (misma convención que las compras, ver expenseTax.ts) ──
   /// Base gravable NETA (después del descuento). Los gastos viejos: = amountCents.
-  baseCents      Int       @default(0)
+  baseCents      BigInt    @default(0)
   /// Descuento impreso en el documento (informativo: la base ya lo trae).
-  discountCents  Int       @default(0)
+  discountCents  BigInt    @default(0)
   /// Tarifa de IVA elegida (0/5/19). Informativa si el IVA vino impreso.
   ivaPct         Int       @default(0)
-  ivaCents       Int       @default(0)
+  ivaCents       BigInt    @default(0)
   /// Foto de `Restaurant.purchaseIvaDeductible` al crear el gasto: cambiar
   /// la configuración después no reescribe gastos anteriores.
   ivaDeductible  Boolean   @default(false)
-  incCents       Int       @default(0)
+  incCents       BigInt    @default(0)
   /// Totales por tipo de las retenciones practicadas (cache de `retentions`).
-  retefuenteCents Int      @default(0)
-  reteIvaCents    Int      @default(0)
-  reteIcaCents    Int      @default(0)
+  retefuenteCents BigInt   @default(0)
+  reteIvaCents    BigInt   @default(0)
+  reteIcaCents    BigInt   @default(0)
   /// TOTAL A PAGAR al proveedor = base + IVA + INC − retenciones. Es lo que
   /// queda en cuentas por pagar y lo que cancelan los abonos. Los gastos
   /// viejos: = amountCents.
-  payableCents    Int      @default(0)
+  payableCents    BigInt   @default(0)
 
   retentions ExpenseRetention[]
   supportDocuments SupportDocument[]
@@ -3376,7 +3376,7 @@ model Expense {
   /// entre las líneas (`ExpenseLine.orderDiscountCents`); `discountCents`
   /// sigue siendo el descuento TOTAL (líneas + pie).
   footerDiscountPct   Int?
-  footerDiscountCents Int @default(0)
+  footerDiscountCents BigInt @default(0)
 
   supplierId   String?
   supplier     Supplier?   @relation(fields: [supplierId], references: [id], onDelete: SetNull)
@@ -3395,7 +3395,7 @@ model Expense {
   dueAt     DateTime?
   /// Abonado acumulado (centavos) — cache mantenido en la tx de cada pago.
   /// Saldo = payableCents − paidCents.
-  paidCents Int       @default(0)
+  paidCents BigInt    @default(0)
   /// Se setea cuando el saldo llega a 0.
   paidAt    DateTime?
 
@@ -3449,21 +3449,21 @@ model ExpenseLine {
   costCenter   CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
 
   /// Valor de LISTA, antes de descuentos e impuestos.
-  subtotalCents      Int
+  subtotalCents      BigInt
   /// % entero del descuento de la línea si se digitó así (informativo).
   discountPct        Int?
   /// Descuento de la línea en centavos (ya resuelto).
-  discountCents      Int @default(0)
+  discountCents      BigInt @default(0)
   /// Parte del descuento de pie que le tocó (prorrateo exacto).
-  orderDiscountCents Int @default(0)
+  orderDiscountCents BigInt @default(0)
   /// Base gravable NETA = subtotal - descuento - descuento de pie.
-  baseCents          Int
+  baseCents          BigInt
   ivaPct             Int @default(0)
   /// IVA de la línea: base × tarifa o el impreso en el documento.
-  ivaCents           Int @default(0)
-  incCents           Int @default(0)
+  ivaCents           BigInt @default(0)
+  incCents           BigInt @default(0)
   /// Costo que va al PYG y a la cuenta: base + INC + IVA no descontable.
-  costCents          Int
+  costCents          BigInt
 
   createdAt DateTime @default(now())
 
@@ -3495,8 +3495,8 @@ model ExpenseRetention {
   /// de un concepto con decimales finos (reteICA 4,14 ‰ = 4.140).
   ratePpm     Int?
   /// Base sobre la que se calculó (la base del gasto o su IVA).
-  baseCents   Int
-  amountCents Int
+  baseCents   BigInt
+  amountCents BigInt
 
   createdAt DateTime @default(now())
 
@@ -4646,7 +4646,7 @@ model ExpensePayment {
   expenseId    String
   expense      Expense    @relation(fields: [expenseId], references: [id], onDelete: Cascade)
 
-  amountCents Int
+  amountCents BigInt
   /// Fecha del abono (editable) — define el mes contable del pago.
   paidAt      DateTime
   /// Cuenta del PUC de donde SALE la plata (caja, banco, pasarela…).
@@ -5529,10 +5529,10 @@ model SupportDocument {
   /// Foto de lo que se transmite (vendedor, líneas, totales, retenciones,
   /// resolución, documento ajustado): representación gráfica y reintentos.
   snapshot         Json
-  subtotalCents    Int
-  taxCents         Int
-  withholdingCents Int                   @default(0)
-  totalCents       Int
+  subtotalCents    BigInt
+  taxCents         BigInt
+  withholdingCents BigInt                @default(0)
+  totalCents       BigInt
   /// to_send | sent | pending | accepted | rejected | error. `sent` es
   /// además el RECLAMO del envío (updateMany condicionado por estado).
   state            String                @default("to_send")

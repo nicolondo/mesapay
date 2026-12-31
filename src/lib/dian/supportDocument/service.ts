@@ -17,6 +17,8 @@
 //   · Habilitación (ProfileExecutionID 2) nunca tiene validez fiscal.
 //   · No genera asientos: el gasto o la compra ya registraron el costo, el
 //     IVA, las retenciones y la cuenta por pagar.
+import { LEGACY_EXPENSE_MAX_CENTS, roundedProduct } from "@/lib/erp/largeAmounts";
+import { readCents } from "@/lib/erp/ledgerCents";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { dianIssueDateTime, dianSigningTime } from "@/lib/dian/dianDateTime";
@@ -219,11 +221,13 @@ export async function createAdjustmentNote(args: {
   if (reasonText.length < ADJUSTMENT_DESCRIPTION_MIN || reasonText.length > ADJUSTMENT_DESCRIPTION_MAX) {
     throw new SupportDocError("reason_too_short");
   }
-  const ds = await db.supportDocument.findFirst({
+  const ds = await readCents(db.supportDocument.findFirst({
     where: { id: args.supportDocumentId, restaurantId: args.restaurantId, kind: "support_document" },
     include: { adjustments: { select: { state: true, reasonCode: true, subtotalCents: true, taxCents: true } } },
-  });
+  }));
   if (!ds) throw new SupportDocError("not_found");
+  // Conservar el límite anterior en los ajustes originados en compras.
+  if (ds.sourceType === "purchase_order" && (args.amountCents ?? 0) > 200_000_000_000) throw new SupportDocError("invalid_reason");
   if (ds.state !== "accepted" || !ds.cuds || !ds.issuedAt) throw new SupportDocError("not_adjustable");
   const config = await loadSupportDocConfig(args.restaurantId, { now });
   if (config.envCode !== ds.environment) throw new SupportDocError("environment_changed");
@@ -242,12 +246,16 @@ export async function createAdjustmentNote(args: {
 
   const source = snapshotOf(ds.snapshot);
   // Base e IVA de la nota, línea por línea, en proporción a lo que queda.
-  const remainingByLine = proportionalSplit(remainingBase, source.lines.map((l) => l.lineTotalCents));
-  const baseByLine = proportionalSplit(base, remainingByLine);
-  const ivaTotal = remainingBase === base ? remainingIva : Math.round((remainingIva * base) / remainingBase);
+  const exact = ds.sourceType === "expense" && ds.subtotalCents > LEGACY_EXPENSE_MAX_CENTS;
+  const remainingByLine = proportionalSplit(remainingBase, source.lines.map((l) => l.lineTotalCents), exact);
+  const baseByLine = proportionalSplit(base, remainingByLine, exact);
+  const ivaTotal = remainingBase === base ? remainingIva
+    : exact ? roundedProduct(remainingIva, base, remainingBase)
+    : Math.round((remainingIva * base) / remainingBase);
   const ivaByLine = proportionalSplit(
     ivaTotal,
     source.lines.map((l, i) => (l.ivaCents > 0 ? baseByLine[i] : 0)),
+    exact,
   );
   const lines: SupportDocLine[] = source.lines
     .map((l, i) => ({

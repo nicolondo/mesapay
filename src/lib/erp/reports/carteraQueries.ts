@@ -27,6 +27,7 @@
  * recepción (`StockMovement.purchase_in`, que ES el registro de recepción)
  * y, si no hubiera, `createdAt`.
  */
+import { readCents } from "@/lib/erp/ledgerCents";
 import { db } from "@/lib/db";
 import { isModuleEnabled } from "@/lib/modules";
 import { PURCHASE_LINE_AMOUNTS_SELECT, purchaseOrderTotals, type PurchaseLineAmountsInput } from "@/lib/erp/purchaseTax";
@@ -202,7 +203,7 @@ export async function loadPayablesDocs(restaurantId: string, hasta: string): Pro
       },
       orderBy: { number: "asc" },
     }),
-    db.expense.findMany({
+    readCents(db.expense.findMany({
       where: {
         restaurantId,
         recurring: false,
@@ -223,7 +224,7 @@ export async function loadPayablesDocs(restaurantId: string, hasta: string): Pro
         payments: paidBefore,
       },
       orderBy: { date: "asc" },
-    }),
+    })),
   ]);
   const docs: CarteraDoc[] = [];
   for (const po of orders) {
@@ -651,7 +652,7 @@ export async function loadPartnerMovements(
           },
           orderBy: { number: "asc" },
         }),
-    db.expense.findMany({
+    readCents(db.expense.findMany({
       where: {
         restaurantId,
         recurring: false,
@@ -672,7 +673,7 @@ export async function loadPartnerMovements(
         payments: paidBefore,
       },
       orderBy: { date: "asc" },
-    }),
+    })),
   ]);
 
   const docs: CarteraDoc[] = [];

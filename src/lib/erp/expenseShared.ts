@@ -15,6 +15,7 @@ import { ENGINE } from "./engineCodes";
 import {
   EXPENSE_DOCUMENT_TYPES,
   EXPENSE_INPUT_MAX_CENTS,
+  EXPENSE_MAX_CENTS,
   expenseAmounts,
   expenseTaxError,
   retentionAmountCents,
@@ -307,6 +308,10 @@ export async function resolveExpenseTaxes(args: {
   accountIndex?: ReadonlyMap<string, AccountIndexEntry>;
 }): Promise<ResolvedExpenseTaxes> {
   const { restaurantId, payload } = args;
+  // Antes de prorratear, incluso si llegan 50 enteros seguros cuyo total no lo es.
+  if (payload.lines.some((l) => l.subtotalCents > EXPENSE_MAX_CENTS)) {
+    return { ok: false, error: "amount_too_large" };
+  }
   const client = args.client ?? db;
   const inputs = payload.retentions.filter((r) => r.amountCents > 0);
   const conceptIds = [...new Set(inputs.map((r) => r.conceptId).filter((id): id is string => Boolean(id)))];
@@ -566,6 +571,7 @@ export function templateCopyTaxes(
         [{ ...c, rateBps: conceptRateBps(c) }],
         { subtotalCents: pre.baseCents, taxCents: pre.ivaCents },
         uvtCents,
+        "expense",
       );
       const amount = res.lines[0]?.amountCents ?? 0;
       if (amount <= 0) continue;

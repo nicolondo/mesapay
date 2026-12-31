@@ -1,3 +1,4 @@
+import { readCents } from "@/lib/erp/ledgerCents";
 import { secureApi } from "@/lib/secureApi";
 import { EXPENSE_TX_OPTS } from "@/lib/erp/expenseLocks";
 import { ExpenseBusyError, runExpenseTx } from "@/lib/erp/expenseTxRetry";
@@ -53,11 +54,11 @@ async function GETHandler(req: Request) {
   await ensureExpenseNumbers(ctx.restaurantId);
   const [list, templates, categories] = await Promise.all([
     loadExpenseList(ctx.restaurantId, filters, bogotaTodayIso(), undefined, filters.sort ? await getLocale() : undefined),
-    db.expense.findMany({
+    readCents(db.expense.findMany({
       where: { restaurantId: ctx.restaurantId, recurring: true },
       orderBy: { category: "asc" },
       include: EXPENSE_INCLUDE,
-    }),
+    })),
     db.expense.groupBy({
       by: ["category"],
       where: { restaurantId: ctx.restaurantId },
@@ -146,6 +147,7 @@ async function POSTHandler(req: Request) {
   // reintenta entera (nada quedó escrito); agotada, 409 `expense_busy`.
   const expense = await runExpenseTx(() => db.$transaction(async (tx) => {
     const created = await tx.expense.create({
+      select: { id: true },
       data: {
         restaurantId: ctx.restaurantId,
         category: b.category,
@@ -203,10 +205,10 @@ async function POSTHandler(req: Request) {
         },
       });
     }
-    return tx.expense.findUnique({
+    return readCents(tx.expense.findUnique({
       where: { id: created.id },
       include: { ...EXPENSE_INCLUDE, payments: { orderBy: { paidAt: "desc" } } },
-    });
+    }));
   }, EXPENSE_TX_OPTS)).catch((err: unknown) => {
     if (err instanceof DuplicateDocumentError || err instanceof ExpenseBusyError) return err;
     throw err;

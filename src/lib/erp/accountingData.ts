@@ -1,3 +1,4 @@
+import { readCents } from "@/lib/erp/ledgerCents";
 import { accountingOrders, accountingStock, taxOrdersFilter } from "@/lib/rappi/policy";
 // Capa de datos de contabilidad (ERP B2): agrega ventas, CMV real del
 // ledger (A4), mermas, gastos y compras del mes y se los pasa a la
@@ -284,7 +285,7 @@ export async function computeMonthPnl(
       },
       _sum: { valueCents: true },
     }),
-    db.expense.groupBy({
+    readCents(db.expense.groupBy({
       by: ["category"],
       // recurring:false = gastos reales (las plantillas no son gasto; sus
       // copias materializadas nacen con recurring:false). `date` es una
@@ -295,7 +296,7 @@ export async function computeMonthPnl(
         date: { gte: calendarRangeOf(range).from, lt: calendarRangeOf(range).to },
       },
       _sum: { amountCents: true },
-    }),
+    })),
     loadPurchasesBook(restaurantId, range),
   ]);
 
@@ -550,7 +551,7 @@ async function loadExpenseTaxTotals(
   restaurantId: string,
   range: { from: Date; to: Date },
 ): Promise<NonNullable<TaxSummary["expenses"]>> {
-  const rows = await db.expense.findMany({
+  const rows = await readCents(db.expense.findMany({
     where: {
       restaurantId,
       recurring: false,
@@ -571,7 +572,7 @@ async function loadExpenseTaxTotals(
       reteIvaCents: true,
       reteIcaCents: true,
     },
-  });
+  }));
   const sum = (pick: (r: (typeof rows)[number]) => number) => rows.reduce((s, r) => s + pick(r), 0);
   return {
     ivaCents: sum((r) => r.ivaCents),

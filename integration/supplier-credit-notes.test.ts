@@ -1,3 +1,4 @@
+import { readCents } from "../src/lib/erp/ledgerCents";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { db } from "../src/lib/db";
@@ -185,7 +186,7 @@ describe("cruce al registrar", () => {
       data: { restaurantId, supplierId, category: "Hielo", amountCents: 30_000, payableCents: 30_000, date: new Date(`${today}T17:00:00.000Z`) },
     });
     await noteId({ totalCents: 30_000, kind: "discount" });
-    expect((await db.expense.findUniqueOrThrow({ where: { id: expense.id } })).paidCents).toBe(30_000);
+    expect((await readCents(db.expense.findUniqueOrThrow({ where: { id: expense.id } }))).paidCents).toBe(30_000);
     const { by } = await journal();
     expect(by("supplier_credit_apply")).toEqual({ "233505": 30_000, "133005": -30_000 });
     expect(by("expense_payment")).toEqual({});

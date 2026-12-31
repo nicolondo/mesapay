@@ -1,3 +1,4 @@
+import { readCents } from "@/lib/erp/ledgerCents";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { getLocale, getTranslations } from "next-intl/server";
@@ -178,12 +179,12 @@ async function GETHandler(req: Request) {
   const today = bogotaTodayIso();
   // La lista pagina; el archivo lleva todo lo filtrado, acotado en la base al
   // límite del formato (+1 para saber que se pasó → 413 sin cargar el resto).
-  const fetched = await db.expense.findMany({
+  const fetched = await readCents(db.expense.findMany({
     where: await expenseListWhere(ctx.restaurantId, filters),
     orderBy: [{ date: "asc" }, { number: "asc" }],
     include: { supplier: { select: { name: true, taxId: true } }, costCenter: { select: { id: true, name: true } }, lines: EXPENSE_LINES_INCLUDE },
     take: EXPORT_MAX_ROWS[format] + 1,
-  });
+  }));
   const tooLarge = tooManyRows(fetched.length, format);
   if (tooLarge) return tooLarge;
   // Igual que la lista: un gasto con ítems desfasados no sale por ellos.

@@ -121,9 +121,9 @@ export function ExpenseItemCard({
         />
       </Field>
 
-      {/* El descuento lleva al lado su botón %/valor: su columna es más ancha. */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.35fr)_minmax(0,1fr)]">
-        <div className="col-span-2 sm:col-span-1">
+      {/* Cada importe admite 12 cifras agrupadas y dos decimales, incluido el descuento junto al botón. */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="min-w-0">
           <Field label={t("expenseItemAmount")} required>
             <MoneyInput
               value={item.amountRaw}
@@ -141,7 +141,7 @@ export function ExpenseItemCard({
             )}
           </Field>
         </div>
-        <div className="col-span-2 sm:col-span-1">
+        <div className="min-w-0">
           <Field label={t("poTaxLabel")}>
             <TaxSelect
               id={id("tax")}

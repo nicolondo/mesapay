@@ -8,6 +8,7 @@
  * menos sus cruces y reintegros fechados hasta el corte. Una nota anulada
  * no cuenta (sus cruces ya se deshicieron).
  */
+import { readCents } from "@/lib/erp/ledgerCents";
 import { db } from "@/lib/db";
 import { creditNoteAvailableCents } from "../supplierCreditNotes";
 import { cutoffEnd } from "./carteraQueries";
@@ -26,7 +27,7 @@ export async function loadSupplierCreditBalances(
   supplierId?: string,
 ): Promise<SupplierCreditBalance[]> {
   const to = cutoffEnd(hasta);
-  const notes = await db.supplierCreditNote.findMany({
+  const notes = await readCents(db.supplierCreditNote.findMany({
     where: { restaurantId, status: "active", date: { lt: to }, ...(supplierId ? { supplierId } : {}) },
     select: {
       id: true,
@@ -36,10 +37,10 @@ export async function loadSupplierCreditBalances(
       expensePayments: { where: { paidAt: { lt: to } }, select: { amountCents: true } },
       refunds: { where: { receivedAt: { lt: to } }, select: { amountCents: true } },
     },
-  });
+  }));
   const sum = (rows: { amountCents: number }[]) => rows.reduce((s, r) => s + r.amountCents, 0);
   // Anticipos: excedentes de comprobantes de egreso, menos lo ya consumido.
-  const advances = await db.supplierPayment.findMany({
+  const advances = await readCents(db.supplierPayment.findMany({
     where: { restaurantId, status: "active", advanceCents: { gt: 0 }, date: { lt: to }, ...(supplierId ? { supplierId } : {}) },
     select: {
       advanceCents: true,
@@ -47,7 +48,7 @@ export async function loadSupplierCreditBalances(
       advancePurchaseUses: { where: { paidAt: { lt: to } }, select: { amountCents: true } },
       advanceExpenseUses: { where: { paidAt: { lt: to } }, select: { amountCents: true } },
     },
-  });
+  }));
   const bySupplier = new Map<string, SupplierCreditBalance>();
   for (const a of advances) {
     const available = a.advanceCents - sum(a.advancePurchaseUses) - sum(a.advanceExpenseUses);
@@ -99,7 +100,7 @@ export async function loadCreditCrossNotes(
   const linked = { OR: [{ supplierCreditNoteId: { not: null } }, { supplierAdvanceId: { not: null } }, { supplierPaymentId: { not: null } }] };
   const [pp, ep] = await Promise.all([
     db.purchasePayment.findMany({ where: { restaurantId, id: { in: ids }, ...linked }, select }),
-    db.expensePayment.findMany({ where: { restaurantId, id: { in: ids }, ...linked }, select }),
+    readCents(db.expensePayment.findMany({ where: { restaurantId, id: { in: ids }, ...linked }, select })),
   ]);
   const out = new Map<string, CrossLabel>();
   for (const p of [...pp, ...ep]) {

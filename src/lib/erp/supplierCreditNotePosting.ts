@@ -19,6 +19,7 @@
 // Los cruces son abonos (PurchasePayment/ExpensePayment con
 // `supplierCreditNoteId`): por eso posting.ts los saca de «Pagos a
 // proveedores» y «Pagos de gastos» — no salió plata.
+import { readCents } from "@/lib/erp/ledgerCents";
 import { db } from "@/lib/db";
 import { ENGINE } from "./engineCodes";
 import {
@@ -157,10 +158,10 @@ export async function loadSupplierCreditFacts(
       where: { restaurantId, paidAt: biz, OR: [{ supplierCreditNoteId: { not: null } }, { supplierAdvanceId: { not: null } }] },
       select: { amountCents: true, paidAt: true },
     }),
-    db.expensePayment.findMany({
+    readCents(db.expensePayment.findMany({
       where: { restaurantId, paidAt: biz, OR: [{ supplierCreditNoteId: { not: null } }, { supplierAdvanceId: { not: null } }] },
       select: { amountCents: true, paidAt: true },
-    }),
+    })),
     db.supplierCreditNoteRefund.findMany({
       where: { restaurantId, receivedAt: cal },
       select: { amountCents: true, accountCode: true, receivedAt: true },

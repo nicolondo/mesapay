@@ -1,3 +1,4 @@
+import { readCents } from "@/lib/erp/ledgerCents";
 import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
@@ -37,7 +38,7 @@ async function POSTHandler(req: Request) {
   const month = `${today.getUTCFullYear()}-${String(today.getUTCMonth() + 1).padStart(2, "0")}`;
   const range = monthRange(month)!;
 
-  const templates = await db.expense.findMany({
+  const templates = await readCents(db.expense.findMany({
     where: { recurring: true, recurringDay: { not: null } },
     select: {
       id: true,
@@ -76,7 +77,7 @@ async function POSTHandler(req: Request) {
         take: 1,
       },
     },
-  });
+  }));
 
   const eligible = templates.filter((t) =>
     isModuleEnabled(t.restaurant.enabledModules, "accounting"),

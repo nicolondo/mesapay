@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Locale } from "@/i18n/config";
+import { LEGACY_EXPENSE_MAX_CENTS } from "@/lib/erp/largeAmounts";
 import { formatMoney } from "@/lib/format";
 import {
   buildPartnerSummary,
@@ -87,6 +88,10 @@ export default async function CarteraPage({ searchParams }: { searchParams: Sear
 
   const loc = locale as Locale;
   const money = (c: number) => formatMoney(c, { currency: gate.currency, locale: loc });
+  const largeExpense = payableDocs.some(d => d.source === "expense" && d.totalCents > LEGACY_EXPENSE_MAX_CENTS);
+  const payableMoney = (c: number) => formatMoney(c, {
+    currency: gate.currency, locale: loc, fractionDigits: largeExpense ? "auto" : undefined,
+  });
   const dateLabel = fmtIsoDate(asOf, loc);
 
   const tabs: { key: Vista; label: string }[] = [
@@ -145,6 +150,7 @@ export default async function CarteraPage({ searchParams }: { searchParams: Sear
           <PrintButton />
         </>
       }
+      longAmounts={largeExpense}
       statCols={2}
       stats={
         <>
@@ -164,7 +170,7 @@ export default async function CarteraPage({ searchParams }: { searchParams: Sear
             label={t("statPayable")}
             value={
               <>
-                {money(payables.totals.outstandingCents)}
+                {payableMoney(payables.totals.outstandingCents)}
                 {statNote(
                   t("suppliers", { n: payables.totals.partners }),
                   t("documents", { n: payables.totals.docs }),
@@ -206,7 +212,7 @@ export default async function CarteraPage({ searchParams }: { searchParams: Sear
           kind="cxp"
           side={payables}
           asOf={asOf}
-          money={money}
+          money={payableMoney}
           locale={loc}
           totalLabel={t("statPayable")}
           empty={<EmptyNote>{t("emptyCxp")}</EmptyNote>}

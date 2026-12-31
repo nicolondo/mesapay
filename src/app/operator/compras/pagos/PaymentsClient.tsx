@@ -29,6 +29,7 @@ export function PaymentsClient({
   const locale = useLocale() as Locale;
   const router = useRouter();
   const money = (c: number) => formatMoney(c, { currency, locale, fractionDigits: "auto" });
+  const longAmounts = Object.values(list.totals).some(c => money(c).length > 14);
   const [open, setOpen] = useState<{ supplierId: string | null } | null>(initialPayFor ? { supplierId: initialPayFor } : null);
   const href = (id: string) => `/operator/compras/pagos/${encodeURIComponent(id)}`;
   const pages = Math.max(1, Math.ceil(list.total / list.pageSize));
@@ -41,7 +42,7 @@ export function PaymentsClient({
           {t("payButton")}
         </button>
       </div>
-      <div className="grid grid-cols-1 @xl:grid-cols-3 gap-2">
+      <div className={longAmounts ? "grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-2" : "grid grid-cols-1 @xl:grid-cols-3 gap-2"}>
         <Tile label={t("sumPaid")} value={money(list.totals.paidCents)} sub={t("vouchersCount", { n: list.total })} />
         <Tile label={t("sumCredits")} value={money(list.totals.creditsCents)} />
         <Tile label={t("sumAdvances")} value={money(list.totals.advanceCents)} />
@@ -127,7 +128,7 @@ export function PaymentsClient({
 function Tile({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div className="rounded-2xl border border-op-border bg-op-surface px-4 py-3 min-w-0">
-      <div className="font-mono text-[9px] tracking-[0.14em] uppercase text-op-muted truncate">{label}</div>
+      <div className="font-mono text-[9px] tracking-[0.14em] uppercase text-op-muted">{label}</div>
       <div className="mt-1 text-lg tabular-nums truncate">{value}</div>
       {sub && <div className="text-[11px] text-op-muted truncate">{sub}</div>}
     </div>

@@ -4,7 +4,7 @@ import { agentAvailability } from "../agent/availability";
 import { followUpDue, silenceSince } from "../agent/followUpPolicy";
 import { readSummary, type SummaryFields } from "../agent/summary";
 import { salesDone } from "../agent/salesPolicy";
-import { scheduledSalesSlot, salesCandidateSql, salesNext, salesRunning } from "../agent/salesSchedule";
+import { salesCandidateSql, salesNext, salesRunning } from "../agent/salesSchedule";
 import { readConnection } from "../store/connection";
 import { summaryAllowedSql } from "../store/chats";
 import { agentStatus, startOfDayIn, type AgentStatus } from "./agentStatus";
@@ -79,7 +79,7 @@ export async function chatAgent(chatId: string, now = new Date()): Promise<Agent
     status,
     summary: visible ? { at: saved?.at ?? null, fields: saved?.fields ?? null } : null,
     sales: chat.agentMode === "sales" && chat.storage === "full" && !chat.optedOutAt && chat.agentState !== "opted_out"
-      ? await salesPlan(chat, now) : null,
+      ? await salesPlan(chat, now, availability) : null,
     lastReply: lastReply ? { at: lastReply.sentAt.toISOString() } : null,
     lastRun: lastRun ? { at: lastRun.startedAt.toISOString(), outcome: lastRun.outcome } : null,
     followUp: support ? {
@@ -151,7 +151,7 @@ export async function agentUsage(now = new Date()): Promise<AgentUsage> {
  * si el barrido no programaría nada (función detenida, propuesta descartada,
  * exclusión, negativa, cliente existente…); nunca una fecha pasada.
  */
-async function salesPlan(chat: WaChat, now: Date) {
+async function salesPlan(chat: WaChat, now: Date, availability: Awaited<ReturnType<typeof agentAvailability>>) {
   const [config, state] = await Promise.all([db.waAgentSettings.findUnique({ where: { id: "platform" } }), readConnection()]);
   const running = config && await salesRunning(db, config, state, now);
   if (!config || !running) return null;
@@ -170,14 +170,10 @@ async function salesPlan(chat: WaChat, now: Date) {
   const [candidate] = await db.$queryRaw<{ ok: boolean }[]>`
     SELECT EXISTS (SELECT 1 FROM "WaChat" c WHERE c.id = ${chat.id} AND ${salesCandidateSql(done)}) AS ok`;
   if (!candidate?.ok) return none;
-  // El barrido omite también los aplazados por tope horario o anti-bucle.
-  const earliest = new Date(Math.max(+running.notBefore, +(chat.nextFollowUpAt ?? 0)));
-  const next = await salesNext(db, chat, config, now, earliest);
-  if (!next) return none;
+  const next = await salesNext(db, chat, config, now, running.notBefore, availability);
+  if (!next || next.action === "blocked") return none;
   if (next.action === "close" || next.kind === "finish") return { ...none, closed: true };
   // Ya toca: lo recoge la vuelta siguiente del barrido.
   if (next.action === "contact") return { ...none, inFlight: true, kind: next.kind };
-  // La fecha que guardó el barrido manda si es posterior (p. ej. una reserva fallida).
-  const at = new Date(Math.max(+next.until, +earliest));
-  return { ...none, next: scheduledSalesSlot(at, config)?.toISOString() ?? null, kind: next.kind };
+  return { ...none, next: next.retryOnly ? null : next.until.toISOString(), kind: next.kind };
 }

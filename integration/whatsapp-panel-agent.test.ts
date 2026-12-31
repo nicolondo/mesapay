@@ -185,7 +185,11 @@ describe("hilo", () => {
 });
 
 describe("uso del agente", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
   it("cuenta respuestas y escalados de hoy y de los últimos 7 días", async () => {
+    // 00:02 en Bogotá: una respuesta a medianoche y un escalado aún en diciembre.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-01T05:02:00Z") });
     const c = await chat();
     const run = (startedAt: Date, outcome: "replied" | "escalated" | "budget") =>
       db.waAgentRun.create({ data: { chatId: c.id, trigger: "inbound", mode: "sales", chatVersionAtStart: 0, model: "m", startedAt, outcome } });
@@ -197,9 +201,8 @@ describe("uso del agente", () => {
     await run(new Date(now - 3 * 86_400_000), "replied");
     await run(new Date(now - 20 * 86_400_000), "replied");
     const settings = await (await settingsGet(req("/settings"))).json();
-    // «Hoy» empieza a medianoche de Bogotá: las ejecuciones de hace minutos pueden caer ayer si se corre justo después.
     expect(settings.usage.week).toEqual({ replies: 3, escalations: 1 });
-    expect(settings.usage.today.replies + settings.usage.today.escalations).toBeLessThanOrEqual(3);
+    expect(settings.usage.today).toEqual({ replies: 2, escalations: 0 });
     expect(settings).toMatchObject({ agentAvailable: true, dailyBudgetRuns: 300, effort: "medium", markReadOnReply: true });
   });
 });

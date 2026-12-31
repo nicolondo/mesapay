@@ -4,6 +4,7 @@
 // mismos datos, programaría ese contacto.
 import { Prisma, type WaAgentSettings, type WaChat, type WaConnection, type WaFollowUpKind } from "@prisma/client";
 import { tryDecrypt } from "@/lib/crypto";
+import { agentAvailability } from "./availability";
 import { businessZone } from "./businessZone";
 import { followUpApiStatus, followUpBlockedUntil, salesPace } from "./followUpPolicy";
 import { nextOpening } from "./schedule";
@@ -25,7 +26,9 @@ export function scheduledSalesSlot(date: Date, config: Pick<WaAgentSettings, "sa
   for (let i = 0; i < 16; i++) {
     const slot = nextSalesWindow(at, windows, zone);
     const open = nextOpening(slot, config.businessHours);
-    if (+open === +slot) return slot;
+    // nextSalesWindow puede avanzar dos semanas sin hallar franja (por
+    // ejemplo, Navidad y Año Nuevo en viernes). Verificar también ese salto.
+    if (+open === +slot && +slot === +at) return slot;
     at = open;
   }
   return null;
@@ -33,8 +36,13 @@ export function scheduledSalesSlot(date: Date, config: Pick<WaAgentSettings, "sa
 
 // El trabajador reevalúa dentro de dos semanas si no hay franja común.
 // Esta fecha interna de reintento nunca se anuncia como contacto.
+function salesSlot(date: Date, config: Pick<WaAgentSettings, "salesWindows" | "businessHours">) {
+  const slot = scheduledSalesSlot(date, config);
+  return { until: slot ?? new Date(+date + 14 * 86_400_000), retryOnly: !slot };
+}
+
 export function nextSalesSlot(date: Date, config: Pick<WaAgentSettings, "salesWindows" | "businessHours">): Date {
-  return scheduledSalesSlot(date, config) ?? new Date(+date + 14 * 86_400_000);
+  return salesSlot(date, config).until;
 }
 
 /**
@@ -74,7 +82,9 @@ export type SalesNext =
   /** Cerrar la racha hasta que el cliente escriba; `cold`: fin del calendario (nota de lead frío). */
   | { action: "close"; cold: boolean }
   /** Aún no: el contacto toca en `until` (ni antes de la franja, ni dos veces el mismo día). */
-  | { action: "wait"; until: Date; kind: WaFollowUpKind | "finish" }
+  | { action: "wait"; until: Date; kind: WaFollowUpKind | "finish"; retryOnly?: boolean }
+  /** Sin sesión, dueño o presupuesto: detener el barrido sin reservar. */
+  | { action: "blocked" }
   /** Toca ya. */
   | { action: "contact"; kind: WaFollowUpKind };
 
@@ -82,7 +92,8 @@ export type SalesNext =
  * Qué toca en un chat candidato (salesCandidateSql) ahora. `notBefore`: el
  * ritmo y el tope de venta (salesRunning). Sólo lecturas.
  */
-export async function salesNext(tx: Tx, chat: WaChat, config: WaAgentSettings, now: Date, notBefore: Date): Promise<SalesNext | null> {
+export async function salesNext(tx: Tx, chat: WaChat, config: WaAgentSettings, now: Date, notBefore: Date,
+  availability?: Awaited<ReturnType<typeof agentAvailability>>): Promise<SalesNext | null> {
   const last = await tx.waMessage.findFirst({
     where: { chatId: chat.id, revokedAt: null, kind: { notIn: ["reaction", "sticker"] } },
     orderBy: [{ sentAt: "desc" }, { id: "desc" }], select: { fromMe: true, sentAt: true, textEnc: true },
@@ -93,15 +104,31 @@ export async function salesNext(tx: Tx, chat: WaChat, config: WaAgentSettings, n
   if (!step) return null;
   // Negativa o cliente existente: cerrar la racha ya, sin esperar a que toque.
   if (await salesBlocked(tx, chat)) return { action: "close", cold: false };
-  if (+step.due > +now) return { action: "wait", until: step.due, kind: step.kind };
-  if (step.kind === "finish") return { action: "close", cold: true };
-  // Nunca dos veces el mismo día hábil: ni tras otro mensaje nuestro ni tras otro contacto programado.
+  // El cierre sin mensaje es una nota interna, independiente de las franjas.
+  if (step.kind === "finish") return +step.due > +now
+    ? { action: "wait", until: step.due, kind: step.kind }
+    : { action: "close", cold: true };
+
+  // El vencimiento, el ritmo y las reservas anteriores son límites inferiores.
+  // Sólo se guarda y se anuncia el primer cruce de horarios que los respeta.
+  let earliest = new Date(Math.max(+now, +step.due, +notBefore, +(chat.nextFollowUpAt ?? 0)));
   const zone = businessZone(config.businessHours);
-  const today = localDayStart(now, zone);
-  if ([chat.lastAgentOutAt, chat.lastHumanOutAt].some(d => d && +d >= +today) ||
-      await tx.waAgentRun.findFirst({ where: { chatId: chat.id, trigger: "followup", startedAt: { gte: today } }, select: { id: true } }))
-    return { action: "wait", until: nextLocalDay(now, zone), kind: step.kind };
-  const window = nextSalesSlot(new Date(Math.max(+now, +notBefore)), config);
-  if (+window > +now) return { action: "wait", until: window, kind: step.kind };
+  const tomorrow = nextLocalDay(now, zone);
+  if (earliest < tomorrow) {
+    const today = localDayStart(now, zone);
+    if ([chat.lastAgentOutAt, chat.lastHumanOutAt].some(d => d && +d >= +today) ||
+        await tx.waAgentRun.findFirst({ where: { chatId: chat.id, trigger: "followup", startedAt: { gte: today } }, select: { id: true } }))
+      earliest = tomorrow;
+  }
+  const slot = salesSlot(earliest, config);
+  if (slot.until > now) return { action: "wait", ...slot, kind: step.kind };
+
+  // Sólo consultar límites al llegar a la franja. El panel ya los leyó.
+  const a = availability ?? await agentAvailability(chat.id, tx);
+  if (!a.sessionOpen || !a.agentEnabled || !a.ownerReady || a.dailyBudget !== "ok") return { action: "blocked" };
+  if (a.hourly.blocked || a.loop.blocked) {
+    const until = Math.max(+(a.hourly.blockedUntil ?? now), +(a.loop.blockedUntil ?? now), +now + 60_000);
+    return { action: "wait", ...salesSlot(new Date(until), config), kind: step.kind };
+  }
   return { action: "contact", kind: step.kind };
 }

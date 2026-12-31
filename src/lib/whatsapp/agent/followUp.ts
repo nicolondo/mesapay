@@ -23,7 +23,7 @@ import {
   SALES_SENDS_PER_CONTACT,
 } from "./salesPolicy";
 import { businessZone } from "./businessZone";
-import { salesCandidateSql, salesNext, salesRunning } from "./salesSchedule";
+import { nextSalesSlot, salesCandidateSql, salesNext, salesRunning } from "./salesSchedule";
 import { ownerText } from "../ownerText";
 import { rateLimit } from "@/lib/rateLimit";
 
@@ -234,10 +234,12 @@ async function claimSales(epoch: number): Promise<Job | undefined> {
     // Un chat ocupado (baja, exclusión, fusión en curso) se salta.
     const chats = await tx.$queryRaw<WaChat[]>`
       SELECT c.* FROM "WaChat" c
-      WHERE ${salesCandidateSql(done)} AND (c."nextFollowUpAt" IS NULL OR c."nextFollowUpAt" <= ${now})
+      WHERE ${salesCandidateSql(done)}
+        AND (c."nextFollowUpAt" IS NULL OR c."nextFollowUpAt" <= (${now}::timestamptz AT TIME ZONE 'UTC'))
       ORDER BY c.id LIMIT 32 FOR UPDATE OF c SKIP LOCKED`;
     for (const chat of chats) {
-      const next = await salesNext(tx, chat, config, now, now);
+      const next = await salesNext(tx, chat, config, now, running.notBefore);
+      if (next?.action === "blocked") return;
       if (!next) continue;
       if (next.action === "close") {
         // Negativa o cliente existente: sin nota. Fin del calendario: nota de lead frío.
@@ -249,20 +251,13 @@ async function claimSales(epoch: number): Promise<Job | undefined> {
         await tx.waChat.update({ where: { id: chat.id }, data: { nextFollowUpAt: next.until } });
         continue;
       }
-      const a = await agentAvailability(chat.id, tx);
-      if (!a.sessionOpen || !a.agentEnabled || !a.ownerReady || a.dailyBudget !== "ok") return;
-      if (a.hourly.blocked || a.loop.blocked) {
-        const until = Math.max(+(a.hourly.blockedUntil ?? now), +(a.loop.blockedUntil ?? now), +now + 60_000);
-        await tx.waChat.update({ where: { id: chat.id }, data: { nextFollowUpAt: new Date(until) } });
-        continue;
-      }
       const inbound = await tx.waMessage.findFirst({
         where: { chatId: chat.id, author: "contact", fromMe: false, revokedAt: null },
         orderBy: [{ sentAt: "desc" }, { id: "desc" }], select: { id: true },
       });
       if (!inbound || !await dailyQuota(tx, now, owner, config.dailyBudgetRuns).reserve()) return;
       // Reservar antes de salir a la red: si falla, se reintenta otro día.
-      await tx.waChat.update({ where: { id: chat.id }, data: { nextFollowUpAt: nextLocalDay(now, zone) } });
+      await tx.waChat.update({ where: { id: chat.id }, data: { nextFollowUpAt: nextSalesSlot(nextLocalDay(now, zone), config) } });
       const run = await tx.waAgentRun.create({ data: {
         chatId: chat.id, chatVersionAtStart: chat.version, trigger: "followup", mode: "sales", followUpKind: next.kind,
         lastInboundMessageId: inbound.id, model: modelName(), startedAt: now,

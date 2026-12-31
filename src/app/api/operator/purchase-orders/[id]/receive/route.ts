@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { getErpContext, isDenied } from "@/lib/erp/access";
 import {
   receivePurchaseOrder,
+  retentionLinesSchema,
   PurchasingError,
 } from "@/lib/erp/purchasing";
 import { StockError } from "@/lib/erp/stock";
@@ -33,6 +34,7 @@ const schema = z.object({
     .min(1)
     .max(200),
   // Retenciones que el comercio practica sobre la factura de esta entrega.
+  retentionLines: retentionLinesSchema,
   retefuenteCents: cents.optional(),
   reteIvaCents: cents.optional(),
   reteIcaCents: cents.optional(),
@@ -71,6 +73,7 @@ async function POSTHandler(
           purchaseOrderId: id,
           lines: parsed.data.lines,
           ivaDeductible: rest?.purchaseIvaDeductible ?? false,
+          retentionLines: parsed.data.retentionLines,
           retentions: {
             retefuenteCents: parsed.data.retefuenteCents ?? 0,
             reteIvaCents: parsed.data.reteIvaCents ?? 0,

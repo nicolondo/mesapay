@@ -127,7 +127,11 @@ beforeAll(async () => {
   const recipe = await db.recipe.create({ data: { restaurantId: target, menuItemId: menuItem.id } });
   ids.recipeItem = (await db.recipeItem.create({ data: { recipeId: recipe.id, ingredientId: ingredient.id, qtyBase: 100 } })).id;
   const supplier = await db.supplier.create({ data: { restaurantId: target, name: "Proveedor" } });
-  const po = await db.purchaseOrder.create({ data: { restaurantId: target, supplierId: supplier.id, number: 1 } });
+  const po = await db.purchaseOrder.create({ data: { restaurantId: target, supplierId: supplier.id, number: 1, retefuenteCents: 125 } });
+  await db.purchaseOrderRetention.create({ data: {
+    restaurantId: target, purchaseOrderId: po.id, kind: "retefuente", name: "Compras", rateBps: 250,
+    base: "subtotal", baseCents: 5000, amountCents: 125, accountCode: "236505",
+  } });
   ids.purchaseOrderItem = (await db.purchaseOrderItem.create({ data: { purchaseOrderId: po.id, ingredientId: ingredient.id, qtyOrderedBase: 1000, expectedCostCents: 5000 } })).id;
   await db.purchaseInvoiceUpload.create({ data: { restaurantId: target, fileUrl: await upload("factura-abc.pdf"), extraction: {}, purchaseOrderId: po.id } });
   const account = await db.ledgerAccount.create({ data: { restaurantId: target, code: "110505", name: "Caja", type: "activo", nature: "debito", level: 4 } });
@@ -270,6 +274,7 @@ describe("eliminar un comercio en PostgreSQL", () => {
     expect(await db.financialOperation.count({ where: { paymentId: ids.payment } })).toBe(0);
     expect(await db.journalLine.count({ where: { id: ids.journalLine } })).toBe(0);
     expect(await db.recipeItem.count({ where: { id: ids.recipeItem } })).toBe(0);
+    expect(await db.purchaseOrderRetention.count({ where: { restaurantId: target } })).toBe(0);
     expect(await db.purchaseOrderItem.count({ where: { id: ids.purchaseOrderItem } })).toBe(0);
     expect(await db.dinerSession.count({ where: { id: ids.dinerSession } })).toBe(0);
 
@@ -311,6 +316,7 @@ describe("eliminar un comercio en PostgreSQL", () => {
     expect(data.snapshot.version).toBe(1);
     expect(data.snapshot.tables.Order.map((o: { id: string }) => o.id)).toEqual([ids.order]);
     expect(data.snapshot.tables.CreditNote).toHaveLength(1);
+    expect(data.snapshot.tables.PurchaseOrderRetention).toMatchObject([{ name: "Compras", amountCents: "125" }]);
     expect(data.platform.MembershipPayment).toHaveLength(1);
     expect(data.platform.FinancialOperation).toHaveLength(1);
     expect(data.platform.DianConfig[0]).toMatchObject({ certP12Enc: null, softwarePinEnc: null });

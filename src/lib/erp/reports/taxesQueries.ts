@@ -205,12 +205,15 @@ type TaxDates = [from: Date, to: Date] | [days: { from: Date; to: Date }[]];
 
 export async function loadPurchaseTaxDocs(
   restaurantId: string,
-  ...range: TaxDates
+  ...range: TaxDates | [from: Date, to: Date, options: { includeStored: boolean }]
 ): Promise<PurchaseTaxInput[]> {
+  // El resumen y la tendencia sólo necesitan cabeceras. La consulta de
+  // días históricos es exclusiva del detalle de reversas.
+  const includeStored = range.length === 1 || (range.length === 3 && range[2].includeStored);
   const rows = await db.purchaseOrder.findMany({
     where: {
       restaurantId,
-      ...(range.length === 2
+      ...(range.length !== 1
         ? { receivedAt: { gte: range[0], lt: range[1] } }
         : { OR: range[0].map(({ from, to }) => ({ receivedAt: { gte: from, lt: to } })) }),
     },
@@ -232,10 +235,19 @@ export async function loadPurchaseTaxDocs(
         },
       },
       movements: PURCHASE_IN_MOVEMENTS_SELECT,
+      retentions: includeStored ? {
+        where: { restaurantId, OR: [{ conceptId: null }, { concept: { restaurantId } }] },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: { id: true, kind: true, name: true, rateBps: true, ratePpm: true, baseCents: true, amountCents: true },
+      } : false,
     },
   });
   return rows.map((p) => ({
     purchaseId: p.id,
+    ...(p.retentions?.length && { retentions: p.retentions.map(({ rateBps, ratePpm, baseCents, amountCents, ...row }) => ({
+      ...row, rateBps: rateBps == null ? null : conceptRateBps({ rateBps, ratePpm }),
+      baseCents: centsToNumber(baseCents), amountCents: centsToNumber(amountCents),
+    })) }),
     document: purchaseDocumentLabel(p.supplierInvoiceNumber, p.number),
     internalNumber: !p.supplierInvoiceNumber?.trim(),
     dateIso: (p.receivedAt ?? new Date(0)).toISOString(),

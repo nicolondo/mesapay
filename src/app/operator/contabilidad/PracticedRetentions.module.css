@@ -1,4 +1,5 @@
 .root { container-type: inline-size; }
+.table a { display: inline-flex; min-height: 2rem; align-items: center; max-width: 100%; }
 .table :is(th, td) { padding: 0.75rem 0.4rem; vertical-align: top; }
 .table thead th { vertical-align: middle; }
 .table thead th:nth-child(2) { width: 24%; }
@@ -13,7 +14,6 @@
 @container (max-width: 55rem) {
   .sort { display: flex; flex-wrap: wrap; gap: 0.375rem; margin: 0.75rem 0; }
   .table, .table tbody, .table tfoot { display: block; }
-  .table a { display: inline-flex; min-height: 2rem; align-items: center; max-width: 100%; }
   .table thead, .table td.spacer { display: none; }
   .table tr { display: grid; gap: 0.4rem 1rem; padding: 0.875rem 0.25rem; }
   .table :is(th, td) { padding: 0; }

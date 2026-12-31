@@ -78,6 +78,15 @@ describe("tenant model discovery", () => {
     const order = topologicalOrder();
     expect(order.insert.indexOf("Ingredient")).toBeLessThan(order.insert.indexOf("IngredientBarcode"));
   });
+  it("respalda las fotos después de sus órdenes y conceptos del mismo comercio", () => {
+    const name = "PurchaseOrderRetention";
+    expect(names).toContain(name);
+    expect(ownerWhere(tenantModel(name)!, "r1")).toEqual({
+      restaurantId: "r1", purchaseOrder: { restaurantId: "r1" }, OR: [{ conceptId: null }, { concept: { restaurantId: "r1" } }],
+    });
+    const { insert } = topologicalOrder();
+    for (const parent of ["PurchaseOrder", "RetentionConcept"]) expect(insert.indexOf(parent)).toBeLessThan(insert.indexOf(name));
+  });
   it("every model has a single id column and a camelCase delegate", () => {
     for (const m of tenantModels()) {
       expect(m.idField).toBe("id");

@@ -7,6 +7,7 @@ import { getErpContext, isDenied } from "@/lib/erp/access";
 import {
   createPurchaseOrder,
   receivePurchaseOrder,
+  retentionLinesSchema,
   PurchasingError,
 } from "@/lib/erp/purchasing";
 import { StockError } from "@/lib/erp/stock";
@@ -70,6 +71,7 @@ const createSchema = z.object({
     .object({
       supplierInvoiceNumber: z.string().trim().max(80).nullable().optional(),
       invoiceDueAt: z.string().datetime().nullable().optional(),
+      retentionLines: retentionLinesSchema,
       retefuenteCents: cents,
       reteIvaCents: cents,
       reteIcaCents: cents,
@@ -182,6 +184,7 @@ async function POSTHandler(req: Request) {
             costCents: it.expectedCostCents,
           })),
           ivaDeductible: rest?.purchaseIvaDeductible ?? false,
+          retentionLines: receive.retentionLines,
           retentions: {
             retefuenteCents: receive.retefuenteCents ?? 0,
             reteIvaCents: receive.reteIvaCents ?? 0,

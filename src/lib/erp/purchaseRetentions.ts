@@ -13,7 +13,7 @@
 //    y los impuestos del período, y cuenta completo en la cuenta por pagar
 //    desde esa entrega.
 // Es el mismo motor de conceptos del resto del ERP (`computeRetentions`).
-import { computeRetentions, type RetentionConceptInput } from "./retencionesCore";
+import { baseForKind, computeRetentions, type RetentionConceptInput } from "./retencionesCore";
 import { retentionTopic } from "./retencionesCatalogo";
 
 export const PURCHASE_RETENTION_KINDS = ["retefuente", "reteiva", "reteica"] as const;
@@ -106,6 +106,89 @@ export function suggestPurchaseRetentions<T extends RetentionConceptInput & { ac
       amountCents: l.amountCents,
     };
   });
+}
+
+/** Al añadir por tipo (sin concepto), el operador sólo conoce base e importe. */
+export type PurchaseRetentionInput = Omit<SuggestedPurchaseRetention, "conceptId" | "name" | "rateBps"> & {
+  conceptId: string | null;
+  name: string | null;
+  rateBps: number | null;
+};
+
+/**
+ * Sólo para la operación que se está registrando. La cabecera manda.
+ * Nunca repartir un ajuste entre varios conceptos ni completar entregas
+ * anteriores con el catálogo de hoy.
+ */
+export function resolvePurchaseRetentionLines(
+  totals: PurchaseRetentionTotals,
+  doc: Pick<RetentionDoc, "baseCents" | "ivaCents">,
+  lines: readonly PurchaseRetentionInput[],
+  concepts: readonly (RetentionConceptInput & { active: boolean })[],
+  uvtCents: number,
+  invoice: boolean,
+): PurchaseRetentionInput[] {
+  const byId = new Map(concepts.map(c => [c.id, c]));
+  // Un id perdido o ajeno invalida el vínculo. No sustituirlo por otro.
+  if (lines.some(l => l.conceptId !== null && !byId.has(l.conceptId))) return [];
+  const suggestions = suggestPurchaseRetentions(concepts, doc, uvtCents);
+  const result: PurchaseRetentionInput[] = [];
+  for (const kind of PURCHASE_RETENTION_KINDS) {
+    const amountCents = kind === "retefuente" ? totals.retefuenteCents :
+      kind === "reteiva" ? totals.reteIvaCents : totals.reteIcaCents;
+    if (!amountCents) continue;
+    const group = lines.filter(l => l.kind === kind && l.amountCents > 0);
+    const valid = group.every(l => {
+      if (l.baseCents !== retentionConceptBaseCents(l, doc)) return false;
+      if (!l.conceptId) return l.rateBps === null && l.name === null && l.base === baseForKind(kind);
+      const c = byId.get(l.conceptId)!;
+      return c.kind === l.kind && c.base === l.base && c.name === l.name && c.rateBps === l.rateBps;
+    });
+    if (valid && group.reduce((sum, l) => sum + l.amountCents, 0) === amountCents) {
+      result.push(...group);
+      continue;
+    }
+    // Revisar factura envía la sugerencia original y el total editado
+    // por separado. Sólo un concepto original permite atribuir el ajuste.
+    const original = group[0];
+    if (invoice && valid && group.length === 1 && original?.conceptId && original.rateBps !== null &&
+        original.amountCents === retentionAmountForRate(original.rateBps, original.baseCents)) {
+      result.push({ ...original, amountCents });
+      continue;
+    }
+    // Si la factura sumaba varios conceptos, editar el total no indica
+    // cuál sobrevivió, ni siquiera si ahora coincide con uno de ellos.
+    const ambiguous = invoice && valid && group.length > 1;
+    const suggested = suggestions.find(l => l.kind === kind && l.amountCents === amountCents);
+    // Una sugerencia por tipo no prueba que el concepto sea único. Contar
+    // también los manuales y comparar importes redondeados, no tarifas.
+    if (!ambiguous && suggested && group.every(l => !l.conceptId || l.conceptId === suggested.conceptId)) {
+      const matches = computeRetentions(
+        concepts.filter(c => c.active && c.kind === kind),
+        { subtotalCents: doc.baseCents, taxCents: doc.ivaCents }, uvtCents,
+      ).lines.filter(l => l.amountCents === amountCents);
+      if (matches.length === 1 && matches[0]!.conceptId === suggested.conceptId) {
+        result.push(suggested);
+        continue;
+      }
+    }
+    const base = baseForKind(kind);
+    result.push({
+      kind, amountCents, base, baseCents: retentionConceptBaseCents({ base }, doc),
+      name: null, rateBps: null, conceptId: null,
+    });
+  }
+  return result;
+}
+
+/** No interpretar una foto parcial como si explicara el documento entero. */
+export function matchesPurchaseRetentions(
+  header: PurchaseRetentionTotals, lines: readonly { kind: string; amountCents: number }[],
+) {
+  if (!lines.every((l) => isPurchaseRetentionKind(l.kind) && Number.isSafeInteger(l.amountCents) && l.amountCents > 0)) return false;
+  const sum = purchaseRetentionTotals(lines);
+  return sum.retefuenteCents === header.retefuenteCents && sum.reteIvaCents === header.reteIvaCents &&
+    sum.reteIcaCents === header.reteIcaCents;
 }
 
 /** Suma por tipo de las retenciones de la factura (las tres columnas de la compra). */

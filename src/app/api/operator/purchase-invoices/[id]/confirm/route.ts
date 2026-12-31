@@ -17,6 +17,8 @@ import { lineTaxCents } from "@/lib/erp/purchaseTax";
 import {
   createPurchaseOrder,
   receivePurchaseOrder,
+  retentionLinesSchema,
+  savePurchaseRetentions,
   PurchasingError,
   type CreatePoLine,
 } from "@/lib/erp/purchasing";
@@ -93,6 +95,7 @@ const confirmSchema = z.object({
   // Impuestos de la factura verificados por el operador (ERP A3). El IVA sale
   // de las líneas (taxPct); estos se guardan en la OC para la contabilidad.
   incCents: cents,
+  retentionLines: retentionLinesSchema,
   retefuenteCents: cents,
   reteIvaCents: cents,
   reteIcaCents: cents,
@@ -398,6 +401,15 @@ async function POSTHandler(
             // Ajuste al peso: a la CxP, no a las líneas (purchaseOrderTotals).
             roundingCents: b.roundingCents ?? 0,
           },
+        });
+      }
+
+      if (retentionsCents || b.retentionLines?.length) {
+        const baseCents = docLines.reduce((sum, line) => sum + line.expectedCostCents, 0);
+        await savePurchaseRetentions(tx, {
+          restaurantId: ctx.restaurantId, purchaseOrderId: po.id, lines: b.retentionLines,
+          doc: { baseCents, ivaCents: grossCents - baseCents - invoiceIncCents - (b.roundingCents ?? 0) },
+          totals: { retefuenteCents: b.retefuenteCents ?? 0, reteIvaCents: b.reteIvaCents ?? 0, reteIcaCents: b.reteIcaCents ?? 0 },
         });
       }
 

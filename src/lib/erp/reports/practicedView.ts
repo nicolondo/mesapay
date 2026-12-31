@@ -12,7 +12,7 @@ type T = (key: string) => string;
 export function practicedLabels(t: T, rep: T, source: T) {
   const movementOrigin = (r: PracticedRow) => [
     r.source === "manual" ? t("retManual") : source(r.source),
-    r.voided && rep("voided"), r.reversal && t("retReversal"),
+    r.voided && rep("voided"), r.reversal && t("retReversal"), r.mismatch && t("retReview"),
   ].filter(Boolean).join(" · ");
   return {
     headers: [rep("colDate"), t("retSupplier"), t("colNit"), t("colDocument"),
@@ -24,7 +24,7 @@ export function practicedLabels(t: T, rep: T, source: T) {
       : t(r.href ? "retNoNumber" : "retNoDoc"),
     voucher: (r: PracticedRow) => r.entryId ? r.voucher ?? rep("unnumbered") : t("retUnlinked"),
     origin: (r: PracticedRow) => [
-      movementOrigin(r), r.mismatch && t("retReview"),
+      movementOrigin(r),
       r.headerMismatch && t("retHeaderMismatch"), r.baseCents === null && t("retNoBase"),
     ].filter(Boolean).join(" · "),
   };
@@ -65,6 +65,10 @@ export function practicedView(section: PracticedSection, filter: PracticedFilter
   }
   const retained = totals(section.rows).valorCents;
   const difference = retained - section.docCents;
+  // Con el original borrado tampoco se conoce su origen. No atribuir a una
+  // compra una reversa que podría ser de pago. Destacar su importe incluso
+  // cuando Retenido − documentos da cero y aunque la búsqueda la oculte.
+  const unresolved = section.movements.filter(r => r.reversal && r.mismatch);
   const count = rows.length + pending.length + movements.length;
   return {
     rows, pending, movements, count,
@@ -76,9 +80,11 @@ export function practicedView(section: PracticedSection, filter: PracticedFilter
     comparison: {
       retTotal: retained, retOther: totals(section.movements).valorCents, retBook: section.bookCents,
       retDocs: section.docCents, retDocDiff: difference,
+      ...(unresolved.length && { retUnresolved: totals(unresolved).valorCents }),
     },
     notes: [
       difference !== 0 && "retDifferenceHint",
+      unresolved.length > 0 && "retUnresolvedHint",
       [...rows, ...pending].some((r) => r.calculated) && "retEffective",
       rows.some((r) => r.baseCents === null) && "retMissing",
       pending.length > 0 && "retPendingNote",

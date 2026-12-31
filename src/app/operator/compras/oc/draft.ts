@@ -23,7 +23,7 @@ import { lineIncCents, PURCHASE_MAX_CENTS, type LineTaxChoice } from "@/lib/erp/
 import { resolveLineTaxDefault } from "@/lib/erp/purchaseLineTaxDefault";
 import { ingredientTax } from "@/lib/erp/ingredientTax";
 import { poTotals } from "@/lib/erp/purchaseTax";
-import type { PurchaseRetentionTotals } from "@/lib/erp/purchaseRetentions";
+import type { PurchaseRetentionInput, PurchaseRetentionTotals } from "@/lib/erp/purchaseRetentions";
 import type { SupplierHistoryItem } from "@/lib/erp/supplierHistory";
 import { foldSearchText, supplierMatchTier } from "@/lib/suppliers/supplierSearch";
 
@@ -592,6 +592,7 @@ export type CreateOrderInput = {
   invoiceNumber: string;
   invoiceDueAt: string;
   retentions: PurchaseRetentionTotals;
+  retentionLines?: PurchaseRetentionInput[];
 };
 
 /**
@@ -636,6 +637,7 @@ export function buildCreateOrderPayload(input: CreateOrderInput) {
             supplierInvoiceNumber: input.invoiceNumber.trim() || null,
             invoiceDueAt: input.invoiceDueAt ? dateInputToIso(input.invoiceDueAt) : null,
             ...input.retentions,
+            retentionLines: input.retentionLines,
           },
         }
       : {}),

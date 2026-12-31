@@ -113,14 +113,18 @@ export function PracticedRetentions({ section, period, currency }: {
         </div>
       </div>,
       <span key="concept">{labels.concept(r)}<span className="block text-xs tabular text-op-muted">{r.accountCode}</span></span>,
-      money(r.baseCents), rate, money(r.valorCents),
+      money(r.baseCents), rate,
+      <div key="amount" className="tabular">
+        <span className="whitespace-nowrap">{money(r.valorCents)}</span>
+        {r.adjusted && <span className="mt-1 block text-xs font-medium text-op-muted">{t("retAdjusted")}</span>}
+      </div>,
     ];
     return (
       <tr key={r.key} data-row={r.entryId ? "posted" : "pending"} className="border-t border-op-border/60">
         {cells.map((cell, i) => (
           <td key={i} className={(i >= 5 ? "text-right " : "") + (i === 7 ? "font-semibold " : "")}>
             <span className={styles.mobileLabel + " text-xs text-op-muted"}>{labels.headers[i]}</span>
-            <div className={i === 0 || i === 2 || i >= 5 ? "whitespace-nowrap tabular" : "min-w-0 [overflow-wrap:anywhere]"}>{cell}</div>
+            <div className={i === 0 || i === 2 || i === 5 || i === 6 ? "whitespace-nowrap tabular" : "min-w-0 [overflow-wrap:anywhere]"}>{cell}</div>
           </td>
         ))}
       </tr>
@@ -166,13 +170,13 @@ export function PracticedRetentions({ section, period, currency }: {
         <>
           <dl aria-label={t("retReconcile")} className="my-3 flex flex-wrap gap-x-3 gap-y-3 rounded-xl border border-op-border bg-op-bg/60 px-3 py-3">
             {Object.entries(view.comparison).map(([k, v]) => (
-              <div key={k} className={"flex flex-[1_1_8rem] flex-col justify-between " + (k === "retDocDiff" && v !== 0 ? "text-danger" : "")}>
+              <div key={k} className={"flex flex-[1_1_8rem] flex-col justify-between " + ((k === "retDocDiff" && v !== 0) || k === "retUnresolved" ? "text-danger" : "")}>
                 <dt className="text-xs text-balance">{t(k)}</dt>
                 <dd data-amount={k} className="mt-0.5 whitespace-nowrap text-sm font-semibold tabular">{money(v)}</dd>
               </div>
             ))}
           </dl>
-          {view.notes.map((key) => <p key={key} className={"my-1 text-xs " + (key === "retDifferenceHint" ? "text-danger" : "text-op-muted")}>{t(key)}</p>)}
+          {view.notes.map((key) => <p key={key} className={"my-1 text-xs " + (key === "retDifferenceHint" || key === "retUnresolvedHint" ? "text-danger" : "text-op-muted")}>{t(key)}</p>)}
           <div className={styles.sort + " no-print"} role="group" aria-label={t("retSort")}>
             {([0, 1, 4] as const).map((i) => <SortHeaderButton key={i} {...controls(i)} variant="chip" className="font-sans! normal-case! tracking-normal! text-xs!" />)}
           </div>

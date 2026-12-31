@@ -32,11 +32,17 @@ function column(f: DmmfField) {
   }
 }
 
-// Compile only the equality and required to-one relations of ownerWhere.
-// This includes BOTH parents of aliases and barcodes. Unknown shapes fail closed.
+// Only the equality, OR and to-one relations used in ownerWhere. A
+// retention can outlive its concept. Unknown shapes fail closed.
 function scope(model: TenantModel, where: Record<string, unknown>, depth = 0): Prisma.Sql {
   const current = depth ? ident("p" + depth) : ident("t");
   const clauses = Object.entries(where).map(([field, value]) => {
+    if (field === "OR" && Array.isArray(value) && value.length) {
+      return Prisma.sql`(${Prisma.join(value.map(clause => scope(model, clause, depth)), " OR ")})`;
+    }
+    if (value === null && model.foreignKeys.some(fk => fk.field === field && !fk.required)) {
+      return Prisma.sql`${current}.${ident(field)} IS NULL`;
+    }
     if (field === "restaurantId" && typeof value === "string") {
       return Prisma.sql`${current}."restaurantId" = ${value}`;
     }

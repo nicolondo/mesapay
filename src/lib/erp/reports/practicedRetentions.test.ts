@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { matchesPurchaseRetentions } from "../purchaseRetentions";
 import { numericCents } from "../ledgerCents";
 import { buildPracticedReport } from "./practicedRetentions";
 import { practicedLabels, practicedView } from "./practicedView";
@@ -31,6 +32,69 @@ const purchase: PurchaseTaxInput = {
 };
 
 describe("Retenciones por proveedor", () => {
+  it("rechaza toda la foto si un tipo no cuadra, aunque otro sí coincida", () => {
+    const saved = { id: "f", name: "Compra", kind: "retefuente", rateBps: 250, baseCents: 28000000, amountCents: 700000 };
+    const vat = { ...saved, id: "i", name: "IVA", kind: "reteiva", rateBps: 1500, baseCents: 5320000, amountCents: 798000 };
+    const group = (amountCents: number) => buildPracticedReport({
+      purchases: [{ ...purchase, retentions: [saved, { ...vat, amountCents }] }], expenses: [],
+    }, [{ ...line, source: "purchase" }], 5).retefuente;
+    expect(group(798000).rows).toMatchObject([{ conceptName: "Compra", calculated: false, rate: 0.025 }]);
+    expect(group(798001).rows).toMatchObject([{ conceptName: null, calculated: true, rate: 0.025 }]);
+    expect(group(797999).rows).toMatchObject([{ conceptName: null, calculated: true, rate: 0.025 }]);
+  });
+
+  it("ni una diferencia sólo en reteICA ni una línea en cero acreditan una foto completa", () => {
+    const header = { ...purchase, reteIvaCents: 0, reteIcaCents: 9800 };
+    const rows = [{ kind: "retefuente", amountCents: 700000 }, { kind: "reteica", amountCents: 9800 }];
+    expect(matchesPurchaseRetentions(header, rows)).toBe(true);
+    expect(matchesPurchaseRetentions({ ...header, reteIcaCents: 9801 }, rows)).toBe(false);
+    expect(matchesPurchaseRetentions(header, [...rows, { kind: "reteiva", amountCents: 0 }])).toBe(false);
+  });
+
+  it("enlaza la compra por la cuenta del motor aunque la foto traiga una cuenta distinta", () => {
+    const saved = { id: "f", name: "Servicios", kind: "retefuente", rateBps: 250, baseCents: 28000000,
+      amountCents: 700000, accountCode: "236540" };
+    const s = buildPracticedReport({ expenses: [], purchases: [{ ...purchase, reteIvaCents: 0, retentions: [saved] }] },
+      [{ ...line, source: "purchase" }], 5).retefuente;
+    expect(s.pending).toEqual([]);
+    expect(s.rows).toMatchObject([{ conceptName: "Servicios", accountCode: "236505", mismatch: false }]);
+  });
+
+  it("conserva tarifas y separa dos conceptos de una misma compra incluso al reversar", () => {
+    const rows = [
+      { id: "m", name: null, kind: "retefuente", rateBps: null, baseCents: 20000000, amountCents: 400000 },
+      { id: "c", name: "Compras", kind: "retefuente", rateBps: 250, baseCents: 8000000, amountCents: 300000 },
+    ];
+    const s = buildPracticedReport({ expenses: [], purchases: [{ ...purchase, retentions: rows, reteIvaCents: 0 }] },
+      [{ ...line, source: "purchase" }, { ...line, source: "manual", reversal: { day: "2026-11-30", source: "purchase" },
+        entryId: "v", valueCents: -700000 }], 5).retefuente;
+    expect(s.rows.map(r => [r.conceptName, r.calculated, r.rate, r.valorCents])).toEqual([
+      [null, true, 0.02, 400000], ["Compras", false, 0.025, 300000],
+      [null, true, 0.02, -400000], ["Compras", false, 0.025, -300000],
+    ]);
+    const labels = practicedLabels(t, t, t);
+    expect(labels.origin(s.rows[1]!)).not.toContain("retAdjusted");
+    const exported = practicedExport(s, "es", t, t, t);
+    const adjusted = exported.rows.find(r => r.cells[7]?.k === "money" && r.cells[7].cents === 300000)!;
+    expect(adjusted.cells[8]).toMatchObject({ k: "text", v: "retAdjusted" });
+    const v = practicedView(s, { search: "", sort: null }, "es", labels.concept);
+    expect(v.subtotals.find(r => r.label === "Compras")).toMatchObject({ valorCents: 0, baseCents: 0 });
+  });
+
+  it("una reversa huérfana queda por revisar en fila, franja y exportación aun con filtro", () => {
+    const orphan = { ...line, source: "manual", reversal: { day: null, source: null }, valueCents: -400000 };
+    const s = buildPracticedReport({ expenses: [], purchases: [] }, [orphan], 5).retefuente;
+    expect(s.movements).toMatchObject([{ mismatch: true, reversal: true }]);
+    expect(practicedLabels(t, t, t).movementOrigin(s.movements[0]!)).toContain("retReview");
+    const filter = { search: "sin coincidencias", sort: null };
+    const v = practicedView(s, filter, "es", () => "");
+    expect(v.comparison).toMatchObject({ retBook: -400000, retUnresolved: -400000 });
+    expect(v.notes).toContain("retUnresolvedHint");
+    const table = practicedExport(s, "es", t, t, t, filter).additionalTables!.at(-1)!;
+    expect(table.note).toContain("retUnresolvedHint");
+    expect(table.rows[0]!.cells.at(-1)).toMatchObject({ cents: -400000 });
+  });
+
   it("un centavo documental de más impide atribuir el asiento aunque cubra todo el movimiento", () => {
     const s = buildPracticedReport(docs, [{ ...line, valueCents: 6_999_99 }], 5).retefuente;
     expect(s.rows).toMatchObject([{ document: null, valorCents: 6_999_99, mismatch: true }]);

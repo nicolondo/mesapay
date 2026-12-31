@@ -1,4 +1,10 @@
-import type { Prisma, PurchaseOrderStatus } from "@prisma/client";
+import { Prisma, type PurchaseOrderStatus, type RetentionConcept } from "@prisma/client";
+import { z } from "zod";
+import { ENGINE } from "./engineCodes";
+import { readCents } from "./ledgerCents";
+import { conceptRateBps, UVT_DEFAULT_CENTS } from "./retencionesCore";
+import { manualRetentionId } from "./manualRetention";
+import { uvtDelAno } from "./exogena/normativa";
 import { lockStock } from "@/lib/orderLock";
 import { applyStockMovement } from "@/lib/erp/stock";
 import { normalizeTaxPct, PURCHASE_LINE_AMOUNTS_SELECT, purchaseLineAmounts, purchaseOrderTotals, receivedPurchaseLineAmounts } from "@/lib/erp/purchaseTax";
@@ -8,6 +14,11 @@ import { NO_LINE_TAX, resolveLineTaxDefault } from "@/lib/erp/purchaseLineTaxDef
 import { lineTaxSourcesFor } from "@/lib/erp/ingredientPurchaseTaxHistory";
 import {
   purchaseRetentionError,
+  matchesPurchaseRetentions,
+  PURCHASE_RETENTION_KINDS,
+  resolvePurchaseRetentionLines,
+  type PurchaseRetentionInput,
+  type RetentionDoc,
   retentionTotalCents,
   type PurchaseRetentionTotals,
 } from "@/lib/erp/purchaseRetentions";
@@ -328,7 +339,127 @@ export type ReceiveLine = {
   incCents?: number | null;
 };
 
+const retentionLineSchema = z.object({
+  conceptId: z.string().min(1).nullable(),
+  kind: z.enum(PURCHASE_RETENTION_KINDS),
+  name: z.string().nullable(),
+  rateBps: z.number().nonnegative().nullable(),
+  base: z.enum(["subtotal", "tax"]),
+  baseCents: z.number().int().nonnegative(),
+  amountCents: z.number().int().nonnegative(),
+});
+
+// El desglose es opcional, incluso en clientes que envían datos mal
+// formados. La validación obligatoria de los totales queda en cada ruta.
+export const retentionLinesSchema = z.array(retentionLineSchema.nullable().catch(null))
+  .max(200).catch([]).transform(rows => rows.filter(row => row !== null)).optional();
+
+/** Mismo año de Bogotá y fallback contable para sugerir en pantalla y al guardar. */
+export function purchaseUvtCents(configured = UVT_DEFAULT_CENTS, now = new Date()) {
+  const year = Number(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota", year: "numeric" }).format(now));
+  return uvtDelAno(year, Math.round(configured / 100)) * 100;
+}
+
 const EMPTY_RETENTIONS: PurchaseRetentionTotals = { retefuenteCents: 0, reteIvaCents: 0, reteIcaCents: 0 };
+
+/**
+ * Bajo el candado de la OC, después de escribir la cabecera en la misma tx.
+ * Una factura sustituye el detalle. Una entrega sólo añade sus líneas si
+ * también está íntegra la foto anterior. Nunca reconstruir entregas pasadas
+ * con el catálogo actual, ni repartir un total a mano entre conceptos.
+ */
+type PurchaseSnapshot = {
+  restaurantId: string;
+  purchaseOrderId: string;
+  previous?: PurchaseRetentionTotals;
+  totals: PurchaseRetentionTotals;
+  doc: Pick<RetentionDoc, "baseCents" | "ivaCents">;
+  lines?: PurchaseRetentionInput[];
+};
+
+export async function savePurchaseRetentions(tx: Prisma.TransactionClient, args: PurchaseSnapshot) {
+  // Una incidencia en la foto tampoco debe abortar en PostgreSQL la
+  // confirmación, el inventario ni la cabecera ya escrita en esta tx.
+  await tx.$executeRaw`SAVEPOINT purchase_snapshot`;
+  try {
+    await writePurchaseSnapshot(tx, args);
+  } catch (error) {
+    await tx.$executeRaw`ROLLBACK TO SAVEPOINT purchase_snapshot`;
+    // La cabecera ya incluye la entrega. Descartar cualquier fragmento
+    // previo sin arriesgar la operación si la tabla tampoco está disponible.
+    try {
+      // El SET NULL de una baja concurrente también puede estar usando
+      // una fila de la entrega anterior. No esperar por ella. Si no se
+      // puede retirar, el informe igualmente rechaza la suma incompleta.
+      await tx.$queryRaw`SELECT "id" FROM "PurchaseOrderRetention"
+        WHERE "restaurantId" = ${args.restaurantId} AND "purchaseOrderId" = ${args.purchaseOrderId}
+        FOR UPDATE NOWAIT`;
+      await tx.purchaseOrderRetention.deleteMany({ where: {
+        restaurantId: args.restaurantId, purchaseOrderId: args.purchaseOrderId,
+      } });
+    } catch {
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT purchase_snapshot`;
+    }
+    // P2010 encapsula el SQLSTATE. Nunca registrar el SQL, el mensaje
+    // ni los datos de las líneas, que pueden contener datos del comercio.
+    const known = error instanceof Prisma.PrismaClientKnownRequestError ? error : null;
+    const state = known?.meta?.code;
+    const reason = typeof state === "string" && /^[0-9A-Z]{5}$/.test(state) ? state : known?.code ?? "snapshot_error";
+    console.warn("purchase_snapshot_skipped", {
+      restaurantId: args.restaurantId, purchaseOrderId: args.purchaseOrderId, reason,
+    });
+  }
+  await tx.$executeRaw`RELEASE SAVEPOINT purchase_snapshot`;
+}
+
+async function writePurchaseSnapshot(tx: Prisma.TransactionClient, args: PurchaseSnapshot) {
+  const { restaurantId, purchaseOrderId, totals, doc, previous, lines = [] } = args;
+  const where = { restaurantId, purchaseOrderId };
+  if (previous) {
+    const prior = await readCents(tx.purchaseOrderRetention.findMany({
+      where, select: { kind: true, amountCents: true },
+    }));
+    if (!matchesPurchaseRetentions(previous, prior)) {
+      await tx.purchaseOrderRetention.deleteMany({ where });
+      return;
+    }
+  } else {
+    await tx.purchaseOrderRetention.deleteMany({ where });
+  }
+  if (!retentionTotalCents(totals)) return;
+
+  // Leer y proteger la clave en una misma sentencia. Si la baja ya
+  // tiene el candado, NOWAIT permite omitir la foto sin frenar la compra.
+  const ids = lines.flatMap(l => l.conceptId ? [l.conceptId] : []);
+  const catalog = await tx.$queryRaw<RetentionConcept[]>`
+    SELECT * FROM "RetentionConcept"
+    WHERE "restaurantId" = ${restaurantId} AND ("active" OR "id" = ANY(${ids}::text[]))
+    ORDER BY "kind", "name" FOR KEY SHARE NOWAIT`;
+  const concepts = new Map(catalog.map(c => [c.id, c]));
+  const manualId = await manualRetentionId(restaurantId, tx);
+  const config = await tx.accountingConfig.findUnique({ where: { restaurantId }, select: { uvtCents: true } });
+  const incoming = resolvePurchaseRetentionLines(totals, doc, lines,
+    catalog.map(c => ({ ...c, manualOnly: c.id === manualId, rateBps: conceptRateBps(c) })),
+    purchaseUvtCents(config?.uvtCents), !previous);
+  if (!matchesPurchaseRetentions(totals, incoming)) {
+    const reason = ids.some(id => !concepts.has(id)) ? "concept_unavailable" : "totals_mismatch";
+    console.warn("purchase_snapshot_skipped", { ...where, reason });
+    if (previous) await tx.purchaseOrderRetention.deleteMany({ where });
+    return;
+  }
+  // Guardar la cuenta del concepto como dato histórico. Si no hubo
+  // concepto, sólo consta la cuenta que usa el motor por tipo.
+  const accounts = { retefuente: ENGINE.RETEFUENTE, reteiva: ENGINE.RETEIVA, reteica: ENGINE.RETEICA };
+  if (incoming.length) await tx.purchaseOrderRetention.createMany({
+    data: incoming.map(l => {
+      const c = l.conceptId ? concepts.get(l.conceptId) : null;
+      return {
+        ...where, kind: l.kind, conceptId: c?.id, name: c?.name, rateBps: c?.rateBps, ratePpm: c?.ratePpm,
+        base: l.base, baseCents: l.baseCents, amountCents: l.amountCents, accountCode: c?.accountCode ?? accounts[l.kind],
+      };
+    }),
+  });
+}
 
 /**
  * Recepción (total o parcial) de una OC. Por cada línea: purchase_in vía
@@ -350,6 +481,7 @@ export async function receivePurchaseOrder(
      * las de la compra.
      */
     retentions?: PurchaseRetentionTotals | null;
+    retentionLines?: PurchaseRetentionInput[];
     createdById?: string | null;
   },
 ) {
@@ -595,6 +727,11 @@ export async function receivePurchaseOrder(
       : { status: "partially_received" }),
     },
   });
+  if (retained > 0 || args.retentionLines?.length) {
+    await savePurchaseRetentions(tx, {
+      restaurantId, purchaseOrderId, previous: po, totals: retentions, doc: reception, lines: args.retentionLines,
+    });
+  }
 
   return { purchaseOrder: updated, complete };
 }

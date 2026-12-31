@@ -2,18 +2,13 @@ import { secureApi } from "@/lib/secureApi";
 import { NextResponse } from "next/server";
 import { getErpContext, isDenied } from "@/lib/erp/access";
 import { getAccountingConfig } from "@/lib/erp/cierre";
-import { uvtDelAno } from "@/lib/erp/exogena/normativa";
+import { purchaseUvtCents } from "@/lib/erp/purchasing";
 import { loadRetentionConcepts } from "@/lib/erp/retenciones";
 import type { ModuleSlug } from "@/lib/modules";
 
 export const dynamic = "force-dynamic";
 
 const GATE: ModuleSlug[] = ["purchasing"];
-
-/** Año en curso en Colombia (las retenciones de compras son colombianas). */
-function bogotaYear(now = new Date()): number {
-  return Number(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota", year: "numeric" }).format(now));
-}
 
 /**
  * Lo que «Nueva orden» y «Recibir mercancía» necesitan para sugerir las
@@ -47,7 +42,7 @@ async function GETHandler() {
         catalogKey: c.catalogKey,
         manualOnly: c.manualOnly,
       })),
-    uvtCents: uvtDelAno(bogotaYear(), Math.round(cfg.uvtCents / 100)) * 100,
+    uvtCents: purchaseUvtCents(cfg.uvtCents),
   });
 }
 

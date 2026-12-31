@@ -5,7 +5,7 @@ import { lockStatement, parentModels } from "./locks";
 describe("locks del borrado", () => {
   it("bloquea toda fila del comercio que tenga hijos, padres antes que hijos", () => {
     const parents = parentModels().map((m) => m.name);
-    for (const name of ["Table", "Order", "Round", "Payment", "MenuItem", "Diner", "Shift", "SimpleInvoice", "CreditNote", "LedgerAccount", "JournalEntry", "Ingredient", "Supplier", "SupplierIngredient", "PurchaseOrder", "Recipe"]) {
+    for (const name of ["Table", "Order", "Round", "Payment", "MenuItem", "Diner", "Shift", "SimpleInvoice", "CreditNote", "LedgerAccount", "JournalEntry", "Ingredient", "Supplier", "SupplierIngredient", "PurchaseOrder", "RetentionConcept", "Recipe"]) {
       expect(parents, name).toContain(name);
     }
     expect(parents).not.toContain("JournalLine");

@@ -8,6 +8,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 import type { Prisma } from "@prisma/client";
 
 const h = vi.hoisted(() => ({ aborts: [] as string[] }));
+// El barrido lee databaseNow y el panel lee Date. Los dos usan la misma
+// fecha de prueba, sin simular los temporizadores ni el arriendo de Postgres.
+vi.mock("@/lib/whatsapp/store/clock", () => ({ databaseNow: async () => new Date() }));
 vi.mock("@/lib/ai/models/notify", () => ({ deliverAlerts: vi.fn(async () => {}) }));
 vi.mock("@/lib/whatsapp/store/retry", async importOriginal => {
   const actual = await importOriginal<typeof import("../src/lib/whatsapp/store/retry")>();
@@ -87,7 +90,8 @@ async function prospect(text = "Tengo un restaurante de comida de mar en Cartage
   const at = new Date(+await databaseNow() - ago);
   await recordMessage({ chatId: c.id, fromMe: false, source: "history", waMessageId: randomUUID(), text, sentAt: at }, { epoch });
   await transitionChat(c.id, (await current(c.id)).version, { agentMode: "sales" });
-  return current(c.id);
+  // El disparador de entrada en venta usa clock_timestamp(), ajeno a Vitest.
+  return db.waChat.update({ where: { id: c.id }, data: { followUpAnchorAt: new Date() } });
 }
 /** Racha de silencio ya en curso (sin apertura): ancla anterior al último mensaje. */
 async function silent(daysAgo: number, count = 0, ours?: string) {
@@ -115,6 +119,7 @@ const noDeadlocks = () => expect(h.aborts.filter(code => code === "P2034" || cod
 
 beforeAll(() => { vi.stubEnv("MESAPAY_SECRET_KEY", randomBytes(32).toString("hex")); });
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T15:00:00Z") }); // Martes, 10:00 en Bogotá.
   h.aborts.length = 0;
   send.mockReset().mockResolvedValue(answer("Hola, vi que tienes 14 mesas en Cartagena.", "¿Te muestro MESAPAY en una demo de 30 minutos?"));
   review.mockReset().mockResolvedValue(allow());
@@ -124,6 +129,7 @@ beforeEach(async () => {
   epoch = (await acquire(owner))!;
 });
 afterEach(async () => {
+  vi.useRealTimers();
   await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS wa_test_fail_sales ON "WaAgentRun"');
   await db.waChat.deleteMany({ where: { id: { in: chats.splice(0) } } });
   await db.waConnection.deleteMany({ where: { id: "platform" } });
@@ -505,6 +511,89 @@ it("B1 cambiar de verdad las franjas reinicia lo pendiente de venta; con la base
   const now = (await panelBody()).sales as Record<string, unknown>;
   expect((await updateSettings(await panelBody({ sales: { ...now, dailyCap: 9 }, salesBase: now }))).changed).toEqual(["sales"]);
   expect((await db.waOutbox.findUniqueOrThrow({ where: { id: other.id } })).status).toBe("proposed");
+});
+
+const monToSat = { days: [1, 2, 3, 4, 5, 6], ranges: [{ start: "09:00", end: "17:00" }] };
+it.each([
+  ["Año Nuevo en Colombia", "2026-12-31T18:23:13.345Z", allDay, "2027-01-02T05:00:00.000Z"],
+  ["dos viernes festivos seguidos", "2026-12-18T15:00:00Z", { ...monToSat, days: [5] }, "2027-01-08T14:00:00.000Z"],
+  ["domingo excluido", "2027-01-02T18:00:00Z", monToSat, "2027-01-04T14:00:00.000Z"],
+  ["fin exacto de la franja", "2026-12-15T22:00:00Z", monToSat, "2026-12-17T14:00:00.000Z"],
+  ["día hábil dentro de la franja", "2026-12-15T15:23:13.345Z", monToSat, "2026-12-16T15:23:13.345Z"],
+] satisfies [string, string, SalesInput["windows"], string][])("B3 calendario de venta: %s", async (_, now, windows, expected) => {
+  vi.setSystemTime(new Date(now));
+  await enable({ windows });
+  const c = await silent(1); // El segundo día de silencio se cumple mañana a esta hora.
+  const plan = { next: expected, kind: "sales_no_reply", inFlight: false };
+  expect((await chatAgent(c.id)).sales).toMatchObject(plan);
+  expect(await run()).toBe(false);
+  expect((await current(c.id)).nextFollowUpAt?.toISOString()).toBe(expected);
+  expect((await chatAgent(c.id)).sales).toMatchObject(plan);
+  vi.setSystemTime(Date.parse(expected) - 1);
+  expect(await run()).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+  vi.setSystemTime(new Date(expected));
+  expect(await run()).toBe(true);
+  expect(await proposals(c.id)).toHaveLength(1);
+});
+
+it("B3 calendario de venta: si ya escribimos hoy, aplaza hasta el cruce de franjas tras el festivo", async () => {
+  vi.setSystemTime(new Date("2026-12-31T18:00:00Z"));
+  await enable({ windows: monToSat });
+  await db.waAgentSettings.update({ where: { id: "platform" }, data: { businessHours: { start: "10:30", end: "16:00" } } });
+  const c = await silent(3);
+  await db.waChat.update({ where: { id: c.id }, data: { lastHumanOutAt: new Date() } });
+  expect(await run()).toBe(false);
+  const next = "2027-01-02T15:30:00.000Z";
+  expect((await current(c.id)).nextFollowUpAt?.toISOString()).toBe(next);
+  expect((await chatAgent(c.id)).sales?.next).toBe(next);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("B3 calendario de venta: la reserva tras un fallo también respeta el festivo", async () => {
+  vi.setSystemTime(new Date("2026-12-31T18:00:00Z"));
+  await enable({ windows: monToSat });
+  const c = await prospect();
+  send.mockRejectedValue(new Anthropic.BadRequestError(400, {}, "test", new Headers()));
+  expect(await run()).toBe(true);
+  expect(await proposals(c.id)).toHaveLength(0);
+  const next = "2027-01-02T14:00:00.000Z";
+  expect((await current(c.id)).nextFollowUpAt?.toISOString()).toBe(next);
+  expect((await chatAgent(c.id)).sales?.next).toBe(next);
+});
+
+it("B3 calendario de venta: el límite horario vence fuera de la franja", async () => {
+  vi.setSystemTime(new Date("2026-12-31T21:45:00Z"));
+  await enable({ windows: monToSat });
+  const c = await prospect();
+  await db.waAgentSettings.update({ where: { id: "platform" }, data: { maxRunsPerHour: 1 } });
+  await db.waAgentRun.create({ data: { chatId: c.id, mode: "sales", trigger: "inbound", chatVersionAtStart: c.version,
+    model: "test", startedAt: new Date(Date.now() - 10 * 60_000), outcome: "no_reply" } });
+  const next = "2027-01-02T14:00:00.000Z";
+  expect((await chatAgent(c.id)).sales?.next).toBe(next);
+  expect(await run()).toBe(false);
+  expect((await current(c.id)).nextFollowUpAt?.toISOString()).toBe(next);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("una propuesta ya aprobada no se envía en festivo ni antes de abrir la franja", async () => {
+  vi.setSystemTime(new Date("2026-12-31T18:00:00Z"));
+  await enable({ windows: monToSat });
+  const c = await prospect();
+  expect(await run()).toBe(true);
+  const [row] = await proposals(c.id);
+  await approveProposal(row.id);
+  vi.setSystemTime(new Date("2027-01-01T18:00:00Z"));
+  const socket = await deliver(c.id);
+  expect(socket.sent).toHaveLength(0);
+  const opens = new Date("2027-01-02T14:00:00Z");
+  expect(await outbox(c.id)).toMatchObject([{ status: "queued", notBefore: opens, socketWriteAt: null }]);
+  vi.setSystemTime(+opens - 1);
+  await sendNext(epoch, socket, new AbortController().signal, async () => {});
+  expect(socket.sent).toHaveLength(0);
+  vi.setSystemTime(opens);
+  await sendNext(epoch, socket, new AbortController().signal, async () => {});
+  expect(socket.sent.map(m => m.messageId)).toEqual([row.waMessageId]);
 });
 
 it("B3 la línea del chat sale de la misma decisión que el barrido", async () => {
